@@ -162,9 +162,19 @@ public readonly record struct FlakyRevision(int Value);
 
 public sealed class FlakyRevisionConverter : IValueConverter<FlakyRevision, int>
 {
-    private static readonly AsyncLocal<int[]?> FailOnCall = new();
+    private sealed class ArmedFailure(int remaining, bool throwOutOfMemory)
+    {
+        public int Remaining = remaining;
+        public bool ThrowOutOfMemory { get; } = throwOutOfMemory;
+    }
 
-    public static void ArmFailureOnCall(int callNumber) => FailOnCall.Value = [callNumber];
+    private static readonly AsyncLocal<ArmedFailure?> FailOnCall = new();
+
+    public static void ArmFailureOnCall(int callNumber) =>
+        FailOnCall.Value = new ArmedFailure(callNumber, throwOutOfMemory: false);
+
+    public static void ArmOutOfMemoryOnCall(int callNumber) =>
+        FailOnCall.Value = new ArmedFailure(callNumber, throwOutOfMemory: true);
 
     public static void Disarm() => FailOnCall.Value = null;
 
@@ -172,12 +182,20 @@ public sealed class FlakyRevisionConverter : IValueConverter<FlakyRevision, int>
 
     public static FlakyRevision FromProvider(int value)
     {
-        if (FailOnCall.Value is [> 0] counter)
+        if (FailOnCall.Value is { Remaining: > 0 } state)
         {
-            counter[0]--;
+            state.Remaining--;
 
-            if (counter[0] == 0)
+            if (state.Remaining == 0)
             {
+                if (state.ThrowOutOfMemory)
+                {
+                    // Simulates an unwrappable runtime failure to verify the session's discard path.
+#pragma warning disable CA2201
+                    throw new OutOfMemoryException("simulated out-of-memory failure");
+#pragma warning restore CA2201
+                }
+
                 throw new InvalidOperationException("non-deterministic failure");
             }
         }
@@ -260,5 +278,94 @@ public sealed class ByteVersionNoteMapping : ClassMapping<ByteVersionNote>
         Id<Guid>("<Id>k__BackingField");
         Property(note => note.Body);
         Version<ByteArrayVersion>("_version").ConvertedBy<ByteArrayVersionConverter, int>();
+    }
+}
+
+public readonly record struct StaleXmin(uint Value);
+
+public sealed class StaleXminConverter : IValueConverter<StaleXmin, uint>
+{
+    public static uint ToProvider(StaleXmin value) => value.Value;
+
+    public static StaleXmin FromProvider(uint value) =>
+        throw new Torpor.Sessions.StaleObjectStateException(typeof(StaleXminNote), Guid.Empty);
+}
+
+public sealed class StaleXminNote
+{
+    private StaleXmin? _version;
+
+    private StaleXminNote() { }
+
+    public StaleXminNote(Guid id, string body)
+    {
+        Id = id;
+        Body = body;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Body { get; private set; } = "";
+
+    public StaleXmin? Version => _version;
+}
+
+public sealed class StaleXminNoteMapping : ClassMapping<StaleXminNote>
+{
+    public StaleXminNoteMapping()
+    {
+        Table("stale_xmin_notes");
+        Id<Guid>("<Id>k__BackingField");
+        Property(note => note.Body);
+        Version<StaleXmin?>("_version")
+            .Column("xmin")
+            .Generated(VersionGeneration.Always)
+            .ConvertedBy<StaleXminConverter, StaleXmin, uint>();
+    }
+}
+
+public readonly record struct OomXmin(uint Value);
+
+public sealed class OomXminConverter : IValueConverter<OomXmin, uint>
+{
+    public static uint ToProvider(OomXmin value) => value.Value;
+
+    // Simulates an unwrappable runtime failure to verify the session's discard path.
+#pragma warning disable CA2201
+    public static OomXmin FromProvider(uint value) =>
+        throw new OutOfMemoryException("simulated out-of-memory xmin failure");
+#pragma warning restore CA2201
+}
+
+public sealed class OomXminNote
+{
+    private OomXmin? _version;
+
+    private OomXminNote() { }
+
+    public OomXminNote(Guid id, string body)
+    {
+        Id = id;
+        Body = body;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Body { get; private set; } = "";
+
+    public OomXmin? Version => _version;
+}
+
+public sealed class OomXminNoteMapping : ClassMapping<OomXminNote>
+{
+    public OomXminNoteMapping()
+    {
+        Table("oom_xmin_notes");
+        Id<Guid>("<Id>k__BackingField");
+        Property(note => note.Body);
+        Version<OomXmin?>("_version")
+            .Column("xmin")
+            .Generated(VersionGeneration.Always)
+            .ConvertedBy<OomXminConverter, OomXmin, uint>();
     }
 }

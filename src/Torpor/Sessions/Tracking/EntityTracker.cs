@@ -6,6 +6,7 @@ using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Writes;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
@@ -778,7 +779,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     {
         if (!returned)
         {
-            throw new InvalidOperationException(
+            throw new NoReturnedVersionException(
                 $"The write of {typeof(TEntity)} returned no generated version (affected rows: {affected}), so its entity cannot learn the new version. The database or the dialect must return it: a dialect must render the RETURNING list of the statement (ADR-0016)."
             );
         }

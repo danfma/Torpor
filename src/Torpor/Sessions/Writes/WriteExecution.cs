@@ -128,11 +128,11 @@ internal abstract class WriteExecution
     /// Checks the outcome of every remembered write, then gives the rented array back whatever the
     /// outcome. Takes the owner's struct by reference so that it is the one emptied.
     /// </summary>
-    protected static void VerifyAndRelease(ref BatchWriteChecks checks, bool autocommit = false)
+    protected static void VerifyAndRelease(ref BatchWriteChecks checks)
     {
         try
         {
-            checks.Verify(autocommit);
+            checks.Verify();
         }
         finally
         {

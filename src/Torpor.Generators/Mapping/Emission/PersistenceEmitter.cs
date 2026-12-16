@@ -781,23 +781,9 @@ internal sealed class PersistenceEmitter
                 if (version.Map.NullHandling == NullHandling.ReadAsNull)
                 {
                     var local = "next" + version.Ordinal;
-                    var next = $"unchecked({version.Map.ToProviderValue(local)} + 1)";
 
                     _code.Open($"if ({version.Value} is {{ }} {local})");
-
-                    if (version.Map.Conversion is not null)
-                    {
-                        var nextValue = "nextValue" + version.Ordinal;
-
-                        _code.Line($"var {nextValue} = {next};");
-                        _code.Line($"_ = {version.Map.ReadValue(nextValue, _map.Table.Display)};");
-                        _code.Line($"{version.Map.BindValue(nextValue)};");
-                    }
-                    else
-                    {
-                        _code.Line($"{version.Map.BindValue(next)};");
-                    }
-
+                    WriteNextCounterValue(version, local);
                     _code.Close();
                     _code.Open("else");
                     _code.Line($"{version.Map.BindNull()};");
@@ -805,20 +791,7 @@ internal sealed class PersistenceEmitter
                 }
                 else
                 {
-                    var next = $"unchecked({version.Map.ToProviderValue(version.Value)} + 1)";
-
-                    if (version.Map.Conversion is not null)
-                    {
-                        var nextValue = "nextValue" + version.Ordinal;
-
-                        _code.Line($"var {nextValue} = {next};");
-                        _code.Line($"_ = {version.Map.ReadValue(nextValue, _map.Table.Display)};");
-                        _code.Line($"{version.Map.BindValue(nextValue)};");
-                    }
-                    else
-                    {
-                        _code.Line($"{version.Map.BindValue(next)};");
-                    }
+                    WriteNextCounterValue(version, version.Value);
                 }
             });
 
@@ -868,6 +841,28 @@ internal sealed class PersistenceEmitter
     /// because PostgreSQL compares <c>xid = int4</c> and the predicate stays free of a driver's type
     /// name (ADR-0030, Decision 2 keeps it so).
     /// </summary>
+    /// <summary>
+    /// Binds a non-null counter version's next value (<c>old + 1</c>), pre-validating with
+    /// <c>FromProvider</c> when converted so a failing converter rejects the statement before execution.
+    /// </summary>
+    private void WriteNextCounterValue(BoundColumn version, string currentValue)
+    {
+        var next = $"unchecked({version.Map.ToProviderValue(currentValue)} + 1)";
+
+        if (version.Map.Conversion is not null)
+        {
+            var nextValue = "nextValue" + version.Ordinal;
+
+            _code.Line($"var {nextValue} = {next};");
+            _code.Line($"_ = {version.Map.ReadValue(nextValue, _map.Table.Display)};");
+            _code.Line($"{version.Map.BindValue(nextValue)};");
+
+            return;
+        }
+
+        _code.Line($"{version.Map.BindValue(next)};");
+    }
+
     private void WriteCurrentVersion()
     {
         switch (_versionColumn)

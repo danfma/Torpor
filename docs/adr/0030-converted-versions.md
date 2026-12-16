@@ -239,15 +239,20 @@ Every path of the Context's list goes through the converter, in the generated co
   version. An unversioned or unconverted entity pays nothing for validation (JIT-inlined empty
   bodies) and one flag test per accepted insert.
 - **Converter failure safety (Decision 5 rule):** a value converter throwing in `BindInsert` (seed)
-  or `BindUpdate` (next counter) sends no SQL, keeps the session `Open`, and leaves entries
-  untouched. A generated-version converter throwing in `VerifyGeneratedVersion` inside an implicit
-  or explicit transaction rolls back / marks the transaction rollback-only before commit; in an
-  autocommit single statement or `AtomicBatch` (where the write already committed), the session
-  becomes `Faulted` via `AutocommitOutcome.DiscardApplied()` with an `InvalidOperationException`
-  wrapping the converter failure. `IValueConverter` documents that `ToProvider` and `FromProvider`
-  must be deterministic and side-effect-free; if a converter still throws during `Session.AcceptWrites`
-  after commit, the session transitions to `Faulted` (`Discard()` + `FailFlush()`) with an
-  `InvalidOperationException` wrapping the failure, never leaving half-accepted entries.
+  or `BindUpdate` (next counter) sends no SQL for that command (and sends nothing for the whole
+  flush when every write shares one batch or fails on the first statement); when multiple writes run
+  without batching (`WriteBatching.None`), earlier statements already executed inside the flush's
+  implicit or user transaction and are rolled back / mark the transaction rollback-only before any
+  entry is accepted. A generated-version converter throwing in `VerifyGeneratedVersion` inside an
+  implicit or explicit transaction rolls back / marks the transaction rollback-only before commit; in
+  an autocommit single statement or `AtomicBatch` (where the write already committed),
+  `AutocommitOutcome.FailAppliedVersion` always discards the session first (even on
+  `StaleObjectStateException` or `OutOfMemoryException`), wraps converter errors in
+  `InvalidOperationException`, and leaves `OutOfMemoryException` and missing-version errors
+  (`NoReturnedVersionException`) unwrapped. `IValueConverter` documents that `ToProvider` and
+  `FromProvider` must be deterministic and side-effect-free; if a converter still throws during
+  `Session.AcceptWrites`, the session always transitions to `Faulted` (`Discard()` + `FailFlush()`,
+  marking an active user transaction rollback-only) without leaving half-accepted entries.
 - **Nothing else in the runtime changes.** The pending slots and `IncrementOutcome` keep the `uint`
   the database returned; `LockMode.Force`, the owner guard of ADR-0024, the refresh of ADR-0023 and
   the locked read of ADR-0020 reach the member only through the members above.

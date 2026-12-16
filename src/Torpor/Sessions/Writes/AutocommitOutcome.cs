@@ -7,8 +7,9 @@ namespace Torpor.Sessions.Writes;
 
 /// <summary>
 /// Settles a failed write that ran with no transaction around it: a single statement in autocommit,
-/// or an atomic batch. Its outcome decides whether the session can be retried. A local value of the
-/// session, so settling allocates nothing.
+/// or an atomic batch. Its outcome decides whether the session can be retried, and an applied
+/// write whose generated version cannot be used (missing or failing conversion) always discards
+/// the session. A local value of the session, so settling allocates nothing.
 /// </summary>
 internal readonly struct AutocommitOutcome
 {
@@ -58,21 +59,38 @@ internal readonly struct AutocommitOutcome
 
     /// <summary>
     /// Discards the session after a write with no transaction around it that applied but whose
-    /// outcome the session cannot use (ADR-0016, Decision 4): it returned no version. Returning the
-    /// write to pending would let the next flush send it again.
+    /// outcome the session cannot use (ADR-0016, Decision 4; ADR-0030, Decision 5): it returned no
+    /// version or its returned version failed conversion. Returning the write to pending would let
+    /// the next flush send it again.
     /// </summary>
     public void DiscardApplied() => _discardSession();
 
     /// <summary>
-    /// The error after an autocommit write committed and returned a generated version, but its value
-    /// converter threw when validating it (ADR-0030): the session was discarded first because the
-    /// write is already committed.
+    /// Settles a failure while verifying the generated version of an autocommit write that already
+    /// committed (ADR-0016, Decision 4; ADR-0030, Decision 5): always discards the session first
+    /// (including on <see cref="StaleObjectStateException"/> or <see cref="OutOfMemoryException"/>),
+    /// wraps a converter failure in an <see cref="InvalidOperationException"/> when a version was
+    /// returned, and leaves a missing-version error or <see cref="OutOfMemoryException"/> unwrapped
+    /// so the caller rethrows it cleanly.
     /// </summary>
-    public static InvalidOperationException AppliedVersionConversionFailed(Exception inner) =>
-        new(
+    /// <param name="failure">The exception raised while verifying the returned version.</param>
+    /// <param name="versionReturned">
+    /// Whether a version value was read from the statement before verification failed.
+    /// </param>
+    public void FailAppliedVersion(Exception failure, bool versionReturned = true)
+    {
+        _discardSession();
+
+        if (!versionReturned || failure is OutOfMemoryException or NoReturnedVersionException)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(
             "An autocommit write committed and returned a generated version, but its value converter failed. Because the write already committed, the session cannot retry or undo it and must be discarded.",
-            inner
+            failure
         );
+    }
 
     private bool IsServerError(Exception failure)
     {

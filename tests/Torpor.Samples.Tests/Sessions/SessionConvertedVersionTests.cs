@@ -841,6 +841,199 @@ public sealed class SessionConvertedVersionTests
         }
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ConverterThrowingStaleObjectStateInAutocommitFaultsSessionAndPreventsResend(
+        SessionApi api
+    )
+    {
+        var singleScenario = EdgeScenario();
+
+        singleScenario.Database.ReturnsVersions(10u);
+
+        await using (var session = singleScenario.Factory.OpenSession())
+        {
+            var note = new StaleXminNote(Id, "single");
+
+            session.Add(note);
+
+            var error = await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>();
+
+            await Assert.That(error!.InnerException).IsTypeOf<StaleObjectStateException>();
+            await Assert.That(note.Version).IsNull();
+            await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+            await Assert.That(singleScenario.Database.Commands).Count().IsEqualTo(1);
+
+            await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>()
+                .WithMessageContaining("must be discarded");
+
+            await Assert.That(singleScenario.Database.Commands).Count().IsEqualTo(1);
+        }
+
+        var batchScenario = EdgeScenario(WriteBatching.Atomic);
+
+        batchScenario.Database.ReturnsVersions(10u, 11u);
+
+        await using (var session = batchScenario.Factory.OpenSession())
+        {
+            var first = new StaleXminNote(Id, "first");
+            var second = new StaleXminNote(
+                Guid.Parse("7f9619ff-8b86-d011-b42d-00c04fc964ff"),
+                "second"
+            );
+
+            session.Add(first);
+            session.Add(second);
+
+            var error = await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>();
+
+            await Assert.That(error!.InnerException).IsTypeOf<StaleObjectStateException>();
+            await Assert.That(first.Version).IsNull();
+            await Assert.That(second.Version).IsNull();
+            await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+            await Assert.That(batchScenario.Database.Commands).Count().IsEqualTo(2);
+
+            await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>()
+                .WithMessageContaining("must be discarded");
+
+            await Assert.That(batchScenario.Database.Commands).Count().IsEqualTo(2);
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ConverterThrowingOutOfMemoryFaultsSessionWithoutWrapping(SessionApi api)
+    {
+        var singleScenario = EdgeScenario();
+
+        singleScenario.Database.ReturnsVersions(10u);
+
+        await using (var session = singleScenario.Factory.OpenSession())
+        {
+            session.Add(new OomXminNote(Id, "single"));
+
+            await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<OutOfMemoryException>();
+
+            await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+            await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>()
+                .WithMessageContaining("must be discarded");
+        }
+
+        var batchScenario = EdgeScenario(WriteBatching.Atomic);
+
+        batchScenario.Database.ReturnsVersions(10u, 11u);
+
+        await using (var session = batchScenario.Factory.OpenSession())
+        {
+            session.Add(new OomXminNote(Id, "first"));
+            session.Add(
+                new OomXminNote(Guid.Parse("7f9619ff-8b86-d011-b42d-00c04fc964ff"), "second")
+            );
+
+            await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<OutOfMemoryException>();
+
+            await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+        }
+
+        var acceptScenario = EdgeScenario();
+
+        acceptScenario.Database.ReturnsRow([("id", Id), ("body", "initial"), ("version", 1)]);
+
+        await using (var session = acceptScenario.Factory.OpenSession())
+        {
+            var note = (await session.Get<FlakyNote, Guid>(api, Id))!;
+
+            note.Edit("edited");
+            FlakyRevisionConverter.ArmOutOfMemoryOnCall(2);
+
+            try
+            {
+                await Assert
+                    .That(async () => await session.Flush(api))
+                    .ThrowsExactly<OutOfMemoryException>();
+
+                await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+                await Assert
+                    .That(async () => await session.Flush(api))
+                    .ThrowsExactly<InvalidOperationException>()
+                    .WithMessageContaining("must be discarded");
+            }
+            finally
+            {
+                FlakyRevisionConverter.Disarm();
+            }
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task NonDeterministicConverterFailureDuringAcceptInUserTransactionMarksRollbackOnlyAndFaultsSession(
+        SessionApi api
+    )
+    {
+        var scenario = EdgeScenario();
+
+        scenario.Database.ReturnsRow([("id", Id), ("body", "initial"), ("version", 1)]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var note = (await session.Get<FlakyNote, Guid>(api, Id))!;
+
+        await using var transaction = await session.Begin(api);
+
+        note.Edit("edited");
+        FlakyRevisionConverter.ArmFailureOnCall(2);
+
+        try
+        {
+            var error = await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>();
+
+            await Assert.That(error!.InnerException).IsTypeOf<InvalidOperationException>();
+            await Assert.That(error.InnerException!.Message).Contains("non-deterministic failure");
+            await Assert.That(error.Message).Contains("active transaction");
+            await Assert.That(error.Message).Contains("rolled back");
+            await Assert.That(error.Message).DoesNotContain("committed");
+            await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+
+            await Assert
+                .That(async () => await transaction.Commit(api))
+                .ThrowsExactly<InvalidOperationException>()
+                .WithMessageContaining("rollback-only");
+
+            await Assert
+                .That(() => session.Clear())
+                .ThrowsExactly<InvalidOperationException>()
+                .WithMessageContaining("must be discarded");
+
+            await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>()
+                .WithMessageContaining("must be discarded");
+        }
+        finally
+        {
+            FlakyRevisionConverter.Disarm();
+        }
+    }
+
     private static SessionScenario EdgeScenario(WriteBatching? batching = null) =>
         new(register: RegisterEdge, batching: batching);
 
@@ -851,6 +1044,8 @@ public sealed class SessionConvertedVersionTests
         catalog.Add<CappedXminNotePersistence, CappedXminNote, Guid, CappedXminNoteSnapshot>();
         catalog.Add<FlakyNotePersistence, FlakyNote, Guid, FlakyNoteSnapshot>();
         catalog.Add<ByteVersionNotePersistence, ByteVersionNote, Guid, ByteVersionNoteSnapshot>();
+        catalog.Add<StaleXminNotePersistence, StaleXminNote, Guid, StaleXminNoteSnapshot>();
+        catalog.Add<OomXminNotePersistence, OomXminNote, Guid, OomXminNoteSnapshot>();
     }
 
     private static async ValueTask<IList<T>> List<T>(ICriteria<T> criteria, SessionApi api)

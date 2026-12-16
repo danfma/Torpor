@@ -308,11 +308,13 @@ inside one).
 4. **0 rows throws `StaleObjectStateException`**, whatever the cause: a changed version, a deleted
    row, a row of another tenant or one hidden by row-level security, and also an update of a row
    that never existed (NHibernate: **to pin**). The instance is left as it was.
-5. After the statement succeeded, a counter version is advanced in memory (`AdvanceVersion`) and a
-   generated one is stored (`AcceptGeneratedVersion`), so the next `Update` of the same instance
-   checks the value the row now holds. NHibernate sets the next version on the instance before the
-   statement runs (**to pin**), which leaves a failed update's instance one version ahead
-   (Deviation 2).
+5. After the statement succeeded, a generated version returned by `RETURNING` is verified with
+   `VerifyGeneratedVersion` (before commit inside a transaction, or right after execution in
+   autocommit, faulting the session if conversion fails), and the version is updated in memory
+   (`AdvanceVersion` for a counter, `AcceptGeneratedVersion` for a generated version), so the next
+   `Update` of the same instance checks the value the row now holds. NHibernate sets the next version
+   on the instance before the statement runs (**to pin**), which leaves a failed update's instance
+   one version ahead (Deviation 2).
 6. An entity whose shape has no updatable column and no version (only key and tenant columns)
    cannot be updated: `InvalidOperationException` naming the entity, before any SQL. A versioned
    one sends the version-only update, as ADR-0024's guard does.
@@ -376,6 +378,8 @@ callback before commit is empty.
 | The server rejected the statement and the connection is open (`IFailureClassifier`), a write | `Open`: nothing applied, the instance unchanged | transaction rollback-only | session `Faulted` (ADR-0018, Decision 5) |
 | `StaleObjectStateException` (0 rows) | `Open`, instance unchanged | transaction rollback-only | session `Faulted` |
 | A write whose outcome is unknown (lost connection, client timeout or cancellation after sending, a classifier that throws), or that applied and returned no generated version (ADR-0016) | session `Faulted` | transaction rollback-only | session `Faulted` |
+| A generated-version converter throws after execution (`VerifyGeneratedVersion`, ADR-0030) | session `Faulted` (`InvalidOperationException`; `OutOfMemoryException` unwrapped) | transaction rollback-only | session `Faulted` |
+| Accepting written versions fails after the write succeeded (`AcceptInsertedVersion`, `AdvanceVersion` or `AcceptGeneratedVersion`) | session `Faulted` | session `Faulted`, transaction rollback-only | session `Faulted` |
 | A failed driver call of a read | `Open` | transaction rollback-only | session `Faulted` |
 | A failed commit (unknown outcome) or a failed rollback | not applicable | session `Faulted` | not applicable |
 | An explicit rollback, or disposing the transaction without a commit | not applicable | **session `Open`** | not applicable |
@@ -491,9 +495,10 @@ of work this session does not have. Recommended, in slice 1:
    entity in a field, with no allocation; a multiple call holds the caller's collection when it is
    an `IReadOnlyList<TEntity>`, and copies any other `IReadOnlyCollection<TEntity>` once into an
    array rented from the shared pool. The returned versions of a call go into a rented `uint` array
-   indexed like the elements and are applied (`AcceptGeneratedVersion`, and `AdvanceVersion` for a
-   counter) only after the whole call succeeded. When the call ends, successful or not, the source
-   returns what it rented and drops its references.
+   indexed like the elements, are verified during execution with `VerifyGeneratedVersion`, and are
+   applied (`AcceptInsertedVersion` on counter inserts, `AdvanceVersion` on counter updates, and
+   `AcceptGeneratedVersion` on generated versions) only after the whole call succeeded. When the call
+   ends, successful or not, the source returns what it rented and drops its references.
 4. **The cursor becomes a struct type parameter** (`TWrites : struct, IPendingWrites`, with the
    `Next`, `HasNext` and `HasCheckedWrite` that `PendingWriteCursor` has today), so the flush stays
    allocation-free and a stateless call supplies `StatelessWriteCursor`, which walks its source's
