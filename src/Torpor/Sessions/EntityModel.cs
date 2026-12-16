@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 
@@ -149,6 +150,16 @@ internal abstract class EntityModel
         int flushRank,
         ILoaderSession session
     );
+
+    /// <summary>Creates the write source of this entity for a stateless session, typed by the closed persistence (ADR-0033).</summary>
+    /// <param name="statements">The SQL the owning factory rendered for this entity.</param>
+    /// <param name="tenant">The tenant of the session, if any.</param>
+    /// <returns>A source that is a <see cref="StatelessWrites{TEntity}"/> of the model's entity.</returns>
+    /// <exception cref="InvalidOperationException">The entity is tenant-scoped and the session has no tenant.</exception>
+    public abstract StatelessWrites CreateStatelessWrites(
+        EntityStatements statements,
+        MultiTenancy.TenantIdentifier? tenant
+    );
 }
 
 /// <summary>
@@ -231,6 +242,39 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
                 flushRank,
                 session,
                 new ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(tenant.Value)
+            );
+        }
+
+        throw new InvalidOperationException(
+            "An explicit global session cannot access tenant-scoped entities."
+        );
+    }
+
+    /// <inheritdoc />
+    public override StatelessWrites CreateStatelessWrites(
+        EntityStatements statements,
+        MultiTenancy.TenantIdentifier? tenant
+    )
+    {
+        if (!Shape.IsTenantScoped)
+        {
+            return new StatelessWrites<TEntity, TId, TSnapshot, TPersistence, NoOwnership<TEntity>>(
+                statements,
+                new NoOwnership<TEntity>()
+            );
+        }
+
+        if (tenant is { } identifier)
+        {
+            return new StatelessWrites<
+                TEntity,
+                TId,
+                TSnapshot,
+                TPersistence,
+                ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>
+            >(
+                statements,
+                new ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(identifier.Value)
             );
         }
 

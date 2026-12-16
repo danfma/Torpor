@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Torpor.Diagnostics;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Enums;
 using Torpor.Sql.Providers;
@@ -187,7 +188,63 @@ public sealed class SessionFactory
     /// <returns>A new builder.</returns>
     public SessionBuilder WithOptions() => new(this);
 
+    /// <summary>
+    /// Opens a stateless session (ADR-0033), which keeps no identity map and sends every write at
+    /// once. As <see cref="OpenSession()"/>, it sends nothing to the database and opens its
+    /// connection on first use.
+    /// </summary>
+    /// <returns>The session; dispose it to release its connection.</returns>
+    /// <exception cref="InvalidOperationException">The factory requires a tenant to open.</exception>
+    public IStatelessSession OpenStatelessSession() => OpenStateless(_opening.OpenWithoutTenant());
+
+    /// <summary>Opens a stateless session bound to one tenant; see <see cref="OpenSession(TenantIdentifier)"/>.</summary>
+    /// <param name="tenant">The immutable tenant scope.</param>
+    /// <returns>The session.</returns>
+    /// <exception cref="ArgumentException">The tenant identifier is invalid.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The factory has no isolation mechanism, or the tenant has no route, or its route does not
+    /// share the dialect and binder instances of <see cref="Provider"/>.
+    /// </exception>
+    public IStatelessSession OpenStatelessSession(TenantIdentifier tenant) =>
+        OpenStateless(_opening.OpenForTenant(tenant));
+
+    /// <summary>Opens an explicit global-only stateless session; see <see cref="OpenSession(TenantScope)"/>.</summary>
+    /// <param name="scope">The global scope.</param>
+    /// <returns>The session.</returns>
+    public IStatelessSession OpenStatelessSession(TenantScope scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+
+        return OpenStateless(_opening.OpenGlobal());
+    }
+
     internal ISession Open(
+        DbConnection? connection,
+        DbTransaction? transaction,
+        TenantSelection tenant
+    )
+    {
+        var admission = Admit(connection, transaction, tenant);
+
+        return Open(admission.Opening, admission.Ownership);
+    }
+
+    internal IStatelessSession OpenStateless(
+        DbConnection? connection,
+        DbTransaction? transaction,
+        TenantSelection tenant
+    )
+    {
+        var admission = Admit(connection, transaction, tenant);
+
+        return OpenStateless(admission.Opening, admission.Ownership);
+    }
+
+    /// <summary>
+    /// Validates what a builder holds and chooses who owns the connection, in ADR-0018's order (both
+    /// or neither, routing, tenant, driver type, open, same connection), for both kinds of session.
+    /// </summary>
+    private Admission Admit(
         DbConnection? connection,
         DbTransaction? transaction,
         TenantSelection tenant
@@ -195,7 +252,7 @@ public sealed class SessionFactory
     {
         if (connection is null && transaction is null)
         {
-            return Open(tenant.OpenWith(_opening), OwnedBySession.Instance);
+            return new Admission(tenant.OpenWith(_opening), OwnedBySession.Instance);
         }
 
         if (connection is null || transaction is null)
@@ -205,22 +262,13 @@ public sealed class SessionFactory
             );
         }
 
-        return OpenSupplied(connection, transaction, tenant);
-    }
-
-    private Session OpenSupplied(
-        DbConnection connection,
-        DbTransaction transaction,
-        TenantSelection tenant
-    )
-    {
         _opening.EnsureAcceptsSuppliedConnection();
 
         var opening = tenant.OpenWith(_opening);
 
         SuppliedConnectionRules.EnsureUsable(opening.Provider, connection, transaction);
 
-        return Open(opening, new SuppliedByApplication(connection, transaction));
+        return new Admission(opening, new SuppliedByApplication(connection, transaction));
     }
 
     private Session Open(SessionOpening opening) => Open(opening, OwnedBySession.Instance);
@@ -234,6 +282,21 @@ public sealed class SessionFactory
             _observer,
             opening.Tenant
         );
+
+    private StatelessSession OpenStateless(SessionOpening opening) =>
+        OpenStateless(opening, OwnedBySession.Instance);
+
+    private StatelessSession OpenStateless(SessionOpening opening, SessionOwnership ownership) =>
+        new(
+            opening.Provider,
+            _catalog,
+            opening.WriteExecutions,
+            ownership,
+            _observer,
+            opening.Tenant
+        );
+
+    private readonly record struct Admission(SessionOpening Opening, SessionOwnership Ownership);
 
     /// <summary>
     /// Builds a factory: registers the mappings, freezes them, verifies each against its entity and

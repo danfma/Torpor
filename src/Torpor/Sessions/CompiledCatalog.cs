@@ -4,6 +4,8 @@ using Torpor.Conversion;
 using Torpor.Mapping;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Enums;
@@ -238,6 +240,21 @@ internal sealed class CompiledCatalog
         // The slot of TEntity only ever holds a model of TEntity, so this cast cannot fail.
         return (EntityTracker<TEntity>)
             entity.Model.CreateTracker(entity.Statements, entity.FlushRank, session);
+    }
+
+    /// <summary>Creates the write source of an entity for a stateless session (ADR-0033, Decision 1).</summary>
+    /// <param name="tenant">The tenant of the session, if any.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The entity is not registered, or is tenant-scoped and the session has no tenant.
+    /// </exception>
+    public StatelessWrites<TEntity> CreateStatelessWrites<TEntity>(TenantIdentifier? tenant)
+        where TEntity : class
+    {
+        var entity = EntityAt<TEntity>();
+
+        // The slot of TEntity only ever holds a model of TEntity, so this cast cannot fail.
+        return (StatelessWrites<TEntity>)
+            entity.Model.CreateStatelessWrites(entity.Statements, tenant);
     }
 
     /// <summary>Gets the column maps of an entity's query results.</summary>
