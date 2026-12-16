@@ -7,25 +7,25 @@ namespace Torpor.Sessions.Stateless;
 
 /// <summary>
 /// The entities of the call a stateless write source is running (ADR-0033, Decision 4), held only
-/// while the call runs: one entity in a field, a caller's <see cref="IReadOnlyList{T}"/> as it is, or
-/// any other collection copied once into an array rented from the shared pool. Every way of holding
-/// is given back, with nothing left in it, by <see cref="Release"/>. A mutable struct, a field of
-/// its source.
+/// while the call runs: one entity in a field, or the references of a caller's collection copied once,
+/// when the call begins, into an array rented from the shared pool. The call works only on what it
+/// holds, so what it verified is what it writes whatever the caller does to its collection
+/// afterwards. Every way of holding is given back, with nothing left in it, by <see cref="Release"/>.
+/// A mutable struct, a field of its source.
 /// </summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
 internal struct StatelessCallElements<TEntity>
     where TEntity : class
 {
     private TEntity? _single;
-    private IReadOnlyList<TEntity>? _list;
     private TEntity[]? _rented;
     private int _count;
 
     /// <summary>Gets the number of elements of the call; zero when none is held.</summary>
     public readonly int Count => _count;
 
-    /// <summary>Gets whether nothing is held: no entity, no list and no rented array.</summary>
-    public readonly bool IsEmpty => _single is null && _list is null && _rented is null;
+    /// <summary>Gets whether nothing is held: no entity and no rented array.</summary>
+    public readonly bool IsEmpty => _single is null && _rented is null;
 
     /// <summary>Holds the one entity of a single write.</summary>
     /// <param name="entity">The entity.</param>
@@ -36,34 +36,32 @@ internal struct StatelessCallElements<TEntity>
     }
 
     /// <summary>
-    /// Holds the entities of a multiple call: a list as it is, which is read by index and never
-    /// copied, and any other collection copied once into a rented array.
+    /// Holds the entities of a multiple call: their references are copied once, through the
+    /// collection's enumerator and whatever the collection is (a list is never read by index, because
+    /// an indexer may build another instance on every read). The enumerator is user code: when it
+    /// throws, what was rented is given back and its exception goes through.
     /// </summary>
     /// <param name="entities">The caller's collection.</param>
     /// <param name="count">The number of elements, as the collection reported it when the call began.</param>
     /// <exception cref="InvalidOperationException">
-    /// A collection that is not a list enumerated another number of elements than it reported.
+    /// The collection reported a negative number of elements, or enumerated another number than it
+    /// reported.
     /// </exception>
     public void Hold(IReadOnlyCollection<TEntity> entities, int count)
     {
-        _count = count;
-
-        if (entities is IReadOnlyList<TEntity> list)
+        if (count < 0)
         {
-            _list = list;
-
-            return;
+            throw ReportedNegative(count);
         }
 
         _rented = Copy(entities, count);
+        _count = count;
     }
 
     /// <summary>Gets an element of the call.</summary>
     /// <param name="index">The element's position, from zero.</param>
     /// <returns>The element; an element of a collection that held a null is returned as the null it is.</returns>
-    /// <exception cref="InvalidOperationException">
-    /// The call holds no such element, or the list it reads in place changed size since it began.
-    /// </exception>
+    /// <exception cref="InvalidOperationException">The call holds no such element.</exception>
     public readonly TEntity At(int index)
     {
         if ((uint)index >= (uint)_count)
@@ -73,40 +71,13 @@ internal struct StatelessCallElements<TEntity>
             );
         }
 
-        if (_rented is { } rented)
-        {
-            return rented[index];
-        }
-
-        if (_list is { } list)
-        {
-            ThrowIfChanged(list);
-
-            return list[index];
-        }
-
-        return _single!;
-    }
-
-    /// <summary>
-    /// Throws when the list the call reads in place has another size than when the call began: its
-    /// elements are read by index, so an element added or removed would move the ones still to be
-    /// written. A call that holds an entity or a copy has nothing to check.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The list changed size while the call ran.</exception>
-    public readonly void ThrowIfChanged()
-    {
-        if (_list is { } list)
-        {
-            ThrowIfChanged(list);
-        }
+        return _rented is { } rented ? rented[index] : _single!;
     }
 
     /// <summary>Forgets every element and gives back, cleared, what was rented; nothing is held afterwards.</summary>
     public void Release()
     {
         _single = null;
-        _list = null;
         _count = 0;
 
         if (_rented is { } rented)
@@ -114,16 +85,6 @@ internal struct StatelessCallElements<TEntity>
             // Cleared, so the pool does not keep the entities of a finished call alive.
             ArrayPool<TEntity>.Shared.Return(rented, clearArray: true);
             _rented = null;
-        }
-    }
-
-    private readonly void ThrowIfChanged(IReadOnlyList<TEntity> list)
-    {
-        if (list.Count != _count)
-        {
-            throw new InvalidOperationException(
-                $"The collection changed while the call was running: it held {_count} elements when the call began and holds {list.Count} now. A collection passed to a multiple call must not change until the call returns."
-            );
         }
     }
 
@@ -139,7 +100,7 @@ internal struct StatelessCallElements<TEntity>
             {
                 if (index == count)
                 {
-                    throw Misreported(count, "more");
+                    throw EnumeratedMore(count);
                 }
 
                 rented[index++] = entity;
@@ -147,7 +108,7 @@ internal struct StatelessCallElements<TEntity>
 
             if (index != count)
             {
-                throw Misreported(count, index.ToString(CultureInfo.InvariantCulture));
+                throw EnumeratedFewer(count, index);
             }
         }
         catch
@@ -160,8 +121,18 @@ internal struct StatelessCallElements<TEntity>
         return rented;
     }
 
-    private static InvalidOperationException Misreported(int reported, string enumerated) =>
+    private static InvalidOperationException ReportedNegative(int reported) =>
         new(
-            $"The collection reported {reported} elements and enumerated {enumerated}: a collection passed to a multiple call must enumerate as many elements as it reports."
+            $"The collection reported {reported.ToString(CultureInfo.InvariantCulture)} elements: a collection passed to a multiple call must report zero or more."
+        );
+
+    private static InvalidOperationException EnumeratedMore(int reported) =>
+        new(
+            $"The collection reported {reported.ToString(CultureInfo.InvariantCulture)} elements and enumerated more: a collection passed to a multiple call must enumerate as many elements as it reports."
+        );
+
+    private static InvalidOperationException EnumeratedFewer(int reported, int enumerated) =>
+        new(
+            $"The collection reported {reported.ToString(CultureInfo.InvariantCulture)} elements and enumerated {enumerated.ToString(CultureInfo.InvariantCulture)}: a collection passed to a multiple call must enumerate as many elements as it reports."
         );
 }

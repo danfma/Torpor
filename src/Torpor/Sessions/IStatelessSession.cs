@@ -176,11 +176,13 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// does nothing and opens no connection. The same instance twice is not detected.
     /// </para>
     /// <para>
-    /// The collection must not change while the call runs. An <see cref="IReadOnlyList{T}"/> is read in
-    /// place, so a call that adds or removes an element fails with <see cref="InvalidOperationException"/>
-    /// and applies nothing when the change is seen before the commit; replacing an element in place is not
-    /// detected. Any other collection is copied once when the call begins, and a later change to it is
-    /// never seen.
+    /// The references of the collection are copied once, through its enumerator, when the call begins,
+    /// and the call verifies, binds and accepts only that copy: elements added, removed or replaced
+    /// afterwards have no effect on it, whether the change comes from another thread or from a
+    /// converter. A collection whose enumeration gives another number of elements than its
+    /// <c>Count</c> reports, or that reports a negative count, is refused with
+    /// <see cref="InvalidOperationException"/> before anything is sent. The copy costs one reference per
+    /// row, in memory rented from a pool and given back when the call ends.
     /// </para>
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
@@ -189,7 +191,8 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentException">An element is null; the message names its position.</exception>
     /// <exception cref="InvalidOperationException">
     /// The entity type is not mapped or is the child of a key-owning collection, a statement of the
-    /// session is executing, the collection changed while the call ran, or the session must be discarded.
+    /// session is executing, the collection enumerates another number of elements than it reports, or
+    /// the session must be discarded.
     /// </exception>
     /// <exception cref="TenantMismatchException">The tenant of an entity is not the session's.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
@@ -224,8 +227,8 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// <exception cref="StaleObjectStateException">A statement affected no row.</exception>
     /// <exception cref="InvalidOperationException">
     /// The entity type is not mapped, is mapped <c>Mutable(false)</c>, has no column an update can set,
-    /// a statement of the session is executing, the collection changed while the call ran, or the session
-    /// must be discarded.
+    /// a statement of the session is executing, the collection enumerates another number of elements
+    /// than it reports, or the session must be discarded.
     /// </exception>
     /// <exception cref="TenantMismatchException">The tenant of an entity is not the session's.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
@@ -256,8 +259,8 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentException">An element is null; the message names its position.</exception>
     /// <exception cref="StaleObjectStateException">A statement affected no row.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The entity type is not mapped, a statement of the session is executing, the collection changed
-    /// while the call ran, or the session must be discarded.
+    /// The entity type is not mapped, a statement of the session is executing, the collection
+    /// enumerates another number of elements than it reports, or the session must be discarded.
     /// </exception>
     /// <exception cref="TenantMismatchException">The tenant of an entity is not the session's.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>

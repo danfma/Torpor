@@ -27,8 +27,9 @@ internal abstract class StatelessWrites<TEntity> : StatelessWrites
     /// Admits the entities of a multiple call: refuses what the call cannot do for the type (usage
     /// errors), checks every element (none is null, none belongs to another tenant) and only then fills
     /// the unset tenants, so a refusal leaves every element as it was. It holds the collection until
-    /// <see cref="StatelessWrites.Release"/>: a list as it is, any other collection copied once. Nothing
-    /// is held when it throws.
+    /// <see cref="StatelessWrites.Release"/>: the references of the collection, copied once through its
+    /// enumerator, so the call writes what it verified whatever the caller does to the collection
+    /// afterwards. Nothing is held when it throws.
     /// </summary>
     /// <param name="kind">An insert, an update or a delete.</param>
     /// <param name="entities">The entities, at least one.</param>

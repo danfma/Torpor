@@ -186,14 +186,8 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     }
 
     /// <inheritdoc />
-    public override void EnsureUnchanged() => _elements.ThrowIfChanged();
-
-    /// <inheritdoc />
     public override void Accept()
     {
-        // A list that changed size is read wrong, so nothing is accepted from it.
-        _elements.ThrowIfChanged();
-
         if (Kind == WriteKind.Delete)
         {
             return;

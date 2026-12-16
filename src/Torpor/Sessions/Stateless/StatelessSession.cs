@@ -292,12 +292,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
                 .For<StatelessWriteCursor>(ProfileOf(source))
                 .Execute(this, ref writes, first);
 
-            if (_implicitTransaction.IsActive)
-            {
-                // Still undoable: a collection that changed is seen in time to roll the call back.
-                source.EnsureUnchanged();
-                _implicitTransaction.Commit();
-            }
+            _implicitTransaction.Commit();
 
             applied = true;
             Accept(source);
@@ -338,12 +333,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
                 .ExecuteAsync(this, writes, first, cancellationToken)
                 .ConfigureAwait(false);
 
-            if (_implicitTransaction.IsActive)
-            {
-                source.EnsureUnchanged();
-
-                await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-            }
+            await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
             applied = true;
             Accept(source);

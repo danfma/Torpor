@@ -526,9 +526,16 @@ this session does not have. Slice 1 built:
    | `Changes` | the columns `Changes` found | the type's full updatable set (Decision 2) for `Update`, `default` otherwise |
 
    The call's elements are held by the source only while the call runs: a single write holds the
-   entity in a field, with no allocation; a multiple call holds the caller's collection when it is
-   an `IReadOnlyList<TEntity>`, and copies any other `IReadOnlyCollection<TEntity>` once into an
-   array rented from the shared pool. The returned versions of a call go into a rented `uint` array
+   entity in a field, with no allocation; a multiple call copies the references of the
+   `IReadOnlyCollection<TEntity>` once, when it is admitted, into an array rented from the shared
+   pool, **lists included**, read through the enumerator and never by index. Every later step
+   (verify, fill, bind, read the identifier, accept) reads that copy. A list read in place cannot
+   guarantee that what was verified is what is written: its indexer may build another instance on
+   every read (a lazy projection), and an element replaced while the statements are bound or after
+   they were sent would be written, or would have its version advanced, with no tenant check ever
+   having seen it. That is a tenant-isolation hole the caller did nothing wrong to open. The cost is
+   one reference per row, in pooled memory, and in exchange the call needs no rule about what the
+   caller may do to its collection. The returned versions of a call go into a rented `uint` array
    indexed like the elements, are verified during execution with `VerifyGeneratedVersion`, and are
    applied (`AcceptInsertedVersion` on counter inserts, `AdvanceVersion` on counter updates, and
    `AcceptGeneratedVersion` on generated versions) only after the whole call succeeded. When the call
@@ -616,7 +623,7 @@ the text above left open:
 
 - **The implicit transaction is the session's to end.** `Execute` and `SendAsync` run the executions;
   a call that began an implicit transaction (`ImplicitTransaction.IsActive`, a new read-only member)
-  checks its collection, commits, and only then counts as applied and accepts. A call with no
+  commits it, and only then counts as applied and accepts. A call with no
   transaction of its own (an atomic batch, a single statement, the user's transaction) counts as
   applied as soon as the executions returned. On a failure the session reads `IsActive`, rolls back
   with `TryRollback`, and `Fail(source, applied, undone)` settles it: a call whose rollback succeeded
@@ -634,23 +641,24 @@ the text above left open:
   enumerator of a collection is user code: a call into the session from it is refused, so it cannot
   start another call on the source being filled.
 - **Elements** live in `StatelessCallElements<TEntity>`, a mutable struct field of the source: one
-  entity in a field (a single write), an `IReadOnlyList<TEntity>` as it is, read by index and never
-  enumerated, or any other collection copied once into an array rented from the shared pool. A
-  collection whose enumeration does not give as many elements as it reported is refused with
-  `InvalidOperationException` before anything is sent. The returned versions of a call of several go
-  into a `uint[]` rented on the first one and indexed like the elements; a call of one keeps its field.
-  `Release`, in the `finally` of every call, returns both arrays cleared and drops the list, after
-  success, failure and cancellation; `IsIdle` is the test of it, and a test on a dedicated thread seeds
-  the pool's per-thread cache to prove the very array the call rented is back and empty.
-- **A collection that changes while the call runs.** The rule is the cheapest honest one: it must not.
-  A list read in place compares its `Count` with the one the call began with on every element it reads,
-  before the implicit transaction commits (so a change seen in time rolls the call back) and again at the
-  start of `Accept`. An element added or removed is therefore an `InvalidOperationException` ("changed
-  while the call was running"), and an element replaced in place with the same count is not detected,
-  which is the contract of a read-only list. A change seen only after an atomic batch applied (the one
-  place with no transaction to undo it) leaves the rows written and no version stored, so it discards the
-  session. Any other collection is copied when the call begins, and a later change to it is never seen.
-  Copying a list as well would close the case; the ADR keeps its decision that a list is used as it is.
+  entity in a field (a single write), or the references of the caller's collection copied once, at
+  admission, into an array rented from the shared pool, whatever the collection is: a list too, which
+  is enumerated and never read by index (round 1 of the review of slice 4; the first draft read a list
+  in place). The call then works only on the copy. A count that is negative, or does not match what the
+  enumeration gives (more or fewer elements), is an `InvalidOperationException` raised before anything
+  is sent; an enumerator that throws gives the array back, cleared, and its exception goes through the
+  call. The returned versions of a call of several go into a `uint[]` rented on the first one and
+  indexed like the elements; a call of one keeps its field. `Release`, in the `finally` of every call,
+  returns both arrays cleared, after success, failure and cancellation; `IsIdle` is the test of it, and
+  a test on a dedicated thread seeds the pool's per-thread cache to prove the very array the call
+  rented is back and empty.
+- **A collection that changes while the call runs** has no effect on the call. Round 1 replaced the
+  rule of the first draft (a list read in place, its `Count` compared on every read, "must not change"):
+  it detected an element added or removed and not one replaced, and a lazy projection or a replaced
+  element made the call write an instance other than the one it verified. With the copy there is no
+  rule left to break: elements added, removed or replaced after the call began are not seen, the rows
+  written and the versions accepted are those of the copy, and a change cannot leave an atomic batch
+  applied with nothing accepted. The instance twice in one call is still not detected (see above).
 - **What a failure of `Accept` leaves.** The versions are accepted one element at a time after the commit;
   a converter that throws for the third leaves the first two advanced, and the session is discarded
   (the rows are committed and the instances cannot be trusted), like a single write that applied and

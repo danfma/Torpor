@@ -39,13 +39,6 @@ internal abstract class StatelessWrites : WriteSource
     public PendingWrite WriteAt(int index) => new(this, index, _kind, ChangesOf(_kind));
 
     /// <summary>
-    /// Throws when the collection of the call changed since it was admitted. Checked before the
-    /// implicit transaction commits, so a change seen in time undoes the call.
-    /// </summary>
-    /// <exception cref="System.InvalidOperationException">The collection changed while the call ran.</exception>
-    public abstract void EnsureUnchanged();
-
-    /// <summary>
     /// Moves the held entities to what the database now holds, once the statements succeeded and the
     /// implicit transaction, if the call began one, committed: the one place a version is advanced or
     /// accepted, for every element of the call.

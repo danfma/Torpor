@@ -12,6 +12,7 @@ using Torpor.Sql.Providers;
 using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Testing.Sessions;
 using Torpor.Tests.Sessions.ReadOnly;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.Stateless;
 
@@ -22,6 +23,12 @@ namespace Torpor.Tests.Sessions.Stateless;
 /// </summary>
 public sealed class StatelessMultipleElementsTests
 {
+    private static readonly string TenantCall = $"Add<Guid>({StatelessWorld.Tenant})";
+
+    private static readonly string ForeignCall = $"Add<Guid>({StatelessWorld.Foreign})";
+
+    private static readonly string NoTenantCall = $"Add<Guid>({Guid.Empty})";
+
     [Test]
     [MatrixDataSource]
     public async Task AnEmptyCollectionDoesNothingAndOpensNoConnection(
@@ -218,19 +225,20 @@ public sealed class StatelessMultipleElementsTests
 
     [Test]
     [MatrixDataSource]
-    public async Task AReadOnlyListIsReadByIndexAsItIsAndNeverCopied(
+    public async Task AListIsCopiedThroughItsEnumeratorOnceAndNeverReadByIndex(
         [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
+        [Matrix(WriteBatching.None, WriteBatching.InTransaction)] WriteBatching batching,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
     )
     {
-        var world = new StatelessWorld(batching: WriteBatching.InTransaction);
+        var world = new StatelessWorld(batching: batching);
         await using var session = world.Open();
-        var list = new IndexedOnly<Crate>(StatelessData.Crates(3));
+        var list = new EnumeratedList<Crate>(StatelessData.Crates(3));
 
         await session.Run(api, many, list);
 
         await Assert.That(world.Texts).Count().IsEqualTo(3);
-        await Assert.That(list.Indexed).IsGreaterThan(0);
+        await Assert.That(list.Enumerations).IsEqualTo(1);
     }
 
     [Test]
@@ -254,19 +262,47 @@ public sealed class StatelessMultipleElementsTests
     [Test]
     [MatrixDataSource]
     public async Task ACollectionThatMisreportsItsCountIsRefusedBeforeAnythingIsSent(
-        [Matrix(2, 4)] int reported,
+        [Matrix(-1, 2, 4)] int reported,
+        [Matrix(true, false)] bool isList,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
     )
     {
         var world = new StatelessWorld();
         await using var session = world.Open();
         var source = ((StatelessSession)session).WritesOf<Crate>();
-        var crates = new Enumerated<Crate>(StatelessData.Crates(3), reported);
+        var crates = Reporting(isList, reported);
 
         await Assert
             .That(async () => await session.UpdateMultiple(api, crates))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("reported");
+
+        await Assert.That(world.Driver.Events).IsEqualTo("");
+        await Assert.That(world.Texts).IsEmpty();
+        await Assert.That(source.IsIdle).IsTrue();
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task AnEnumeratorThatThrowsFailsTheCallWithItsOwnExceptionAndSendsNothing(
+        [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld();
+        await using var session = world.Open();
+        var source = ((StatelessSession)session).WritesOf<Crate>();
+        var crates = new Faulting<Crate>(
+            StatelessData.Crates(3),
+            after: 2,
+            new FormatException("The enumerator broke.")
+        );
+
+        await Assert
+            .That(async () => await session.Run(api, many, crates))
+            .Throws<FormatException>()
+            .WithMessageContaining("The enumerator broke.");
 
         await Assert.That(world.Driver.Events).IsEqualTo("");
         await Assert.That(source.IsIdle).IsTrue();
@@ -304,9 +340,58 @@ public sealed class StatelessMultipleElementsTests
 
     [Test]
     [MatrixDataSource]
-    public async Task ACollectionThatChangesSizeWhileItIsBoundIsRefusedAndNothingIsApplied(
-        [Matrix(Change.Grow, Change.Shrink)] Change change,
-        [Matrix(WriteBatching.None, WriteBatching.InTransaction)] WriteBatching batching,
+    public async Task AListThatBuildsAnElementOnEveryReadWritesTheOnesItVerified(
+        [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
+        [Matrix(WriteBatching.None, WriteBatching.InTransaction, WriteBatching.Atomic)]
+            WriteBatching batching,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld(tenanted: true, batching: batching);
+        await using var session = world.Open();
+        var projected = new Projected<TenantBasket>(3, index => TenantBasket.Create(index + 1));
+
+        await session.Run(api, many, projected);
+
+        await Assert.That(world.Binder.Calls.Count(call => call == TenantCall)).IsEqualTo(3);
+        await Assert.That(world.Binder.Calls).DoesNotContain(NoTenantCall);
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task AnElementReplacedWhileTheCallBindsNeverTakesThePlaceOfTheOneVerified(
+        [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
+        [Matrix(WriteBatching.None, WriteBatching.InTransaction, WriteBatching.Atomic)]
+            WriteBatching batching,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld(tenanted: true, batching: batching);
+        await using var session = world.Open();
+        var baskets = new List<TenantBasket>
+        {
+            TenantBasket.Create(1),
+            TenantBasket.Create(2),
+            TenantBasket.Create(3),
+        };
+        var originals = baskets.ToList();
+
+        world.Binder.WhileBinding = () =>
+            baskets[1] = TenantBasket.Create(2, StatelessWorld.Foreign);
+
+        await session.Run(api, many, baskets);
+
+        await Assert.That(world.Binder.Calls.Count(call => call == TenantCall)).IsEqualTo(3);
+        await Assert.That(world.Binder.Calls).DoesNotContain(ForeignCall);
+        await Assert.That(originals.All(basket => basket.Tenant == StatelessWorld.Tenant)).IsTrue();
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task AChangeToTheCollectionAfterTheCallBeganHasNoEffectOnTheCall(
+        [Matrix(Change.Grow, Change.Shrink, Change.Replace, Change.Clear)] Change change,
+        [Matrix(WriteBatching.None, WriteBatching.InTransaction, WriteBatching.Atomic)]
+            WriteBatching batching,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
     )
     {
@@ -314,80 +399,53 @@ public sealed class StatelessMultipleElementsTests
         await using var session = world.Open();
         var source = ((StatelessSession)session).WritesOf<Crate>();
         var crates = StatelessData.Crates(3);
+        var originals = crates.ToList();
+        var late = new Crate(90, "late") { Version = 100 };
+        var changing = Once(() => Apply(change, crates, late));
 
-        // Each statement is sent as it is bound without batches, so the first one is out already.
-        Action changing = () => Apply(change, crates);
-
+        // Bound, sent and committed: the collection changes at each of the steps the call goes through.
         world.Binder.WhileBinding = changing;
         world.AfterSend = changing;
+        world.Driver.OnExecute = changing;
 
-        await Assert
-            .That(async () => await session.UpdateMultiple(api, crates))
-            .Throws<InvalidOperationException>()
-            .WithMessageContaining("changed while");
+        await session.UpdateMultiple(api, crates);
 
+        await Assert.That(world.Texts).Count().IsEqualTo(3);
+        await Assert.That(world.Binder.Calls).DoesNotContain("Add<Int32>(90)");
         await Assert
-            .That(
-                crates
-                    .Where(crate => crate.Id != 9)
-                    .All(crate => crate.Version == 3 + (2 * crate.Id))
-            )
-            .IsTrue();
-        await Assert.That(world.Driver.Rollbacks).IsEqualTo(1);
-        await Assert.That(world.Driver.Commits).IsEqualTo(0);
+            .That(originals.Select(crate => crate.Version))
+            .IsEquivalentTo([6, 8, 10], CollectionOrdering.Matching);
+        await Assert.That(late.Version).IsEqualTo(100);
+        await Assert.That(world.Driver.Commits).IsEqualTo(1);
+        await Assert.That(world.Driver.Rollbacks).IsEqualTo(0);
         await Assert.That(source.IsIdle).IsTrue();
         await Assert.That(session.State).IsEqualTo(SessionState.Open);
     }
 
     [Test]
-    [Arguments(SessionApi.Sync)]
-    [Arguments(SessionApi.Async)]
-    public async Task ACollectionThatChangesSizeWhileTheBatchRunsIsSeenBeforeTheCommitAndUndone(
-        SessionApi api
+    [MatrixDataSource]
+    public async Task AChangeToAnArrayAfterTheCallBeganHasNoEffectOnTheCall(
+        [Matrix(WriteBatching.None, WriteBatching.InTransaction)] WriteBatching batching,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
     )
     {
-        var world = new StatelessWorld(batching: WriteBatching.InTransaction);
+        var world = new StatelessWorld(batching: batching);
         await using var session = world.Open();
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessData.Crates(3).ToArray();
+        var originals = crates.ToList();
+        var late = new Crate(90, "late") { Version = 100 };
+        var changing = Once(() => crates[0] = late);
 
-        world.Driver.OnExecute = () => crates.Add(new Crate(9, "late"));
+        world.Binder.WhileBinding = changing;
+        world.AfterSend = changing;
+        world.Driver.OnExecute = changing;
 
-        await Assert
-            .That(async () => await session.UpdateMultiple(api, crates))
-            .Throws<InvalidOperationException>()
-            .WithMessageContaining("changed while");
-
-        await Assert.That(world.Driver.Rollbacks).IsEqualTo(1);
-        await Assert.That(world.Driver.Commits).IsEqualTo(0);
-        await Assert.That(crates.Take(3).Select(crate => crate.Version)).IsEquivalentTo([5, 7, 9]);
-        await Assert.That(session.State).IsEqualTo(SessionState.Open);
-    }
-
-    [Test]
-    [Arguments(SessionApi.Sync)]
-    [Arguments(SessionApi.Async)]
-    public async Task ACollectionThatChangesSizeWhileAnAtomicBatchRunsIsSeenAfterItAppliedAndFaultsTheSession(
-        SessionApi api
-    )
-    {
-        var world = new StatelessWorld(batching: WriteBatching.Atomic);
-        await using var session = world.Open();
-        var totes = StatelessData.Totes(3);
-
-        world.Driver.Returned.AddRange([100u, 101u, 102u]);
-        world.Driver.OnExecute = () => totes.Add(new Tote(9, "late"));
+        await session.UpdateMultiple(api, crates);
 
         await Assert
-            .That(async () => await session.InsertMultiple(api, totes))
-            .Throws<InvalidOperationException>()
-            .WithMessageContaining("changed while");
-
-        // The batch applied on its own: nothing could undo it, and no version was stored.
-        await Assert.That(world.Texts).Count().IsEqualTo(3);
-        await Assert
-            .That(totes.Take(3).Select(tote => tote.RowVersion))
-            .IsEquivalentTo([7u, 8u, 9u]);
-        await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+            .That(originals.Select(crate => crate.Version))
+            .IsEquivalentTo([6, 8, 10], CollectionOrdering.Matching);
+        await Assert.That(late.Version).IsEqualTo(100);
     }
 
     [Test]
@@ -400,7 +458,7 @@ public sealed class StatelessMultipleElementsTests
         var world = new StatelessWorld(batching: batching);
         await using var session = world.Open();
         var crates = new HashSet<Crate>(StatelessData.Crates(3));
-        var originals = crates.ToList();
+        var originals = crates.OrderBy(crate => crate.Id).ToList();
 
         world.Binder.WhileBinding = () => crates.Add(new Crate(9, "late"));
         world.AfterSend = () => crates.Clear();
@@ -408,7 +466,9 @@ public sealed class StatelessMultipleElementsTests
         await session.UpdateMultiple(api, crates);
 
         await Assert.That(world.Texts).Count().IsEqualTo(3);
-        await Assert.That(originals.Select(crate => crate.Version)).IsEquivalentTo([6, 8, 10]);
+        await Assert
+            .That(originals.Select(crate => crate.Version))
+            .IsEquivalentTo([6, 8, 10], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -420,7 +480,8 @@ public sealed class StatelessMultipleElementsTests
             Outcome.FailsToBind,
             Outcome.FailsToSend,
             Outcome.IsCancelled,
-            Outcome.Misreports
+            Outcome.Misreports,
+            Outcome.FailsToEnumerate
         )]
             Outcome outcome,
         [Matrix(WriteBatching.None, WriteBatching.InTransaction)] WriteBatching batching,
@@ -446,6 +507,8 @@ public sealed class StatelessMultipleElementsTests
     {
         Grow,
         Shrink,
+        Replace,
+        Clear,
     }
 
     public enum Outcome
@@ -456,6 +519,7 @@ public sealed class StatelessMultipleElementsTests
         FailsToSend,
         IsCancelled,
         Misreports,
+        FailsToEnumerate,
     }
 
     private static Rented RunAndRent(Outcome outcome, WriteBatching batching, SessionApi api)
@@ -466,10 +530,16 @@ public sealed class StatelessMultipleElementsTests
         using var cancelling = new CancellationTokenSource();
 
         var source = ((StatelessSession)session).WritesOf<Tote>();
-        var totes =
-            outcome == Outcome.Misreports
-                ? new Enumerated<Tote>(StatelessData.Totes(3), reported: 2)
-                : new Enumerated<Tote>(StatelessData.Totes(3));
+        IReadOnlyCollection<Tote> totes = outcome switch
+        {
+            Outcome.Misreports => new Enumerated<Tote>(StatelessData.Totes(3), reported: 2),
+            Outcome.FailsToEnumerate => new Faulting<Tote>(
+                StatelessData.Totes(3),
+                after: 2,
+                new FormatException("The enumerator broke.")
+            ),
+            _ => new Enumerated<Tote>(StatelessData.Totes(3)),
+        };
 
         // The pool hands a thread back the array it returned last: seeded here, it is the one the
         // call rents, and the one it must return.
@@ -566,15 +636,47 @@ public sealed class StatelessMultipleElementsTests
 
     private static bool NoTenant(TenantBasket basket) => basket.Tenant == Guid.Empty;
 
-    private static void Apply(Change change, List<Crate> crates)
+    private static IReadOnlyCollection<Crate> Reporting(bool isList, int reported) =>
+        isList
+            ? new EnumeratedList<Crate>(StatelessData.Crates(3), reported)
+            : new Enumerated<Crate>(StatelessData.Crates(3), reported);
+
+    private static Action Once(Action action)
     {
-        if (change == Change.Grow)
+        var done = false;
+
+        return () =>
         {
-            crates.Add(new Crate(9, "late"));
-        }
-        else if (crates.Count > 2)
+            if (done)
+            {
+                return;
+            }
+
+            done = true;
+            action();
+        };
+    }
+
+    private static void Apply(Change change, List<Crate> crates, Crate late)
+    {
+        switch (change)
         {
-            crates.RemoveAt(crates.Count - 1);
+            case Change.Grow:
+                crates.Add(late);
+
+                break;
+            case Change.Shrink:
+                crates.RemoveAt(crates.Count - 1);
+
+                break;
+            case Change.Replace:
+                crates[0] = late;
+
+                break;
+            default:
+                crates.Clear();
+
+                break;
         }
     }
 
@@ -585,47 +687,4 @@ public sealed class StatelessMultipleElementsTests
         Tote?[] Elements,
         uint[] Versions
     );
-
-    /// <summary>A list that can only be read by index: copying it is a failure.</summary>
-    private sealed class IndexedOnly<T>(List<T> items) : IReadOnlyList<T>
-    {
-        public int Indexed { get; private set; }
-
-        public int Count => items.Count;
-
-        public T this[int index]
-        {
-            get
-            {
-                Indexed++;
-
-                return items[index];
-            }
-        }
-
-        public IEnumerator<T> GetEnumerator() =>
-            throw new InvalidOperationException("A list is read by index, never copied.");
-
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-    }
-
-    /// <summary>A collection that is not a list: it counts how often it is enumerated.</summary>
-    private sealed class Enumerated<T>(List<T> items, int? reported = null) : IReadOnlyCollection<T>
-    {
-        public int Enumerations { get; private set; }
-
-        public Action? WhileEnumerating { get; init; }
-
-        public int Count => reported ?? items.Count;
-
-        public IEnumerator<T> GetEnumerator()
-        {
-            Enumerations++;
-            WhileEnumerating?.Invoke();
-
-            return items.GetEnumerator();
-        }
-
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-    }
 }
