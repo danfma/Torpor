@@ -163,9 +163,10 @@ internal struct BatchWriteChecks
     /// Checks the outcome of each remembered write in batch order: its affected rows when they are
     /// checked, then the version it returned. The first failure wins.
     /// </summary>
+    /// <param name="autocommit">Whether the batch already committed outside a user or implicit transaction.</param>
     /// <exception cref="StaleObjectStateException">A checked write affected no row.</exception>
-    /// <exception cref="InvalidOperationException">A write that must return a version returned none.</exception>
-    public readonly void Verify()
+    /// <exception cref="InvalidOperationException">A write that must return a version returned none, or a returned version failed conversion after commit.</exception>
+    public readonly void Verify(bool autocommit = false)
     {
         for (var index = 0; index < _count; index++)
         {
@@ -178,12 +179,23 @@ internal struct BatchWriteChecks
 
             if (entry.ReturnsVersion)
             {
-                entry.Write.Tracker.VerifyReturnedVersion(
-                    entry.Write,
-                    entry.Affected,
-                    entry.Returned,
-                    entry.Version
-                );
+                try
+                {
+                    entry.Write.Tracker.VerifyReturnedVersion(
+                        entry.Write,
+                        entry.Affected,
+                        entry.Returned,
+                        entry.Version
+                    );
+                }
+                catch (Exception failure)
+                    when (autocommit
+                        && entry.Returned
+                        && failure is not StaleObjectStateException and not OutOfMemoryException
+                    )
+                {
+                    throw AutocommitOutcome.AppliedVersionConversionFailed(failure);
+                }
             }
         }
     }

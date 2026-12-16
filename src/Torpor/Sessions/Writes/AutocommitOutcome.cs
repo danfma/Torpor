@@ -63,6 +63,17 @@ internal readonly struct AutocommitOutcome
     /// </summary>
     public void DiscardApplied() => _discardSession();
 
+    /// <summary>
+    /// The error after an autocommit write committed and returned a generated version, but its value
+    /// converter threw when validating it (ADR-0030): the session was discarded first because the
+    /// write is already committed.
+    /// </summary>
+    public static InvalidOperationException AppliedVersionConversionFailed(Exception inner) =>
+        new(
+            "An autocommit write committed and returned a generated version, but its value converter failed. Because the write already committed, the session cannot retry or undo it and must be discarded.",
+            inner
+        );
+
     private bool IsServerError(Exception failure)
     {
         try

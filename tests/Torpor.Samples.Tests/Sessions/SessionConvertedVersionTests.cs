@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Npgsql.Scenarios.RowVersions;
+using Torpor.Samples.Tests.RowVersions;
 using Torpor.Samples.Tests.Sessions.Fakes;
 using Torpor.Sessions;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Queries.Criteria;
+using Torpor.Sql.Providers;
 using Torpor.Testing.Publishing.RowVersions;
 using Torpor.Testing.Sessions;
 
@@ -503,6 +505,229 @@ public sealed class SessionConvertedVersionTests
                 .IsEqualTo($"String:second | Guid:{Id} | Int32:{unchecked((int)HighXmin)}");
             await Assert.That(xminNote.RowVersion).IsEqualTo(HighXmin + 1);
         }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task CounterConverterFailureOnUpdateSendsNoSqlAndLeavesSessionUsable(
+        SessionApi api
+    )
+    {
+        var scenario = EdgeScenario();
+
+        scenario.Database.ReturnsRow([("id", Id), ("body", "initial"), ("version", 2)]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var note = (await session.Get<CappedNote, Guid>(api, Id))!;
+
+        await Assert.That(note.Version).IsEqualTo(new CappedRevision(2));
+
+        note.Edit("edited");
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<ArgumentOutOfRangeException>();
+
+        // Preparation threw before SQL: only the initial SELECT ran, the session stays open, and Clear works.
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+        await Assert.That(note.Version).IsEqualTo(new CappedRevision(2));
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+        session.Clear();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task NullableCounterConverterFailureOnSeedSendsNoSqlAndLeavesSessionUsable(
+        SessionApi api
+    )
+    {
+        var scenario = EdgeScenario();
+        var note = new RejectSeedNote(Id, "draft");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(note);
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<ArgumentOutOfRangeException>();
+
+        await Assert.That(scenario.Database.Commands).IsEmpty();
+        await Assert.That(note.Version).IsNull();
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+        session.Clear();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GeneratedVersionConverterFailureInTransactionRejectsFlushBeforeCommit(
+        SessionApi api
+    )
+    {
+        var implicitScenario = EdgeScenario();
+        var first = new CappedXminNote(Id, "first");
+        var second = new CappedXminNote(
+            Guid.Parse("7f9619ff-8b86-d011-b42d-00c04fc964ff"),
+            "second"
+        );
+
+        implicitScenario.Database.ReturnsVersions(10u, HighXmin);
+
+        await using (var session = implicitScenario.Factory.OpenSession())
+        {
+            session.Add(first);
+            session.Add(second);
+
+            await Assert
+                .That(async () => await session.Flush(api))
+                .Throws<ArgumentOutOfRangeException>();
+
+            await Assert.That(implicitScenario.Database.Persisted).IsEmpty();
+            await Assert.That(implicitScenario.Database.Events).Contains("rollback");
+            await Assert.That(implicitScenario.Database.Events).DoesNotContain("commit");
+            await Assert.That(first.Version).IsNull();
+            await Assert.That(second.Version).IsNull();
+            await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+            session.Clear();
+        }
+
+        var txScenario = EdgeScenario();
+        var inTx = new CappedXminNote(Id, "in-tx");
+
+        txScenario.Database.ReturnsVersions(HighXmin);
+
+        await using (var session = txScenario.Factory.OpenSession())
+        await using (var transaction = await session.Begin(api))
+        {
+            session.Add(inTx);
+
+            await Assert
+                .That(async () => await session.Flush(api))
+                .Throws<ArgumentOutOfRangeException>();
+
+            await Assert.That(inTx.Version).IsNull();
+            await Assert
+                .That(async () => await transaction.Commit(api))
+                .Throws<InvalidOperationException>();
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GeneratedVersionConverterFailureInAutocommitFaultsSessionWithClearError(
+        SessionApi api
+    )
+    {
+        var singleScenario = EdgeScenario();
+        var single = new CappedXminNote(Id, "single");
+
+        singleScenario.Database.ReturnsVersions(HighXmin);
+
+        await using (var session = singleScenario.Factory.OpenSession())
+        {
+            session.Add(single);
+
+            var error = await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>();
+
+            await Assert.That(error!.InnerException).IsTypeOf<ArgumentOutOfRangeException>();
+            await Assert.That(single.Version).IsNull();
+            await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+
+            await Assert.That(() => session.Clear()).ThrowsExactly<InvalidOperationException>();
+            await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>();
+        }
+
+        var batchScenario = EdgeScenario(WriteBatching.Atomic);
+        var first = new CappedXminNote(Id, "first");
+        var second = new CappedXminNote(
+            Guid.Parse("7f9619ff-8b86-d011-b42d-00c04fc964ff"),
+            "second"
+        );
+
+        batchScenario.Database.ReturnsVersions(10u, HighXmin);
+
+        await using (var session = batchScenario.Factory.OpenSession())
+        {
+            session.Add(first);
+            session.Add(second);
+
+            var error = await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>();
+
+            await Assert.That(error!.InnerException).IsTypeOf<ArgumentOutOfRangeException>();
+            await Assert.That(first.Version).IsNull();
+            await Assert.That(second.Version).IsNull();
+            await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+            await Assert.That(() => session.Clear()).ThrowsExactly<InvalidOperationException>();
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task NonDeterministicConverterFailureDuringAcceptFaultsSessionWithoutHalfState(
+        SessionApi api
+    )
+    {
+        var scenario = EdgeScenario();
+
+        scenario.Database.ReturnsRow([("id", Id), ("body", "initial"), ("version", 1)]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var note = (await session.Get<FlakyNote, Guid>(api, Id))!;
+
+        note.Edit("edited");
+
+        // Call 1 (pre-validation during BindUpdate) succeeds; call 2 (AdvanceVersion during accept) throws.
+        FlakyRevisionConverter.ArmFailureOnCall(2);
+
+        try
+        {
+            var error = await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>();
+
+            await Assert.That(error!.InnerException).IsTypeOf<InvalidOperationException>();
+            await Assert.That(error.InnerException!.Message).Contains("non-deterministic failure");
+            await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+
+            var clearError = await Assert
+                .That(() => session.Clear())
+                .ThrowsExactly<InvalidOperationException>();
+
+            await Assert.That(clearError!.Message).Contains("must be discarded");
+            await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>()
+                .WithMessageContaining("must be discarded");
+        }
+        finally
+        {
+            FlakyRevisionConverter.Disarm();
+        }
+    }
+
+    private static SessionScenario EdgeScenario(WriteBatching? batching = null) =>
+        new(register: RegisterEdge, batching: batching);
+
+    private static void RegisterEdge(MappingCatalog catalog)
+    {
+        catalog.Add<CappedNotePersistence, CappedNote, Guid, CappedNoteSnapshot>();
+        catalog.Add<RejectSeedNotePersistence, RejectSeedNote, Guid, RejectSeedNoteSnapshot>();
+        catalog.Add<CappedXminNotePersistence, CappedXminNote, Guid, CappedXminNoteSnapshot>();
+        catalog.Add<FlakyNotePersistence, FlakyNote, Guid, FlakyNoteSnapshot>();
     }
 
     private static async ValueTask<IList<T>> List<T>(ICriteria<T> criteria, SessionApi api)

@@ -292,9 +292,17 @@ public sealed class ConvertedVersionMappingTests
             .That(acceptGenerated)
             .Contains($"Accessors.OptionalRowVersion(entity) = {rowFromProvider}(version);");
 
-        var acceptInserted = Between(persistence, ".AcceptInsertedVersion(", ".AttachLoaders(");
+        var acceptInserted = Between(
+            persistence,
+            ".AcceptInsertedVersion(",
+            ".VerifyGeneratedVersion("
+        );
 
         await Assert.That(acceptInserted).DoesNotContain("OptionalRowVersion");
+
+        var verifyGenerated = Between(persistence, ".VerifyGeneratedVersion(", ".AttachLoaders(");
+
+        await Assert.That(verifyGenerated).Contains($"_ = {rowFromProvider}(version);");
         await Assert.That(columns).DoesNotContain("OptionalRowVersion");
 
         await Assert
@@ -340,6 +348,7 @@ public sealed class ConvertedVersionMappingTests
 
         await Assert.That(insert).Contains("if (Accessors.OptionalRevision(entity) is { } value2)");
         await Assert.That(insert).Contains($"sink.Add<long>({revToProvider}(value2));");
+        await Assert.That(insert).Contains($"_ = {revFromProvider}(1L);");
         await Assert.That(insert).Contains("sink.Add<long>(1L);");
 
         var update = Between(persistence, ".BindUpdate(", ".BindVersion(");
@@ -347,7 +356,9 @@ public sealed class ConvertedVersionMappingTests
         await Assert.That(update).Contains("if (Accessors.OptionalRevision(entity) is { } next2)");
         await Assert
             .That(update)
-            .Contains($"sink.Add<long>(unchecked({revToProvider}(next2) + 1));");
+            .Contains($"var nextValue2 = unchecked({revToProvider}(next2) + 1);");
+        await Assert.That(update).Contains($"_ = {revFromProvider}(nextValue2);");
+        await Assert.That(update).Contains("sink.Add<long>(nextValue2);");
         await Assert.That(update).Contains("sink.AddNull<long>();");
 
         var bindVersion = Between(persistence, ".BindVersion(", ".AdvanceVersion(");
@@ -366,7 +377,11 @@ public sealed class ConvertedVersionMappingTests
                 $"Accessors.OptionalRevision(entity) = {revFromProvider}(unchecked({revToProvider}(current) + 1));"
             );
 
-        var acceptInserted = Between(persistence, ".AcceptInsertedVersion(", ".AttachLoaders(");
+        var acceptInserted = Between(
+            persistence,
+            ".AcceptInsertedVersion(",
+            ".VerifyGeneratedVersion("
+        );
 
         await Assert
             .That(acceptInserted)
@@ -374,6 +389,10 @@ public sealed class ConvertedVersionMappingTests
         await Assert
             .That(acceptInserted)
             .Contains($"Accessors.OptionalRevision(entity) = {revFromProvider}(1L);");
+
+        var verifyGenerated = Between(persistence, ".VerifyGeneratedVersion(", ".AttachLoaders(");
+
+        await Assert.That(verifyGenerated).DoesNotContain("FromProvider");
 
         await Assert
             .That(columns)
@@ -415,8 +434,10 @@ public sealed class ConvertedVersionMappingTests
         await Assert
             .That(update)
             .Contains(
-                $"sink.Add<long>(unchecked({revToProvider}(Accessors.Revision(entity)) + 1));"
+                $"var nextValue2 = unchecked({revToProvider}(Accessors.Revision(entity)) + 1);"
             );
+        await Assert.That(update).Contains($"_ = {revFromProvider}(nextValue2);");
+        await Assert.That(update).Contains("sink.Add<long>(nextValue2);");
         await Assert.That(update).DoesNotContain("AddNull");
 
         var advance = Between(persistence, ".AdvanceVersion(", ".AcceptGeneratedVersion(");
@@ -427,7 +448,11 @@ public sealed class ConvertedVersionMappingTests
                 $"Accessors.Revision(entity) = {revFromProvider}(unchecked({revToProvider}(Accessors.Revision(entity)) + 1));"
             );
 
-        var acceptInserted = Between(persistence, ".AcceptInsertedVersion(", ".AttachLoaders(");
+        var acceptInserted = Between(
+            persistence,
+            ".AcceptInsertedVersion(",
+            ".VerifyGeneratedVersion("
+        );
 
         await Assert.That(acceptInserted).DoesNotContain("Revision");
     }
@@ -457,7 +482,11 @@ public sealed class ConvertedVersionMappingTests
 
         await Assert.That(advance).Contains("unchecked { Accessors.OptionalInt(entity)++; }");
 
-        var acceptInserted = Between(persistence, ".AcceptInsertedVersion(", ".AttachLoaders(");
+        var acceptInserted = Between(
+            persistence,
+            ".AcceptInsertedVersion(",
+            ".VerifyGeneratedVersion("
+        );
 
         await Assert.That(acceptInserted).Contains("if (Accessors.OptionalInt(entity) is null)");
         await Assert.That(acceptInserted).Contains("Accessors.OptionalInt(entity) = 1;");
@@ -490,7 +519,7 @@ public sealed class ConvertedVersionMappingTests
         var acceptInserted = Between(
             Persistence(run),
             ".AcceptInsertedVersion(",
-            ".AttachLoaders("
+            ".VerifyGeneratedVersion("
         );
 
         await Assert.That(Ids(run)).IsEmpty();

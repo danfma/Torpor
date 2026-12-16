@@ -783,6 +783,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             );
         }
 
+        TPersistence.VerifyGeneratedVersion(version);
+
         var versions = _returnedVersions;
 
         if (versions is null || write.Index >= versions.Length)

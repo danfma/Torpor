@@ -1265,6 +1265,16 @@ internal sealed class Session
             _trackers.AcceptWrites();
             _cascade?.Accepted();
         }
+        catch (Exception failure) when (failure is not OutOfMemoryException)
+        {
+            Discard();
+            FailFlush();
+
+            throw new InvalidOperationException(
+                "The flush committed, but accepting its written entries failed, so the session's tracked state may no longer match the database. The session must be discarded.",
+                failure
+            );
+        }
         finally
         {
             _walkingEntries--;

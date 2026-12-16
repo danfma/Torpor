@@ -174,11 +174,17 @@ internal sealed class AutocommitStatement : WriteExecution
                 outcome.Version
             );
         }
-        catch (InvalidOperationException failure) when (failure is not StaleObjectStateException)
+        catch (Exception failure)
+            when (failure is not StaleObjectStateException and not OutOfMemoryException)
         {
             target.Autocommit.DiscardApplied();
 
-            throw;
+            if (!outcome.Returned && failure is InvalidOperationException)
+            {
+                throw;
+            }
+
+            throw AutocommitOutcome.AppliedVersionConversionFailed(failure);
         }
     }
 }

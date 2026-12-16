@@ -252,6 +252,10 @@ public sealed class GeneratedVersionTrackerTests
         public static void AcceptGeneratedVersion(Widget entity, uint version) =>
             entity.RowVersion = version;
 
+        public static void AcceptInsertedVersion(Widget entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
+
         public static void AttachLoaders(
             Widget entity,
             AssociationLoaders loaders,

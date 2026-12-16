@@ -184,9 +184,10 @@ internal sealed class AtomicBatch : WriteExecution
     {
         try
         {
-            VerifyAndRelease(ref checks);
+            VerifyAndRelease(ref checks, autocommit: true);
         }
-        catch (InvalidOperationException failure) when (failure is not StaleObjectStateException)
+        catch (Exception failure)
+            when (failure is not StaleObjectStateException and not OutOfMemoryException)
         {
             target.Autocommit.DiscardApplied();
 

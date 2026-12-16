@@ -196,6 +196,8 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteAcceptInsertedVersion();
         _code.Line();
+        WriteVerifyGeneratedVersion();
+        _code.Line();
         WriteAttachLoaders();
         WriteCascadeCollections();
         _code.Line();
@@ -689,6 +691,15 @@ internal sealed class PersistenceEmitter
                 _code.Line($"{column.Map.BindValue(column.Map.ToProviderValue(local))};");
                 _code.Close();
                 _code.Open("else");
+
+                if (column.Map.Conversion is not null)
+                {
+                    // Validate seed conversion before sending SQL so a throwing converter never commits an INSERT.
+                    _code.Line(
+                        $"_ = {column.Map.ReadValue(CounterSeed(column.Map), _map.Table.Display)};"
+                    );
+                }
+
                 _code.Line($"{column.Map.BindValue(CounterSeed(column.Map))};");
                 _code.Close();
 
@@ -776,7 +787,20 @@ internal sealed class PersistenceEmitter
                     var next = $"unchecked({version.Map.ToProviderValue(local)} + 1)";
 
                     _code.Open($"if ({version.Value} is {{ }} {local})");
-                    _code.Line($"{version.Map.BindValue(next)};");
+
+                    if (version.Map.Conversion is not null)
+                    {
+                        var nextValue = "nextValue" + version.Ordinal;
+
+                        _code.Line($"var {nextValue} = {next};");
+                        _code.Line($"_ = {version.Map.ReadValue(nextValue, _map.Table.Display)};");
+                        _code.Line($"{version.Map.BindValue(nextValue)};");
+                    }
+                    else
+                    {
+                        _code.Line($"{version.Map.BindValue(next)};");
+                    }
+
                     _code.Close();
                     _code.Open("else");
                     _code.Line($"{version.Map.BindNull()};");
@@ -786,7 +810,18 @@ internal sealed class PersistenceEmitter
                 {
                     var next = $"unchecked({version.Map.ToProviderValue(version.Value)} + 1)";
 
-                    _code.Line($"{version.Map.BindValue(next)};");
+                    if (version.Map.Conversion is not null)
+                    {
+                        var nextValue = "nextValue" + version.Ordinal;
+
+                        _code.Line($"var {nextValue} = {next};");
+                        _code.Line($"_ = {version.Map.ReadValue(nextValue, _map.Table.Display)};");
+                        _code.Line($"{version.Map.BindValue(nextValue)};");
+                    }
+                    else
+                    {
+                        _code.Line($"{version.Map.BindValue(next)};");
+                    }
                 }
             });
 
@@ -964,6 +999,26 @@ internal sealed class PersistenceEmitter
                 $"{version.Value} = {version.Map.ReadValue(CounterSeed(version.Map), _map.Table.Display)};"
             );
             _code.Close();
+        }
+
+        _code.Close();
+    }
+
+    /// <summary>
+    /// Verifies before commit that a returned generated version converts cleanly (ADR-0030); empty
+    /// for every unconverted, counter or unversioned entity, which the JIT inlines away.
+    /// </summary>
+    private void WriteVerifyGeneratedVersion()
+    {
+        _code.Line(InheritDoc);
+        _code.Open($"static void {Contract}.VerifyGeneratedVersion(uint version)");
+
+        if (
+            _versionColumn is { IsGenerated: true } generated
+            && generated.Map.Conversion is not null
+        )
+        {
+            _code.Line($"_ = {generated.Map.ReadValue("version", _map.Table.Display)};");
         }
 
         _code.Close();

@@ -277,8 +277,12 @@ inside one).
    reference that holds only `Unloaded(key)` has no tenant to check.
 2. `BindInsert` binds every mapped column in shape order (the generated version excluded, ADR-0016),
    into `EntityStatements.Insert`.
-3. A generated version comes back through `RETURNING` and is stored with `AcceptGeneratedVersion`
-   once the statement succeeded. A counter version is inserted as the instance holds it.
+3. A generated version comes back through `RETURNING`, is checked with `VerifyGeneratedVersion`
+   before commit (or right after execution in autocommit, faulting the session if conversion fails
+   there), and is stored with `AcceptGeneratedVersion` once the statement succeeded. A counter
+   version is inserted as the instance holds it (or seed `1` when nullable and `null`), and calls
+   `AcceptInsertedVersion` after the statement succeeded, preserving any already non-null value so a
+   failed insert leaves a `null` counter `null`.
 4. **Collections are ignored**: no member is inserted, no bag is attached (`AttachLoaders` is not
    called, so the instance keeps the list the domain gave it). **References are written, not
    cascaded**: the target's key goes into the foreign key column, whether the field holds
@@ -426,9 +430,12 @@ returns, and nothing is pending afterwards.
   | `UpdateMultiple`, `DeleteMultiple`, two or more | `BatchInTransaction` in the implicit transaction: a checked write's 0 rows must undo the others (`FlushProfile.HasCheckedWrite`) | `BatchInTransaction` |
   | any, provider without batches (`WriteBatching.None`) | `StatementsInTransaction` in the implicit transaction | `StatementsInTransaction` |
 
-- **All or nothing outside a transaction**, in memory too: versions are advanced and generated ones
-  stored only after the whole call succeeded, as a flush accepts its writes. A failure leaves every
-  instance as it was; the outcome rules of Decision 3 apply to the call as a whole.
+- **All or nothing outside a transaction**, in memory too: counter versions call
+  `AcceptInsertedVersion` after `InsertMultiple` succeeds and `AdvanceVersion` after
+  `UpdateMultiple` succeeds, and generated ones call `VerifyGeneratedVersion` before commit (or fault
+  after an atomic autocommit failure) and `AcceptGeneratedVersion` only after the whole call
+  succeeded, as a flush accepts its writes. A failure leaves every instance as it was; the outcome
+  rules of Decision 3 apply to the call as a whole.
 - **One batch per call.** The flush sends all its writes in one `DbBatch` today (`WriteExecution.Fill`
   has no chunk size), and Npgsql takes thousands of statements in one batch. A chunk size (a
   parameter, or Hibernate's JDBC batch size) is not offered (question 2, decided); chunks would
@@ -870,7 +877,9 @@ where there is one):
 - **Unit tests** (`tests/Torpor.Tests/Sessions/Stateless/`, the scripted driver of
   `tests/Torpor.Tests/Sessions/Fakes/`), sync and async for every call: the statement text and
   parameters of `Insert`, `Update` (every updatable column, version checked, tenant appended) and
-  `Delete`; version advance and `xmin` acceptance only after success; 0 rows stale for update and
+  `Delete`; `Insert` followed by `Update` with a `null` counter version (`AcceptInsertedVersion` sets
+  seed `1` after success, leaving it `null` on failure, and `Update` checks `1` and advances to `2`);
+  version advance and `xmin` acceptance only after success; 0 rows stale for update and
   delete, instance unchanged; the key-owning child refused; collections ignored on insert and
   update, no cascade on delete; the failure table of Decision 3 row by row (server error, stale,
   unknown outcome, client failure before send, failed commit, rollback), outside, inside and over a

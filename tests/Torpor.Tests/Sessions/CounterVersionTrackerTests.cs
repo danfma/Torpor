@@ -220,6 +220,8 @@ public sealed class CounterVersionTrackerTests
             entity.Version ??= 1;
         }
 
+        public static void VerifyGeneratedVersion(uint version) { }
+
         public static void AttachLoaders(
             Widget entity,
             AssociationLoaders loaders,
@@ -295,6 +297,8 @@ public sealed class CounterVersionTrackerTests
         public static void AcceptGeneratedVersion(Widget entity, uint version) { }
 
         public static void AcceptInsertedVersion(Widget entity) => entity.AcceptedInsertCalls++;
+
+        public static void VerifyGeneratedVersion(uint version) { }
 
         public static void AttachLoaders(
             Widget entity,
@@ -380,6 +384,8 @@ public sealed class CounterVersionTrackerTests
         public static void AcceptGeneratedVersion(Widget entity, uint version) { }
 
         public static void AcceptInsertedVersion(Widget entity) => entity.AcceptedInsertCalls++;
+
+        public static void VerifyGeneratedVersion(uint version) { }
 
         public static void AttachLoaders(
             Widget entity,

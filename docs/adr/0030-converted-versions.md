@@ -36,8 +36,11 @@
   - [ADR-0004](0004-dialect-binding-and-runtime-contract.md), Slice 4: the Npgsql binder types a
     `uint` as `xid` (Decision 2).
   - [ADR-0029](0029-schema-validation.md), Decision 5: `uint` is accepted on an `xid` column only.
-  - `IEntityPersistence` gains a `static virtual` member with an empty default
-    (`AcceptInsertedVersion`), so no implementer breaks.
+  - [ADR-0033](0033-stateless-session.md): `Insert` and `InsertMultiple` call `AcceptInsertedVersion`
+    after a successful write (Decision 2 and Decision 4), and generated versions call
+    `VerifyGeneratedVersion` before commit or before acceptance.
+  - `IEntityPersistence` gains `static abstract` members `AcceptInsertedVersion` and
+    `VerifyGeneratedVersion`, implemented by generated and hand-written persistence types.
 - **Evidence:** the code at `3f5fe01` (`origin/main`): `src/Torpor/Mapping/{ClassMapping,
   VersionMapping,NullableColumnConversion}.cs`, `src/Torpor/Conversion/{ProviderTypes,
   CoreNullableConversions,ValueConversions}.cs`, `src/Torpor/Sessions/IEntityPersistence.cs`,
@@ -220,17 +223,31 @@ Every path of the Context's list goes through the converter, in the generated co
 | `Hydrate`, `Refresh` (`EntityRefresh.Full`), `RefreshVersion` (`EntityRefresh.Version`) | The provider value is read and converted; NULL is null for a nullable member. |
 | `MatchesRowVersion` | The row's version, read as hydration reads it, compared with the member in the member's type; a null member never matches. |
 | `Capture` | The snapshot keeps the member, never compared (`Changes` skips the version). |
-| `BindInsert` | A counter binds `ToProvider(member)`, or the seed for a null member; a generated version is skipped. |
-| `BindUpdate`, `BindVersion` | A counter's next value is `ToProvider(member) + 1` in the provider type, its current value `ToProvider(member)`; a generated version binds `int4` holding the bits of `ToProvider(member)`. A null member binds the NULL of that type. |
+| `BindInsert` | A counter binds `ToProvider(member)`, or validates `FromProvider(seed)` and binds the seed for a null member; a generated version is skipped. |
+| `BindUpdate`, `BindVersion` | A counter's next value is `ToProvider(member) + 1` in the provider type, validated with `FromProvider(nextValue)` before binding when converted, and its current value is `ToProvider(member)`; a generated version binds `int4` holding the bits of `ToProvider(member)`. A null member binds the NULL of that type. |
 | `AdvanceVersion` | A converted counter becomes `FromProvider(ToProvider(member) + 1)`; a null member stays null. An unconverted one is incremented as today (`int?` with the lifted `++`). |
 | `AcceptGeneratedVersion` | The member becomes `FromProvider(version)`. |
-| **`AcceptInsertedVersion`** (new) | A nullable counter that is null takes `FromProvider(seed)`; empty for every other entity. |
+| **`AcceptInsertedVersion`** (new) | Called on every accepted insert of a counter-versioned entity: preserves a non-null version and assigns `FromProvider(seed)` when a nullable counter is null; empty for non-nullable counters, generated versions and unversioned entities. |
+| **`VerifyGeneratedVersion`** (new) | Validates `FromProvider(version)` before a write commits (or right after execution in autocommit); empty for unconverted, counter and unversioned entities. |
 
-- **`IEntityPersistence.AcceptInsertedVersion(TEntity entity)`** is a `static virtual` member with
-  an empty default body, so hand-written implementers do not break. Generated persistence always
-  implements it. `EntityTracker.AcceptWrites` calls it for each accepted `Inserting` entry of a
-  counter-versioned type (a cached flag, like `_isVersionGenerated`), before the snapshot. An
-  unversioned or generated-version entity pays one flag test per accepted insert.
+- **`IEntityPersistence.AcceptInsertedVersion(TEntity entity)`** and
+  **`IEntityPersistence.VerifyGeneratedVersion(uint version)`** are `static abstract` members, like
+  `AdvanceVersion` and `AcceptGeneratedVersion`, so an omitted implementation fails at compile time.
+  `EntityTracker.AcceptWrites` calls `AcceptInsertedVersion` for each accepted `Inserting` entry of
+  a counter-versioned type (a cached flag, like `_isVersionGenerated`), before the snapshot;
+  `EntityTracker.VerifyReturnedVersion` calls `VerifyGeneratedVersion` before storing the returned
+  version. An unversioned or unconverted entity pays nothing for validation (JIT-inlined empty
+  bodies) and one flag test per accepted insert.
+- **Converter failure safety (Decision 5 rule):** a value converter throwing in `BindInsert` (seed)
+  or `BindUpdate` (next counter) sends no SQL, keeps the session `Open`, and leaves entries
+  untouched. A generated-version converter throwing in `VerifyGeneratedVersion` inside an implicit
+  or explicit transaction rolls back / marks the transaction rollback-only before commit; in an
+  autocommit single statement or `AtomicBatch` (where the write already committed), the session
+  becomes `Faulted` via `AutocommitOutcome.DiscardApplied()` with an `InvalidOperationException`
+  wrapping the converter failure. `IValueConverter` documents that `ToProvider` and `FromProvider`
+  must be deterministic and side-effect-free; if a converter still throws during `Session.AcceptWrites`
+  after commit, the session transitions to `Faulted` (`Discard()` + `FailFlush()`) with an
+  `InvalidOperationException` wrapping the failure, never leaving half-accepted entries.
 - **Nothing else in the runtime changes.** The pending slots and `IncrementOutcome` keep the `uint`
   the database returned; `LockMode.Force`, the owner guard of ADR-0024, the refresh of ADR-0023 and
   the locked read of ADR-0020 reach the member only through the members above.
