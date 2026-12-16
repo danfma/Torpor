@@ -200,6 +200,59 @@ public sealed class TenantResolverFactoryTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ScopeRecoversWhenTenantIsSetAfterAFailedResolution(bool databaseRouting)
+    {
+        await using var template = Source();
+        await using var route = Source();
+        var routes = new RecordingRoutes(NpgsqlProvider.Create(route));
+        var services = new ServiceCollection();
+
+        services.AddScoped(_ => new FixedTenant { Tenant = default });
+
+        services.AddTorpor(
+            NpgsqlProvider.Create(template),
+            databaseRouting ? _ => { } : TorporMappings.AddTo,
+            options =>
+            {
+                if (databaseRouting)
+                {
+                    options.TenantIsolation = TenantIsolation.Database(routes);
+                }
+
+                options.TenantResolver = scope => scope.GetRequiredService<FixedTenant>();
+            }
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        var resolver = scope.ServiceProvider.GetRequiredService<FixedTenant>();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("valid tenant");
+        await Assert.That(resolver.Calls).IsEqualTo(1);
+        await Assert.That(routes.Resolved).IsEmpty();
+
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        resolver.Tenant = tenant;
+
+        var session = scope.ServiceProvider.GetRequiredService<ISession>();
+        var repeated = scope.ServiceProvider.GetRequiredService<ISession>();
+
+        await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
+        await Assert.That(repeated).IsSameReferenceAs(session);
+        await Assert.That(resolver.Calls).IsEqualTo(2);
+
+        if (databaseRouting)
+        {
+            await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant });
+        }
+    }
+
+    [Test]
     [Arguments(true)]
     [Arguments(false)]
     public async Task RootResolutionIsRefusedWithoutCallingTheFactory(bool validateScopes)
@@ -342,7 +395,8 @@ public sealed class TenantResolverFactoryTests
 
     private sealed class FixedTenant(TenantIdentifier? tenant = null) : ITenantResolver
     {
-        public TenantIdentifier Tenant { get; } = tenant ?? TenantIdentifier.From(Guid.NewGuid());
+        public TenantIdentifier Tenant { get; set; } =
+            tenant ?? TenantIdentifier.From(Guid.NewGuid());
         public int Calls { get; private set; }
 
         public TenantIdentifier ResolveTenant()

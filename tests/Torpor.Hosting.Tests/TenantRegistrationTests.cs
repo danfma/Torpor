@@ -324,6 +324,57 @@ public sealed class TenantRegistrationTests
     }
 
     [Test]
+    public async Task RegisteredResolverReturningNullFailsClosedWithClearError()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => null!);
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        await Assert.That(provider.GetRequiredService<SessionFactory>().RequiresTenant).IsTrue();
+
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("Tenant-enabled AddTorpor requires a scoped ITenantResolver");
+    }
+
+    [Test]
+    public async Task ScopeRecoversWhenTenantIsSetAfterAFailedResolution()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => new ScopeTenant { Tenant = default });
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        var resolver = (ScopeTenant)scope.ServiceProvider.GetRequiredService<ITenantResolver>();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("valid tenant");
+        await Assert.That(resolver.Calls).IsEqualTo(1);
+
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        resolver.Tenant = tenant;
+
+        var session = scope.ServiceProvider.GetRequiredService<ISession>();
+        var repeated = scope.ServiceProvider.GetRequiredService<ISession>();
+
+        await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
+        await Assert.That(repeated).IsSameReferenceAs(session);
+        await Assert.That(resolver.Calls).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task StartupDoesNotResolveAScopedTenant()
     {
         await using var source = Source();
@@ -391,7 +442,7 @@ public sealed class TenantRegistrationTests
 
     private sealed class ScopeTenant : ITenantResolver
     {
-        public TenantIdentifier Tenant { get; } = TenantIdentifier.From(Guid.NewGuid());
+        public TenantIdentifier Tenant { get; set; } = TenantIdentifier.From(Guid.NewGuid());
         public int Calls { get; private set; }
 
         public TenantIdentifier ResolveTenant()
