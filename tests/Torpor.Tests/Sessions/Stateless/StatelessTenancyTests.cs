@@ -214,4 +214,23 @@ public sealed class StatelessTenancyTests
         await Assert.That(pallet.Tenant).IsEqualTo(Tenant);
         await Assert.That(pallet.Version).IsEqualTo(9);
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnUnsetTenantFilledBeforeTheSendStaysFilledWhenTheWriteFails(SessionApi api)
+    {
+        var world = new StatelessWorld(tenanted: true);
+        await using var session = world.Open();
+        var basket = TenantBasket.Create(1);
+
+        world.Driver.ExecuteFailure = StatelessWorld.Rejected;
+
+        await Assert
+            .That(async () => await session.Insert(api, basket))
+            .Throws<System.Data.Common.DbException>();
+
+        await Assert.That(basket.Tenant).IsEqualTo(Tenant);
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
 }

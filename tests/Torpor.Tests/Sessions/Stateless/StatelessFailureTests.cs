@@ -130,6 +130,112 @@ public sealed class StatelessFailureTests
     }
 
     [Test]
+    [Arguments(Place.OwnTransaction, SessionApi.Sync, SessionState.Open, true)]
+    [Arguments(Place.OwnTransaction, SessionApi.Async, SessionState.Open, true)]
+    [Arguments(Place.Supplied, SessionApi.Sync, SessionState.Faulted, false)]
+    [Arguments(Place.Supplied, SessionApi.Async, SessionState.Faulted, false)]
+    public async Task ARefusedCallWhileTheServerRejectsAWriteDoesNotEraseItsSend(
+        Place place,
+        SessionApi api,
+        SessionState expected,
+        bool rollbackOnly
+    )
+    {
+        var world = new StatelessWorld();
+        await using var scene = await Scene.Open(world, place, api);
+        var refused = default(InvalidOperationException);
+
+        world.Driver.ExecuteFailure = () =>
+        {
+            refused = Overlap(scene.Session, api);
+
+            return StatelessWorld.Rejected();
+        };
+
+        await Assert
+            .That(async () => await scene.Session.Insert(api, new Crate(1, "first")))
+            .Throws<System.Data.Common.DbException>();
+
+        await Assert.That(refused?.Message).Contains("still executing");
+        await scene.AssertSettled(expected, rollbackOnly, api);
+    }
+
+    [Test]
+    [Arguments(Place.OwnTransaction, SessionApi.Sync, SessionState.Open, true)]
+    [Arguments(Place.OwnTransaction, SessionApi.Async, SessionState.Open, true)]
+    [Arguments(Place.Supplied, SessionApi.Sync, SessionState.Faulted, false)]
+    [Arguments(Place.Supplied, SessionApi.Async, SessionState.Faulted, false)]
+    public async Task ARefusedCallFromAConverterAfterTheSendDoesNotEraseItEither(
+        Place place,
+        SessionApi api,
+        SessionState expected,
+        bool rollbackOnly
+    )
+    {
+        var world = new StatelessWorld { Affected = 0 };
+        await using var scene = await Scene.Open(world, place, api);
+        var refused = default(InvalidOperationException);
+
+        world.AfterSend = () => refused = Overlap(scene.Session, api);
+
+        await Assert
+            .That(async () => await scene.Session.Update(api, new Crate(1, "first")))
+            .Throws<StaleObjectStateException>();
+
+        await Assert.That(refused?.Message).Contains("still executing");
+        await scene.AssertSettled(expected, rollbackOnly, api);
+    }
+
+    [Test]
+    [Arguments(Place.Outside, SessionApi.Sync, SessionState.Faulted, false)]
+    [Arguments(Place.Outside, SessionApi.Async, SessionState.Faulted, false)]
+    [Arguments(Place.OwnTransaction, SessionApi.Sync, SessionState.Open, true)]
+    [Arguments(Place.OwnTransaction, SessionApi.Async, SessionState.Open, true)]
+    [Arguments(Place.Supplied, SessionApi.Sync, SessionState.Faulted, false)]
+    [Arguments(Place.Supplied, SessionApi.Async, SessionState.Faulted, false)]
+    public async Task AProviderThatReportsNoRowCountLeavesAnUnknownOutcome(
+        Place place,
+        SessionApi api,
+        SessionState expected,
+        bool rollbackOnly
+    )
+    {
+        var world = new StatelessWorld { Affected = -1 };
+        await using var scene = await Scene.Open(world, place, api);
+        var crate = new Crate(1, "title") { Version = 5 };
+
+        await Assert
+            .That(async () => await scene.Session.Update(api, crate))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("did not report the rows affected");
+
+        await scene.AssertSettled(expected, rollbackOnly, api);
+        await Assert.That(crate.Version).IsEqualTo(5);
+    }
+
+    /// <summary>Calls the session from inside a statement it is executing, which it refuses.</summary>
+    private static InvalidOperationException? Overlap(IStatelessSession session, SessionApi api)
+    {
+        try
+        {
+            if (api == SessionApi.Sync)
+            {
+                session.Insert(new Marker(9));
+            }
+            else
+            {
+                _ = session.InsertAsync(new Marker(9)).AsTask();
+            }
+        }
+        catch (InvalidOperationException refused)
+        {
+            return refused;
+        }
+
+        return null;
+    }
+
+    [Test]
     [Arguments(Place.Outside, SessionApi.Sync, SessionState.Open, false)]
     [Arguments(Place.Outside, SessionApi.Async, SessionState.Open, false)]
     [Arguments(Place.OwnTransaction, SessionApi.Sync, SessionState.Open, true)]

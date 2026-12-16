@@ -26,9 +26,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     private readonly AutocommitOutcome _autocommit;
     private readonly StatelessWriteSources _writes;
 
-    private IUserTransaction? _transaction;
-    private bool _disposed;
-    private bool _discarded;
+    private SessionTransactions _transactions;
     private bool _sent;
 
     public StatelessSession(
@@ -49,14 +47,14 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
         _writes = new StatelessWriteSources(catalog, tenant);
-        _transaction = ownership.InitialTransaction(discard);
+        _transactions = new SessionTransactions(ownership.InitialTransaction(discard));
     }
 
     public TenantIdentifier? TenantIdentifier { get; }
 
     public SessionState State =>
-        _disposed ? SessionState.Closed
-        : _discarded ? SessionState.Faulted
+        _transactions.IsDisposed ? SessionState.Closed
+        : _transactions.IsDiscarded ? SessionState.Faulted
         : SessionState.Open;
 
     SessionConnection IWriteTarget.Connection => _connection;
@@ -68,7 +66,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
 
     // What a failure of the call is settled by: from here on the statement may have reached the server.
-    // Cleared at the start of every call, so the send of an earlier one never counts for a later one.
+    // Cleared once a call holds the guard, so the send of an earlier call never counts for a later one, and a call the guard refuses never erases the send of the one running.
     void IWriteTarget.BeforeSend() => _sent = true;
 
     /// <summary>
@@ -110,14 +108,8 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     public ISessionTransaction BeginTransaction()
     {
         ThrowIfUnusable();
-        _connection.Guard.ThrowIfReading();
-        _transaction?.RefuseBegin();
 
-        var transaction = new SessionTransaction(this, _connection, _connection.BeginTransaction());
-
-        _transaction = transaction;
-
-        return transaction;
+        return _transactions.Begin(this, _connection);
     }
 
     public async ValueTask<ISessionTransaction> BeginTransactionAsync(
@@ -125,63 +117,34 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     )
     {
         ThrowIfUnusable();
-        _connection.Guard.ThrowIfReading();
-        _transaction?.RefuseBegin();
+        _transactions.EnsureCanBegin(_connection);
         cancellationToken.ThrowIfCancellationRequested();
 
         var driverTransaction = await _connection
             .BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var transaction = new SessionTransaction(this, _connection, driverTransaction);
-
-        _transaction = transaction;
-
-        return transaction;
+        return _transactions.Begun(this, _connection, driverTransaction);
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        if (_transactions.IsDisposed)
         {
             return;
         }
 
-        // Refused while a statement executes (ADR-0006, Decision 11), as for ISession.
-        _connection.Guard.ThrowIfReading();
-        _disposed = true;
-
-        try
-        {
-            _transaction?.Dispose();
-        }
-        finally
-        {
-            _connection.Dispose();
-        }
+        _transactions.Dispose(_connection);
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed)
+        if (_transactions.IsDisposed)
         {
             return;
         }
 
-        _connection.Guard.ThrowIfReading();
-        _disposed = true;
-
-        try
-        {
-            if (_transaction is { } transaction)
-            {
-                await transaction.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            await _connection.DisposeAsync().ConfigureAwait(false);
-        }
+        await _transactions.DisposeAsync(_connection).ConfigureAwait(false);
     }
 
     // Nothing is pending, so a commit has nothing to flush.
@@ -193,22 +156,14 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     void ITransactionOwner.TransactionEnded(
         SessionTransaction transaction,
         TransactionOutcome outcome
-    )
-    {
-        _connection.Detach(transaction.Transaction);
-
-        if (ReferenceEquals(_transaction, transaction))
-        {
-            _transaction = null;
-        }
-
+    ) =>
         // No snapshot describes a write the database no longer holds, so an explicit rollback leaves
         // the session usable; only a commit or rollback of unknown outcome discards it.
-        if (outcome == TransactionOutcome.Unknown)
-        {
-            Discard();
-        }
-    }
+        _transactions.Ended(
+            _connection,
+            transaction,
+            discardsSession: outcome == TransactionOutcome.Unknown
+        );
 
     private void Write<TEntity>(WriteKind kind, TEntity entity)
         where TEntity : class
@@ -217,6 +172,9 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         var first = source.Begin(kind, entity);
 
         _connection.Guard.Enter();
+
+        // After the guard: a call it refuses must not erase what the running call already sent.
+        _sent = false;
 
         var applied = false;
 
@@ -232,7 +190,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         }
         catch
         {
-            Fail(applied);
+            Fail(source, applied);
 
             throw;
         }
@@ -268,6 +226,9 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     {
         _connection.Guard.Enter();
 
+        // After the guard: a call it refuses must not erase what the running call already sent.
+        _sent = false;
+
         var applied = false;
 
         try
@@ -284,7 +245,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         }
         catch
         {
-            Fail(applied);
+            Fail(source, applied);
 
             throw;
         }
@@ -306,8 +267,6 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         ThrowIfUnusable();
         ArgumentNullException.ThrowIfNull(entity);
 
-        _sent = false;
-
         var source = _writes.For<TEntity>();
 
         _connection.Guard.ThrowIfReading();
@@ -318,8 +277,8 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     private FlushProfile ProfileOf(StatelessWrites source) =>
         new(
             Several: source.Count > 1,
-            InTransaction: _transaction is not null,
-            HasCheckedWrite: false,
+            InTransaction: _transactions.Current is not null,
+            HasCheckedWrite: source.Kind.ChecksRows(),
             ReadsVersions: source.ReturnsVersion(source.Kind)
         );
 
@@ -331,31 +290,31 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     /// Outside one, the execution already settled a failed statement; only a write that applied and
     /// then could not be accepted leaves an outcome the session cannot use.
     /// </summary>
-    private void Fail(bool applied)
+    private void Fail(StatelessWrites source, bool applied)
     {
-        if (_transaction is { } transaction)
+        if (_transactions.Current is not null)
         {
             if (_sent)
             {
-                transaction.FailedInside();
+                _transactions.FailedInside();
             }
 
             return;
         }
 
-        if (applied)
+        if (applied || source.OutcomeUnknown)
         {
             _autocommit.DiscardApplied();
         }
     }
 
-    private void Discard() => _discarded = true;
+    private void Discard() => _transactions.Discard();
 
     private void ThrowIfUnusable()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        _transactions.ThrowIfDisposed(this);
 
-        if (_discarded)
+        if (_transactions.IsDiscarded)
         {
             throw MustBeDiscarded();
         }

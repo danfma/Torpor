@@ -23,6 +23,13 @@ internal abstract class StatelessWrites : WriteSource
     /// </summary>
     public abstract bool IsIdle { get; }
 
+    /// <summary>
+    /// Gets whether the call's statement was sent and what it did cannot be told: the provider reported
+    /// no row count for a checked write. Unlike a stale write (no row, a known outcome), it may have
+    /// applied.
+    /// </summary>
+    public abstract bool OutcomeUnknown { get; }
+
     /// <summary>Gets the kind of every write of the current call.</summary>
     public WriteKind Kind => _kind;
 

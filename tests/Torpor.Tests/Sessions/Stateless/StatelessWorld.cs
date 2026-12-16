@@ -68,9 +68,18 @@ internal sealed class StatelessWorld
     /// <summary>A failure that says nothing about whether the statement applied.</summary>
     public static Exception Unknown() => new TimeoutException("the statement timed out");
 
+    /// <summary>Gets or sets what runs once the driver was called, as the statement executes: a converter that calls back.</summary>
+    public Action? AfterSend { get; set; }
+
     private int Affect(DbCommand command)
     {
         Texts.Add(command.CommandText);
+
+        if (AfterSend is { } during)
+        {
+            AfterSend = null;
+            during();
+        }
 
         return Affected;
     }

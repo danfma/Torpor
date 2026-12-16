@@ -28,8 +28,8 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     private readonly EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOwnership> _writer;
 
     private TEntity? _entity;
-    private TId? _id;
     private uint? _returnedVersion;
+    private bool _outcomeUnknown;
 
     /// <summary>Initializes the source with the statements of the factory and the session's ownership.</summary>
     /// <param name="statements">The statements of the entity type.</param>
@@ -42,7 +42,11 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     }
 
     /// <inheritdoc />
-    public override bool IsIdle => _entity is null && _returnedVersion is null && Count == 0;
+    public override bool IsIdle =>
+        _entity is null && _returnedVersion is null && !_outcomeUnknown && Count == 0;
+
+    /// <inheritdoc />
+    public override bool OutcomeUnknown => _outcomeUnknown;
 
     /// <inheritdoc />
     public override PendingWrite Begin(WriteKind kind, TEntity entity)
@@ -70,7 +74,6 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
         }
 
         _entity = entity;
-        _id = TPersistence.IdOf(entity);
         Start(kind, count: 1);
 
         return WriteAt(0);
@@ -102,8 +105,22 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     /// <inheritdoc />
     public override void VerifyAffected(in PendingWrite write, int affected)
     {
+        bool foundNoRow;
+
+        try
+        {
+            foundNoRow = _writer.FoundNoRow(write.Kind, affected);
+        }
+        catch (InvalidOperationException)
+        {
+            // A provider that reports no row count says nothing about whether the write applied.
+            _outcomeUnknown = true;
+
+            throw;
+        }
+
         // The identifier is read only for the write that found no row.
-        if (_writer.FoundNoRow(write.Kind, affected))
+        if (foundNoRow)
         {
             throw TorporTelemetry.Raised(_writer.Stale(IdAt(write.Index)), typeof(TEntity));
         }
@@ -153,7 +170,7 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     public override void Release()
     {
         _entity = null;
-        _id = default;
+        _outcomeUnknown = false;
         _returnedVersion = null;
         End();
     }
@@ -224,10 +241,5 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
                 "The stateless write source holds no such element: it holds the one entity of the call that is running."
             );
 
-    private TId IdAt(int index) =>
-        index == 0 && _id is { } id
-            ? id
-            : throw new InvalidOperationException(
-                "The stateless write source holds no such element: it holds the one entity of the call that is running."
-            );
+    private TId IdAt(int index) => TPersistence.IdOf(EntityAt(index));
 }

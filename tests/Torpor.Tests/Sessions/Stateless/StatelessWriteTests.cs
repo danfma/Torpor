@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
+using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Testing.Sessions;
 using Torpor.Tests.Sessions.ReadOnly;
 
@@ -366,19 +367,25 @@ public sealed class StatelessWriteTests
     [Test]
     public async Task ACancelledTokenReturnsACancelledTaskAndSendsAndFillsNothing()
     {
-        var world = new StatelessWorld();
+        var world = new StatelessWorld(tenanted: true);
         await using var session = world.Open();
         using var cancelled = new CancellationTokenSource();
+        var inserted = TenantBasket.Create(1);
+        var updated = TenantBasket.Create(2);
+        var deleted = TenantBasket.Create(3);
 
         await cancelled.CancelAsync();
 
-        var insert = session.InsertAsync(new Marker(1), cancelled.Token);
-        var update = session.UpdateAsync(new Crate(1, "t"), cancelled.Token);
-        var delete = session.DeleteAsync(new Marker(1), cancelled.Token);
+        var insert = session.InsertAsync(inserted, cancelled.Token);
+        var update = session.UpdateAsync(updated, cancelled.Token);
+        var delete = session.DeleteAsync(deleted, cancelled.Token);
 
         await Assert.That(insert.IsCanceled).IsTrue();
         await Assert.That(update.IsCanceled).IsTrue();
         await Assert.That(delete.IsCanceled).IsTrue();
+        await Assert.That(inserted.Tenant).IsEqualTo(Guid.Empty);
+        await Assert.That(updated.Tenant).IsEqualTo(Guid.Empty);
+        await Assert.That(deleted.Tenant).IsEqualTo(Guid.Empty);
         await Assert.That(world.Driver.Events).IsEqualTo("");
         await Assert.That(session.State).IsEqualTo(SessionState.Open);
     }
@@ -397,15 +404,10 @@ public sealed class StatelessWriteTests
         await session.Update(api, crate);
         await session.Delete(api, crate);
 
-        var trackerFields = typeof(Torpor.Sessions.Stateless.StatelessSession)
-            .GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
-            .Where(field =>
-                typeof(EntityTracker).IsAssignableFrom(field.FieldType)
-                || field.FieldType == typeof(EntityTrackers)
-            );
+        var trackers = ReachableTrackers(session);
 
         await Assert.That(log).IsEmpty();
-        await Assert.That(trackerFields).IsEmpty();
+        await Assert.That(trackers).IsEmpty();
     }
 
     [Test]
@@ -464,6 +466,73 @@ public sealed class StatelessWriteTests
         await Assert.That(inner).IsNotNull();
         await Assert.That(inner!.Message).Contains("still executing");
         await Assert.That(world.Texts).Count().IsEqualTo(1);
+    }
+
+    /// <summary>
+    /// The trackers reachable from the session through the fields of the session's own objects (its
+    /// write sources and what they hold), which is where a tracker created by any call would be kept.
+    /// </summary>
+    private static List<object> ReachableTrackers(object root)
+    {
+        var found = new List<object>();
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var pending = new Queue<object>([root]);
+
+        while (pending.TryDequeue(out var current))
+        {
+            if (!seen.Add(current))
+            {
+                continue;
+            }
+
+            if (current is EntityTracker)
+            {
+                found.Add(current);
+            }
+
+            if (current is Array array)
+            {
+                foreach (var element in array)
+                {
+                    Visit(element, pending);
+                }
+
+                continue;
+            }
+
+            for (var type = current.GetType(); type is not null; type = type.BaseType)
+            {
+                foreach (
+                    var field in type.GetFields(
+                        BindingFlags.Instance
+                            | BindingFlags.NonPublic
+                            | BindingFlags.Public
+                            | BindingFlags.DeclaredOnly
+                    )
+                )
+                {
+                    if (!field.FieldType.IsValueType || !field.FieldType.IsPrimitive)
+                    {
+                        Visit(field.GetValue(current), pending);
+                    }
+                }
+            }
+        }
+
+        return found;
+    }
+
+    private static void Visit(object? value, Queue<object> pending)
+    {
+        if (
+            value is not null
+                && value.GetType().Namespace is { } space
+                && space.StartsWith("Torpor.Sessions", StringComparison.Ordinal)
+            || value is Array
+        )
+        {
+            pending.Enqueue(value!);
+        }
     }
 
     private static string Bound(StatelessWorld world) => string.Join("|", world.Binder.Calls);
