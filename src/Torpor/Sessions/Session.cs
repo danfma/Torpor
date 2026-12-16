@@ -843,7 +843,10 @@ internal sealed class Session
     ValueTask ITransactionOwner.FlushBeforeCommitAsync(CancellationToken cancellationToken) =>
         _flushPolicy.BeforeCommitAsync(this, cancellationToken);
 
-    void ITransactionOwner.TransactionEnded(SessionTransaction transaction, bool committed)
+    void ITransactionOwner.TransactionEnded(
+        SessionTransaction transaction,
+        TransactionOutcome outcome
+    )
     {
         _connection.Detach(transaction.Transaction);
 
@@ -852,7 +855,8 @@ internal sealed class Session
             _transaction = null;
         }
 
-        if (!committed)
+        // A unit of work keeps snapshots of writes the database no longer holds after a rollback.
+        if (outcome != TransactionOutcome.Committed)
         {
             Discard();
         }

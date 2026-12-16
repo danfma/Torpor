@@ -93,9 +93,31 @@ internal sealed class ScriptedDriver
 
     public int Rollbacks { get; private set; }
 
-    public void Commit() => Commits++;
+    /// <summary>Gets or sets a value indicating whether a commit throws, after it counts.</summary>
+    public bool FailsCommit { get; set; }
 
-    public void Rollback() => Rollbacks++;
+    /// <summary>Gets or sets a value indicating whether a rollback throws, after it counts.</summary>
+    public bool FailsRollback { get; set; }
+
+    public void Commit()
+    {
+        Commits++;
+
+        if (FailsCommit)
+        {
+            throw Failure("commit");
+        }
+    }
+
+    public void Rollback()
+    {
+        Rollbacks++;
+
+        if (FailsRollback)
+        {
+            throw Failure("rollback");
+        }
+    }
 
     public Action? BeforeCommandCreation { get; set; }
 

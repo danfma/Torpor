@@ -20,9 +20,9 @@ internal interface ITransactionOwner
 
     /// <summary>Reports that the transaction ended.</summary>
     /// <param name="transaction">The transaction.</param>
-    /// <param name="committed">
-    /// <see langword="true"/> if it committed; <see langword="false"/> if it rolled back or its
-    /// commit failed with an unknown outcome.
+    /// <param name="outcome">
+    /// Whether it committed, rolled back, or ended with an unknown outcome (a failed commit or a
+    /// failed rollback).
     /// </param>
-    void TransactionEnded(SessionTransaction transaction, bool committed);
+    void TransactionEnded(SessionTransaction transaction, TransactionOutcome outcome);
 }
