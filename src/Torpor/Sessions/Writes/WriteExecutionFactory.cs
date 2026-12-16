@@ -113,9 +113,14 @@ internal sealed class WriteExecutionFactory
         where TWrites : struct, IPendingWrites =>
         several switch
         {
-            SeveralWrites.AtomicBatch => AtomicBatch<TWrites>.Instance,
+            SeveralWrites.OneCommandEach => StatementsInTransaction<TWrites>.Instance,
             SeveralWrites.BatchInTransaction => BatchInTransaction<TWrites>.Instance,
-            _ => StatementsInTransaction<TWrites>.Instance,
+            SeveralWrites.AtomicBatch => AtomicBatch<TWrites>.Instance,
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(several),
+                several,
+                "Unknown way of sending several writes."
+            ),
         };
 
     /// <summary>

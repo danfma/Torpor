@@ -14,8 +14,8 @@ namespace Torpor.Sessions.Writes;
 /// </summary>
 /// <typeparam name="TWrites">
 /// The cursor that walks the writes, a struct. It is a parameter of the class, not of
-/// <c>Execute</c>: a generic virtual method is looked up at run time on Native AOT, and the flush
-/// calls it once per batch or statement (PR #73 measured that at +23.7% on a clean flush). A closed
+/// <c>Execute</c>, for simplicity and to keep a generic virtual method out of Native AOT, which
+/// looks one up at run time. This was chosen without measuring the generic virtual call. A closed
 /// class has ordinary virtual methods, at the price of one set of singletons per cursor type.
 /// </typeparam>
 /// <remarks>
