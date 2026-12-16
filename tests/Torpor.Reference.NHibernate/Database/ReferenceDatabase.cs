@@ -9,6 +9,7 @@ using Torpor.NHibernateReference.Audits;
 using Torpor.NHibernateReference.Baskets;
 using Torpor.NHibernateReference.Parcels;
 using Torpor.NHibernateReference.Shipments;
+using Torpor.NHibernateReference.Stateless;
 using Torpor.NHibernateReference.Versions;
 using TUnit.Core.Interfaces;
 
@@ -27,12 +28,17 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
     /// </summary>
     public const string Image = "postgres:18-alpine";
 
+    /// <summary>The <c>adonet.batch_size</c> of <see cref="BatchingStatelessSessions"/>.</summary>
+    public const int StatelessBatchSize = 5;
+
     private readonly PostgreSqlContainer _container = new PostgreSqlBuilder(Image).Build();
     private NpgsqlDataSource? _dataSource;
     private ISessionFactory? _sessions;
     private ISessionFactory? _shipmentSessions;
     private ISessionFactory? _ledgerSessions;
     private ISessionFactory? _auditSessions;
+    private ISessionFactory? _statelessSessions;
+    private ISessionFactory? _batchingStatelessSessions;
     private string? _connectionString;
 
     private readonly ConcurrentDictionary<string, Lazy<ISessionFactory>> _basketSessions = new();
@@ -52,6 +58,19 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
     /// <summary>Gets the NHibernate session factory of the immutable audit records, once initialized.</summary>
     public ISessionFactory AuditSessions =>
         _auditSessions ?? throw new InvalidOperationException("The database is not initialized.");
+
+    /// <summary>Gets the NHibernate session factory of the stateless-session observations, once initialized.</summary>
+    public ISessionFactory StatelessSessions =>
+        _statelessSessions
+        ?? throw new InvalidOperationException("The database is not initialized.");
+
+    /// <summary>
+    /// Gets the NHibernate session factory of the stateless-session observations with
+    /// <c>adonet.batch_size</c> set to <see cref="StatelessBatchSize"/>, once initialized.
+    /// </summary>
+    public ISessionFactory BatchingStatelessSessions =>
+        _batchingStatelessSessions
+        ?? throw new InvalidOperationException("The database is not initialized.");
 
     /// <summary>
     /// Gets the session factory of one basket mapping variant, creating its tables on first use. A
@@ -100,6 +119,13 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
 
         AuditMapping.ExportSchema(connectionString);
         _auditSessions = AuditMapping.BuildSessionFactory(connectionString);
+
+        StatelessMapping.ExportSchema(connectionString);
+        _statelessSessions = StatelessMapping.BuildSessionFactory(connectionString);
+        _batchingStatelessSessions = StatelessMapping.BuildSessionFactory(
+            connectionString,
+            StatelessBatchSize
+        );
     }
 
     /// <summary>Reads the column names NHibernate's schema export gave a table, in table order.</summary>
@@ -271,6 +297,8 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
             _shipmentSessions?.Dispose();
             _ledgerSessions?.Dispose();
             _auditSessions?.Dispose();
+            _statelessSessions?.Dispose();
+            _batchingStatelessSessions?.Dispose();
 
             foreach (var basketSessions in _basketSessions.Values)
             {

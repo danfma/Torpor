@@ -45,9 +45,10 @@
   `src/Torpor.Hosting/TorporServiceCollectionExtensions.cs`, `src/Torpor/Diagnostics/*`; ADR-0031 as
   committed on `origin/feat/session-evict` (`41aba5a`) and its implementation there (`6c0c0f0`); `docs/specification.md` §8 item 5.
   NHibernate and Hibernate behaviour quoted below is from their documentation and from memory of
-  their source, not observed: each item marked **to pin** is asserted by a reference test against
-  NHibernate 5.7.1 in slice 1 before the decision or deviation it supports is built, and each item
-  marked **to verify** is checked against the named source before the ADR is accepted. The phrases
+  their source unless it is marked **pinned**: a pinned item was observed on NHibernate 5.7.1 by a
+  reference test of slice 1 (`tests/Torpor.Reference.NHibernate/Stateless/`, 39 tests), and the
+  text says what was seen. Each item marked **to verify** is checked against the named source before
+  the ADR is accepted. The phrases
   quoted as "documented" (no cascade, collections ignored, data aliasing) are from the
   stateless-session section of NHibernate's batch-processing chapter, which repeats Hibernate's;
   their exact wording is **to verify**.
@@ -178,8 +179,8 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
 - **The verbs are NHibernate's** (`Insert`, `Update`, `Delete`, `Get`, `Refresh`), generic like
   `ISession.Add` and `Delete`, so the session finds the entity's persistence without reflection
   (an unmapped type, or a `TId` that is not the mapping's key, throws `InvalidOperationException`
-  as `ISession.Get` does). `Insert` returns nothing: NHibernate's returns the identifier it
-  generated (**to verify**), and Torpor's identifiers are assigned by the application.
+  as `ISession.Get` does). `Insert` returns nothing: NHibernate's returns the identifier
+  (**pinned**: the assigned one, boxed), and Torpor's identifiers are assigned by the application.
 - **Writes have an async form** because, unlike `ISession.Add` and `Delete`, each one is a round
   trip. The async methods follow `ISession`'s rule: usage errors (a disposed or faulted session,
   an unmapped type, a call while a statement of the session reads) throw from the call; every
@@ -303,12 +304,15 @@ inside one).
    affects no row.
 4. **0 rows throws `StaleObjectStateException`**, whatever the cause: a changed version, a deleted
    row, a row of another tenant or one hidden by row-level security, and also an update of a row
-   that never existed (NHibernate: **to pin**). The instance is left as it was.
+   that never existed (NHibernate 5.7.1, **pinned**: the same exception, versioned or not, for a row
+   deleted after the read and for an instance that never had a row). The instance is left as it was.
 5. After the statement succeeded, a counter version is advanced in memory (`AdvanceVersion`) and a
    generated one is stored (`AcceptGeneratedVersion`), so the next `Update` of the same instance
    checks the value the row now holds. NHibernate sets the next version on the instance before the
-   statement runs (**to pin**), which leaves a failed update's instance one version ahead
-   (Deviation 2).
+   statement runs (**pinned**: the instance already holds the next version when the statement is
+   generated, and after a stale failure it still holds it, 6 against a row at 9, having been read at
+   5), which leaves a failed update's instance one version ahead (Deviation 2). A second `Update` of
+   the same instance checks the version the first one wrote (5, then 6, then 7).
 6. An entity whose shape has no updatable column and no version (only key and tenant columns)
    cannot be updated: `InvalidOperationException` naming the entity, before any SQL. A versioned
    one sends the version-only update, as ADR-0024's guard does.
@@ -323,8 +327,13 @@ inside one).
 1. The tenant is filled or verified as in `Update`.
 2. `BindId(IdOf(entity))`, then `BindVersion` for a versioned entity, then the tenant, into
    `EntityStatements.Delete`. No row is read first.
-3. **0 rows throws `StaleObjectStateException`**, versioned or not (ADR-0019, Decision 6; NHibernate
-   for an unversioned delete: **to pin**).
+3. **0 rows throws `StaleObjectStateException`**, versioned or not (ADR-0019, Decision 6). NHibernate
+   5.7.1 is **pinned** to differ for an unversioned delete: it throws the base class
+   `StaleStateException` ("Unexpected row count: 0; expected: 1"), and `StaleObjectStateException`
+   (a subclass of it) only for a versioned one, and for an update of either kind. Torpor has no
+   `StaleStateException` and throws its one `StaleObjectStateException` in every case, as ADR-0019
+   decided for the flush; a port that catches NHibernate's base class catches the Torpor type
+   instead. The decision stands (Deviation 4).
 4. **No cascade of any kind.** Children are neither loaded nor deleted, orphans are not looked for.
    A parent whose children still reference it fails at the database (the foreign key), unless the
    schema itself cascades (`ON DELETE CASCADE`), which is the database's business.
@@ -334,7 +343,8 @@ no member for that column: the key is appended to its `INSERT` from the owner's 
 (`EntityTracker.BindOwnerKey`, `OwnerLinks.TryBind`), which only a unit of work holds. A stateless
 session cannot know it, so **`Insert` of such a child is refused** with `InvalidOperationException`
 naming the child and the owner's collection, before any SQL. Inserting the row with a `NULL` key
-(what NHibernate's stateless session would do if it ignores the collection, **to pin**) would
+(what NHibernate's stateless session does with it, **pinned**: it inserts the row with no key
+column, so the key is `NULL`, and raises nothing) would
 either fail on a `NOT NULL` column or write an orphan that no owner loads. `Update` and `Delete` of
 such a child are allowed: neither writes the owner key column (`EntityStatementSyntax.Update` sets
 mapped columns only; the delete is by the child's key). An overload that names the owner,
@@ -508,8 +518,12 @@ owner guards and the collection loaders' owner binding for a session that tracks
 `Index` of its writes would still have to name something other than an entry. Not recommended.
 
 **Rejected: NHibernate's `SetBatchSize`** (deferred batching: statements are queued and sent when
-the batch is full, or at some later point, **to pin**: when NHibernate 5.7.1's stateless session
-sends a partial batch). It brings back pending work and a flush point the caller does not see: a
+the batch is full, or at some later point; **pinned** on NHibernate 5.7.1: `SetBatchSize` throws
+`NotSupportedException` unless the factory sets `adonet.batch_size`, a factory that sets it batches
+without the call, a full batch leaves at the statement that fills it, and a partial one waits for
+the commit, for any read of the same session (it was found by `Get`), for `FlushBatcher`, or, with
+no transaction, for the disposal of the session: until then the rows are in no other connection's
+view). It brings back pending work and a flush point the caller does not see: a
 `Get` after an `Insert` may not find the row, a failure surfaces on an unrelated later call, and
 "each write runs immediately" (specification §8 item 5) no longer holds.
 
@@ -566,8 +580,11 @@ ADR-0032 keeps its tracker mode at `Writable` and `ReadOnly`. Consequences:
 ADR-0022 already makes this safe: reading the field never queries and never throws, the key is
 always readable, and there is nothing to load lazily, so nothing can fail after the session is
 gone. To get the target, the job calls `Get` with the key, or fetches the reference in its query.
-NHibernate returns an uninitialized proxy whose first access throws (**to pin**); Torpor's answer
-to spec question 3 is that a detached reference is the explicit `Unloaded(key)` state.
+NHibernate returns an uninitialized proxy whose first access throws (**pinned**:
+`SessionException`, "proxies cannot be fetched by a stateless session", not
+`LazyInitializationException`; with field access even the identifier getter throws, since the proxy
+cannot tell it from any other member); Torpor's answer to spec question 3 is that a detached
+reference is the explicit `Unloaded(key)` state.
 
 **Collections** get a detached bag: a `PersistentBag` whose loader belongs to no session that can
 load it. **Recommended: its first read throws `LazyInitializationException`**, with a message that
@@ -581,7 +598,11 @@ that has some, and an `ISession` that later receives the instance (through `Add`
 rebind that empty, apparently initialized list as the truth (ADR-0009, Decision 2). The recommended
 bag is uninitialized, and a bag of another session keeps that state when an `ISession` rebinds it
 (`PersistentBag.Rebound`), so there it simply loads. NHibernate documents that "collections are
-ignored by a stateless session"; what reading one does is **to pin**.
+ignored by a stateless session"; what reading one does is **pinned** on 5.7.1: the field holds an
+uninitialized `PersistentGenericBag`, and its first read (`Count`, enumeration) or `Add`, inverse
+side or not, throws `LazyInitializationException` ("failed to lazily initialize a collection of
+role: ...Dossier._sheets, no session or session was closed"), the same exception and rule as this
+decision's bag; `NHibernateUtil.Initialize` on it throws `HibernateException`.
 
 *The seam that makes it throw* is the bag's loader, not the session. `AttachLoaders` installs a
 `CollectionLoader<TChild>` in each bag, and the bag calls the loader's internal
@@ -749,24 +770,30 @@ where there is one):
 
 ## Deviations from NHibernate
 
-1. **`Insert` returns nothing** (NHibernate returns the generated identifier, **to verify**):
+1. **`Insert` returns nothing** (NHibernate returns the identifier, **pinned**: the assigned one):
    Torpor's identifiers are assigned by the application.
 2. **A version is advanced after the statement succeeds** (Decision 2, item 5). NHibernate sets the
-   next version on the instance before it runs the update (**to pin**).
+   next version on the instance before it runs the update (**pinned**, Decision 2, item 5).
 3. **Batching is explicit** (`InsertMultiple`, `UpdateMultiple`, `DeleteMultiple`); there is no
    `SetBatchSize` and no deferred statement (Decision 4).
 4. **Every update and delete is checked**, versioned or not, and an update of a missing row throws
-   `StaleObjectStateException` (**to pin**: NHibernate's unversioned stateless update and delete).
-5. **`Insert` of a key-owning collection's child is refused** (**to pin**: what NHibernate writes
-   into the key column of a unidirectional one-to-many child inserted statelessly).
-6. **A detached reference is `Unloaded(key)`**, never a proxy that throws (**to pin**: NHibernate's
-   stateless many-to-one).
+   `StaleObjectStateException` (**pinned**: NHibernate does the same for every update, and for a
+   versioned delete; its unversioned delete of a missing row throws the base `StaleStateException`).
+5. **`Insert` of a key-owning collection's child is refused** (**pinned**: NHibernate inserts it
+   with a `NULL` key column).
+6. **A detached reference is `Unloaded(key)`**, never a proxy that throws (**pinned**: NHibernate's
+   stateless many-to-one is a proxy whose read throws `SessionException`).
 7. **Reading a collection of a stateless entity throws `LazyInitializationException`** with a
-   message of its own (**to pin**: NHibernate's exception and when it is thrown), and a collection
-   fetch is refused (**to pin**: whether NHibernate initializes a collection fetched by a stateless
-   criteria or `join fetch`).
-8. **`Refresh` of a missing row throws `ObjectNotFoundException`** (**to pin**: NHibernate's
-   `UnresolvableObjectException` or its subclass).
+   message of its own (**pinned**: NHibernate throws the same exception on the first read or `Add`,
+   with its generic "no session or session was closed" text), and a collection fetch is refused
+   (**pinned**: NHibernate allows it, in a criteria with `SelectMode.Fetch` and in an HQL
+   `join fetch`, and the collection comes back initialized with its children; a many-to-one fetched
+   the same way is the real target, not a proxy. A difference the owner decided knowingly,
+   question 4).
+8. **`Refresh` of a missing row throws `ObjectNotFoundException`** (**pinned**: NHibernate throws
+   `UnresolvableObjectException` itself, "No row with the given identifier exists", and not its
+   subclass `ObjectNotFoundException`, for a row deleted after the read and for an instance that
+   never had one).
 9. **A supplied connection needs its transaction** (ADR-0018): NHibernate's
    `OpenStatelessSession(DbConnection)` takes a connection alone (**to verify**).
 10. **Only criteria and native SQL**; no HQL, `QueryOver` or LINQ, as for `ISession`.
@@ -861,8 +888,9 @@ where there is one):
 ## Test plan
 
 - **NHibernate reference tests first** (`tests/Torpor.Reference.NHibernate/Stateless/`, PostgreSQL
-  Testcontainers, NHibernate 5.7.1, the suite's recording driver), one test per item marked **to
-  pin**: `Insert` sends its statement before any commit and returns the identifier; `Update` sets
+  Testcontainers, NHibernate 5.7.1; a stateless session takes no interceptor, so the suite's
+  `TracingNpgsqlDriver` records its statements; **done in slice 1**, 39 tests, the results in the
+  text above), one test per item marked **to pin**: `Insert` sends its statement before any commit and returns the identifier; `Update` sets
   every column; a versioned `Update` increments the version, and when the instance holds the new
   value (before or after the statement, and after a stale failure); an update and a delete of a
   missing row, versioned and unversioned (exception type, and whether one is thrown); two `Get`s of
