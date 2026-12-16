@@ -185,8 +185,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
   (**pinned**: the assigned one, boxed), and Torpor's identifiers are assigned by the application.
 - **Writes have an async form** because, unlike `ISession.Add` and `Delete`, each one is a round
   trip. The async methods follow `ISession`'s rule: usage errors (a disposed or faulted session,
-  an unmapped type, a call while a statement of the session reads) throw from the call; every
-  other failure faults the returned task; a cancelled token returns a cancelled task and sends
+  a null entity, an unmapped type, a call while a statement of the session reads, and the refusals
+  of Decision 2 and their tenant checks: the key-owning child, `Mutable(false)`, nothing to update,
+  `TenantMismatchException`) throw from the call, because the call admits the entity before it
+  returns its task; every other failure faults the returned task; a cancelled token returns a cancelled task and sends
   nothing.
 - **`Refresh`** re-reads the entity's row into the instance (NHibernate has `Refresh(object)` and
   `Refresh(object, LockMode)`, **to verify**): `SelectById` (or `SelectByIdLocked`) by
@@ -307,7 +309,8 @@ inside one).
 4. **0 rows throws `StaleObjectStateException`**, whatever the cause: a changed version, a deleted
    row, a row of another tenant or one hidden by row-level security, and also an update of a row
    that never existed (NHibernate 5.7.1, **pinned**: the same exception, versioned or not, for a row
-   deleted after the read and for an instance that never had a row). The instance is left as it was.
+   deleted after the read and for an instance that never had a row). The instance is left as it was,
+   except that an unset tenant was filled before the statement and stays filled (item 2).
 5. After the statement succeeded, a counter version is advanced in memory (`AdvanceVersion`) and a
    generated one is stored (`AcceptGeneratedVersion`), so the next `Update` of the same instance
    checks the value the row now holds. NHibernate sets the next version on the instance before the
@@ -419,6 +422,10 @@ callback before commit is empty.
   what the session did to them: an advanced counter version, a stored `xmin`, a filled tenant. The
   rows do not. A job that rolls back and retries re-reads its instances (`Get` or `Refresh`)
   first. The guide says so where it introduces transactions of a stateless session.
+- **What a failed write leaves on the instance.** The version is not advanced and no generated version
+  is stored, since both wait for the statement to succeed. An unset tenant is the one exception: it is
+  filled before any SQL, as `ISession.Delete` fills it, and stays filled when the write fails or is
+  refused later (a refusal of a foreign tenant happens before the fill and changes nothing).
 - **One rule for rollback-only.** Every failure inside the session's own transaction makes it
   rollback-only, a `StaleObjectStateException` included, as for `ISession`'s flush, `Lock` and
   locked reads (`LockTransactionRule.FailTransaction`). A stale single write has applied nothing
@@ -450,7 +457,7 @@ returns, and nothing is pending afterwards.
 
 - **All or nothing outside a transaction**, in memory too: versions are advanced and generated ones
   stored only after the whole call succeeded, as a flush accepts its writes. A failure leaves every
-  instance as it was; the outcome rules of Decision 3 apply to the call as a whole.
+  instance as it was, but for an unset tenant filled before the send; the outcome rules of Decision 3 apply to the call as a whole.
 - **One batch per call.** The flush sends all its writes in one `DbBatch` today (`WriteExecution.Fill`
   has no chunk size), and Npgsql takes thousands of statements in one batch. A chunk size (a
   parameter, or Hibernate's JDBC batch size) is not offered (question 2, decided); chunks would
@@ -578,7 +585,13 @@ session open, while any later failure makes it rollback-only or faults the suppl
 transaction `AutocommitOutcome` settles it. Not yet built: the call of `AcceptInsertedVersion` that a
 null counter version needs after its insert (ADR-0030, #90); `StatelessWrites.AcceptInserted` is its
 one place. The single-write cursor yields no write after the first; the multiple calls (slice 4) extend
-the same source to several elements.
+the same source to several elements, and change `Write`, `SendAsync` and `Fail` with it: a call that
+begins the implicit transaction commits it before `Accept` and rolls it back when the call fails.
+#123 (ADR-0030) brings two members of the persistence this slice does not call yet:
+`VerifyGeneratedVersion`, to call before the returned version is kept, and `AcceptInsertedVersion`
+(above). The session and `Session` share their transaction lifecycle in the `SessionTransactions`
+struct (begin, dispose, the end of a transaction, the user's transaction, the disposed and discarded
+flags); each keeps its policy.
 
 **Alternative: the stateless source as a member of the full tracker** (an earlier draft): it has
 `TPersistence` in scope, but reaching it through `EntityTrackers.For` builds the entry table, the
@@ -978,8 +991,9 @@ where there is one):
   one-to-many child (what its key column receives); `Refresh` of a missing row; `SetBatchSize` and
   when a partial batch is sent; the session's usability after a rollback.
 - **Unit tests** (`tests/Torpor.Tests/Sessions/Stateless/`, the scripted driver of
-  `tests/Torpor.Tests/Sessions/Fakes/`; none written yet. The executions' `BeforeSendSignalTests` are
-  slice 1's), sync and async for every call: the statement text and
+  `tests/Torpor.Tests/Sessions/Fakes/`; written in slice 2 for the single writes, the opening and the
+  failure table, and for the multiple calls, the reads and the rest in their slices. The executions'
+  `BeforeSendSignalTests` are slice 1's), sync and async for every call: the statement text and
   parameters of `Insert`, `Update` (every updatable column, version checked, tenant appended) and
   `Delete`; version advance and `xmin` acceptance only after success; 0 rows stale for update and
   delete, instance unchanged; the key-owning child refused; collections ignored on insert and
