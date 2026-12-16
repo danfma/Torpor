@@ -457,7 +457,7 @@ The cost is one integer read on an identity-map hit of a type that has read-only
   flush's refusal of a changed collection of a read-only owner says so.
 - `SetReadOnly(entity, true)` on a new entity is allowed: the flush inserts it, and it is read-only
   afterwards.
-- A member added to a collection while its owner was read-only, and no row holds, is not cascaded
+- A member added to a collection while its owner was read-only, that no row holds, is not cascaded
   to after a promotion: the promotion records it as **unwritten**, so a later flush neither
   inserts it by cascade nor counts it as a change of the owner, and removing it changes nothing.
   A member added after the promotion is written as usual.
@@ -487,12 +487,15 @@ The cost is one integer read on an identity-map hit of a type that has read-only
   - **`session.Add(member)` on an unwritten member.** In an inverse collection the flush inserts
     it with the key its own reference to the owner holds. In a key-owning collection (ADR-0019)
     the flush links it to the owner whose collection holds it, as the cascade links a member it
-    admits. A flush always settles a bag that holds unwritten members, modified or not: a member
-    the session wrote leaves the unwritten ones and the queue of an unloaded bag, so deleting it,
+    admits. A flush settles a bag of a writable owner that holds unwritten members, modified or
+    not (one whose owner was made read-only again waits for the next promotion): a member the
+    session wrote leaves the unwritten ones and the queue of an unloaded bag, so deleting it,
     evicting it or moving it to another owner is not undone by a load, and removing it afterwards
     is a change. When the bag loads and its rows hold the member, it is no longer unwritten.
   - **Bags that keep no snapshot, and unloaded ones.** A bag without `DeleteOrphans` holds only its
-    unwritten members in the snapshot, and so does an unloaded one. A test flushes an unloaded bag
+    unwritten members in the snapshot, and so does an unloaded one. Such a bag cannot tell an
+    evicted member that has a row from one never written: if the member was evicted before the
+    promotion and the bag had changed, removing it does not move the owner's version. A test flushes an unloaded bag
     twice, and `Accepted` asserts the layout in Debug builds.
 - `SetReadOnly` is refused (`InvalidOperationException`) for an entry a flush is writing, the
   version-only update the flush sends for the owner of a changed collection (ADR-0024) included.
