@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
+using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
@@ -162,6 +165,28 @@ public sealed class StatelessOpeningTests
     }
 
     [Test]
+    [Arguments(ConnectionState.Open)]
+    [Arguments(ConnectionState.Closed)]
+    public async Task ABuilderChecksTheDriverTypeBeforeWhetherTheConnectionIsOpen(
+        ConnectionState state
+    )
+    {
+        var world = new StatelessWorld();
+        var (_, transaction) = Application(world.Driver);
+
+        await Assert
+            .That(() =>
+                world
+                    .Factory.WithOptions()
+                    .Connection(new ForeignConnection(state))
+                    .Transaction(transaction)
+                    .OpenStatelessSession()
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("is not a connection of the factory's provider");
+    }
+
+    [Test]
     public async Task ABuilderRefusesAClosedConnectionAndNeverOpensIt()
     {
         var world = new StatelessWorld();
@@ -245,6 +270,32 @@ public sealed class StatelessOpeningTests
         {
             WriteBatching = WriteBatching.None,
         };
+
+    /// <summary>A connection of a driver other than the factory's.</summary>
+    private sealed class ForeignConnection(ConnectionState state) : DbConnection
+    {
+        [AllowNull]
+        public override string ConnectionString { get; set; } = "foreign";
+
+        public override string Database => "foreign";
+
+        public override string DataSource => "foreign";
+
+        public override string ServerVersion => "0";
+
+        public override ConnectionState State => state;
+
+        public override void ChangeDatabase(string databaseName) { }
+
+        public override void Close() { }
+
+        public override void Open() { }
+
+        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) =>
+            throw new NotSupportedException();
+
+        protected override DbCommand CreateDbCommand() => throw new NotSupportedException();
+    }
 
     private sealed class CountingRoutes : IMultiTenancyConnectionProvider
     {

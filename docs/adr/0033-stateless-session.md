@@ -1,7 +1,8 @@
 # ADR-0033: A stateless session for bulk work
 
 - **Status:** Proposed (design decided). Slice 1, the write seam, is implemented on
-  `feat/stateless-session`; slices 2 to 6 are not. Every decision below is the designer's
+  `feat/stateless-session`, and slice 2, the session and its single writes, on
+  `feat/stateless-session-writes`; slices 3 to 6 are not. Every decision below is the designer's
   recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
   with the recommended default of each (see *Open questions for the owner*), and confirmed two
   defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
@@ -560,6 +561,25 @@ tracker. The tracker does not keep the writer in a field: it builds it where it 
 bytes and the allocation tests pin its size. The stateless source, which has no such pin, holds its
 writer in a field. The cursor's `NextWrite` and `HasWrite` stay on `EntityTracker`.
 
+*Built in slice 2.* `IStatelessSession` is public in `Torpor.Sessions`; `StatelessSession`,
+`StatelessWriteSources` (one write source per entity type, created on first use), `StatelessWrites`
+(a non-generic base, a base per entity, and the class closed over the persistence and the ownership)
+and `StatelessWriteCursor` are in `Torpor.Sessions.Stateless`. The closed source holds an
+`EntityWriter` and nothing of the statements but the owner-key edge and the updatable columns; it
+holds the entity of a call only while the call runs (`Release` runs after every call, `Accept` is the
+one place a version is advanced or accepted, only after the statement succeeded, and `IsIdle` is the
+test-only proof that nothing is held). The tenant-ownership choice that the tracker's creation and the
+source's creation share lives in one `EntityModel.CreateOwned`. `ITransactionOwner.TransactionEnded`
+takes a `TransactionOutcome` (committed, rolled back, unknown): the stateless session discards itself
+only on the last. The failure table is settled in `StatelessSession.Fail`: a failure is "before send"
+until the executions call `IWriteTarget.BeforeSend`, which the session clears at the start of every
+call, so inside a transaction a failure of binding leaves the transaction committable and a supplied
+session open, while any later failure makes it rollback-only or faults the supplied session; outside a
+transaction `AutocommitOutcome` settles it. Not yet built: the call of `AcceptInsertedVersion` that a
+null counter version needs after its insert (ADR-0030, #90); `StatelessWrites.AcceptInserted` is its
+one place. The single-write cursor yields no write after the first; the multiple calls (slice 4) extend
+the same source to several elements.
+
 **Alternative: the stateless source as a member of the full tracker** (an earlier draft): it has
 `TPersistence` in scope, but reaching it through `EntityTrackers.For` builds the entry table, the
 owner guards and the collection loaders' owner binding for a session that tracks nothing, and the
@@ -1024,7 +1044,8 @@ This ADR lands after #87 (the internal messages of `LazyInitializationException`
    `WriteExecution<TWrites>`) and `IWriteTarget.BeforeSend`, with no behaviour change, proved by the
    existing flush tests and write allocation tests. **Implemented**; the benchmarks
    (`*InsertMany*`, `*UpdateMany*`, `*LoadModifyFlush*`) are the coordinator's to run.
-2. **The session and its single writes.** (Not implemented.) `IStatelessSession`, `StatelessSession`,
+2. **The session and its single writes.** **Implemented** (see *Built in slice 2* in Decision 4).
+   `IStatelessSession`, `StatelessSession`,
    `SessionFactory.OpenStatelessSession` (three overloads) and `SessionBuilder.OpenStatelessSession`;
    `StatelessWrites` over `EntityWriter`; `Insert`, `Update` (`EntityStatements.FullUpdate`),
    `Delete`; transactions with the three-valued
