@@ -7,6 +7,7 @@ using Torpor.Sessions.Stateless;
 using Torpor.Sql.Providers;
 using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Testing.Sessions;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.Stateless;
 
@@ -61,7 +62,9 @@ public sealed partial class StatelessFailureTests
             .Throws<FormatException>();
 
         await Assert.That(world.Texts).IsEmpty();
-        await Assert.That(crates.Select(crate => crate.Version)).IsEquivalentTo([5, 7, 9]);
+        await Assert
+            .That(crates.Select(crate => crate.Version))
+            .IsEquivalentTo([5, 7, 9], CollectionOrdering.Matching);
         await Assert.That(scene.Session.State).IsEqualTo(SessionState.Open);
         await Assert.That(world.Driver.Commits).IsEqualTo(0);
         await scene.AssertCommittable(api);
@@ -88,7 +91,9 @@ public sealed partial class StatelessFailureTests
             .Throws<FormatException>();
 
         await Assert.That(world.Texts).Count().IsEqualTo(1);
-        await Assert.That(crates.Select(crate => crate.Version)).IsEquivalentTo([5, 7, 9]);
+        await Assert
+            .That(crates.Select(crate => crate.Version))
+            .IsEquivalentTo([5, 7, 9], CollectionOrdering.Matching);
         await scene.AssertSettled(Known(place), api);
         await Assert
             .That(world.Driver.Rollbacks)
@@ -117,7 +122,9 @@ public sealed partial class StatelessFailureTests
             .Throws<System.Data.Common.DbException>();
 
         await scene.AssertSettled(Known(place), api);
-        await Assert.That(crates.Select(crate => crate.Version)).IsEquivalentTo([5, 7, 9]);
+        await Assert
+            .That(crates.Select(crate => crate.Version))
+            .IsEquivalentTo([5, 7, 9], CollectionOrdering.Matching);
         await AssertUndone(world, place, many, batching);
     }
 
@@ -141,8 +148,34 @@ public sealed partial class StatelessFailureTests
             .Throws<StaleObjectStateException>();
 
         await scene.AssertSettled(Known(place), api);
-        await Assert.That(crates.Select(crate => crate.Version)).IsEquivalentTo([5, 7, 9]);
+        await Assert
+            .That(crates.Select(crate => crate.Version))
+            .IsEquivalentTo([5, 7, 9], CollectionOrdering.Matching);
         await AssertUndone(world, place, many, batching);
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task AStaleRowIsNamedByItsOwnIdentifierWhereverItIs(
+        [Matrix(1, 2, 3)] int position,
+        [Matrix(WriteBatching.None, WriteBatching.InTransaction, WriteBatching.Atomic)]
+            WriteBatching batching,
+        [Matrix(ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld(batching: batching)
+        {
+            AffectedAt = n => n == position ? 0 : 1,
+        };
+        await using var session = world.Open();
+
+        var failure = await Capture(async () =>
+            await session.Run(api, many, StatelessData.Crates(3))
+        );
+
+        await Assert.That(failure).IsTypeOf<StaleObjectStateException>();
+        await Assert.That(((StaleObjectStateException)failure!).Identifier).IsEqualTo(position);
     }
 
     [Test]
@@ -162,7 +195,9 @@ public sealed partial class StatelessFailureTests
             .Throws<TimeoutException>();
 
         await scene.AssertSettled(SessionState.Faulted, rollbackOnly: false, api);
-        await Assert.That(totes.Select(tote => tote.RowVersion)).IsEquivalentTo([7u, 8u]);
+        await Assert
+            .That(totes.Select(tote => tote.RowVersion))
+            .IsEquivalentTo([7u, 8u], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -191,7 +226,9 @@ public sealed partial class StatelessFailureTests
             .That(scene.Session.State)
             .IsEqualTo(inTransaction ? SessionState.Open : SessionState.Faulted);
         await Assert.That(world.Driver.Rollbacks).IsEqualTo(inTransaction ? 1 : 0);
-        await Assert.That(crates.Select(crate => crate.Version)).IsEquivalentTo([5, 7, 9]);
+        await Assert
+            .That(crates.Select(crate => crate.Version))
+            .IsEquivalentTo([5, 7, 9], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -255,7 +292,9 @@ public sealed partial class StatelessFailureTests
 
         await Assert.That(scene.Session.State).IsEqualTo(SessionState.Open);
         await Assert.That(world.Driver.Rollbacks).IsEqualTo(1);
-        await Assert.That(crates.Select(crate => crate.Version)).IsEquivalentTo([5, 7, 9]);
+        await Assert
+            .That(crates.Select(crate => crate.Version))
+            .IsEquivalentTo([5, 7, 9], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -320,7 +359,9 @@ public sealed partial class StatelessFailureTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("returned no generated version");
 
-        await Assert.That(totes.Select(tote => tote.RowVersion)).IsEquivalentTo([7u, 8u, 9u]);
+        await Assert
+            .That(totes.Select(tote => tote.RowVersion))
+            .IsEquivalentTo([7u, 8u, 9u], CollectionOrdering.Matching);
 
         // An insert in an atomic batch applied on its own and cannot be undone; everything else
         // outside a transaction was rolled back, so its outcome is known.
@@ -394,7 +435,9 @@ public sealed partial class StatelessFailureTests
             .WithMessageContaining("commit");
 
         // Committed before accepted: the commit that failed accepted nothing.
-        await Assert.That(crates.Select(crate => crate.Version)).IsEquivalentTo([5, 7, 9]);
+        await Assert
+            .That(crates.Select(crate => crate.Version))
+            .IsEquivalentTo([5, 7, 9], CollectionOrdering.Matching);
         await Assert.That(scene.Session.State).IsEqualTo(SessionState.Faulted);
         await Assert.That(world.Driver.Commits).IsEqualTo(1);
     }
@@ -419,7 +462,9 @@ public sealed partial class StatelessFailureTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("commit");
 
-        await Assert.That(totes.Select(tote => tote.RowVersion)).IsEquivalentTo([7u, 8u, 9u]);
+        await Assert
+            .That(totes.Select(tote => tote.RowVersion))
+            .IsEquivalentTo([7u, 8u, 9u], CollectionOrdering.Matching);
         await Assert.That(scene.Session.State).IsEqualTo(SessionState.Faulted);
     }
 
@@ -486,7 +531,9 @@ public sealed partial class StatelessFailureTests
         await Assert.That(world.Texts).Count().IsEqualTo(1);
         await Assert.That(world.Driver.Rollbacks).IsEqualTo(1);
         await Assert.That(world.Driver.Commits).IsEqualTo(0);
-        await Assert.That(crates.Select(crate => crate.Version)).IsEquivalentTo([5, 7, 9]);
+        await Assert
+            .That(crates.Select(crate => crate.Version))
+            .IsEquivalentTo([5, 7, 9], CollectionOrdering.Matching);
         await Assert.That(source.IsIdle).IsTrue();
         await Assert.That(session.State).IsEqualTo(SessionState.Open);
     }

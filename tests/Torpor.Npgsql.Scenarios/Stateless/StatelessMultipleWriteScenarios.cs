@@ -134,10 +134,12 @@ public abstract class StatelessMultipleWriteScenarios(ScenarioDatabase database)
             board.Rename($"{board.Title} renamed");
         }
 
-        await Assert
-            .That(async () => await UpdateMultiple(writer, api, boards))
-            .Throws<StaleObjectStateException>()
-            .WithMessageContaining(nameof(Board));
+        var failure = await Capture(async () => await UpdateMultiple(writer, api, boards));
+
+        // The row that was stale is the second, and it is the one the exception names.
+        await Assert.That(failure).IsTypeOf<StaleObjectStateException>();
+        await Assert.That(failure!.Message).Contains(nameof(Board));
+        await Assert.That(((StaleObjectStateException)failure).Identifier).IsEqualTo(boards[1].Id);
 
         // The first and the last were updated by the batch and rolled back with the stale one.
         await Assert.That(await TitleAsync(boards[0].Id)).IsEqualTo("board 0");
@@ -186,6 +188,130 @@ public abstract class StatelessMultipleWriteScenarios(ScenarioDatabase database)
         await Assert
             .That(await CountAsync("boards", boards.Select(board => board.Id)))
             .IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task TheSameInstanceTwiceIsNotDetectedAndTheDatabaseUndoesTheCall(SessionApi api)
+    {
+        var board = new Board(Guid.NewGuid(), "twice");
+        var other = new Board(Guid.NewGuid(), "other");
+
+        await using var session = Factory().OpenStatelessSession();
+
+        // Two inserts of one row fail on its key, and the whole call is undone.
+        await Assert
+            .That(async () =>
+                await InsertMultiple(session, api, new List<Board> { other, board, board })
+            )
+            .Throws<PostgresException>();
+
+        await Assert.That(await CountAsync("boards", [board.Id, other.Id])).IsEqualTo(0);
+        await Assert.That(board.RowVersion).IsEqualTo(0u);
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+        // Two updates of one versioned row: the second finds the row at the version the first set.
+        await InsertMultiple(session, api, new List<Board> { board, other });
+
+        var version = board.RowVersion;
+
+        board.Rename("renamed twice");
+
+        await Assert
+            .That(async () => await UpdateMultiple(session, api, new List<Board> { board, board }))
+            .Throws<StaleObjectStateException>();
+
+        await Assert.That(await TitleAsync(board.Id)).IsEqualTo("twice");
+        await Assert.That(board.RowVersion).IsEqualTo(version);
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeleteMultipleInsideATransactionJoinsItAndIsUndoneByItsRollback(
+        SessionApi api
+    )
+    {
+        var boards = Enumerable
+            .Range(0, 3)
+            .Select(index => new Board(Guid.NewGuid(), $"board {index}"))
+            .ToList();
+
+        await using var session = Factory().OpenStatelessSession();
+
+        await InsertMultiple(session, api, boards);
+
+        // A rolled back delete leaves every row, and the session open.
+        var rolledBack = await Begin(session, api);
+
+        await DeleteMultiple(session, api, boards);
+        await Rollback(rolledBack, api);
+
+        await Assert
+            .That(await CountAsync("boards", boards.Select(board => board.Id)))
+            .IsEqualTo(3);
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+        // A committed one removes them all, and nothing is visible before the commit.
+        var committed = await Begin(session, api);
+
+        await DeleteMultiple(session, api, boards);
+
+        await Assert
+            .That(await CountAsync("boards", boards.Select(board => board.Id)))
+            .IsEqualTo(3);
+
+        await Commit(committed, api);
+
+        await Assert
+            .That(await CountAsync("boards", boards.Select(board => board.Id)))
+            .IsEqualTo(0);
+    }
+
+    private static async ValueTask<Exception?> Capture(Func<ValueTask> call)
+    {
+        try
+        {
+            await call();
+
+            return null;
+        }
+        catch (Exception failure)
+        {
+            return failure;
+        }
+    }
+
+    private static async ValueTask<ISessionTransaction> Begin(
+        IStatelessSession session,
+        SessionApi api
+    ) =>
+        api == SessionApi.Sync ? session.BeginTransaction() : await session.BeginTransactionAsync();
+
+    private static async ValueTask Commit(ISessionTransaction transaction, SessionApi api)
+    {
+        if (api == SessionApi.Sync)
+        {
+            transaction.Commit();
+        }
+        else
+        {
+            await transaction.CommitAsync();
+        }
+    }
+
+    private static async ValueTask Rollback(ISessionTransaction transaction, SessionApi api)
+    {
+        if (api == SessionApi.Sync)
+        {
+            transaction.Rollback();
+        }
+        else
+        {
+            await transaction.RollbackAsync();
+        }
     }
 
     private static async ValueTask InsertMultiple<TEntity>(
