@@ -24,7 +24,7 @@ public sealed class EntityTrackerMaterializeTests
 
         await Assert.That(widget.Id).IsEqualTo("a");
         await Assert.That(widget.Name).IsEqualTo("first");
-        await Assert.That(tracker.TryFind("a", default, out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("a", ReadMode.NoPromotion, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widget);
         await Assert.That(tracker.HasWrite(WriteKind.Update, 0)).IsFalse();
     }
@@ -35,8 +35,20 @@ public sealed class EntityTrackerMaterializeTests
         var tracker = NewTracker();
         var reader = new OneRowReader(["name", "id"], ["first", "a"]);
 
-        tracker.Materialize(reader, Map(1, 0), EntityRefresh.None, default, out var addedOnMiss);
-        tracker.Materialize(reader, Map(1, 0), EntityRefresh.None, default, out var addedOnHit);
+        tracker.Materialize(
+            reader,
+            Map(1, 0),
+            EntityRefresh.None,
+            ReadMode.NoPromotion,
+            out var addedOnMiss
+        );
+        tracker.Materialize(
+            reader,
+            Map(1, 0),
+            EntityRefresh.None,
+            ReadMode.NoPromotion,
+            out var addedOnHit
+        );
 
         await Assert.That(addedOnMiss).IsTrue();
         await Assert.That(addedOnHit).IsFalse();
@@ -106,7 +118,7 @@ public sealed class EntityTrackerMaterializeTests
 
         var materialized = Row(tracker, "a", null);
 
-        await Assert.That(tracker.TryFind("a", default, out var found)).IsTrue();
+        await Assert.That(tracker.TryFind("a", ReadMode.NoPromotion, out var found)).IsTrue();
         await Assert.That(materialized).IsSameReferenceAs(found);
         await Assert.That(materialized).IsSameReferenceAs(added);
     }
@@ -122,7 +134,7 @@ public sealed class EntityTrackerMaterializeTests
         var materialized = Row(tracker, "a", null);
 
         await Assert.That(materialized).IsSameReferenceAs(loaded);
-        await Assert.That(tracker.TryFind("a", default, out var found)).IsTrue();
+        await Assert.That(tracker.TryFind("a", ReadMode.NoPromotion, out var found)).IsTrue();
         await Assert.That(found).IsNull();
     }
 
@@ -147,12 +159,12 @@ public sealed class EntityTrackerMaterializeTests
         var tracker = NewTracker();
 
         await Assert.That(() => Row(tracker, "a", null)).ThrowsExactly<InvalidCastException>();
-        await Assert.That(tracker.TryFind("a", default, out _)).IsFalse();
+        await Assert.That(tracker.TryFind("a", ReadMode.NoPromotion, out _)).IsFalse();
 
         var widget = Row(tracker, "a", "valid");
 
         await Assert.That(widget.Name).IsEqualTo("valid");
-        await Assert.That(tracker.TryFind("a", default, out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("a", ReadMode.NoPromotion, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widget);
     }
 
@@ -161,11 +173,21 @@ public sealed class EntityTrackerMaterializeTests
     {
         var tracker = NewTracker();
         var queried = Row(tracker, "a", "queried");
-        var loaded = tracker.Load(new OneRowReader(["id", "name"], ["b", "loaded"]), "b", default);
+        var loaded = tracker.Load(
+            new OneRowReader(["id", "name"], ["b", "loaded"]),
+            "b",
+            ReadMode.NoPromotion
+        );
 
         await Assert.That(Row(tracker, "b", null)).IsSameReferenceAs(loaded);
         await Assert
-            .That(tracker.Load(new OneRowReader(["id", "name"], ["a", null]), "A", default))
+            .That(
+                tracker.Load(
+                    new OneRowReader(["id", "name"], ["a", null]),
+                    "A",
+                    ReadMode.NoPromotion
+                )
+            )
             .IsSameReferenceAs(queried);
     }
 
@@ -179,7 +201,7 @@ public sealed class EntityTrackerMaterializeTests
 
         await Assert.That(first.Id).IsEqualTo(7);
         await Assert.That(second).IsSameReferenceAs(first);
-        await Assert.That(tracker.TryFind(7, default, out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind(7, ReadMode.NoPromotion, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(first);
     }
 

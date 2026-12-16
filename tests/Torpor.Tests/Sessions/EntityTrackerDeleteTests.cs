@@ -21,7 +21,7 @@ public sealed class EntityTrackerDeleteTests
 
         tracker.Delete(widget);
 
-        await Assert.That(tracker.TryFind("a", default, out var found)).IsTrue();
+        await Assert.That(tracker.TryFind("a", ReadMode.NoPromotion, out var found)).IsTrue();
         await Assert.That(found).IsNull();
     }
 
@@ -34,7 +34,7 @@ public sealed class EntityTrackerDeleteTests
         tracker.Delete(widget);
 
         await Assert.That(tracker.NextWrite(WriteKind.Delete, 0).Exists).IsTrue();
-        await Assert.That(tracker.TryFind("a", default, out var found)).IsTrue();
+        await Assert.That(tracker.TryFind("a", ReadMode.NoPromotion, out var found)).IsTrue();
         await Assert.That(found).IsNull();
     }
 
@@ -47,10 +47,14 @@ public sealed class EntityTrackerDeleteTests
         tracker.Delete(widget);
 
         // A non-binary collation matched the requested "A" to the row "a".
-        var loaded = tracker.Load(new OneRowReader(["id", "name"], ["a", null]), "A", default);
+        var loaded = tracker.Load(
+            new OneRowReader(["id", "name"], ["a", null]),
+            "A",
+            ReadMode.NoPromotion
+        );
 
         await Assert.That(loaded).IsNull();
-        await Assert.That(tracker.TryFind("a", default, out _)).IsTrue();
+        await Assert.That(tracker.TryFind("a", ReadMode.NoPromotion, out _)).IsTrue();
     }
 
     [Test]
@@ -59,7 +63,11 @@ public sealed class EntityTrackerDeleteTests
         var tracker = NewTracker();
         var widget = Row(tracker, "a", "first");
 
-        var loaded = tracker.Load(new OneRowReader(["id", "name"], ["a", null]), "A", default);
+        var loaded = tracker.Load(
+            new OneRowReader(["id", "name"], ["a", null]),
+            "A",
+            ReadMode.NoPromotion
+        );
 
         await Assert.That(loaded).IsSameReferenceAs(widget);
     }
@@ -183,7 +191,7 @@ public sealed class EntityTrackerDeleteTests
         tracker.Add(widget);
 
         await Assert.That(tracker.NextWrite(WriteKind.Insert, 0).Exists).IsFalse();
-        await Assert.That(tracker.TryFind("a", default, out var found)).IsTrue();
+        await Assert.That(tracker.TryFind("a", ReadMode.NoPromotion, out var found)).IsTrue();
         await Assert.That(found).IsSameReferenceAs(widget);
     }
 

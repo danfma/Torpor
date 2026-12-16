@@ -9,7 +9,8 @@ namespace Torpor.Sessions.Tracking;
 /// <remarks>
 /// A mode is made by a factory, never by <c>default</c>: <see cref="Explicit"/> and
 /// <see cref="Implicit"/> for the reads that load rows, <see cref="NoPromotion"/> for a call that
-/// loads none and promotes nothing.
+/// tracks writable and promotes nothing: an explicit lock of an instance, and the rows of a native
+/// query until it runs and resolves its own mode.
 /// </remarks>
 internal readonly record struct ReadMode
 {
