@@ -41,6 +41,7 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
 
             Prepare(command, write, target.Binder);
             target.Connection.OpenFor(command);
+            target.BeforeSend();
             target.Connection.BeginStatement(command);
 
             if (_readsVersions && write.Source.ReturnsVersion(write.Kind))
@@ -117,6 +118,7 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
                     .Connection.OpenForAsync(command, cancellationToken)
                     .ConfigureAwait(false);
 
+                target.BeforeSend();
                 target.Connection.BeginStatement(command);
 
                 if (_readsVersions && write.Source.ReturnsVersion(write.Kind))

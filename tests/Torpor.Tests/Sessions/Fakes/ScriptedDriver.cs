@@ -99,6 +99,9 @@ internal sealed class ScriptedDriver
 
     public Action? BeforeCommandCreation { get; set; }
 
+    /// <summary>Gets or sets what runs when a command or batch reaches the driver's execution, before it can fail.</summary>
+    public Action? OnExecute { get; set; }
+
     /// <summary>Gets or sets the zero-based read call that throws; -1 for none.</summary>
     public int FailsReadAt { get; set; } = -1;
 
@@ -142,6 +145,8 @@ internal sealed class ScriptedDriver
 
     public void Execute(bool inTransaction)
     {
+        OnExecute?.Invoke();
+
         if (ExecuteFailure is { } failure)
         {
             throw failure();

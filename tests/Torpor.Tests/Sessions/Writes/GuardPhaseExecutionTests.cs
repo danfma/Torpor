@@ -225,6 +225,8 @@ public sealed class GuardPhaseExecutionTests
 
         public AutocommitOutcome Autocommit { get; } =
             new(connection, SqlStateFailureClassifier.Instance, static () => { });
+
+        public void BeforeSend() { }
     }
 
     /// <summary>A tracker whose entry <c>i</c> needs the write <c>kinds[i]</c>, and which records what was marked and prepared.</summary>

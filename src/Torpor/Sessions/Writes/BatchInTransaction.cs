@@ -56,6 +56,7 @@ internal sealed class BatchInTransaction<TWrites> : WriteExecution<TWrites>
         try
         {
             target.Connection.OpenFor(batch);
+            target.BeforeSend();
             target.Connection.BeginStatement(batch);
 
             try
@@ -139,6 +140,7 @@ internal sealed class BatchInTransaction<TWrites> : WriteExecution<TWrites>
                     .Connection.OpenForAsync(batch, cancellationToken)
                     .ConfigureAwait(false);
 
+                target.BeforeSend();
                 target.Connection.BeginStatement(batch);
 
                 try

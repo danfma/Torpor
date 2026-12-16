@@ -176,6 +176,8 @@ public sealed class CheckedBatchExecutionTests
 
         public AutocommitOutcome Autocommit { get; } =
             new(connection, SqlStateFailureClassifier.Instance, static () => { });
+
+        public void BeforeSend() { }
     }
 
     /// <summary>A tracker with <c>count</c> pending writes, which records the ones it was asked to verify: updates, which are always checked, or inserts, which never are.</summary>

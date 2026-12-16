@@ -385,6 +385,8 @@ public sealed class VersionReadingTests
         public ImplicitTransaction ImplicitTransaction { get; }
 
         public AutocommitOutcome Autocommit { get; }
+
+        public void BeforeSend() { }
     }
 
     /// <summary>

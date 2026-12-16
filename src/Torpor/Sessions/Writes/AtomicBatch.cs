@@ -54,6 +54,7 @@ internal sealed class AtomicBatch<TWrites> : WriteExecution<TWrites>
 
                 target.Connection.OpenFor(batch);
                 sent = true;
+                target.BeforeSend();
                 target.Connection.BeginStatement(batch);
 
                 try
@@ -128,6 +129,7 @@ internal sealed class AtomicBatch<TWrites> : WriteExecution<TWrites>
 
                 cancellationToken.ThrowIfCancellationRequested();
                 sent = true;
+                target.BeforeSend();
                 target.Connection.BeginStatement(batch);
 
                 try

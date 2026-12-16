@@ -90,6 +90,8 @@ public sealed class AtomicBatchTests
 
         public AutocommitOutcome Autocommit { get; } =
             new(connection, SqlStateFailureClassifier.Instance, () => { });
+
+        public void BeforeSend() { }
     }
 
     /// <summary>A tracker with no pending write of its own, whose updates and deletes are checked.</summary>

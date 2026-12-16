@@ -42,6 +42,7 @@ internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
             Prepare(command, first, target.Binder);
             target.Connection.OpenFor(command);
             sent = true;
+            target.BeforeSend();
             target.Connection.BeginStatement(command);
 
             try
@@ -104,6 +105,7 @@ internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
             await target.Connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             sent = true;
+            target.BeforeSend();
             target.Connection.BeginStatement(command);
 
             try
