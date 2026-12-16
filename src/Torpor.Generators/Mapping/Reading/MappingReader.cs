@@ -393,15 +393,18 @@ internal sealed class MappingReader
     }
 
     /// <summary>
-    /// A <c>Version</c> (ADR-0010, ADR-0016): a scalar member like a <c>Field</c> or <c>Property</c>,
-    /// which dirty checking skips. A counter (no <c>Generated</c>, or <c>Never</c>) is an <c>int</c> or
-    /// a <c>long</c> the session increments; a generated one (<c>Always</c>) is a <c>uint</c> on the
-    /// column <c>xmin</c> that the database sets. There is at most one.
+    /// A <c>Version</c> (ADR-0010, ADR-0016, ADR-0030): a scalar member like a <c>Field</c> or
+    /// <c>Property</c>, which dirty checking skips. A counter (no <c>Generated</c>, or <c>Never</c>)
+    /// is an <c>int</c>, <c>long</c>, their nullable forms, or a struct (nullable or not) converted
+    /// to <c>int</c> or <c>long</c>; a generated one (<c>Always</c>) is a <c>uint</c>, <c>uint?</c>,
+    /// or a struct (nullable or not) converted to <c>uint</c> on the column <c>xmin</c>. There is at
+    /// most one.
     /// </summary>
     /// <remarks>
-    /// At most one diagnostic per call, in the order of ADR-0016 (Decision 6): TORP0058, TORP0056,
-    /// TORP0038, then TORP0057 for a counter. A version reported by any of them is mapped as the plain
-    /// member it names, so the generator emits no version code for it, and TORP0057 skips it.
+    /// At most one version diagnostic per call, in the order of ADR-0030 (Decision 6): TORP0058,
+    /// TORP0123, TORP0122, TORP0056, TORP0038, then TORP0057 for a counter. A version reported by any
+    /// of them is mapped as the plain member it names, so the generator emits no version code for it,
+    /// and TORP0057 skips it.
     /// </remarks>
     private void AddVersion(DslCall root, IReadOnlyList<DslCall> modifiers)
     {
@@ -436,7 +439,10 @@ internal sealed class MappingReader
         var plainKind = byName ? MemberKind.Field : MemberKind.Property;
         var others = modifiers.Where(modifier => modifier.Method.Name != TorporNames.Generated);
 
-        if (AddMember(plainKind, root, target, [.. others]) is not { } member)
+        if (
+            AddMemberCore(plainKind, root, target, [.. others], isVersion: true, out var settings)
+            is not { } member
+        )
         {
             return;
         }
@@ -448,14 +454,38 @@ internal sealed class MappingReader
             return;
         }
 
+        ITypeSymbol stored;
+
+        if (settings.Conversion is not null)
+        {
+            if (
+                !RequireConvertedVersion(
+                    root,
+                    target,
+                    member,
+                    settings.ProviderSymbol!,
+                    generation.Value
+                )
+            )
+            {
+                return;
+            }
+
+            stored = settings.ProviderSymbol!;
+        }
+        else
+        {
+            stored = UnderlyingOfNullable(target.FieldType) ?? target.FieldType;
+        }
+
         if (generation == TorporNames.GenerationAlways)
         {
-            RequireGeneratedVersion(root, target, member);
+            RequireGeneratedVersion(root, target, member, stored);
 
             return;
         }
 
-        RequireCounterVersion(root, target, member);
+        RequireCounterVersion(root, target, member, stored);
     }
 
     /// <summary>
@@ -491,12 +521,73 @@ internal sealed class MappingReader
         return null;
     }
 
-    private void RequireGeneratedVersion(DslCall root, FieldTarget target, MemberMap member)
+    private bool RequireConvertedVersion(
+        DslCall root,
+        FieldTarget target,
+        MemberMap member,
+        ITypeSymbol provider,
+        int generation
+    )
+    {
+        var underlying = UnderlyingOfNullable(target.FieldType) ?? target.FieldType;
+
+        if (underlying.TypeKind != TypeKind.Struct)
+        {
+            Report(
+                MappingDiagnostics.ConvertedVersionNotStruct,
+                root.Call,
+                target.FieldName,
+                TypeDisplay.Readable(target.FieldType)
+            );
+
+            _diagnosedVersions.Add(member.FieldName);
+
+            return false;
+        }
+
+        if (IsNullableValue(provider))
+        {
+            // TORP0025 was already reported by Converted.
+            _diagnosedVersions.Add(member.FieldName);
+
+            return false;
+        }
+
+        var validProvider =
+            generation == TorporNames.GenerationAlways
+                ? provider.SpecialType == SpecialType.System_UInt32
+                : provider.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64;
+
+        if (!validProvider)
+        {
+            Report(
+                MappingDiagnostics.InvalidVersionConverterProvider,
+                root.Call,
+                target.FieldName,
+                TypeDisplay.Readable(provider)
+            );
+
+            _diagnosedVersions.Add(member.FieldName);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private void RequireGeneratedVersion(
+        DslCall root,
+        FieldTarget target,
+        MemberMap member,
+        ITypeSymbol stored
+    )
     {
         var column = member.Columns[0];
-        var isUint = target.FieldType.SpecialType == SpecialType.System_UInt32;
 
-        if (isUint && column.ColumnName == GeneratedVersionColumn)
+        if (
+            stored.SpecialType == SpecialType.System_UInt32
+            && column.ColumnName == GeneratedVersionColumn
+        )
         {
             _members[_members.IndexOf(member)] = member with { Kind = MemberKind.GeneratedVersion };
 
@@ -514,12 +605,14 @@ internal sealed class MappingReader
         _diagnosedVersions.Add(member.FieldName);
     }
 
-    private void RequireCounterVersion(DslCall root, FieldTarget target, MemberMap member)
+    private void RequireCounterVersion(
+        DslCall root,
+        FieldTarget target,
+        MemberMap member,
+        ITypeSymbol stored
+    )
     {
-        var isPlain =
-            target.FieldType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64;
-
-        if (!isPlain)
+        if (stored.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64))
         {
             Report(
                 MappingDiagnostics.InvalidVersion,
@@ -544,10 +637,21 @@ internal sealed class MappingReader
         DslCall root,
         FieldTarget target,
         IReadOnlyList<DslCall> modifiers
+    ) => AddMemberCore(kind, root, target, modifiers, isVersion: false, out _);
+
+    private MemberMap? AddMemberCore(
+        MemberKind kind,
+        DslCall root,
+        FieldTarget target,
+        IReadOnlyList<DslCall> modifiers,
+        bool isVersion,
+        out ColumnSettings settings
     )
     {
         if (!AcceptsMemberName(root.Call, target.Name, target.NamedAfter))
         {
+            settings = ColumnSettings.Defaults;
+
             return null;
         }
 
@@ -563,16 +667,19 @@ internal sealed class MappingReader
             _idType = read.FieldType.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
         }
 
-        var settings = ReadModifiers(
+        settings = ReadModifiers(
             modifiers,
             read,
             allowDeclaredOn: true,
-            allowJsonb: kind is MemberKind.Field or MemberKind.Property,
-            root.Call
+            allowJsonb: !isVersion && kind is MemberKind.Field or MemberKind.Property,
+            root.Call,
+            allowEnumDefault: !isVersion
         );
 
-        // A column whose snapshot is not the field's own value (a JSON document) never boxes it.
-        if (!isIdentifier && settings.Conversion?.SnapshotType is null)
+        // Versions are never dirty-checked, and MatchesRowVersion compares them in their primitive
+        // provider type (`ToProvider(member) == value`), never via EqualityComparer<T>.Default;
+        // a column whose snapshot is not the field's own value (a JSON document) never boxes it either.
+        if (!isVersion && !isIdentifier && settings.Conversion?.SnapshotType is null)
         {
             RequireUnboxedComparison(read.FieldType, root.Call);
         }
@@ -1504,7 +1611,8 @@ internal sealed class MappingReader
         FieldTarget target,
         bool allowDeclaredOn,
         bool allowJsonb,
-        SyntaxNode at
+        SyntaxNode at,
+        bool allowEnumDefault = true
     )
     {
         ReportRepeatedSettings(modifiers);
@@ -1513,7 +1621,7 @@ internal sealed class MappingReader
             ApplyModifier(settings, modifier, target, allowDeclaredOn, allowJsonb)
         );
 
-        return WithEnumDefault(settings, target, at);
+        return allowEnumDefault ? WithEnumDefault(settings, target, at) : settings;
     }
 
     /// <summary>
@@ -1698,6 +1806,7 @@ internal sealed class MappingReader
             ProviderGetter = TypedGetters.Of(provider),
             ValueIsPublic = PublicType(domain),
             ProviderIsText = provider.SpecialType == SpecialType.System_String,
+            ProviderSymbol = provider,
         };
     }
 
@@ -2667,7 +2776,8 @@ internal sealed class MappingReader
         bool? ValueIsPublic,
         bool? ProviderIsText,
         string? StorageMethod = null,
-        IReadOnlyList<string>? ColumnNames = null
+        IReadOnlyList<string>? ColumnNames = null,
+        ITypeSymbol? ProviderSymbol = null
     )
     {
         public static ColumnSettings Defaults { get; } = new(null, null, null, null, null, null);

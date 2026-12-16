@@ -109,6 +109,10 @@ public sealed class EntityTrackerLoadTests
 
         public static void AcceptGeneratedVersion(Widget entity, uint version) { }
 
+        public static void AcceptInsertedVersion(Widget entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(

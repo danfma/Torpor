@@ -81,6 +81,12 @@ internal static class PersistenceContract<TPersistence, TEntity, TId, TSnapshot>
     public static void AcceptGeneratedVersion(TEntity entity, uint version) =>
         TPersistence.AcceptGeneratedVersion(entity, version);
 
+    public static void AcceptInsertedVersion(TEntity entity) =>
+        TPersistence.AcceptInsertedVersion(entity);
+
+    public static void VerifyGeneratedVersion(uint version) =>
+        TPersistence.VerifyGeneratedVersion(version);
+
     public static void Verify() => TPersistence.Verify();
 
     /// <summary>The changed ordinals of <paramref name="entity"/>, ascending, comma-separated.</summary>

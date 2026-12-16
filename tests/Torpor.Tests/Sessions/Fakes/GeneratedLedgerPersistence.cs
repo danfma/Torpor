@@ -83,6 +83,10 @@ internal sealed class GeneratedLedgerPersistence
     public static void AcceptGeneratedVersion(Ledger entity, uint version) =>
         entity.RowVersion = version;
 
+    public static void AcceptInsertedVersion(Ledger entity) { }
+
+    public static void VerifyGeneratedVersion(uint version) { }
+
     public static void AttachLoaders(
         Ledger entity,
         AssociationLoaders loaders,

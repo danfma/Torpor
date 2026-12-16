@@ -386,8 +386,8 @@ internal static class MappingDiagnostics
 
     public static readonly DiagnosticDescriptor InvalidVersion = new(
         "TORP0038",
-        "The version is not a plain int or long",
-        "The version '{0}' is a '{1}'; a counter version is a non-nullable int or long, because the session increments it; for PostgreSQL's xmin, use Version<uint>(…).Column(\"xmin\").Generated(VersionGeneration.Always)",
+        "Invalid counter version",
+        "The version '{0}' is a '{1}'; a counter version is an int or a long, nullable or not, or a struct converted to one of them (ConvertedBy), because the session increments it; for PostgreSQL's xmin, use Version<uint>(…).Column(\"xmin\").Generated(VersionGeneration.Always)",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -396,7 +396,25 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor InvalidGeneratedVersion = new(
         "TORP0056",
         "Invalid generated version",
-        "The generated version '{0}' must be a non-nullable uint mapped to the column \"xmin\" (PostgreSQL's row version); it is '{1}' on column '{2}'",
+        "The generated version '{0}' must be a uint, a uint? or a struct converted to uint (ConvertedBy), mapped to the column \"xmin\" (PostgreSQL's row version); it is '{1}' on column '{2}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidVersionConverterProvider = new(
+        "TORP0122",
+        "Invalid version converter provider type",
+        "The version '{0}' is stored as '{1}' by its converter; a counter version's converter stores int or long, and a generated version's (Generated(VersionGeneration.Always)) stores uint",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ConvertedVersionNotStruct = new(
+        "TORP0123",
+        "Converted version is not a struct",
+        "The version '{0}' is a '{1}'; a converted version is a struct, nullable or not, such as a readonly record struct over the stored value",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

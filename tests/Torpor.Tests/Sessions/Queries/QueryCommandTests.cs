@@ -645,7 +645,7 @@ public sealed class QueryCommandTests
         public ValueTask FlushBeforeCommitAsync(CancellationToken cancellationToken) =>
             ValueTask.CompletedTask;
 
-        public void TransactionEnded(SessionTransaction transaction, bool committed) =>
+        public void TransactionEnded(SessionTransaction transaction, TransactionOutcome outcome) =>
             connection.Detach(transaction.Transaction);
     }
 }

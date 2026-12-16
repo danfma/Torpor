@@ -446,6 +446,10 @@ public sealed class TenantCatalogGuardsTests
 
         public static void AcceptGeneratedVersion(TenantWidget entity, uint version) { }
 
+        public static void AcceptInsertedVersion(TenantWidget entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
+
         public static void AttachLoaders(
             TenantWidget entity,
             AssociationLoaders loaders,
@@ -523,6 +527,10 @@ public sealed class TenantCatalogGuardsTests
         public static void AdvanceVersion(Widget entity) { }
 
         public static void AcceptGeneratedVersion(Widget entity, uint version) { }
+
+        public static void AcceptInsertedVersion(Widget entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
 
         public static void AttachLoaders(
             Widget entity,

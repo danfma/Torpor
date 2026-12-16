@@ -28,11 +28,12 @@ namespace Torpor.Sessions;
 /// </para>
 /// <para>
 /// After a transaction of the session rolls back (an explicit rollback, or disposing it without a
-/// commit), or a commit or rollback fails with an unknown outcome, its state is
-/// <see cref="SessionState.Faulted"/> and the session must be discarded:
-/// its snapshots may describe writes the database does not hold, so operations except dispose
-/// throw <see cref="InvalidOperationException"/>. Reading <see cref="State"/> or
-/// <see cref="FlushMode"/> never throws.
+/// commit), a commit or rollback fails with an unknown outcome, an autocommit write ends with an
+/// unknown outcome or fails to verify its returned version, or accepting flushed entries fails after
+/// the writes ran, its state is <see cref="SessionState.Faulted"/> and the session must be
+/// discarded: its snapshots may describe writes the database does not hold (or vice versa), so
+/// operations except dispose throw <see cref="InvalidOperationException"/>. Reading
+/// <see cref="State"/> or <see cref="FlushMode"/> never throws.
 /// </para>
 /// <para>
 /// A session opened with <see cref="SessionFactory.WithOptions"/> over a connection and a

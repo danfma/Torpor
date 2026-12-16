@@ -1,13 +1,15 @@
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Torpor.Tests.Sessions.Fakes;
 
 /// <summary>
 /// A connection that reports open and begin to its <see cref="ScriptedDriver"/>, and reports itself
-/// broken once the driver says so. Its async open is the base one, which runs the sync one unless
-/// the token is already cancelled.
+/// broken once the driver says so. Its async open and begin are the base ones, which run the sync
+/// ones unless the token is already cancelled, unless the driver ignores cancellation.
 /// </summary>
 internal sealed class ScriptedConnection : DbConnection
 {
@@ -43,6 +45,18 @@ internal sealed class ScriptedConnection : DbConnection
         _state = ConnectionState.Open;
     }
 
+    public override Task OpenAsync(CancellationToken cancellationToken)
+    {
+        if (!_driver.IgnoresCancellation)
+        {
+            return base.OpenAsync(cancellationToken);
+        }
+
+        Open();
+
+        return Task.CompletedTask;
+    }
+
     public override void Close() => _state = ConnectionState.Closed;
 
     protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel)
@@ -51,6 +65,14 @@ internal sealed class ScriptedConnection : DbConnection
 
         return new ScriptedTransaction(this, _driver);
     }
+
+    protected override ValueTask<DbTransaction> BeginDbTransactionAsync(
+        IsolationLevel isolationLevel,
+        CancellationToken cancellationToken
+    ) =>
+        _driver.IgnoresCancellation
+            ? new ValueTask<DbTransaction>(BeginDbTransaction(isolationLevel))
+            : base.BeginDbTransactionAsync(isolationLevel, cancellationToken);
 
     protected override DbBatch CreateDbBatch() => new ScriptedBatch(_driver) { Connection = this };
 

@@ -93,6 +93,8 @@ internal static class ScenarioSchema
                 + "\n"
                 + RowVersions.RowVersionScenarios.Ddl
                 + "\n"
+                + RowVersions.ConvertedVersionScenarios.Ddl
+                + "\n"
                 + OwnedCollections.OwnedCollectionScenarios.Ddl
                 + "\n"
                 + CompositeKeys.CompositeKeyScenarios.Ddl

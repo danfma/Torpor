@@ -153,9 +153,11 @@ internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
     }
 
     /// <summary>
-    /// A write that applied but returned no version has committed already, so returning it to pending
-    /// would let the next flush send it again: the session is discarded (ADR-0016, Decision 4). A
-    /// stale write has thrown before this and never reaches it.
+    /// A write that applied and returned no version (ADR-0016, Decision 4), or whose returned
+    /// version failed conversion (ADR-0030, Decision 5), has committed already, so leaving it pending
+    /// would let the next flush send it again: <see cref="AutocommitOutcome.FailAppliedVersion"/>
+    /// discards the session and wraps converter failures. A stale write has thrown before this and
+    /// never reaches it.
     /// </summary>
     private static void VerifyReturnedOrDiscard(
         IWriteTarget target,
@@ -172,9 +174,9 @@ internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
                 outcome.Version
             );
         }
-        catch (InvalidOperationException failure) when (failure is not StaleObjectStateException)
+        catch (Exception failure)
         {
-            target.Autocommit.DiscardApplied();
+            target.Autocommit.FailAppliedVersion(failure, outcome.Returned);
 
             throw;
         }

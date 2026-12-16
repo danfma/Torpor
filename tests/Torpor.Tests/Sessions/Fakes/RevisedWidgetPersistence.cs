@@ -76,6 +76,10 @@ internal sealed class RevisedWidgetPersistence : IEntityPersistence<Widget, stri
 
     public static void AcceptGeneratedVersion(Widget entity, uint version) { }
 
+    public static void AcceptInsertedVersion(Widget entity) { }
+
+    public static void VerifyGeneratedVersion(uint version) { }
+
     public static void AttachLoaders(
         Widget entity,
         AssociationLoaders loaders,

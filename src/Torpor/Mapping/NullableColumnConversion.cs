@@ -37,4 +37,17 @@ public static class NullableColumnConversion
         where TDomain : class
         where TProvider : notnull
         where TConverter : IValueConverter<TDomain, TProvider> => throw MappingIsCompiled.Error();
+
+    /// <summary>Stores a nullable value-type version through the converter of its underlying type.</summary>
+    /// <typeparam name="TConverter">The converter.</typeparam>
+    /// <typeparam name="TDomain">The underlying value type of the version.</typeparam>
+    /// <typeparam name="TProvider">The type the database provider reads and writes (<c>int</c> or <c>long</c> for a counter; <c>uint</c> for a generated version).</typeparam>
+    /// <param name="version">The mapped version.</param>
+    /// <returns>The same version, for further modifiers.</returns>
+    public static VersionMapping<TDomain?> ConvertedBy<TConverter, TDomain, TProvider>(
+        this VersionMapping<TDomain?> version
+    )
+        where TDomain : struct
+        where TProvider : notnull
+        where TConverter : IValueConverter<TDomain, TProvider> => throw MappingIsCompiled.Error();
 }

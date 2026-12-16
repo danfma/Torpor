@@ -154,9 +154,10 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    bind documents through the registration. JSON operators and equality descriptors were
    deferred by the owner (2026-12-11) to #106; until then they are not silently treated as
    text comparisons.
-9. Diagnostics are TORP0120 and TORP0121. The coordinator assigned TORP0120–TORP0129 to
+9. Diagnostics are TORP0120 and TORP0121. The coordinator originally reserved TORP0120–TORP0129 for
    this work so that branches developed in parallel do not collide (composite keys use
-   TORP0110–TORP0119; main ended at TORP0107). TORP0120 refuses conflicting
+   TORP0110–TORP0119; main ended at TORP0107); this work uses only TORP0120 and TORP0121 and
+   releases TORP0122–TORP0129 (with TORP0122 and TORP0123 taken by [ADR-0030](0030-converted-versions.md)). TORP0120 refuses conflicting
    or unsupported JSON storage (Decision 1 and 3). TORP0121 refuses an unreadable or
    mismatched metadata expression (Decision 2). Refused input must not crash the generator
    or emit broken mapping code. Existing repeated-setting and visibility diagnostics still

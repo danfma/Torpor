@@ -62,14 +62,14 @@ internal sealed class SessionTransaction : ISessionTransaction, IUserTransaction
         }
         catch
         {
-            // The outcome of a failed commit is unknown, so it ends like a rollback: the owner
-            // discards the session instead of trusting snapshots the database may not hold.
-            End(committed: false);
+            // The outcome of a failed commit is unknown, so the owner is told so: it discards the
+            // session instead of trusting snapshots the database may not hold.
+            End(TransactionOutcome.Unknown);
 
             throw;
         }
 
-        End(committed: true);
+        End(TransactionOutcome.Committed);
     }
 
     public async ValueTask CommitAsync(CancellationToken cancellationToken = default)
@@ -89,12 +89,12 @@ internal sealed class SessionTransaction : ISessionTransaction, IUserTransaction
         catch
         {
             // See Commit: an unknown outcome discards the session.
-            End(committed: false);
+            End(TransactionOutcome.Unknown);
 
             throw;
         }
 
-        End(committed: true);
+        End(TransactionOutcome.Committed);
     }
 
     public void Rollback()
@@ -218,10 +218,14 @@ internal sealed class SessionTransaction : ISessionTransaction, IUserTransaction
         {
             Transaction.Rollback();
         }
-        finally
+        catch
         {
-            End(committed: false);
+            End(TransactionOutcome.Unknown);
+
+            throw;
         }
+
+        End(TransactionOutcome.RolledBack);
     }
 
     private async ValueTask RollbackCoreAsync()
@@ -230,16 +234,20 @@ internal sealed class SessionTransaction : ISessionTransaction, IUserTransaction
         {
             await Transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
         }
-        finally
+        catch
         {
-            End(committed: false);
+            End(TransactionOutcome.Unknown);
+
+            throw;
         }
+
+        End(TransactionOutcome.RolledBack);
     }
 
-    private void End(bool committed)
+    private void End(TransactionOutcome outcome)
     {
         _completed = true;
-        _owner.TransactionEnded(this, committed);
+        _owner.TransactionEnded(this, outcome);
     }
 
     private void ThrowIfNotCommittable()

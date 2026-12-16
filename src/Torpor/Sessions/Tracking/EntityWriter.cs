@@ -166,7 +166,7 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
     /// <param name="affected">The rows the statement affected.</param>
     /// <returns>The exception, not thrown.</returns>
     public InvalidOperationException NoReturnedVersion(int affected) =>
-        new(
+        new NoReturnedVersionException(
             $"The write of {typeof(TEntity)} returned no generated version (affected rows: {affected}), so its entity cannot learn the new version. The database or the dialect must return it: a dialect must render the RETURNING list of the statement (ADR-0016)."
         );
 }
