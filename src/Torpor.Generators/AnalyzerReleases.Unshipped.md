@@ -39,7 +39,7 @@ TORP0034 | Torpor.Mapping | Error | OneToMany has no Inverse
 TORP0035 | Torpor.Mapping | Error | The OneToMany Inverse is not a ManyToOne of the child back to this entity
 TORP0036 | Torpor.Mapping | Error | The OneToMany Cascade is not a constant of Cascade
 TORP0037 | Torpor.Mapping | Error | Two collections name the same child back-reference
-TORP0038 | Torpor.Mapping | Error | The version is not a plain int or long
+TORP0038 | Torpor.Mapping | Error | Invalid counter version
 TORP0039 | Torpor.Mapping | Error | More than one Version
 TORP0040 | Torpor.Mapping | Error | Generated column member conflicts
 TORP0041 | Torpor.Mapping | Error | Invalid TenantId type or converter
@@ -111,5 +111,7 @@ TORP0116 | Torpor.Mapping | Error | Column and Columns together
 TORP0117 | Torpor.Mapping | Error | A shared column must be a key leaf
 TORP0120 | Torpor.Mapping | Error | The member cannot be stored as jsonb
 TORP0121 | Torpor.Mapping | Error | The jsonb metadata cannot be read
+TORP0122 | Torpor.Mapping | Error | Invalid version converter provider type
+TORP0123 | Torpor.Mapping | Error | Converted version is not a struct
 TORP0135 | Torpor.Mapping | Error | The Mutable call cannot be read
 TORP0136 | Torpor.Mapping | Warning | An immutable entity's collection never deletes orphans

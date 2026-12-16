@@ -370,15 +370,15 @@ Error, `Torpor.Mapping`. See [ADR-0009](../adr/0009-one-to-many.md).
 
 **Fix.** Give each collection its own `ManyToOne` on the child, or keep one collection.
 
-### TORP0038: The version is not a plain int or long
+### TORP0038: Invalid counter version
 
-Error, `Torpor.Mapping`. See [ADR-0010](../adr/0010-optimistic-concurrency.md), [ADR-0016](../adr/0016-database-generated-version.md).
+Error, `Torpor.Mapping`. See [ADR-0010](../adr/0010-optimistic-concurrency.md), [ADR-0016](../adr/0016-database-generated-version.md), [ADR-0030](../adr/0030-converted-versions.md).
 
-> `The version '{0}' is a '{1}'; a counter version is a non-nullable int or long, because the session increments it; for PostgreSQL's xmin, use Version<uint>(…).Column("xmin").Generated(VersionGeneration.Always)`
+> `The version '{0}' is a '{1}'; a counter version is an int or a long, nullable or not, or a struct converted to one of them (ConvertedBy), because the session increments it; for PostgreSQL's xmin, use Version<uint>(…).Column("xmin").Generated(VersionGeneration.Always)`
 
-**Cause.** A counter version is not a non-nullable `int` or `long`. The session increments it.
+**Cause.** A counter version is not an `int`, `long`, `int?`, `long?`, or a struct (nullable or not) converted to `int` or `long`. The session increments it.
 
-**Fix.** Use `Version<int>` or `Version<long>`. For PostgreSQL's `xmin`, use `Version<uint>(...).Column("xmin").Generated(VersionGeneration.Always)`.
+**Fix.** Use `Version<int>`, `Version<long>`, their nullable forms, or a struct converted to `int` or `long`. For PostgreSQL's `xmin`, use `Version<uint>(...).Column("xmin").Generated(VersionGeneration.Always)`.
 
 ### TORP0039: More than one Version
 
@@ -442,13 +442,13 @@ Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
 
 ### TORP0056: Invalid generated version
 
-Error, `Torpor.Mapping`. See [ADR-0016](../adr/0016-database-generated-version.md).
+Error, `Torpor.Mapping`. See [ADR-0016](../adr/0016-database-generated-version.md), [ADR-0030](../adr/0030-converted-versions.md).
 
-> `The generated version '{0}' must be a non-nullable uint mapped to the column "xmin" (PostgreSQL's row version); it is '{1}' on column '{2}'`
+> `The generated version '{0}' must be a uint, a uint? or a struct converted to uint (ConvertedBy), mapped to the column "xmin" (PostgreSQL's row version); it is '{1}' on column '{2}'`
 
-**Cause.** A version marked `Generated(VersionGeneration.Always)` is not a non-nullable `uint` mapped to the column `xmin`.
+**Cause.** A version marked `Generated(VersionGeneration.Always)` is not a `uint`, a `uint?`, or a struct (nullable or not) converted to `uint`, mapped to the column `xmin`.
 
-**Fix.** Use `Version<uint>("_rowVersion").Column("xmin").Generated(VersionGeneration.Always)`.
+**Fix.** Use `Version<uint>("_rowVersion").Column("xmin").Generated(VersionGeneration.Always)`, `Version<uint?>`, or a struct (nullable or not) with `ConvertedBy` to `uint`.
 
 ### TORP0057: A system column is mapped as a writable column
 
@@ -759,6 +759,26 @@ Error, `Torpor.Mapping`. See [ADR-0027](../adr/0027-jsonb-columns.md).
 **Cause.** The argument of `AsJsonb(...)` is not readable metadata: not `Context.Default.Member` of a `JsonSerializerContext`, nor an accessible static `JsonTypeInfo<T>` member of the document type.
 
 **Fix.** Pass the source-generated `JsonTypeInfo<T>`, such as `AppJsonContext.Default.Settings`, from a context the generated code can see.
+
+### TORP0122: Invalid version converter provider type
+
+Error, `Torpor.Mapping`. See [ADR-0030](../adr/0030-converted-versions.md).
+
+> `The version '{0}' is stored as '{1}' by its converter; a counter version's converter stores int or long, and a generated version's (Generated(VersionGeneration.Always)) stores uint`
+
+**Cause.** A converted version's converter uses a provider type that its version kind does not take. A counter version requires `int` or `long`; a generated version (`Generated(VersionGeneration.Always)`) requires `uint`.
+
+**Fix.** Convert a counter version to `int` or `long`, and a generated `xmin` version to `uint`.
+
+### TORP0123: Converted version is not a struct
+
+Error, `Torpor.Mapping`. See [ADR-0030](../adr/0030-converted-versions.md).
+
+> `The version '{0}' is a '{1}'; a converted version is a struct, nullable or not, such as a readonly record struct over the stored value`
+
+**Cause.** A version with `ConvertedBy` is declared as a reference type or an enum rather than a struct or `Nullable<T>` of a struct.
+
+**Fix.** Wrap the stored version in a `readonly record struct` (nullable or not) and pass a converter for that struct.
 
 ### TORP0135: The Mutable call cannot be read
 

@@ -119,36 +119,43 @@ public abstract class ClassMapping<TEntity>
         throw MappingIsCompiled.Error();
 
     /// <summary>
-    /// Declares the private field that holds the optimistic-concurrency version (ADR-0010): an
-    /// <c>int</c> or <c>long</c> counter the persistence layer maintains. An update and a delete of
-    /// the entity check it, and an update increments it.
+    /// Declares the private field that holds the optimistic-concurrency version (ADR-0010, ADR-0016,
+    /// ADR-0030): an <c>int</c> or <c>long</c> counter the persistence layer maintains (nullable or
+    /// not, or a struct converted to one with <c>ConvertedBy</c>), or a <c>uint</c> / <c>uint?</c> /
+    /// converted struct for a version the database generates (<c>Generated(VersionGeneration.Always)</c>
+    /// on <c>xmin</c>). An update and a delete of the entity check it, and an update increments a
+    /// counter.
     /// </summary>
     /// <remarks>
-    /// An entity has at most one version, and it takes no converter. The insert writes the field's
-    /// current value (<c>0</c> for a new entity). A write that finds the row with another version
-    /// throws <c>StaleObjectStateException</c>.
+    /// An entity has at most one version. On insert, a counter writes the field's current value (or
+    /// seed <c>1</c> when the member is <see langword="null"/>). A write that finds the row with
+    /// another version throws <c>StaleObjectStateException</c>.
     /// </remarks>
     /// <typeparam name="TVersion">
-    /// Declared type of the field: <c>int</c> or <c>long</c> for a counter; <c>uint</c> for a version the
-    /// database generates (<c>Generated(VersionGeneration.Always)</c> on the column <c>xmin</c>, ADR-0016).
+    /// Declared type of the field: <c>int</c>, <c>long</c>, <c>int?</c>, <c>long?</c>, or a struct
+    /// (nullable or not) converted to <c>int</c> or <c>long</c> for a counter; <c>uint</c>,
+    /// <c>uint?</c>, or a struct (nullable or not) converted to <c>uint</c> for a generated version
+    /// on <c>xmin</c>.
     /// </typeparam>
     /// <param name="field">Field name, as a literal or constant.</param>
     /// <returns>Modifiers for the column.</returns>
-    protected VersionMapping<TVersion> Version<TVersion>(string field)
-        where TVersion : struct => throw MappingIsCompiled.Error();
+    protected VersionMapping<TVersion> Version<TVersion>(string field) =>
+        throw MappingIsCompiled.Error();
 
     /// <summary>
     /// Declares the auto-property that holds the optimistic-concurrency version; its compiler-generated
     /// backing field is written. See <see cref="Version{TVersion}(string)"/>.
     /// </summary>
     /// <typeparam name="TVersion">
-    /// Type of the property: <c>int</c> or <c>long</c> for a counter; <c>uint</c> for a version the
-    /// database generates (<c>Generated(VersionGeneration.Always)</c> on the column <c>xmin</c>, ADR-0016).
+    /// Type of the property: <c>int</c>, <c>long</c>, <c>int?</c>, <c>long?</c>, or a struct
+    /// (nullable or not) converted to <c>int</c> or <c>long</c> for a counter; <c>uint</c>,
+    /// <c>uint?</c>, or a struct (nullable or not) converted to <c>uint</c> for a generated version
+    /// on <c>xmin</c>.
     /// </typeparam>
     /// <param name="property">Direct member access, such as <c>order =&gt; order.Revision</c>.</param>
     /// <returns>Modifiers for the column.</returns>
-    protected VersionMapping<TVersion> Version<TVersion>(Func<TEntity, TVersion> property)
-        where TVersion : struct => throw MappingIsCompiled.Error();
+    protected VersionMapping<TVersion> Version<TVersion>(Func<TEntity, TVersion> property) =>
+        throw MappingIsCompiled.Error();
 
     /// <summary>
     /// Declares a many-to-one association (ADR-0008, ADR-0022): a private field of the domain's own
