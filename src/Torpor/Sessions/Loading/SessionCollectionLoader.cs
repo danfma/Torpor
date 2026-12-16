@@ -164,7 +164,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         }
     }
 
-    internal override bool Tracks(TChild member) => _source.Tracks(member);
+    internal override EntityStanding StandingOf(TChild member) => _source.StandingOf(member);
 
     internal override ValueTask<List<TChild>> LoadAsync(
         object owner,

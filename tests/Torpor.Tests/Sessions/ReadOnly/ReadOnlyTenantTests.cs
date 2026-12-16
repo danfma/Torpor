@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
@@ -12,6 +13,7 @@ using Torpor.Testing.Sessions;
 using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sessions.TenancyFixtures;
+using static Torpor.Tests.Sessions.ReadOnly.ReadOnlyCollectionsTests;
 
 namespace Torpor.Tests.Sessions.ReadOnly;
 
@@ -189,6 +191,96 @@ public sealed class ReadOnlyTenantTests
         await Assert.That(session.IsReadOnly(second)).IsTrue();
         await Assert.That(session.IsDirty()).IsFalse();
         await Assert.That(database.Writes).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, BagState.Loaded)]
+    [Arguments(SessionApi.Async, BagState.Loaded)]
+    public async Task AnUnwrittenMemberTheSessionDoesNotTrackIsNotVerifiedForItsTenant(
+        SessionApi api,
+        BagState bag
+    )
+    {
+        var database = new BasketRows { ItemBaskets = [1] };
+        await using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = await ReadOnlyBasket(session, api, bag);
+
+        // Nothing admits this member and no row holds it, so no tenant is owed to it.
+        basket.Add(TenantItem.Create(7));
+        session.SetReadOnly(basket, false);
+
+        await Assert.That(session.IsDirty()).IsFalse();
+
+        await session.Flush(api);
+
+        await Assert.That(database.Writes).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, BagState.Loaded)]
+    [Arguments(SessionApi.Async, BagState.Loaded)]
+    public async Task AnUnwrittenMemberTheSessionTracksIsStillVerifiedForItsTenant(
+        SessionApi api,
+        BagState bag
+    )
+    {
+        var database = new BasketRows { ItemBaskets = [1] };
+        await using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = await ReadOnlyBasket(session, api, bag);
+        var tracked = TenantItem.Create(7, Tenant);
+
+        basket.Add(tracked);
+        session.Add(tracked);
+        session.SetReadOnly(basket, false);
+        tracked.Tenant = Foreign;
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(async () => await session.Flush(api)).Throws<TenantMismatchException>();
+        await Assert.That(database.Writes).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AMemberWithARowIsStillVerifiedBesideAnUnwrittenOneTheSessionDoesNotTrack(
+        SessionApi api
+    )
+    {
+        var database = new BasketRows { ItemBaskets = [1] };
+        await using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = await ReadOnlyBasket(session, api, BagState.Loaded);
+        var seen = basket.Items.Single();
+
+        basket.Add(TenantItem.Create(7));
+        session.SetReadOnly(basket, false);
+        seen.Tenant = Foreign;
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(async () => await session.Flush(api)).Throws<TenantMismatchException>();
+        await Assert.That(database.Writes).IsEmpty();
+    }
+
+    /// <summary>Reads basket 1 read-only, its items read or not as the test asks.</summary>
+    private static async ValueTask<TenantBasket> ReadOnlyBasket(
+        ISession session,
+        SessionApi api,
+        BagState bag
+    )
+    {
+        session.DefaultReadOnly = true;
+
+        var basket = (await session.Get<TenantBasket, int>(api, 1))!;
+
+        if (bag == BagState.Loaded)
+        {
+            await session.Initialize(api, basket.Items);
+        }
+
+        return basket;
     }
 
     private sealed class BasketRows

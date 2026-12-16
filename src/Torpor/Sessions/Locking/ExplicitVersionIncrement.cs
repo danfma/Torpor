@@ -137,7 +137,7 @@ internal readonly struct ExplicitVersionIncrement
     {
         Rule.RequireTransaction();
         RequireVersion(tracker);
-        Increment(tracker, entity, mode: default);
+        Increment(tracker, entity, ReadMode.NoPromotion);
     }
 
     /// <summary>Increments the version of an entity the session tracks, asynchronously; see <see cref="Lock"/>.</summary>
@@ -161,12 +161,12 @@ internal readonly struct ExplicitVersionIncrement
 
         RequireVersion(tracker);
 
-        if (!Admits(tracker, entity, mode: default, out var index))
+        if (!Admits(tracker, entity, ReadMode.NoPromotion, out var index))
         {
             return ValueTask.CompletedTask;
         }
 
-        return IncrementAsync(tracker, index, mode: default, cancellationToken);
+        return IncrementAsync(tracker, index, ReadMode.NoPromotion, cancellationToken);
     }
 
     private void Increment<TEntity>(EntityTracker<TEntity> tracker, TEntity entity, ReadMode mode)

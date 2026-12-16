@@ -14,7 +14,11 @@ internal interface IEntityRowsSource
     /// </summary>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="commandText">The command's text, the key of its column map.</param>
-    /// <returns>How the command's rows become entities.</returns>
+    /// <returns>
+    /// How the command's rows become entities, read in <c>ReadMode.NoPromotion</c> until the caller
+    /// goes through <see cref="EntityRows{TEntity}.ReadingIn"/> with the mode of the call that runs
+    /// them: a caller that does not reads writable and ignores the session's <c>DefaultReadOnly</c>.
+    /// </returns>
     /// <exception cref="System.InvalidOperationException">The entity is not mapped in the session's factory.</exception>
     EntityRows<TEntity> EntityRowsOf<TEntity>(string commandText)
         where TEntity : class;

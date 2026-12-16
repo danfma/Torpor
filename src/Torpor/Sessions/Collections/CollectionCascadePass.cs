@@ -157,6 +157,8 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         if (fieldState == CollectionFieldState.Untouched)
         {
+            SettleUnwrittenOfReadOnlyOwner(visit.Mode, field);
+
             return;
         }
 
@@ -202,6 +204,24 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     }
 
     /// <summary>
+    /// Settles the unwritten members of the unchanged bag of a read-only owner once the flush is
+    /// over (ADR-0032, Decision 5), as for a writable owner: the session may have written them
+    /// since. Nothing is cascaded, linked or refused, because a read-only owner writes nothing, and
+    /// a bag without unwritten members pays this one test.
+    /// </summary>
+    private void SettleUnwrittenOfReadOnlyOwner<TChild>(CascadeMode mode, IList<TChild> field)
+        where TChild : class
+    {
+        if (
+            mode == CascadeMode.ReadOnly
+            && field is PersistentBag<TChild> { HoldsUnwritten: true } bag
+        )
+        {
+            Touch(bag);
+        }
+    }
+
+    /// <summary>
     /// The refusal of a changed collection of a read-only owner (ADR-0032, Decision 4): the change
     /// would be lost, so the flush fails before it writes anything. A promotion takes the change as
     /// the baseline (Decision 5), so only a change made once the owner is writable is written. An
@@ -241,10 +261,18 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         if (tracker.RequiresMembershipVerification && MembersOf(field, visit.Owner) is { } members)
         {
             var operation = MembershipOperation(ownerStays, persists);
+            var unadmitted = CollectionMembership.BagOfUnadmittedMembers(
+                visit.Mode,
+                persists,
+                field
+            );
 
             foreach (var member in members)
             {
-                tracker.EnsureMembership(member, operation);
+                if (!CollectionMembership.IsNeverWritten(unadmitted, member, tracker))
+                {
+                    tracker.EnsureMembership(member, operation);
+                }
             }
         }
     }
@@ -293,6 +321,15 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         if (!bag.Modified)
         {
+            // Settle the members the session wrote since the owner's promotion once the flush is
+            // over, and link the ones it inserts to this collection's owner: a bag without
+            // unwritten members pays this one test.
+            if (bag.HoldsUnwritten)
+            {
+                Touch(bag);
+                LinkInsertedMembers(bag, loader);
+            }
+
             return;
         }
 
@@ -309,6 +346,33 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         if (loader.KeepsSnapshot)
         {
             DeleteOrphans(bag);
+        }
+    }
+
+    /// <summary>
+    /// Links to the owner the members of an unmodified bag that no row holds and the session
+    /// inserts by itself (the application added them to the session): the cascade does not admit
+    /// them, so nothing else tells the key-owning collection (ADR-0019) that one holds them.
+    /// </summary>
+    private void LinkInsertedMembers<TChild>(
+        PersistentBag<TChild> bag,
+        CollectionLoader<TChild> loader
+    )
+        where TChild : class
+    {
+        if (loader.OwnedKey is null)
+        {
+            return;
+        }
+
+        var tracker = _trackers.MembersOf<TChild>();
+
+        foreach (var member in bag.Unwritten())
+        {
+            if (tracker.StandingOf(member) == EntityStanding.New)
+            {
+                Link(loader, bag, member);
+            }
         }
     }
 
