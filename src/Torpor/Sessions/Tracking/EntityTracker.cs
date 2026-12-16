@@ -743,6 +743,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             throw Writer.NoReturnedVersion(affected);
         }
 
+        TPersistence.VerifyGeneratedVersion(version);
+
         var versions = _returnedVersions;
 
         if (versions is null || write.Index >= versions.Length)
@@ -1801,6 +1803,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             {
                 case EntryState.Inserting:
                     AcceptReturnedVersion(index);
+
+                    if (_isVersioned && !_isVersionGenerated)
+                    {
+                        TPersistence.AcceptInsertedVersion(_entries.EntityAt(index));
+                    }
+
                     SettleLoaded(index);
                     _pendingWrites--;
 

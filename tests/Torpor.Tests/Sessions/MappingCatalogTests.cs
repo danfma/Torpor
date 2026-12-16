@@ -241,6 +241,10 @@ public sealed class MappingCatalogTests
 
         public static void AcceptGeneratedVersion(Widget entity, uint version) { }
 
+        public static void AcceptInsertedVersion(Widget entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(
@@ -312,6 +316,10 @@ public sealed class MappingCatalogTests
         public static void AdvanceVersion(Gadget entity) { }
 
         public static void AcceptGeneratedVersion(Gadget entity, uint version) { }
+
+        public static void AcceptInsertedVersion(Gadget entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
@@ -386,6 +394,10 @@ public sealed class MappingCatalogTests
 
         public static void AcceptGeneratedVersion(Gadget entity, uint version) { }
 
+        public static void AcceptInsertedVersion(Gadget entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(
@@ -459,6 +471,10 @@ public sealed class MappingCatalogTests
 
         public static void AcceptGeneratedVersion(Sprocket entity, uint version) { }
 
+        public static void AcceptInsertedVersion(Sprocket entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(
@@ -531,6 +547,10 @@ public sealed class MappingCatalogTests
         public static void AdvanceVersion(Widget entity) { }
 
         public static void AcceptGeneratedVersion(Widget entity, uint version) { }
+
+        public static void AcceptInsertedVersion(Widget entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
@@ -609,6 +629,10 @@ public sealed class MappingCatalogTests
         public static void AdvanceVersion(Gizmo entity) { }
 
         public static void AcceptGeneratedVersion(Gizmo entity, uint version) { }
+
+        public static void AcceptInsertedVersion(Gizmo entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
 
         public static EntityAssociations Associations => EntityAssociations.None;
 

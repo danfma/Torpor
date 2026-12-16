@@ -173,10 +173,12 @@ internal sealed class AtomicBatch<TWrites> : WriteExecution<TWrites>
     }
 
     /// <summary>
-    /// A write that applied but returned no version has committed already, so the session is
-    /// discarded rather than leaving the write pending to be sent again (ADR-0016, Decision 4). Only
-    /// a missing version can fail here, because <see cref="RequireNoCheckedWrite"/> admits no write
-    /// whose rows are checked.
+    /// A write that applied and returned no version (ADR-0016, Decision 4), or whose returned
+    /// version failed conversion (ADR-0030, Decision 5), has committed already, so
+    /// <see cref="AutocommitOutcome.FailAppliedVersion"/> discards the session rather than leaving
+    /// the write pending to be sent again, and wraps converter failures. Only returned-version checks
+    /// can fail here, because <see cref="RequireNoCheckedWrite"/> admits no write whose rows are
+    /// checked.
     /// </summary>
     private static void VerifyOutcome(IWriteTarget target, ref BatchWriteChecks checks)
     {
@@ -184,9 +186,9 @@ internal sealed class AtomicBatch<TWrites> : WriteExecution<TWrites>
         {
             VerifyAndRelease(ref checks);
         }
-        catch (InvalidOperationException failure) when (failure is not StaleObjectStateException)
+        catch (Exception failure)
         {
-            target.Autocommit.DiscardApplied();
+            target.Autocommit.FailAppliedVersion(failure);
 
             throw;
         }

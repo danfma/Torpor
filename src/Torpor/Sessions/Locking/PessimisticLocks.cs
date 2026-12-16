@@ -144,7 +144,7 @@ internal readonly struct PessimisticLocks
         where TEntity : class
     {
         Rule.RequireTransaction();
-        LockTracked(tracker, entity, rowLock, mode: default);
+        LockTracked(tracker, entity, rowLock, ReadMode.NoPromotion);
     }
 
     /// <summary>Locks the row of an entity the session tracks, asynchronously; see <see cref="Lock"/>.</summary>

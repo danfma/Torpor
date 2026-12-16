@@ -53,6 +53,23 @@ internal static class ColumnReadExpression
     }
 
     /// <summary>
+    /// Writes the statement that resolves the column's reader ordinal into its local and returns
+    /// that local together with the raw provider expression, without running any value converter.
+    /// </summary>
+    public static (string Ordinal, string Value) WriteOrdinalAndReadProvider(
+        CodeWriter code,
+        MappedColumn column,
+        int shapeOrdinal
+    )
+    {
+        var ordinal = OrdinalLocal(shapeOrdinal);
+
+        code.Line($"var {ordinal} = {ColumnsParameter}[{shapeOrdinal}];");
+
+        return (ordinal, Provided(column, ordinal));
+    }
+
+    /// <summary>
     /// The value of a column that is known not to be NULL, read through the ordinal local
     /// <paramref name="ordinal"/> and converted. Converters never receive NULL: the caller decides
     /// NULL before it reads.

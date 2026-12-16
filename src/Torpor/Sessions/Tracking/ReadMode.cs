@@ -7,12 +7,14 @@ namespace Torpor.Sessions.Tracking;
 /// makes that instance writable (Decision 5).
 /// </summary>
 /// <remarks>
-/// <c>default</c> is a writable read that promotes nothing, which is how the reads that never meet a
-/// read-only instance behave.
+/// A mode is made by a factory, never by <c>default</c>: <see cref="Explicit"/> and
+/// <see cref="Implicit"/> for the reads that load rows, <see cref="NoPromotion"/> for a call that
+/// tracks writable and promotes nothing: an explicit lock of an instance, and the rows of a native
+/// query until it runs and resolves its own mode.
 /// </remarks>
 internal readonly record struct ReadMode
 {
-    // Private, so only the two factories build a mode: a read-only one never promotes.
+    // Private, so only the factories build a mode: a read-only one never promotes.
     private ReadMode(EntityTracking tracking, bool promotes)
     {
         Tracking = tracking;
@@ -27,6 +29,15 @@ internal readonly record struct ReadMode
     /// read the application asked for (<c>Get</c>, a query it runs, that query's fetches) does.
     /// </summary>
     public bool Promotes { get; }
+
+    /// <summary>
+    /// The mode of a call that tracks writable and promotes nothing: <c>Lock(entity, …)</c>, which
+    /// is given the instance and refuses a read-only one that needs a write (Decision 6), and the
+    /// placeholder of the rows of a native query, whose run replaces it with the mode it resolves
+    /// (<c>EntityRows.ReadingIn</c>). The same mode as <c>Implicit(false)</c>.
+    /// </summary>
+    /// <returns>The mode.</returns>
+    public static ReadMode NoPromotion => new(EntityTracking.Writable, false);
 
     /// <summary>
     /// The mode of a read the application asked for: <c>Get</c>, a query it runs, and that query's

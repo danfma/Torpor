@@ -28,7 +28,7 @@ internal sealed class NoLoaderSession : ILoaderSession
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
 
-    public bool Tracks<TChild>(TChild child)
+    public EntityStanding StandingOf<TChild>(TChild child)
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
 

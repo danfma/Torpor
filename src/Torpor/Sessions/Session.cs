@@ -796,14 +796,18 @@ internal sealed class Session
 
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
 
-    // No mode: the query resolves its own through ExplicitReadMode each time it runs (ReadingIn),
-    // so the rows a native query is made with carry the default one, which it always replaces.
+    // No mode yet: a query without an explicit SetReadOnly reads in the session's DefaultReadOnly
+    // as it is when the query runs, not when AddEntity is called, so the query resolves its own
+    // through ExplicitReadMode each time it runs (ReadingIn). The rows carry the placeholder
+    // NoPromotion until then. A caller that skips ReadingIn reads writable and ignores
+    // DefaultReadOnly. ADR-0033 (Decision 5) replaces this seam with EntityQueryOf, so the
+    // placeholder is temporary.
     EntityRows<TEntity> IEntityRowsSource.EntityRowsOf<TEntity>(string commandText) =>
         new(
             _trackers.For<TEntity>(),
             _trackers.ColumnMapsOf<TEntity>(),
             commandText,
-            mode: default
+            ReadMode.NoPromotion
         );
 
     RowReader<TResult> IRowReaderSource.RowReaderOf<TResult>(
@@ -1204,6 +1208,22 @@ internal sealed class Session
             _trackers.AcceptWrites();
             _cascade?.Accepted();
         }
+        catch (Exception failure)
+        {
+            Discard();
+            FailFlush();
+
+            if (failure is OutOfMemoryException)
+            {
+                throw;
+            }
+
+            var message = InUserTransaction
+                ? "The flush wrote inside the active transaction, but accepting its written entries failed, so the transaction must be rolled back and the session's tracked state may no longer match the database. The session must be discarded."
+                : "The flush committed, but accepting its written entries failed, so the session's tracked state may no longer match the database. The session must be discarded.";
+
+            throw new InvalidOperationException(message, failure);
+        }
         finally
         {
             _walkingEntries--;
@@ -1248,9 +1268,8 @@ internal sealed class Session
 
     IOwnerLinks<TChild> ICollectionSource.OwnerLinksOf<TChild>() => _trackers.For<TChild>();
 
-    bool ICollectionSource.Tracks<TChild>(TChild child) =>
-        _trackers.ExistingFor<TChild>() is { } tracker
-        && tracker.StandingOf(child) != EntityStanding.Untracked;
+    EntityStanding ICollectionSource.StandingOf<TChild>(TChild child) =>
+        _trackers.ExistingFor<TChild>()?.StandingOf(child) ?? EntityStanding.Untracked;
 
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
@@ -1351,7 +1370,7 @@ internal sealed class Session
 
     private static InvalidOperationException MustBeDiscarded() =>
         new(
-            "The session must be discarded: a database call failed inside its transaction, or its transaction rolled back or ended with an unknown outcome, so its tracked entities may no longer match the database. Dispose it and open a new session."
+            "The session must be discarded: a database call failed inside its transaction, its transaction rolled back or ended with an unknown outcome, or an applied write could not be accepted (for example, a missing generated version or a failing value converter), so its tracked entities may no longer match the database. Dispose it and open a new session."
         );
 
     /// <summary>Finds the collection Torpor manages behind what the caller passed, which must be this session's.</summary>

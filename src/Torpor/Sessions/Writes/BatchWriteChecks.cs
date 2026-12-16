@@ -163,7 +163,7 @@ internal struct BatchWriteChecks
     /// checked, then the version it returned. The first failure wins.
     /// </summary>
     /// <exception cref="StaleObjectStateException">A checked write affected no row.</exception>
-    /// <exception cref="InvalidOperationException">A write that must return a version returned none.</exception>
+    /// <exception cref="InvalidOperationException">A write that must return a version returned none, or its converter threw.</exception>
     public readonly void Verify()
     {
         for (var index = 0; index < _count; index++)

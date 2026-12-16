@@ -1,6 +1,7 @@
 using System.Threading.Tasks;
 using Torpor.Conversion;
 using Torpor.Sessions.Queries;
+using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Tests.Sessions.Fakes;
 
@@ -38,7 +39,7 @@ public sealed class OrderedEntityRowsTests
                 "UniqueResult() expected at most one Torpor.Tests.Sessions.Fakes.Widget, but the query returned rows of different entities."
             );
 
-        await Assert.That(tracker.TryFind("B", default, out _)).IsTrue(); // Explicit materialization does not undo tracked rows.
+        await Assert.That(tracker.TryFind("B", ReadMode.NoPromotion, out _)).IsTrue(); // Explicit materialization does not undo tracked rows.
     }
 
     [Test]
@@ -63,6 +64,6 @@ public sealed class OrderedEntityRowsTests
         var entity = rows.Read(reader);
         await Assert.That(rows.Read(reader)).IsSameReferenceAs(entity);
         tracker.DropStaged();
-        await Assert.That(tracker.TryFind("A", default, out _)).IsFalse();
+        await Assert.That(tracker.TryFind("A", ReadMode.NoPromotion, out _)).IsFalse();
     }
 }

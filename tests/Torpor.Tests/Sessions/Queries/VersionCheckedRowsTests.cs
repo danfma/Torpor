@@ -25,7 +25,7 @@ public sealed class VersionCheckedRowsTests
         rows.End();
 
         await Assert.That(widget.Name).IsEqualTo("first");
-        await Assert.That(tracker.TryFind("A", default, out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("A", ReadMode.NoPromotion, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widget);
     }
 

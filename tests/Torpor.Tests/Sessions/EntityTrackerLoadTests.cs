@@ -36,7 +36,7 @@ public sealed class EntityTrackerLoadTests
         );
 
         await Assert
-            .That(() => tracker.Load(null!, "abc", default))
+            .That(() => tracker.Load(null!, "abc", ReadMode.NoPromotion))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("read as null")
             .And.HasMessageContaining(nameof(Widget))
@@ -108,6 +108,10 @@ public sealed class EntityTrackerLoadTests
         public static void AdvanceVersion(Widget entity) { }
 
         public static void AcceptGeneratedVersion(Widget entity, uint version) { }
+
+        public static void AcceptInsertedVersion(Widget entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
 
         public static EntityAssociations Associations => EntityAssociations.None;
 

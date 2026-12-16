@@ -194,6 +194,10 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteAcceptGeneratedVersion();
         _code.Line();
+        WriteAcceptInsertedVersion();
+        _code.Line();
+        WriteVerifyGeneratedVersion();
+        _code.Line();
         WriteAttachLoaders();
         WriteCascadeCollections();
         _code.Line();
@@ -302,7 +306,9 @@ internal sealed class PersistenceEmitter
 
         foreach (var column in _map.Columns)
         {
-            _code.Line($"        {column.DefinitionExpression()},");
+            var isVersion = _map.Version is { } version && column == version.Columns[0];
+
+            _code.Line($"        {column.DefinitionExpression(isVersion)},");
         }
 
         _code.Line("    };");
@@ -517,8 +523,9 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
-    /// Compares the version column of the current row with the entity's version (ADR-0020), read as
-    /// hydration reads it; an unversioned entity always agrees with its row.
+    /// Compares the version column of the current row with the entity's version in its stored
+    /// provider type (ADR-0020, ADR-0030), matching the <c>WHERE</c> criterion; an unversioned
+    /// entity always agrees with its row, and a null version never matches.
     /// </summary>
     private void WriteMatchesRowVersion()
     {
@@ -535,17 +542,36 @@ internal sealed class PersistenceEmitter
             return;
         }
 
-        var row = ColumnReadExpression.WriteOrdinalAndRead(
+        if (version.Map.NullHandling == NullHandling.ReadAsNull)
+        {
+            _code.Open($"if ({version.Value} is not {{ }} current)");
+            _code.Line("return false;");
+            _code.Close();
+            _code.Line();
+
+            var (nullableOrdinal, nullableRow) = ColumnReadExpression.WriteOrdinalAndReadProvider(
+                _code,
+                version.Map,
+                version.Ordinal
+            );
+
+            _code.Line(
+                $"return !{ReaderParameter}.IsDBNull({nullableOrdinal}) && {version.Map.ToProviderValue("current")} == {nullableRow};"
+            );
+            _code.Close();
+
+            return;
+        }
+
+        var (ordinal, row) = ColumnReadExpression.WriteOrdinalAndReadProvider(
             _code,
             version.Map,
-            version.Ordinal,
-            _map.Table.Display
+            version.Ordinal
         );
 
-        var comparer =
-            $"global::System.Collections.Generic.EqualityComparer<{version.Map.FieldType}>.Default";
-
-        _code.Line($"return {comparer}.Equals({row}, {version.Value});");
+        _code.Line(
+            $"return !{ReaderParameter}.IsDBNull({ordinal}) && {version.Map.ToProviderValue(version.Value)} == {row};"
+        );
         _code.Close();
     }
 
@@ -650,6 +676,33 @@ internal sealed class PersistenceEmitter
 
         foreach (var column in Columns.Where(column => !IsGeneratedVersion(column)))
         {
+            if (
+                _versionColumn is { IsGenerated: false } version
+                && column.Ordinal == version.Ordinal
+                && column.Map.NullHandling == NullHandling.ReadAsNull
+            )
+            {
+                var local = "value" + column.Ordinal;
+
+                _code.Open($"if ({column.Value} is {{ }} {local})");
+                _code.Line($"{column.Map.BindValue(column.Map.ToProviderValue(local))};");
+                _code.Close();
+                _code.Open("else");
+
+                if (column.Map.Conversion is not null)
+                {
+                    // Validate seed conversion before sending SQL so a throwing converter never commits an INSERT.
+                    _code.Line(
+                        $"_ = {column.Map.ReadValue(CounterSeed(column.Map), _map.Table.Display)};"
+                    );
+                }
+
+                _code.Line($"{column.Map.BindValue(CounterSeed(column.Map))};");
+                _code.Close();
+
+                continue;
+            }
+
             ColumnBinding.Write(
                 _code,
                 column.Map,
@@ -724,14 +777,23 @@ internal sealed class PersistenceEmitter
         if (_versionColumn is { IsGenerated: false } version)
         {
             WriteWhenChecked(() =>
-                ColumnBinding.Write(
-                    _code,
-                    version.Map,
-                    $"unchecked({version.Value} + 1)",
-                    version.Ordinal,
-                    _map.Table.Display
-                )
-            );
+            {
+                if (version.Map.NullHandling == NullHandling.ReadAsNull)
+                {
+                    var local = "next" + version.Ordinal;
+
+                    _code.Open($"if ({version.Value} is {{ }} {local})");
+                    WriteNextCounterValue(version, local);
+                    _code.Close();
+                    _code.Open("else");
+                    _code.Line($"{version.Map.BindNull()};");
+                    _code.Close();
+                }
+                else
+                {
+                    WriteNextCounterValue(version, version.Value);
+                }
+            });
 
             _code.Line();
         }
@@ -774,6 +836,28 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
+    /// Binds a non-null counter version's next value (<c>old + 1</c>), pre-validating with
+    /// <c>FromProvider</c> when converted so a failing converter rejects the statement before execution.
+    /// </summary>
+    private void WriteNextCounterValue(BoundColumn version, string currentValue)
+    {
+        var next = $"unchecked({version.Map.ToProviderValue(currentValue)} + 1)";
+
+        if (version.Map.Conversion is not null)
+        {
+            var nextValue = "nextValue" + version.Ordinal;
+
+            _code.Line($"var {nextValue} = {next};");
+            _code.Line($"_ = {version.Map.ReadValue(nextValue, _map.Table.Display)};");
+            _code.Line($"{version.Map.BindValue(nextValue)};");
+
+            return;
+        }
+
+        _code.Line($"{version.Map.BindValue(next)};");
+    }
+
+    /// <summary>
     /// Binds the current version for a predicate. A counter goes through its column binding; a
     /// generated version (ADR-0016, Decision 3) is bound as <c>int4</c>, the bits of its <c>uint</c>,
     /// because PostgreSQL compares <c>xid = int4</c> and the predicate stays free of a driver's type
@@ -784,7 +868,25 @@ internal sealed class PersistenceEmitter
         switch (_versionColumn)
         {
             case { IsGenerated: true } generated:
-                _code.Line($"sink.Add<int>(unchecked((int){generated.Value}));");
+                if (generated.Map.NullHandling == NullHandling.ReadAsNull)
+                {
+                    var local = "value" + generated.Ordinal;
+
+                    _code.Open($"if ({generated.Value} is {{ }} {local})");
+                    _code.Line(
+                        $"sink.Add<int>(unchecked((int){generated.Map.ToProviderValue(local)}));"
+                    );
+                    _code.Close();
+                    _code.Open("else");
+                    _code.Line("sink.AddNull<int>();");
+                    _code.Close();
+                }
+                else
+                {
+                    _code.Line(
+                        $"sink.Add<int>(unchecked((int){generated.Map.ToProviderValue(generated.Value)}));"
+                    );
+                }
 
                 break;
 
@@ -824,7 +926,24 @@ internal sealed class PersistenceEmitter
 
         if (_versionColumn is { IsGenerated: false } version)
         {
-            _code.Line($"unchecked {{ {version.Value}++; }}");
+            if (version.Map.Conversion is null)
+            {
+                _code.Line($"unchecked {{ {version.Value}++; }}");
+            }
+            else if (version.Map.NullHandling == NullHandling.ReadAsNull)
+            {
+                var next = $"unchecked({version.Map.ToProviderValue("current")} + 1)";
+
+                _code.Open($"if ({version.Value} is {{ }} current)");
+                _code.Line($"{version.Value} = {version.Map.ReadValue(next, _map.Table.Display)};");
+                _code.Close();
+            }
+            else
+            {
+                var next = $"unchecked({version.Map.ToProviderValue(version.Value)} + 1)";
+
+                _code.Line($"{version.Value} = {version.Map.ReadValue(next, _map.Table.Display)};");
+            }
         }
 
         _code.Close();
@@ -844,11 +963,61 @@ internal sealed class PersistenceEmitter
 
         if (_versionColumn is { IsGenerated: true } generated)
         {
-            _code.Line($"{generated.Value} = version;");
+            _code.Line(
+                $"{generated.Value} = {generated.Map.ReadValue("version", _map.Table.Display)};"
+            );
         }
 
         _code.Close();
     }
+
+    /// <summary>
+    /// Sets the seed of a nullable counter version after an accepted <c>INSERT</c> (ADR-0030);
+    /// empty for every other entity.
+    /// </summary>
+    private void WriteAcceptInsertedVersion()
+    {
+        _code.Line(InheritDoc);
+
+        _code.Open($"static void {Contract}.AcceptInsertedVersion({_map.EntityType} entity)");
+
+        if (
+            _versionColumn is { IsGenerated: false } version
+            && version.Map.NullHandling == NullHandling.ReadAsNull
+        )
+        {
+            _code.Open($"if ({version.Value} is null)");
+            _code.Line(
+                $"{version.Value} = {version.Map.ReadValue(CounterSeed(version.Map), _map.Table.Display)};"
+            );
+            _code.Close();
+        }
+
+        _code.Close();
+    }
+
+    /// <summary>
+    /// Verifies before commit that a returned generated version converts cleanly (ADR-0030); empty
+    /// for every unconverted, counter or unversioned entity, which the JIT inlines away.
+    /// </summary>
+    private void WriteVerifyGeneratedVersion()
+    {
+        _code.Line(InheritDoc);
+        _code.Open($"static void {Contract}.VerifyGeneratedVersion(uint version)");
+
+        if (
+            _versionColumn is { IsGenerated: true } generated
+            && generated.Map.Conversion is not null
+        )
+        {
+            _code.Line($"_ = {generated.Map.ReadValue("version", _map.Table.Display)};");
+        }
+
+        _code.Close();
+    }
+
+    private static string CounterSeed(MappedColumn column) =>
+        column.ProviderType == "long" ? "1L" : "1";
 
     private BoundColumn? VersionColumnOf(EntityMap map) =>
         Columns

@@ -401,7 +401,8 @@ await factory.ValidateSchemaAsync(tenant);    // TenantIsolation.Database: one t
 - **Compared:** every mapped table (a schema-qualified one in its schema, an unqualified one through
   the connection's search path, as Torpor's statements resolve it); every mapped column, its type and
   its nullability (both ways); the version column (`int4`/`int8` for a counter, the `xid` system
-  column `xmin` for a generated version); the tenant column; the owner key a key-owning collection
+  column `xmin` for a generated version, both always `NOT NULL` even when the mapped member is nullable);
+  the tenant column; the owner key a key-owning collection
   adds to its child's table (by type); ADR-0021's native enum types (exactly the mapping's labels)
   and check constraints (present, on the column, listing exactly the values or labels; a flags
   constraint by presence); and the columns no mapping writes that are `NOT NULL` without a default,
@@ -478,7 +479,8 @@ cannot drop a lock, or write a strength it does not know, without failing to com
   is rewritten afterwards ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 3 to 5).
 - `uint` is a provider type and `uint?` is in the core's nullable set
   ([ADR-0030](adr/0030-converted-versions.md), Decision 1): a row version (`xmin`) reads as a
-  scalar or a DTO member and binds in a hole. The Npgsql binder sends a `uint` as `xid` and an array
+  scalar or a DTO member and binds in a hole. Converted struct versions register their conversions in
+  `AddTo` and round-trip through native SQL queries and DTOs the same way (Decisions 3–5). The Npgsql binder sends a `uint` as `xid` and an array
   or a list of them as `xid[]`, so `WHERE xmin = {version}` compares (Decision 2).
 
 ### 5.3 Four integrated query styles
@@ -683,7 +685,9 @@ corresponding feature is implemented.
    the domain; soft delete and static global filters; transaction integration. *The `int`/`long`
    version and `StaleObjectStateException` are in [ADR-0010](adr/0010-optimistic-concurrency.md);
    a version the database generates, PostgreSQL's `xmin`, is in
-   [ADR-0016](adr/0016-database-generated-version.md); timestamp versions, soft delete and global
+   [ADR-0016](adr/0016-database-generated-version.md); nullable and converted struct versions
+   (`int?`, `long?`, `uint?`, `ConvertedBy`, seed `1` on insert) are in
+   [ADR-0030](adr/0030-converted-versions.md); timestamp versions, soft delete and global
    filters remain open. A change of a collection's membership increments and checks the version of
    its loaded, versioned owner, in a version-only `UPDATE` sent first and verified before the rest of
    the flush, so two transactions that add children of one root conflict as a stale write instead of

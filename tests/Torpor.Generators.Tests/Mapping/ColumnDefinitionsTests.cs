@@ -29,6 +29,10 @@ public sealed class ColumnDefinitionsTests
 
         public readonly record struct InvoiceId(Guid Value);
 
+        public readonly record struct Revision(long Value);
+
+        public readonly record struct RowVersion(uint Value);
+
         public readonly record struct Span(int Low, int? High);
 
         public sealed class Supplier
@@ -40,6 +44,36 @@ public sealed class ColumnDefinitionsTests
         {
             private InvoiceId _id;
             private int _version;
+        }
+
+        public sealed class NullableVersions
+        {
+            private Guid _id;
+            private int? _counter;
+            private Revision? _revision;
+            private uint? _rawXmin;
+            private RowVersion? _stamp;
+        }
+
+        public sealed class ConvertedRevisionHolder
+        {
+            public Guid Id { get; private set; }
+
+            public Revision? Revision { get; private set; }
+        }
+
+        public sealed class NullableXminHolder
+        {
+            public Guid Id { get; private set; }
+
+            public uint? RawXmin { get; private set; }
+        }
+
+        public sealed class ConvertedXminHolder
+        {
+            public Guid Id { get; private set; }
+
+            public RowVersion? Stamp { get; private set; }
         }
 
         public sealed class Ledger
@@ -102,6 +136,63 @@ public sealed class ColumnDefinitionsTests
                 Table("invoices");
                 Id<InvoiceId>("_id").ConvertedBy<InvoiceIdConverter, Guid>();
                 Version<int>("_version");
+            }
+        }
+
+        public sealed class RevisionConverter : Torpor.Conversion.IValueConverter<Revision, long>
+        {
+            public static long ToProvider(Revision value) => value.Value;
+
+            public static Revision FromProvider(long value) => new(value);
+        }
+
+        public sealed class RowVersionConverter : Torpor.Conversion.IValueConverter<RowVersion, uint>
+        {
+            public static uint ToProvider(RowVersion value) => value.Value;
+
+            public static RowVersion FromProvider(uint value) => new(value);
+        }
+
+        public sealed class NullableCounterMapping : ClassMapping<NullableVersions>
+        {
+            public NullableCounterMapping()
+            {
+                Table("nullable_counters");
+                Id<Guid>("_id");
+                Version<int?>("_counter");
+            }
+        }
+
+        public sealed class NullableConvertedCounterMapping : ClassMapping<ConvertedRevisionHolder>
+        {
+            public NullableConvertedCounterMapping()
+            {
+                Table("converted_counters");
+                Id<Guid>("<Id>k__BackingField");
+                Version(holder => holder.Revision).ConvertedBy<RevisionConverter, Revision, long>();
+            }
+        }
+
+        public sealed class NullableXminMapping : ClassMapping<NullableXminHolder>
+        {
+            public NullableXminMapping()
+            {
+                Table("nullable_xmins");
+                Id<Guid>("<Id>k__BackingField");
+                Version(holder => holder.RawXmin).Column("xmin").Generated(VersionGeneration.Always);
+            }
+        }
+
+        public sealed class NullableConvertedXminMapping : ClassMapping<ConvertedXminHolder>
+        {
+            public NullableConvertedXminMapping()
+            {
+                Table("converted_xmins");
+                Id<Guid>("<Id>k__BackingField");
+                Version(holder => holder.Stamp)
+                    .Column("xmin")
+                    .Generated(VersionGeneration.Always)
+                    .ConvertedBy<RowVersionConverter, RowVersion, uint>();
             }
         }
 
@@ -185,6 +276,38 @@ public sealed class ColumnDefinitionsTests
             .IsEqualTo(
                 "(\"id\", typeof(global::System.Guid), false)\n(\"version\", typeof(int), false)"
             );
+    }
+
+    [Test]
+    [Arguments(
+        "NullableCounterMapping.g.cs",
+        "(\"id\", typeof(global::System.Guid), false)\n(\"counter\", typeof(int), false)"
+    )]
+    [Arguments(
+        "NullableConvertedCounterMapping.g.cs",
+        "(\"id\", typeof(global::System.Guid), false)\n(\"revision\", typeof(long), false)"
+    )]
+    [Arguments(
+        "NullableXminMapping.g.cs",
+        "(\"id\", typeof(global::System.Guid), false)\n(\"xmin\", typeof(uint), false)"
+    )]
+    [Arguments(
+        "NullableConvertedXminMapping.g.cs",
+        "(\"id\", typeof(global::System.Guid), false)\n(\"xmin\", typeof(uint), false)"
+    )]
+    public async Task NullableAndConvertedVersionsAlwaysExpectNonNullColumns(
+        string generatedFile,
+        string expected
+    )
+    {
+        var (run, output) = GeneratorHarness.Run(Domain, Mapping);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert
+            .That(output.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning))
+            .IsEmpty();
+
+        await Assert.That(string.Join("\n", DefinitionsOf(run, generatedFile))).IsEqualTo(expected);
     }
 
     [Test]

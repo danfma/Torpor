@@ -1,6 +1,5 @@
 using System;
 using System.Threading.Tasks;
-using Npgsql;
 using Torpor.Diagnostics;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Npgsql.Scenarios.Diagnostics;
@@ -16,27 +15,26 @@ namespace Torpor.Npgsql.Scenarios;
 /// </summary>
 internal sealed class NpgsqlScenario : IAsyncDisposable
 {
-    private readonly NpgsqlDataSource _dataSource;
+    private readonly ObservedDataSource _source;
     private readonly CommandLog _log;
 
     private NpgsqlScenario(
         ScenarioDatabase database,
-        NpgsqlDataSource dataSource,
+        ObservedDataSource source,
         CommandLog log,
         WriteBatching? batching,
-        string applicationName,
         SessionDiagnostics? diagnostics
     )
     {
-        _dataSource = dataSource;
+        _source = source;
         _log = log;
         Orders = new OrderTable(database.DataSource);
         Parcels = new ParcelTable(database.DataSource);
         Topics = new TopicTable(database.DataSource);
         Albums = new AlbumTables(database.DataSource);
-        Backends = new ServerBackends(database.DataSource, applicationName);
+        Backends = source.Backends;
 
-        var provider = NpgsqlProvider.Create(dataSource);
+        var provider = NpgsqlProvider.Create(source.DataSource);
 
         Factory = SessionFactory.Create(
             provider with
@@ -74,7 +72,7 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
     /// <summary>Gets the server processes behind the factory's connections.</summary>
     public ServerBackends Backends { get; }
 
-    public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
+    public ValueTask DisposeAsync() => _source.DisposeAsync();
 
     /// <summary>Opens a scenario over its own data source.</summary>
     /// <param name="database">The database.</param>
@@ -101,68 +99,15 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
     )
     {
         var log = new CommandLog();
-        var applicationName = $"torpor-scenario-{Guid.NewGuid():N}";
-        var connectionString = ConnectionString(database, lockTimeout, applicationName, role);
+        var source = ObservedDataSource.Open(database, "torpor-scenario", lockTimeout, role, log);
 
-        // The slim builder is the AOT-safe setup NpgsqlProvider documents.
-        var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString)
-            .UseLoggerFactory(log)
-            .EnableArrays()
-            .Build();
-
-        return new NpgsqlScenario(
-            database,
-            dataSource,
-            log,
-            batching,
-            applicationName,
-            diagnostics
-        );
-    }
-
-    /// <summary>
-    /// The database's connection string with the scenario's own <c>application_name</c>, which
-    /// finds its backends on the server, its role and its <c>lock_timeout</c>, if any.
-    /// </summary>
-    private static string ConnectionString(
-        ScenarioDatabase database,
-        TimeSpan? lockTimeout,
-        string applicationName,
-        LoginRole? role
-    )
-    {
-        var builder = new NpgsqlConnectionStringBuilder(database.ConnectionString)
-        {
-            ApplicationName = applicationName,
-        };
-
-        if (role is not null)
-        {
-            builder.Username = role.Name;
-            builder.Password = role.Password;
-        }
-
-        var connectionString = builder.ConnectionString;
-
-        return lockTimeout is { } timeout
-            ? WithLockTimeout(connectionString, timeout)
-            : connectionString;
+        return new NpgsqlScenario(database, source, log, batching, diagnostics);
     }
 
     /// <summary>
     /// Appends <c>lock_timeout</c> to the connection's <c>Options</c>, keeping any it had. Below
     /// 1 ms it would round to 0, which disables the timeout, so it is rejected.
     /// </summary>
-    internal static string WithLockTimeout(string connectionString, TimeSpan timeout)
-    {
-        ArgumentOutOfRangeException.ThrowIfLessThan(timeout, TimeSpan.FromMilliseconds(1));
-
-        var setting = $"-c lock_timeout={(long)timeout.TotalMilliseconds}";
-        var existing = new NpgsqlConnectionStringBuilder(connectionString).Options;
-
-        return new NpgsqlConnectionStringBuilder(connectionString)
-        {
-            Options = string.IsNullOrWhiteSpace(existing) ? setting : $"{existing} {setting}",
-        }.ConnectionString;
-    }
+    internal static string WithLockTimeout(string connectionString, TimeSpan timeout) =>
+        ObservedDataSource.WithLockTimeout(connectionString, timeout);
 }

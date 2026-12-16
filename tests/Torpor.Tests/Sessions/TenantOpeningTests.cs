@@ -225,6 +225,10 @@ internal sealed class TenantWidgetPersistence
 
     public static void AcceptGeneratedVersion(TenantWidget entity, uint version) { }
 
+    public static void AcceptInsertedVersion(TenantWidget entity) { }
+
+    public static void VerifyGeneratedVersion(uint version) { }
+
     public static void AttachLoaders(
         TenantWidget entity,
         AssociationLoaders loaders,
