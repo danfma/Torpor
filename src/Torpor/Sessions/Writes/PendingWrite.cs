@@ -1,11 +1,12 @@
 using Torpor.Sql;
 
-namespace Torpor.Sessions.Tracking;
+namespace Torpor.Sessions.Writes;
 
 /// <summary>
-/// One write a flush found: which entry, which statement and, for an update, which columns. A
-/// tracker decides it once in <see cref="EntityTracker.NextWrite"/>; <see cref="WriteSource.PrepareWrite"/>
-/// only carries it out. The <c>default</c> value means there is no write.
+/// One write a source found: which element, which statement and, for an update, which columns. The
+/// source decides it once, when it finds the write (a flush's tracker, in its <c>NextWrite</c>);
+/// <see cref="WriteSource.PrepareWrite"/> only carries it out. The <c>default</c> value means there
+/// is no write.
 /// </summary>
 /// <remarks>
 /// The write carries the source that produced it, so a flush prepares it with that source even if

@@ -8,6 +8,7 @@ using Torpor.Benchmarks.Sessions;
 using Torpor.Npgsql;
 using Torpor.Sessions;
 using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Writes;
 
 namespace Torpor.Benchmarks.Concurrency;
 

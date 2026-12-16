@@ -1,3 +1,5 @@
+using Torpor.Sessions.Writes;
+
 namespace Torpor.Sessions.Tracking;
 
 /// <summary>
@@ -76,10 +78,15 @@ internal struct PendingWriteCursor : IPendingWrites
         return default;
     }
 
-    /// <inheritdoc />
+    /// <summary>Tells whether a write is left after the last one found, without marking it.</summary>
+    /// <returns><see langword="true"/> if <see cref="Next"/> would find another write.</returns>
     public readonly bool HasNext() => HasWrite(checkedOnly: false);
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Tells whether a write is left after the last one found whose affected rows must be checked
+    /// (ADR-0019, Decision 6): an update or a delete. Nothing is marked.
+    /// </summary>
+    /// <returns><see langword="true"/> if <see cref="Next"/> would find such a write.</returns>
     public readonly bool HasCheckedWrite() => HasWrite(checkedOnly: true);
 
     private readonly bool HasWrite(bool checkedOnly)

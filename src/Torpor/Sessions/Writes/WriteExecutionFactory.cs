@@ -2,7 +2,6 @@ using System;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Threading;
-using Torpor.Sessions.Tracking;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions.Writes;

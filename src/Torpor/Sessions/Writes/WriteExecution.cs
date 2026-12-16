@@ -2,7 +2,6 @@ using System;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Sessions.Tracking;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Sessions.Writes;

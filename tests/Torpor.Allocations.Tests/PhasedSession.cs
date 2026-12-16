@@ -4,6 +4,7 @@ using Npgsql;
 using Torpor.Npgsql.Binding;
 using Torpor.Sessions;
 using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Writes;
 using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Sql.Providers;
 

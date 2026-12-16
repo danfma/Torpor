@@ -6,6 +6,7 @@ using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Writes;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
@@ -54,6 +55,22 @@ internal abstract class EntityTracker : WriteSource, ICollectionOwnership
     /// <param name="start">The entry index to start from.</param>
     /// <returns><see langword="true"/> if an entry at or after <paramref name="start"/> needs a write of that kind.</returns>
     public abstract bool HasWrite(WriteKind kind, int start);
+
+    /// <inheritdoc />
+    /// <remarks>A tracker that does not check rows (a test double) checks nothing.</remarks>
+    public override void VerifyAffected(in PendingWrite write, int affected) { }
+
+    /// <inheritdoc />
+    /// <remarks>A tracker that does not read versions (a test double) returns none.</remarks>
+    public override bool ReturnsVersion(WriteKind kind) => false;
+
+    /// <inheritdoc />
+    public override void VerifyReturnedVersion(
+        in PendingWrite write,
+        int affected,
+        bool returned,
+        uint version
+    ) { }
 
     /// <summary>
     /// Gets whether the entity type is the child of a key-owning collection (ADR-0019): its new
@@ -696,10 +713,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     public override void VerifyAffected(in PendingWrite write, int affected)
     {
-        // Looks the identifier up only for a write whose rows are checked, as before.
-        if (write.Kind.ChecksRows())
+        // The identifier is read only for the write that found no row: a checked write that
+        // succeeded pays for no lookup.
+        if (Writer.FoundNoRow(write.Kind, affected))
         {
-            Writer.VerifyAffected(write.Kind, affected, _entries.IdAt(write.Index));
+            throw TorporTelemetry.Raised(StaleAt(write.Index), typeof(TEntity));
         }
     }
 
@@ -1693,6 +1711,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 return PrepareInsert(writer, write.Index, entity, parameters, binder);
             case WriteKind.VersionOnly:
                 return writer.Update(entity, default, VersionWrite.Checked, sink);
+
             case WriteKind.Update:
                 return writer.Update(
                     entity,
@@ -1700,10 +1719,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                     _guards.VersionWriteOf(write.Index),
                     sink
                 );
+
             case WriteKind.Delete:
                 // The tracked id, not the entity's: NextWrite already guaranteed they are equal,
                 // and Forget clears the entity, which is why the table stores the id.
                 return writer.Delete(_entries.IdAt(write.Index), entity, sink);
+
             default:
                 throw new ArgumentOutOfRangeException(
                     nameof(write),

@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Writes;
 using Torpor.Tests.Sessions.Fakes;
 using static Torpor.Tests.Sessions.Fakes.Widgets;
 

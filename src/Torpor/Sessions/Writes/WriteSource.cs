@@ -2,13 +2,14 @@ using System;
 using System.Data.Common;
 using Torpor.Sql.Binding;
 
-namespace Torpor.Sessions.Tracking;
+namespace Torpor.Sessions.Writes;
 
 /// <summary>
 /// What a write execution calls on each <see cref="PendingWrite"/> it sends: prepare its command,
 /// say whether it returns a generated version, and check what the statement did. A source knows
-/// where its writes come from (the tracked entries of a flush today) and how to find the entity of
-/// one; the executions know nothing else about it.
+/// where its writes come from (the tracked entries of a flush) and how to find the entity of one;
+/// the executions know nothing else about it. The four members are abstract: a source that has
+/// nothing to check or to return says so itself, so no default can hide a missing check.
 /// </summary>
 internal abstract class WriteSource
 {
@@ -37,7 +38,7 @@ internal abstract class WriteSource
     /// <exception cref="InvalidOperationException">
     /// The provider did not report affected rows for the checked write (a contract violation).
     /// </exception>
-    public virtual void VerifyAffected(in PendingWrite write, int affected) { }
+    public abstract void VerifyAffected(in PendingWrite write, int affected);
 
     /// <summary>
     /// Tells whether a write returns the generated version it stored (<c>RETURNING</c>): an insert or
@@ -45,7 +46,7 @@ internal abstract class WriteSource
     /// </summary>
     /// <param name="kind">The kind of the write.</param>
     /// <returns><see langword="true"/> if the execution must read a version for this kind.</returns>
-    public virtual bool ReturnsVersion(WriteKind kind) => false;
+    public abstract bool ReturnsVersion(WriteKind kind);
 
     /// <summary>
     /// Takes the outcome of a write for which <see cref="ReturnsVersion"/> holds, after
@@ -57,10 +58,10 @@ internal abstract class WriteSource
     /// <param name="returned">Whether the statement returned a row with exactly one field.</param>
     /// <param name="version">The version in that row.</param>
     /// <exception cref="InvalidOperationException">The write returned no version (a contract violation).</exception>
-    public virtual void VerifyReturnedVersion(
+    public abstract void VerifyReturnedVersion(
         in PendingWrite write,
         int affected,
         bool returned,
         uint version
-    ) { }
+    );
 }

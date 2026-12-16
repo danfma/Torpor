@@ -1,6 +1,6 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
-using Torpor.Diagnostics;
+using Torpor.Sessions.Writes;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
@@ -107,23 +107,22 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
     }
 
     /// <summary>
-    /// Throws <see cref="StaleObjectStateException"/> when a write the execution sent affected no row
-    /// and <see cref="WriteKindExtensions.ChecksRows"/> holds for it, and an
-    /// <see cref="InvalidOperationException"/> when the provider reported no row count (a negative
-    /// one) for such a write; otherwise does nothing.
+    /// Tells whether a write the execution sent found no row, where <see cref="WriteKindExtensions.ChecksRows"/>
+    /// holds for it: the one place that rule, and the provider's duty to report a row count, are
+    /// decided. The caller builds the exception from an identifier it reads only when this answers
+    /// <see langword="true"/>, so a checked write that succeeded pays for no lookup.
     /// </summary>
     /// <param name="kind">The kind of the write.</param>
     /// <param name="affected">The rows the statement affected.</param>
-    /// <param name="id">The identifier of the row, named by the stale write.</param>
-    /// <exception cref="StaleObjectStateException">The checked write found no row.</exception>
+    /// <returns><see langword="true"/> if a checked write affected no row.</returns>
     /// <exception cref="InvalidOperationException">
     /// The provider did not report affected rows for the checked write (a contract violation).
     /// </exception>
-    public void VerifyAffected(WriteKind kind, int affected, TId id)
+    public bool FoundNoRow(WriteKind kind, int affected)
     {
         if (!kind.ChecksRows())
         {
-            return;
+            return false;
         }
 
         if (affected < 0)
@@ -133,10 +132,7 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
             );
         }
 
-        if (affected == 0)
-        {
-            throw TorporTelemetry.Raised(Stale(id), typeof(TEntity));
-        }
+        return affected == 0;
     }
 
     /// <summary>Builds the exception of a write that found no row, or a row at another version.</summary>
