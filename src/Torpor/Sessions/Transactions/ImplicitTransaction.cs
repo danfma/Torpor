@@ -31,6 +31,9 @@ internal sealed class ImplicitTransaction
         _discardSession = discardSession;
     }
 
+    /// <summary>Gets whether this flush began a transaction that has not been committed or rolled back yet.</summary>
+    public bool IsActive => _transaction is not null;
+
     /// <summary>Begins the transaction before a write, unless one (implicit or explicit) is active.</summary>
     public void EnsureStarted()
     {

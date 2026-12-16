@@ -11,29 +11,22 @@ namespace Torpor.Tests.Sessions.Stateless;
 /// The failure table of ADR-0033, Decision 3, row by row: what each failure leaves outside a
 /// transaction, inside the session's own transaction and inside the application's.
 /// </summary>
-public sealed class StatelessFailureTests
+public sealed partial class StatelessFailureTests
 {
-    public enum Place
-    {
-        Outside,
-        OwnTransaction,
-        Supplied,
-    }
-
     [Test]
-    [Arguments(Place.Outside, SessionApi.Sync)]
-    [Arguments(Place.Outside, SessionApi.Async)]
-    [Arguments(Place.OwnTransaction, SessionApi.Sync)]
-    [Arguments(Place.OwnTransaction, SessionApi.Async)]
-    [Arguments(Place.Supplied, SessionApi.Sync)]
-    [Arguments(Place.Supplied, SessionApi.Async)]
+    [Arguments(StatelessPlace.Outside, SessionApi.Sync)]
+    [Arguments(StatelessPlace.Outside, SessionApi.Async)]
+    [Arguments(StatelessPlace.OwnTransaction, SessionApi.Sync)]
+    [Arguments(StatelessPlace.OwnTransaction, SessionApi.Async)]
+    [Arguments(StatelessPlace.Supplied, SessionApi.Sync)]
+    [Arguments(StatelessPlace.Supplied, SessionApi.Async)]
     public async Task AUsageErrorLeavesTheSessionOpenAndTheTransactionCommittable(
-        Place place,
+        StatelessPlace place,
         SessionApi api
     )
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
 
         await Assert
             .That(async () => await scene.Session.Update(api, new Marker(1)))
@@ -51,7 +44,7 @@ public sealed class StatelessFailureTests
     )
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, Place.Outside, api);
+        await using var scene = await StatelessScene.Open(world, StatelessPlace.Outside, api);
         var crate = new Crate(1, "title") { Version = 5 };
 
         world.Binder.FailsNext = true;
@@ -72,13 +65,13 @@ public sealed class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AClientFailureBeforeTheStatementIsSentInsideATransactionLeavesItCommittable(
-        [Matrix(Place.OwnTransaction, Place.Supplied)] Place place,
+        [Matrix(StatelessPlace.OwnTransaction, StatelessPlace.Supplied)] StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(Write.Insert, Write.Update, Write.Delete)] Write write
     )
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
         var crate = new Crate(1, "title") { Version = 5 };
 
         world.Binder.FailsNext = true;
@@ -94,17 +87,17 @@ public sealed class StatelessFailureTests
     }
 
     [Test]
-    [Arguments(Place.OwnTransaction, SessionApi.Sync)]
-    [Arguments(Place.OwnTransaction, SessionApi.Async)]
-    [Arguments(Place.Supplied, SessionApi.Sync)]
-    [Arguments(Place.Supplied, SessionApi.Async)]
+    [Arguments(StatelessPlace.OwnTransaction, SessionApi.Sync)]
+    [Arguments(StatelessPlace.OwnTransaction, SessionApi.Async)]
+    [Arguments(StatelessPlace.Supplied, SessionApi.Sync)]
+    [Arguments(StatelessPlace.Supplied, SessionApi.Async)]
     public async Task AWriteThatFailsToBindAfterASentOneInTheSameTransactionStillCommits(
-        Place place,
+        StatelessPlace place,
         SessionApi api
     )
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
 
         await scene.Session.Insert(api, new Crate(1, "sent"));
 
@@ -120,19 +113,19 @@ public sealed class StatelessFailureTests
     }
 
     [Test]
-    [Arguments(Place.OwnTransaction, SessionApi.Sync, SessionState.Open, true)]
-    [Arguments(Place.OwnTransaction, SessionApi.Async, SessionState.Open, true)]
-    [Arguments(Place.Supplied, SessionApi.Sync, SessionState.Faulted, false)]
-    [Arguments(Place.Supplied, SessionApi.Async, SessionState.Faulted, false)]
+    [Arguments(StatelessPlace.OwnTransaction, SessionApi.Sync, SessionState.Open, true)]
+    [Arguments(StatelessPlace.OwnTransaction, SessionApi.Async, SessionState.Open, true)]
+    [Arguments(StatelessPlace.Supplied, SessionApi.Sync, SessionState.Faulted, false)]
+    [Arguments(StatelessPlace.Supplied, SessionApi.Async, SessionState.Faulted, false)]
     public async Task ARefusedCallWhileTheServerRejectsAWriteDoesNotEraseItsSend(
-        Place place,
+        StatelessPlace place,
         SessionApi api,
         SessionState expected,
         bool rollbackOnly
     )
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
         var refused = default(InvalidOperationException);
 
         world.Driver.ExecuteFailure = () =>
@@ -153,19 +146,19 @@ public sealed class StatelessFailureTests
     }
 
     [Test]
-    [Arguments(Place.OwnTransaction, SessionApi.Sync, SessionState.Open, true)]
-    [Arguments(Place.OwnTransaction, SessionApi.Async, SessionState.Open, true)]
-    [Arguments(Place.Supplied, SessionApi.Sync, SessionState.Faulted, false)]
-    [Arguments(Place.Supplied, SessionApi.Async, SessionState.Faulted, false)]
+    [Arguments(StatelessPlace.OwnTransaction, SessionApi.Sync, SessionState.Open, true)]
+    [Arguments(StatelessPlace.OwnTransaction, SessionApi.Async, SessionState.Open, true)]
+    [Arguments(StatelessPlace.Supplied, SessionApi.Sync, SessionState.Faulted, false)]
+    [Arguments(StatelessPlace.Supplied, SessionApi.Async, SessionState.Faulted, false)]
     public async Task ARefusedCallFromAConverterAfterTheSendDoesNotEraseItEither(
-        Place place,
+        StatelessPlace place,
         SessionApi api,
         SessionState expected,
         bool rollbackOnly
     )
     {
         var world = new StatelessWorld { Affected = 0 };
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
         var refused = default(InvalidOperationException);
 
         world.AfterSend = () => refused = Overlap(scene.Session, api);
@@ -181,13 +174,14 @@ public sealed class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AProviderThatReportsNoRowCountLeavesAnUnknownOutcome(
-        [Matrix(Place.Outside, Place.OwnTransaction, Place.Supplied)] Place place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(Write.Update, Write.Delete)] Write write
     )
     {
         var world = new StatelessWorld { Affected = -1 };
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
         var crate = new Crate(1, "title") { Version = 5 };
 
         await Assert
@@ -207,7 +201,11 @@ public sealed class StatelessFailureTests
     )
     {
         var world = new StatelessWorld { Affected = -1 };
-        await using var scene = await Scene.Open(world, Place.OwnTransaction, api);
+        await using var scene = await StatelessScene.Open(
+            world,
+            StatelessPlace.OwnTransaction,
+            api
+        );
         var source = ((StatelessSession)scene.Session).WritesOf<Crate>();
 
         await Assert
@@ -235,13 +233,14 @@ public sealed class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AWriteTheServerRejectedAppliedNothingAndLeavesTheInstanceAsItWas(
-        [Matrix(Place.Outside, Place.OwnTransaction, Place.Supplied)] Place place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(Write.Insert, Write.Update, Write.Delete)] Write write
     )
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
         var crate = new Crate(1, "title") { Version = 5 };
 
         world.Driver.ExecuteFailure = StatelessWorld.Rejected;
@@ -257,13 +256,14 @@ public sealed class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AStaleWriteLeavesTheInstanceAsItWas(
-        [Matrix(Place.Outside, Place.OwnTransaction, Place.Supplied)] Place place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(Write.Update, Write.Delete)] Write write
     )
     {
         var world = new StatelessWorld { Affected = 0 };
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
         var crate = new Crate(1, "title") { Version = 5 };
 
         await Assert
@@ -277,13 +277,14 @@ public sealed class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AWriteWhoseOutcomeIsUnknownMayHaveBeenApplied(
-        [Matrix(Place.Outside, Place.OwnTransaction, Place.Supplied)] Place place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(Write.Insert, Write.Update, Write.Delete)] Write write
     )
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
         var crate = new Crate(1, "title") { Version = 5 };
 
         world.Driver.ExecuteFailure = StatelessWorld.Unknown;
@@ -299,13 +300,14 @@ public sealed class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AWriteThatAppliedAndReturnedNoGeneratedVersionCannotBeTrusted(
-        [Matrix(Place.Outside, Place.OwnTransaction, Place.Supplied)] Place place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(Write.Insert, Write.Update)] Write write
     )
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
         var tote = new Tote(2, "name") { RowVersion = 7 };
 
         world.Driver.Returned.Add(null);
@@ -322,13 +324,13 @@ public sealed class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AVersionConverterThatFailsBeforeTheSendSendsNothingAndLeavesTheTransactionCommittable(
-        [Matrix(Place.Outside, Place.OwnTransaction, Place.Supplied)] Place place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)] StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(VersionCase.Seed, VersionCase.NextCounter)] VersionCase failing
     )
     {
         var world = new StatelessWorld(failsVersions: true);
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
         var subject = Subject.Of(world, failing);
 
         await Assert
@@ -345,18 +347,18 @@ public sealed class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AReturnedVersionTheConverterRejectsFailsTheCallAfterTheSend(
-        [Matrix(Place.Outside, Place.OwnTransaction, Place.Supplied)] Place place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)] StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(VersionCase.ReturnedOfInsert, VersionCase.ReturnedOfUpdate)] VersionCase failing
     )
     {
         var world = new StatelessWorld(failsVersions: true);
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
         var subject = Subject.Of(world, failing);
 
         // Outside a transaction the statement committed, so the failure is wrapped as the stateful
         // session wraps it (ADR-0030, Decision 5); inside one it is the converter's own.
-        if (place == Place.Outside)
+        if (place == StatelessPlace.Outside)
         {
             var failure = await Assert
                 .That(async () => await subject.Run(scene.Session, api))
@@ -379,7 +381,7 @@ public sealed class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AWriteThatAppliedButCouldNotBeAcceptedCannotBeTrustedEither(
-        [Matrix(Place.Outside, Place.OwnTransaction, Place.Supplied)] Place place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)] StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(
             VersionCase.AcceptSeed,
@@ -391,7 +393,7 @@ public sealed class StatelessFailureTests
     )
     {
         var world = new StatelessWorld(failsVersions: true);
-        await using var scene = await Scene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
         var subject = Subject.Of(world, failing);
 
         // The stateful session's rule (Session.AcceptWrites): the cause is wrapped, and the message
@@ -404,11 +406,11 @@ public sealed class StatelessFailureTests
         await Assert.That(failure.InnerException!.Message).Contains(StepOf(failing).ToString());
         await Assert
             .That(failure.Message)
-            .Contains(place == Place.Outside ? "committed" : "inside the active transaction");
+            .Contains(place == StatelessPlace.Outside ? "committed" : "inside the active transaction");
 
         // The session of its own transaction stays open: a rollback is enough, so the message does
         // not tell the caller to discard it.
-        if (place == Place.OwnTransaction)
+        if (place == StatelessPlace.OwnTransaction)
         {
             await Assert.That(failure.Message).DoesNotContain("must be discarded");
             await Assert.That(failure.Message).Contains("read the entity again");
@@ -425,7 +427,7 @@ public sealed class StatelessFailureTests
     )
     {
         var world = new StatelessWorld(failsVersions: true);
-        await using var scene = await Scene.Open(world, Place.Outside, api);
+        await using var scene = await StatelessScene.Open(world, StatelessPlace.Outside, api);
         var subject = Subject.Of(world, VersionCase.AcceptAdvance, outOfMemory: true);
 
         await Assert
@@ -441,7 +443,11 @@ public sealed class StatelessFailureTests
     public async Task AFailedCommitLeavesTheSessionFaulted(SessionApi api)
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, Place.OwnTransaction, api);
+        await using var scene = await StatelessScene.Open(
+            world,
+            StatelessPlace.OwnTransaction,
+            api
+        );
 
         await scene.Session.Insert(api, new Marker(1));
 
@@ -464,7 +470,11 @@ public sealed class StatelessFailureTests
     public async Task AFailedRollbackLeavesTheSessionFaulted(SessionApi api)
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, Place.OwnTransaction, api);
+        await using var scene = await StatelessScene.Open(
+            world,
+            StatelessPlace.OwnTransaction,
+            api
+        );
 
         await scene.Session.Insert(api, new Marker(1));
 
@@ -485,7 +495,11 @@ public sealed class StatelessFailureTests
     )
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, Place.OwnTransaction, api);
+        await using var scene = await StatelessScene.Open(
+            world,
+            StatelessPlace.OwnTransaction,
+            api
+        );
         var crate = new Crate(1, "title") { Version = 5 };
 
         await scene.Session.Update(api, crate);
@@ -540,7 +554,11 @@ public sealed class StatelessFailureTests
     public async Task ARollbackOnlyTransactionRollsBackAndLeavesTheSessionOpen(SessionApi api)
     {
         var world = new StatelessWorld { Affected = 0 };
-        await using var scene = await Scene.Open(world, Place.OwnTransaction, api);
+        await using var scene = await StatelessScene.Open(
+            world,
+            StatelessPlace.OwnTransaction,
+            api
+        );
 
         await Assert
             .That(async () => await scene.Session.Delete(api, new Marker(1)))
@@ -563,7 +581,11 @@ public sealed class StatelessFailureTests
     public async Task ACommitSendsNothingMoreBecauseNothingIsPending(SessionApi api)
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, Place.OwnTransaction, api);
+        await using var scene = await StatelessScene.Open(
+            world,
+            StatelessPlace.OwnTransaction,
+            api
+        );
 
         await scene.Session.Insert(api, new Marker(1));
         await scene.Transaction!.Commit(api);
@@ -579,7 +601,7 @@ public sealed class StatelessFailureTests
     public async Task ASuppliedTransactionIsNeverCommittedOrRolledBackByTheSession(SessionApi api)
     {
         var world = new StatelessWorld();
-        var scene = await Scene.Open(world, Place.Supplied, api);
+        var scene = await StatelessScene.Open(world, StatelessPlace.Supplied, api);
 
         await scene.Session.Insert(api, new Marker(1));
         await scene.DisposeAsync();
@@ -595,7 +617,7 @@ public sealed class StatelessFailureTests
     public async Task ASuppliedSessionRefusesToBeginATransaction(SessionApi api)
     {
         var world = new StatelessWorld();
-        await using var scene = await Scene.Open(world, Place.Supplied, api);
+        await using var scene = await StatelessScene.Open(world, StatelessPlace.Supplied, api);
 
         await Assert
             .That(async () => await scene.Session.Begin(api))
@@ -641,19 +663,19 @@ public sealed class StatelessFailureTests
     }
 
     /// <summary>What a failure whose outcome is known (the server rejected it, or no row) leaves in each place.</summary>
-    private static Settled Known(Place place) =>
+    private static Settled Known(StatelessPlace place) =>
         place switch
         {
-            Place.Outside => new(SessionState.Open, RollbackOnly: false),
-            Place.OwnTransaction => new(SessionState.Open, RollbackOnly: true),
+            StatelessPlace.Outside => new(SessionState.Open, RollbackOnly: false),
+            StatelessPlace.OwnTransaction => new(SessionState.Open, RollbackOnly: true),
             _ => new(SessionState.Faulted, RollbackOnly: false),
         };
 
     /// <summary>What a failure that may have applied leaves in each place.</summary>
-    private static Settled Unknown(Place place) =>
+    private static Settled Unknown(StatelessPlace place) =>
         place switch
         {
-            Place.OwnTransaction => new(SessionState.Open, RollbackOnly: true),
+            StatelessPlace.OwnTransaction => new(SessionState.Open, RollbackOnly: true),
             _ => new(SessionState.Faulted, RollbackOnly: false),
         };
 
@@ -676,8 +698,6 @@ public sealed class StatelessFailureTests
         AcceptGeneratedOfInsert,
         AcceptGeneratedOfUpdate,
     }
-
-    private readonly record struct Settled(SessionState State, bool RollbackOnly);
 
     /// <summary>
     /// The entity and the write of a <see cref="VersionCase"/>, with the step armed to throw: a
@@ -758,110 +778,4 @@ public sealed class StatelessFailureTests
             VersionCase.AcceptAdvance => VersionStep.Advance,
             _ => VersionStep.AcceptGenerated,
         };
-
-    /// <summary>A stateless session in one of the three places a failure can happen in.</summary>
-    private sealed class Scene : IAsyncDisposable
-    {
-        private readonly Place _place;
-        private readonly ScriptedConnection? _connection;
-        private readonly ScriptedDriver _driver;
-
-        private Scene(
-            Place place,
-            IStatelessSession session,
-            ISessionTransaction? transaction,
-            ScriptedConnection? connection,
-            ScriptedDriver driver
-        )
-        {
-            _place = place;
-            Session = session;
-            Transaction = transaction;
-            _connection = connection;
-            _driver = driver;
-        }
-
-        public IStatelessSession Session { get; }
-
-        /// <summary>Gets the session's own transaction; <see langword="null"/> outside one and over a supplied one.</summary>
-        public ISessionTransaction? Transaction { get; }
-
-        public static async ValueTask<Scene> Open(StatelessWorld world, Place place, SessionApi api)
-        {
-            if (place == Place.Supplied)
-            {
-                var connection = new ScriptedConnection(world.Driver);
-
-                connection.Open();
-
-                var transaction = connection.BeginTransaction();
-
-                return new Scene(
-                    place,
-                    world
-                        .Factory.WithOptions()
-                        .Connection(connection)
-                        .Transaction(transaction)
-                        .OpenStatelessSession(),
-                    null,
-                    connection,
-                    world.Driver
-                );
-            }
-
-            var session = world.Open();
-
-            return new Scene(
-                place,
-                session,
-                place == Place.OwnTransaction ? await session.Begin(api) : null,
-                null,
-                world.Driver
-            );
-        }
-
-        /// <summary>The state the failure left, and whether the transaction can still commit.</summary>
-        public async ValueTask AssertSettled(
-            SessionState expected,
-            bool rollbackOnly,
-            SessionApi api
-        )
-        {
-            await Assert.That(Session.State).IsEqualTo(expected);
-
-            if (_place == Place.OwnTransaction)
-            {
-                if (rollbackOnly)
-                {
-                    await Assert
-                        .That(async () => await Transaction!.Commit(api))
-                        .Throws<InvalidOperationException>()
-                        .WithMessageContaining("rollback-only");
-                }
-                else
-                {
-                    await AssertCommittable(api);
-                }
-            }
-        }
-
-        public ValueTask AssertSettled(Settled expected, SessionApi api) =>
-            AssertSettled(expected.State, expected.RollbackOnly, api);
-
-        public async ValueTask AssertCommittable(SessionApi api)
-        {
-            if (Transaction is not null)
-            {
-                await Transaction.Commit(api);
-                await Assert.That(_driver.Commits).IsEqualTo(1);
-            }
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await Session.DisposeAsync();
-
-            _connection?.Dispose();
-        }
-    }
 }

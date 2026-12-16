@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Diagnostics;
@@ -102,6 +103,33 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     )
         where TEntity : class => WriteAsync(WriteKind.Delete, entity, cancellationToken);
 
+    public void InsertMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+        where TEntity : class => WriteMany(WriteKind.Insert, entities);
+
+    public ValueTask InsertMultipleAsync<TEntity>(
+        IReadOnlyCollection<TEntity> entities,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class => WriteManyAsync(WriteKind.Insert, entities, cancellationToken);
+
+    public void UpdateMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+        where TEntity : class => WriteMany(WriteKind.Update, entities);
+
+    public ValueTask UpdateMultipleAsync<TEntity>(
+        IReadOnlyCollection<TEntity> entities,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class => WriteManyAsync(WriteKind.Update, entities, cancellationToken);
+
+    public void DeleteMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+        where TEntity : class => WriteMany(WriteKind.Delete, entities);
+
+    public ValueTask DeleteMultipleAsync<TEntity>(
+        IReadOnlyCollection<TEntity> entities,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class => WriteManyAsync(WriteKind.Delete, entities, cancellationToken);
+
     public ISessionTransaction BeginTransaction()
     {
         ThrowIfUnusable();
@@ -150,11 +178,107 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     private void Write<TEntity>(WriteKind kind, TEntity entity)
         where TEntity : class
     {
-        var source = SourceOf(entity);
+        var source = SourceOf<TEntity>(entity, nameof(entity));
+        var first = source.Begin(kind, entity);
+
+        _connection.Guard.Enter();
+        Execute(source, first);
+    }
+
+    private ValueTask WriteAsync<TEntity>(
+        WriteKind kind,
+        TEntity entity,
+        CancellationToken cancellationToken
+    )
+        where TEntity : class
+    {
+        var source = SourceOf<TEntity>(entity, nameof(entity));
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled(cancellationToken);
+        }
+
         var first = source.Begin(kind, entity);
 
         _connection.Guard.Enter();
 
+        return SendAsync(source, first, cancellationToken);
+    }
+
+    private void WriteMany<TEntity>(WriteKind kind, IReadOnlyCollection<TEntity> entities)
+        where TEntity : class
+    {
+        var source = SourceOf<TEntity>(entities, nameof(entities));
+        var count = entities.Count;
+
+        if (count == 0)
+        {
+            return;
+        }
+
+        Execute(source, AdmitMany(source, kind, entities, count));
+    }
+
+    private ValueTask WriteManyAsync<TEntity>(
+        WriteKind kind,
+        IReadOnlyCollection<TEntity> entities,
+        CancellationToken cancellationToken
+    )
+        where TEntity : class
+    {
+        var source = SourceOf<TEntity>(entities, nameof(entities));
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled(cancellationToken);
+        }
+
+        var count = entities.Count;
+
+        if (count == 0)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        return SendAsync(source, AdmitMany(source, kind, entities, count), cancellationToken);
+    }
+
+    /// <summary>
+    /// Admits the collection of a multiple call with the statement guard held, which the call keeps
+    /// until it ends: the collection's own enumerator is user code, and a call it makes into the
+    /// session is refused, so it cannot start another call on the source being filled.
+    /// </summary>
+    private PendingWrite AdmitMany<TEntity>(
+        StatelessWrites<TEntity> source,
+        WriteKind kind,
+        IReadOnlyCollection<TEntity> entities,
+        int count
+    )
+        where TEntity : class
+    {
+        _connection.Guard.Enter();
+
+        try
+        {
+            return source.BeginMany(kind, entities, count);
+        }
+        catch
+        {
+            _connection.Guard.Exit();
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Sends the writes of the call whose first write was admitted, with the guard entered, and ends
+    /// the call (ADR-0033, Decision 3). The implicit transaction a call outside any transaction began
+    /// is the session's to end: it commits before the call counts as applied and before the writes are
+    /// accepted, and rolls back when the call fails.
+    /// </summary>
+    private void Execute(StatelessWrites source, PendingWrite first)
+    {
         // After the guard: a call it refuses must not erase what the running call already sent.
         _sent = false;
 
@@ -167,12 +291,23 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
             _writeExecutions
                 .For<StatelessWriteCursor>(ProfileOf(source))
                 .Execute(this, ref writes, first);
+
+            if (_implicitTransaction.IsActive)
+            {
+                // Still undoable: a collection that changed is seen in time to roll the call back.
+                source.EnsureUnchanged();
+                _implicitTransaction.Commit();
+            }
+
             applied = true;
             Accept(source);
         }
         catch
         {
-            Fail(source, applied);
+            var undone = _implicitTransaction.IsActive;
+
+            _implicitTransaction.TryRollback();
+            Fail(source, applied, undone);
 
             throw;
         }
@@ -183,31 +318,12 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         }
     }
 
-    private ValueTask WriteAsync<TEntity>(
-        WriteKind kind,
-        TEntity entity,
-        CancellationToken cancellationToken
-    )
-        where TEntity : class
-    {
-        var source = SourceOf(entity);
-
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return ValueTask.FromCanceled(cancellationToken);
-        }
-
-        return SendAsync(source, source.Begin(kind, entity), cancellationToken);
-    }
-
     private async ValueTask SendAsync(
         StatelessWrites source,
         PendingWrite first,
         CancellationToken cancellationToken
     )
     {
-        _connection.Guard.Enter();
-
         // After the guard: a call it refuses must not erase what the running call already sent.
         _sent = false;
 
@@ -222,12 +338,22 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
                 .ExecuteAsync(this, writes, first, cancellationToken)
                 .ConfigureAwait(false);
 
+            if (_implicitTransaction.IsActive)
+            {
+                source.EnsureUnchanged();
+
+                await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             applied = true;
             Accept(source);
         }
         catch
         {
-            Fail(source, applied);
+            var undone = _implicitTransaction.IsActive;
+
+            await _implicitTransaction.TryRollbackAsync().ConfigureAwait(false);
+            Fail(source, applied, undone);
 
             throw;
         }
@@ -239,15 +365,15 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     }
 
     /// <summary>
-    /// What every write checks before it admits its entity: the session is usable, the entity is
-    /// given and mapped, and no statement of the session is executing. Usage errors, which change
+    /// What every write checks before it admits its entity or collection: the session is usable, the
+    /// argument is given, the type is mapped, and no statement of the session is executing. Usage errors, which change
     /// nothing.
     /// </summary>
-    private StatelessWrites<TEntity> SourceOf<TEntity>(TEntity entity)
+    private StatelessWrites<TEntity> SourceOf<TEntity>(object? argument, string parameter)
         where TEntity : class
     {
         ThrowIfUnusable();
-        ArgumentNullException.ThrowIfNull(entity);
+        ArgumentNullException.ThrowIfNull(argument, parameter);
 
         var source = _writes.For<TEntity>();
 
@@ -288,9 +414,14 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     /// rollback-only, or discards a supplied session, because the statement may have been sent; a
     /// failure before it (binding, a converter) sent nothing and leaves the transaction committable.
     /// Outside one, the execution already settled a failed statement; only a write that applied and
-    /// then could not be accepted leaves an outcome the session cannot use.
+    /// then could not be accepted leaves an outcome the session cannot use, and so does one whose
+    /// outcome is unknown (no row count) that no transaction of the call's own undid: a rollback that
+    /// succeeded leaves nothing applied, and one that failed already discarded the session.
     /// </summary>
-    private void Fail(StatelessWrites source, bool applied)
+    /// <param name="source">The source of the failed call.</param>
+    /// <param name="applied">Whether the statements applied: committed, or sent with no transaction to undo them.</param>
+    /// <param name="undone">Whether the call began a transaction of its own, which was rolled back.</param>
+    private void Fail(StatelessWrites source, bool applied, bool undone)
     {
         if (_lifecycle.Current is not null)
         {
@@ -302,7 +433,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
             return;
         }
 
-        if (applied || source.OutcomeUnknown)
+        if (applied || (source.OutcomeUnknown && !undone))
         {
             _autocommit.DiscardApplied();
         }

@@ -29,6 +29,7 @@ internal sealed class ScriptedBatch(ScriptedDriver driver) : DbBatch
     {
         driver.Execute(DbTransaction is not null);
         driver.BatchSizes.Add(_commands.Count);
+        ReportStatements();
         driver.CountNonQuery();
 
         return _commands.Count;
@@ -56,6 +57,7 @@ internal sealed class ScriptedBatch(ScriptedDriver driver) : DbBatch
     {
         driver.Execute(DbTransaction is not null);
         driver.BatchSizes.Add(_commands.Count);
+        ReportStatements();
         driver.CountReader();
 
         var taken = Math.Min(_commands.Count, driver.Returned.Count);
@@ -70,6 +72,19 @@ internal sealed class ScriptedBatch(ScriptedDriver driver) : DbBatch
         CommandBehavior behavior,
         CancellationToken cancellationToken
     ) => Task.FromResult(ExecuteDbDataReader(behavior));
+
+    private void ReportStatements()
+    {
+        if (driver.OnBatchStatement is not { } report)
+        {
+            return;
+        }
+
+        foreach (var command in _commands)
+        {
+            report(command.CommandText);
+        }
+    }
 
     private sealed class ScriptedBatchCommand(ScriptedDriver driver) : DbBatchCommand
     {
