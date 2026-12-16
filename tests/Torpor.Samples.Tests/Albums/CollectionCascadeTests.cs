@@ -1113,4 +1113,90 @@ public sealed class CollectionCascadeTests
         await Assert.That(pinboard.Pins).Count().IsEqualTo(1);
         await Assert.That(pinboard.Pins.Single()).IsNotSameReferenceAs(pin);
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAMemberQueuedInTheSameFlushDropsItFromAnUnloadedDeleteOrphansCollection(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+        var pinId = Id(1);
+
+        scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
+        scenario.Database.ReturnsRow(PinRow(pinId, "Pinned", PinboardId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var pinboard = (await session.Get<Pinboard, Guid>(api, PinboardId))!;
+        var pin = (await session.Get<Pin, Guid>(api, pinId))!;
+
+        pinboard.Attach(pin);
+        session.Delete(pin);
+        await session.Flush(api);
+
+        scenario.Database.ReturnsNoRow(AlbumScenario.PinColumns);
+        await session.Initialize(api, pinboard.Pins);
+
+        await Assert.That(Written(scenario).SequenceEqual([DeletePin])).IsTrue();
+        await Assert.That(pinboard.Pins).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAMemberQueuedInTheSameFlushDropsItFromAnUnloadedCascadeNoneCollection(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+        var guestId = Id(1);
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(GuestRow(guestId, "Coltrane", AlbumId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = (await session.Get<Album, Guid>(api, AlbumId))!;
+        var guest = (await session.Get<Guest, Guid>(api, guestId))!;
+
+        album.AddGuest(guest);
+        session.Delete(guest);
+        await session.Flush(api);
+
+        scenario.Database.ReturnsNoRow(AlbumScenario.GuestColumns);
+        await session.Initialize(api, album.Guests);
+
+        await Assert.That(album.Guests).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFailedFlushKeepsAMemberDeletedInTheSameFlushInTheQueue(SessionApi api)
+    {
+        var scenario = Open();
+        var pinId = Id(1);
+
+        scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
+        scenario.Database.ReturnsRow(PinRow(pinId, "Pinned", PinboardId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var pinboard = (await session.Get<Pinboard, Guid>(api, PinboardId))!;
+        var pin = (await session.Get<Pin, Guid>(api, pinId))!;
+
+        pinboard.Attach(pin);
+        session.Delete(pin);
+
+        scenario.Database.FailsCommand(
+            successes: 0,
+            failure: new FakeDbException("lock timeout", "55P03")
+        );
+
+        await Assert.That(async () => await session.Flush(api)).Throws<FakeDbException>();
+
+        scenario.Database.ReturnsNoRow(AlbumScenario.PinColumns);
+        await session.Initialize(api, pinboard.Pins);
+
+        await Assert.That(pinboard.Pins.SequenceEqual([pin])).IsTrue();
+    }
 }

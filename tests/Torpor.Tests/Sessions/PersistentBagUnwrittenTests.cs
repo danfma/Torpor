@@ -210,4 +210,40 @@ public sealed class PersistentBagUnwrittenTests
         await Assert.That(bag.HasQueued).IsFalse();
         await Assert.That(bag.Members).Count().IsEqualTo(1);
     }
+
+    [Test]
+    [Arguments(Cascade.DeleteOrphans)]
+    [Arguments(Cascade.None)]
+    [Arguments(Cascade.All)]
+    public async Task AcceptedKeepsUntrackedQueuedMembersAndDropsRemovedOnesUnderAnyCascade(
+        Cascade cascade
+    )
+    {
+        var untracked = new Member(1);
+        var removed = new Member(2);
+        var loader = new StandingLoader(cascade);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        bag.Add(untracked);
+        bag.Add(removed);
+        loader.Track(removed, EntityStanding.Removed);
+
+        var removedDuringPass = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        ((IPersistentCollection)bag).RecordRemovedQueued(removedDuringPass);
+
+        // RecordRemovedQueued must not mutate the queue before commit.
+        await Assert.That(bag.HasQueued).IsTrue();
+        await Assert.That(removedDuringPass).Contains(removed);
+
+        // Simulate Session.AcceptWrites forgetting the deleted entity before _cascade.Accepted runs.
+        loader.Track(removed, EntityStanding.Untracked);
+        ((IPersistentCollection)bag).Accepted(removedDuringPass);
+
+        await Assert.That(bag.HasQueued).IsTrue();
+
+        bag.FillLoaded([]);
+
+        await Assert.That(bag.Members).Count().IsEqualTo(1);
+        await Assert.That(bag[0]).IsSameReferenceAs(untracked);
+    }
 }

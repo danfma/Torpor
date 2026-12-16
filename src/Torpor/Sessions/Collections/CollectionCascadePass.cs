@@ -28,10 +28,15 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     private readonly List<IPersistentCollection> _toLoad = [];
 
     private readonly List<object> _dueOwners = [];
+
+    // Deduplicates due owners during the cascade walk, then holds same-flush deletions in _queued
+    // until flush end so no extra field or per-session allocation is added.
     private readonly HashSet<object> _dueSeen = new(ReferenceEqualityComparer.Instance);
 
     private bool _changed;
     private bool _recordedOwners;
+    private bool _hasTouchedQueue;
+    private bool _hasRemovedQueued;
 
     public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
 
@@ -53,6 +58,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         }
 
         VerifyThenMakeGuardsDue();
+        RecordRemovedQueued();
     }
 
     /// <summary>Runs the pass asynchronously; see <see cref="Run"/>.</summary>
@@ -70,6 +76,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         }
 
         VerifyThenMakeGuardsDue();
+        RecordRemovedQueued();
     }
 
     /// <summary>
@@ -83,19 +90,25 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <summary>Settles the collections the pass touched after a successful flush.</summary>
     public void Accepted()
     {
-        ForgetDueOwners();
+        var removed = _hasRemovedQueued ? _dueSeen : null;
 
         foreach (var collection in _touched)
         {
-            collection.Accepted();
+            collection.Accepted(removed);
             collection.Touched = false;
         }
 
         _touched.Clear();
+        _hasTouchedQueue = false;
+        ForgetDueOwners();
     }
 
-    /// <summary>Lets go of the owners recorded by a flush that failed.</summary>
-    public void Rejected() => ForgetDueOwners();
+    /// <summary>Lets go of the owners and queued deletions recorded by a flush that failed.</summary>
+    public void Rejected()
+    {
+        _hasTouchedQueue = false;
+        ForgetDueOwners();
+    }
 
     /// <summary>
     /// Drops the detached bags from what a failed flush left touched, so the pass keeps no reference
@@ -114,6 +127,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <summary>Forgets everything a failed flush left behind, for a session that clears (ADR-0031, Decision 4).</summary>
     public void Clear()
     {
+        _hasTouchedQueue = false;
         ForgetDueOwners();
 
         foreach (var collection in _touched)
@@ -212,11 +226,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     private void SettlePendingOfReadOnlyOwner<TChild>(CascadeMode mode, IList<TChild> field)
         where TChild : class
     {
-        if (
-            mode == CascadeMode.ReadOnly
-            && field is PersistentBag<TChild> bag
-            && (bag.HoldsUnwritten || bag.HasQueued)
-        )
+        if (mode == CascadeMode.ReadOnly && field is PersistentBag<TChild> bag && bag.NeedsSettling)
         {
             Touch(bag);
         }
@@ -281,6 +291,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <summary>Forgets what the previous pass touched, then starts this one.</summary>
     private void Begin()
     {
+        _hasTouchedQueue = false;
         ForgetDueOwners();
         _trackers.ResetNewOwnerLinks();
 
@@ -325,14 +336,14 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             // Settle the members the session wrote since the last flush or promotion once this flush
             // is over, and link the unwritten ones it inserts to this collection's owner: a bag
             // with neither pays only these checks.
-            if (bag.HoldsUnwritten)
+            if (bag.NeedsSettling)
             {
                 Touch(bag);
-                LinkInsertedMembers(bag, loader);
-            }
-            else if (bag.HasQueued)
-            {
-                Touch(bag);
+
+                if (bag.HoldsUnwritten)
+                {
+                    LinkInsertedMembers(bag, loader);
+                }
             }
 
             return;
@@ -444,17 +455,42 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         _dueOwners.RemoveRange(kept, _dueOwners.Count - kept);
     }
 
-    /// <summary>Lets go of the owners recorded by the last run: nothing is retained between flushes.</summary>
+    /// <summary>Lets go of temporary tracking state from the last run: nothing is retained between flushes.</summary>
     private void ForgetDueOwners()
     {
-        if (!_recordedOwners)
+        if (!_recordedOwners && !_hasRemovedQueued)
         {
             return;
         }
 
-        _recordedOwners = false;
-        _dueOwners.Clear();
+        if (_recordedOwners)
+        {
+            _recordedOwners = false;
+            _dueOwners.Clear();
+        }
+
+        _hasRemovedQueued = false;
         _dueSeen.Clear();
+    }
+
+    private void RecordRemovedQueued()
+    {
+        if (!_hasTouchedQueue)
+        {
+            return;
+        }
+
+        if (_recordedOwners)
+        {
+            _dueSeen.Clear();
+        }
+
+        foreach (var collection in _touched)
+        {
+            collection.RecordRemovedQueued(_dueSeen);
+        }
+
+        _hasRemovedQueued = _dueSeen.Count > 0;
     }
 
     private void Touch<TChild>(PersistentBag<TChild> bag)
@@ -467,6 +503,11 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         bag.Touched = true;
         _touched.Add(bag);
+
+        if (bag.HasQueued)
+        {
+            _hasTouchedQueue = true;
+        }
     }
 
     private void Persist<TChild>(PersistentBag<TChild> bag, CollectionLoader<TChild> loader)
