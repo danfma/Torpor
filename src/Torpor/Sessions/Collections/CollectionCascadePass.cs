@@ -241,10 +241,18 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         if (tracker.RequiresMembershipVerification && MembersOf(field, visit.Owner) is { } members)
         {
             var operation = MembershipOperation(ownerStays, persists);
+            var unadmitted = CollectionMembership.BagOfUnadmittedMembers(
+                visit.Mode,
+                persists,
+                field
+            );
 
             foreach (var member in members)
             {
-                tracker.EnsureMembership(member, operation);
+                if (!CollectionMembership.IsNeverWritten(unadmitted, member, tracker))
+                {
+                    tracker.EnsureMembership(member, operation);
+                }
             }
         }
     }

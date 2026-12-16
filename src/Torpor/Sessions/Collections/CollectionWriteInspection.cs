@@ -78,6 +78,11 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         {
             var modified = field is not PersistentBag<TChild> { Modified: false };
             var links = loader.OwnedKey is null ? null : trackers.ExistingOwnerLinksOf<TChild>();
+            var unadmitted = CollectionMembership.BagOfUnadmittedMembers(
+                visit.Mode,
+                persists,
+                field
+            );
 
             foreach (var member in members)
             {
@@ -86,6 +91,7 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
                         visit,
                         modified,
                         persists,
+                        unadmitted,
                         member,
                         ownerId,
                         backReference,
@@ -139,6 +145,7 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         in CollectionCascade visit,
         bool modified,
         bool persists,
+        PersistentBag<TChild>? unadmitted,
         TChild member,
         TOwnerId ownerId,
         Func<TChild, BackReference<TOwnerId>>? backReference,
@@ -147,7 +154,8 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId> =>
-        CollectionMembership.RefusesTenantMember(member, modified && persists, trackers)
+        !CollectionMembership.IsNeverWritten(unadmitted, member, tracker)
+            && CollectionMembership.RefusesTenantMember(member, modified && persists, trackers)
         || CollectionMembership.RefusesBackReference(modified, member, ownerId, backReference)
         || modified
             && persists
