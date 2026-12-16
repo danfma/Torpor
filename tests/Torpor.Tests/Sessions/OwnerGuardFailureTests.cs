@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Torpor.Mapping;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Writes;
 using Torpor.Tests.Sessions.Fakes;
 
 namespace Torpor.Tests.Sessions;

@@ -6,6 +6,7 @@ using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Writes;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Dialects;

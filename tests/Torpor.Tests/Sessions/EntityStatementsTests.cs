@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -197,6 +199,59 @@ public sealed class EntityStatementsTests
         await Assert
             .That(ReferenceEquals(statements.Update(MaskOf(3)), statements.Update(MaskOf(3))))
             .IsTrue();
+    }
+
+    [Test]
+    public async Task TheFullUpdateSetsEveryColumnButTheKeyTheVersionAndTheTenant()
+    {
+        var statements = new EntityStatements(
+            EntityShape.Create(
+                TableName.From("widgets"),
+                ["id", "a", "revision", "b", "tenant_id"],
+                ["id"],
+                "revision",
+                "tenant_id",
+                typeof(Guid)
+            ),
+            PostgreSqlDialect.Instance,
+            PlaceholderStyle.Positional
+        );
+
+        var ordinals = new List<int>();
+
+        foreach (var ordinal in statements.UpdatableColumns)
+        {
+            ordinals.Add(ordinal);
+        }
+
+        await Assert.That(ordinals).IsEquivalentTo([1, 3]);
+
+        await Assert
+            .That(statements.FullUpdate)
+            .IsEqualTo(
+                "UPDATE \"widgets\" SET \"a\" = $1, \"b\" = $2, \"revision\" = $3 WHERE \"id\" = $4 AND \"revision\" = $5 AND \"tenant_id\" = $6"
+            );
+    }
+
+    [Test]
+    public async Task TheFullUpdateIsRenderedOnceAndTakesNoSlotOfTheCache()
+    {
+        var statements = NewStatements();
+
+        for (var bits = 1; bits <= EntityStatements.MaxCachedUpdates; bits++)
+        {
+            _ = statements.Update(MaskOf(bits));
+        }
+
+        var first = statements.FullUpdate;
+
+        await Assert
+            .That(first)
+            .IsEqualTo(
+                "UPDATE \"widgets\" SET \"a\" = $1, \"b\" = $2, \"c\" = $3, \"d\" = $4, \"e\" = $5, \"f\" = $6, \"g\" = $7 WHERE \"id\" = $8"
+            );
+
+        await Assert.That(ReferenceEquals(first, statements.FullUpdate)).IsTrue();
     }
 
     private static EntityStatements NewStatements() =>

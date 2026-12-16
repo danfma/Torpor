@@ -1,7 +1,6 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Writes;
 
@@ -12,7 +11,8 @@ namespace Torpor.Sessions.Writes;
 /// command could not be prepared, the caller cancelled before it was sent) applied nothing. The
 /// command is disposed best-effort once the outcome is decided.
 /// </summary>
-internal sealed class AutocommitStatement : WriteExecution
+internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
+    where TWrites : struct, IPendingWrites
 {
     private readonly bool _readsVersions;
 
@@ -22,21 +22,17 @@ internal sealed class AutocommitStatement : WriteExecution
     }
 
     /// <summary>Gets the shared, stateless instance.</summary>
-    public static AutocommitStatement Instance { get; } = new(readsVersions: false);
+    public static AutocommitStatement<TWrites> Instance { get; } = new(readsVersions: false);
 
     /// <summary>Gets the shared, stateless instance that also reads the version a write returns (ADR-0016).</summary>
-    private static AutocommitStatement Reading { get; } = new(readsVersions: true);
+    private static AutocommitStatement<TWrites> Reading { get; } = new(readsVersions: true);
 
-    public override WriteExecution ReadingVersions => Reading;
+    public override WriteExecution<TWrites> ReadingVersions => Reading;
 
-    public override void Execute(
-        IWriteTarget target,
-        ref PendingWriteCursor writes,
-        in PendingWrite first
-    )
+    public override void Execute(IWriteTarget target, ref TWrites writes, in PendingWrite first)
     {
         var command = target.Connection.CreateCommand();
-        var returnsVersion = _readsVersions && first.Tracker.ReturnsVersion(first.Kind);
+        var returnsVersion = _readsVersions && first.Source.ReturnsVersion(first.Kind);
         var sent = false;
         var affected = 0;
         var returned = default(ReturnedVersion);
@@ -46,6 +42,7 @@ internal sealed class AutocommitStatement : WriteExecution
             Prepare(command, first, target.Binder);
             target.Connection.OpenFor(command);
             sent = true;
+            target.BeforeSend();
             target.Connection.BeginStatement(command);
 
             try
@@ -81,7 +78,7 @@ internal sealed class AutocommitStatement : WriteExecution
 
         // Outside the try: a stale write is a known outcome (nothing was written), not a failure that
         // leaves the outcome unknown, so it must not discard the session (ADR-0010, Decision 4).
-        first.Tracker.VerifyAffected(first, affected);
+        first.Source.VerifyAffected(first, affected);
 
         if (returnsVersion)
         {
@@ -91,13 +88,13 @@ internal sealed class AutocommitStatement : WriteExecution
 
     public override async ValueTask ExecuteAsync(
         IWriteTarget target,
-        PendingWriteCursor writes,
+        TWrites writes,
         PendingWrite first,
         CancellationToken cancellationToken
     )
     {
         var command = target.Connection.CreateCommand();
-        var returnsVersion = _readsVersions && first.Tracker.ReturnsVersion(first.Kind);
+        var returnsVersion = _readsVersions && first.Source.ReturnsVersion(first.Kind);
         var sent = false;
         var affected = 0;
         var returned = default(ReturnedVersion);
@@ -108,6 +105,7 @@ internal sealed class AutocommitStatement : WriteExecution
             await target.Connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             sent = true;
+            target.BeforeSend();
             target.Connection.BeginStatement(command);
 
             try
@@ -146,7 +144,7 @@ internal sealed class AutocommitStatement : WriteExecution
             await DisposeQuietlyAsync(command).ConfigureAwait(false);
         }
 
-        first.Tracker.VerifyAffected(first, affected);
+        first.Source.VerifyAffected(first, affected);
 
         if (returnsVersion)
         {
@@ -169,7 +167,7 @@ internal sealed class AutocommitStatement : WriteExecution
     {
         try
         {
-            write.Tracker.VerifyReturnedVersion(
+            write.Source.VerifyReturnedVersion(
                 write,
                 outcome.Affected,
                 outcome.Returned,

@@ -1,4 +1,4 @@
-namespace Torpor.Sessions.Tracking;
+namespace Torpor.Sessions.Writes;
 
 /// <summary>Questions a <see cref="WriteKind"/> answers by itself.</summary>
 internal static class WriteKindExtensions

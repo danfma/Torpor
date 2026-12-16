@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Writes;
 using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;

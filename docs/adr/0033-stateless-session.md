@@ -1,7 +1,8 @@
 # ADR-0033: A stateless session for bulk work
 
-- **Status:** Proposed (design decided; nothing is implemented). Every decision below is the
-  designer's recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
+- **Status:** Proposed (design decided). Slice 1, the write seam, is implemented on
+  `feat/stateless-session`; slices 2 to 6 are not. Every decision below is the designer's
+  recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
   with the recommended default of each (see *Open questions for the owner*), and confirmed two
   defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
   (Decision 2) and `Update` of an entity mapped `Mutable(false)` is refused (Decision 2, item 8).
@@ -45,9 +46,10 @@
   `src/Torpor.Hosting/TorporServiceCollectionExtensions.cs`, `src/Torpor/Diagnostics/*`; ADR-0031 as
   committed on `origin/feat/session-evict` (`41aba5a`) and its implementation there (`6c0c0f0`); `docs/specification.md` §8 item 5.
   NHibernate and Hibernate behaviour quoted below is from their documentation and from memory of
-  their source, not observed: each item marked **to pin** is asserted by a reference test against
-  NHibernate 5.7.1 in slice 1 before the decision or deviation it supports is built, and each item
-  marked **to verify** is checked against the named source before the ADR is accepted. The phrases
+  their source unless it is marked **pinned**: a pinned item was observed on NHibernate 5.7.1 by a
+  reference test of slice 1 (`tests/Torpor.Reference.NHibernate/Stateless/`, 39 tests), and the
+  text says what was seen. Each item marked **to verify** is checked against the named source before
+  the ADR is accepted. The phrases
   quoted as "documented" (no cascade, collections ignored, data aliasing) are from the
   stateless-session section of NHibernate's batch-processing chapter, which repeats Hibernate's;
   their exact wording is **to verify**.
@@ -178,8 +180,8 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
 - **The verbs are NHibernate's** (`Insert`, `Update`, `Delete`, `Get`, `Refresh`), generic like
   `ISession.Add` and `Delete`, so the session finds the entity's persistence without reflection
   (an unmapped type, or a `TId` that is not the mapping's key, throws `InvalidOperationException`
-  as `ISession.Get` does). `Insert` returns nothing: NHibernate's returns the identifier it
-  generated (**to verify**), and Torpor's identifiers are assigned by the application.
+  as `ISession.Get` does). `Insert` returns nothing: NHibernate's returns the identifier
+  (**pinned**: the assigned one, boxed), and Torpor's identifiers are assigned by the application.
 - **Writes have an async form** because, unlike `ISession.Add` and `Delete`, each one is a round
   trip. The async methods follow `ISession`'s rule: usage errors (a disposed or faulted session,
   an unmapped type, a call while a statement of the session reads) throw from the call; every
@@ -230,7 +232,7 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
   `IUserTransactionSource`, `ITransactionOwner`, `IWriteTarget`). **It never builds an
   `EntityTracker`.** `EntityTrackers.For` would create the full tracker of a type: its entry table,
   its `OwnerGuards`, and `AssociationLoaders.BindOwners` for a type with collections
-  (`EntityTracker.cs:626-663`), none of which a stateless session uses. Instead, per entity type and
+  (the tracker's constructor, which binds the owners with `AssociationLoaders.BindOwners`), none of which a stateless session uses. Instead, per entity type and
   on first use, it asks the closed `EntityModel<TEntity, TId, TSnapshot, TPersistence>` (which
   already creates the tracker with the session's ownership, `EntityModel.cs:216-260`) for two
   CPU-only parts: the stateless write source of Decision 4 and the untracked reader of Decision 5.
@@ -269,7 +271,7 @@ inside one).
    Decision 4): an entity of another tenant, or a loaded reference target whose tenant is another
    or **still unset**, throws `TenantMismatchException` before any SQL and is left as it was. This
    differs from `ISession.Add`, which admits with `AcceptUnset | AcceptPendingTargets`
-   (`EntityTracker.cs:1022-1026`): `Add` accepts a target that is a new entity not admitted yet
+   (`EntityTracker<...>.Add`): `Add` accepts a target that is a new entity not admitted yet
    because the flush's ownership scan verifies it before any SQL. A stateless session has no flush
    and no scan, so nothing would ever verify such a target; refusing it is intended (confirmed by
    the owner on 2026-12-11). A job inserts parents first anyway (the foreign key requires it), and
@@ -307,14 +309,17 @@ inside one).
    affects no row.
 4. **0 rows throws `StaleObjectStateException`**, whatever the cause: a changed version, a deleted
    row, a row of another tenant or one hidden by row-level security, and also an update of a row
-   that never existed (NHibernate: **to pin**). The instance is left as it was.
+   that never existed (NHibernate 5.7.1, **pinned**: the same exception, versioned or not, for a row
+   deleted after the read and for an instance that never had a row). The instance is left as it was.
 5. After the statement succeeded, a generated version returned by `RETURNING` is verified with
    `VerifyGeneratedVersion` (before commit inside a transaction, or right after execution in
    autocommit, faulting the session if conversion fails), and the version is updated in memory
    (`AdvanceVersion` for a counter, `AcceptGeneratedVersion` for a generated version), so the next
    `Update` of the same instance checks the value the row now holds. NHibernate sets the next version
-   on the instance before the statement runs (**to pin**), which leaves a failed update's instance
-   one version ahead (Deviation 2).
+   on the instance before the statement runs (**pinned**: the instance already holds the next version
+   when the statement is generated, and after a stale failure it still holds it, 6 against a row at 9,
+   having been read at 5), which leaves a failed update's instance one version ahead (Deviation 2). A
+   second `Update` of the same instance checks the version the first one wrote (5, then 6, then 7).
 6. An entity whose shape has no updatable column and no version (only key and tenant columns)
    cannot be updated: `InvalidOperationException` naming the entity, before any SQL. A versioned
    one sends the version-only update, as ADR-0024's guard does.
@@ -329,8 +334,13 @@ inside one).
 1. The tenant is filled or verified as in `Update`.
 2. `BindId(IdOf(entity))`, then `BindVersion` for a versioned entity, then the tenant, into
    `EntityStatements.Delete`. No row is read first.
-3. **0 rows throws `StaleObjectStateException`**, versioned or not (ADR-0019, Decision 6; NHibernate
-   for an unversioned delete: **to pin**).
+3. **0 rows throws `StaleObjectStateException`**, versioned or not (ADR-0019, Decision 6). NHibernate
+   5.7.1 is **pinned** to differ for an unversioned delete: it throws the base class
+   `StaleStateException` ("Unexpected row count: 0; expected: 1"), and `StaleObjectStateException`
+   (a subclass of it) only for a versioned one, and for an update of either kind. Torpor has no
+   `StaleStateException` and throws its one `StaleObjectStateException` in every case, as ADR-0019
+   decided for the flush; a port that catches NHibernate's base class catches the Torpor type
+   instead. The decision stands (Deviation 4).
 4. **No cascade of any kind.** Children are neither loaded nor deleted, orphans are not looked for.
    A parent whose children still reference it fails at the database (the foreign key), unless the
    schema itself cascades (`ON DELETE CASCADE`), which is the database's business.
@@ -340,7 +350,8 @@ no member for that column: the key is appended to its `INSERT` from the owner's 
 (`EntityTracker.BindOwnerKey`, `OwnerLinks.TryBind`), which only a unit of work holds. A stateless
 session cannot know it, so **`Insert` of such a child is refused** with `InvalidOperationException`
 naming the child and the owner's collection, before any SQL. Inserting the row with a `NULL` key
-(what NHibernate's stateless session would do if it ignores the collection, **to pin**) would
+(what NHibernate's stateless session does with it, **pinned**: it inserts the row with no key
+column, so the key is `NULL`, and raises nothing) would
 either fail on a `NOT NULL` column or write an orphan that no owner loads. `Update` and `Delete` of
 such a child are allowed: neither writes the owner key column (`EntityStatementSyntax.Update` sets
 mapped columns only; the delete is by the child's key). An overload that names the owner,
@@ -395,6 +406,16 @@ callback before commit is empty.
   rejected is simply not applied, and the session stays `Open`. A rollback discards an `ISession`
   because its snapshots describe writes the database no longer holds; a stateless session has no
   snapshot, so it stays `Open`.
+- **NHibernate's stateless session stays usable after a rollback** (**pinned** on 5.7.1: after
+  `Rollback()` the same session inserts, reads and begins another transaction, and the rolled-back
+  row is absent), which is what the last row of the table says of Torpor's. It also stays usable
+  after a statement the server rejected inside a transaction, but PostgreSQL then refuses every later
+  statement of that transaction (`25P02`), and NHibernate's `Commit()` of it does not throw
+  (**pinned**). Torpor's transaction is rollback-only and its `Commit()` throws
+  (Deviation 13).
+- **Which failures happened before the send** is known through `IWriteTarget.BeforeSend` (Decision 4,
+  item 5): a failure inside the session's transaction that precedes the signal leaves it
+  committable, one that follows makes it rollback-only.
 - **Why an unknown outcome still faults it.** The exception alone does not say whether the row was
   written, and the instance was not updated (its counter version was not advanced, no `xmin` was
   stored), so the next `Update` of it would fail stale or, for an unversioned entity, apply a
@@ -451,37 +472,41 @@ returns, and nothing is pending afterwards.
 - **Observed as one statement** (ADR-0028): a batch is one `torpor.statement` activity with
   `db.operation.batch.size`, and one log event per statement of the batch.
 
-**The write executions need a seam (a refactor, no behaviour change).** They are typed on the
-flush today: `WriteExecution.Execute(IWriteTarget, ref PendingWriteCursor, in PendingWrite)`
-(`WriteExecution.cs:37-41`), and a `PendingWrite` is `PendingWrite(EntityTracker Tracker, int
-Index, WriteKind Kind, ColumnSet Changes)`, an entry index in a tracker. What the executions call
-on a write is four members, always through `write.Tracker` (`PrepareWrite`, `ReturnsVersion`,
-`VerifyAffected`, `VerifyReturnedVersion`: `WriteExecution.cs:65`, `:100`, `:195-197`,
-`AutocommitStatement.cs`, `StatementsInTransaction.cs`, `BatchWriteChecks.cs`). The tracker's
-`PrepareWrite` reads the entity from its entry table (`_entries.EntityAt(write.Index)`,
-`EntityTracker.cs:1502`), and its stale check and returned-version store are indexed by entry, so a
-stateless write cannot go through a tracker without first being given an entry, which is the unit
-of work this session does not have. Recommended, in slice 1:
+**The write executions needed a seam (a refactor, no behaviour change; built in slice 1).** They
+were typed on the flush: `WriteExecution.Execute` took a `PendingWriteCursor`, and a `PendingWrite`
+named an `EntityTracker` and an entry index. What the executions called on a write was four members,
+always through that tracker (`PrepareWrite`, `ReturnsVersion`, `VerifyAffected`,
+`VerifyReturnedVersion`). The tracker's `PrepareWrite` reads the entity from its entry table by the
+write's index, and its stale check and returned-version store are indexed by entry, so a stateless
+write could not go through a tracker without first being given an entry, which is the unit of work
+this session does not have. Slice 1 built:
 
 1. **A binding-and-statements component with no unit of work**, `EntityWriter<TEntity, TId,
    TSnapshot, TPersistence, TOwnership>`: a `readonly struct` holding the factory's
-   `EntityStatements`, the session's ownership value and the shape's version facts. It binds an
-   entity it is handed, into a sink its caller passes (so the tracker can still wrap it in a
-   `SharedOwnerKeyCheck` and append the owner key after it), and returns the statement: an insert
-   (`BindInsert`, mapped columns only), an update of a column set (`BindUpdate` with a
-   `VersionWrite`), a delete (`BindId`, `BindVersion`), each followed by the tenant
-   (`_ownership.Bind`); and it builds the stale and missing-version exceptions from an identifier,
-   not an index. It verifies ownership with the assignment its caller passes. **Both write sources
-   compose it.** The tracker keeps what is unit-of-work knowledge around it: finding the entity by
-   entry, the owner key of a key-owning child (`BindOwnerKey`, `OwnerLinks`), the owner guards'
-   `VersionWriteOf`, the tracked identifier of a delete, and the returned versions kept until
-   `AcceptWrites`. The stateless source adds its own knowledge: the elements of the current call and
-   their returned versions.
-2. **An internal abstract `WriteSource`** declaring the four members the executions call.
-   `EntityTracker` derives from it (it derives from nothing but its interfaces today), and so does
-   `StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>`, the stateless source, one
-   per entity type per stateless session, created from the `EntityModel` (Decision 1).
-   `PendingWrite.Tracker` becomes `PendingWrite.Source`, typed `WriteSource`.
+   `EntityStatements` and the session's ownership value. It holds no version facts: it reads them
+   from `TPersistence.Shape`, which it is closed over. It binds an entity it is handed, into a sink
+   its caller passes (so the tracker can still wrap it in a `SharedOwnerKeyCheck` and append the
+   owner key after it), and returns the statement: an insert (`BindInsert`, mapped columns only), an
+   update of a column set (`BindUpdate` with a `VersionWrite`), an update of every updatable column
+   through `EntityStatements.FullUpdate` (Decision 2: outside the 64-set cache), a delete (`BindId`,
+   `BindVersion`), each followed by the tenant (`_ownership.Bind`). It verifies ownership with the
+   assignment its caller passes and fills the tenant (`Fill`). It decides whether a checked write found
+   no row (`FoundNoRow`: the one place of the `ChecksRows` rule and of the provider's duty to report a
+   row count) and builds the stale and missing-version exceptions from an identifier, not an index;
+   the caller reads the identifier only for the write that failed. **Both write sources compose it.**
+   The tracker keeps what is unit-of-work knowledge around it: finding the entity by entry, the owner
+   key of a key-owning child (`BindOwnerKey`, `OwnerLinks`), the owner guards' `VersionWriteOf`, the
+   tracked identifier of a delete, and the returned versions kept until `AcceptWrites`. The stateless
+   source adds its own knowledge: the elements of the current call and their returned versions.
+2. **An internal abstract `WriteSource`** in `Torpor.Sessions.Writes`, declaring the four members the
+   executions call, all abstract: a source says itself that it checks nothing or returns no version.
+   `EntityTracker` derives from it (it derived from nothing but its interfaces before), and its
+   defaults for those three members belong to the tracker, not to the contract. So will
+   `StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>`, the stateless source, one per
+   entity type per stateless session, created from the `EntityModel` (Decision 1) in slice 2.
+   `PendingWrite.Tracker` became `PendingWrite.Source`, typed `WriteSource`. `PendingWrite`,
+   `WriteKind` and `WriteKindExtensions` moved to `Torpor.Sessions.Writes` with it, so `Tracking`
+   depends on `Writes` and not the reverse.
 3. **What a `PendingWrite` means for each source:**
 
    | Field | Flush (`EntityTracker`) | Stateless call (`StatelessWrites`) |
@@ -499,20 +524,53 @@ of work this session does not have. Recommended, in slice 1:
    applied (`AcceptInsertedVersion` on counter inserts, `AdvanceVersion` on counter updates, and
    `AcceptGeneratedVersion` on generated versions) only after the whole call succeeded. When the call
    ends, successful or not, the source returns what it rented and drops its references.
-4. **The cursor becomes a struct type parameter** (`TWrites : struct, IPendingWrites`, with the
-   `Next`, `HasNext` and `HasCheckedWrite` that `PendingWriteCursor` has today), so the flush stays
+4. **The cursor is a struct type parameter**, `TWrites : struct, IPendingWrites`, so the flush stays
    allocation-free and a stateless call supplies `StatelessWriteCursor`, which walks its source's
-   elements.
+   elements (slice 2). `IPendingWrites` holds what an execution calls, `Next`, which advances to the
+   next write: a source with state about its pending writes marks the one it returns as being written
+   (the flush's trackers do), and a source with none only moves on. `HasNext` and `HasCheckedWrite`,
+   which `Session.ProfileOf` reads to profile a flush, stay on `PendingWriteCursor`.
+5. **The signal that a statement was sent.** Decision 3's table separates a client failure before
+   the statement is sent (the session stays `Open`, and a transaction can commit) from a failure
+   after (rollback-only). Autocommit knows which (`AutocommitOutcome.Settle(failure, sent)`), but
+   `StatementsInTransaction` and `BatchInTransaction` only let the exception through, and
+   `Session` marks its transaction rollback-only whatever the failure was (`FailFlush`). So
+   `IWriteTarget` has one more member, `BeforeSend()`, that every execution calls once per command or
+   batch, after the write is bound and the connection is open and right before the command or batch
+   is handed to the driver. `Session` ignores it, so a flush settles a failure exactly as it does without it;
+   the stateless session records it, and a failure that follows it is a failure after the
+   send. A cancellation after the signal counts as after the send. `BeforeSendSignalTests` pins, for
+   each of the four executions, sync and async, that the signal follows the binding of every write
+   of the command or batch and precedes the driver call.
 
-*Hypothesis, to be measured in slice 1:* a type parameter on the abstract `Execute` and
-`ExecuteAsync` makes them generic virtual methods, which Native AOT dispatches through a runtime
-lookup rather than a vtable slot, and the flush calls them once per batch or statement. The read
-path already declares one, `EntityTracker<TEntity>.Materialize<TColumns>` (`EntityTracker.cs:404`),
-so the cost is not new, but the flush should not take it on unmeasured. The alternative is a
-class-level type parameter, `WriteExecution<TWrites>`, with one set of singleton executions per
-cursor type (two today), from which `WriteExecutionFactory` picks: ordinary virtual calls, at the
-cost of a second set of instances. Slice 1 compares both on `*InsertMany*`, `*UpdateMany*` and
-`*LoadModifyFlush*`; the shape was question 13, decided with this fallback.
+*The cursor type is a parameter of the class, `WriteExecution<TWrites>`, not of `Execute`.* A type
+parameter on the abstract `Execute` and `ExecuteAsync` would make them generic virtual methods, which
+Native AOT dispatches through a runtime lookup rather than a vtable slot. The class-level shape was
+chosen for simplicity and to keep generic virtual dispatch out of Native AOT, **without a
+measurement**. PR #73's +23.7% is no evidence for it: that was the cascade's `ICollectionVisitor` on
+a clean flush of 1000 owners, and `Execute` runs once per flush, which a clean flush never reaches.
+Question 13 had made the class-level shape the fallback "if slice 1 measures the generic virtual
+call"; slice 1 measured nothing, so building it is a **deviation from that answer**, reported to the
+owner on 2026-12-16. No generic virtual `Execute` was built, so nothing compares the two shapes. The
+read path declares one generic virtual, `EntityTracker<TEntity>.Materialize<TColumns>`, which the
+write path does not take on.
+
+So the parameter sits on the class: `WriteExecution<TWrites>` and its four executions
+(`AutocommitStatement<TWrites>`, `StatementsInTransaction<TWrites>`, `BatchInTransaction<TWrites>`,
+`AtomicBatch<TWrites>`), each with one pair of singletons per cursor type, ordinary virtual calls,
+and the cursor a constrained call on a struct. `PendingWriteCursor` is the only cursor until the
+stateless one of slice 2. `WriteExecutionFactory` stays one object per provider and picks the
+singleton of the closed class in `For<TWrites>(FlushProfile)` from the profile and an enum of how
+several writes are sent (`SeveralWrites`: the switch names every value and throws on an unknown one),
+so the provider's batching is probed once whatever the cursor types. The price is a second set of
+singletons per cursor type.
+
+*Where slice 1 put the rest.* `EntityWriter<...>` lives in `Torpor.Sessions.Tracking` next to the
+tracker. The tracker does not keep the writer in a field: it builds it where it writes
+(`PrepareWrite`, `VerifyAffected`, `StaleAt`, `ReturnsVersion`, `VerifyReturnedVersion`) from the
+`EntityStatements` and the ownership it already holds, because a struct field pads the tracker by 8
+bytes and the allocation tests pin its size. The stateless source, which has no such pin, holds its
+writer in a field. The cursor's `NextWrite` and `HasWrite` stay on `EntityTracker`.
 
 **Alternative: the stateless source as a member of the full tracker** (an earlier draft): it has
 `TPersistence` in scope, but reaching it through `EntityTrackers.For` builds the entry table, the
@@ -520,8 +578,12 @@ owner guards and the collection loaders' owner binding for a session that tracks
 `Index` of its writes would still have to name something other than an entry. Not recommended.
 
 **Rejected: NHibernate's `SetBatchSize`** (deferred batching: statements are queued and sent when
-the batch is full, or at some later point, **to pin**: when NHibernate 5.7.1's stateless session
-sends a partial batch). It brings back pending work and a flush point the caller does not see: a
+the batch is full, or at some later point; **pinned** on NHibernate 5.7.1: `SetBatchSize` throws
+`NotSupportedException` unless the factory sets `adonet.batch_size`, a factory that sets it batches
+without the call, a full batch leaves at the statement that fills it, and a partial one waits for
+the commit, for any read of the same session (it was found by `Get`), for `FlushBatcher`, or, with
+no transaction, for the disposal of the session: until then the rows are in no other connection's
+view). It brings back pending work and a flush point the caller does not see: a
 `Get` after an `Insert` may not find the row, a failure surfaces on an unrelated later call, and
 "each write runs immediately" (specification §8 item 5) no longer holds.
 
@@ -578,8 +640,11 @@ ADR-0032 keeps its tracker mode at `Writable` and `ReadOnly`. Consequences:
 ADR-0022 already makes this safe: reading the field never queries and never throws, the key is
 always readable, and there is nothing to load lazily, so nothing can fail after the session is
 gone. To get the target, the job calls `Get` with the key, or fetches the reference in its query.
-NHibernate returns an uninitialized proxy whose first access throws (**to pin**); Torpor's answer
-to spec question 3 is that a detached reference is the explicit `Unloaded(key)` state.
+NHibernate returns an uninitialized proxy whose first access throws (**pinned**:
+`SessionException`, "proxies cannot be fetched by a stateless session", not
+`LazyInitializationException`; with field access even the identifier getter throws, since the proxy
+cannot tell it from any other member); Torpor's answer to spec question 3 is that a detached
+reference is the explicit `Unloaded(key)` state.
 
 **Collections** get a detached bag: a `PersistentBag` whose loader belongs to no session that can
 load it. **Recommended: its first read throws `LazyInitializationException`**, with a message that
@@ -593,7 +658,11 @@ that has some, and an `ISession` that later receives the instance (through `Add`
 rebind that empty, apparently initialized list as the truth (ADR-0009, Decision 2). The recommended
 bag is uninitialized, and a bag of another session keeps that state when an `ISession` rebinds it
 (`PersistentBag.Rebound`), so there it simply loads. NHibernate documents that "collections are
-ignored by a stateless session"; what reading one does is **to pin**.
+ignored by a stateless session"; what reading one does is **pinned** on 5.7.1: the field holds an
+uninitialized `PersistentGenericBag`, and its first read (`Count`, enumeration) or `Add`, inverse
+side or not, throws `LazyInitializationException` ("failed to lazily initialize a collection of
+role: ...Dossier._sheets, no session or session was closed"), the same exception and rule as this
+decision's bag; `NHibernateUtil.Initialize` on it throws `HibernateException`.
 
 *The seam that makes it throw* is the bag's loader, not the session. `AttachLoaders` installs a
 `CollectionLoader<TChild>` in each bag, and the bag calls the loader's internal
@@ -691,10 +760,14 @@ route. `DefaultFlushMode` does not apply. The scope disposes it.
   `TorporServiceCollectionExtensions.cs:151-170`; ADR-0013, Decision 9). With two session types,
   the tenant is resolved once per scope into an internal scoped holder that both registrations
   read, so the two sessions of a scope can never see two tenants. **This changes how today's scoped
-  `ISession` gets its tenant**: it reads the holder instead of calling the resolver itself. What
-  ADR-0013 Decision 9 promises must hold unchanged (the resolver taken from that scope, called once
-  per scope, a missing resolver or tenant failing before the session opens, the root-provider guard
-  whenever tenancy is active); a regression test pins it before the holder replaces the call
+  `ISession` gets its tenant**: it reads the holder instead of calling the resolver itself. The
+  holder caches only the resolved tenant, never a failure: if an initial resolution in a scope fails
+  (for example, before the scope's tenant context is populated) and the tenant is set afterwards in
+  that same scope, a later resolution retries and succeeds, matching today's DI behaviour where a
+  throwing scoped resolution is not cached. What ADR-0013 Decision 9 promises must hold unchanged
+  (the resolver taken from that scope, called once per scope once resolved, a missing resolver or
+  tenant failing before the session opens with same-scope recovery afterwards, and the root-provider
+  guard whenever tenancy is active); regression tests pin it before the holder replaces the call
   (slice 5).
 
 **Alternative: no registration.** A job resolves `SessionFactory` and opens a stateless session
@@ -757,28 +830,43 @@ where there is one):
 
 ## Deviations from NHibernate
 
-1. **`Insert` returns nothing** (NHibernate returns the generated identifier, **to verify**):
+1. **`Insert` returns nothing** (NHibernate returns the identifier, **pinned**: the assigned one):
    Torpor's identifiers are assigned by the application.
 2. **A version is advanced after the statement succeeds** (Decision 2, item 5). NHibernate sets the
-   next version on the instance before it runs the update (**to pin**).
+   next version on the instance before it runs the update (**pinned**, Decision 2, item 5).
 3. **Batching is explicit** (`InsertMultiple`, `UpdateMultiple`, `DeleteMultiple`); there is no
    `SetBatchSize` and no deferred statement (Decision 4).
 4. **Every update and delete is checked**, versioned or not, and an update of a missing row throws
-   `StaleObjectStateException` (**to pin**: NHibernate's unversioned stateless update and delete).
-5. **`Insert` of a key-owning collection's child is refused** (**to pin**: what NHibernate writes
-   into the key column of a unidirectional one-to-many child inserted statelessly).
-6. **A detached reference is `Unloaded(key)`**, never a proxy that throws (**to pin**: NHibernate's
-   stateless many-to-one).
+   `StaleObjectStateException` (**pinned**: NHibernate does the same for every update, and for a
+   versioned delete; its unversioned delete of a missing row throws the base `StaleStateException`).
+5. **`Insert` of a key-owning collection's child is refused** (**pinned**: NHibernate inserts it
+   with a `NULL` key column).
+6. **A detached reference is `Unloaded(key)`**, never a proxy that throws (**pinned**: NHibernate's
+   stateless many-to-one is a proxy whose read throws `SessionException`).
 7. **Reading a collection of a stateless entity throws `LazyInitializationException`** with a
-   message of its own (**to pin**: NHibernate's exception and when it is thrown), and a collection
-   fetch is refused (**to pin**: whether NHibernate initializes a collection fetched by a stateless
-   criteria or `join fetch`).
-8. **`Refresh` of a missing row throws `ObjectNotFoundException`** (**to pin**: NHibernate's
-   `UnresolvableObjectException` or its subclass).
-9. **A supplied connection needs its transaction** (ADR-0018): NHibernate's
-   `OpenStatelessSession(DbConnection)` takes a connection alone (**to verify**).
-10. **Only criteria and native SQL**; no HQL, `QueryOver` or LINQ, as for `ISession`.
-11. **A scoped registration in hosting** (Decision 6); NHibernate has no container integration.
+   message of its own (**pinned**: NHibernate throws the same exception on the first read or `Add`,
+   with its generic "no session or session was closed" text).
+8. **A collection fetch is refused** (question 4). NHibernate allows it (**pinned**: in a criteria
+   with `SelectMode.Fetch` and in an HQL `join fetch`, and the collection comes back initialized
+   with its children; a many-to-one fetched the same way is the real target, not a proxy). The owner
+   decided question 4 on 2026-12-11 on the recommended default, before the reference test observed
+   NHibernate's behaviour, so that decision did not weigh this difference. The refusal is kept (a
+   filled bag in an entity whose collection changes are never written invites the wrong
+   expectation, Decision 5) and stays open to the owner's review.
+9. **`Refresh` of a missing row throws `ObjectNotFoundException`** (**pinned**: NHibernate throws
+   `UnresolvableObjectException` itself, "No row with the given identifier exists", and not its
+   subclass `ObjectNotFoundException`, for a row deleted after the read and for an instance that
+   never had one).
+10. **A supplied connection needs its transaction** (ADR-0018): NHibernate's
+    `OpenStatelessSession(DbConnection)` takes a connection alone (**to verify**).
+11. **Only criteria and native SQL**; no HQL, `QueryOver` or LINQ, as for `ISession`.
+12. **A scoped registration in hosting** (Decision 6); NHibernate has no container integration.
+13. **After a rejected statement, `Commit()` throws.** Inside a transaction, a statement the server
+    rejected makes Torpor's transaction rollback-only, and its `Commit()` throws
+    `InvalidOperationException`. NHibernate's `Commit()` does not throw after a rejected statement
+    (**pinned**: PostgreSQL refuses every later statement of the aborted transaction, with `25P02`,
+    and the commit completes), so a port that commits after catching the failure sees a different
+    outcome. This is Decision 3's "one rule for rollback-only".
 
 ## Consequences
 
@@ -788,10 +876,9 @@ where there is one):
   and rows, `IEntityRowsSource`'s new shape and `EntityStatements.FullUpdate` are internal.
 - The write executions are generalized over a write source and a cursor type, and the tracker's
   binding moves into `EntityWriter`, which the tracker then composes (slice 1). That is the
-  riskiest change of this ADR, because every flush runs through it; it lands as a refactor of its
-  own, measured by the existing write allocation tests and benchmarks before anything uses it,
-  including the dispatch cost of a generic `Execute` against a class-level `WriteExecution<TWrites>`
-  (Decision 4).
+  riskiest change of this ADR, because every flush runs through it; it landed as a refactor of its
+  own, checked by the existing flush tests and write allocation tests before anything uses it. Its
+  benchmarks (`*InsertMany*`, `*UpdateMany*`, `*LoadModifyFlush*`) are the coordinator's to run.
 - The read side gains a second rows type and the native entity query takes its rows type as a
   parameter; the tracked rows, the tracker and its two modes (ADR-0032) are unchanged.
 - The scoped `ISession` of a tenant-scoped host reads its tenant from the per-scope holder instead
@@ -857,7 +944,9 @@ where there is one):
     by the stateless source, a `WriteSource` base and a struct cursor type parameter on `Execute`
     (recommended), with the class-level `WriteExecution<TWrites>` taken instead if slice 1 measures
     the generic virtual call; or the stateless source inside the full tracker?
-    **Decided** by the owner on 2026-12-11: the recommended default.
+    **Decided** by the owner on 2026-12-11: the recommended default. Slice 1 built the class-level
+    shape without measuring the generic virtual call, which is a deviation from this answer,
+    reported to the owner on 2026-12-16 (Decision 4).
 14. **Where untracked reads are chosen** (Decision 5): an untracked reader and rows type supplied
     at the rows seam, with `IEntityRowsSource` creating the typed native entity query (recommended),
     or a third tracker mode (ADR-0032's earlier draft)?
@@ -869,8 +958,9 @@ where there is one):
 ## Test plan
 
 - **NHibernate reference tests first** (`tests/Torpor.Reference.NHibernate/Stateless/`, PostgreSQL
-  Testcontainers, NHibernate 5.7.1, the suite's recording driver), one test per item marked **to
-  pin**: `Insert` sends its statement before any commit and returns the identifier; `Update` sets
+  Testcontainers, NHibernate 5.7.1; a stateless session takes no interceptor, so the suite's
+  `TracingNpgsqlDriver` records its statements; **done in slice 1**, 39 tests, the results in the
+  text above), one test per observation: `Insert` sends its statement before any commit and returns the identifier; `Update` sets
   every column; a versioned `Update` increments the version, and when the instance holds the new
   value (before or after the statement, and after a stale failure); an update and a delete of a
   missing row, versioned and unversioned (exception type, and whether one is thrown); two `Get`s of
@@ -880,7 +970,8 @@ where there is one):
   one-to-many child (what its key column receives); `Refresh` of a missing row; `SetBatchSize` and
   when a partial batch is sent; the session's usability after a rollback.
 - **Unit tests** (`tests/Torpor.Tests/Sessions/Stateless/`, the scripted driver of
-  `tests/Torpor.Tests/Sessions/Fakes/`), sync and async for every call: the statement text and
+  `tests/Torpor.Tests/Sessions/Fakes/`; none written yet. The executions' `BeforeSendSignalTests` are
+  slice 1's), sync and async for every call: the statement text and
   parameters of `Insert`, `Update` (every updatable column, version checked, tenant appended) and
   `Delete`; `Insert` followed by `Update` with a `null` counter version (`AcceptInsertedVersion` sets
   seed `1` after success, leaving it `null` on failure, and `Update` checks `1` and advances to `2`);
@@ -902,11 +993,14 @@ where there is one):
   by any call (the session's trackers stay empty); the write source holding no element after a call,
   successful or failed, and every rented array returned.
 - **Hosting tests** (`tests/Torpor.Hosting.Tests`): the scoped registration, root-provider refusal,
-  one tenant per scope shared with `ISession`, disposal by the scope. A regression test, written
-  before the holder replaces the call and kept after: a tenant-scoped host's scoped `ISession`
-  resolves the resolver from its own scope, calls `ResolveTenant` once per scope however often the
-  session is resolved, fails before opening with a missing resolver or tenant, and is refused from
-  the root provider (ADR-0013, Decision 9).
+  `ISession` and `IStatelessSession` resolved in the same scope in both orders (`ISession` then
+  `IStatelessSession`, and `IStatelessSession` then `ISession`) receiving the same tenant with a
+  single `ResolveTenant` call, and disposal by the scope. Regression coverage in the existing
+  hosting suites, written before the holder replaces the call and kept after: a tenant-scoped
+  host's scoped `ISession` resolves the resolver from its own scope, calls `ResolveTenant` once per
+  scope once a valid tenant is resolved, fails before opening or routing with a registered null
+  resolver or missing tenant, recovers in the same scope once the tenant is set after a failed
+  resolution, and is refused from the root provider (ADR-0013, Decision 9).
 - **PostgreSQL scenarios** (`tests/Torpor.Npgsql.Scenarios/Stateless/`), under JIT and as the Native
   AOT binary (`scripts/test-npgsql-aot.sh`): an import of parents then children with
   `InsertMultiple`; a paged read and `UpdateMultiple` of every row; a stale update between two
@@ -940,11 +1034,11 @@ This ADR lands after #87 (the internal messages of `LazyInitializationException`
 
 1. **Reference tests and the write seam.** The NHibernate reference tests of the test plan;
    `EntityWriter` extracted from the tracker and composed by it, the `WriteSource` base,
-   `PendingWrite.Source`, and the cursor type parameter in the write executions (or the class-level
-   `WriteExecution<TWrites>`, whichever the comparison favours), with no behaviour change, proved by
-   the existing flush tests, write allocation tests and a benchmark comparison (`*InsertMany*`,
-   `*UpdateMany*`, `*LoadModifyFlush*`).
-2. **The session and its single writes.** `IStatelessSession`, `StatelessSession`,
+   `PendingWrite.Source`, the cursor type parameter on the write executions (the class-level
+   `WriteExecution<TWrites>`) and `IWriteTarget.BeforeSend`, with no behaviour change, proved by the
+   existing flush tests and write allocation tests. **Implemented**; the benchmarks
+   (`*InsertMany*`, `*UpdateMany*`, `*LoadModifyFlush*`) are the coordinator's to run.
+2. **The session and its single writes.** (Not implemented.) `IStatelessSession`, `StatelessSession`,
    `SessionFactory.OpenStatelessSession` (three overloads) and `SessionBuilder.OpenStatelessSession`;
    `StatelessWrites` over `EntityWriter`; `Insert`, `Update` (`EntityStatements.FullUpdate`),
    `Delete`; transactions with the three-valued
@@ -956,9 +1050,11 @@ This ADR lands after #87 (the internal messages of `LazyInitializationException`
    reference fetch over the untracked reader and the collection fetch refusal; unit tests.
 4. **Multiple writes.** `InsertMultiple`, `UpdateMultiple`, `DeleteMultiple` and their async forms
    over the seam of slice 1; unit tests per `WriteBatching`.
-5. **Hosting.** The regression test of today's scoped `ISession` tenant resolution first; then the
-   scoped registration and the per-scope tenant holder, which `ISession` now reads too; hosting
-   tests.
+5. **Hosting.** The regression tests of today's scoped `ISession` tenant resolution first; then the
+   scoped registration and the per-scope tenant holder (caching the resolved tenant, never a
+   failure), which `ISession` now reads too; hosting tests including `ISession` and
+   `IStatelessSession` in the same scope in both orders with one tenant and a single
+   `ResolveTenant` call.
 6. **Proof and documentation.** The PostgreSQL scenarios (JIT and AOT), the allocation tests, the
    benchmark classes (measured later by the coordinator), the guide pages, and specification §8
    item 5 marked as designed here.

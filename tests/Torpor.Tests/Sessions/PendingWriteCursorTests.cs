@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Tests.Sessions;
@@ -141,7 +142,7 @@ public sealed class PendingWriteCursorTests
         var second = cursor.Next();
 
         await Assert.That(second.Kind).IsEqualTo(WriteKind.Delete);
-        await Assert.That(ReferenceEquals(second.Tracker, children)).IsTrue();
+        await Assert.That(ReferenceEquals(second.Source, children)).IsTrue();
         await Assert.That(cursor.HasNext()).IsFalse();
         await Assert.That(cursor.Next().Exists).IsFalse();
     }
@@ -161,7 +162,7 @@ public sealed class PendingWriteCursorTests
         order.Place(earlier);
         _ = cursor.HasNext();
 
-        await Assert.That(ReferenceEquals(write.Tracker, later)).IsTrue();
+        await Assert.That(ReferenceEquals(write.Source, later)).IsTrue();
     }
 
     [Test]
@@ -219,7 +220,7 @@ public sealed class PendingWriteCursorTests
 
         while (write.Exists)
         {
-            walked.Add($"{write.Kind} {((ScriptedTracker)write.Tracker).Name}:{write.Index}");
+            walked.Add($"{write.Kind} {((ScriptedTracker)write.Source).Name}:{write.Index}");
             write = cursor.Next();
         }
 
