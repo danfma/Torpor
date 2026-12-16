@@ -65,3 +65,65 @@ public sealed class OptionalXminNoteMapping : ClassMapping<OptionalXminNote>
         Version(note => note.RowVersion).Column("xmin").Generated(VersionGeneration.Always);
     }
 }
+
+public sealed class FixedRevisionNoteMapping : ClassMapping<FixedRevisionNote>
+{
+    public FixedRevisionNoteMapping()
+    {
+        Table("fixed_revision_notes");
+        Id<Guid>("<Id>k__BackingField");
+        Property(note => note.Body);
+        Version(note => note.Revision).ConvertedBy<RevisionConverter, long>();
+    }
+}
+
+public sealed class VersionedShelfMapping : ClassMapping<VersionedShelf>
+{
+    public VersionedShelfMapping()
+    {
+        Table("versioned_shelves");
+        Id<Guid>("<Id>k__BackingField");
+        Property(shelf => shelf.Name);
+        Version(shelf => shelf.Version).ConvertedBy<RevisionConverter, long>();
+        OneToMany<VersionedShelfItem>("_items")
+            .Key("shelf_id")
+            .Cascade(Cascade.All | Cascade.DeleteOrphans);
+    }
+}
+
+public sealed class VersionedShelfItemMapping : ClassMapping<VersionedShelfItem>
+{
+    public VersionedShelfItemMapping()
+    {
+        Table("versioned_shelf_items");
+        Id<Guid>("<Id>k__BackingField");
+        Property(item => item.Label);
+    }
+}
+
+public sealed class StampedShelfMapping : ClassMapping<StampedShelf>
+{
+    public StampedShelfMapping()
+    {
+        Table("stamped_shelves");
+        Id<Guid>("<Id>k__BackingField");
+        Property(shelf => shelf.Name);
+        Version(shelf => shelf.Version)
+            .Column("xmin")
+            .Generated(VersionGeneration.Always)
+            .ConvertedBy<RowVersionConverter, uint>();
+        OneToMany<StampedShelfItem>("_items")
+            .Key("shelf_id")
+            .Cascade(Cascade.All | Cascade.DeleteOrphans);
+    }
+}
+
+public sealed class StampedShelfItemMapping : ClassMapping<StampedShelfItem>
+{
+    public StampedShelfItemMapping()
+    {
+        Table("stamped_shelf_items");
+        Id<Guid>("<Id>k__BackingField");
+        Property(item => item.Label);
+    }
+}

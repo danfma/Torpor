@@ -44,6 +44,23 @@ public abstract class ConvertedVersionScenarios(ScenarioDatabase database)
         CREATE TABLE IF NOT EXISTS optional_xmin_notes (
             id uuid PRIMARY KEY, body text NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS fixed_revision_notes (
+            id uuid PRIMARY KEY, body text NOT NULL, revision bigint NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS versioned_shelves (
+            id uuid PRIMARY KEY, name text NOT NULL, version bigint NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS versioned_shelf_items (
+            id uuid PRIMARY KEY, label text NOT NULL,
+            shelf_id uuid NOT NULL REFERENCES versioned_shelves (id)
+        );
+        CREATE TABLE IF NOT EXISTS stamped_shelves (
+            id uuid PRIMARY KEY, name text NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS stamped_shelf_items (
+            id uuid PRIMARY KEY, label text NOT NULL,
+            shelf_id uuid NOT NULL REFERENCES stamped_shelves (id)
+        );
         """;
 
     private static readonly ResultTransformer<StampedNoteSummary> SummaryTransformer =
@@ -441,6 +458,17 @@ public abstract class ConvertedVersionScenarios(ScenarioDatabase database)
             CREATE TABLE revision_notes (id uuid PRIMARY KEY, body text NOT NULL, revision bigint NULL);
             CREATE TABLE optional_counter_notes (id uuid PRIMARY KEY, body text NOT NULL, version integer NOT NULL);
             CREATE TABLE optional_xmin_notes (id uuid PRIMARY KEY, body text NOT NULL);
+            CREATE TABLE fixed_revision_notes (id uuid PRIMARY KEY, body text NOT NULL, revision bigint NOT NULL);
+            CREATE TABLE versioned_shelves (id uuid PRIMARY KEY, name text NOT NULL, version bigint NOT NULL);
+            CREATE TABLE versioned_shelf_items (
+                id uuid PRIMARY KEY, label text NOT NULL,
+                shelf_id uuid NOT NULL REFERENCES versioned_shelves (id)
+            );
+            CREATE TABLE stamped_shelves (id uuid PRIMARY KEY, name text NOT NULL);
+            CREATE TABLE stamped_shelf_items (
+                id uuid PRIMARY KEY, label text NOT NULL,
+                shelf_id uuid NOT NULL REFERENCES stamped_shelves (id)
+            );
             """;
 
         await using var invalidSchema = await SchemaAsync(nullableDdl);
@@ -535,6 +563,213 @@ public abstract class ConvertedVersionScenarios(ScenarioDatabase database)
         }
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task FixedRevisionNoteInsertsUpdatesLocksAndRejectsStale(SessionApi api)
+    {
+        var id = Guid.NewGuid();
+        var note = new FixedRevisionNote(id, "first");
+
+        await using (var session = Factory().OpenSession())
+        {
+            session.Add(note);
+            await session.Flush(api);
+
+            await Assert.That(note.Revision).IsEqualTo(new Revision(0));
+            await Assert.That(await FixedRevisionAsync(id)).IsEqualTo(0L);
+
+            note.Edit("second");
+            await session.Flush(api);
+
+            await Assert.That(note.Revision).IsEqualTo(new Revision(1));
+            await Assert.That(await FixedRevisionAsync(id)).IsEqualTo(1L);
+        }
+
+        await using (var lockedSession = Factory().OpenSession())
+        {
+            var loaded = (await lockedSession.Get<FixedRevisionNote, Guid>(api, id))!;
+
+            await using var transaction = await lockedSession.Begin(api);
+
+            var matched = await List(
+                lockedSession
+                    .Query<FixedRevisionNote>()
+                    .Where(FixedRevisionNoteColumns.Id.Eq(id))
+                    .SetLockMode(LockMode.Upgrade),
+                api
+            );
+
+            await Assert.That(matched).Contains(loaded);
+
+            await lockedSession.Lock(api, loaded, LockMode.Force);
+            await Assert.That(loaded.Revision).IsEqualTo(new Revision(2));
+
+            await transaction.Commit(api);
+        }
+
+        await Assert.That(await FixedRevisionAsync(id)).IsEqualTo(2L);
+
+        await using (var staleLockSession = Factory().OpenSession())
+        {
+            _ = (await staleLockSession.Get<FixedRevisionNote, Guid>(api, id))!;
+
+            await ExecuteAsync("UPDATE fixed_revision_notes SET revision = 5 WHERE id = $1", id);
+
+            await using var transaction = await staleLockSession.Begin(api);
+
+            await Assert
+                .That(async () =>
+                    await List(
+                        staleLockSession
+                            .Query<FixedRevisionNote>()
+                            .Where(FixedRevisionNoteColumns.Id.Eq(id))
+                            .SetLockMode(LockMode.Upgrade),
+                        api
+                    )
+                )
+                .Throws<StaleObjectStateException>();
+        }
+
+        await using (var staleFlushSession = Factory().OpenSession())
+        {
+            var stale = (await staleFlushSession.Get<FixedRevisionNote, Guid>(api, id))!;
+
+            await ExecuteAsync("UPDATE fixed_revision_notes SET revision = 6 WHERE id = $1", id);
+
+            stale.Edit("lost");
+
+            await Assert
+                .That(async () => await staleFlushSession.Flush(api))
+                .Throws<StaleObjectStateException>();
+        }
+
+        await using (var deleting = Factory().OpenSession())
+        {
+            var loaded = (await deleting.Get<FixedRevisionNote, Guid>(api, id))!;
+
+            deleting.Delete(loaded);
+            await deleting.Flush(api);
+
+            await Assert.That(await CountAsync("fixed_revision_notes", id)).IsEqualTo(0L);
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task OwnerCollectionChangeSendsVersionOnlyUpdateForConvertedCounterAndXmin(
+        SessionApi api
+    )
+    {
+        var shelfId = Guid.NewGuid();
+
+        await using (var setup = Factory().OpenSession())
+        {
+            var shelf = new VersionedShelf(shelfId, "Tools");
+
+            shelf.Items.Add(new VersionedShelfItem(Guid.NewGuid(), "Hammer"));
+            setup.Add(shelf);
+            await setup.Flush(api);
+
+            await Assert.That(shelf.Version).IsEqualTo(new Revision(0));
+            await Assert.That(await ShelfVersionAsync(shelfId)).IsEqualTo(0L);
+        }
+
+        await using (var first = Factory().OpenSession())
+        await using (var second = Factory().OpenSession())
+        {
+            var firstShelf = (await first.Get<VersionedShelf, Guid>(api, shelfId))!;
+            var secondShelf = (await second.Get<VersionedShelf, Guid>(api, shelfId))!;
+
+            await Assert.That(firstShelf.Version).IsEqualTo(new Revision(0));
+            await Assert.That(secondShelf.Version).IsEqualTo(new Revision(0));
+
+            firstShelf.Items.Add(new VersionedShelfItem(Guid.NewGuid(), "Saw"));
+            await first.Flush(api);
+
+            await Assert.That(firstShelf.Version).IsEqualTo(new Revision(1));
+            await Assert.That(await ShelfVersionAsync(shelfId)).IsEqualTo(1L);
+            await Assert
+                .That(await ChildCountAsync("versioned_shelf_items", "shelf_id", shelfId))
+                .IsEqualTo(2L);
+
+            secondShelf.Items.Add(new VersionedShelfItem(Guid.NewGuid(), "Chisel"));
+
+            var stale = await Assert
+                .That(async () => await second.Flush(api))
+                .Throws<StaleObjectStateException>();
+
+            await Assert.That(stale!.EntityType).IsEqualTo(typeof(VersionedShelf));
+            await Assert
+                .That(await ChildCountAsync("versioned_shelf_items", "shelf_id", shelfId))
+                .IsEqualTo(2L);
+        }
+
+        await using (var remover = Factory().OpenSession())
+        {
+            var shelf = (await remover.Get<VersionedShelf, Guid>(api, shelfId))!;
+
+            await remover.Initialize(api, shelf.Items);
+            shelf.Items.RemoveAt(0);
+            await remover.Flush(api);
+
+            await Assert.That(shelf.Version).IsEqualTo(new Revision(2));
+            await Assert.That(await ShelfVersionAsync(shelfId)).IsEqualTo(2L);
+            await Assert
+                .That(await ChildCountAsync("versioned_shelf_items", "shelf_id", shelfId))
+                .IsEqualTo(1L);
+        }
+
+        var stampedId = Guid.NewGuid();
+        RowVersion initialXmin;
+
+        await using (var setup = Factory().OpenSession())
+        {
+            var shelf = new StampedShelf(stampedId, "Archive");
+
+            shelf.Items.Add(new StampedShelfItem(Guid.NewGuid(), "Volume 1"));
+            setup.Add(shelf);
+            await setup.Flush(api);
+
+            initialXmin = shelf.Version;
+            await Assert
+                .That(initialXmin)
+                .IsEqualTo(new RowVersion(await XminAsync("stamped_shelves", stampedId)));
+        }
+
+        await using (var first = Factory().OpenSession())
+        await using (var second = Factory().OpenSession())
+        {
+            var firstShelf = (await first.Get<StampedShelf, Guid>(api, stampedId))!;
+            var secondShelf = (await second.Get<StampedShelf, Guid>(api, stampedId))!;
+
+            await Assert.That(firstShelf.Version).IsEqualTo(initialXmin);
+
+            firstShelf.Items.Add(new StampedShelfItem(Guid.NewGuid(), "Volume 2"));
+            await first.Flush(api);
+
+            await Assert.That(firstShelf.Version).IsNotEqualTo(initialXmin);
+            await Assert
+                .That(firstShelf.Version)
+                .IsEqualTo(new RowVersion(await XminAsync("stamped_shelves", stampedId)));
+            await Assert
+                .That(await ChildCountAsync("stamped_shelf_items", "shelf_id", stampedId))
+                .IsEqualTo(2L);
+
+            secondShelf.Items.Add(new StampedShelfItem(Guid.NewGuid(), "Volume 3"));
+
+            var stale = await Assert
+                .That(async () => await second.Flush(api))
+                .Throws<StaleObjectStateException>();
+
+            await Assert.That(stale!.EntityType).IsEqualTo(typeof(StampedShelf));
+            await Assert
+                .That(await ChildCountAsync("stamped_shelf_items", "shelf_id", stampedId))
+                .IsEqualTo(2L);
+        }
+    }
+
     private SessionFactory Factory() => Factory(NpgsqlProvider.Create(database.DataSource));
 
     private static SessionFactory Factory(DatabaseProvider provider) =>
@@ -553,6 +788,26 @@ public abstract class ConvertedVersionScenarios(ScenarioDatabase database)
                 OptionalXminNote,
                 Guid,
                 OptionalXminNoteSnapshot
+            >();
+            catalog.Add<
+                FixedRevisionNotePersistence,
+                FixedRevisionNote,
+                Guid,
+                FixedRevisionNoteSnapshot
+            >();
+            catalog.Add<VersionedShelfPersistence, VersionedShelf, Guid, VersionedShelfSnapshot>();
+            catalog.Add<
+                VersionedShelfItemPersistence,
+                VersionedShelfItem,
+                Guid,
+                VersionedShelfItemSnapshot
+            >();
+            catalog.Add<StampedShelfPersistence, StampedShelf, Guid, StampedShelfSnapshot>();
+            catalog.Add<
+                StampedShelfItemPersistence,
+                StampedShelfItem,
+                Guid,
+                StampedShelfItemSnapshot
             >();
             catalog.AddStructConversion<RowVersion, uint, RowVersionConverter>();
             catalog.AddStructConversion<Revision, long, RevisionConverter>();
@@ -608,6 +863,39 @@ public abstract class ConvertedVersionScenarios(ScenarioDatabase database)
     {
         await using var command = database.DataSource.CreateCommand(
             "SELECT revision FROM revision_notes WHERE id = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter { Value = id });
+
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<long> FixedRevisionAsync(Guid id)
+    {
+        await using var command = database.DataSource.CreateCommand(
+            "SELECT revision FROM fixed_revision_notes WHERE id = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter { Value = id });
+
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<long> ShelfVersionAsync(Guid id)
+    {
+        await using var command = database.DataSource.CreateCommand(
+            "SELECT version FROM versioned_shelves WHERE id = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter { Value = id });
+
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<long> ChildCountAsync(string table, string column, Guid id)
+    {
+        await using var command = database.DataSource.CreateCommand(
+            $"SELECT count(*) FROM {table} WHERE {column} = $1"
         );
 
         command.Parameters.Add(new NpgsqlParameter { Value = id });
