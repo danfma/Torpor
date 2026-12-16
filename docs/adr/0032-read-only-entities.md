@@ -290,7 +290,11 @@ type changes.
 *Implementation notes.* The query origin (`IQueryOrigin`) is the one resolver of a call's mode: an
 explicit read takes `ExplicitReadMode(the query's flag)`, an implicit one `ImplicitReadMode`, and
 `IEntityRowsSource.EntityRowsOf` takes no mode, since a native query resolves its own each time it
-runs. One call never stages a type in two trackings, because its fetches read in its mode (Decision
+runs. The rows it returns carry `ReadMode.NoPromotion`, a named mode (writable, promotes nothing),
+and `EntityRows.ReadingIn` replaces it. Nothing relies on `default(ReadMode)`. The mode could not be
+a required argument of `EntityRowsOf`: a query learns its flag (`SetReadOnly`) after `AddEntity`,
+so a required argument would only move the placeholder to the caller. A caller of the seam that
+skips `ReadingIn` reads writable and ignores `DefaultReadOnly`. One call never stages a type in two trackings, because its fetches read in its mode (Decision
 4) and no lazy load runs while it reads; the staging set refuses a second tracking as a broken
 invariant.
 
@@ -450,6 +454,19 @@ The cost is one integer read on an identity-map hit of a type that has read-only
   to after a promotion: the promotion's baseline records it as unwritten, so while it stays
   untracked a later flush neither inserts it nor counts it as a change of the owner, and removing
   it changes nothing. A member added after the promotion is written as usual.
+  - An unwritten member stays unwritten for as long as the bag holds its instance. Replacing it
+    with itself by index, or replacing or removing one of two occurrences of it, does not make the
+    flush insert it. It leaves the baseline only when the last occurrence goes, and adding it again
+    is then a change that is written. Replacing a member with itself by index still marks the bag
+    modified, as for any member (NHibernate's indexer does the same).
+  - If the application calls `session.Add(member)` on an unwritten member, the flush inserts it
+    with the key its own reference to the owner holds, as for any member. From then on it is an
+    ordinary member of the baseline: removing it deletes its row with `DeleteOrphans` and bumps the
+    owner's version, which is right, because the row now exists. This is pinned, not changed. If the
+    application also removes the member from a `DeleteOrphans` collection before that flush, the
+    member is an orphan of the baseline and its pending insert is forgotten.
+  - An unloaded bag keeps a snapshot only to hold its unwritten members. A test flushes such a bag
+    twice, and `Accepted` asserts it in Debug builds.
 - `SetReadOnly` is refused (`InvalidOperationException`) for an entry a flush is writing, the
   version-only update the flush sends for the owner of a changed collection (ADR-0024) included.
   `SetReadOnly(entity, true)` drops the pending changes, and with them an owner's version-only
