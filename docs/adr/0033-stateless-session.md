@@ -233,7 +233,8 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
   `SessionConnection`, `ImplicitTransaction`, `AutocommitOutcome`, `WriteExecutionFactory`, the
   provider's binder, the factory's `CompiledCatalog` for statements and column maps) and
   implementing the internal query seams (`IQueryOrigin`, `IEntityRowsSource`, `IRowReaderSource`,
-  `IUserTransactionSource`, `ITransactionOwner`, `IWriteTarget`). **It never builds an
+  `IUserTransactionSource`, `ITransactionOwner`; the sender of its writes, `StatelessWriteSender`,
+  is the `IWriteTarget` of the executions). **It never builds an
   `EntityTracker`.** `EntityTrackers.For` would create the full tracker of a type: its entry table,
   its `OwnerGuards`, and `AssociationLoaders.BindOwners` for a type with collections
   (the tracker's constructor, which binds the owners with `AssociationLoaders.BindOwners`), none of which a stateless session uses. Instead, per entity type and
@@ -268,6 +269,18 @@ two share is internal (`IQueryOrigin`), which is where the sharing belongs.
 Each write is one statement sent before the call returns, through the write executions of
 Decision 4 (one write: `AutocommitStatement` outside a transaction, `StatementsInTransaction`
 inside one).
+
+**Every write verifies the tenant again when it is bound** (round 2 of the review of slice 4).
+`PrepareWrite` starts with `Ensure(entity, TenantAssignment.Verify, TenantOperations.WriteBinding)`,
+the call the flush's `EntityTracker.PrepareWrite` makes for every kind of write. Admission verifies
+and fills the tenant, but a call that holds the entity lets a converter bound before it, or another
+thread, change the entity afterwards: the copy of a multiple call freezes the references, not their
+state. The entity must have a tenant by then, equal to the session's, and so must every loaded target it
+holds; otherwise the write is refused with `TenantMismatchException` before its values are bound, so a
+foreign value never reaches the database. The call fails like any failure of the client while binding:
+before the send when nothing was sent, after it when an earlier statement of the call was (no batches).
+An entity may be changed while its own parameters are bound (a converter of one of its columns) past
+this check, as with the flush; the contract says an entity must not be changed until the call ends.
 
 **`Insert(entity)`**
 
@@ -599,7 +612,7 @@ test-only proof that nothing is held). The tenant-ownership choice that the trac
 source's creation share lives in one `EntityModel.CreateOwned`. `ITransactionOwner.TransactionEnded`
 takes a `TransactionOutcome` (committed, rolled back, unknown): the stateless session discards itself
 only on the last. The failure table is settled in `StatelessWriteSender.Fail` (`StatelessSession.Fail` until slice 4): a failure is "before send"
-until the executions call `IWriteTarget.BeforeSend`, which the session clears at the start of every
+until the executions call `IWriteTarget.BeforeSend`, which the sender clears at the start of every
 call, so inside a transaction a failure of binding leaves the transaction committable and a supplied
 session open, while any later failure makes it rollback-only or faults the supplied session; outside a
 transaction `AutocommitOutcome` settles it. The two members of the persistence that ADR-0030 added
@@ -626,7 +639,8 @@ the text above left open:
   commits it, and only then counts as applied and accepts. A call with no
   transaction of its own (an atomic batch, a single statement, the user's transaction) counts as
   applied as soon as the executions returned. On a failure the sender reads `IsActive`, rolls back
-  with `TryRollback`, and `Fail(source, applied, undone)` settles it: a call whose rollback succeeded
+  with `TryRollback`, and `Fail(source, applied, begun)` settles it (`begun`: the call had begun a transaction of its own
+  when it failed, which the rollback ended): a call whose rollback succeeded
   left nothing applied, so `OutcomeUnknown` (no row count) does not count; a failed rollback or commit
   already discarded the session. An insert in an atomic batch has nothing to undo, so it keeps the
   rules of a single write.
@@ -634,9 +648,9 @@ the text above left open:
   the reads join, so the sending moved to `StatelessWriteSender` (`Torpor.Sessions.Stateless`), the
   `IWriteTarget` of the executions: the statement guard (`Admit` enters it, `Send` and `SendAsync` give it
   back), the sent flag, the implicit transaction, the autocommit settlement, the write executions, the
-  profile and `Fail`. The session keeps the facade and the lifecycle, and the sender asks it two things
-  through `IWriteSettlement`: whether the user's transaction is current, and to settle a failure inside
-  it. Cost: one object per session (about 72 bytes) that holds the references the session no longer
+  profile and `Fail`. The session keeps the facade and the lifecycle, and the sender asks it only for
+  the user's transaction as it stands, through `IUserTransactionSource` (the interface `Session` and the
+  queries already use): whether one is current, and `IUserTransaction.FailedInside()` on it. Cost: one object per session (about 72 bytes) that holds the references the session no longer
   holds, so a net of about 32 bytes; nothing per call, since the cursor is still a struct. A single write
   and a multiple one now take the guard first and admit second; the single write used to admit first, and
   a refusal of the admission gives the guard back.

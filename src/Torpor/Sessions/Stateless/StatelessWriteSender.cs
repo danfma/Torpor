@@ -25,7 +25,7 @@ internal sealed class StatelessWriteSender : IWriteTarget
     private readonly SessionConnection _connection;
     private readonly ImplicitTransaction _implicitTransaction;
     private readonly AutocommitOutcome _autocommit;
-    private readonly IWriteSettlement _settlement;
+    private readonly IUserTransactionSource _transactions;
 
     private bool _sent;
 
@@ -34,13 +34,13 @@ internal sealed class StatelessWriteSender : IWriteTarget
     /// <param name="writeExecutions">The executions the provider's batching picks from.</param>
     /// <param name="connection">The session's connection.</param>
     /// <param name="discard">Discards the session, when a commit or a rollback leaves an unknown outcome.</param>
-    /// <param name="settlement">The session, which settles a failure inside the user's transaction.</param>
+    /// <param name="transactions">The session, which says whether the user's transaction is current.</param>
     public StatelessWriteSender(
         DatabaseProvider provider,
         WriteExecutionFactory writeExecutions,
         SessionConnection connection,
         Action discard,
-        IWriteSettlement settlement
+        IUserTransactionSource transactions
     )
     {
         _writeExecutions = writeExecutions;
@@ -48,7 +48,7 @@ internal sealed class StatelessWriteSender : IWriteTarget
         _connection = connection;
         _implicitTransaction = new ImplicitTransaction(connection, discard);
         _autocommit = new AutocommitOutcome(connection, provider.FailureClassifier, discard);
-        _settlement = settlement;
+        _transactions = transactions;
     }
 
     SessionConnection IWriteTarget.Connection => _connection;
@@ -231,14 +231,14 @@ internal sealed class StatelessWriteSender : IWriteTarget
         }
         catch (Exception failure) when (failure is not OutOfMemoryException)
         {
-            throw AcceptanceFailure.ForStatelessSession(failure, _settlement.InTransaction);
+            throw AcceptanceFailure.ForStatelessSession(failure, _transactions.Current is not null);
         }
     }
 
     private FlushProfile ProfileOf(StatelessWrites source) =>
         new(
             Several: source.Count > 1,
-            InTransaction: _settlement.InTransaction,
+            InTransaction: _transactions.Current is not null,
             HasCheckedWrite: source.Kind.ChecksRows(),
             ReadsVersions: source.ReturnsVersion(source.Kind)
         );
@@ -258,11 +258,11 @@ internal sealed class StatelessWriteSender : IWriteTarget
     /// <param name="begun">Whether the call had begun a transaction of its own when it failed, which its rollback ended.</param>
     private void Fail(StatelessWrites source, bool applied, bool begun)
     {
-        if (_settlement.InTransaction)
+        if (_transactions.Current is { } transaction)
         {
             if (_sent)
             {
-                _settlement.FailedInsideTransaction();
+                transaction.FailedInside();
             }
 
             return;

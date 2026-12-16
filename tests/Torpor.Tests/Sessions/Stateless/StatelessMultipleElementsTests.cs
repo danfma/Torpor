@@ -225,6 +225,39 @@ public sealed class StatelessMultipleElementsTests
 
     [Test]
     [MatrixDataSource]
+    public async Task WhatAdmissionRefusesThrowsFromTheAsyncCallAndNotFromTheTask(
+        [Matrix(Admission.Enumerator, Admission.Count, Admission.Tenant, Admission.NullElement)]
+            Admission refused,
+        [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many
+    )
+    {
+        var world = new StatelessWorld(tenanted: true);
+        await using var session = world.Open();
+        var baskets = new List<TenantBasket>
+        {
+            TenantBasket.Create(1),
+            TenantBasket.Create(2, refused == Admission.Tenant ? StatelessWorld.Foreign : default),
+        };
+        IReadOnlyCollection<TenantBasket> entities = refused switch
+        {
+            Admission.Enumerator => new Faulting<TenantBasket>(
+                baskets,
+                after: 1,
+                new FormatException("The enumerator broke.")
+            ),
+            Admission.Count => new Enumerated<TenantBasket>(baskets, reported: 3),
+            Admission.NullElement => new[] { baskets[0], null! },
+            _ => baskets,
+        };
+
+        var failure = ThrownByTheCall(() => StartOf(session, SessionApi.Async, many, entities));
+
+        await Assert.That(failure).IsNotNull();
+        await Assert.That(world.Driver.Events).IsEqualTo("");
+    }
+
+    [Test]
+    [MatrixDataSource]
     public async Task AListIsCopiedThroughItsEnumeratorOnceAndNeverReadByIndex(
         [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
         [Matrix(WriteBatching.None, WriteBatching.InTransaction)] WriteBatching batching,
@@ -501,6 +534,14 @@ public sealed class StatelessMultipleElementsTests
         await Assert.That(observed.VersionsReturned).IsTrue();
         await Assert.That(observed.Elements.All(element => element is null)).IsTrue();
         await Assert.That(observed.Versions.All(version => version == 0)).IsTrue();
+    }
+
+    public enum Admission
+    {
+        Enumerator,
+        Count,
+        Tenant,
+        NullElement,
     }
 
     public enum Change

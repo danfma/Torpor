@@ -17,7 +17,10 @@ namespace Torpor.Sessions.Stateless;
 /// one write source per entity type it wrote, and nothing that grows with the rows. Not thread-safe;
 /// see <see cref="IStatelessSession"/>.
 /// </summary>
-internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, IWriteSettlement
+internal sealed class StatelessSession
+    : IStatelessSession,
+        ITransactionOwner,
+        IUserTransactionSource
 {
     private readonly SessionConnection _connection;
     private readonly StatelessWriteSender _sender;
@@ -47,9 +50,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
 
     public SessionState State => _lifecycle.State;
 
-    bool IWriteSettlement.InTransaction => _lifecycle.Current is not null;
-
-    void IWriteSettlement.FailedInsideTransaction() => _lifecycle.FailedInside();
+    IUserTransaction? IUserTransactionSource.Current => _lifecycle.Current;
 
     /// <summary>
     /// Gets the write source of an entity type, creating it; for tests only, the one test-only seam

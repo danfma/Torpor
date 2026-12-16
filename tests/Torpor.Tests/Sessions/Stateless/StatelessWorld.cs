@@ -78,6 +78,12 @@ internal sealed class StatelessWorld
     /// </summary>
     public Func<int, int>? AffectedAt { get; set; }
 
+    /// <summary>Starts the options of a session over a connection the application supplies, for the tenant of the tenanted world.</summary>
+    public SessionBuilder WithOptions() =>
+        _tenanted
+            ? Factory.WithOptions().Tenant(TenantIdentifier.From(Tenant))
+            : Factory.WithOptions();
+
     /// <summary>Opens a stateless session, for the tenant of the tenanted world.</summary>
     public IStatelessSession Open() =>
         _tenanted

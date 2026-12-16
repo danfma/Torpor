@@ -324,7 +324,8 @@ public sealed partial class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AVersionConverterThatFailsBeforeTheSendSendsNothingAndLeavesTheTransactionCommittable(
-        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)] StatelessPlace place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(VersionCase.Seed, VersionCase.NextCounter)] VersionCase failing
     )
@@ -347,7 +348,8 @@ public sealed partial class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AReturnedVersionTheConverterRejectsFailsTheCallAfterTheSend(
-        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)] StatelessPlace place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(VersionCase.ReturnedOfInsert, VersionCase.ReturnedOfUpdate)] VersionCase failing
     )
@@ -381,7 +383,8 @@ public sealed partial class StatelessFailureTests
     [Test]
     [MatrixDataSource]
     public async Task AWriteThatAppliedButCouldNotBeAcceptedCannotBeTrustedEither(
-        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)] StatelessPlace place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(
             VersionCase.AcceptSeed,
@@ -406,7 +409,9 @@ public sealed partial class StatelessFailureTests
         await Assert.That(failure.InnerException!.Message).Contains(StepOf(failing).ToString());
         await Assert
             .That(failure.Message)
-            .Contains(place == StatelessPlace.Outside ? "committed" : "inside the active transaction");
+            .Contains(
+                place == StatelessPlace.Outside ? "committed" : "inside the active transaction"
+            );
 
         // The session of its own transaction stays open: a rollback is enough, so the message does
         // not tell the caller to discard it.

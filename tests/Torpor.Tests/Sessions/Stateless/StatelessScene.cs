@@ -61,7 +61,7 @@ internal sealed class StatelessScene : IAsyncDisposable
             return new StatelessScene(
                 place,
                 world
-                    .Factory.WithOptions()
+                    .WithOptions()
                     .Connection(connection)
                     .Transaction(transaction)
                     .OpenStatelessSession(),

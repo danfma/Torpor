@@ -125,6 +125,12 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     )
     {
         var entity = _elements.At(write.Index);
+
+        // The copy made at admission froze the references, not the state of the entities: a converter
+        // of an earlier element, or another thread, may have changed the tenant or pointed a reference
+        // at another tenant's parent since. The flush verifies at this same point (ADR-0033, Decision 2).
+        _writer.Ensure(entity, TenantAssignment.Verify, TenantOperations.WriteBinding);
+
         var sink = new ParameterSink(parameters, binder);
 
         return write.Kind switch
