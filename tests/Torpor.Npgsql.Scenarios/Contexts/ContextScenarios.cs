@@ -51,8 +51,21 @@ public abstract class ContextScenarios(ScenarioDatabase database)
             var ofCustomer = await ordering.Orders.OfCustomer(OrderStatus.Draft, customer.Id);
             var found = await ordering.Orders.FindByNumber(order.Number);
             var same = await ordering.Orders.GetByNumber(order.Number);
-            var drafts = await ordering.Orders.WithStatus(OrderStatus.Draft);
-            var count = await ordering.Orders.CountAll();
+            IList<Order> drafts;
+            long count;
+
+            // Both queries read the shared orders table; a single REPEATABLE READ snapshot keeps
+            // concurrent deletes from dropping rows between listing drafts and counting all orders.
+            await using (var snapshot = await ordering.BeginTransactionAsync())
+            {
+                await session
+                    .CreateSQLQuery($"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                    .ExecuteUpdateAsync();
+
+                drafts = await ordering.Orders.WithStatus(OrderStatus.Draft);
+                count = await ordering.Orders.CountAll();
+                await snapshot.CommitAsync();
+            }
 
             await Assert.That(loaded.Number).IsEqualTo(order.Number);
             await Assert.That(LazyCollections.IsInitialized(loaded.Lines)).IsTrue();

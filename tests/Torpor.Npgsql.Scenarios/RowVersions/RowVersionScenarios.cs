@@ -31,9 +31,6 @@ public abstract class RowVersionScenarios(ScenarioDatabase database)
         );
         """;
 
-    /// <summary>The overlapping race watches the server for a blocked write, so two of them never run together.</summary>
-    private const string OverlappingRaces = "row-version-overlap";
-
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
     [Test]
@@ -65,13 +62,17 @@ public abstract class RowVersionScenarios(ScenarioDatabase database)
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    [NotInParallel(OverlappingRaces)]
     public async Task AWriteThatWaitsOnTheWinnersRowLockFailsOnceTheWinnerCommits(SessionApi api)
     {
         var id = await SeedBoardAsync("loaded");
 
         await using var first = Factory().OpenSession();
-        await using var second = Factory().OpenSession();
+        var (secondSource, secondBackends) = ServerBackends.OpenDataSource(
+            database,
+            "torpor-row-version"
+        );
+        await using var _ = secondSource;
+        await using var second = Factory(secondSource).OpenSession();
 
         var winner = (await first.Get<Board, Guid>(api, id))!;
         var loser = (await second.Get<Board, Guid>(api, id))!;
@@ -85,7 +86,7 @@ public abstract class RowVersionScenarios(ScenarioDatabase database)
 
         var blocked = Task.Run(async () => await second.Flush(api));
 
-        await WaitForABlockedWriteAsync();
+        await secondBackends.WaitForLockWaitAsync("UPDATE \"boards\"", Patience);
         await transaction.Commit(api);
 
         await Assert
@@ -379,8 +380,8 @@ public abstract class RowVersionScenarios(ScenarioDatabase database)
             .And.HasMessageContaining("select it explicitly");
     }
 
-    private SessionFactory Factory() =>
-        SessionFactory.Create(NpgsqlProvider.Create(database.DataSource), catalog =>
+    private SessionFactory Factory(NpgsqlDataSource? dataSource = null) =>
+        SessionFactory.Create(NpgsqlProvider.Create(dataSource ?? database.DataSource), catalog =>
         {
             catalog.Add<BoardPersistence, Board, Guid, BoardSnapshot>();
             catalog.Add<CardPersistence, Card, Guid, CardSnapshot>();
@@ -417,30 +418,6 @@ public abstract class RowVersionScenarios(ScenarioDatabase database)
         await ExecuteAsync("INSERT INTO boards VALUES ($1, $2)", id, title);
 
         return id;
-    }
-
-    /// <summary>
-    /// Waits until the server has a write on <c>boards</c> waiting for a row lock. Only this race holds
-    /// a lock on a board across statements, and its two variants never run together, so no other
-    /// scenario can have such a write waiting.
-    /// </summary>
-    private async Task WaitForABlockedWriteAsync()
-    {
-        using var timeout = new System.Threading.CancellationTokenSource(Patience);
-
-        while (true)
-        {
-            await using var command = database.DataSource.CreateCommand(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE \"boards\"%'"
-            );
-
-            if ((long)(await command.ExecuteScalarAsync(timeout.Token))! > 0)
-            {
-                return;
-            }
-
-            await Task.Delay(25, timeout.Token);
-        }
     }
 
     private async Task ExecuteAsync(string sql, params object[] parameters)

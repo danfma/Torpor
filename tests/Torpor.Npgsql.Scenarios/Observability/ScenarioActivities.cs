@@ -14,11 +14,16 @@ namespace Torpor.Npgsql.Scenarios.Observability;
 internal sealed class ScenarioActivities : IDisposable
 {
     private readonly ActivityListener _listener;
+    private readonly Activity? _previous;
     private readonly Activity _root;
     private readonly ConcurrentQueue<Activity> _stopped = new();
 
     public ScenarioActivities()
     {
+        // Clear any ambient parent so concurrent or lingering activities cannot share its TraceId.
+        _previous = Activity.Current;
+        Activity.Current = null;
+
         _root = new Activity("scenario-root");
         _root.SetIdFormat(ActivityIdFormat.W3C);
         _root.Start();
@@ -62,5 +67,6 @@ internal sealed class ScenarioActivities : IDisposable
     {
         _listener.Dispose();
         _root.Stop();
+        Activity.Current = _previous;
     }
 }

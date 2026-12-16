@@ -2,7 +2,6 @@ using System;
 using System.Data;
 using System.Globalization;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using Npgsql;
 using Torpor.Npgsql.Scenarios.Database;
@@ -54,9 +53,6 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
         );
         """;
 
-    /// <summary>The races watch the server for a blocked write, so two of them never run together.</summary>
-    private const string Races = "owner-guard-races";
-
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
     /// <summary>
@@ -67,7 +63,6 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
     /// settings are covered.
     /// </summary>
     [Test]
-    [NotInParallel(Races)]
     [Arguments(SessionApi.Sync, WriteBatching.Atomic)]
     [Arguments(SessionApi.Async, WriteBatching.Atomic)]
     [Arguments(SessionApi.Sync, WriteBatching.None)]
@@ -80,7 +75,12 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
         var id = await SeedRosterAsync();
 
         await using var first = Factory(batching).OpenSession();
-        await using var second = Factory(batching).OpenSession();
+        var (secondSource, secondBackends) = ServerBackends.OpenDataSource(
+            database,
+            "torpor-owner-guard"
+        );
+        await using var _ = secondSource;
+        await using var second = Factory(batching, secondSource).OpenSession();
 
         var winner = (await first.Get<Roster, Guid>(api, id))!;
         var loser = (await second.Get<Roster, Guid>(api, id))!;
@@ -95,7 +95,7 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
 
         var blocked = Task.Run(async () => await second.Flush(api));
 
-        await WaitForABlockedWriteAsync("rosters");
+        await secondBackends.WaitForLockWaitAsync("UPDATE \"rosters\"", Patience);
         await transaction.Commit(api);
 
         // Never 40P01, never 23505: the loser is stale before it sends a child.
@@ -108,7 +108,6 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(Races)]
     [Arguments(SessionApi.Sync, WriteBatching.Atomic)]
     [Arguments(SessionApi.Async, WriteBatching.Atomic)]
     [Arguments(SessionApi.Sync, WriteBatching.None)]
@@ -121,7 +120,12 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
         var id = await SeedTallyAsync();
 
         await using var first = Factory(batching).OpenSession();
-        await using var second = Factory(batching).OpenSession();
+        var (secondSource, secondBackends) = ServerBackends.OpenDataSource(
+            database,
+            "torpor-owner-guard"
+        );
+        await using var _ = secondSource;
+        await using var second = Factory(batching, secondSource).OpenSession();
 
         var winner = (await first.Get<Tally, Guid>(api, id))!;
         var loser = (await second.Get<Tally, Guid>(api, id))!;
@@ -138,7 +142,7 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
 
         var blocked = Task.Run(async () => await second.Flush(api));
 
-        await WaitForABlockedWriteAsync("tallies");
+        await secondBackends.WaitForLockWaitAsync("UPDATE \"tallies\"", Patience);
         await transaction.Commit(api);
 
         await Assert
@@ -151,7 +155,6 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(Races)]
     [Arguments(SessionApi.Sync, WriteBatching.Atomic)]
     [Arguments(SessionApi.Async, WriteBatching.Atomic)]
     [Arguments(SessionApi.Sync, WriteBatching.None)]
@@ -163,7 +166,12 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
         await ExecuteAsync("INSERT INTO boards VALUES ($1, 'shared')", id);
 
         await using var first = Factory(batching).OpenSession();
-        await using var second = Factory(batching).OpenSession();
+        var (secondSource, secondBackends) = ServerBackends.OpenDataSource(
+            database,
+            "torpor-owner-guard"
+        );
+        await using var _ = secondSource;
+        await using var second = Factory(batching, secondSource).OpenSession();
 
         var winner = (await first.Get<Board, Guid>(api, id))!;
         var loser = (await second.Get<Board, Guid>(api, id))!;
@@ -176,7 +184,7 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
 
         var blocked = Task.Run(async () => await second.Flush(api));
 
-        await WaitForABlockedWriteAsync("boards");
+        await secondBackends.WaitForLockWaitAsync("UPDATE \"boards\"", Patience);
         await transaction.Commit(api);
 
         await Assert
@@ -277,19 +285,22 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
 
         await using (var other = await database.DataSource.OpenConnectionAsync())
         {
-            await using var timeout = other.CreateCommand();
+            await using var otherTransaction = await other.BeginTransactionAsync();
 
-            timeout.CommandText = "SET lock_timeout = '1s'";
+            await using var timeout = other.CreateCommand();
+            timeout.Transaction = otherTransaction;
+            timeout.CommandText = "SET LOCAL lock_timeout = '1s'";
             await timeout.ExecuteNonQueryAsync();
 
             await using var insert = other.CreateCommand();
-
+            insert.Transaction = otherTransaction;
             insert.CommandText =
                 "INSERT INTO roster_staff (id, person, roster_id) VALUES ($1, 99, $2)";
             insert.Parameters.Add(new NpgsqlParameter { Value = Guid.NewGuid() });
             insert.Parameters.Add(new NpgsqlParameter { Value = id });
 
             await insert.ExecuteNonQueryAsync();
+            await otherTransaction.CommitAsync();
         }
 
         await transaction.Commit(api);
@@ -405,9 +416,12 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
         await Assert.That(tally.Version).IsEqualTo(0);
     }
 
-    private SessionFactory Factory(WriteBatching? batching = null)
+    private SessionFactory Factory(
+        WriteBatching? batching = null,
+        NpgsqlDataSource? dataSource = null
+    )
     {
-        var provider = NpgsqlProvider.Create(database.DataSource);
+        var provider = NpgsqlProvider.Create(dataSource ?? database.DataSource);
 
         return SessionFactory.Create(
             batching is { } chosen ? provider with { WriteBatching = chosen } : provider,
@@ -455,29 +469,6 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
         await ExecuteAsync("INSERT INTO tallies (id, title, version) VALUES ($1, 'seeded', 0)", id);
 
         return id;
-    }
-
-    /// <summary>
-    /// Waits until the server has a write on <paramref name="table"/> waiting for a row lock. Only
-    /// the races hold a lock on such a row across statements, and they never run together.
-    /// </summary>
-    private async Task WaitForABlockedWriteAsync(string table)
-    {
-        using var timeout = new CancellationTokenSource(Patience);
-
-        while (true)
-        {
-            await using var command = database.DataSource.CreateCommand(
-                $"SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE \"{table}\"%'"
-            );
-
-            if ((long)(await command.ExecuteScalarAsync(timeout.Token))! > 0)
-            {
-                return;
-            }
-
-            await Task.Delay(25, timeout.Token);
-        }
     }
 
     private async Task ExecuteAsync(string sql, params Guid[] values)
