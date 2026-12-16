@@ -233,6 +233,7 @@ public sealed class TenantResolverFactoryTests
             .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("valid tenant");
+
         await Assert.That(resolver.Calls).IsEqualTo(1);
         await Assert.That(routes.Resolved).IsEmpty();
 
