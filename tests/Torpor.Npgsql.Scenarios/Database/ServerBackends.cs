@@ -1,5 +1,5 @@
 using System;
-using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using Npgsql;
 
@@ -50,25 +50,6 @@ internal sealed class ServerBackends
     }
 
     /// <summary>
-    /// Opens a dedicated data source with a unique <c>application_name</c> and returns the matching
-    /// <see cref="ServerBackends"/> handle for querying only its server backends.
-    /// </summary>
-    internal static (NpgsqlDataSource DataSource, ServerBackends Backends) OpenDataSource(
-        ScenarioDatabase database,
-        string prefix
-    )
-    {
-        var applicationName = $"{prefix}-{Guid.NewGuid():N}";
-        var connectionString = new NpgsqlConnectionStringBuilder(database.ConnectionString)
-        {
-            ApplicationName = applicationName,
-        }.ConnectionString;
-        var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString).EnableArrays().Build();
-
-        return (dataSource, new ServerBackends(database.DataSource, applicationName));
-    }
-
-    /// <summary>
     /// Waits until one of the scenario's backends is running a statement that starts with
     /// <paramref name="statementStart"/>, so a cancellation is sent while the server executes it,
     /// not on a timer that may fire before the statement arrives. Polls every 20 ms, for at most
@@ -88,19 +69,22 @@ internal sealed class ServerBackends
 
     /// <summary>
     /// Waits until one of this handle's backends is waiting on a row/relation lock while running a
-    /// statement that starts with <paramref name="statementStart"/>.
+    /// statement that starts with <paramref name="statementStart"/>, or fails early if
+    /// <paramref name="blocked"/> completes before waiting.
     /// </summary>
     /// <param name="statementStart">The beginning of the statement's text.</param>
+    /// <param name="blocked">The task expected to block on the lock.</param>
     /// <param name="timeout">Maximum wait duration before failing.</param>
     /// <returns>A task that completes once a backend waits on a lock.</returns>
     /// <exception cref="TimeoutException">No backend waited on a lock within <paramref name="timeout"/>.</exception>
-    public Task WaitForLockWaitAsync(string statementStart, TimeSpan timeout) =>
+    public Task WaitForLockWaitAsync(string statementStart, Task blocked, TimeSpan timeout) =>
         WaitUntilActivityAsync(
             "wait_event_type = 'Lock'",
             statementStart,
             timeout,
             TimeSpan.FromMilliseconds(25),
-            "waited on a lock for"
+            "waited on a lock for",
+            blocked
         );
 
     private async Task WaitUntilActivityAsync(
@@ -108,25 +92,60 @@ internal sealed class ServerBackends
         string statementStart,
         TimeSpan timeout,
         TimeSpan interval,
-        string failureVerb
+        string failureVerb,
+        Task? blocked = null
     )
     {
-        var deadline = Stopwatch.StartNew();
+        using var budget = new CancellationTokenSource(timeout);
 
-        while (!await HasActivityAsync(predicate, statementStart))
+        try
         {
-            if (deadline.Elapsed > timeout)
+            while (!await HasActivityAsync(predicate, statementStart, budget.Token))
             {
-                throw new TimeoutException(
-                    $"No backend {failureVerb} '{statementStart}' within {timeout.TotalSeconds:0.#} s."
-                );
-            }
+                await ThrowIfCompletedAsync(blocked, statementStart);
 
-            await Task.Delay(interval);
+                if (blocked is not null)
+                {
+                    await Task.WhenAny(blocked, Task.Delay(interval, budget.Token));
+                    await ThrowIfCompletedAsync(blocked, statementStart);
+                }
+                else
+                {
+                    await Task.Delay(interval, budget.Token);
+                }
+
+                budget.Token.ThrowIfCancellationRequested();
+            }
+        }
+        catch (OperationCanceledException) when (budget.IsCancellationRequested)
+        {
+            await ThrowIfCompletedAsync(blocked, statementStart);
+
+            throw new TimeoutException(
+                $"No backend {failureVerb} '{statementStart}' within {timeout.TotalSeconds:0.#} s."
+            );
         }
     }
 
-    private async Task<bool> HasActivityAsync(string predicate, string statementStart)
+    private static async Task ThrowIfCompletedAsync(Task? blocked, string statementStart)
+    {
+        if (blocked is not { IsCompleted: true })
+        {
+            return;
+        }
+
+        await blocked;
+
+        throw new InvalidOperationException(
+            $"The blocked operation completed without waiting on a lock for '{statementStart}'."
+        );
+    }
+
+    private async Task<bool> HasActivityAsync(
+        string predicate,
+        string statementStart,
+        CancellationToken cancellationToken
+    )
     {
         await using var command = _dataSource.CreateCommand(
             $"SELECT count(*) FROM pg_stat_activity WHERE application_name = $1 AND {predicate} AND starts_with(query, $2)"
@@ -135,6 +154,6 @@ internal sealed class ServerBackends
         command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = _applicationName });
         command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = statementStart });
 
-        return (long)(await command.ExecuteScalarAsync())! > 0;
+        return (long)(await command.ExecuteScalarAsync(cancellationToken))! > 0;
     }
 }

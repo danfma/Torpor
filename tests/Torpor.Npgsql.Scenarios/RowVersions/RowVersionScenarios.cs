@@ -67,12 +67,8 @@ public abstract class RowVersionScenarios(ScenarioDatabase database)
         var id = await SeedBoardAsync("loaded");
 
         await using var first = Factory().OpenSession();
-        var (secondSource, secondBackends) = ServerBackends.OpenDataSource(
-            database,
-            "torpor-row-version"
-        );
-        await using var _ = secondSource;
-        await using var second = Factory(secondSource).OpenSession();
+        await using var secondSource = ObservedDataSource.Open(database, "torpor-row-version");
+        await using var second = Factory(secondSource.DataSource).OpenSession();
 
         var winner = (await first.Get<Board, Guid>(api, id))!;
         var loser = (await second.Get<Board, Guid>(api, id))!;
@@ -86,7 +82,7 @@ public abstract class RowVersionScenarios(ScenarioDatabase database)
 
         var blocked = Task.Run(async () => await second.Flush(api));
 
-        await secondBackends.WaitForLockWaitAsync("UPDATE \"boards\"", Patience);
+        await secondSource.Backends.WaitForLockWaitAsync("UPDATE \"boards\"", blocked, Patience);
         await transaction.Commit(api);
 
         await Assert

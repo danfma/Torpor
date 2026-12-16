@@ -51,21 +51,7 @@ public abstract class ContextScenarios(ScenarioDatabase database)
             var ofCustomer = await ordering.Orders.OfCustomer(OrderStatus.Draft, customer.Id);
             var found = await ordering.Orders.FindByNumber(order.Number);
             var same = await ordering.Orders.GetByNumber(order.Number);
-            IList<Order> drafts;
-            long count;
-
-            // Both queries read the shared orders table; a single REPEATABLE READ snapshot keeps
-            // concurrent deletes from dropping rows between listing drafts and counting all orders.
-            await using (var snapshot = await ordering.BeginTransactionAsync())
-            {
-                await session
-                    .CreateSQLQuery($"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-                    .ExecuteUpdateAsync();
-
-                drafts = await ordering.Orders.WithStatus(OrderStatus.Draft);
-                count = await ordering.Orders.CountAll();
-                await snapshot.CommitAsync();
-            }
+            var (drafts, count) = await ReadDraftsAndCountInSnapshotAsync(ordering);
 
             await Assert.That(loaded.Number).IsEqualTo(order.Number);
             await Assert.That(LazyCollections.IsInitialized(loaded.Lines)).IsTrue();
@@ -213,5 +199,28 @@ public abstract class ContextScenarios(ScenarioDatabase database)
         command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = title });
 
         return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    /// <summary>
+    /// Reads drafts and total count in one <c>REPEATABLE READ</c> snapshot so concurrent deletes on
+    /// the shared <c>orders</c> table cannot drop rows between the two queries. Commits the
+    /// transaction so the session remains open for the rest of the scenario.
+    /// </summary>
+    private static async Task<(IList<Order> Drafts, long Count)> ReadDraftsAndCountInSnapshotAsync(
+        OrderingSession ordering
+    )
+    {
+        await using var snapshot = await ordering.BeginTransactionAsync();
+
+        await ordering
+            .Session.CreateSQLQuery($"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .ExecuteUpdateAsync();
+
+        var drafts = await ordering.Orders.WithStatus(OrderStatus.Draft);
+        var count = await ordering.Orders.CountAll();
+
+        await snapshot.CommitAsync();
+
+        return (drafts, count);
     }
 }

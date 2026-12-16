@@ -75,12 +75,8 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
         var id = await SeedRosterAsync();
 
         await using var first = Factory(batching).OpenSession();
-        var (secondSource, secondBackends) = ServerBackends.OpenDataSource(
-            database,
-            "torpor-owner-guard"
-        );
-        await using var _ = secondSource;
-        await using var second = Factory(batching, secondSource).OpenSession();
+        await using var secondSource = ObservedDataSource.Open(database, "torpor-owner-guard");
+        await using var second = Factory(batching, secondSource.DataSource).OpenSession();
 
         var winner = (await first.Get<Roster, Guid>(api, id))!;
         var loser = (await second.Get<Roster, Guid>(api, id))!;
@@ -95,7 +91,7 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
 
         var blocked = Task.Run(async () => await second.Flush(api));
 
-        await secondBackends.WaitForLockWaitAsync("UPDATE \"rosters\"", Patience);
+        await secondSource.Backends.WaitForLockWaitAsync("UPDATE \"rosters\"", blocked, Patience);
         await transaction.Commit(api);
 
         // Never 40P01, never 23505: the loser is stale before it sends a child.
@@ -120,12 +116,8 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
         var id = await SeedTallyAsync();
 
         await using var first = Factory(batching).OpenSession();
-        var (secondSource, secondBackends) = ServerBackends.OpenDataSource(
-            database,
-            "torpor-owner-guard"
-        );
-        await using var _ = secondSource;
-        await using var second = Factory(batching, secondSource).OpenSession();
+        await using var secondSource = ObservedDataSource.Open(database, "torpor-owner-guard");
+        await using var second = Factory(batching, secondSource.DataSource).OpenSession();
 
         var winner = (await first.Get<Tally, Guid>(api, id))!;
         var loser = (await second.Get<Tally, Guid>(api, id))!;
@@ -142,7 +134,7 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
 
         var blocked = Task.Run(async () => await second.Flush(api));
 
-        await secondBackends.WaitForLockWaitAsync("UPDATE \"tallies\"", Patience);
+        await secondSource.Backends.WaitForLockWaitAsync("UPDATE \"tallies\"", blocked, Patience);
         await transaction.Commit(api);
 
         await Assert
@@ -166,12 +158,8 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
         await ExecuteAsync("INSERT INTO boards VALUES ($1, 'shared')", id);
 
         await using var first = Factory(batching).OpenSession();
-        var (secondSource, secondBackends) = ServerBackends.OpenDataSource(
-            database,
-            "torpor-owner-guard"
-        );
-        await using var _ = secondSource;
-        await using var second = Factory(batching, secondSource).OpenSession();
+        await using var secondSource = ObservedDataSource.Open(database, "torpor-owner-guard");
+        await using var second = Factory(batching, secondSource.DataSource).OpenSession();
 
         var winner = (await first.Get<Board, Guid>(api, id))!;
         var loser = (await second.Get<Board, Guid>(api, id))!;
@@ -184,7 +172,7 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
 
         var blocked = Task.Run(async () => await second.Flush(api));
 
-        await secondBackends.WaitForLockWaitAsync("UPDATE \"boards\"", Patience);
+        await secondSource.Backends.WaitForLockWaitAsync("UPDATE \"boards\"", blocked, Patience);
         await transaction.Commit(api);
 
         await Assert
@@ -283,24 +271,22 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
         roster.Staff.Add(new RosterPerson(Guid.NewGuid(), 1));
         await session.Flush(api);
 
+        // Npgsql sends DISCARD/RESET when the connection returns to the pool, so lock_timeout does not leak.
         await using (var other = await database.DataSource.OpenConnectionAsync())
         {
-            await using var otherTransaction = await other.BeginTransactionAsync();
-
             await using var timeout = other.CreateCommand();
-            timeout.Transaction = otherTransaction;
-            timeout.CommandText = "SET LOCAL lock_timeout = '1s'";
+
+            timeout.CommandText = "SET lock_timeout = '1s'";
             await timeout.ExecuteNonQueryAsync();
 
             await using var insert = other.CreateCommand();
-            insert.Transaction = otherTransaction;
+
             insert.CommandText =
                 "INSERT INTO roster_staff (id, person, roster_id) VALUES ($1, 99, $2)";
             insert.Parameters.Add(new NpgsqlParameter { Value = Guid.NewGuid() });
             insert.Parameters.Add(new NpgsqlParameter { Value = id });
 
             await insert.ExecuteNonQueryAsync();
-            await otherTransaction.CommitAsync();
         }
 
         await transaction.Commit(api);
