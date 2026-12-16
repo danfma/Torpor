@@ -13,11 +13,13 @@ namespace Torpor.Sessions.Transactions;
 /// discards them, whether a commit flushes first, and what they say when discarded.
 /// </summary>
 /// <remarks>
-/// A mutable struct held in a field of its session and used in place, never copied, so it costs no
-/// allocation per session; the session passes its connection and itself to the members that need
+/// A mutable struct held in a field of its session and used in place, never copied: it is not an
+/// extra object per session, but it makes the session object itself 8 bytes larger. It must not
+/// implement an interface, because converting it to one boxes it and the box is a copy, so a change
+/// of state would be lost. The session passes its connection and itself to the members that need
 /// them, and an async member is split so that every change of state happens in a synchronous one.
 /// </remarks>
-internal struct SessionTransactions
+internal struct SessionLifecycle
 {
     private IUserTransaction? _current;
     private bool _disposed;
@@ -25,10 +27,16 @@ internal struct SessionTransactions
 
     /// <summary>Starts in the transaction the application supplied, if any.</summary>
     /// <param name="initial">The supplied transaction, or <see langword="null"/> when the user has none yet.</param>
-    public SessionTransactions(IUserTransaction? initial) => _current = initial;
+    public SessionLifecycle(IUserTransaction? initial) => _current = initial;
 
     /// <summary>Gets the user's active transaction; <see langword="null"/> when there is none.</summary>
     public readonly IUserTransaction? Current => _current;
+
+    /// <summary>Gets the lifecycle state: disposed, else discarded, else open.</summary>
+    public readonly SessionState State =>
+        _disposed ? SessionState.Closed
+        : _discarded ? SessionState.Faulted
+        : SessionState.Open;
 
     /// <summary>Gets whether the session was disposed.</summary>
     public readonly bool IsDisposed => _disposed;
@@ -126,13 +134,19 @@ internal struct SessionTransactions
     public readonly void FailedInside() => _current?.FailedInside();
 
     /// <summary>
-    /// Disposes the session's transaction and connection, once: refused while a statement executes,
-    /// and never throwing from the transaction before the connection is disposed.
+    /// Disposes the session's transaction and connection, once (a later call does nothing): refused
+    /// while a statement executes, and never throwing from the transaction before the connection is
+    /// disposed.
     /// </summary>
     /// <param name="connection">The session's connection.</param>
     /// <exception cref="InvalidOperationException">A statement is executing.</exception>
     public void Dispose(SessionConnection connection)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         // Refused while a statement executes (ADR-0006, Decision 11): disposing the connection and
         // the transactions under the running call would leave it committing or rolling back
         // disposed objects.
@@ -157,6 +171,11 @@ internal struct SessionTransactions
     /// <returns>A task that completes when the transaction and the connection are disposed.</returns>
     public ValueTask DisposeAsync(SessionConnection connection)
     {
+        if (_disposed)
+        {
+            return ValueTask.CompletedTask;
+        }
+
         connection.Guard.ThrowIfReading();
         _disposed = true;
 

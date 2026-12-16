@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Torpor.Sessions;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Transactions;
 using Torpor.Tests.Sessions.Fakes;
@@ -10,21 +11,21 @@ namespace Torpor.Tests.Sessions.Transactions;
 /// The transaction lifecycle a session shares with the stateless session (ADR-0006, ADR-0018): when a
 /// transaction may begin, what ending one does to the session, and disposing once.
 /// </summary>
-public sealed class SessionTransactionsTests
+public sealed class SessionLifecycleTests
 {
     [Test]
     public async Task ATransactionBeginsAndIsTheUsersUntilItEnds()
     {
         using var scene = new Scene();
 
-        var transaction = scene.Transactions.Begin(scene.Owner, scene.Connection);
+        var transaction = scene.Lifecycle.Begin(scene.Owner, scene.Connection);
 
-        await Assert.That(scene.Transactions.Current).IsSameReferenceAs(transaction);
+        await Assert.That(scene.Lifecycle.Current).IsSameReferenceAs(transaction);
 
-        scene.Transactions.Ended(scene.Connection, transaction, discardsSession: false);
+        scene.Lifecycle.Ended(scene.Connection, transaction, discardsSession: false);
 
-        await Assert.That(scene.Transactions.Current).IsNull();
-        await Assert.That(scene.Transactions.IsDiscarded).IsFalse();
+        await Assert.That(scene.Lifecycle.Current).IsNull();
+        await Assert.That(scene.Lifecycle.IsDiscarded).IsFalse();
     }
 
     [Test]
@@ -32,10 +33,10 @@ public sealed class SessionTransactionsTests
     {
         using var scene = new Scene();
 
-        scene.Transactions.Begin(scene.Owner, scene.Connection);
+        scene.Lifecycle.Begin(scene.Owner, scene.Connection);
 
         await Assert
-            .That(() => scene.Transactions.Begin(scene.Owner, scene.Connection))
+            .That(() => scene.Lifecycle.Begin(scene.Owner, scene.Connection))
             .Throws<InvalidOperationException>();
 
         using var other = new Scene();
@@ -43,7 +44,7 @@ public sealed class SessionTransactionsTests
         other.Connection.Guard.Enter();
 
         await Assert
-            .That(() => other.Transactions.Begin(other.Owner, other.Connection))
+            .That(() => other.Lifecycle.Begin(other.Owner, other.Connection))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("still executing");
 
@@ -58,11 +59,11 @@ public sealed class SessionTransactionsTests
         using var scene = new Scene(supplied);
 
         await Assert
-            .That(() => scene.Transactions.Begin(scene.Owner, scene.Connection))
+            .That(() => scene.Lifecycle.Begin(scene.Owner, scene.Connection))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("application's transaction");
 
-        scene.Transactions.FailedInside();
+        scene.Lifecycle.FailedInside();
 
         await Assert.That(discarded).IsTrue();
     }
@@ -73,11 +74,11 @@ public sealed class SessionTransactionsTests
     public async Task EndingATransactionDiscardsTheSessionOnlyWhenThePolicyDoes(bool discards)
     {
         using var scene = new Scene();
-        var transaction = scene.Transactions.Begin(scene.Owner, scene.Connection);
+        var transaction = scene.Lifecycle.Begin(scene.Owner, scene.Connection);
 
-        scene.Transactions.Ended(scene.Connection, transaction, discards);
+        scene.Lifecycle.Ended(scene.Connection, transaction, discards);
 
-        await Assert.That(scene.Transactions.IsDiscarded).IsEqualTo(discards);
+        await Assert.That(scene.Lifecycle.IsDiscarded).IsEqualTo(discards);
     }
 
     [Test]
@@ -89,22 +90,52 @@ public sealed class SessionTransactionsTests
     {
         var scene = new Scene();
 
-        scene.Transactions.Begin(scene.Owner, scene.Connection);
+        scene.Lifecycle.Begin(scene.Owner, scene.Connection);
         scene.Connection.Guard.Enter();
 
         await Assert
             .That(async () => await scene.Dispose(asynchronous))
             .Throws<InvalidOperationException>();
-        await Assert.That(scene.Transactions.IsDisposed).IsFalse();
+        await Assert.That(scene.Lifecycle.IsDisposed).IsFalse();
 
         scene.Connection.Guard.Exit();
         await scene.Dispose(asynchronous);
 
-        await Assert.That(scene.Transactions.IsDisposed).IsTrue();
+        await Assert.That(scene.Lifecycle.IsDisposed).IsTrue();
         await Assert.That(scene.Driver.Rollbacks).IsEqualTo(1);
         await Assert
-            .That(() => scene.Transactions.ThrowIfDisposed(this))
+            .That(() => scene.Lifecycle.ThrowIfDisposed(this))
             .Throws<ObjectDisposedException>();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task TheStateFollowsDiscardAndDisposeAndDisposingTwiceDoesNothingMore(
+        bool asynchronous
+    )
+    {
+        var scene = new Scene();
+
+        scene.Lifecycle.Begin(scene.Owner, scene.Connection);
+
+        await Assert.That(scene.Lifecycle.State).IsEqualTo(SessionState.Open);
+
+        scene.Lifecycle.Discard();
+
+        await Assert.That(scene.Lifecycle.State).IsEqualTo(SessionState.Faulted);
+
+        await scene.Dispose(asynchronous);
+
+        // Disposed already, so even the refusal while a statement executes does not apply.
+        scene.Connection.Guard.Enter();
+
+        await scene.Dispose(asynchronous);
+
+        scene.Connection.Guard.Exit();
+
+        await Assert.That(scene.Lifecycle.State).IsEqualTo(SessionState.Closed);
+        await Assert.That(scene.Driver.Rollbacks).IsEqualTo(1);
     }
 
     private sealed class Scene : IDisposable
@@ -112,7 +143,7 @@ public sealed class SessionTransactionsTests
         public Scene(IUserTransaction? initial = null)
         {
             Connection = new OwnedConnection(new ScriptedDataSource(Driver));
-            Transactions = new SessionTransactions(initial);
+            Lifecycle = new SessionLifecycle(initial);
             Owner = new DetachingOwner(Connection, this);
         }
 
@@ -120,7 +151,7 @@ public sealed class SessionTransactionsTests
 
         public OwnedConnection Connection { get; }
 
-        public SessionTransactions Transactions;
+        public SessionLifecycle Lifecycle;
 
         public DetachingOwner Owner { get; }
 
@@ -128,12 +159,12 @@ public sealed class SessionTransactionsTests
         {
             if (!asynchronous)
             {
-                Transactions.Dispose(Connection);
+                Lifecycle.Dispose(Connection);
 
                 return ValueTask.CompletedTask;
             }
 
-            return Transactions.DisposeAsync(Connection);
+            return Lifecycle.DisposeAsync(Connection);
         }
 
         public void Dispose() => Connection.Dispose();
@@ -149,6 +180,6 @@ public sealed class SessionTransactionsTests
         ) => ValueTask.CompletedTask;
 
         public void TransactionEnded(SessionTransaction transaction, TransactionOutcome outcome) =>
-            scene.Transactions.Ended(connection, transaction, discardsSession: false);
+            scene.Lifecycle.Ended(connection, transaction, discardsSession: false);
     }
 }

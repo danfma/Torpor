@@ -58,7 +58,7 @@ internal sealed class Session
     private int _walkingEntries;
     private CollectionChildrenReader? _children;
     private ReferenceTargetsReader? _targets;
-    private SessionTransactions _transactions;
+    private SessionLifecycle _lifecycle;
     private bool _defaultReadOnly;
 
     public Session(
@@ -81,17 +81,14 @@ internal sealed class Session
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
         _trackers = new EntityTrackers(catalog, this);
-        _transactions = new SessionTransactions(ownership.InitialTransaction(discard));
+        _lifecycle = new SessionLifecycle(ownership.InitialTransaction(discard));
     }
 
     public TenantIdentifier? TenantIdentifier { get; }
 
-    public SessionState State =>
-        _transactions.IsDisposed ? SessionState.Closed
-        : _transactions.IsDiscarded ? SessionState.Faulted
-        : SessionState.Open;
+    public SessionState State => _lifecycle.State;
 
-    bool ICollectionSource.IsDisposed => _transactions.IsDisposed;
+    bool ICollectionSource.IsDisposed => _lifecycle.IsDisposed;
 
     SessionConnection IWriteTarget.Connection => _connection;
 
@@ -101,7 +98,7 @@ internal sealed class Session
 
     AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
 
-    IUserTransaction? IUserTransactionSource.Current => _transactions.Current;
+    IUserTransaction? IUserTransactionSource.Current => _lifecycle.Current;
 
     SessionConnection IQueryOrigin.Connection => _connection;
 
@@ -126,7 +123,7 @@ internal sealed class Session
     /// Gets whether the user's transaction (a <see cref="SessionTransaction"/>, or the application's
     /// supplied one) is active, which flushing and entity staging both read.
     /// </summary>
-    private bool InUserTransaction => _transactions.Current is not null;
+    private bool InUserTransaction => _lifecycle.Current is not null;
 
     /// <summary>Gets the session's cascade pass, created when a flush or a delete first needs it.</summary>
     private CollectionCascadePass CascadePass => _cascade ??= new CollectionCascadePass(_trackers);
@@ -625,7 +622,7 @@ internal sealed class Session
 
         // Like LoadAsync, a session that must be discarded faults the task; the usage error above
         // throws, as the other usage errors of the async methods do.
-        if (_transactions.IsDiscarded)
+        if (_lifecycle.IsDiscarded)
         {
             return ValueTask.FromException(MustBeDiscarded());
         }
@@ -723,7 +720,7 @@ internal sealed class Session
     {
         ThrowIfUnusable();
 
-        return _transactions.Begin(this, _connection);
+        return _lifecycle.Begin(this, _connection);
     }
 
     public async ValueTask<ISessionTransaction> BeginTransactionAsync(
@@ -731,14 +728,14 @@ internal sealed class Session
     )
     {
         ThrowIfUnusable();
-        _transactions.EnsureCanBegin(_connection);
+        _lifecycle.EnsureCanBegin(_connection);
         cancellationToken.ThrowIfCancellationRequested();
 
         var driverTransaction = await _connection
             .BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return _transactions.Begun(this, _connection, driverTransaction);
+        return _lifecycle.Begun(this, _connection, driverTransaction);
     }
 
     public ISQLQuery CreateSQLQuery(
@@ -776,25 +773,10 @@ internal sealed class Session
         );
     }
 
-    public void Dispose()
-    {
-        if (_transactions.IsDisposed)
-        {
-            return;
-        }
+    public void Dispose() => _lifecycle.Dispose(_connection);
 
-        _transactions.Dispose(_connection);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        if (_transactions.IsDisposed)
-        {
-            return;
-        }
-
-        await _transactions.DisposeAsync(_connection).ConfigureAwait(false);
-    }
+    public async ValueTask DisposeAsync() =>
+        await _lifecycle.DisposeAsync(_connection).ConfigureAwait(false);
 
     void ITransactionOwner.FlushBeforeCommit() => _flushPolicy.BeforeCommit(this);
 
@@ -806,7 +788,7 @@ internal sealed class Session
         TransactionOutcome outcome
     ) =>
         // A unit of work keeps snapshots of writes the database no longer holds after a rollback.
-        _transactions.Ended(
+        _lifecycle.Ended(
             _connection,
             transaction,
             discardsSession: outcome != TransactionOutcome.Committed
@@ -1288,7 +1270,7 @@ internal sealed class Session
     private void FailFlush()
     {
         RejectFlush();
-        _transactions.FailedInside();
+        _lifecycle.FailedInside();
     }
 
     /// <summary>
@@ -1301,7 +1283,7 @@ internal sealed class Session
         _cascade?.Rejected();
     }
 
-    private void Discard() => _transactions.Discard();
+    private void Discard() => _lifecycle.Discard();
 
     /// <summary>
     /// What every <c>Initialize</c> call checks before it looks at its owners: the session is usable
@@ -1355,13 +1337,13 @@ internal sealed class Session
 
     private void ThrowIfUnusable()
     {
-        _transactions.ThrowIfDisposed(this);
+        _lifecycle.ThrowIfDisposed(this);
         ThrowIfDiscarded();
     }
 
     private void ThrowIfDiscarded()
     {
-        if (_transactions.IsDiscarded)
+        if (_lifecycle.IsDiscarded)
         {
             throw MustBeDiscarded();
         }

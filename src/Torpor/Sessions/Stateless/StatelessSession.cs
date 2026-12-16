@@ -26,7 +26,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     private readonly AutocommitOutcome _autocommit;
     private readonly StatelessWriteSources _writes;
 
-    private SessionTransactions _transactions;
+    private SessionLifecycle _lifecycle;
     private bool _sent;
 
     public StatelessSession(
@@ -47,15 +47,12 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
         _writes = new StatelessWriteSources(catalog, tenant);
-        _transactions = new SessionTransactions(ownership.InitialTransaction(discard));
+        _lifecycle = new SessionLifecycle(ownership.InitialTransaction(discard));
     }
 
     public TenantIdentifier? TenantIdentifier { get; }
 
-    public SessionState State =>
-        _transactions.IsDisposed ? SessionState.Closed
-        : _transactions.IsDiscarded ? SessionState.Faulted
-        : SessionState.Open;
+    public SessionState State => _lifecycle.State;
 
     SessionConnection IWriteTarget.Connection => _connection;
 
@@ -109,7 +106,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     {
         ThrowIfUnusable();
 
-        return _transactions.Begin(this, _connection);
+        return _lifecycle.Begin(this, _connection);
     }
 
     public async ValueTask<ISessionTransaction> BeginTransactionAsync(
@@ -117,35 +114,20 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     )
     {
         ThrowIfUnusable();
-        _transactions.EnsureCanBegin(_connection);
+        _lifecycle.EnsureCanBegin(_connection);
         cancellationToken.ThrowIfCancellationRequested();
 
         var driverTransaction = await _connection
             .BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return _transactions.Begun(this, _connection, driverTransaction);
+        return _lifecycle.Begun(this, _connection, driverTransaction);
     }
 
-    public void Dispose()
-    {
-        if (_transactions.IsDisposed)
-        {
-            return;
-        }
+    public void Dispose() => _lifecycle.Dispose(_connection);
 
-        _transactions.Dispose(_connection);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        if (_transactions.IsDisposed)
-        {
-            return;
-        }
-
-        await _transactions.DisposeAsync(_connection).ConfigureAwait(false);
-    }
+    public async ValueTask DisposeAsync() =>
+        await _lifecycle.DisposeAsync(_connection).ConfigureAwait(false);
 
     // Nothing is pending, so a commit has nothing to flush.
     void ITransactionOwner.FlushBeforeCommit() { }
@@ -159,7 +141,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     ) =>
         // No snapshot describes a write the database no longer holds, so an explicit rollback leaves
         // the session usable; only a commit or rollback of unknown outcome discards it.
-        _transactions.Ended(
+        _lifecycle.Ended(
             _connection,
             transaction,
             discardsSession: outcome == TransactionOutcome.Unknown
@@ -277,7 +259,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     private FlushProfile ProfileOf(StatelessWrites source) =>
         new(
             Several: source.Count > 1,
-            InTransaction: _transactions.Current is not null,
+            InTransaction: _lifecycle.Current is not null,
             HasCheckedWrite: source.Kind.ChecksRows(),
             ReadsVersions: source.ReturnsVersion(source.Kind)
         );
@@ -292,11 +274,11 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     /// </summary>
     private void Fail(StatelessWrites source, bool applied)
     {
-        if (_transactions.Current is not null)
+        if (_lifecycle.Current is not null)
         {
             if (_sent)
             {
-                _transactions.FailedInside();
+                _lifecycle.FailedInside();
             }
 
             return;
@@ -308,13 +290,13 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         }
     }
 
-    private void Discard() => _transactions.Discard();
+    private void Discard() => _lifecycle.Discard();
 
     private void ThrowIfUnusable()
     {
-        _transactions.ThrowIfDisposed(this);
+        _lifecycle.ThrowIfDisposed(this);
 
-        if (_transactions.IsDiscarded)
+        if (_lifecycle.IsDiscarded)
         {
             throw MustBeDiscarded();
         }
