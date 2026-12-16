@@ -487,11 +487,18 @@ The cost is one integer read on an identity-map hit of a type that has read-only
   - **`session.Add(member)` on an unwritten member.** In an inverse collection the flush inserts
     it with the key its own reference to the owner holds. In a key-owning collection (ADR-0019)
     the flush links it to the owner whose collection holds it, as the cascade links a member it
-    admits. A flush settles a bag of a writable owner that holds unwritten members, modified or
-    not (one whose owner was made read-only again waits until it is writable): a member the
-    session wrote leaves the unwritten ones and the queue of an unloaded bag, so deleting it,
-    evicting it or moving it to another owner is not undone by a load, and removing it afterwards
-    is a change. When the bag loads and its rows hold the member, it is no longer unwritten.
+    admits. A flush settles a bag that holds unwritten members, modified or not, whether its owner
+    is writable or was made read-only again: a member the session wrote leaves the unwritten ones
+    and the queue of an unloaded bag, so deleting it, evicting it or moving it to another owner is
+    not undone by a load, and removing it afterwards is a change. Settling the bag of a read-only
+    owner is no change of it: nothing is cascaded, linked or refused, and `IsDirty()` does not
+    change. When the bag loads and its rows hold the member, it is no longer unwritten.
+    A read-only owner links nothing, so a member of its key-owning collection that is added to the
+    session while the owner is read-only stays refused at the flush, before any SQL, as a member
+    that is in no owner's collection; the application makes the owner writable first.
+  - **Tenant ownership.** In a collection that cascades Persist, an unwritten member the session
+    does not track is not verified by the flush or by `IsDirty()`: no row holds it and the cascade neither admits nor writes it. One the
+    session tracks, and every other member of the bag, is verified as usual.
   - **Bags that keep no snapshot, and unloaded ones.** A bag without `DeleteOrphans` holds only its
     unwritten members in the snapshot, and so does an unloaded one. Such a bag cannot tell an
     evicted member that has a row from one never written: if the member was evicted before the

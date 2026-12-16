@@ -157,6 +157,8 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         if (fieldState == CollectionFieldState.Untouched)
         {
+            SettleUnwrittenOfReadOnlyOwner(visit.Mode, field);
+
             return;
         }
 
@@ -198,6 +200,24 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                 );
 
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Settles the unwritten members of the unchanged bag of a read-only owner once the flush is
+    /// over (ADR-0032, Decision 5), as for a writable owner: the session may have written them
+    /// since. Nothing is cascaded, linked or refused, because a read-only owner writes nothing, and
+    /// a bag without unwritten members pays this one test.
+    /// </summary>
+    private void SettleUnwrittenOfReadOnlyOwner<TChild>(CascadeMode mode, IList<TChild> field)
+        where TChild : class
+    {
+        if (
+            mode == CascadeMode.ReadOnly
+            && field is PersistentBag<TChild> { HoldsUnwritten: true } bag
+        )
+        {
+            Touch(bag);
         }
     }
 
