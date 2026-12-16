@@ -860,14 +860,17 @@ internal sealed class Session
 
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
 
-    // No mode: the query resolves its own through ExplicitReadMode each time it runs (ReadingIn),
-    // so the rows a native query is made with carry the default one, which it always replaces.
+    // No mode yet: the query resolves its own through ExplicitReadMode each time it runs
+    // (ReadingIn), so the rows a native query is made with carry the placeholder NoPromotion,
+    // which it always replaces. A caller that skips ReadingIn reads writable and ignores
+    // DefaultReadOnly; the mode is not known here (SetReadOnly comes later in the query's chain),
+    // so a required argument would only move the placeholder to the caller.
     EntityRows<TEntity> IEntityRowsSource.EntityRowsOf<TEntity>(string commandText) =>
         new(
             _trackers.For<TEntity>(),
             _trackers.ColumnMapsOf<TEntity>(),
             commandText,
-            mode: default
+            ReadMode.NoPromotion
         );
 
     RowReader<TResult> IRowReaderSource.RowReaderOf<TResult>(
