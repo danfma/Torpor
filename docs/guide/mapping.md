@@ -365,8 +365,11 @@ ManyToOne<Subject?, SubjectKey>("_subject").Columns("tenant_id", "subject_code")
 
 ## Versions and tenants
 
-`Version<T>(...)` is covered in [concurrency](concurrency.md), `TenantId(...)` in
-[multi-tenancy](multi-tenancy.md).
+`Version<T>(...)` accepts `int`, `long`, `uint` (`xmin`), their nullable counterparts, or a struct
+value object mapped with `.ConvertedBy<TConverter, TProvider>()` (or the lifted three-argument form
+`.ConvertedBy<TConverter, TDomain, TProvider>()` for `TDomain?`, as on a field); see
+[concurrency](concurrency.md) and [ADR-0030](../adr/0030-converted-versions.md). `TenantId(...)` is
+covered in [multi-tenancy](multi-tenancy.md).
 
 ## Immutable entities (`Mutable(false)`)
 
