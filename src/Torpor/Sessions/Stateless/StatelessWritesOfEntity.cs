@@ -142,6 +142,10 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
             throw _writer.NoReturnedVersion(affected);
         }
 
+        // The statement ran: a converter that rejects the returned version fails the call after the
+        // send (ADR-0030, Decision 5), before the entity keeps anything of it.
+        TPersistence.VerifyGeneratedVersion(version);
+
         _returnedVersion = version;
     }
 
@@ -221,10 +225,14 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
         _writer.Fill(entity);
     }
 
-    private void AcceptInserted(TEntity entity) =>
-        // ADR-0030 (#90) adds IEntityPersistence.AcceptInsertedVersion, which a null counter
-        // version needs after its insert; this is the one place to call it, once that lands.
+    private void AcceptInserted(TEntity entity)
+    {
         AcceptReturned(entity);
+
+        // A nullable counter that is still null learns its seed once the row exists, so the next
+        // update checks the version the row holds (ADR-0030, Decision 4); empty for the others.
+        TPersistence.AcceptInsertedVersion(entity);
+    }
 
     private void AcceptReturned(TEntity entity)
     {

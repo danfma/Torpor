@@ -168,7 +168,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
                 .For<StatelessWriteCursor>(ProfileOf(source))
                 .Execute(this, ref writes, first);
             applied = true;
-            source.Accept();
+            Accept(source);
         }
         catch
         {
@@ -223,7 +223,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
                 .ConfigureAwait(false);
 
             applied = true;
-            source.Accept();
+            Accept(source);
         }
         catch
         {
@@ -263,6 +263,30 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
             HasCheckedWrite: source.Kind.ChecksRows(),
             ReadsVersions: source.ReturnsVersion(source.Kind)
         );
+
+    /// <summary>
+    /// Accepts what the statement stored, the one place that does (ADR-0033, Decision 4). A failure
+    /// here follows the stateful session's rule: the cause is wrapped in an exception that says
+    /// whether the write is committed or inside the active transaction, and
+    /// <see cref="Fail"/> settles the session as for any write that applied and could not be used.
+    /// </summary>
+    private void Accept(StatelessWrites source)
+    {
+        try
+        {
+            source.Accept();
+        }
+        catch (Exception failure) when (failure is not OutOfMemoryException)
+        {
+            throw AcceptanceFailure.Of(
+                failure,
+                _lifecycle.Current is not null,
+                subject: "The call",
+                accepted: "its written versions",
+                state: "the entity's versions"
+            );
+        }
+    }
 
     /// <summary>
     /// Settles a failed write (ADR-0033, Decision 3). Inside the user's transaction a failure after

@@ -1218,11 +1218,13 @@ internal sealed class Session
                 throw;
             }
 
-            var message = InUserTransaction
-                ? "The flush wrote inside the active transaction, but accepting its written entries failed, so the transaction must be rolled back and the session's tracked state may no longer match the database. The session must be discarded."
-                : "The flush committed, but accepting its written entries failed, so the session's tracked state may no longer match the database. The session must be discarded.";
-
-            throw new InvalidOperationException(message, failure);
+            throw AcceptanceFailure.Of(
+                failure,
+                InUserTransaction,
+                subject: "The flush",
+                accepted: "its written entries",
+                state: "the session's tracked state"
+            );
         }
         finally
         {
