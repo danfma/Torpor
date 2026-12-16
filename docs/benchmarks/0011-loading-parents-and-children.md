@@ -135,9 +135,10 @@ ratio of means (below 1 is faster than Torpor today).
 
 > **Note (2026-12-11):** the Torpor rows of case (c) below measure the many-to-one before ADR-0022, when it
 > loaded on first use, one statement per distinct customer. Since #102 a many-to-one is a `Reference<T, TId>`
-> that loads only through `InitializeAsync(orders, OrderAssociations.Customer)`, one `id = ANY($1)` for all
-> the distinct customers (#116). The Torpor case now sends 2 statements in every shape. Compare a newer run
-> with NpgsqlAny, not with these rows or NpgsqlLazy.
+> that loads through `InitializeAsync(orders, OrderAssociations.Customer)` (#116) or a query's
+> `Fetch(OrderAssociations.Customer)` (`TorporFetch`, #117, not measured yet), one `id = ANY($1)` for all
+> the distinct customers. Both `Torpor` and `TorporFetch` send 2 statements (2 round trips) in every shape;
+> compare a newer run with NpgsqlAny, not with these rows or NpgsqlLazy.
 
 **c: list M=10 children, K=1 parents**
 

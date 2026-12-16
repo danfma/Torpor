@@ -11,9 +11,9 @@ namespace Torpor.Benchmarks.Loading;
 /// <summary>
 /// Loading a parent with its children through Torpor's public session API, one session per
 /// operation, as the application does today: a collection is lazy and loads on first use, one
-/// statement per owner; a many-to-one is a reference that loads only through
-/// <c>InitializeAsync</c>, one statement for all the distinct targets not yet tracked. The checksums are those of
-/// <see cref="HandWrittenLoading"/>.
+/// statement per owner; a many-to-one is a reference that loads through
+/// <c>InitializeAsync</c> or a query's <c>Fetch</c>, one statement for all the distinct targets not
+/// yet tracked. The checksums are those of <see cref="HandWrittenLoading"/>.
 /// </summary>
 public sealed class TorporLoading(SessionFactory sessions)
 {
@@ -84,7 +84,11 @@ public sealed class TorporLoading(SessionFactory sessions)
         return orders.Sum(order => order.Customer.TargetOrDefault?.Name.Length ?? 0);
     }
 
-    /// <summary>(c) with a fetch: the same criteria with <c>Fetch(OrderAssociations.Customer)</c>.</summary>
+    /// <summary>
+    /// (c) with a fetch: the same criteria with <c>Fetch(OrderAssociations.Customer)</c>. Sends two
+    /// statements (two round trips), like <see cref="ParentsOfManyAsync"/>, so its hand-written
+    /// counterpart is <c>NpgsqlAny</c>.
+    /// </summary>
     public async Task<int> ParentsOfManyFetchAsync(OrderId[] ids)
     {
         await using var session = sessions.OpenSession();
