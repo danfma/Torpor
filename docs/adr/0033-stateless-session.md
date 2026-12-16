@@ -1,10 +1,9 @@
 # ADR-0033: A stateless session for bulk work
 
-- **Status:** Proposed (design decided). Slice 1, the write seam, is implemented on
-  `feat/stateless-session`, slice 2, the session and its single writes, on
-  `feat/stateless-session-writes`, and slice 5, hosting, on `feat/stateless-session-hosting`
-  (stacked on slice 2); slices 3, 4 and 6 are not implemented on that stack. Every decision below is the designer's
-  recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
+- **Status:** Proposed (design decided). Slice 1, the write seam, and slice 2, the session and
+  its single writes, are on main (#129); slice 5, hosting, is implemented on
+  `feat/stateless-session-hosting`, stacked on main; slices 3, 4 and 6 are not implemented on that
+  stack. Every decision below is the designer's recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
   with the recommended default of each (see *Open questions for the owner*), and confirmed two
   defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
   (Decision 2) and `Update` of an entity mapped `Mutable(false)` is refused (Decision 2, item 8).
