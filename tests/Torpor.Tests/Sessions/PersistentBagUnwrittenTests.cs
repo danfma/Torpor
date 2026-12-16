@@ -149,4 +149,65 @@ public sealed class PersistentBagUnwrittenTests
         // It has a row: one occurrence fewer is a change, as for an ordinary member held twice.
         await Assert.That(bag.Modified).IsTrue();
     }
+
+    [Test]
+    [Arguments(Cascade.None)]
+    [Arguments(Cascade.DeleteOrphans)]
+    public async Task AcceptedDropsTrackedMembersFromAnUnloadedQueueWithoutPersistWhileKeepingUntrackedOnes(
+        Cascade cascade
+    )
+    {
+        var firstUntracked = new Member(1);
+        var inserted = new Member(2);
+        var secondUntracked = new Member(3);
+        var loader = new StandingLoader(cascade);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        bag.Add(firstUntracked);
+        bag.Add(inserted);
+        bag.Add(inserted);
+        bag.Add(secondUntracked);
+        loader.Track(inserted, EntityStanding.Loaded);
+
+        ((IPersistentCollection)bag).Accepted();
+
+        await Assert.That(bag.Modified).IsFalse();
+        await Assert.That(bag.IsInitialized).IsFalse();
+        await Assert.That(bag.HasQueued).IsTrue();
+        await Assert.That(bag.Members).IsNotNull();
+        await Assert.That(bag.Members!).Count().IsEqualTo(2);
+        await Assert.That(bag.Members[0]).IsSameReferenceAs(firstUntracked);
+        await Assert.That(bag.Members[1]).IsSameReferenceAs(secondUntracked);
+
+        loader.Track(firstUntracked, EntityStanding.Loaded);
+        loader.Track(secondUntracked, EntityStanding.Loaded);
+
+        ((IPersistentCollection)bag).Accepted();
+
+        await Assert.That(bag.HasQueued).IsFalse();
+        await Assert.That(bag.Members).IsNull();
+    }
+
+    [Test]
+    public async Task FillLoadedDropsTheQueueOnceTheCollectionLoads()
+    {
+        var queued = new Member(1);
+        var loader = new StandingLoader(Cascade.None);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        bag.Add(queued);
+        await Assert.That(bag.HasQueued).IsTrue();
+
+        bag.FillLoaded([]);
+
+        await Assert.That(bag.IsInitialized).IsTrue();
+        await Assert.That(bag.HasQueued).IsFalse();
+        await Assert.That(bag.Count).IsEqualTo(1);
+        await Assert.That(bag[0]).IsSameReferenceAs(queued);
+
+        ((IPersistentCollection)bag).Accepted();
+
+        await Assert.That(bag.HasQueued).IsFalse();
+        await Assert.That(bag.Members).Count().IsEqualTo(1);
+    }
 }

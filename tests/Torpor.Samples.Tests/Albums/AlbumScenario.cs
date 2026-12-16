@@ -70,6 +70,10 @@ internal static class AlbumScenario
 
     public static readonly Guid PinboardId = Guid.Parse("d0000000-0000-0000-0000-000000000001");
 
+    public static readonly Guid OtherPinboardId = Guid.Parse(
+        "d0000000-0000-0000-0000-000000000002"
+    );
+
     public static readonly Guid AlbumId = Guid.Parse("a0000000-0000-0000-0000-000000000001");
 
     public static readonly Guid OtherAlbumId = Guid.Parse("a0000000-0000-0000-0000-000000000002");
@@ -109,6 +113,9 @@ internal static class AlbumScenario
 
     public static (string Name, object? Value)[] PinboardRow(Guid id, string name) =>
         [("id", id), ("name", name)];
+
+    public static (string Name, object? Value)[] PinRow(Guid id, string label, Guid pinboardId) =>
+        [("id", id), ("label", label), ("pinboard_id", pinboardId)];
 
     /// <summary>The values of a further row of the same columns, for <c>ReturnsRows</c>.</summary>
     public static object?[] Values(params object?[] values) => values;

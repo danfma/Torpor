@@ -901,4 +901,216 @@ public sealed class CollectionCascadeTests
 
         await Assert.That(Written(scenario).SequenceEqual([InsertAlbum, InsertTrack])).IsTrue();
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AMemberInsertedByTheApplicationDoesNotComeBackFromAnUnloadedDeleteOrphansQueueAfterDelete(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+        var pin = new Pin(Id(1), "Pinned");
+
+        scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
+        scenario.Database.ReturnsNoRow(AlbumScenario.PinColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var pinboard = (await session.Get<Pinboard, Guid>(api, PinboardId))!;
+
+        pinboard.Attach(pin);
+        session.Add(pin);
+        await session.Flush(api);
+
+        session.Delete(pin);
+        await session.Flush(api);
+
+        await session.Initialize(api, pinboard.Pins);
+
+        await Assert.That(pinboard.Pins).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AMemberInsertedByTheApplicationDoesNotComeBackFromAnUnloadedDeleteOrphansQueueAfterMove(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+        var pin = new Pin(Id(1), "Pinned");
+
+        scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
+        scenario.Database.ReturnsRow(PinboardRow(OtherPinboardId, "Side"));
+        scenario.Database.ReturnsNoRow(AlbumScenario.PinColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var first = (await session.Get<Pinboard, Guid>(api, PinboardId))!;
+        var second = (await session.Get<Pinboard, Guid>(api, OtherPinboardId))!;
+
+        first.Attach(pin);
+        session.Add(pin);
+        await session.Flush(api);
+
+        pin.PlaceOn(second);
+        await session.Flush(api);
+
+        await session.Initialize(api, first.Pins);
+
+        await Assert.That(first.Pins).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AMemberInsertedByTheApplicationDoesNotComeBackFromAnUnloadedNonCascadingQueueAfterDelete(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+        var guest = new Guest(Id(1), "Coltrane");
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsNoRow(AlbumScenario.GuestColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = (await session.Get<Album, Guid>(api, AlbumId))!;
+
+        album.AddGuest(guest);
+        session.Add(guest);
+        await session.Flush(api);
+
+        session.Delete(guest);
+        await session.Flush(api);
+
+        await session.Initialize(api, album.Guests);
+
+        await Assert.That(album.Guests).IsEmpty();
+    }
+
+    [Test]
+    public async Task AMemberQueuedOnAnUnloadedCollectionAndAddedInALaterFlushDoesNotComeBackAfterDelete()
+    {
+        var scenario = Open();
+        var pin = new Pin(Id(1), "Pinned");
+
+        scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
+        scenario.Database.ReturnsNoRow(AlbumScenario.PinColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var pinboard = session.Get<Pinboard, Guid>(PinboardId)!;
+
+        // First flush writes nothing: pin stays queued, and the bag becomes unmodified.
+        pinboard.Attach(pin);
+        session.Flush();
+
+        // Second flush inserts pin while the bag itself is unmodified.
+        session.Add(pin);
+        session.Flush();
+
+        session.Delete(pin);
+        session.Flush();
+        session.Initialize(pinboard.Pins);
+
+        await Assert.That(pinboard.Pins).IsEmpty();
+    }
+
+    [Test]
+    public async Task AMemberQueuedOnAReadOnlyOwnersUnloadedCollectionAndAddedInALaterFlushDoesNotComeBackAfterDelete()
+    {
+        var scenario = Open();
+        var pin = new Pin(Id(1), "Pinned");
+
+        scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
+        scenario.Database.ReturnsNoRow(AlbumScenario.PinColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var pinboard = session.Get<Pinboard, Guid>(PinboardId)!;
+
+        pinboard.Attach(pin);
+        session.Flush();
+
+        session.SetReadOnly(pinboard, true);
+        session.Add(pin);
+        session.Flush();
+
+        session.Delete(pin);
+        session.Flush();
+        session.Initialize(pinboard.Pins);
+
+        await Assert.That(pinboard.Pins).IsEmpty();
+    }
+
+    [Test]
+    public async Task DroppingTrackedMembersFromAnUnloadedQueueKeepsUntrackedAdditionsUntilLoad()
+    {
+        var scenario = Open();
+        var inserted = new Pin(Id(1), "Inserted");
+        var untracked = new Pin(Id(2), "Untracked");
+
+        scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
+        scenario.Database.ReturnsNoRow(AlbumScenario.PinColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var pinboard = session.Get<Pinboard, Guid>(PinboardId)!;
+
+        pinboard.Attach(inserted);
+        pinboard.Attach(untracked);
+        session.Add(inserted);
+        session.Flush();
+
+        session.Delete(inserted);
+        session.Flush();
+        session.Initialize(pinboard.Pins);
+
+        await Assert.That(pinboard.Pins).Count().IsEqualTo(1);
+        await Assert.That(pinboard.Pins.Single()).IsSameReferenceAs(untracked);
+    }
+
+    [Test]
+    public async Task AFailedFlushKeepsAMemberInTheQueueOfAnUnloadedCollection()
+    {
+        var scenario = Open();
+        var pin = new Pin(Id(1), "Pinned");
+
+        scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
+        scenario.Database.ReturnsNoRow(AlbumScenario.PinColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var pinboard = session.Get<Pinboard, Guid>(PinboardId)!;
+
+        pinboard.Attach(pin);
+        session.Add(pin);
+        scenario.Database.FailsCommand(0, new FakeDbException("duplicate key", "23505"));
+
+        await Assert.That(() => session.Flush()).Throws<FakeDbException>();
+
+        session.Initialize(pinboard.Pins);
+
+        await Assert.That(pinboard.Pins).Count().IsEqualTo(1);
+        await Assert.That(pinboard.Pins.Single()).IsSameReferenceAs(pin);
+    }
+
+    [Test]
+    public async Task EvictingASelfInsertedMemberDoesNotDuplicateItWhenItsUnloadedCollectionLoads()
+    {
+        var scenario = Open();
+        var pin = new Pin(Id(1), "Pinned");
+
+        scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
+        scenario.Database.ReturnsRow(PinRow(pin.Id, pin.Label, PinboardId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var pinboard = session.Get<Pinboard, Guid>(PinboardId)!;
+
+        pinboard.Attach(pin);
+        session.Add(pin);
+        session.Flush();
+
+        session.Evict(pin);
+        session.Initialize(pinboard.Pins);
+
+        await Assert.That(pinboard.Pins).Count().IsEqualTo(1);
+        await Assert.That(pinboard.Pins.Single()).IsNotSameReferenceAs(pin);
+    }
 }

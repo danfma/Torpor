@@ -80,6 +80,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <summary>Gets whether the bag holds members no row holds, which the owner's promotion found in it.</summary>
     internal bool HoldsUnwritten => _unwrittenCount > 0;
 
+    /// <summary>Gets whether the bag is unloaded and holds queued additions.</summary>
+    internal bool HasQueued => _queued is not null;
+
     /// <inheritdoc />
     public int Count => Loaded().Count;
 
@@ -239,18 +242,26 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
                 && (_items is not null || _unwrittenCount == (_snapshot?.Length ?? 0)),
             "The unwritten members are the tail of the snapshot, and an unloaded bag holds nothing else in it."
         );
+        Debug.Assert(
+            _queued is null || (_items is null && _queued.Count > 0),
+            "Only an unloaded bag holds a non-empty queue."
+        );
 
         _modified = false;
 
         // A member the session wrote since is no longer unwritten.
         var unwritten = _unwrittenCount > 0 ? StillUnwritten() : null;
 
-        // The queue is spent when a Persist cascade inserted its members; without one nothing
-        // persisted them, so they must still be there when the collection loads. Neither did the
-        // cascade persist the unwritten ones.
+        // The queue is spent when a Persist cascade inserted its members, except for the unwritten
+        // ones. Without Persist, untracked additions must stay queued until the collection loads,
+        // while members the session now tracks already have a row the load will read.
         if ((_loader.Cascade & Cascade.Persist) != 0)
         {
             _queued = _items is null && unwritten is not null ? new List<T>(unwritten) : null;
+        }
+        else
+        {
+            DropTrackedFromQueue();
         }
 
         if (_loader.KeepsSnapshot && _items is { } items)
@@ -260,6 +271,46 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         else if (_unwrittenCount > 0)
         {
             Keep(unwritten, unwritten);
+        }
+    }
+
+    /// <summary>
+    /// Drops from the queue the members the session now tracks as having a row, keeping only
+    /// untracked ones in order so a later load reads tracked rows from the database.
+    /// </summary>
+    private void DropTrackedFromQueue()
+    {
+        if (_queued is not { } queued)
+        {
+            return;
+        }
+
+        if (_items is not null)
+        {
+            _queued = null;
+
+            return;
+        }
+
+        var kept = 0;
+
+        for (var index = 0; index < queued.Count; index++)
+        {
+            var member = queued[index];
+
+            if (_loader.StandingOf(member) is EntityStanding.Untracked)
+            {
+                queued[kept++] = member;
+            }
+        }
+
+        if (kept == 0)
+        {
+            _queued = null;
+        }
+        else if (kept < queued.Count)
+        {
+            queued.RemoveRange(kept, queued.Count - kept);
         }
     }
 
@@ -515,6 +566,8 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
                     rows.Add(added);
                 }
             }
+
+            _queued = null;
         }
 
         _items = rows;
