@@ -4,6 +4,10 @@
 
 - `dotnet test --solution Torpor.slnx` runs every suite, including the PostgreSQL integration tests
   (Testcontainers, so Docker must be running).
+- `tests/Torpor.Allocations.Tests` passes only in Release: its allocation pins (for example
+  `ReadOnlyAllocationTests.ReadOnlyFetchSavesTheSnapshotOfEachChild` and the statement-log pins)
+  fail in Debug. Run it with `dotnet test --project tests/Torpor.Allocations.Tests -c Release`.
+  CI runs `dotnet test --solution Torpor.slnx -c Release`, which is the command to use to match it.
 - `scripts/test-npgsql-aot.sh` publishes the PostgreSQL scenarios and `samples/Ordering/Ordering.App`
   as Native AOT, fails on any IL diagnostic and runs both against `TORPOR_TEST_PG`, or against a
   throwaway `postgres:18-alpine` container when that variable is unset. CI's `npgsql-aot` job runs
