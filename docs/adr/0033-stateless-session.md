@@ -1,8 +1,9 @@
 # ADR-0033: A stateless session for bulk work
 
 - **Status:** Proposed (design decided). Slice 1, the write seam, is implemented on
-  `feat/stateless-session`, and slice 2, the session and its single writes, on
-  `feat/stateless-session-writes`; slices 3 to 6 are not. Every decision below is the designer's
+  `feat/stateless-session`, slice 2, the session and its single writes, on
+  `feat/stateless-session-writes`, and slice 4, the multiple writes, on
+  `feat/stateless-session-multiple`; slices 3, 5 and 6 are not. Every decision below is the designer's
   recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
   with the recommended default of each (see *Open questions for the owner*), and confirmed two
   defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
@@ -607,6 +608,59 @@ For that slice, `StatelessWrites.OutcomeUnknown` (a provider that reported no ro
 count when the implicit transaction undid the call, because a rollback leaves nothing applied; and
 `applied = true` is set only after the implicit transaction's commit, not after the statements.
 
+*Built in slice 4.* `InsertMultiple`, `UpdateMultiple`, `DeleteMultiple` and their async forms are on
+`IStatelessSession` and on `StatelessSession`, which sends them through the one write source, cursor and
+executions of a single write: the source has a second admission, `BeginMany`, and the profile's `Several`
+is `Count > 1`, so a call of one element is the single write of the table. Where slice 4 decided what
+the text above left open:
+
+- **The implicit transaction is the session's to end.** `Execute` and `SendAsync` run the executions;
+  a call that began an implicit transaction (`ImplicitTransaction.IsActive`, a new read-only member)
+  checks its collection, commits, and only then counts as applied and accepts. A call with no
+  transaction of its own (an atomic batch, a single statement, the user's transaction) counts as
+  applied as soon as the executions returned. On a failure the session reads `IsActive`, rolls back
+  with `TryRollback`, and `Fail(source, applied, undone)` settles it: a call whose rollback succeeded
+  left nothing applied, so `OutcomeUnknown` (no row count) does not count; a failed rollback or commit
+  already discarded the session. An insert in an atomic batch has nothing to undo, so it keeps the
+  rules of a single write.
+- **Admission is two passes.** `Refuse(kind)` raises what the type refuses (a key-owning child,
+  `Mutable(false)`, nothing to update) before the collection is read. Then every element is verified
+  (a null element is an `ArgumentException` naming its position, with the parameter `entities`; a
+  foreign tenant or a loaded target of another or unset tenant is a `TenantMismatchException`) and only
+  then every unset tenant is filled, so a refusal anywhere sends nothing and fills nothing. An empty
+  collection returns after the usage checks of every call (disposed or faulted session, null
+  collection, unmapped type, a statement executing) and before the connection or the guard are touched.
+  The statement guard is entered before the collection is read and kept by the call, because the
+  enumerator of a collection is user code: a call into the session from it is refused, so it cannot
+  start another call on the source being filled.
+- **Elements** live in `StatelessCallElements<TEntity>`, a mutable struct field of the source: one
+  entity in a field (a single write), an `IReadOnlyList<TEntity>` as it is, read by index and never
+  enumerated, or any other collection copied once into an array rented from the shared pool. A
+  collection whose enumeration does not give as many elements as it reported is refused with
+  `InvalidOperationException` before anything is sent. The returned versions of a call of several go
+  into a `uint[]` rented on the first one and indexed like the elements; a call of one keeps its field.
+  `Release`, in the `finally` of every call, returns both arrays cleared and drops the list, after
+  success, failure and cancellation; `IsIdle` is the test of it, and a test on a dedicated thread seeds
+  the pool's per-thread cache to prove the very array the call rented is back and empty.
+- **A collection that changes while the call runs.** The rule is the cheapest honest one: it must not.
+  A list read in place compares its `Count` with the one the call began with on every element it reads,
+  before the implicit transaction commits (so a change seen in time rolls the call back) and again at the
+  start of `Accept`. An element added or removed is therefore an `InvalidOperationException` ("changed
+  while the call was running"), and an element replaced in place with the same count is not detected,
+  which is the contract of a read-only list. A change seen only after an atomic batch applied (the one
+  place with no transaction to undo it) leaves the rows written and no version stored, so it discards the
+  session. Any other collection is copied when the call begins, and a later change to it is never seen.
+  Copying a list as well would close the case; the ADR keeps its decision that a list is used as it is.
+- **What a failure of `Accept` leaves.** The versions are accepted one element at a time after the commit;
+  a converter that throws for the third leaves the first two advanced, and the session is discarded
+  (the rows are committed and the instances cannot be trusted), like a single write that applied and
+  could not be accepted.
+- **Observed as one statement.** No code was needed: a batch is one `torpor.statement` activity with
+  `db.operation.batch.size`, a call sent statement by statement is one activity each, and no flush
+  activity is recorded (pinned by `StatelessMultipleWriteTests`).
+- **#123 (ADR-0030).** `VerifyGeneratedVersion` has its one place in `VerifyReturnedVersion` and
+  `AcceptInsertedVersion` in `AcceptInserted`, each called with the element's index.
+
 The session and `Session` share their lifecycle in the `SessionLifecycle` struct (begin, dispose, once
 and idempotent, the end of a transaction, the user's transaction, the disposed and discarded flags and
 the `SessionState` they give); each keeps its policy.
@@ -1096,8 +1150,10 @@ This ADR lands after #87 (the internal messages of `LazyInitializationException`
    `UntrackedRows`, `IEntityRowsSource` creating the typed native entity query, the stateless
    criteria commands and by-identifier read; `StatelessCollectionLoader` and its message; the
    reference fetch over the untracked reader and the collection fetch refusal; unit tests.
-4. **Multiple writes.** `InsertMultiple`, `UpdateMultiple`, `DeleteMultiple` and their async forms
-   over the seam of slice 1; unit tests per `WriteBatching`.
+4. **Multiple writes.** **Implemented** (see *Built in slice 4* in Decision 4). `InsertMultiple`,
+   `UpdateMultiple`, `DeleteMultiple` and their async forms over the seam of slice 1; unit tests per
+   `WriteBatching`; two PostgreSQL scenarios (an import of parents then children, and an update with a
+   stale row in the middle).
 5. **Hosting.** The regression tests of today's scoped `ISession` tenant resolution first; then the
    scoped registration and the per-scope tenant holder (caching the resolved tenant, never a
    failure), which `ISession` now reads too; hosting tests including `ISession` and
