@@ -606,7 +606,7 @@ transaction `AutocommitOutcome` settles it. The two members of the persistence t
 are called in one place each: `StatelessWrites.VerifyReturnedVersion` calls `VerifyGeneratedVersion`
 before it keeps the returned version, and `StatelessWrites.AcceptInserted` calls
 `AcceptInsertedVersion`, which gives a null counter its seed. A failure while accepting is wrapped by
-`StatelessSession.Accept` in the exception `Session.AcceptWrites` raises (`AcceptanceFailure`).
+`StatelessWriteSender.Accept` (`StatelessSession.Accept` until slice 4) in the exception `Session.AcceptWrites` raises (`AcceptanceFailure`).
 `EntityWriter.NoReturnedVersion` creates `NoReturnedVersionException`, so an absent version is not
 reported as a converter failure. The single-write cursor yields no write after the first; the multiple calls (slice 4) extend
 the same source to several elements, and change `Write`, `SendAsync` and `Fail` with it: a call that
@@ -676,8 +676,13 @@ the text above left open:
 - **Observed as one statement.** No code was needed: a batch is one `torpor.statement` activity with
   `db.operation.batch.size`, a call sent statement by statement is one activity each, and no flush
   activity is recorded (pinned by `StatelessMultipleWriteTests`).
-- **#123 (ADR-0030).** `VerifyGeneratedVersion` has its one place in `VerifyReturnedVersion` and
-  `AcceptInsertedVersion` in `AcceptInserted`, each called with the element's index.
+- **#123 (ADR-0030).** `VerifyGeneratedVersion` has its one place in `VerifyReturnedVersion`, called for
+  the version each element's statement returned while the statements run, and `AcceptInsertedVersion`
+  in `AcceptInserted`, called per element after the commit. Every returned version is therefore verified
+  before any entity is changed: a converter that rejects the version of an element in the middle undoes
+  the call (outside a transaction, when it began its own) and leaves every instance as it was, and a
+  null counter seeded by `InsertMultiple` is not stale for the `UpdateMultiple` that follows it, in the
+  same session or in another (pinned by `StatelessConvertedVersionMultipleTests`).
 
 The session and `Session` share their lifecycle in the `SessionLifecycle` struct (begin, dispose, once
 and idempotent, the end of a transaction, the user's transaction, the disposed and discarded flags and
