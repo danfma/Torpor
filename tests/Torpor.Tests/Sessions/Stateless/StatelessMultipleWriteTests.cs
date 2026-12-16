@@ -44,7 +44,7 @@ public sealed class StatelessMultipleWriteTests
         var world = new StatelessWorld(batching: batching);
         await using var scene = await StatelessScene.Open(world, place, api);
 
-        await scene.Session.InsertMultiple(api, StatelessData.Crates(3));
+        await scene.Session.InsertMultiple(api, StatelessInventory.Crates(3));
 
         var sent = (batching, place) switch
         {
@@ -85,7 +85,7 @@ public sealed class StatelessMultipleWriteTests
         var world = new StatelessWorld(batching: batching);
         await using var scene = await StatelessScene.Open(world, place, api);
 
-        await scene.Session.Run(api, many, StatelessData.Crates(3));
+        await scene.Session.Run(api, many, StatelessInventory.Crates(3));
 
         var batched = batching != WriteBatching.None;
         var sent = batched ? $"{Begun},{InTransaction}" : Statements(Begun, 3);
@@ -110,7 +110,7 @@ public sealed class StatelessMultipleWriteTests
         var world = new StatelessWorld(batching: batching);
         await using var session = world.Open();
 
-        await session.Run(api, many, StatelessData.Crates(1));
+        await session.Run(api, many, StatelessInventory.Crates(1));
 
         await Assert.That(world.Driver.Events).IsEqualTo("open,execute");
         await Assert.That(world.Driver.BatchSizes).IsEmpty();
@@ -163,7 +163,7 @@ public sealed class StatelessMultipleWriteTests
         var world = new StatelessWorld(batching: batching);
         await using var session = world.Open();
 
-        await session.Run(api, many, StatelessData.Crates(4));
+        await session.Run(api, many, StatelessInventory.Crates(4));
 
         // The identifiers are 1 to 4, and every version bound is above them.
         await Assert
@@ -185,7 +185,7 @@ public sealed class StatelessMultipleWriteTests
             AffectedAt = n => n == 2 ? 0 : 1,
         };
         await using var session = world.Open();
-        var crate = StatelessData.Crates(1)[0];
+        var crate = StatelessInventory.Crates(1)[0];
 
         await Assert
             .That(async () => await session.Run(api, many, new[] { crate, crate }))
@@ -215,7 +215,7 @@ public sealed class StatelessMultipleWriteTests
             api
         );
 
-        await scene.Session.DeleteMultiple(api, StatelessData.Crates(3));
+        await scene.Session.DeleteMultiple(api, StatelessInventory.Crates(3));
 
         await Assert
             .That(world.Texts)
@@ -246,7 +246,7 @@ public sealed class StatelessMultipleWriteTests
             api
         );
 
-        await scene.Session.DeleteMultiple(api, StatelessData.Crates(3));
+        await scene.Session.DeleteMultiple(api, StatelessInventory.Crates(3));
         await scene.Transaction!.Rollback(api);
 
         await Assert.That(world.Driver.Rollbacks).IsEqualTo(1);
@@ -262,9 +262,9 @@ public sealed class StatelessMultipleWriteTests
         var world = new StatelessWorld(batching: WriteBatching.InTransaction);
         await using var session = world.Open();
 
-        await session.InsertMultiple(api, StatelessData.Crates(2));
-        await session.UpdateMultiple(api, StatelessData.Crates(2));
-        await session.DeleteMultiple(api, StatelessData.Crates(2));
+        await session.InsertMultiple(api, StatelessInventory.Crates(2));
+        await session.UpdateMultiple(api, StatelessInventory.Crates(2));
+        await session.DeleteMultiple(api, StatelessInventory.Crates(2));
 
         await Assert
             .That(world.Texts)
@@ -284,7 +284,7 @@ public sealed class StatelessMultipleWriteTests
     {
         var world = new StatelessWorld(batching: batching);
         await using var session = world.Open();
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
         var seenWhileSending = new List<string>();
 
         world.Driver.OnExecute = () =>
@@ -369,7 +369,7 @@ public sealed class StatelessMultipleWriteTests
         var world = new StatelessWorld(batching: WriteBatching.InTransaction);
         await using var session = world.Open();
 
-        await session.UpdateMultiple(api, As(kind, StatelessData.Crates(3)));
+        await session.UpdateMultiple(api, As(kind, StatelessInventory.Crates(3)));
 
         await Assert
             .That(world.Texts)
@@ -398,7 +398,7 @@ public sealed class StatelessMultipleWriteTests
             var world = new StatelessWorld(batching: batching);
             await using var session = world.Open();
 
-            await session.Run(api, many, StatelessData.Crates(3));
+            await session.Run(api, many, StatelessInventory.Crates(3));
 
             await Assert.That(capture.Statements.Count - before).IsEqualTo(expected);
         }
@@ -428,7 +428,7 @@ public sealed class StatelessMultipleWriteTests
 
     private static List<Crate> CratesWithADepot()
     {
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
 
         crates[1].StoreAt(9);
 

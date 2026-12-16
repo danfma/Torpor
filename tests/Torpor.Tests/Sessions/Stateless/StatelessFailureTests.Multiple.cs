@@ -52,7 +52,7 @@ public sealed partial class StatelessFailureTests
     {
         var world = new StatelessWorld(batching: batching);
         await using var scene = await StatelessScene.Open(world, place, api);
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
 
         // The third element fails to bind: a batch is prepared whole before it is sent.
         world.Binder.FailsOnParameter = (2 * ParametersOf(many)) + 1;
@@ -82,7 +82,7 @@ public sealed partial class StatelessFailureTests
         // follows a statement that reached the server.
         var world = new StatelessWorld();
         await using var scene = await StatelessScene.Open(world, place, api);
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
 
         world.AfterSend = () => world.Binder.FailsNext = true;
 
@@ -113,7 +113,7 @@ public sealed partial class StatelessFailureTests
     {
         var world = new StatelessWorld(batching: batching);
         await using var scene = await StatelessScene.Open(world, place, api);
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
 
         world.Driver.ExecuteFailure = StatelessWorld.Rejected;
 
@@ -141,7 +141,7 @@ public sealed partial class StatelessFailureTests
     {
         var world = new StatelessWorld(batching: batching) { AffectedAt = n => n == 2 ? 0 : 1 };
         await using var scene = await StatelessScene.Open(world, place, api);
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
 
         await Assert
             .That(async () => await scene.Session.Run(api, many, crates))
@@ -171,7 +171,7 @@ public sealed partial class StatelessFailureTests
         await using var session = world.Open();
 
         var failure = await Capture(async () =>
-            await session.Run(api, many, StatelessData.Crates(3))
+            await session.Run(api, many, StatelessInventory.Crates(3))
         );
 
         await Assert.That(failure).IsTypeOf<StaleObjectStateException>();
@@ -186,7 +186,7 @@ public sealed partial class StatelessFailureTests
     {
         var world = new StatelessWorld(batching: WriteBatching.Atomic);
         await using var scene = await StatelessScene.Open(world, StatelessPlace.Outside, api);
-        var totes = StatelessData.Totes(2);
+        var totes = StatelessInventory.Totes(2);
 
         world.Driver.ExecuteFailure = StatelessWorld.Unknown;
 
@@ -214,7 +214,7 @@ public sealed partial class StatelessFailureTests
         var inTransaction = many != ManyWrites.Insert || batching != WriteBatching.Atomic;
         var world = new StatelessWorld(batching: batching);
         await using var scene = await StatelessScene.Open(world, StatelessPlace.Outside, api);
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
 
         world.Driver.ExecuteFailure = StatelessWorld.Unknown;
 
@@ -245,7 +245,7 @@ public sealed partial class StatelessFailureTests
         world.Driver.FailsRollback = true;
 
         await Assert
-            .That(async () => await scene.Session.UpdateMultiple(api, StatelessData.Crates(3)))
+            .That(async () => await scene.Session.UpdateMultiple(api, StatelessInventory.Crates(3)))
             .Throws<TimeoutException>();
 
         await Assert.That(world.Driver.Rollbacks).IsEqualTo(1);
@@ -266,7 +266,7 @@ public sealed partial class StatelessFailureTests
         world.Driver.ExecuteFailure = StatelessWorld.Unknown;
 
         await Assert
-            .That(async () => await scene.Session.UpdateMultiple(api, StatelessData.Crates(3)))
+            .That(async () => await scene.Session.UpdateMultiple(api, StatelessInventory.Crates(3)))
             .Throws<TimeoutException>();
 
         await scene.AssertSettled(Unknown(place), api);
@@ -283,7 +283,7 @@ public sealed partial class StatelessFailureTests
     {
         var world = new StatelessWorld(batching: batching) { Affected = -1 };
         await using var scene = await StatelessScene.Open(world, StatelessPlace.Outside, api);
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
 
         await Assert
             .That(async () => await scene.Session.Run(api, many, crates))
@@ -310,7 +310,7 @@ public sealed partial class StatelessFailureTests
         world.Driver.FailsRollback = true;
 
         await Assert
-            .That(async () => await scene.Session.UpdateMultiple(api, StatelessData.Crates(3)))
+            .That(async () => await scene.Session.UpdateMultiple(api, StatelessInventory.Crates(3)))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("did not report the rows affected");
 
@@ -329,7 +329,7 @@ public sealed partial class StatelessFailureTests
         await using var scene = await StatelessScene.Open(world, place, api);
 
         await Assert
-            .That(async () => await scene.Session.UpdateMultiple(api, StatelessData.Crates(3)))
+            .That(async () => await scene.Session.UpdateMultiple(api, StatelessInventory.Crates(3)))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("did not report the rows affected");
 
@@ -349,7 +349,7 @@ public sealed partial class StatelessFailureTests
     {
         var world = new StatelessWorld(batching: batching);
         await using var scene = await StatelessScene.Open(world, place, api);
-        var totes = StatelessData.Totes(3);
+        var totes = StatelessInventory.Totes(3);
 
         // The second write of the call returns no version.
         world.Driver.Returned.AddRange([100u, null, 102u]);
@@ -392,7 +392,7 @@ public sealed partial class StatelessFailureTests
     {
         var world = new StatelessWorld(failsVersions: true, batching: batching);
         await using var scene = await StatelessScene.Open(world, place, api);
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
 
         VersionFailures.Arm(VersionStep.Advance);
 
@@ -425,7 +425,7 @@ public sealed partial class StatelessFailureTests
     {
         var world = new StatelessWorld(batching: batching);
         await using var scene = await StatelessScene.Open(world, StatelessPlace.Outside, api);
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
 
         world.Driver.FailsCommit = true;
 
@@ -452,7 +452,7 @@ public sealed partial class StatelessFailureTests
     {
         var world = new StatelessWorld(batching: batching);
         await using var scene = await StatelessScene.Open(world, StatelessPlace.Outside, api);
-        var totes = StatelessData.Totes(3);
+        var totes = StatelessInventory.Totes(3);
 
         world.Driver.FailsCommit = true;
         world.Driver.Returned.AddRange([100u, 101u, 102u]);
@@ -482,7 +482,7 @@ public sealed partial class StatelessFailureTests
         world.Driver.FailsRollback = true;
 
         await Assert
-            .That(async () => await scene.Session.DeleteMultiple(api, StatelessData.Crates(2)))
+            .That(async () => await scene.Session.DeleteMultiple(api, StatelessInventory.Crates(2)))
             .Throws<System.Data.Common.DbException>();
 
         await Assert.That(scene.Session.State).IsEqualTo(SessionState.Faulted);
@@ -519,7 +519,7 @@ public sealed partial class StatelessFailureTests
         await using var session = world.Open();
         var source = ((StatelessSession)session).WritesOf<Crate>();
         using var cancelling = new CancellationTokenSource();
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
 
         // The first statement ran; the token is cancelled before the second is sent.
         world.Driver.OnExecute = () => cancelling.Cancel();

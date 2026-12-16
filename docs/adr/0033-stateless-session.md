@@ -598,7 +598,7 @@ one place a version is advanced or accepted, only after the statement succeeded,
 test-only proof that nothing is held). The tenant-ownership choice that the tracker's creation and the
 source's creation share lives in one `EntityModel.CreateOwned`. `ITransactionOwner.TransactionEnded`
 takes a `TransactionOutcome` (committed, rolled back, unknown): the stateless session discards itself
-only on the last. The failure table is settled in `StatelessSession.Fail`: a failure is "before send"
+only on the last. The failure table is settled in `StatelessWriteSender.Fail` (`StatelessSession.Fail` until slice 4): a failure is "before send"
 until the executions call `IWriteTarget.BeforeSend`, which the session clears at the start of every
 call, so inside a transaction a failure of binding leaves the transaction committable and a supplied
 session open, while any later failure makes it rollback-only or faults the supplied session; outside a
@@ -621,15 +621,25 @@ executions of a single write: the source has a second admission, `BeginMany`, an
 is `Count > 1`, so a call of one element is the single write of the table. Where slice 4 decided what
 the text above left open:
 
-- **The implicit transaction is the session's to end.** `Execute` and `SendAsync` run the executions;
+- **The implicit transaction is the sender's to end.** `StatelessWriteSender.Send` and `SendAsync` run the executions;
   a call that began an implicit transaction (`ImplicitTransaction.IsActive`, a new read-only member)
   commits it, and only then counts as applied and accepts. A call with no
   transaction of its own (an atomic batch, a single statement, the user's transaction) counts as
-  applied as soon as the executions returned. On a failure the session reads `IsActive`, rolls back
+  applied as soon as the executions returned. On a failure the sender reads `IsActive`, rolls back
   with `TryRollback`, and `Fail(source, applied, undone)` settles it: a call whose rollback succeeded
   left nothing applied, so `OutcomeUnknown` (no row count) does not count; a failed rollback or commit
   already discarded the session. An insert in an atomic batch has nothing to undo, so it keeps the
   rules of a single write.
+- **One type sends the writes** (round 1 of the review). `StatelessSession` would pass 800 lines once
+  the reads join, so the sending moved to `StatelessWriteSender` (`Torpor.Sessions.Stateless`), the
+  `IWriteTarget` of the executions: the statement guard (`Admit` enters it, `Send` and `SendAsync` give it
+  back), the sent flag, the implicit transaction, the autocommit settlement, the write executions, the
+  profile and `Fail`. The session keeps the facade and the lifecycle, and the sender asks it two things
+  through `IWriteSettlement`: whether the user's transaction is current, and to settle a failure inside
+  it. Cost: one object per session (about 72 bytes) that holds the references the session no longer
+  holds, so a net of about 32 bytes; nothing per call, since the cursor is still a struct. A single write
+  and a multiple one now take the guard first and admit second; the single write used to admit first, and
+  a refusal of the admission gives the guard back.
 - **Admission is two passes.** `Refuse(kind)` raises what the type refuses (a key-owning child,
   `Mutable(false)`, nothing to update) before the collection is read. Then every element is verified
   (a null element is an `ArgumentException` naming its position, with the parameter `entities`; a
@@ -691,8 +701,11 @@ view). It brings back pending work and a flush point the caller does not see: a
 **Rejected: no batching in the first version.** A job could open a transaction and call `Insert` in
 a loop, but that is one round trip per row; a bulk API that is slower than `ISession.Add` plus
 `Flush` (one batch) defeats its purpose. Hibernate ORM 7 settled on the same three calls
-(`StatelessSession.insertMultiple`, `updateMultiple`, `deleteMultiple`, **to verify** against its
-Javadoc).
+(`StatelessSession.insertMultiple`, `updateMultiple` and `deleteMultiple`, each taking a `List<?>`,
+since 7.0 and incubating; confirmed against the Hibernate 7.0 Javadoc on 2026-12-16). The same
+interface has `upsertMultiple` and `getMultiple`, and `upsert` since 6.3: **none of them is offered
+here**: an upsert is not among the writes this decision names, and `getMultiple` belongs to the
+reads (Decision 5).
 
 ## Decision 5: reads are untracked
 

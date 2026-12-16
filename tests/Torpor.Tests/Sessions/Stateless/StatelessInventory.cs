@@ -3,8 +3,8 @@ using System.Linq;
 
 namespace Torpor.Tests.Sessions.Stateless;
 
-/// <summary>The instances the multiple writes of a stateless session are tested with.</summary>
-internal static class StatelessData
+/// <summary>The stock of crates and totes the multiple writes of a stateless session are tested with.</summary>
+internal static class StatelessInventory
 {
     /// <summary>Gets crates numbered from one, whose versions are 5, 7, 9 and so on.</summary>
     /// <param name="count">How many crates.</param>

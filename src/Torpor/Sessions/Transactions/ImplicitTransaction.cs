@@ -7,12 +7,13 @@ using Torpor.Sessions.Connections;
 namespace Torpor.Sessions.Transactions;
 
 /// <summary>
-/// The transaction a flush opens around its writes when the user has none, so the flush is
-/// all-or-nothing. One instance per session, reused by every flush: the executions that need it
-/// (<see cref="Writes.StatementsInTransaction{TWrites}"/>, <see cref="Writes.BatchInTransaction{TWrites}"/>) begin it
-/// before their first write. A single statement in autocommit, an atomic batch and a flush that
-/// writes nothing begin nothing; a failure of the first two is settled by
-/// <see cref="Writes.AutocommitOutcome"/>.
+/// The transaction a flush, or a call of a stateless session, opens around its writes when the user
+/// has none, so the flush or the call is all-or-nothing. One instance per session, reused by every
+/// flush or call: the executions that need it (<see cref="Writes.StatementsInTransaction{TWrites}"/>,
+/// <see cref="Writes.BatchInTransaction{TWrites}"/>) begin it before their first write. A single
+/// statement in autocommit, an atomic batch and a flush that writes nothing begin nothing; a failure of
+/// the first two is settled by <see cref="Writes.AutocommitOutcome"/>. A stateless call that began one
+/// commits it itself, before it accepts what the database stored, and rolls it back when it fails.
 /// </summary>
 /// <remarks>
 /// A failed commit or a failed rollback leaves the database state unknown, so it calls the discard
@@ -31,7 +32,7 @@ internal sealed class ImplicitTransaction
         _discardSession = discardSession;
     }
 
-    /// <summary>Gets whether this flush began a transaction that has not been committed or rolled back yet.</summary>
+    /// <summary>Gets whether this flush or call began a transaction that has not been committed or rolled back yet.</summary>
     public bool IsActive => _transaction is not null;
 
     /// <summary>Begins the transaction before a write, unless one (implicit or explicit) is active.</summary>
@@ -56,7 +57,7 @@ internal sealed class ImplicitTransaction
         }
     }
 
-    /// <summary>Commits the transaction, if this flush began one. A failed commit discards the session.</summary>
+    /// <summary>Commits the transaction, if this flush or call began one. A failed commit discards the session.</summary>
     public void Commit()
     {
         if (_transaction is not { } transaction)
@@ -148,7 +149,7 @@ internal sealed class ImplicitTransaction
         }
     }
 
-    /// <summary>Rolls the transaction back, if this flush began one, without ever throwing.</summary>
+    /// <summary>Rolls the transaction back, if this flush or call began one, without ever throwing.</summary>
     public void TryRollback()
     {
         if (_transaction is not { } transaction)

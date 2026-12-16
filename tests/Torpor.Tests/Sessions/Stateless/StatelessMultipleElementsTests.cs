@@ -233,7 +233,7 @@ public sealed class StatelessMultipleElementsTests
     {
         var world = new StatelessWorld(batching: batching);
         await using var session = world.Open();
-        var list = new EnumeratedList<Crate>(StatelessData.Crates(3));
+        var list = new EnumeratedList<Crate>(StatelessInventory.Crates(3));
 
         await session.Run(api, many, list);
 
@@ -251,7 +251,7 @@ public sealed class StatelessMultipleElementsTests
     {
         var world = new StatelessWorld(batching: batching);
         await using var session = world.Open();
-        var crates = new Enumerated<Crate>(StatelessData.Crates(3));
+        var crates = new Enumerated<Crate>(StatelessInventory.Crates(3));
 
         await session.Run(api, many, crates);
 
@@ -294,7 +294,7 @@ public sealed class StatelessMultipleElementsTests
         await using var session = world.Open();
         var source = ((StatelessSession)session).WritesOf<Crate>();
         var crates = new Faulting<Crate>(
-            StatelessData.Crates(3),
+            StatelessInventory.Crates(3),
             after: 2,
             new FormatException("The enumerator broke.")
         );
@@ -317,7 +317,7 @@ public sealed class StatelessMultipleElementsTests
         var world = new StatelessWorld();
         await using var session = world.Open();
         var refused = default(InvalidOperationException);
-        var crates = new Enumerated<Crate>(StatelessData.Crates(2))
+        var crates = new Enumerated<Crate>(StatelessInventory.Crates(2))
         {
             WhileEnumerating = () =>
             {
@@ -398,7 +398,7 @@ public sealed class StatelessMultipleElementsTests
         var world = new StatelessWorld(batching: batching);
         await using var session = world.Open();
         var source = ((StatelessSession)session).WritesOf<Crate>();
-        var crates = StatelessData.Crates(3);
+        var crates = StatelessInventory.Crates(3);
         var originals = crates.ToList();
         var late = new Crate(90, "late") { Version = 100 };
         var changing = Once(() => Apply(change, crates, late));
@@ -431,7 +431,7 @@ public sealed class StatelessMultipleElementsTests
     {
         var world = new StatelessWorld(batching: batching);
         await using var session = world.Open();
-        var crates = StatelessData.Crates(3).ToArray();
+        var crates = StatelessInventory.Crates(3).ToArray();
         var originals = crates.ToList();
         var late = new Crate(90, "late") { Version = 100 };
         var changing = Once(() => crates[0] = late);
@@ -457,7 +457,7 @@ public sealed class StatelessMultipleElementsTests
     {
         var world = new StatelessWorld(batching: batching);
         await using var session = world.Open();
-        var crates = new HashSet<Crate>(StatelessData.Crates(3));
+        var crates = new HashSet<Crate>(StatelessInventory.Crates(3));
         var originals = crates.OrderBy(crate => crate.Id).ToList();
 
         world.Binder.WhileBinding = () => crates.Add(new Crate(9, "late"));
@@ -532,13 +532,13 @@ public sealed class StatelessMultipleElementsTests
         var source = ((StatelessSession)session).WritesOf<Tote>();
         IReadOnlyCollection<Tote> totes = outcome switch
         {
-            Outcome.Misreports => new Enumerated<Tote>(StatelessData.Totes(3), reported: 2),
+            Outcome.Misreports => new Enumerated<Tote>(StatelessInventory.Totes(3), reported: 2),
             Outcome.FailsToEnumerate => new Faulting<Tote>(
-                StatelessData.Totes(3),
+                StatelessInventory.Totes(3),
                 after: 2,
                 new FormatException("The enumerator broke.")
             ),
-            _ => new Enumerated<Tote>(StatelessData.Totes(3)),
+            _ => new Enumerated<Tote>(StatelessInventory.Totes(3)),
         };
 
         // The pool hands a thread back the array it returned last: seeded here, it is the one the
@@ -638,8 +638,8 @@ public sealed class StatelessMultipleElementsTests
 
     private static IReadOnlyCollection<Crate> Reporting(bool isList, int reported) =>
         isList
-            ? new EnumeratedList<Crate>(StatelessData.Crates(3), reported)
-            : new Enumerated<Crate>(StatelessData.Crates(3), reported);
+            ? new EnumeratedList<Crate>(StatelessInventory.Crates(3), reported)
+            : new Enumerated<Crate>(StatelessInventory.Crates(3), reported);
 
     private static Action Once(Action action)
     {

@@ -19,7 +19,8 @@ internal interface IWriteTarget
     IParameterBinder Binder { get; }
 
     /// <summary>
-    /// Gets the transaction a flush opens around its writes when the user has none.
+    /// Gets the transaction a flush, or a call of a stateless session, opens around its writes when the
+    /// user has none.
     /// </summary>
     ImplicitTransaction ImplicitTransaction { get; }
 
