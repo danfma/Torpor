@@ -64,6 +64,13 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// key is not part of it), a statement of the session is executing, or the session must be
     /// discarded.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The write was applied, but a version converter rejected the version the statement returned or
+    /// the entity could not accept what it stored: the exception wraps the cause (the converter's own
+    /// exception when a transaction is active and the failure came from the returned version). Outside
+    /// a transaction the write is committed and the session must be discarded; inside one, roll the
+    /// transaction back and read the entity again.
+    /// </exception>
     /// <exception cref="TenantMismatchException">The tenant of the entity is not the session's.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     void Insert<TEntity>(TEntity entity)
@@ -95,6 +102,13 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// <exception cref="InvalidOperationException">
     /// The entity type is not mapped, is mapped <c>Mutable(false)</c>, has no column an update can set,
     /// a statement of the session is executing, or the session must be discarded.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The write was applied, but a version converter rejected the version the statement returned or
+    /// the entity could not accept what it stored: the exception wraps the cause (the converter's own
+    /// exception when a transaction is active and the failure came from the returned version). Outside
+    /// a transaction the write is committed and the session must be discarded; inside one, roll the
+    /// transaction back and read the entity again.
     /// </exception>
     /// <exception cref="TenantMismatchException">The tenant of the entity is not the session's.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>

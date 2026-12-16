@@ -278,13 +278,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         }
         catch (Exception failure) when (failure is not OutOfMemoryException)
         {
-            throw AcceptanceFailure.Of(
-                failure,
-                _lifecycle.Current is not null,
-                subject: "The call",
-                accepted: "its written versions",
-                state: "the entity's versions"
-            );
+            throw AcceptanceFailure.ForStatelessSession(failure, _lifecycle.Current is not null);
         }
     }
 
@@ -328,6 +322,6 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
 
     private static InvalidOperationException MustBeDiscarded() =>
         new(
-            "The stateless session must be discarded: a write's outcome is unknown, or its transaction ended with an unknown outcome. Dispose it and open a new one."
+            "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, or its transaction ended with an unknown outcome. Dispose it and open a new one."
         );
 }

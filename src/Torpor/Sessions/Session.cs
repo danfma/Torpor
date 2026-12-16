@@ -1218,13 +1218,7 @@ internal sealed class Session
                 throw;
             }
 
-            throw AcceptanceFailure.Of(
-                failure,
-                InUserTransaction,
-                subject: "The flush",
-                accepted: "its written entries",
-                state: "the session's tracked state"
-            );
+            throw AcceptanceFailure.ForSession(failure, InUserTransaction);
         }
         finally
         {

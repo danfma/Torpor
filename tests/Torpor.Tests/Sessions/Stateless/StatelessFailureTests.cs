@@ -405,6 +405,14 @@ public sealed class StatelessFailureTests
         await Assert
             .That(failure.Message)
             .Contains(place == Place.Outside ? "committed" : "inside the active transaction");
+
+        // The session of its own transaction stays open: a rollback is enough, so the message does
+        // not tell the caller to discard it.
+        if (place == Place.OwnTransaction)
+        {
+            await Assert.That(failure.Message).DoesNotContain("must be discarded");
+            await Assert.That(failure.Message).Contains("read the entity again");
+        }
         await Assert.That(world.Texts).Count().IsEqualTo(1);
         await scene.AssertSettled(Unknown(place), api);
     }
