@@ -157,13 +157,13 @@ public static class TorporServiceCollectionExtensions
             ));
         }
 
-        services.AddScoped(_ => new ScopedTenant());
+        services.AddScoped(scope => new ScopedTenant(tenantResolver, scope));
 
         services.AddScoped<ISession>(serviceProvider =>
         {
             var factory = ScopedFactory<ISession>(serviceProvider, validateScopes);
 
-            var session = TenantIn(serviceProvider, factory, tenantResolver) is { } tenant
+            var session = TenantIn(serviceProvider, factory) is { } tenant
                 ? factory.OpenSession(tenant)
                 : factory.OpenSession();
 
@@ -176,7 +176,7 @@ public static class TorporServiceCollectionExtensions
         {
             var factory = ScopedFactory<IStatelessSession>(serviceProvider, validateScopes);
 
-            return TenantIn(serviceProvider, factory, tenantResolver) is { } tenant
+            return TenantIn(serviceProvider, factory) is { } tenant
                 ? factory.OpenStatelessSession(tenant)
                 : factory.OpenStatelessSession();
         });
@@ -211,11 +211,10 @@ public static class TorporServiceCollectionExtensions
     /// <summary>Gets the tenant of the scope when the factory requires one, else null.</summary>
     private static TenantIdentifier? TenantIn(
         IServiceProvider serviceProvider,
-        SessionFactory factory,
-        OwnedTenantResolver tenantResolver
+        SessionFactory factory
     ) =>
         factory.RequiresTenant
-            ? serviceProvider.GetRequiredService<ScopedTenant>().In(tenantResolver, serviceProvider)
+            ? serviceProvider.GetRequiredService<ScopedTenant>().Resolve()
             : null;
 
     private sealed class RootServiceProvider(IServiceProvider serviceProvider)

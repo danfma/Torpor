@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -653,6 +654,83 @@ public sealed class TenantRegistrationTests
     }
 
     [Test]
+    public async Task BothSessionTypesResolvedAtOnceFromSeveralThreadsShareOneResolution()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var resolver = new SlowTenant();
+
+        services.AddScoped<ITenantResolver>(_ => resolver);
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        const int callers = 16;
+        using var start = new Barrier(callers);
+
+        // Dedicated threads: a barrier over thread-pool work would wait for the pool to grow.
+        var resolutions = Enumerable
+            .Range(0, callers)
+            .Select(caller =>
+                Task.Factory.StartNew(
+                    () =>
+                    {
+                        start.SignalAndWait();
+
+                        return ScopedSessions.OpenOne(scope.ServiceProvider, caller % 2 == 0);
+                    },
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning,
+                    TaskScheduler.Default
+                )
+            )
+            .ToArray();
+
+        var tenants = await Task.WhenAll(resolutions);
+
+        await Assert.That(tenants.Distinct().Count()).IsEqualTo(1);
+        await Assert.That(tenants[0]).IsEqualTo(resolver.Tenant);
+        await Assert.That(resolver.Calls).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task AResolverThatResolvesASessionFailsClearlyInsteadOfRecursing(
+        bool statelessAsked,
+        bool statelessInsideResolver
+    )
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(scope =>
+        {
+            _ = ScopedSessions.OpenOne(scope, statelessInsideResolver);
+
+            return new ScopeTenant();
+        });
+
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => ScopedSessions.OpenOne(scope.ServiceProvider, statelessAsked))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("must not resolve a session");
+
+        // The refusal is not remembered as a tenant, and not as a stuck resolution either.
+        await Assert
+            .That(() => ScopedSessions.OpenOne(scope.ServiceProvider, !statelessAsked))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("must not resolve a session");
+    }
+
+    [Test]
     public async Task AnExplicitGlobalStatelessSessionNeverResolvesTheTenant()
     {
         await using var source = Source();
@@ -771,6 +849,22 @@ public sealed class TenantRegistrationTests
         public TenantIdentifier ResolveTenant()
         {
             Calls++;
+
+            return Tenant;
+        }
+    }
+
+    private sealed class SlowTenant : ITenantResolver
+    {
+        private int _calls;
+
+        public TenantIdentifier Tenant { get; } = TenantIdentifier.From(Guid.NewGuid());
+        public int Calls => Volatile.Read(ref _calls);
+
+        public TenantIdentifier ResolveTenant()
+        {
+            Interlocked.Increment(ref _calls);
+            Thread.Sleep(50);
 
             return Tenant;
         }
