@@ -7,6 +7,12 @@ namespace Torpor.Npgsql.Scenarios.Database;
 /// <summary>Seeds and locks the <c>parcels</c> table with plain Npgsql, outside the session under test.</summary>
 internal sealed class ParcelTable
 {
+    /// <summary>
+    /// The constraint key of every scenario that touches <c>parcels</c>: one of them locks the
+    /// whole table in <c>ACCESS EXCLUSIVE</c> mode, so they never run in parallel.
+    /// </summary>
+    internal const string LockKey = "parcels";
+
     private readonly NpgsqlDataSource _dataSource;
 
     public ParcelTable(NpgsqlDataSource dataSource) => _dataSource = dataSource;

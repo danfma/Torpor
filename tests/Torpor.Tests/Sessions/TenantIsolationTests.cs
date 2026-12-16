@@ -160,7 +160,7 @@ public sealed class TenantIsolationTests
             .That(() => tracker.EnsureMembership(entity, TenantOperations.CollectionMembership))
             .ThrowsExactly<TenantMismatchException>();
         await Assert.That(entity.Tenant).IsEqualTo(Guid.Empty);
-        await Assert.That(tracker.TryFind(7, default, out _)).IsFalse();
+        await Assert.That(tracker.TryFind(7, ReadMode.NoPromotion, out _)).IsFalse();
     }
 
     [Test]
@@ -542,7 +542,13 @@ public sealed class TenantIsolationTests
 
         own.Read();
         foreign.Read();
-        tracker.MaterializeStaged(own, default(OrderedColumns), EntityRefresh.None, default, out _);
+        tracker.MaterializeStaged(
+            own,
+            default(OrderedColumns),
+            EntityRefresh.None,
+            ReadMode.NoPromotion,
+            out _
+        );
 
         await Assert
             .That(() =>
@@ -582,7 +588,7 @@ public sealed class TenantIsolationTests
         entity.Tenant = Foreign;
 
         await Assert.That(tracker.PublishStaged).ThrowsExactly<TenantMismatchException>();
-        await Assert.That(tracker.TryFind(1, default, out _)).IsFalse();
+        await Assert.That(tracker.TryFind(1, ReadMode.NoPromotion, out _)).IsFalse();
     }
 
     [Test]
@@ -599,13 +605,19 @@ public sealed class TenantIsolationTests
         using var row = Row(Tenant);
 
         row.Read();
-        tracker.MaterializeStaged(row, default(OrderedColumns), EntityRefresh.None, default, out _);
+        tracker.MaterializeStaged(
+            row,
+            default(OrderedColumns),
+            EntityRefresh.None,
+            ReadMode.NoPromotion,
+            out _
+        );
 
         var candidate = new TenantWidget(1, default, "not admitted");
 
         await Assert.That(() => tracker.Add(candidate)).ThrowsExactly<InvalidOperationException>();
         await Assert.That(candidate.Tenant).IsEqualTo(Guid.Empty);
-        await Assert.That(tracker.TryFind(1, default, out _)).IsFalse();
+        await Assert.That(tracker.TryFind(1, ReadMode.NoPromotion, out _)).IsFalse();
     }
 
     [Test]
@@ -628,7 +640,7 @@ public sealed class TenantIsolationTests
         reader.Read();
 
         await Assert
-            .That(() => tracker.Load(reader, 1, default))
+            .That(() => tracker.Load(reader, 1, ReadMode.NoPromotion))
             .ThrowsExactly<TenantMismatchException>();
     }
 

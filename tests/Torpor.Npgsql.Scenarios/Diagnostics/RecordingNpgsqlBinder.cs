@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
 using Npgsql;
@@ -13,9 +14,9 @@ namespace Torpor.Npgsql.Scenarios.Diagnostics;
 /// </summary>
 internal sealed class RecordingNpgsqlBinder : IParameterBinder
 {
-    private readonly List<NpgsqlParameter> _parameters = [];
+    private readonly ConcurrentQueue<NpgsqlParameter> _parameters = new();
 
-    public IReadOnlyList<NpgsqlParameter> Parameters => _parameters;
+    public IReadOnlyList<NpgsqlParameter> Parameters => [.. _parameters];
 
     public PlaceholderStyle Placeholders => NpgsqlParameterBinder.Instance.Placeholders;
 
@@ -57,5 +58,5 @@ internal sealed class RecordingNpgsqlBinder : IParameterBinder
     }
 
     private void Record(DbParameterCollection parameters) =>
-        _parameters.Add((NpgsqlParameter)parameters[parameters.Count - 1]);
+        _parameters.Enqueue((NpgsqlParameter)parameters[parameters.Count - 1]);
 }
