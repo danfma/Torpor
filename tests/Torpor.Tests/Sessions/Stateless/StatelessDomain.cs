@@ -338,6 +338,50 @@ internal sealed class PalletMapping : ClassMapping<Pallet>
     }
 }
 
+internal readonly record struct StrictCode(string Value);
+
+internal sealed class StrictCodeConverter : IValueConverter<StrictCode, string>
+{
+    public static string ToProvider(StrictCode value) => value.Value;
+
+    public static StrictCode FromProvider(string value) =>
+        value == "BAD" ? throw new FormatException("Rejected code 'BAD'.") : new(value);
+}
+
+/// <summary>An entity with a converted property, version, and reference to prove mid-row hydration/refresh failures keep state intact.</summary>
+internal sealed class Tally
+{
+#pragma warning disable CS0649, IDE0044
+    private int _version;
+    private Reference<Depot, int> _depot;
+#pragma warning restore CS0649, IDE0044
+
+    private Tally() { }
+
+    public Tally(int id, string title, StrictCode code)
+    {
+        Id = id;
+        Title = title;
+        Code = code;
+    }
+
+    public int Id { get; private set; }
+
+    public string Title { get; set; } = "";
+
+    public StrictCode Code { get; set; }
+
+    public int Version
+    {
+        get => _version;
+        set => _version = value;
+    }
+
+    public Reference<Depot, int> Depot => _depot;
+
+    public void StoreIn(Depot depot) => _depot = depot;
+}
+
 internal sealed class ShipmentMapping : ClassMapping<Shipment>
 {
     public ShipmentMapping()
@@ -347,5 +391,18 @@ internal sealed class ShipmentMapping : ClassMapping<Shipment>
         Property(shipment => shipment.Code);
         ManyToOne<Depot?, int>("_origin");
         ManyToOne<Depot?, int>("_destination");
+    }
+}
+
+internal sealed class TallyMapping : ClassMapping<Tally>
+{
+    public TallyMapping()
+    {
+        Table("tallies");
+        Id<int>("<Id>k__BackingField");
+        Property(tally => tally.Title);
+        Property(tally => tally.Code).ConvertedBy<StrictCodeConverter, string>();
+        Version<int>("_version");
+        ManyToOne<Depot?, int>("_depot");
     }
 }

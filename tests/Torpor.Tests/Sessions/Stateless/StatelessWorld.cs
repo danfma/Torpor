@@ -85,9 +85,6 @@ internal sealed class StatelessWorld
     /// <summary>Gets or sets a callback invoked once while reading the first row from a scripted reader.</summary>
     public Action? OnRowRead { get; set; }
 
-    /// <summary>Gets or sets a custom reader factory for read commands, overriding queued readers.</summary>
-    public Func<DbCommand, DbDataReader>? OnRead { get; set; }
-
     /// <summary>Enqueues a table reader built by <paramref name="build"/> for the next read statement.</summary>
     public StatelessWorld ReturnsRows(Action<DataTable> build)
     {
@@ -229,6 +226,23 @@ internal sealed class StatelessWorld
             }
         });
 
+    public StatelessWorld ReturnsTallies(
+        params (int Id, string Title, string Code, int Version, int? DepotId)[] rows
+    ) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("title", typeof(string));
+            table.Columns.Add("code", typeof(string));
+            table.Columns.Add("version", typeof(int));
+            table.Columns.Add("depot_id", typeof(int));
+
+            foreach (var (id, title, code, version, depotId) in rows)
+            {
+                table.Rows.Add(id, title, code, version, depotId is { } key ? key : DBNull.Value);
+            }
+        });
+
     public StatelessWorld ReturnsScalar<T>(string column, params T[] values) =>
         ReturnsRows(table =>
         {
@@ -269,11 +283,6 @@ internal sealed class StatelessWorld
         {
             AfterSend = null;
             during();
-        }
-
-        if (OnRead is { } reader)
-        {
-            return reader(command);
         }
 
         if (_readers.Count > 0)
@@ -342,9 +351,15 @@ internal sealed class StatelessWorld
         catalog.Add<MarkerPersistence, Marker, int, MarkerSnapshot>();
         catalog.Add<DockPersistence, Dock, int, DockSnapshot>();
         catalog.Add<CargoPersistence, Cargo, int, CargoSnapshot>();
-        catalog.Add<ShipmentPersistence, Shipment, int, ShipmentSnapshot>();
+        catalog.Add<
+            CountingPersistence<ShipmentPersistence, Shipment, int, ShipmentSnapshot>,
+            Shipment,
+            int,
+            ShipmentSnapshot
+        >();
         catalog.Add<NoticePersistence, Notice, int, NoticeSnapshot>();
         catalog.Add<NoticeTagPersistence, NoticeTag, int, NoticeTagSnapshot>();
+        catalog.Add<TallyPersistence, Tally, int, TallySnapshot>();
     }
 
     private static void RegisterTenanted(MappingCatalog catalog)

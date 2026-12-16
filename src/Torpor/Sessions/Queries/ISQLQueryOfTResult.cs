@@ -13,12 +13,14 @@ namespace Torpor.Sessions.Queries;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Entities.</b> A row of an entity already tracked returns the tracked instance and changes
-/// nothing; a new row is hydrated and tracked as loaded. Inside an explicit transaction the new
-/// entities join the session as they are read. Outside one they are tracked only when the whole
-/// call succeeded (every row read and, when writes were flushed with it, the implicit transaction
-/// committed): a call that fails tracks none of them. While the call reads, adding another
-/// instance with the key of a row it read throws.
+/// <b>Entities.</b> On an <see cref="ISession"/>, a row of an entity already tracked returns the
+/// tracked instance and changes nothing; a new row is hydrated and tracked as loaded. Inside an
+/// explicit transaction the new entities join the session as they are read. Outside one they are
+/// tracked only when the whole call succeeded (every row read and, when writes were flushed with
+/// it, the implicit transaction committed): a call that fails tracks none of them. While the call
+/// reads, adding another instance with the key of a row it read throws. On an
+/// <see cref="IStatelessSession"/>, every row hydrates a fresh untracked instance with no identity
+/// map (ADR-0033, Decision 5).
 /// </para>
 /// <para>
 /// <b>Transformed results.</b> Each row gives a new instance the session does not track. The
@@ -40,7 +42,10 @@ public interface ISQLQuery<TResult>
 {
     /// <summary>Runs the query and returns its rows, in order.</summary>
     /// <remarks>
-    /// Two rows of one entity give the same instance twice, as in NHibernate.
+    /// On an <see cref="ISession"/>, two rows of one entity give the same tracked instance twice, as
+    /// in NHibernate. On an <see cref="IStatelessSession"/> there is no identity map, so each row
+    /// hydrates a fresh instance and two rows of one entity give two distinct instances with the same
+    /// identifier.
     /// </remarks>
     /// <returns>A new list, empty when the query returned no row.</returns>
     /// <exception cref="InvalidOperationException">
@@ -63,8 +68,10 @@ public interface ISQLQuery<TResult>
     /// row.
     /// </summary>
     /// <remarks>
-    /// Several rows that all give the same instance (rows of one entity) return it, as NHibernate's
-    /// <c>UniqueResult</c> does; it reads until a different instance or the end.
+    /// Several rows that all belong to one entity (the same tracked instance on an
+    /// <see cref="ISession"/>, or the same mapped identifier on an <see cref="IStatelessSession"/>)
+    /// return the first instance, as NHibernate's <c>UniqueResult</c> does; it reads until a
+    /// different entity or the end.
     /// </remarks>
     /// <returns>The result, or <see langword="null"/>.</returns>
     /// <exception cref="NonUniqueResultException">

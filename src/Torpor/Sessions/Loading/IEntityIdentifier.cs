@@ -1,6 +1,6 @@
 using System;
 
-namespace Torpor.Sessions.Tracking;
+namespace Torpor.Sessions.Loading;
 
 /// <summary>Reads the mapped identifier of an entity without boxing.</summary>
 /// <typeparam name="TEntity">The mapped entity.</typeparam>

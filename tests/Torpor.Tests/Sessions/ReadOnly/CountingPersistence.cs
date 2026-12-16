@@ -45,7 +45,14 @@ internal sealed class CountingPersistence<TInner, TEntity, TId, TSnapshot>
         where TColumns : struct, IColumnMap => TInner.ReadId(reader, columns);
 
     public static TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns, TId id)
-        where TColumns : struct, IColumnMap => TInner.Hydrate(reader, columns, id);
+        where TColumns : struct, IColumnMap
+    {
+        var entity = TInner.Hydrate(reader, columns, id);
+
+        PersistenceLog.RecordHydrated(entity);
+
+        return entity;
+    }
 
     public static void Refresh<TColumns>(TEntity entity, DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap
@@ -130,9 +137,15 @@ internal sealed class CountingPersistence<TInner, TEntity, TId, TSnapshot>
 internal static class PersistenceLog
 {
     private static readonly AsyncLocal<List<string>?> Calls = new();
+    private static readonly AsyncLocal<List<object>?> Hydrated = new();
 
     /// <summary>Starts a new log for the calling test and returns it.</summary>
     public static List<string> Start() => Calls.Value = [];
 
+    /// <summary>Starts capturing hydrated instances for the calling test and returns the list.</summary>
+    public static List<object> CaptureHydrated() => Hydrated.Value = [];
+
     public static void Record(string call) => Calls.Value?.Add(call);
+
+    public static void RecordHydrated(object entity) => Hydrated.Value?.Add(entity);
 }

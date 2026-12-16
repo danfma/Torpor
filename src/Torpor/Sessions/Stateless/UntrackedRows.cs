@@ -23,12 +23,15 @@ internal struct UntrackedRows<TEntity>(
 
     public void Stage(bool staged) { }
 
-    public void Prepare(IQueryOrigin origin, bool staged, bool? readOnly) { }
+    public void Prepare(bool staged, bool? readOnly) { }
 
     public void Begin(DbDataReader dataReader) =>
         _columns = columnMaps.For(commandText, dataReader);
 
     public readonly TEntity Read(DbDataReader dataReader) => reader.Hydrate(dataReader, _columns);
+
+    public readonly bool IsSameEntity(TEntity first, TEntity candidate) =>
+        reader.HasSameIdentity(first, candidate);
 
     public readonly void End() { }
 }

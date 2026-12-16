@@ -30,5 +30,8 @@ internal struct EntityRows<TEntity, TColumns>(
             ? tracker.MaterializeStaged(reader, columns, EntityRefresh.None, mode, out _)
             : tracker.Materialize(reader, columns, EntityRefresh.None, mode, out _);
 
+    public readonly bool IsSameEntity(TEntity first, TEntity candidate) =>
+        ReferenceEquals(first, candidate);
+
     public readonly void End() { }
 }

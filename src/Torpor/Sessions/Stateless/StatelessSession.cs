@@ -1,18 +1,16 @@
 using System;
-using System.Data;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Diagnostics;
 using Torpor.Sessions.Connections;
-using Torpor.Sessions.Locking;
+using Torpor.Sessions.Flushing;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sessions.Transactions;
 using Torpor.Sessions.Writes;
-using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Providers;
 using Torpor.Sql.Syntax;
@@ -85,7 +83,23 @@ internal sealed class StatelessSession
 
     bool IQueryOrigin.StagesEntities => false;
 
+    SessionConnection IWriteTarget.Connection => _connection;
+
+    IParameterBinder IWriteTarget.Binder => _binder;
+
+    ImplicitTransaction IWriteTarget.ImplicitTransaction => _implicitTransaction;
+
+    AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
+
+    private StatelessReaders Readers =>
+        _readers ??= new StatelessReaders(_catalog, TenantIdentifier);
+
+    private StatelessReferenceTargets Targets =>
+        _targets ??= new StatelessReferenceTargets(this, Readers, _binder);
+
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
+
+    QueryExecution IQueryOrigin.ExecutionFor(StatementKind kind) => ExecuteOnly.Instance;
 
     ISQLQuery<TEntity> IEntityRowsSource.EntityQueryOf<TEntity>(
         DbCommand command,
@@ -108,20 +122,6 @@ internal sealed class StatelessSession
         string commandText
     ) => transformer.CreateReader(_catalog, commandText);
 
-    private StatelessReaders Readers =>
-        _readers ??= new StatelessReaders(_catalog, TenantIdentifier);
-
-    private StatelessReferenceTargets Targets =>
-        _targets ??= new StatelessReferenceTargets(this, Readers, _binder);
-
-    SessionConnection IWriteTarget.Connection => _connection;
-
-    IParameterBinder IWriteTarget.Binder => _binder;
-
-    ImplicitTransaction IWriteTarget.ImplicitTransaction => _implicitTransaction;
-
-    AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
-
     // What a failure of the call is settled by: from here on the statement may have reached the server.
     // Cleared once a call holds the guard, so the send of an earlier call never counts for a later one, and a call the guard refuses never erases the send of the one running.
     void IWriteTarget.BeforeSend() => _sent = true;
@@ -137,7 +137,7 @@ internal sealed class StatelessSession
 
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
-        where TId : notnull, IEquatable<TId> => ReadById<TEntity, TId>(id, rowLock: null);
+        where TId : notnull, IEquatable<TId> => RowReaderOf().Get<TEntity, TId>(id);
 
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
         TId id,
@@ -145,23 +145,11 @@ internal sealed class StatelessSession
     )
         where TEntity : class
         where TId : notnull, IEquatable<TId> =>
-        ReadByIdAsync<TEntity, TId>(id, rowLock: null, cancellationToken);
+        RowReaderOf().GetAsync<TEntity, TId>(id, cancellationToken);
 
     public TEntity? Get<TEntity, TId>(TId id, LockMode lockMode)
         where TEntity : class
-        where TId : notnull, IEquatable<TId>
-    {
-        if (lockMode == LockMode.Force)
-        {
-            ThrowIfUnusable();
-
-            throw ForceNotSupported();
-        }
-
-        var rowLock = lockMode.RowLock();
-
-        return ReadById<TEntity, TId>(id, rowLock);
-    }
+        where TId : notnull, IEquatable<TId> => RowReaderOf().Get<TEntity, TId>(id, lockMode);
 
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
         TId id,
@@ -169,64 +157,27 @@ internal sealed class StatelessSession
         CancellationToken cancellationToken = default
     )
         where TEntity : class
-        where TId : notnull, IEquatable<TId>
-    {
-        if (lockMode == LockMode.Force)
-        {
-            ThrowIfUnusable();
-
-            throw ForceNotSupported();
-        }
-
-        var rowLock = lockMode.RowLock();
-
-        return ReadByIdAsync<TEntity, TId>(id, rowLock, cancellationToken);
-    }
+        where TId : notnull, IEquatable<TId> =>
+        RowReaderOf().GetAsync<TEntity, TId>(id, lockMode, cancellationToken);
 
     public void Refresh<TEntity>(TEntity entity)
-        where TEntity : class => RefreshEntity(entity, rowLock: null);
+        where TEntity : class => RowReaderOf().Refresh(entity);
 
     public ValueTask RefreshAsync<TEntity>(
         TEntity entity,
         CancellationToken cancellationToken = default
     )
-        where TEntity : class => RefreshEntityAsync(entity, rowLock: null, cancellationToken);
+        where TEntity : class => RowReaderOf().RefreshAsync(entity, cancellationToken);
 
     public void Refresh<TEntity>(TEntity entity, LockMode lockMode)
-        where TEntity : class
-    {
-        if (lockMode == LockMode.Force)
-        {
-            ThrowIfUnusable();
-            ArgumentNullException.ThrowIfNull(entity);
-
-            throw ForceNotSupported();
-        }
-
-        var rowLock = lockMode.RowLock();
-
-        RefreshEntity(entity, rowLock);
-    }
+        where TEntity : class => RowReaderOf().Refresh(entity, lockMode);
 
     public ValueTask RefreshAsync<TEntity>(
         TEntity entity,
         LockMode lockMode,
         CancellationToken cancellationToken = default
     )
-        where TEntity : class
-    {
-        if (lockMode == LockMode.Force)
-        {
-            ThrowIfUnusable();
-            ArgumentNullException.ThrowIfNull(entity);
-
-            throw ForceNotSupported();
-        }
-
-        var rowLock = lockMode.RowLock();
-
-        return RefreshEntityAsync(entity, rowLock, cancellationToken);
-    }
+        where TEntity : class => RowReaderOf().RefreshAsync(entity, lockMode, cancellationToken);
 
     public ICriteria<TEntity> Query<TEntity>()
         where TEntity : class
@@ -337,198 +288,12 @@ internal sealed class StatelessSession
             discardsSession: outcome == TransactionOutcome.Unknown
         );
 
-    private TEntity? ReadById<TEntity, TId>(TId id, SqlRowLock? rowLock)
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>
-    {
-        var reader = PrepareRead<TEntity, TId>(rowLock);
-        var command = SelectByIdCommand(reader, id, rowLock);
-
-        return new QueryCommand(_connection, command, this).Read<TEntity?, UntrackedById<TEntity>>(
-            new UntrackedById<TEntity>(reader),
-            CommandBehavior.SingleRow
-        );
-    }
-
-    private ValueTask<TEntity?> ReadByIdAsync<TEntity, TId>(
-        TId id,
-        SqlRowLock? rowLock,
-        CancellationToken cancellationToken
-    )
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>
-    {
-        var reader = PrepareRead<TEntity, TId>(rowLock);
-
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return ValueTask.FromCanceled<TEntity?>(cancellationToken);
-        }
-
-        try
-        {
-            var command = SelectByIdCommand(reader, id, rowLock);
-
-            return new QueryCommand(_connection, command, this).ReadAsync<
-                TEntity?,
-                UntrackedById<TEntity>
-            >(new UntrackedById<TEntity>(reader), CommandBehavior.SingleRow, cancellationToken);
-        }
-        catch (Exception exception)
-        {
-            return ValueTask.FromException<TEntity?>(exception);
-        }
-    }
-
-    private UntrackedEntities<TEntity, TId> PrepareRead<TEntity, TId>(SqlRowLock? rowLock)
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>
+    private StatelessRowReader RowReaderOf()
     {
         ThrowIfUnusable();
 
-        var reader = Readers.For<TEntity, TId>();
-
-        _connection.Guard.ThrowIfReading();
-
-        if (rowLock is not null)
-        {
-            new LockTransactionRule(this).RequireTransaction();
-        }
-
-        return reader;
+        return new(this, Readers, _binder);
     }
-
-    private DbCommand SelectByIdCommand<TEntity, TId>(
-        UntrackedEntities<TEntity, TId> reader,
-        TId id,
-        SqlRowLock? rowLock
-    )
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>
-    {
-        _connection.Guard.Enter();
-
-        try
-        {
-            return _connection.CreatePrepared(
-                (reader, id, rowLock, binder: _binder),
-                static (command, state) =>
-                    state.reader.PrepareSelectById(state.id, state.rowLock, command, state.binder)
-            );
-        }
-        finally
-        {
-            _connection.Guard.Exit();
-        }
-    }
-
-    private void RefreshEntity<TEntity>(TEntity entity, SqlRowLock? rowLock)
-        where TEntity : class
-    {
-        var reader = PrepareRefresh(entity, rowLock);
-        var command = SelectForRefreshCommand(reader, entity, rowLock);
-        var found = new QueryCommand(_connection, command, this).Read<bool, RefreshById<TEntity>>(
-            new RefreshById<TEntity>(reader, entity),
-            CommandBehavior.SingleRow
-        );
-
-        if (!found)
-        {
-            throw ObjectNotFoundException.CannotRefresh(
-                typeof(TEntity),
-                reader.IdentifierOf(entity)
-            );
-        }
-    }
-
-    private ValueTask RefreshEntityAsync<TEntity>(
-        TEntity entity,
-        SqlRowLock? rowLock,
-        CancellationToken cancellationToken
-    )
-        where TEntity : class
-    {
-        var reader = PrepareRefresh(entity, rowLock);
-
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return ValueTask.FromCanceled(cancellationToken);
-        }
-
-        return SendRefreshAsync(reader, entity, rowLock, cancellationToken);
-    }
-
-    private async ValueTask SendRefreshAsync<TEntity>(
-        UntrackedEntities<TEntity> reader,
-        TEntity entity,
-        SqlRowLock? rowLock,
-        CancellationToken cancellationToken
-    )
-        where TEntity : class
-    {
-        var command = SelectForRefreshCommand(reader, entity, rowLock);
-        var found = await new QueryCommand(_connection, command, this)
-            .ReadAsync<bool, RefreshById<TEntity>>(
-                new RefreshById<TEntity>(reader, entity),
-                CommandBehavior.SingleRow,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-
-        if (!found)
-        {
-            throw ObjectNotFoundException.CannotRefresh(
-                typeof(TEntity),
-                reader.IdentifierOf(entity)
-            );
-        }
-    }
-
-    private UntrackedEntities<TEntity> PrepareRefresh<TEntity>(TEntity entity, SqlRowLock? rowLock)
-        where TEntity : class
-    {
-        ThrowIfUnusable();
-        ArgumentNullException.ThrowIfNull(entity);
-
-        var reader = Readers.For<TEntity>();
-
-        _connection.Guard.ThrowIfReading();
-
-        if (rowLock is not null)
-        {
-            new LockTransactionRule(this).RequireTransaction();
-        }
-
-        return reader;
-    }
-
-    private DbCommand SelectForRefreshCommand<TEntity>(
-        UntrackedEntities<TEntity> reader,
-        TEntity entity,
-        SqlRowLock? rowLock
-    )
-        where TEntity : class
-    {
-        _connection.Guard.Enter();
-
-        try
-        {
-            return _connection.CreatePrepared(
-                (reader, entity, rowLock, binder: _binder),
-                static (command, state) =>
-                    state.reader.PrepareRefresh(state.entity, state.rowLock, command, state.binder)
-            );
-        }
-        finally
-        {
-            _connection.Guard.Exit();
-        }
-    }
-
-    private static InvalidOperationException ForceNotSupported() =>
-        new(
-            "LockMode.Force increments the version of an entity a session tracks; a stateless session tracks none. Update the entity instead."
-        );
 
     private void Write<TEntity>(WriteKind kind, TEntity entity)
         where TEntity : class
@@ -705,6 +470,6 @@ internal sealed class StatelessSession
 
     private static InvalidOperationException MustBeDiscarded() =>
         new(
-            "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, or its transaction ended with an unknown outcome. Dispose it and open a new one."
+            "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, a database call failed inside its supplied transaction, or its transaction ended with an unknown outcome. Dispose it and open a new one."
         );
 }

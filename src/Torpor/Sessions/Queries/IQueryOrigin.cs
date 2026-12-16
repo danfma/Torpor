@@ -1,4 +1,5 @@
 using Torpor.Sessions.Connections;
+using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Transactions;
 
 namespace Torpor.Sessions.Queries;
@@ -6,9 +7,10 @@ namespace Torpor.Sessions.Queries;
 /// <summary>
 /// What a native query needs from the session that prepared it, its origin (ADR-0006, Decision 3;
 /// ADR-0033): the usability check, the connection its command runs on, the user's transaction its
-/// failure reaction reads, and whether entity rows stage. Flushing and tracking modes live on
-/// <see cref="IFlushingQueryOrigin"/> and <see cref="IReadModeSource"/>, implemented only by
-/// tracked sessions.
+/// failure reaction reads, whether entity rows stage, and how each statement is flushed. Origins
+/// without pending writes answer <see cref="ExecuteOnly.Instance"/>; flushing origins also
+/// implement <see cref="IFlushingQueryOrigin"/>. Tracking modes live on
+/// <see cref="IReadModeSource"/>.
 /// </summary>
 internal interface IQueryOrigin
 {
@@ -31,4 +33,12 @@ internal interface IQueryOrigin
     /// (<see cref="System.InvalidOperationException"/>).
     /// </summary>
     void ThrowIfUnusable();
+
+    /// <summary>
+    /// Picks how a statement of <paramref name="kind"/> executes, by the session's flush policy and
+    /// transaction. An origin without pending writes answers <see cref="ExecuteOnly.Instance"/>.
+    /// </summary>
+    /// <param name="kind">How the statement returns its result.</param>
+    /// <returns>The execution.</returns>
+    QueryExecution ExecutionFor(StatementKind kind);
 }

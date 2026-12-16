@@ -1,6 +1,6 @@
 using System.Data.Common;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
@@ -43,4 +43,7 @@ internal abstract class UntrackedEntities<TEntity>(AssociationLoaders loaders)
 
     /// <summary>Gets the boxed identifier of <paramref name="entity"/> for diagnostic messages.</summary>
     public abstract object IdentifierOf(TEntity entity);
+
+    /// <summary>Tells whether two untracked instances carry the same mapped identifier.</summary>
+    public abstract bool HasSameIdentity(TEntity first, TEntity second);
 }

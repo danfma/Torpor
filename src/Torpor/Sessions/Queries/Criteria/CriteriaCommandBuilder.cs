@@ -5,7 +5,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Flushing;
-using Torpor.Sessions.Tracking;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
 
@@ -103,47 +102,18 @@ internal static class CriteriaCommandBuilder
         );
     }
 
-    public static ValueTask<long> CountAsync<TEntity>(
+    public static ValueTask<long> RunCountAsync(
         IQueryOrigin origin,
-        ISqlDialect dialect,
-        IParameterBinder binder,
-        ITenantBinder tenantBinder,
-        CriteriaDefinition<TEntity> definition,
+        DbCommand command,
         CancellationToken cancellationToken
-    )
-        where TEntity : class
-    {
-        EnsureRunnable(origin);
-
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return ValueTask.FromCanceled<long>(cancellationToken);
-        }
-
-        if (
-            !TryPrepare(
-                origin,
-                dialect,
-                binder,
-                tenantBinder,
-                definition,
-                definition.Count,
-                out var command,
-                out var failure
-            )
-        )
-        {
-            return ValueTask.FromException<long>(failure!);
-        }
-
-        return QueryRun.RunAsync<long, MaterializedRows<long, CountRows>>(
+    ) =>
+        QueryRun.RunAsync<long, MaterializedRows<long, CountRows>>(
             origin,
-            command!,
+            command,
             new(new(), CommandBehavior.Default),
             StatementKind.Query,
             cancellationToken
         );
-    }
 
     private static void Fill<TEntity>(
         DbCommand command,

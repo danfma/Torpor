@@ -12,7 +12,8 @@ public enum SessionState
 
     /// <summary>
     /// The session must be discarded: an <see cref="ISession"/>'s tracked state may not match the
-    /// database, or an <see cref="IStatelessSession"/> sent a write whose outcome is unknown.
+    /// database, or an <see cref="IStatelessSession"/> sent a write whose outcome is unknown,
+    /// failed to accept a committed write, or failed a database call inside a supplied transaction.
     /// </summary>
     Faulted = 1,
 

@@ -46,14 +46,17 @@ internal static class QueryRun
     )
         where TStatement : struct, IQueryStatement<TResult>
     {
-        if (origin is not IFlushingQueryOrigin flushing)
+        var execution = ExecutionOrDispose(origin, command, kind);
+
+        if (ReferenceEquals(execution, ExecuteOnly.Instance))
         {
-            var direct = BeginDirect(origin, command);
+            var direct = new QueryCommand(origin.Connection, command, origin.Transactions);
 
             return Completed(ref statement, statement.Execute(direct));
         }
 
-        var (execution, scoped, query) = Begin(flushing, command, kind);
+        var flushing = FlushingOrDispose(origin, command, execution);
+        var (scoped, query) = BeginFlushed(flushing, execution, command);
         var result = scoped
             ? ExecuteScoped<TResult, TStatement>(flushing, execution, query, ref statement)
             : statement.Execute(query);
@@ -81,9 +84,11 @@ internal static class QueryRun
     )
         where TStatement : struct, IQueryStatement<TResult>
     {
-        if (origin is not IFlushingQueryOrigin flushing)
+        var execution = ExecutionOrDispose(origin, command, kind);
+
+        if (ReferenceEquals(execution, ExecuteOnly.Instance))
         {
-            var direct = BeginDirect(origin, command);
+            var direct = new QueryCommand(origin.Connection, command, origin.Transactions);
 
             return statement.CompletesOnSuccess
                 ? RunDirectToCompletionAsync<TResult, TStatement>(
@@ -94,7 +99,7 @@ internal static class QueryRun
                 : statement.ExecuteAsync(direct, cancellationToken);
         }
 
-        var execution = ExecutionOrDispose(flushing, command, kind);
+        var flushing = FlushingOrDispose(origin, command, execution);
         var before = StartBeforeStatementAsync(execution, flushing.Flushing, cancellationToken);
         var query = new QueryCommand(origin.Connection, command, origin.Transactions);
 
@@ -128,22 +133,6 @@ internal static class QueryRun
         return statement.ExecuteAsync(query, cancellationToken);
     }
 
-    private static QueryCommand BeginDirect(IQueryOrigin origin, DbCommand command)
-    {
-        try
-        {
-            origin.Connection.Guard.ThrowIfReading();
-
-            return new QueryCommand(origin.Connection, command, origin.Transactions);
-        }
-        catch
-        {
-            command.Dispose();
-
-            throw;
-        }
-    }
-
     private static async ValueTask<TResult> RunDirectToCompletionAsync<TResult, TStatement>(
         QueryCommand query,
         TStatement statement,
@@ -157,30 +146,20 @@ internal static class QueryRun
     }
 
     /// <summary>
-    /// Refuses a statement while another one of the session is executing (a converter calling
-    /// back into the session, ADR-0006, Decision 11), before the flush hook can touch the running
-    /// call's transaction; then picks the execution and runs its first hook, disposing the command
-    /// when any of them fails, so
-    /// the command is owned from the start.
+    /// Runs the first flush hook, disposing the command when it fails so the command is owned from
+    /// the start.
     /// </summary>
-    private static (QueryExecution Execution, bool Scoped, QueryCommand Query) Begin(
+    private static (bool Scoped, QueryCommand Query) BeginFlushed(
         IFlushingQueryOrigin origin,
-        DbCommand command,
-        StatementKind kind
+        QueryExecution execution,
+        DbCommand command
     )
     {
         try
         {
-            origin.Connection.Guard.ThrowIfReading();
-
-            var execution = origin.ExecutionFor(kind);
             var scoped = execution.BeforeStatement(origin.Flushing);
 
-            return (
-                execution,
-                scoped,
-                new QueryCommand(origin.Connection, command, origin.Transactions)
-            );
+            return (scoped, new QueryCommand(origin.Connection, command, origin.Transactions));
         }
         catch
         {
@@ -191,11 +170,13 @@ internal static class QueryRun
     }
 
     /// <summary>
-    /// Refuses a statement while another one is executing, then picks the execution, disposing the
+    /// Refuses a statement while another one of the session is executing (a converter calling back
+    /// into the session, ADR-0006, Decision 11), before any flush hook can touch the running call's
+    /// transaction, then asks <paramref name="origin"/> how this statement executes, disposing the
     /// command if either fails.
     /// </summary>
     private static QueryExecution ExecutionOrDispose(
-        IFlushingQueryOrigin origin,
+        IQueryOrigin origin,
         DbCommand command,
         StatementKind kind
     )
@@ -212,6 +193,24 @@ internal static class QueryRun
 
             throw;
         }
+    }
+
+    private static IFlushingQueryOrigin FlushingOrDispose(
+        IQueryOrigin origin,
+        DbCommand command,
+        QueryExecution execution
+    )
+    {
+        if (origin is IFlushingQueryOrigin flushing)
+        {
+            return flushing;
+        }
+
+        command.Dispose();
+
+        throw new InvalidOperationException(
+            $"Query origin '{origin.GetType().Name}' returned '{execution.GetType().Name}' without implementing '{nameof(IFlushingQueryOrigin)}'."
+        );
     }
 
     /// <summary>

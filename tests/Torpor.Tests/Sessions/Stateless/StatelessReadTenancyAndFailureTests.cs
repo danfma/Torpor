@@ -3,8 +3,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
+using Torpor.Sessions.Flushing;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Queries;
+using Torpor.Sessions.Transactions;
 using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Testing.Sessions;
 using Torpor.Tests.Sessions.Fakes;
@@ -145,6 +148,7 @@ public sealed class StatelessReadTenancyAndFailureTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("explicit global session");
 
+        await Assert.That(world.Driver.CommandsDisposed).IsEqualTo(1);
         await Assert.That(world.Texts).IsEmpty();
 
         world.ReturnsGlobalLookups((1, "global"));
@@ -328,6 +332,21 @@ public sealed class StatelessReadTenancyAndFailureTests
             .That(async () => await session.Query<Crate>().Where(CrateColumns.Id.Eq(1)).List(api))
             .Throws<FormatException>();
 
+        world.Binder.FailsNext = true;
+
+        if (api == SessionApi.Sync)
+        {
+            await Assert
+                .That(() => session.Query<Crate>().Where(CrateColumns.Id.Eq(1)).Count())
+                .Throws<FormatException>();
+        }
+        else
+        {
+            var countTask = session.Query<Crate>().Where(CrateColumns.Id.Eq(1)).CountAsync();
+
+            await Assert.That(async () => await countTask).Throws<FormatException>();
+        }
+
         await Assert.That(world.Texts).IsEmpty();
         await tx.Commit(api);
         await Assert.That(world.Driver.Commits).IsEqualTo(1);
@@ -382,6 +401,385 @@ public sealed class StatelessReadTenancyAndFailureTests
 
         await Assert.That(second!.Title).IsEqualTo("second");
         await Assert.That(bindingRefusal?.Message).Contains("still executing");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task TenantedMultiKeyFetchBindsTenantParameterOnAnyQuery(SessionApi api)
+    {
+        var world = new StatelessWorld(tenanted: true);
+
+        world.ReturnsTenantItems((10, Tenant, 1), (11, Tenant, 2));
+        world.ReturnsTenantBaskets((1, Tenant, null), (2, Tenant, null));
+
+        await using var session = world.Open();
+
+        var items = await session
+            .Query<TenantItem>()
+            .Fetch(TenantItemAssociations.Basket)
+            .List(api);
+
+        await Assert.That(items).Count().IsEqualTo(2);
+        await Assert.That(items[0].Basket.Target.Id).IsEqualTo(1);
+        await Assert.That(items[1].Basket.Target.Id).IsEqualTo(2);
+        await Assert.That(world.Texts[1]).Contains("= ANY($1) AND \"tenant_id\" = $2");
+        await Assert
+            .That(string.Join("|", world.Binder.Calls.TakeLast(2)))
+            .IsEqualTo($"AddArray<Int32>(1,2)|Add<Guid>({Tenant})");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ForeignTenantRowIsRejectedAcrossGetRefreshCriteriaAndReferenceFetch(
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld(tenanted: true);
+
+        world.ReturnsPallets((4, Foreign, "leaked-get", 1));
+        world.ReturnsPallets((4, Foreign, "leaked-refresh", 99));
+        world.ReturnsPallets((4, Foreign, "leaked-list", 1));
+        world.ReturnsPallets((4, Foreign, "leaked-unique", 1));
+        world.ReturnsTenantItems((10, Tenant, 1));
+        world.ReturnsTenantBaskets((1, Foreign, null));
+
+        await using var session = world.Open();
+
+        await Assert
+            .That(async () => await session.Get<Pallet, int>(api, 4))
+            .Throws<TenantMismatchException>();
+
+        var pallet = new Pallet(4, "kept") { Tenant = Tenant, Version = 7 };
+
+        await Assert
+            .That(async () => await session.Refresh(api, pallet))
+            .Throws<TenantMismatchException>();
+
+        await Assert.That(pallet.Title).IsEqualTo("kept");
+        await Assert.That(pallet.Version).IsEqualTo(7);
+        await Assert.That(pallet.Tenant).IsEqualTo(Tenant);
+
+        await Assert
+            .That(async () => await session.Query<Pallet>().List(api))
+            .Throws<TenantMismatchException>();
+
+        await Assert
+            .That(async () => await session.Query<Pallet>().UniqueResult(api))
+            .Throws<TenantMismatchException>();
+
+        await Assert
+            .That(async () =>
+                await session.Query<TenantItem>().Fetch(TenantItemAssociations.Basket).List(api)
+            )
+            .Throws<TenantMismatchException>();
+
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task DisposedOrFaultedSessionRefusesAllReadEntryPointsAndPreparedQueriesSynchronously(
+        [Matrix(false, true)] bool faulted,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld();
+        var session = world.Open();
+
+        var preparedCriteria = session.Query<Crate>();
+        var preparedNativeList = session
+            .CreateSQLQuery($"SELECT id, title, version, depot_id FROM crates")
+            .AddEntity<Crate>();
+        var preparedNativeUnique = session
+            .CreateSQLQuery($"SELECT id, title, version, depot_id FROM crates")
+            .AddEntity<Crate>();
+        var preparedScalar = session.CreateSQLQuery($"SELECT 1");
+
+        if (faulted)
+        {
+            world.Driver.ExecuteFailure = StatelessWorld.Unknown;
+
+            try
+            {
+                await session.Insert(api, new Marker(1));
+            }
+            catch (TimeoutException)
+            {
+                // Faulted session ready for checks below.
+            }
+
+            world.Driver.ExecuteFailure = null;
+            await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+        }
+        else if (api == SessionApi.Sync)
+        {
+            session.Dispose();
+        }
+        else
+        {
+            await session.DisposeAsync();
+        }
+
+        var textsBefore = world.Texts.Count;
+
+        try
+        {
+            if (api == SessionApi.Sync)
+            {
+                await AssertUnusable(faulted, () => _ = session.Get<Crate, int>(1));
+                await AssertUnusable(faulted, () =>
+                    _ = session.Get<Crate, int>(1, LockMode.Upgrade)
+                );
+                await AssertUnusable(faulted, () => session.Refresh(new Crate(1, "c")));
+                await AssertUnusable(faulted, () =>
+                    session.Refresh(new Crate(1, "c"), LockMode.Upgrade)
+                );
+                await AssertUnusable(faulted, () => _ = session.Query<Crate>());
+                await AssertUnusable(faulted, () => _ = session.CreateSQLQuery($"SELECT 1"));
+                await AssertUnusable(faulted, () => _ = session.PrepareSQLQuery());
+                await AssertUnusable(faulted, () => _ = preparedCriteria.List());
+                await AssertUnusable(faulted, () => _ = preparedCriteria.UniqueResult());
+                await AssertUnusable(faulted, () => _ = preparedCriteria.Count());
+                await AssertUnusable(faulted, () => _ = preparedNativeList.List());
+                await AssertUnusable(faulted, () => _ = preparedNativeUnique.UniqueResult());
+                await AssertUnusable(faulted, () => _ = preparedScalar.List<int>());
+            }
+            else
+            {
+                await AssertUnusable(faulted, () => _ = session.GetAsync<Crate, int>(1).AsTask());
+                await AssertUnusable(faulted, () =>
+                    _ = session.GetAsync<Crate, int>(1, LockMode.Upgrade).AsTask()
+                );
+                await AssertUnusable(faulted, () =>
+                    _ = session.RefreshAsync(new Crate(1, "c")).AsTask()
+                );
+                await AssertUnusable(faulted, () =>
+                    _ = session.RefreshAsync(new Crate(1, "c"), LockMode.Upgrade).AsTask()
+                );
+                await AssertUnusable(faulted, () => _ = session.Query<Crate>());
+                await AssertUnusable(faulted, () => _ = session.CreateSQLQuery($"SELECT 1"));
+                await AssertUnusable(faulted, () => _ = session.PrepareSQLQuery());
+                await AssertUnusable(faulted, () => _ = preparedCriteria.ListAsync().AsTask());
+                await AssertUnusable(faulted, () =>
+                    _ = preparedCriteria.UniqueResultAsync().AsTask()
+                );
+                await AssertUnusable(faulted, () => _ = preparedCriteria.CountAsync().AsTask());
+                await AssertUnusable(faulted, () => _ = preparedNativeList.ListAsync().AsTask());
+                await AssertUnusable(faulted, () =>
+                    _ = preparedNativeUnique.UniqueResultAsync().AsTask()
+                );
+                await AssertUnusable(faulted, () => _ = preparedScalar.ListAsync<int>().AsTask());
+            }
+
+            await Assert.That(world.Texts).Count().IsEqualTo(textsBefore);
+        }
+        finally
+        {
+            await session.DisposeAsync();
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task QueryRunDisposesCommandWhenOriginGuardRefusesOrFlushingOriginIsMissing(
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld();
+        await using var session = world.Open();
+        var origin = (IQueryOrigin)session;
+        var guardedCommand = origin.Connection.CreateCommand();
+
+        origin.Connection.Guard.Enter();
+
+        try
+        {
+            await Assert
+                .That(async () =>
+                {
+                    if (api == SessionApi.Sync)
+                    {
+                        QueryRun.Run<int, AffectedRows>(
+                            origin,
+                            guardedCommand,
+                            default,
+                            StatementKind.Command
+                        );
+                    }
+                    else
+                    {
+                        await QueryRun.RunAsync<int, AffectedRows>(
+                            origin,
+                            guardedCommand,
+                            default,
+                            StatementKind.Command,
+                            CancellationToken.None
+                        );
+                    }
+                })
+                .Throws<InvalidOperationException>()
+                .WithMessageContaining("still executing");
+        }
+        finally
+        {
+            origin.Connection.Guard.Exit();
+        }
+
+        await Assert.That(world.Driver.CommandsDisposed).IsEqualTo(1);
+
+        var invalidOrigin = new MissingFlushingOrigin(origin.Connection, origin.Transactions);
+        var unflushableCommand = invalidOrigin.Connection.CreateCommand();
+
+        await Assert
+            .That(async () =>
+            {
+                if (api == SessionApi.Sync)
+                {
+                    QueryRun.Run<int, AffectedRows>(
+                        invalidOrigin,
+                        unflushableCommand,
+                        default,
+                        StatementKind.Command
+                    );
+                }
+                else
+                {
+                    await QueryRun.RunAsync<int, AffectedRows>(
+                        invalidOrigin,
+                        unflushableCommand,
+                        default,
+                        StatementKind.Command,
+                        CancellationToken.None
+                    );
+                }
+            })
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining(nameof(IFlushingQueryOrigin));
+
+        await Assert.That(world.Driver.CommandsDisposed).IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, true)]
+    [Arguments(SessionApi.Async, true)]
+    [Arguments(SessionApi.Sync, false)]
+    [Arguments(SessionApi.Async, false)]
+    public async Task MidHydrationConverterFailureClosesReaderAndDisposesCommandAndKeepsSessionOpen(
+        SessionApi api,
+        bool criteria
+    )
+    {
+        var world = new StatelessWorld();
+
+        world.ReturnsTallies((1, "first", "OK", 1, null), (2, "second", "BAD", 1, null));
+
+        await using var session = world.Open();
+
+        await Assert
+            .That(async () =>
+            {
+                if (criteria)
+                {
+                    _ = await session.Query<Tally>().List(api);
+                }
+                else
+                {
+                    _ = await session
+                        .CreateSQLQuery($"SELECT id, title, code, version, depot_id FROM tallies")
+                        .AddEntity<Tally>()
+                        .List(api);
+                }
+            })
+            .Throws<FormatException>();
+
+        await Assert.That(world.Driver.CommandsDisposed).IsEqualTo(1);
+        await Assert.That(world.Driver.Events).EndsWith(",close");
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+        world.ReturnsTallies((3, "recovered", "OK", 1, null));
+        var recovered = await session.Query<Tally>().List(api);
+
+        await Assert.That(recovered).Count().IsEqualTo(1);
+        await Assert.That(recovered[0].Title).IsEqualTo("recovered");
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task MidReadCancellationClosesReaderAndDisposesCommandAndKeepsSessionOpen(
+        bool criteria
+    )
+    {
+        var world = new StatelessWorld();
+
+        world.ReturnsCrates((1, "first", 1, null), (2, "second", 1, null));
+
+        using var cancellation = new CancellationTokenSource();
+
+        world.OnRowRead = () => cancellation.Cancel();
+
+        await using var session = world.Open();
+
+        await Assert
+            .That(async () =>
+            {
+                if (criteria)
+                {
+                    _ = await session.Query<Crate>().ListAsync(cancellation.Token);
+                }
+                else
+                {
+                    _ = await session
+                        .CreateSQLQuery($"SELECT id, title, version, depot_id FROM crates")
+                        .AddEntity<Crate>()
+                        .ListAsync(cancellation.Token);
+                }
+            })
+            .Throws<OperationCanceledException>();
+
+        await Assert.That(world.Driver.CommandsDisposed).IsEqualTo(1);
+        await Assert.That(world.Driver.Events).EndsWith(",close");
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+        world.ReturnsCrates((3, "after-cancel", 1, null));
+        var next = await session.Query<Crate>().ListAsync();
+
+        await Assert.That(next).Count().IsEqualTo(1);
+        await Assert.That(next[0].Title).IsEqualTo("after-cancel");
+    }
+
+    private static async ValueTask AssertUnusable(bool faulted, Action call)
+    {
+        if (faulted)
+        {
+            await Assert
+                .That(call)
+                .Throws<InvalidOperationException>()
+                .WithMessageContaining("must be discarded");
+        }
+        else
+        {
+            await Assert.That(call).Throws<ObjectDisposedException>();
+        }
+    }
+
+    private sealed class MissingFlushingOrigin(
+        SessionConnection connection,
+        IUserTransactionSource transactions
+    ) : IQueryOrigin
+    {
+        public SessionConnection Connection => connection;
+
+        public IUserTransactionSource Transactions => transactions;
+
+        public bool StagesEntities => false;
+
+        public void ThrowIfUnusable() { }
+
+        public QueryExecution ExecutionFor(StatementKind kind) => FlushThenExecute.Instance;
     }
 
     public enum ReadKind

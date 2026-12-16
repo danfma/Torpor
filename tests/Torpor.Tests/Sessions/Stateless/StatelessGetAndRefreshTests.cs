@@ -136,7 +136,8 @@ public sealed class StatelessGetAndRefreshTests
 
         await Assert
             .That(async () => await session.Get<Crate, int>(api, 1, LockMode.Force))
-            .Throws<InvalidOperationException>();
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("LockMode.Force");
 
         await Assert
             .That(async () => await session.Get<Crate, int>(api, 1, (LockMode)99))
@@ -144,7 +145,8 @@ public sealed class StatelessGetAndRefreshTests
 
         await Assert
             .That(async () => await session.Get<Crate, int>(api, 1, LockMode.Upgrade))
-            .Throws<InvalidOperationException>();
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("begin a transaction");
 
         await Assert.That(world.Texts).IsEmpty();
     }
@@ -273,7 +275,8 @@ public sealed class StatelessGetAndRefreshTests
 
         await Assert
             .That(async () => await session.Refresh(api, crate, LockMode.Force))
-            .Throws<InvalidOperationException>();
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("LockMode.Force");
 
         await Assert
             .That(async () => await session.Refresh(api, crate, (LockMode)99))
@@ -281,8 +284,38 @@ public sealed class StatelessGetAndRefreshTests
 
         await Assert
             .That(async () => await session.Refresh(api, crate, LockMode.Upgrade))
-            .Throws<InvalidOperationException>();
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("begin a transaction");
 
         await Assert.That(world.Texts).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task RefreshLeavesInstanceUntouchedWhenRowConverterFails(SessionApi api)
+    {
+        var world = new StatelessWorld();
+
+        world.ReturnsTallies((5, "after", "BAD", 9, 44));
+
+        await using var session = world.Open();
+        var oldDepot = new Depot(10, "OldDepot");
+        var tally = new Tally(5, "before", new StrictCode("OK")) { Version = 3 };
+
+        tally.StoreIn(oldDepot);
+
+        await Assert
+            .That(async () => await session.Refresh(api, tally))
+            .Throws<FormatException>()
+            .WithMessageContaining("BAD");
+
+        await Assert.That(tally.Title).IsEqualTo("before");
+        await Assert.That(tally.Code).IsEqualTo(new StrictCode("OK"));
+        await Assert.That(tally.Version).IsEqualTo(3);
+        await Assert.That(tally.Depot.IsLoaded).IsTrue();
+        await Assert.That(tally.Depot.Key).IsEqualTo(10);
+        await Assert.That(tally.Depot.Target).IsSameReferenceAs(oldDepot);
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
     }
 }

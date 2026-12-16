@@ -798,9 +798,8 @@ internal sealed class Session
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
 
     // No mode yet: a query without an explicit SetReadOnly reads in the session's DefaultReadOnly
-    // as it is when the query runs, not when AddEntity is called, so the query resolves its own
-    // through ExplicitReadMode each time it runs (Prepare). The rows carry the placeholder
-    // NoPromotion until then.
+    // as it is when the query runs, not when AddEntity is called, so Prepare resolves the mode
+    // through this session as IReadModeSource each time it executes.
     ISQLQuery<TEntity> IEntityRowsSource.EntityQueryOf<TEntity>(
         DbCommand command,
         EntityRefresh refresh,
@@ -811,7 +810,7 @@ internal sealed class Session
             _trackers.For<TEntity>(),
             _trackers.ColumnMapsOf<TEntity>(),
             command.CommandText,
-            ReadMode.NoPromotion
+            (IReadModeSource)this
         ).Refreshing(refresh);
 
         return new SqlEntityQuery<TEntity, EntityRows<TEntity>>(this, command, rows, readOnly);
@@ -822,7 +821,7 @@ internal sealed class Session
         string commandText
     ) => transformer.CreateReader(_catalog, commandText);
 
-    QueryExecution IFlushingQueryOrigin.ExecutionFor(StatementKind kind) =>
+    QueryExecution IQueryOrigin.ExecutionFor(StatementKind kind) =>
         _flushPolicy.ExecutionFor(kind, InUserTransaction);
 
     ValueTask IFlushTarget.FlushAsync(CancellationToken cancellationToken) =>

@@ -92,6 +92,16 @@ public sealed class StatelessCollectionAndReferenceTests
 
         using var tracked = world.Factory.OpenSession();
 
+        var syncInitializeFailure = await Assert
+            .That(() => tracked.Initialize(crate.Slats))
+            .Throws<ArgumentException>();
+        await Assert.That(syncInitializeFailure!.Message).Contains("belongs to another session");
+
+        var asyncInitializeFailure = await Assert
+            .That(async () => await tracked.InitializeAsync(crate.Slats))
+            .Throws<ArgumentException>();
+        await Assert.That(asyncInitializeFailure!.Message).Contains("belongs to another session");
+
         tracked.Delete(crate);
         tracked.Flush();
 
@@ -174,6 +184,7 @@ public sealed class StatelessCollectionAndReferenceTests
     )
     {
         var world = new StatelessWorld();
+        var hydrated = PersistenceLog.CaptureHydrated();
 
         world.ReturnsCrates((1, "c1", 1, 10), (2, "c2", 1, 999));
         world.ReturnsDepots((10, "North"));
@@ -191,6 +202,40 @@ public sealed class StatelessCollectionAndReferenceTests
         await Assert.That(failure.Identifier).IsEqualTo(999);
         await Assert.That(captured).IsNull();
         await Assert.That(world.Texts).Count().IsEqualTo(2);
+
+        await Assert.That(hydrated).Count().IsEqualTo(2);
+        var firstOwner = (Crate)hydrated[0];
+        var secondOwner = (Crate)hydrated[1];
+
+        await Assert.That(firstOwner.Depot.IsLoaded).IsFalse();
+        await Assert.That(firstOwner.Depot.HasValue).IsTrue();
+        await Assert.That(firstOwner.Depot.Key).IsEqualTo(10);
+        await Assert.That(secondOwner.Depot.IsLoaded).IsFalse();
+        await Assert.That(secondOwner.Depot.Key).IsEqualTo(999);
+
+        var shipmentHydrated = PersistenceLog.CaptureHydrated();
+
+        world.ReturnsShipments((7, "SHP-7", 10, 999));
+        world.ReturnsDepots((10, "Hub"));
+        world.ReturnsNoRows("id", "name");
+
+        await Assert
+            .That(async () =>
+                await session
+                    .Query<Shipment>()
+                    .Fetch(ShipmentAssociations.Origin)
+                    .Fetch(ShipmentAssociations.Destination)
+                    .List(api)
+            )
+            .Throws<ObjectNotFoundException>();
+
+        await Assert.That(shipmentHydrated).Count().IsEqualTo(1);
+        var shipment = (Shipment)shipmentHydrated[0];
+
+        await Assert.That(shipment.Origin.IsLoaded).IsFalse();
+        await Assert.That(shipment.Origin.Key).IsEqualTo(10);
+        await Assert.That(shipment.Destination.IsLoaded).IsFalse();
+        await Assert.That(shipment.Destination.Key).IsEqualTo(999);
     }
 
     [Test]

@@ -20,5 +20,8 @@ internal readonly struct UntrackedOrderedRows<TEntity>(UntrackedEntities<TEntity
 
     public TEntity Read(DbDataReader dataReader) => reader.HydrateOrdered(dataReader);
 
+    public bool IsSameEntity(TEntity first, TEntity candidate) =>
+        reader.HasSameIdentity(first, candidate);
+
     public void End() { }
 }

@@ -12,9 +12,11 @@ namespace Torpor.Sessions;
 
 /// <summary>
 /// A session without a unit of work (ADR-0033), for bulk work: no identity map, no snapshot, no
-/// dirty check, no cascade. <see cref="Insert{TEntity}(TEntity)"/>,
-/// <see cref="Update{TEntity}(TEntity)"/> and <see cref="Delete{TEntity}(TEntity)"/> each send their
-/// statement before they return, and nothing is pending afterwards.
+/// dirty check, no cascade. Writes (<see cref="Insert{TEntity}(TEntity)"/>,
+/// <see cref="Update{TEntity}(TEntity)"/>, <see cref="Delete{TEntity}(TEntity)"/>) execute their
+/// statement before returning, and reads (<see cref="Get{TEntity, TId}(TId)"/>,
+/// <see cref="Refresh{TEntity}(TEntity)"/>, <see cref="Query{TEntity}"/>,
+/// <see cref="CreateSQLQuery"/>) hydrate fresh untracked instances on every call without flushing.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -23,27 +25,40 @@ namespace Torpor.Sessions;
 /// converter) throws <see cref="InvalidOperationException"/>.
 /// </para>
 /// <para>
-/// Without a transaction of its own every write commits on its own. A write the server rejected,
-/// and a write that found no row, leave the session <see cref="SessionState.Open"/> with the
-/// instance as it was (an unset tenant, filled before the statement, stays filled); a write whose
-/// outcome is unknown (a lost connection, a timeout after the statement was sent, or a provider that
-/// reports no row count) leaves it <see cref="SessionState.Faulted"/>: the job must dispose it and
-/// re-read what it needs. Inside a transaction begun by <see cref="BeginTransaction"/> a failed write
-/// makes the transaction rollback-only, and a rollback leaves the session open; instances written
-/// inside a transaction that rolls back keep what the session did to them (an advanced version, a
-/// stored generated version, a filled tenant), so a job that retries re-reads them first. Over a
-/// supplied transaction (ADR-0018) a failed write faults the session and the application rolls back.
+/// <b>Reads and data aliasing.</b> Every read queries the database without consulting any cache
+/// and returns new untracked instances, so two reads of one row yield two distinct objects and code
+/// must compare identifiers rather than references. Collections receive detached uninitialized bags
+/// whose first read or <c>Add</c> throws <see cref="LazyInitializationException"/>, and many-to-one
+/// references stay unloaded unless eagerly loaded with <see cref="ICriteria{TEntity}.Fetch"/>.
 /// </para>
 /// <para>
-/// The async writes follow <see cref="ISession"/>'s rule: every usage error (a null entity, an unmapped
-/// type, a refusal of the write, a tenant that is not the session's, a call while a statement
-/// executes, a disposed or faulted session) throws from the call, because the entity is admitted
-/// before the task is returned; every other failure faults the returned task. A cancelled token
-/// returns a cancelled task and sends and fills nothing.
+/// <b>Transactions and failures.</b> Without a transaction of its own every write commits on its
+/// own and reads execute directly. A failed read, a write the server rejected, and a write that
+/// found no row leave the session <see cref="SessionState.Open"/> with written instances as they were
+/// (an unset tenant, filled before a write statement, stays filled); a write whose outcome is
+/// unknown (a lost connection, a timeout after the statement was sent, or a provider that reports no
+/// row count) leaves it <see cref="SessionState.Faulted"/>: the job must dispose it and re-read what
+/// it needs. Inside a transaction begun by <see cref="BeginTransaction"/> a failed driver call on a
+/// read or write makes the transaction rollback-only, and a rollback leaves the session open;
+/// instances written inside a transaction that rolls back keep what the session did to them (an
+/// advanced version, a stored generated version, a filled tenant), so a job that retries re-reads
+/// them first. Over a supplied transaction (ADR-0018) any failed database call (write or read)
+/// faults the session (<see cref="SessionState.Faulted"/>) and the application rolls back.
 /// </para>
 /// <para>
-/// Collections are ignored: a write neither inserts nor deletes their members. References are
-/// written as the foreign key they hold and never cascaded, so a job writes parents before children.
+/// <b>Asynchronous errors.</b> Both async reads and async writes follow <see cref="ISession"/>'s
+/// rule: every usage error (a null argument, an unmapped entity or mismatched identifier type, a
+/// refused write or unsupported <see cref="LockMode"/>, a row lock outside a user transaction, a
+/// tenant mismatch on a write or an explicit global session reading a tenanted entity, a call while
+/// a statement executes, or a disposed or faulted session) throws from the call before a task is
+/// returned; every other failure (including statement preparation failures during async reads and
+/// any driver, tenant-row verification, or hydration error) faults the returned task. A cancelled
+/// token returns a cancelled task and sends and fills nothing.
+/// </para>
+/// <para>
+/// Collections are ignored on writes: neither inserts nor deletes cascade to their members.
+/// References are written as the foreign key they hold and never cascaded, so a job writes parents
+/// before children.
 /// </para>
 /// </remarks>
 public interface IStatelessSession : IDisposable, IAsyncDisposable
@@ -140,8 +155,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// <param name="entity">The instance to refresh.</param>
     /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
     /// <exception cref="ObjectNotFoundException">No row with the entity's identifier is visible to the session.</exception>
+    /// <exception cref="TenantMismatchException">The row returned for <paramref name="entity"/> belongs to another tenant.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The entity type is not mapped, a statement of the session is executing, or the session must be
+    /// The entity type is not mapped, the session is an explicit global session refreshing a
+    /// tenant-scoped entity, a statement of the session is executing, or the session must be
     /// discarded.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>

@@ -208,6 +208,29 @@ public sealed class CriteriaSessionTests
         await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
     }
 
+    [Test]
+    public async Task CountAsyncThrowsSynchronouslyOnParameterBindingFailure()
+    {
+        var (driver, session) = Open();
+        using var owned = session;
+        session.FlushMode = FlushMode.Manual;
+
+        var column = Column<Widget, string>.Generated(WidgetPersistence.Shape, 0, (_, _) =>
+            throw new FormatException("Converter rejected parameter.")
+        );
+
+        var query = session.Query<Widget>().Where(column.Eq("A"));
+
+        await Assert
+            .That(() =>
+            {
+                _ = query.CountAsync().AsTask();
+            })
+            .Throws<FormatException>();
+        await Assert.That(driver.Events).IsEqualTo("");
+        await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
+    }
+
     private static (ScriptedDriver Driver, ISession Session) Open()
     {
         var driver = new ScriptedDriver();

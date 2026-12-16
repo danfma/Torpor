@@ -116,13 +116,31 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
     public ValueTask<long> CountAsync(
         CriteriaDefinition<TEntity> definition,
         CancellationToken cancellationToken
-    ) =>
-        CriteriaCommandBuilder.CountAsync(
-            origin,
-            dialect,
-            binder,
-            reader,
-            definition,
-            cancellationToken
-        );
+    )
+    {
+        EnsureRunnable();
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<long>(cancellationToken);
+        }
+
+        if (
+            !CriteriaCommandBuilder.TryPrepare(
+                origin,
+                dialect,
+                binder,
+                reader,
+                definition,
+                definition.Count,
+                out var command,
+                out var failure
+            )
+        )
+        {
+            return ValueTask.FromException<long>(failure);
+        }
+
+        return CriteriaCommandBuilder.RunCountAsync(origin, command, cancellationToken);
+    }
 }

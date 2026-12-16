@@ -100,10 +100,13 @@ public interface ICriteria<TEntity>
     )]
     ICriteria<TEntity> SetReadOnly(bool readOnly);
 
-    /// <summary>Returns tracked entities in database row order.</summary>
+    /// <summary>
+    /// Returns matching entities in database row order: tracked by an <see cref="ISession"/>, or
+    /// fresh untracked instances on an <see cref="IStatelessSession"/>.
+    /// </summary>
     IList<TEntity> List();
 
-    /// <summary>Returns tracked entities asynchronously.</summary>
+    /// <summary>Returns matching entities asynchronously; see <see cref="List"/>.</summary>
     ValueTask<IList<TEntity>> ListAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Returns null, one instance, or throws for distinct instances.</summary>

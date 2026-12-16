@@ -18,7 +18,7 @@ namespace Torpor.Sessions.Stateless;
 internal sealed class StatelessReferenceFetch<TEntity, TTarget, TId>(
     ReferenceField<TEntity, TTarget, TId> field,
     StatelessReferenceTargets targets,
-    StatelessReaders readers,
+    UntrackedEntities<TTarget, TId> targetReader,
     TenantIdentifier? tenant
 ) : FetchedAssociation
     where TEntity : class
@@ -69,7 +69,6 @@ internal sealed class StatelessReferenceFetch<TEntity, TTarget, TId>(
 
     private ReferenceResolution<TEntity, TTarget, TId> Resolve(IReadOnlyList<object> parents)
     {
-        _ = readers.For<TTarget, TId>();
         var resolution = new ReferenceResolution<TEntity, TTarget, TId>(parents.Count);
 
         foreach (var parent in parents)
@@ -89,7 +88,7 @@ internal sealed class StatelessReferenceFetch<TEntity, TTarget, TId>(
 
     private void Complete(ReferenceResolution<TEntity, TTarget, TId> resolution, List<TTarget> rows)
     {
-        if (!resolution.Complete(rows, readers.For<TTarget, TId>(), out var unanswered))
+        if (!resolution.Complete(rows, targetReader, out var unanswered))
         {
             throw NotFound(unanswered);
         }

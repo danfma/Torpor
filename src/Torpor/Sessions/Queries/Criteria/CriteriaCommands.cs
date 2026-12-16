@@ -98,13 +98,16 @@ internal readonly struct CriteriaCommands<TEntity>(
     public ValueTask<long> CountAsync(
         CriteriaDefinition<TEntity> definition,
         CancellationToken cancellationToken
-    ) =>
-        CriteriaCommandBuilder.CountAsync(
-            origin,
-            dialect,
-            binder,
-            tracker,
-            definition,
-            cancellationToken
-        );
+    )
+    {
+        EnsureRunnable();
+
+        return cancellationToken.IsCancellationRequested
+            ? ValueTask.FromCanceled<long>(cancellationToken)
+            : CriteriaCommandBuilder.RunCountAsync(
+                origin,
+                Prepare(definition, definition.Count),
+                cancellationToken
+            );
+    }
 }

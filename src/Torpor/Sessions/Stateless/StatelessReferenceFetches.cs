@@ -18,5 +18,10 @@ internal sealed class StatelessReferenceFetches(
         where TEntity : class
         where TTarget : class
         where TId : notnull, IEquatable<TId> =>
-        new StatelessReferenceFetch<TEntity, TTarget, TId>(field, targets, readers, tenant);
+        new StatelessReferenceFetch<TEntity, TTarget, TId>(
+            field,
+            targets,
+            readers.For<TTarget, TId>(),
+            tenant
+        );
 }

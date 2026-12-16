@@ -160,7 +160,7 @@ internal sealed class SqlEntityQuery<TEntity, TRows> : ISQLQuery<TEntity>
     {
         var rows = _rows;
 
-        rows.Prepare(_origin, staged, _readOnly);
+        rows.Prepare(staged, _readOnly);
 
         return rows;
     }

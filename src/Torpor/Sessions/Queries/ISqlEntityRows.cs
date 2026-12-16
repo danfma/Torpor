@@ -9,8 +9,7 @@ internal interface ISqlEntityRows<TEntity> : IEntityRows<TEntity>
     where TEntity : class
 {
     /// <summary>Applies the run-time read options resolved when a native entity query executes.</summary>
-    /// <param name="origin">The session running the query.</param>
     /// <param name="staged">Whether the call stages its new entities.</param>
     /// <param name="readOnly">The query's explicit read-only setting, if any.</param>
-    void Prepare(IQueryOrigin origin, bool staged, bool? readOnly);
+    void Prepare(bool staged, bool? readOnly);
 }

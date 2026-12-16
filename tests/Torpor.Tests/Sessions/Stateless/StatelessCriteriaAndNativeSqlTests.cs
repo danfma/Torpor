@@ -97,12 +97,14 @@ public sealed class StatelessCriteriaAndNativeSqlTests
         // List and UniqueResult with a lock outside a transaction throw before sending SQL.
         await Assert
             .That(async () => await session.Query<Crate>().SetLockMode(LockMode.Upgrade).List(api))
-            .Throws<InvalidOperationException>();
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("begin a transaction");
         await Assert
             .That(async () =>
                 await session.Query<Crate>().SetLockMode(LockMode.UpgradeNoWait).UniqueResult(api)
             )
-            .Throws<InvalidOperationException>();
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("begin a transaction");
 
         // LockMode.None clears a previously applied lock.
         world.ReturnsNoRows("id", "title", "version", "depot_id");
@@ -340,6 +342,73 @@ public sealed class StatelessCriteriaAndNativeSqlTests
             )
             .IsTrue();
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task UniqueResultMatchesUntrackedRowsByIdentifierWhileListReturnsDistinctInstances(
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld();
+
+        world.ReturnsCrates((1, "first-row", 1, null), (1, "second-row", 1, null));
+        world.ReturnsCrates((1, "first-listed", 1, null), (1, "second-listed", 1, null));
+        world.ReturnsCrates((1, "criteria-first", 1, null), (1, "criteria-second", 1, null));
+        world.ReturnsCrates((1, "first", 1, null), (2, "second", 1, null));
+
+        await using var session = world.Open();
+
+        var nativeUnique = await session
+            .CreateSQLQuery($"SELECT id, title, version, depot_id FROM crates")
+            .AddEntity<Crate>()
+            .UniqueResult(api);
+
+        await Assert.That(nativeUnique).IsNotNull();
+        await Assert.That(nativeUnique!.Id).IsEqualTo(1);
+        await Assert.That(nativeUnique.Title).IsEqualTo("first-row");
+
+        var nativeListed = await session
+            .CreateSQLQuery($"SELECT id, title, version, depot_id FROM crates")
+            .AddEntity<Crate>()
+            .List(api);
+
+        await Assert.That(nativeListed).Count().IsEqualTo(2);
+        await Assert.That(nativeListed[0].Id).IsEqualTo(1);
+        await Assert.That(nativeListed[1].Id).IsEqualTo(1);
+        await Assert.That(nativeListed[1]).IsNotSameReferenceAs(nativeListed[0]);
+
+        var criteriaUnique = await session.Query<Crate>().UniqueResult(api);
+
+        await Assert.That(criteriaUnique).IsNotNull();
+        await Assert.That(criteriaUnique!.Id).IsEqualTo(1);
+        await Assert.That(criteriaUnique.Title).IsEqualTo("criteria-first");
+
+        await Assert
+            .That(async () =>
+                await session
+                    .CreateSQLQuery($"SELECT id, title, version, depot_id FROM crates")
+                    .AddEntity<Crate>()
+                    .UniqueResult(api)
+            )
+            .Throws<NonUniqueResultException>();
+    }
+
+    [Test]
+    public async Task AddEntityForUnmappedEntityDisposesPreparedCommand()
+    {
+        var world = new StatelessWorld();
+        await using var session = world.Open();
+
+        await Assert
+            .That(() => session.CreateSQLQuery($"SELECT 1").AddEntity<UnmappedEntity>())
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(world.Driver.CommandsDisposed).IsEqualTo(1);
+        await Assert.That(world.Texts).IsEmpty();
+    }
+
+    private sealed class UnmappedEntity;
 
     private sealed class DecoratingStatelessSession(IStatelessSession inner) : IStatelessSession
     {

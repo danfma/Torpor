@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Tracking;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
 
