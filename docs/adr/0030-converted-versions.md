@@ -1,23 +1,30 @@
 # ADR-0030: Converted and nullable versions, and `uint` as a provider type
 
-- **Status:** Proposed. Decisions 1 and 2 (#91) are implemented on branch
-  `feat/version-value-objects` (2026-12-11); Decisions 3 to 6 (#90) are not built yet.
-- **Date:** 2026-12-11
+- **Status:** Accepted. Decisions 1 and 2 (#91, #92) merged on `main` in #114 (`fefaaef`);
+  Decisions 3 to 7 (#90) are approved by the owner (2026-12-16) and being implemented on branch
+  `feat/converted-versions`.
+- **Date:** 2026-12-11 (updated 2026-12-16)
 - **Issues:** #90 (a value-object row version), #91 (`uint` and `uint?` as provider scalars). #92
   (`EntityRefresh.Version` and a same-member native write) is decided in
   [ADR-0023](0023-session-context-and-repositories.md), Amendment 2, note 1, and only touches this
   ADR where a refresh reads a converted version (Decision 5).
-- **Authority.** Owner decisions of 2026-12-11:
-  - **#90:** `Version<T>` accepts a converter, and a nullable version means "not persisted yet":
-    Torpor fills it after the `INSERT` (the generated `xmin`) or gives it the initial counter.
-  - **#91:** `uint` and `uint?` join the core provider set (ADR-0006, Decision 4), and the tests
-    that used `uint?` as the "unsupported type" example move to another type.
-  - **#91, schema validation:** a `uint` member is accepted on an `xid` column only (open question
-    6, answered "só xid").
-  - **#92:** keep the behaviour and document it (ADR-0023).
-
-  Everything else below is the implementer's recommended default, marked **(default)**, and is
-  listed under *Open for the owner*.
+- **Authority.**
+  - Owner decisions of **2026-12-11**:
+    - **#90:** `Version<T>` accepts a converter, and a nullable version means "not persisted yet":
+      Torpor fills it after the `INSERT` (the generated `xmin`) or gives it the initial counter.
+    - **#91:** `uint` and `uint?` join the core provider set (ADR-0006, Decision 4), and the tests
+      that used `uint?` as the "unsupported type" example move to another type.
+    - **#91, schema validation:** a `uint` member is accepted on an `xid` column only (open
+      question 6, answered "só xid"), and `uint` binds as `xid` (open question 3).
+    - **#92:** keep the behaviour and document it (ADR-0023).
+  - Owner decisions of **2026-12-16** (#90):
+    - **Open question 1:** a null counter inserts with the seed `1`.
+    - **Open question 2:** the lifted form takes three type arguments,
+      `ConvertedBy<TConverter, TDomain, TProvider>()`, in `NullableColumnConversion`, as on fields;
+      no C# 14 extension block.
+    - **Open question 4:** a converted version's domain is a struct only (nullable or not).
+    - **Open question 5:** a nullable version without a converter (`int?`, `long?`, `uint?`) is
+      allowed with the same meaning of null.
 - **Amends:**
   - [ADR-0016](0016-database-generated-version.md): Decision 1 (`VersionMapping<T>` gains
     `ConvertedBy`, and `Version<T>` loses `where T : struct`), Decision 6 (TORP0056 and TORP0038
@@ -161,24 +168,27 @@ Version<int?>("_version");
   Removing a constraint breaks no caller.
 - **`VersionMapping<TVersion>.ConvertedBy<TConverter, TProvider>()`** for a non-nullable version,
   where `TConverter : IValueConverter<TVersion, TProvider>`, like `ColumnMapping<T>.ConvertedBy`.
-- **The lifted form for a nullable version** (default):
+- **The lifted form for a nullable version** (owner, 2026-12-16):
   `NullableColumnConversion.ConvertedBy<TConverter, TDomain, TProvider>(this VersionMapping<TDomain?>)`
   with `where TDomain : struct`, the form a nullable field uses. The owner's sketch,
   `ConvertedBy<RowVersionConverter, uint>()` on a `RowVersion?`, cannot be constrained to the
-  underlying type in C#; it would need either a C# 14 extension block or an unconstrained converter
-  checked only by the generator. The instance form on a nullable version is TORP0021, as on a field.
+  underlying type in C#: compiling both C# 14 extension-block variants fails — with the instance
+  `ConvertedBy` present the compiler raises `CS0311`, and with both forms as extensions it raises
+  `CS1061`. Leaving the converter unconstrained to avoid this would defeat compile-time checking. The
+  instance form on a nullable version is TORP0021, as on a field.
 - The modifiers chain in any order; each one at most once (TORP0013).
-- **Which types a version takes** (default for every row but the first):
+- **Which types a version takes** (owner, 2026-12-16):
 
   | Kind | Without a converter | With a converter |
   |---|---|---|
   | Counter (no `Generated`, or `Never`) | `int`, `long`, `int?`, `long?` | a struct `T` or `T?` whose converter stores `int` or `long` |
   | Generated (`Always`, column `xmin`) | `uint`, `uint?` | a struct `T` or `T?` whose converter stores `uint` |
 
-  **A converted version's domain is a struct** (default): the owner's case, and a value type's
-  equality is its value's (a class would compare by reference unless it overrides `Equals`, and a
-  locked read compares versions). **A nullable version without a converter** (`uint?`, `int?`) is
-  allowed (default): the meaning of null is the same whether or not a converter is named.
+  **A converted version's domain is a struct** (owner, 2026-12-16): the owner's case, and a value
+  type's equality is its value's (a class would compare by reference unless it overrides `Equals`,
+  and a locked read compares versions). **A nullable version without a converter** (`uint?`, `int?`,
+  `long?`) is allowed (owner, 2026-12-16): the meaning of null is the same whether or not a
+  converter is named.
 - The converter's domain registers in `AddTo` like any converter's (`AddStructConversion`), so
   `RowVersion` and `RowVersion?` bind in `[Sql]` holes and read as scalars and DTO members. A counter
   version, converted or not, is in `<Entity>Columns` with its domain type, like a converted field; a
@@ -191,7 +201,7 @@ Torpor never stores NULL in a version column.
 | Case | Behaviour |
 |---|---|
 | Insert, generated version | Unchanged: the column is not inserted, and after the flush is accepted the member holds the returned value, through the converter. |
-| Insert, counter, member null | The `INSERT` writes the seed **`1`** (default; NHibernate's seed for a null `unsaved-value`), and after the flush is accepted the member holds the seed, through the converter. Before acceptance nothing reaches the entity, so a failed flush leaves it null. |
+| Insert, counter, member null | The `INSERT` writes the seed **`1`** (owner, 2026-12-16; NHibernate's seed for a null `unsaved-value`), and after the flush is accepted the member holds the seed, through the converter. Before acceptance nothing reaches the entity, so a failed flush leaves it null. |
 | Insert, counter, member set | Unchanged (ADR-0010): the `INSERT` writes the member's value. |
 | Update, delete, `LockMode.Force`, the owner's version-only update, with the member null | The predicate binds a NULL of the provider type (and the counter's next value is NULL too), which matches no row: `StaleObjectStateException`, as for an instance that never went through a flush (ADR-0016, Decision 5; ADR-0007). |
 | A locked read of a tracked entity whose version is null | Its version does not match the row's: stale, as for any other mismatch (ADR-0020). |
@@ -278,14 +288,18 @@ TORP0122 and TORP0123 are mapping-generator errors in `src/Torpor.Generators/Ana
 ## Open for the owner
 
 1. **The seed of a null counter is `1`** (NHibernate). `0` would match ADR-0010's "the member's
-   current value, `0` by default".
+   current value, `0` by default". *Decided by the owner (2026-12-16): `1`.*
 2. **The lifted form takes three type arguments** (`ConvertedBy<RowVersionConverter, RowVersion,
-   uint>()`), as on a nullable field. The owner's two-argument sketch needs a C# 14 extension block
-   (and a generator that reads one) or a converter left unconstrained.
-3. **`uint` binds as `xid`** (Decision 2); `oid` is the alternative.
+   uint>()`), as on a nullable field. Both C# 14 extension-block variants for the two-argument
+   sketch fail to compile (`CS0311` with the instance `ConvertedBy` present; `CS1061` with both
+   forms as extensions), and leaving the converter unconstrained is rejected. *Decided by the owner
+   (2026-12-16): three type arguments in `NullableColumnConversion`, no extension block.*
+3. **`uint` binds as `xid`** (Decision 2); `oid` is the alternative. *Decided with #91 (#114,
+   2026-12-11): `xid`.*
 4. **A converted version's domain must be a struct**; a class could be allowed if versions were
-   compared in the provider type.
+   compared in the provider type. *Decided by the owner (2026-12-16): struct only.*
 5. **A nullable version without a converter** (`uint?`, `int?`, `long?`) is allowed with the same
-   meaning of null; the owner asked only for the converted form.
+   meaning of null; the owner asked only for the converted form. *Decided by the owner (2026-12-16):
+   allowed.*
 6. **Schema validation accepts `uint` on `xid` only** (was `xid`, `oid`, `cid`). *Decided by the
-   owner (2026-12-11): `xid` only.*
+   owner (2026-12-11): `xid` only; shipped in #114.*
