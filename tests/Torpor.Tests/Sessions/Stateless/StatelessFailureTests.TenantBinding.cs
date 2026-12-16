@@ -12,13 +12,19 @@ namespace Torpor.Tests.Sessions.Stateless;
 /// The tenant is verified again when a write is bound (ADR-0033, Decision 2), as a flush does
 /// (<c>TenantOperations.WriteBinding</c>): the references a call holds are frozen at admission, the
 /// state of the entities is not, and a converter, or another thread, can change it before the write
-/// is bound. A foreign value never reaches the database.
+/// is bound. The tenant is verified immediately before each entity is bound, so a foreign (or unset)
+/// value present at that moment is never sent; a change made while that same entity is being bound is
+/// not covered, as in the flush of an <c>ISession</c>.
 /// </summary>
 public sealed partial class StatelessFailureTests
 {
     private static readonly string ForeignTenantCall = $"Add<Guid>({StatelessWorld.Foreign})";
 
     private static readonly string ForeignParentCall = "Add<Int32>(9)";
+
+    private static readonly string NoTenantCall = $"Add<Guid>({Guid.Empty})";
+
+    private const string DuringWriteBinding = "during write binding";
 
     [Test]
     [MatrixDataSource]
@@ -45,7 +51,8 @@ public sealed partial class StatelessFailureTests
 
         await Assert
             .That(async () => await scene.Session.Run(api, many, baskets))
-            .Throws<TenantMismatchException>();
+            .Throws<TenantMismatchException>()
+            .WithMessageContaining(DuringWriteBinding);
 
         await AssertRefusedAtBinding(world, scene, place, api, ForeignTenantCall);
     }
@@ -76,7 +83,8 @@ public sealed partial class StatelessFailureTests
 
         await Assert
             .That(async () => await scene.Session.Run(api, many, items))
-            .Throws<TenantMismatchException>();
+            .Throws<TenantMismatchException>()
+            .WithMessageContaining(DuringWriteBinding);
 
         await AssertRefusedAtBinding(world, scene, place, api, ForeignParentCall);
     }
@@ -100,9 +108,65 @@ public sealed partial class StatelessFailureTests
 
         await Assert
             .That(async () => await Run(scene.Session, api, write, basket))
-            .Throws<TenantMismatchException>();
+            .Throws<TenantMismatchException>()
+            .WithMessageContaining(DuringWriteBinding);
 
         await AssertRefusedAtBinding(world, scene, place, api, ForeignTenantCall);
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task ATenantThatGoesBackToUnsetBeforeALaterElementIsBoundIsRefusedNotFilledAgain(
+        [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
+        [Matrix(WriteBatching.None, WriteBatching.InTransaction, WriteBatching.Atomic)]
+            WriteBatching batching,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld(tenanted: true, batching: batching);
+        await using var scene = await StatelessScene.Open(world, place, api);
+        var baskets = new[]
+        {
+            TenantBasket.Create(1),
+            TenantBasket.Create(2),
+            TenantBasket.Create(3),
+        };
+
+        // Admission filled every tenant; the second one is unset again when it is bound.
+        world.Binder.WhileBinding = () => baskets[1].Tenant = Guid.Empty;
+
+        await Assert
+            .That(async () => await scene.Session.Run(api, many, baskets))
+            .Throws<TenantMismatchException>()
+            .WithMessageContaining(DuringWriteBinding);
+
+        await AssertRefusedAtBinding(world, scene, place, api, NoTenantCall);
+        await Assert.That(baskets[1].Tenant).IsEqualTo(Guid.Empty);
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task ATenantThatGoesBackToUnsetBeforeASingleEntityIsBoundIsRefused(
+        [Matrix(Write.Insert, Write.Update, Write.Delete)] Write write,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld(tenanted: true);
+        await using var scene = await StatelessScene.Open(world, place, api);
+        var basket = TenantBasket.Create(1);
+
+        world.Driver.BeforeCommandCreation = () => basket.Tenant = Guid.Empty;
+
+        await Assert
+            .That(async () => await Run(scene.Session, api, write, basket))
+            .Throws<TenantMismatchException>()
+            .WithMessageContaining(DuringWriteBinding);
+
+        await AssertRefusedAtBinding(world, scene, place, api, NoTenantCall);
     }
 
     /// <summary>

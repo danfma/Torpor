@@ -34,7 +34,10 @@ internal sealed class StatelessWriteSender : IWriteTarget
     /// <param name="writeExecutions">The executions the provider's batching picks from.</param>
     /// <param name="connection">The session's connection.</param>
     /// <param name="discard">Discards the session, when a commit or a rollback leaves an unknown outcome.</param>
-    /// <param name="transactions">The session, which says whether the user's transaction is current.</param>
+    /// <param name="transactions">
+    /// The session, which gives the user's transaction as it stands: the sender reads it to choose how
+    /// a call runs, and reports a failure inside it through the transaction it gives.
+    /// </param>
     public StatelessWriteSender(
         DatabaseProvider provider,
         WriteExecutionFactory writeExecutions,

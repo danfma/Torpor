@@ -253,6 +253,7 @@ public sealed class StatelessMultipleElementsTests
         var failure = ThrownByTheCall(() => StartOf(session, SessionApi.Async, many, entities));
 
         await Assert.That(failure).IsNotNull();
+        await Assert.That(failure!.GetType()).IsEqualTo(ExpectedAtAdmission(refused));
         await Assert.That(world.Driver.Events).IsEqualTo("");
     }
 
@@ -676,6 +677,15 @@ public sealed class StatelessMultipleElementsTests
     }
 
     private static bool NoTenant(TenantBasket basket) => basket.Tenant == Guid.Empty;
+
+    private static Type ExpectedAtAdmission(Admission refused) =>
+        refused switch
+        {
+            Admission.Enumerator => typeof(FormatException),
+            Admission.Count => typeof(InvalidOperationException),
+            Admission.Tenant => typeof(TenantMismatchException),
+            _ => typeof(ArgumentException),
+        };
 
     private static IReadOnlyCollection<Crate> Reporting(bool isList, int reported) =>
         isList

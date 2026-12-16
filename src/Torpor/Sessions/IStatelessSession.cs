@@ -45,9 +45,12 @@ namespace Torpor.Sessions;
 /// <para>
 /// A call works on the entities it was given, not on copies of them: they must not be changed until
 /// the call returns, or its task completes. A change made meanwhile (a converter, another thread) may
-/// be written. The tenant is the exception, which is verified again when each write is bound: an
-/// entity that belongs to another tenant by then, or that holds a reference to a parent of another
-/// tenant, is refused with <see cref="TenantMismatchException"/> before its value is bound.
+/// be written. The tenant is the exception: it is verified immediately before each entity is bound, and
+/// an entity that has no tenant or another one at that moment, or that holds a reference to a parent of
+/// another tenant, is refused with <see cref="TenantMismatchException"/>, so a foreign value present
+/// then is never sent. A change made while that same entity is being bound (by a converter of one of its
+/// own columns) is not covered, as in the flush of an <see cref="ISession"/>. In the async forms this
+/// refusal faults the task, unlike the refusal at admission, which throws from the call.
 /// </para>
 /// <para>
 /// <see cref="InsertMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>,
@@ -78,11 +81,11 @@ namespace Torpor.Sessions;
 /// The references of the collection are copied once, through its enumerator, when the call begins,
 /// and the call verifies, binds and accepts only that copy: elements added, removed or replaced
 /// afterwards have no effect on it, whether the change comes from another thread or from a
-/// converter. The entities themselves are not copied (see above). A collection whose enumeration gives another number of elements than its
-/// <c>Count</c> reports, or that reports a negative count, is refused with
-/// <see cref="InvalidOperationException"/> before anything is sent. An exception its enumerator
-/// throws is thrown by the call itself, in the async forms too. The copy costs one reference per
-/// row, in memory rented from a pool and given back when the call ends.
+/// converter. The entities themselves are not copied (see above). A collection whose enumeration
+/// gives another number of elements than its <c>Count</c> reports, or that reports a negative count,
+/// is refused with <see cref="InvalidOperationException"/> before anything is sent. An exception its
+/// enumerator throws is thrown by the call itself, in the async forms too. The copy costs one
+/// reference per row, in memory rented from a pool and given back when the call ends.
 /// </para>
 /// <para>
 /// Collections are ignored: a write neither inserts nor deletes their members. References are
@@ -125,7 +128,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Inserts a row now, asynchronously; see <see cref="Insert{TEntity}(TEntity)"/>.</summary>
-    /// <remarks>What admission refuses throws from the call, every later failure faults the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
@@ -164,7 +170,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Updates a row now, asynchronously; see <see cref="Update{TEntity}(TEntity)"/>.</summary>
-    /// <remarks>What admission refuses throws from the call, every later failure faults the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
@@ -190,7 +199,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Deletes a row now, asynchronously; see <see cref="Delete{TEntity}(TEntity)"/>.</summary>
-    /// <remarks>What admission refuses throws from the call, every later failure faults the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
@@ -224,7 +236,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Inserts many rows now, asynchronously; see <see cref="InsertMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>.</summary>
-    /// <remarks>What admission refuses throws from the call, every later failure faults the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entities">The entities.</param>
     /// <param name="cancellationToken">Cancels the statements.</param>
@@ -263,7 +278,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Updates many rows now, asynchronously; see <see cref="UpdateMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>.</summary>
-    /// <remarks>What admission refuses throws from the call, every later failure faults the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entities">The entities.</param>
     /// <param name="cancellationToken">Cancels the statements.</param>
@@ -298,7 +316,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Deletes many rows now, asynchronously; see <see cref="DeleteMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>.</summary>
-    /// <remarks>What admission refuses throws from the call, every later failure faults the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entities">The entities.</param>
     /// <param name="cancellationToken">Cancels the statements.</param>

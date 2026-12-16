@@ -1,9 +1,8 @@
 # ADR-0033: A stateless session for bulk work
 
-- **Status:** Proposed (design decided). Slice 1, the write seam, and slice 2, the session and
-  its single writes, are on main (#129); slice 5, hosting, is implemented on
-  `feat/stateless-session-hosting`, stacked on main, and slice 4, the multiple writes, on
-  `feat/stateless-session-multiple`; slices 3 and 6 are not implemented. Every decision below is the
+- **Status:** Proposed (design decided). Slice 1, the write seam (#125), slice 2, the session and its
+  single writes (#129), and slice 5, hosting (#133), are on main; slice 4, the multiple writes, arrives
+  with #135; slices 3 and 6 are not implemented. Every decision below is the
   designer's recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
   with the recommended default of each (see *Open questions for the owner*), and confirmed two
   defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
@@ -188,9 +187,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
   trip. The async methods follow `ISession`'s rule: usage errors (a disposed or faulted session,
   a null entity, an unmapped type, a call while a statement of the session reads, and the refusals
   of Decision 2 and their tenant checks: the key-owning child, `Mutable(false)`, nothing to update,
-  `TenantMismatchException`) throw from the call, because the call admits the entity before it
-  returns its task; every other failure faults the returned task; a cancelled token returns a cancelled task and sends
-  nothing.
+  the `TenantMismatchException` of admission) throw from the call, because the call admits the
+  entity before it returns its task; every other failure faults the returned task, including the
+  `TenantMismatchException` of the verification at binding (Decision 2); a cancelled token returns a
+  cancelled task and sends nothing.
 - **`Refresh`** re-reads the entity's row into the instance (NHibernate has `Refresh(object)` and
   `Refresh(object, LockMode)`, **to verify**): `SelectById` (or `SelectByIdLocked`) by
   `IdOf(entity)`, then the generated `IEntityPersistence.Refresh`, which overwrites every member
@@ -275,12 +275,15 @@ inside one).
 the call the flush's `EntityTracker.PrepareWrite` makes for every kind of write. Admission verifies
 and fills the tenant, but a call that holds the entity lets a converter bound before it, or another
 thread, change the entity afterwards: the copy of a multiple call freezes the references, not their
-state. The entity must have a tenant by then, equal to the session's, and so must every loaded target it
-holds; otherwise the write is refused with `TenantMismatchException` before its values are bound, so a
-foreign value never reaches the database. The call fails like any failure of the client while binding:
-before the send when nothing was sent, after it when an earlier statement of the call was (no batches).
-An entity may be changed while its own parameters are bound (a converter of one of its columns) past
-this check, as with the flush; the contract says an entity must not be changed until the call ends.
+state. Immediately before each entity is bound it must have a tenant equal to the session's, and so
+must every loaded target it holds; otherwise the write is refused with `TenantMismatchException`
+(operation `write binding`) before its values are bound, so a foreign or unset value present at that
+moment is never sent. What is not covered is a change made while that same entity is being bound (a
+converter of one of its own columns), as with the flush; the contract says an entity must not be
+changed until the call ends. The refusal is a failure of the client while binding, so in an async
+form it faults the task, unlike the refusal at admission, and it leaves the session as such a failure
+does: before the send when nothing was sent, after it when an earlier statement of the call was (no
+batches).
 
 **`Insert(entity)`**
 
@@ -447,7 +450,9 @@ callback before commit is empty.
 - **What a failed write leaves on the instance.** The version is not advanced and no generated version
   is stored, since both wait for the statement to succeed. An unset tenant is the one exception: it is
   filled before any SQL, as `ISession.Delete` fills it, and stays filled when the write fails or is
-  refused later (a refusal of a foreign tenant happens before the fill and changes nothing).
+  refused later. A refusal of a foreign tenant at admission happens before the fill and changes
+  nothing; a refusal at binding (Decision 2) comes after it, so the tenants filled at admission stay
+  filled, on the entities of the call that were not yet bound too.
 - **One rule for rollback-only.** Every failure inside the session's own transaction makes it
   rollback-only, a `StaleObjectStateException` included, as for `ISession`'s flush, `Lock` and
   locked reads (`LockTransactionRule.FailTransaction`). A stale single write has applied nothing
@@ -995,7 +1000,7 @@ where there is one):
 | A lock without a transaction of the session | `InvalidOperationException` | `LockTransactionRule`'s existing message |
 | `Refresh` of a missing or invisible row | `ObjectNotFoundException` | a new internal message: "No '{Entity}' with identifier '{id}' exists, or it is not visible to this session: it cannot be refreshed." (today's text speaks of a dangling reference) |
 | 0 rows on `Update` or `Delete` | `StaleObjectStateException` | the existing message |
-| A tenant set to another tenant | `TenantMismatchException` | the existing messages, with the operations `insert` and `update` added to `TenantOperations` (`delete` exists) |
+| A tenant set to another tenant | `TenantMismatchException` | the existing messages, with the operations `insert` and `update` added to `TenantOperations` (`delete` exists); the verification when a write is bound names the operation `write binding` (`TenantOperations.WriteBinding`, which the flush uses) |
 | Any call on a faulted session | `InvalidOperationException` | "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, or its transaction ended with an unknown outcome. Dispose it and open a new one." |
 | Unmapped entity, wrong `TId`, disposed session, a call while a statement reads, `BeginTransaction` refused | as `ISession` | the existing messages |
 
