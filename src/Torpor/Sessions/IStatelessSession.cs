@@ -20,13 +20,21 @@ namespace Torpor.Sessions;
 /// <para>
 /// Without a transaction of its own every write commits on its own. A write the server rejected,
 /// and a write that found no row, leave the session <see cref="SessionState.Open"/> with the
-/// instance as it was (an unset tenant, filled before the statement, stays filled); a write whose outcome is unknown (a lost connection, a timeout after the
-/// statement was sent, or a provider that reports no row count) leaves it <see cref="SessionState.Faulted"/>: the job must dispose it and
+/// instance as it was (an unset tenant, filled before the statement, stays filled); a write whose
+/// outcome is unknown (a lost connection, a timeout after the statement was sent, or a provider that
+/// reports no row count) leaves it <see cref="SessionState.Faulted"/>: the job must dispose it and
 /// re-read what it needs. Inside a transaction begun by <see cref="BeginTransaction"/> a failed write
 /// makes the transaction rollback-only, and a rollback leaves the session open; instances written
 /// inside a transaction that rolls back keep what the session did to them (an advanced version, a
 /// stored generated version, a filled tenant), so a job that retries re-reads them first. Over a
 /// supplied transaction (ADR-0018) a failed write faults the session and the application rolls back.
+/// </para>
+/// <para>
+/// The async writes follow <see cref="ISession"/>'s rule: every usage error (a null entity, an unmapped
+/// type, a refusal of the write, a tenant that is not the session's, a call while a statement
+/// executes, a disposed or faulted session) throws from the call, because the entity is admitted
+/// before the task is returned; every other failure faults the returned task. A cancelled token
+/// returns a cancelled task and sends and fills nothing.
 /// </para>
 /// <para>
 /// Collections are ignored: a write neither inserts nor deletes their members. References are
@@ -62,12 +70,7 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Inserts a row now, asynchronously; see <see cref="Insert{TEntity}(TEntity)"/>.</summary>
-    /// <remarks>
-    /// Every usage error (a null entity, an unmapped type, a tenant that is
-    /// not the session's, a call while a statement executes, a disposed or faulted session) throws from
-    /// the call, because the entity is admitted before the task is returned; every other failure faults
-    /// the returned task. A cancelled token returns a cancelled task and sends and fills nothing.
-    /// </remarks>
+    /// <remarks>Usage errors throw from the call, other failures fault the task: see <see cref="IStatelessSession"/>.</remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
@@ -99,12 +102,7 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Updates a row now, asynchronously; see <see cref="Update{TEntity}(TEntity)"/>.</summary>
-    /// <remarks>
-    /// Every usage error (a null entity, an unmapped type, a tenant that is
-    /// not the session's, a call while a statement executes, a disposed or faulted session) throws from
-    /// the call, because the entity is admitted before the task is returned; every other failure faults
-    /// the returned task. A cancelled token returns a cancelled task and sends and fills nothing.
-    /// </remarks>
+    /// <remarks>Usage errors throw from the call, other failures fault the task: see <see cref="IStatelessSession"/>.</remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
@@ -130,12 +128,7 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Deletes a row now, asynchronously; see <see cref="Delete{TEntity}(TEntity)"/>.</summary>
-    /// <remarks>
-    /// Every usage error (a null entity, an unmapped type, a tenant that is
-    /// not the session's, a call while a statement executes, a disposed or faulted session) throws from
-    /// the call, because the entity is admitted before the task is returned; every other failure faults
-    /// the returned task. A cancelled token returns a cancelled task and sends and fills nothing.
-    /// </remarks>
+    /// <remarks>Usage errors throw from the call, other failures fault the task: see <see cref="IStatelessSession"/>.</remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>

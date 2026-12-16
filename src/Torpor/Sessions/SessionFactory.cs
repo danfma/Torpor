@@ -296,8 +296,6 @@ public sealed class SessionFactory
             opening.Tenant
         );
 
-    private readonly record struct Admission(SessionOpening Opening, SessionOwnership Ownership);
-
     /// <summary>
     /// Builds a factory: registers the mappings, freezes them, verifies each against its entity and
     /// renders its SQL with the provider's dialect. Unless the provider's
@@ -371,4 +369,6 @@ public sealed class SessionFactory
             diagnostics
         );
     }
+
+    private readonly record struct Admission(SessionOpening Opening, SessionOwnership Ownership);
 }
