@@ -11,6 +11,10 @@
   `Microsoft.Extensions.DependencyInjection.Abstractions` transitively on net10.0. That is an
   abstraction package, not hosting: the rule below (no hosting dependency in the core, the core works
   without dependency injection) still holds.
+- **Amended by** [ADR-0033](0033-stateless-session.md), Decision 6 (slice 5): `AddTorpor` also
+  registers `IStatelessSession` as scoped, from the same singleton factory and under the same
+  rules ("Decision 3" below); the scoped `ISession` reads its tenant from a per-scope holder shared
+  with it.
 - **Amended by** [ADR-0029](0029-schema-validation.md), Decision 8: the startup service of
   "Mapping verification" below also validates the database schema when the opt-in
   `TorporOptions.ValidateSchemaOnStart` is set, in the same `StartingAsync`; it is then registered
@@ -89,6 +93,13 @@ and ADR-0004 remains authoritative: rollback discards the session; failed commit
 or an autocommit write with an unknown outcome also discards it. Hosting adds no retry, implicit
 flush, commit-on-success, rollback suppression, or reuse of a discarded session. Applications put
 one intended unit of work in one scope and explicitly commit or flush it.
+
+*Amendment (ADR-0033, slice 5).* `AddTorpor` also registers `IStatelessSession` as scoped, opened
+from the same singleton factory with the rules above: refused from the root provider, disposed by
+the scope, and no `DefaultFlushMode` (it has no flush). A scope that resolves both session types
+gets two sessions and two connections, with no shared transaction and no shared instances; a scope
+that resolves neither creates nothing. In a tenant-enabled host both read one tenant, resolved once
+per scope (ADR-0013, Decision 9).
 
 `TorporOptions.ValidateScopes`, enabled by default, installs a small scope sentinel used by the
 scoped session factory. With Microsoft.Extensions.DependencyInjection, it detects resolving

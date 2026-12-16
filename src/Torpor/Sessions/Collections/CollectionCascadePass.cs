@@ -157,7 +157,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         if (fieldState == CollectionFieldState.Untouched)
         {
-            SettleUnwrittenOfReadOnlyOwner(visit.Mode, field);
+            SettlePendingOfReadOnlyOwner(visit.Mode, field);
 
             return;
         }
@@ -204,18 +204,15 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     }
 
     /// <summary>
-    /// Settles the unwritten members of the unchanged bag of a read-only owner once the flush is
-    /// over (ADR-0032, Decision 5), as for a writable owner: the session may have written them
-    /// since. Nothing is cascaded, linked or refused, because a read-only owner writes nothing, and
-    /// a bag without unwritten members pays this one test.
+    /// Settles the unwritten or queued members of the unchanged bag of a read-only owner once the
+    /// flush is over (ADR-0032, Decision 5), as for a writable owner: the session may have written
+    /// them since. Nothing is cascaded, linked or refused, because a read-only owner writes
+    /// nothing, and a bag with neither pays only these checks.
     /// </summary>
-    private void SettleUnwrittenOfReadOnlyOwner<TChild>(CascadeMode mode, IList<TChild> field)
+    private void SettlePendingOfReadOnlyOwner<TChild>(CascadeMode mode, IList<TChild> field)
         where TChild : class
     {
-        if (
-            mode == CascadeMode.ReadOnly
-            && field is PersistentBag<TChild> { HoldsUnwritten: true } bag
-        )
+        if (mode == CascadeMode.ReadOnly && field is PersistentBag<TChild> bag && bag.NeedsSettling)
         {
             Touch(bag);
         }
@@ -321,13 +318,17 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         if (!bag.Modified)
         {
-            // Settle the members the session wrote since the owner's promotion once the flush is
-            // over, and link the ones it inserts to this collection's owner: a bag without
-            // unwritten members pays this one test.
-            if (bag.HoldsUnwritten)
+            // Settle the members the session wrote since the last flush or promotion once this flush
+            // is over, and link the unwritten ones it inserts to this collection's owner: a bag
+            // with neither pays only these checks.
+            if (bag.NeedsSettling)
             {
                 Touch(bag);
-                LinkInsertedMembers(bag, loader);
+
+                if (bag.HoldsUnwritten)
+                {
+                    LinkInsertedMembers(bag, loader);
+                }
             }
 
             return;

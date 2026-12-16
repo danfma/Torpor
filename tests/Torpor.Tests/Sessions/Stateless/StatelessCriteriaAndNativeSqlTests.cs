@@ -487,6 +487,33 @@ public sealed class StatelessCriteriaAndNativeSqlTests
         )
             where TEntity : class => inner.DeleteAsync(entity, cancellationToken);
 
+        public void InsertMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+            where TEntity : class => inner.InsertMultiple(entities);
+
+        public ValueTask InsertMultipleAsync<TEntity>(
+            IReadOnlyCollection<TEntity> entities,
+            System.Threading.CancellationToken cancellationToken = default
+        )
+            where TEntity : class => inner.InsertMultipleAsync(entities, cancellationToken);
+
+        public void UpdateMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+            where TEntity : class => inner.UpdateMultiple(entities);
+
+        public ValueTask UpdateMultipleAsync<TEntity>(
+            IReadOnlyCollection<TEntity> entities,
+            System.Threading.CancellationToken cancellationToken = default
+        )
+            where TEntity : class => inner.UpdateMultipleAsync(entities, cancellationToken);
+
+        public void DeleteMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+            where TEntity : class => inner.DeleteMultiple(entities);
+
+        public ValueTask DeleteMultipleAsync<TEntity>(
+            IReadOnlyCollection<TEntity> entities,
+            System.Threading.CancellationToken cancellationToken = default
+        )
+            where TEntity : class => inner.DeleteMultipleAsync(entities, cancellationToken);
+
         public ICriteria<TEntity> Query<TEntity>()
             where TEntity : class => inner.Query<TEntity>();
 

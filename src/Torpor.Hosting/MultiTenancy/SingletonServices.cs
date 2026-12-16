@@ -11,9 +11,9 @@ namespace Torpor.Hosting.MultiTenancy;
 /// scoped tenancy services, which a singleton registry of routes must never capture.
 /// </summary>
 /// <remarks>
-/// Refused: <see cref="ITenantResolver"/> and <see cref="ISession"/>, alone or as an
-/// <see cref="IEnumerable{T}"/>, keyed or not, and <see cref="IServiceScopeFactory"/>, whose scope
-/// would be gone by the time a route is asked for. Asking for the service provider itself returns
+/// Refused: <see cref="ITenantResolver"/>, <see cref="ISession"/> and
+/// <see cref="IStatelessSession"/>, alone or as an <see cref="IEnumerable{T}"/>, keyed or not, and
+/// <see cref="IServiceScopeFactory"/>, whose scope would be gone by the time a route is asked for. Asking for the service provider itself returns
 /// this guard, not the root. It is a guard against the obvious mistakes, not a proof: the
 /// application's concrete resolver type, or a singleton that itself depends on a scoped service,
 /// is the container's to catch (<c>ValidateScopes</c>), since the guard cannot see inside another
@@ -27,8 +27,10 @@ internal sealed class SingletonServices(IServiceProvider root)
     [
         typeof(ITenantResolver),
         typeof(ISession),
+        typeof(IStatelessSession),
         typeof(IEnumerable<ITenantResolver>),
         typeof(IEnumerable<ISession>),
+        typeof(IEnumerable<IStatelessSession>),
         typeof(IServiceScopeFactory),
     ];
 

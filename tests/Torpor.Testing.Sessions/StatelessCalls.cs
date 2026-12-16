@@ -1,8 +1,17 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 
 namespace Torpor.Testing.Sessions;
+
+/// <summary>The three multiple calls of a stateless session.</summary>
+public enum ManyWrites
+{
+    Insert,
+    Update,
+    Delete,
+}
 
 /// <summary>Runs one stateless operation through the sync or the async API, so each test covers both.</summary>
 public static class StatelessCalls
@@ -115,6 +124,72 @@ public static class StatelessCalls
             await session.DeleteAsync(entity);
         }
     }
+
+    public static async ValueTask InsertMultiple<TEntity>(
+        this IStatelessSession session,
+        SessionApi api,
+        IReadOnlyCollection<TEntity> entities
+    )
+        where TEntity : class
+    {
+        if (api == SessionApi.Sync)
+        {
+            session.InsertMultiple(entities);
+        }
+        else
+        {
+            await session.InsertMultipleAsync(entities);
+        }
+    }
+
+    public static async ValueTask UpdateMultiple<TEntity>(
+        this IStatelessSession session,
+        SessionApi api,
+        IReadOnlyCollection<TEntity> entities
+    )
+        where TEntity : class
+    {
+        if (api == SessionApi.Sync)
+        {
+            session.UpdateMultiple(entities);
+        }
+        else
+        {
+            await session.UpdateMultipleAsync(entities);
+        }
+    }
+
+    public static async ValueTask DeleteMultiple<TEntity>(
+        this IStatelessSession session,
+        SessionApi api,
+        IReadOnlyCollection<TEntity> entities
+    )
+        where TEntity : class
+    {
+        if (api == SessionApi.Sync)
+        {
+            session.DeleteMultiple(entities);
+        }
+        else
+        {
+            await session.DeleteMultipleAsync(entities);
+        }
+    }
+
+    public static ValueTask Run<TEntity>(
+        this IStatelessSession session,
+        SessionApi api,
+        ManyWrites many,
+        IReadOnlyCollection<TEntity> entities
+    )
+        where TEntity : class =>
+        many switch
+        {
+            ManyWrites.Insert => session.InsertMultiple(api, entities),
+            ManyWrites.Update => session.UpdateMultiple(api, entities),
+            ManyWrites.Delete => session.DeleteMultiple(api, entities),
+            _ => throw new ArgumentOutOfRangeException(nameof(many), many, "Unknown call."),
+        };
 
     public static async ValueTask<ISessionTransaction> Begin(
         this IStatelessSession session,

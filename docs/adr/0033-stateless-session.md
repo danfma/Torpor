@@ -1,10 +1,9 @@
 # ADR-0033: A stateless session for bulk work
 
-- **Status:** Proposed (design decided). Slice 1, the write seam, is implemented on
-  `feat/stateless-session`; slice 2, the session and its single writes, on
-  `feat/stateless-session-writes`; and slice 3, reads, on `feat/stateless-session-reads`. Slices
-  4 to 6 are not implemented. Every decision below is the designer's
-  recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
+- **Status:** Proposed (design decided). Slice 1, the write seam (#125), slice 2, the session and its
+  single writes (#129), slice 4, the multiple writes (#135), and slice 5, hosting (#133), are on
+  main; slice 3, reads, arrives with #134; slice 6 is not implemented. Every decision below is the
+  designer's recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
   with the recommended default of each (see *Open questions for the owner*), and confirmed two
   defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
   (Decision 2) and `Update` of an entity mapped `Mutable(false)` is refused (Decision 2, item 8).
@@ -188,9 +187,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
   trip. The async methods follow `ISession`'s rule: usage errors (a disposed or faulted session,
   a null entity, an unmapped type, a call while a statement of the session reads, and the refusals
   of Decision 2 and their tenant checks: the key-owning child, `Mutable(false)`, nothing to update,
-  `TenantMismatchException`) throw from the call, because the call admits the entity before it
-  returns its task; every other failure faults the returned task; a cancelled token returns a cancelled task and sends
-  nothing.
+  the `TenantMismatchException` of admission) throw from the call, because the call admits the
+  entity before it returns its task; every other failure faults the returned task, including the
+  `TenantMismatchException` of the verification at binding (Decision 2); a cancelled token returns a
+  cancelled task and sends nothing.
 - **`Refresh`** re-reads the entity's row into the instance (NHibernate has `Refresh(object)` and
   `Refresh(object, LockMode)`, **to verify**): `SelectById` (or `SelectByIdLocked`) by
   `IdOf(entity)`, then the generated `IEntityPersistence.Refresh`, which overwrites every member
@@ -233,7 +233,8 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
   `SessionConnection`, `ImplicitTransaction`, `AutocommitOutcome`, `WriteExecutionFactory`, the
   provider's binder, the factory's `CompiledCatalog` for statements and column maps) and
   implementing the internal query seams (`IQueryOrigin`, `IEntityRowsSource`, `IRowReaderSource`,
-  `IUserTransactionSource`, `ITransactionOwner`, `IWriteTarget`). **It never builds an
+  `IUserTransactionSource`, `ITransactionOwner`; the sender of its writes, `StatelessWriteSender`,
+  is the `IWriteTarget` of the executions). **It never builds an
   `EntityTracker`.** `EntityTrackers.For` would create the full tracker of a type: its entry table,
   its `OwnerGuards`, and `AssociationLoaders.BindOwners` for a type with collections
   (the tracker's constructor, which binds the owners with `AssociationLoaders.BindOwners`), none of which a stateless session uses. Instead, per entity type and
@@ -268,6 +269,21 @@ two share is internal (`IQueryOrigin`), which is where the sharing belongs.
 Each write is one statement sent before the call returns, through the write executions of
 Decision 4 (one write: `AutocommitStatement` outside a transaction, `StatementsInTransaction`
 inside one).
+
+**Every write verifies the tenant again when it is bound** (round 2 of the review of slice 4).
+`PrepareWrite` starts with `Ensure(entity, TenantAssignment.Verify, TenantOperations.WriteBinding)`,
+the call the flush's `EntityTracker.PrepareWrite` makes for every kind of write. Admission verifies
+and fills the tenant, but a call that holds the entity lets a converter bound before it, or another
+thread, change the entity afterwards: the copy of a multiple call freezes the references, not their
+state. Immediately before each entity is bound it must have a tenant equal to the session's, and so
+must every loaded target it holds; otherwise the write is refused with `TenantMismatchException`
+(operation `write binding`) before its values are bound, so a foreign or unset value present at that
+moment is never sent. What is not covered is a change made while that same entity is being bound (a
+converter of one of its own columns), as with the flush; the contract says an entity must not be
+changed until the call ends. The refusal is a failure of the client while binding, so in an async
+form it faults the task, unlike the refusal at admission, and it leaves the session as such a failure
+does: before the send when nothing was sent, after it when an earlier statement of the call was (no
+batches).
 
 **`Insert(entity)`**
 
@@ -434,7 +450,9 @@ callback before commit is empty.
 - **What a failed write leaves on the instance.** The version is not advanced and no generated version
   is stored, since both wait for the statement to succeed. An unset tenant is the one exception: it is
   filled before any SQL, as `ISession.Delete` fills it, and stays filled when the write fails or is
-  refused later (a refusal of a foreign tenant happens before the fill and changes nothing).
+  refused later. A refusal of a foreign tenant at admission happens before the fill and changes
+  nothing; a refusal at binding (Decision 2) comes after it, so the tenants filled at admission stay
+  filled, on the entities of the call that were not yet bound too.
 - **One rule for rollback-only.** Every failure inside the session's own transaction makes it
   rollback-only, a `StaleObjectStateException` included, as for `ISession`'s flush, `Lock` and
   locked reads (`LockTransactionRule.FailTransaction`). A stale single write has applied nothing
@@ -526,9 +544,16 @@ this session does not have. Slice 1 built:
    | `Changes` | the columns `Changes` found | the type's full updatable set (Decision 2) for `Update`, `default` otherwise |
 
    The call's elements are held by the source only while the call runs: a single write holds the
-   entity in a field, with no allocation; a multiple call holds the caller's collection when it is
-   an `IReadOnlyList<TEntity>`, and copies any other `IReadOnlyCollection<TEntity>` once into an
-   array rented from the shared pool. The returned versions of a call go into a rented `uint` array
+   entity in a field, with no allocation; a multiple call copies the references of the
+   `IReadOnlyCollection<TEntity>` once, when it is admitted, into an array rented from the shared
+   pool, **lists included**, read through the enumerator and never by index. Every later step
+   (verify, fill, bind, read the identifier, accept) reads that copy. A list read in place cannot
+   guarantee that what was verified is what is written: its indexer may build another instance on
+   every read (a lazy projection), and an element replaced while the statements are bound or after
+   they were sent would be written, or would have its version advanced, with no tenant check ever
+   having seen it. That is a tenant-isolation hole the caller did nothing wrong to open. The cost is
+   one reference per row, in pooled memory, and in exchange the call needs no rule about what the
+   caller may do to its collection. The returned versions of a call go into a rented `uint` array
    indexed like the elements, are verified during execution with `VerifyGeneratedVersion`, and are
    applied (`AcceptInsertedVersion` on counter inserts, `AdvanceVersion` on counter updates, and
    `AcceptGeneratedVersion` on generated versions) only after the whole call succeeded. When the call
@@ -591,15 +616,15 @@ one place a version is advanced or accepted, only after the statement succeeded,
 test-only proof that nothing is held). The tenant-ownership choice that the tracker's creation and the
 source's creation share lives in one `EntityModel.CreateOwned`. `ITransactionOwner.TransactionEnded`
 takes a `TransactionOutcome` (committed, rolled back, unknown): the stateless session discards itself
-only on the last. The failure table is settled in `StatelessSession.Fail`: a failure is "before send"
-until the executions call `IWriteTarget.BeforeSend`, which the session clears at the start of every
+only on the last. The failure table is settled in `StatelessWriteSender.Fail` (`StatelessSession.Fail` until slice 4): a failure is "before send"
+until the executions call `IWriteTarget.BeforeSend`, which the sender clears at the start of every
 call, so inside a transaction a failure of binding leaves the transaction committable and a supplied
 session open, while any later failure makes it rollback-only or faults the supplied session; outside a
 transaction `AutocommitOutcome` settles it. The two members of the persistence that ADR-0030 added
 are called in one place each: `StatelessWrites.VerifyReturnedVersion` calls `VerifyGeneratedVersion`
 before it keeps the returned version, and `StatelessWrites.AcceptInserted` calls
 `AcceptInsertedVersion`, which gives a null counter its seed. A failure while accepting is wrapped by
-`StatelessSession.Accept` in the exception `Session.AcceptWrites` raises (`AcceptanceFailure`).
+`StatelessWriteSender.Accept` (`StatelessSession.Accept` until slice 4) in the exception `Session.AcceptWrites` raises (`AcceptanceFailure`).
 `EntityWriter.NoReturnedVersion` creates `NoReturnedVersionException`, so an absent version is not
 reported as a converter failure. The single-write cursor yields no write after the first; the multiple calls (slice 4) extend
 the same source to several elements, and change `Write`, `SendAsync` and `Fail` with it: a call that
@@ -607,6 +632,76 @@ begins the implicit transaction commits it before `Accept` and rolls it back whe
 For that slice, `StatelessWrites.OutcomeUnknown` (a provider that reported no row count) does not
 count when the implicit transaction undid the call, because a rollback leaves nothing applied; and
 `applied = true` is set only after the implicit transaction's commit, not after the statements.
+
+*Built in slice 4.* `InsertMultiple`, `UpdateMultiple`, `DeleteMultiple` and their async forms are on
+`IStatelessSession` and on `StatelessSession`, which sends them through the one write source, cursor and
+executions of a single write: the source has a second admission, `BeginMany`, and the profile's `Several`
+is `Count > 1`, so a call of one element is the single write of the table. Where slice 4 decided what
+the text above left open:
+
+- **The implicit transaction is the sender's to end.** `StatelessWriteSender.Send` and `SendAsync` run the executions;
+  a call that began an implicit transaction (`ImplicitTransaction.IsActive`, a new read-only member)
+  commits it, and only then counts as applied and accepts. A call with no
+  transaction of its own (an atomic batch, a single statement, the user's transaction) counts as
+  applied as soon as the executions returned. On a failure the sender reads `IsActive`, rolls back
+  with `TryRollback`, and `Fail(source, applied, begun)` settles it (`begun`: the call had begun a transaction of its own
+  when it failed, which the rollback ended): a call whose rollback succeeded
+  left nothing applied, so `OutcomeUnknown` (no row count) does not count; a failed rollback or commit
+  already discarded the session. An insert in an atomic batch has nothing to undo, so it keeps the
+  rules of a single write.
+- **One type sends the writes** (round 1 of the review). `StatelessSession` would pass 800 lines once
+  the reads join, so the sending moved to `StatelessWriteSender` (`Torpor.Sessions.Stateless`), the
+  `IWriteTarget` of the executions: the statement guard (`Admit` enters it, `Send` and `SendAsync` give it
+  back), the sent flag, the implicit transaction, the autocommit settlement, the write executions, the
+  profile and `Fail`. The session keeps the facade and the lifecycle, and the sender asks it only for
+  the user's transaction as it stands, through `IUserTransactionSource` (the interface `Session` and the
+  queries already use): whether one is current, and `IUserTransaction.FailedInside()` on it. Cost: one object per session (about 72 bytes) that holds the references the session no longer
+  holds, so a net of about 32 bytes; nothing per call, since the cursor is still a struct. A single write
+  and a multiple one now take the guard first and admit second; the single write used to admit first, and
+  a refusal of the admission gives the guard back.
+- **Admission is two passes.** `Refuse(kind)` raises what the type refuses (a key-owning child,
+  `Mutable(false)`, nothing to update) before the collection is read. Then every element is verified
+  (a null element is an `ArgumentException` naming its position, with the parameter `entities`; a
+  foreign tenant or a loaded target of another or unset tenant is a `TenantMismatchException`) and only
+  then every unset tenant is filled, so a refusal anywhere sends nothing and fills nothing. An empty
+  collection returns after the usage checks of every call (disposed or faulted session, null
+  collection, unmapped type, a statement executing) and before the connection or the guard are touched.
+  The statement guard is entered before the collection is read and kept by the call, because the
+  enumerator of a collection is user code: a call into the session from it is refused, so it cannot
+  start another call on the source being filled.
+- **Elements** live in `StatelessCallElements<TEntity>`, a mutable struct field of the source: one
+  entity in a field (a single write), or the references of the caller's collection copied once, at
+  admission, into an array rented from the shared pool, whatever the collection is: a list too, which
+  is enumerated and never read by index (round 1 of the review of slice 4; the first draft read a list
+  in place). The call then works only on the copy. A count that is negative, or does not match what the
+  enumeration gives (more or fewer elements), is an `InvalidOperationException` raised before anything
+  is sent; an enumerator that throws gives the array back, cleared, and its exception goes through the
+  call. The returned versions of a call of several go into a `uint[]` rented on the first one and
+  indexed like the elements; a call of one keeps its field. `Release`, in the `finally` of every call,
+  returns both arrays cleared, after success, failure and cancellation; `IsIdle` is the test of it, and
+  a test on a dedicated thread seeds the pool's per-thread cache to prove the very array the call
+  rented is back and empty.
+- **A collection that changes while the call runs** has no effect on the call. Round 1 replaced the
+  rule of the first draft (a list read in place, its `Count` compared on every read, "must not change"):
+  it detected an element added or removed and not one replaced, and a lazy projection or a replaced
+  element made the call write an instance other than the one it verified. With the copy there is no
+  rule left to break: elements added, removed or replaced after the call began are not seen, the rows
+  written and the versions accepted are those of the copy, and a change cannot leave an atomic batch
+  applied with nothing accepted. The instance twice in one call is still not detected (see above).
+- **What a failure of `Accept` leaves.** The versions are accepted one element at a time after the commit;
+  a converter that throws for the third leaves the first two advanced, and the session is discarded
+  (the rows are committed and the instances cannot be trusted), like a single write that applied and
+  could not be accepted.
+- **Observed as one statement.** No code was needed: a batch is one `torpor.statement` activity with
+  `db.operation.batch.size`, a call sent statement by statement is one activity each, and no flush
+  activity is recorded (pinned by `StatelessMultipleWriteTests`).
+- **#123 (ADR-0030).** `VerifyGeneratedVersion` has its one place in `VerifyReturnedVersion`, called for
+  the version each element's statement returned while the statements run, and `AcceptInsertedVersion`
+  in `AcceptInserted`, called per element after the commit. Every returned version is therefore verified
+  before any entity is changed: a converter that rejects the version of an element in the middle undoes
+  the call (outside a transaction, when it began its own) and leaves every instance as it was, and a
+  null counter seeded by `InsertMultiple` is not stale for the `UpdateMultiple` that follows it, in the
+  same session or in another (pinned by `StatelessConvertedVersionMultipleTests`).
 
 The session and `Session` share their lifecycle in the `SessionLifecycle` struct (begin, dispose, once
 and idempotent, the end of a transaction, the user's transaction, the disposed and discarded flags and
@@ -630,8 +725,11 @@ view). It brings back pending work and a flush point the caller does not see: a
 **Rejected: no batching in the first version.** A job could open a transaction and call `Insert` in
 a loop, but that is one round trip per row; a bulk API that is slower than `ISession.Add` plus
 `Flush` (one batch) defeats its purpose. Hibernate ORM 7 settled on the same three calls
-(`StatelessSession.insertMultiple`, `updateMultiple`, `deleteMultiple`, **to verify** against its
-Javadoc).
+(`StatelessSession.insertMultiple`, `updateMultiple` and `deleteMultiple`, each taking a `List<?>`,
+since 7.0 and incubating; confirmed against the Hibernate 7.0 Javadoc on 2026-12-16). The same
+interface has `upsertMultiple` and `getMultiple`, and `upsert` since 6.3: **none of them is offered
+here**: an upsert is not among the writes this decision names, and `getMultiple` belongs to the
+reads (Decision 5).
 
 ## Decision 5: reads are untracked
 
@@ -814,20 +912,58 @@ route. `DefaultFlushMode` does not apply. The scope disposes it.
   scope that never resolves `IStatelessSession` never creates one.
 - **A scope that resolves both gets two sessions and two connections**, with no shared transaction
   and no shared instances. The guide says so; a job uses one or the other.
-- **One tenant per scope.** Today the scoped `ISession` registration calls the resolver when it
-  opens the session (`factory.OpenSession(tenantResolver.ResolveTenant(serviceProvider))`,
-  `TorporServiceCollectionExtensions.cs:151-170`; ADR-0013, Decision 9). With two session types,
-  the tenant is resolved once per scope into an internal scoped holder that both registrations
-  read, so the two sessions of a scope can never see two tenants. **This changes how today's scoped
-  `ISession` gets its tenant**: it reads the holder instead of calling the resolver itself. The
-  holder caches only the resolved tenant, never a failure: if an initial resolution in a scope fails
-  (for example, before the scope's tenant context is populated) and the tenant is set afterwards in
-  that same scope, a later resolution retries and succeeds, matching today's DI behaviour where a
-  throwing scoped resolution is not cached. What ADR-0013 Decision 9 promises must hold unchanged
-  (the resolver taken from that scope, called once per scope once resolved, a missing resolver or
-  tenant failing before the session opens with same-scope recovery afterwards, and the root-provider
-  guard whenever tenancy is active); regression tests pin it before the holder replaces the call
-  (slice 5).
+- **One tenant per scope.** Before this slice the scoped `ISession` registration called the
+  resolver itself when it opened the session (ADR-0013, Decision 9). With two session types, the
+  tenant is resolved once per scope into an internal scoped holder that both registrations read, so
+  the two sessions of a scope can never see two tenants. **This changed how the scoped `ISession`
+  gets its tenant**: it reads the holder instead of calling the resolver itself. The holder caches
+  only the resolved tenant, never a failure: if an initial resolution in a scope fails (for example,
+  before the scope's tenant context is populated) and the tenant is set afterwards in that same
+  scope, a later resolution retries and succeeds, matching the DI behaviour where a throwing scoped
+  resolution is not cached. What ADR-0013 Decision 9 promises held unchanged (the resolver taken
+  from that scope, called once per scope once resolved, a missing resolver or tenant failing before
+  the session opens with same-scope recovery afterwards, and the root-provider guard whenever
+  tenancy is active); regression tests pinned it before the holder replaced the call (slice 5).
+- **The route is not shared, so two sessions of a scope can reach two databases.** Under database
+  routing the factory resolves the route each time it opens a session, below the holder, which keeps
+  the tenant only. A scope that resolves both session types asks the registry twice about the same
+  tenant; a registry that answers differently in between (a route changed at run time) sends the
+  two sessions of that scope to different databases. A route failure does not undo the tenant: the
+  scope keeps it, so correcting the tenant takes a new scope.
+
+*Built in slice 5.* `ScopedTenant` (internal, `Torpor.Hosting.MultiTenancy`) is the per-scope
+holder: registered scoped with an explicit factory, it is built with the scope's provider and the
+`OwnedTenantResolver`, and `Resolve()` keeps the tenant the resolver produced and never a failure (a
+throwing resolution leaves it empty and the next one in the scope asks again). It locks itself, so it
+does not depend on how the container serializes one scope. Both registrations go through two private
+helpers of `AddTorpor`: `ScopedFactory<TSession>` (the root-provider guard, whose message now names
+the service, `ISession` or `IStatelessSession`) and `TenantIn` (the holder when the factory requires
+a tenant, else none). `IStatelessSession` is registered scoped with `OpenStatelessSession`; it has no
+flush mode to set. The scope disposes it (it is `IDisposable`, so a synchronous scope disposes it
+too). The services a `TenantConnectionProvider` factory receives refuse `IStatelessSession` and its
+enumerable as they refuse `ISession`. What the implementation found:
+
+- **The route is resolved per opening, not per scope.** `SessionFactory` resolves the route inside
+  `OpenSession(tenant)` and `OpenStatelessSession(tenant)`, below the holder, and `Torpor.Hosting`
+  reaches no internal of the core. A scope with `ISession` alone resolves its route once (as
+  before); a scope that resolves both asks the registry twice, **about the same tenant** (pinned:
+  `[tenant, tenant]`), and the resolver is still called once. Sharing the route as well would need
+  an internal seam in the factory; not built (see the consequence above).
+- **A route failure keeps the tenant.** The holder holds the valid tenant before the route is
+  looked up, so a tenant without a route fails each session of the scope with the same error, and a
+  route registered afterwards is found without calling the resolver again (before the holder, the
+  retry called it again). That is ADR-0013's "called once per scope once resolved", and a route
+  failure is not a tenant failure.
+- **A resolver that resolves a session is refused.** Before the holder, a resolver whose factory
+  asked the scope for `ISession` recursed without bound (observed on the slice 2 code: the test host
+  never finished; a depth counter showed the factory re-entered 31 times). The holder now throws an
+  `InvalidOperationException` saying a tenant resolver must not resolve a session, for either session
+  type in either position, and forgets that it was resolving, so nothing is left stuck.
+- **Nothing in the existing hosting suites changed** (apart from two tests renamed for what they
+  check). Every one of the 78 tests of the suite passed unchanged against the holder. They did not
+  catch a transient holder (the new tests do, by hanging or failing: the guard above needs a scoped
+  holder); a singleton holder, a holder that caches a failure and an `ISession` that bypasses the
+  holder each fail 9, 10 and 14 tests, existing and new.
 
 **Alternative: no registration.** A job resolves `SessionFactory` and opens a stateless session
 itself, owning its disposal, as `AddTorpor`'s remarks already advise for global sessions. It keeps
@@ -883,7 +1019,7 @@ where there is one):
 | A lock without a transaction of the session | `InvalidOperationException` | `LockTransactionRule`'s existing message |
 | `Refresh` of a missing or invisible row | `ObjectNotFoundException` | a new internal message: "No '{Entity}' with identifier '{id}' exists, or it is not visible to this session: it cannot be refreshed." (today's text speaks of a dangling reference) |
 | 0 rows on `Update` or `Delete` | `StaleObjectStateException` | the existing message |
-| A tenant set to another tenant | `TenantMismatchException` | the existing messages, with the operations `insert` and `update` added to `TenantOperations` (`delete` exists) |
+| A tenant set to another tenant | `TenantMismatchException` | the existing messages, with the operations `insert` and `update` added to `TenantOperations` (`delete` exists); the verification when a write is bound names the operation `write binding` (`TenantOperations.WriteBinding`, which the flush uses) |
 | Any call on a faulted session | `InvalidOperationException` | "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, or its transaction ended with an unknown outcome. Dispose it and open a new one." |
 | Unmapped entity, wrong `TId`, disposed session, a call while a statement reads, `BeginTransaction` refused | as `ISession` | the existing messages |
 
@@ -1123,9 +1259,11 @@ This ADR lands after #87 (the internal messages of `LazyInitializationException`
    by-identifier reads; `StatelessCollectionLoader` and its message; `UniqueEntity` identifier
    matching via `IEntityRows.IsSameEntity`; the reference fetch over the untracked reader and the
    collection fetch refusal; unit tests.
-4. **Multiple writes.** `InsertMultiple`, `UpdateMultiple`, `DeleteMultiple` and their async forms
-   over the seam of slice 1; unit tests per `WriteBatching`.
-5. **Hosting.** The regression tests of today's scoped `ISession` tenant resolution first; then the
+4. **Multiple writes.** **Implemented** (see *Built in slice 4* in Decision 4). `InsertMultiple`,
+   `UpdateMultiple`, `DeleteMultiple` and their async forms over the seam of slice 1; unit tests per
+   `WriteBatching`; two PostgreSQL scenarios (an import of parents then children, and an update with a
+   stale row in the middle).
+5. **Hosting.** **Implemented** (see *Built in slice 5* in Decision 6). The regression tests of today's scoped `ISession` tenant resolution first; then the
    scoped registration and the per-scope tenant holder (caching the resolved tenant, never a
    failure), which `ISession` now reads too; hosting tests including `ISession` and
    `IStatelessSession` in the same scope in both orders with one tenant and a single

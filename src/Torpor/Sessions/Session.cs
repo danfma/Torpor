@@ -1211,8 +1211,11 @@ internal sealed class Session
 
         try
         {
-            _trackers.AcceptWrites();
+            // Settle bags before trackers forget deleted entries: a member deleted in this flush
+            // must still report EntityStanding.Removed so KeepUntrackedQueued drops it instead of
+            // keeping it in an unloaded bag as Untracked.
             _cascade?.Accepted();
+            _trackers.AcceptWrites();
         }
         catch (Exception failure)
         {

@@ -10,6 +10,7 @@ using Torpor.Sessions.Tracking;
 using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Testing.Sessions;
 using Torpor.Tests.Sessions.ReadOnly;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.Stateless;
 
@@ -41,7 +42,7 @@ public sealed class StatelessWriteTests
         crate.StoreAt(9);
         await session.Insert(api, crate);
 
-        await Assert.That(world.Texts).IsEquivalentTo([InsertCrate]);
+        await Assert.That(world.Texts).IsEquivalentTo([InsertCrate], CollectionOrdering.Matching);
         await Assert
             .That(Bound(world))
             .IsEqualTo("Add<Int32>(1)|Add<String>(title)|Add<Int32>(5)|Add<Int32>(9)");
@@ -67,7 +68,9 @@ public sealed class StatelessWriteTests
         await session.Insert(api, loaded);
         await session.Insert(api, unloaded);
 
-        await Assert.That(world.Texts).IsEquivalentTo([InsertCrate, InsertCrate]);
+        await Assert
+            .That(world.Texts)
+            .IsEquivalentTo([InsertCrate, InsertCrate], CollectionOrdering.Matching);
         await Assert
             .That(Bound(world))
             .IsEqualTo(
@@ -89,7 +92,7 @@ public sealed class StatelessWriteTests
         crate.StoreAt(9);
         await session.Update(api, crate);
 
-        await Assert.That(world.Texts).IsEquivalentTo([UpdateCrate]);
+        await Assert.That(world.Texts).IsEquivalentTo([UpdateCrate], CollectionOrdering.Matching);
         await Assert
             .That(Bound(world))
             .IsEqualTo(
@@ -155,7 +158,7 @@ public sealed class StatelessWriteTests
 
         await session.Delete(api, crate);
 
-        await Assert.That(world.Texts).IsEquivalentTo([DeleteCrate]);
+        await Assert.That(world.Texts).IsEquivalentTo([DeleteCrate], CollectionOrdering.Matching);
         await Assert.That(Bound(world)).IsEqualTo("Add<Int32>(1)|Add<Int32>(5)");
         await Assert.That(world.Driver.Events).IsEqualTo("open,execute");
         await Assert.That(crate.Version).IsEqualTo(5);
@@ -226,10 +229,13 @@ public sealed class StatelessWriteTests
         await Assert.That(tote.RowVersion).IsEqualTo(101u);
         await Assert
             .That(world.Texts)
-            .IsEquivalentTo([
-                "INSERT INTO \"totes\" (\"id\", \"name\") VALUES ($1, $2) RETURNING \"xmin\"",
-                "UPDATE \"totes\" SET \"name\" = $1 WHERE \"id\" = $2 AND \"xmin\" = $3 RETURNING \"xmin\"",
-            ]);
+            .IsEquivalentTo(
+                [
+                    "INSERT INTO \"totes\" (\"id\", \"name\") VALUES ($1, $2) RETURNING \"xmin\"",
+                    "UPDATE \"totes\" SET \"name\" = $1 WHERE \"id\" = $2 AND \"xmin\" = $3 RETURNING \"xmin\"",
+                ],
+                CollectionOrdering.Matching
+            );
         await Assert.That(Bound(world)).EndsWith("Add<Int32>(2)|Add<Int32>(100)");
     }
 
@@ -322,10 +328,13 @@ public sealed class StatelessWriteTests
 
         await Assert
             .That(world.Texts)
-            .IsEquivalentTo([
-                "UPDATE \"cargo\" SET \"note\" = $1 WHERE \"id\" = $2",
-                "DELETE FROM \"cargo\" WHERE \"id\" = $1",
-            ]);
+            .IsEquivalentTo(
+                [
+                    "UPDATE \"cargo\" SET \"note\" = $1 WHERE \"id\" = $2",
+                    "DELETE FROM \"cargo\" WHERE \"id\" = $1",
+                ],
+                CollectionOrdering.Matching
+            );
     }
 
     [Test]

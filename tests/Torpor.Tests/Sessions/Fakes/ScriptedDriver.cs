@@ -88,6 +88,9 @@ internal sealed class ScriptedDriver
 
     public void CountReader() => ReaderCalls++;
 
+    /// <summary>Gets or sets what receives the text of each command of a batch as the batch executes, in order.</summary>
+    public Action<string>? OnBatchStatement { get; set; }
+
     public Func<DbBatchCommand, int>? BatchAffectedFor { get; set; }
 
     /// <summary>

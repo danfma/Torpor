@@ -159,19 +159,15 @@ public sealed class StatelessReadTenancyAndFailureTests
     [Test]
     [MatrixDataSource]
     public async Task DriverFailureOnReadsFollowsDecision3AcrossAllTransactionPlaces(
-        [Matrix(
-            StatelessFailureTests.Place.Outside,
-            StatelessFailureTests.Place.OwnTransaction,
-            StatelessFailureTests.Place.Supplied
-        )]
-            StatelessFailureTests.Place place,
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
         [Matrix(ReadKind.Get, ReadKind.Refresh, ReadKind.Criteria, ReadKind.NativeSql)]
             ReadKind read
     )
     {
         var world = new StatelessWorld();
-        await using var scene = await ReadScene.Open(world, place, api);
+        await using var scene = await StatelessScene.Open(world, place, api);
 
         world.Driver.ExecuteFailure = StatelessWorld.Unknown;
 
@@ -183,7 +179,7 @@ public sealed class StatelessReadTenancyAndFailureTests
 
         switch (place)
         {
-            case StatelessFailureTests.Place.Outside:
+            case StatelessPlace.Outside:
                 await Assert.That(scene.Session.State).IsEqualTo(SessionState.Open);
                 world.ReturnsCrates((1, "recovered", 1, null));
                 var crate = await scene.Session.Get<Crate, int>(api, 1);
@@ -191,7 +187,7 @@ public sealed class StatelessReadTenancyAndFailureTests
 
                 break;
 
-            case StatelessFailureTests.Place.OwnTransaction:
+            case StatelessPlace.OwnTransaction:
                 await Assert.That(scene.Session.State).IsEqualTo(SessionState.Open);
                 await Assert
                     .That(async () => await scene.Transaction!.Commit(api))
@@ -205,7 +201,7 @@ public sealed class StatelessReadTenancyAndFailureTests
 
                 break;
 
-            case StatelessFailureTests.Place.Supplied:
+            case StatelessPlace.Supplied:
                 await Assert.That(scene.Session.State).IsEqualTo(SessionState.Faulted);
                 await Assert.That(world.Driver.Rollbacks).IsEqualTo(0);
 
@@ -806,66 +802,4 @@ public sealed class StatelessReadTenancyAndFailureTests
         };
 
     private static async ValueTask Discard<T>(ValueTask<T> task) => _ = await task;
-
-    private sealed class ReadScene : IAsyncDisposable
-    {
-        private readonly ScriptedConnection? _connection;
-
-        private ReadScene(
-            IStatelessSession session,
-            ISessionTransaction? transaction,
-            ScriptedConnection? connection
-        )
-        {
-            Session = session;
-            Transaction = transaction;
-            _connection = connection;
-        }
-
-        public IStatelessSession Session { get; }
-
-        public ISessionTransaction? Transaction { get; }
-
-        public static async ValueTask<ReadScene> Open(
-            StatelessWorld world,
-            StatelessFailureTests.Place place,
-            SessionApi api
-        )
-        {
-            if (place == StatelessFailureTests.Place.Supplied)
-            {
-                var connection = new ScriptedConnection(world.Driver);
-
-                connection.Open();
-
-                var transaction = connection.BeginTransaction();
-
-                return new ReadScene(
-                    world
-                        .Factory.WithOptions()
-                        .Connection(connection)
-                        .Transaction(transaction)
-                        .OpenStatelessSession(),
-                    null,
-                    connection
-                );
-            }
-
-            var session = world.Open();
-
-            return new ReadScene(
-                session,
-                place == StatelessFailureTests.Place.OwnTransaction
-                    ? await session.Begin(api)
-                    : null,
-                null
-            );
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await Session.DisposeAsync();
-            _connection?.Dispose();
-        }
-    }
 }

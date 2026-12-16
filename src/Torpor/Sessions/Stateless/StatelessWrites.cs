@@ -12,10 +12,9 @@ namespace Torpor.Sessions.Stateless;
 internal abstract class StatelessWrites : WriteSource
 {
     private WriteKind _kind;
-    private int _count;
 
     /// <summary>Gets how many elements the current call writes; zero when no call is running.</summary>
-    public int Count => _count;
+    public abstract int Count { get; }
 
     /// <summary>
     /// Gets whether the source holds nothing: no element, no returned version, no call. True between
@@ -39,29 +38,21 @@ internal abstract class StatelessWrites : WriteSource
     public PendingWrite WriteAt(int index) => new(this, index, _kind, ChangesOf(_kind));
 
     /// <summary>
-    /// Moves the held entity to what the database now holds, once the statement succeeded: the one
-    /// place a version is advanced or accepted.
+    /// Moves the held entities to what the database now holds, once the statements succeeded and the
+    /// implicit transaction, if the call began one, committed: the one place a version is advanced or
+    /// accepted, for every element of the call.
     /// </summary>
     public abstract void Accept();
 
     /// <summary>Drops everything the call held, successful or not; the source holds no entity afterwards.</summary>
     public abstract void Release();
 
-    /// <summary>Starts a call of <paramref name="count"/> elements of one kind.</summary>
+    /// <summary>Starts a call of one kind, over the elements the closed source holds.</summary>
     /// <param name="kind">The kind of every write of the call.</param>
-    /// <param name="count">The number of elements.</param>
-    protected void Start(WriteKind kind, int count)
-    {
-        _kind = kind;
-        _count = count;
-    }
+    protected void Start(WriteKind kind) => _kind = kind;
 
-    /// <summary>Forgets the call's kind and size; the closed source drops what it held.</summary>
-    protected void End()
-    {
-        _kind = WriteKind.None;
-        _count = 0;
-    }
+    /// <summary>Forgets the call's kind; the closed source drops what it held.</summary>
+    protected void End() => _kind = WriteKind.None;
 
     /// <summary>Gets the columns an update of this type sets, and nothing for any other kind.</summary>
     /// <param name="kind">The kind of the call's writes.</param>

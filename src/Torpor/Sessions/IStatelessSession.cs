@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -13,10 +14,11 @@ namespace Torpor.Sessions;
 /// <summary>
 /// A session without a unit of work (ADR-0033), for bulk work: no identity map, no snapshot, no
 /// dirty check, no cascade. Writes (<see cref="Insert{TEntity}(TEntity)"/>,
-/// <see cref="Update{TEntity}(TEntity)"/>, <see cref="Delete{TEntity}(TEntity)"/>) execute their
-/// statement before returning, and reads (<see cref="Get{TEntity, TId}(TId)"/>,
-/// <see cref="Refresh{TEntity}(TEntity)"/>, <see cref="Query{TEntity}"/>,
-/// <see cref="CreateSQLQuery"/>) hydrate fresh untracked instances on every call without flushing.
+/// <see cref="Update{TEntity}(TEntity)"/>, <see cref="Delete{TEntity}(TEntity)"/> and their
+/// multiple forms) execute their statements before they return, and reads
+/// (<see cref="Get{TEntity, TId}(TId)"/>, <see cref="Refresh{TEntity}(TEntity)"/>,
+/// <see cref="Query{TEntity}"/>, <see cref="CreateSQLQuery"/>) hydrate fresh untracked instances
+/// on every call without flushing.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -32,28 +34,87 @@ namespace Torpor.Sessions;
 /// references stay unloaded unless eagerly loaded with <see cref="ICriteria{TEntity}.Fetch"/>.
 /// </para>
 /// <para>
-/// <b>Transactions and failures.</b> Without a transaction of its own every write commits on its
-/// own and reads execute directly. A failed read, a write the server rejected, and a write that
-/// found no row leave the session <see cref="SessionState.Open"/> with written instances as they were
-/// (an unset tenant, filled before a write statement, stays filled); a write whose outcome is
-/// unknown (a lost connection, a timeout after the statement was sent, or a provider that reports no
-/// row count) leaves it <see cref="SessionState.Faulted"/>: the job must dispose it and re-read what
-/// it needs. Inside a transaction begun by <see cref="BeginTransaction"/> a failed driver call on a
-/// read or write makes the transaction rollback-only, and a rollback leaves the session open;
-/// instances written inside a transaction that rolls back keep what the session did to them (an
-/// advanced version, a stored generated version, a filled tenant), so a job that retries re-reads
-/// them first. Over a supplied transaction (ADR-0018) any failed database call (write or read)
-/// faults the session (<see cref="SessionState.Faulted"/>) and the application rolls back.
+/// Without a transaction of its own every write commits on its own and reads execute directly. A
+/// failed read, a write the server rejected, and a write that found no row leave the session
+/// <see cref="SessionState.Open"/> with written instances as they were (an unset tenant, filled
+/// before the statement, stays filled); a write whose outcome is unknown (a lost connection, a
+/// timeout after the statement was sent, or a provider that reports no row count) leaves it
+/// <see cref="SessionState.Faulted"/>: the job must dispose it and re-read what it needs. Inside a
+/// transaction begun by <see cref="BeginTransaction"/> a failed driver call on a read or write makes
+/// the transaction rollback-only, and a rollback leaves the session open; instances written inside
+/// a transaction that rolls back keep what the session did to them (an advanced version, a stored
+/// generated version, a filled tenant), so a job that retries re-reads them first. Over a supplied
+/// transaction (ADR-0018) any failed database call (write or read) faults the session and the
+/// application rolls back.
 /// </para>
 /// <para>
-/// <b>Asynchronous errors.</b> Both async reads and async writes follow <see cref="ISession"/>'s
-/// rule: every usage error (a null argument, an unmapped entity or mismatched identifier type, a
-/// refused write or unsupported <see cref="LockMode"/>, a row lock outside a user transaction, a
-/// tenant mismatch on a write or an explicit global session reading a tenanted entity, a call while
-/// a statement executes, or a disposed or faulted session) throws from the call before a task is
-/// returned; every other failure (including statement preparation failures during async reads and
-/// any driver, tenant-row verification, or hydration error) faults the returned task. A cancelled
-/// token returns a cancelled task and sends and fills nothing.
+/// The async writes follow <see cref="ISession"/>'s rule: whatever is checked when the entity or the
+/// collection is admitted throws from the call itself, because admission runs before the task is
+/// returned. That is a null entity or collection, an unmapped type, a refusal of the write for its
+/// type, a tenant that is not the session's, a call while a statement executes, a disposed or faulted
+/// session and, for the multiple calls, a null element, a count that is negative or that the
+/// enumeration does not match, and an exception thrown by the collection's <c>Count</c> or its
+/// enumerator. Every failure after admission (the connection, the statements, the converters that
+/// bind them, the server's answer, accepting what it stored) faults the returned task. A cancelled
+/// token, once the session, the argument and the type were checked, returns a cancelled task and
+/// admits, sends and fills nothing.
+/// </para>
+/// <para>
+/// A call works on the entities it was given, not on copies of them: they must not be changed until
+/// the call returns, or its task completes. A change made meanwhile (a converter, another thread) may
+/// be written. The tenant is the exception: it is verified immediately before each entity is bound, and
+/// an entity that has no tenant or another one at that moment, or that holds a reference to a parent of
+/// another tenant, is refused with <see cref="TenantMismatchException"/>, so a foreign value present
+/// then is never sent. A change made while that same entity is being bound (by a converter of one of its
+/// own columns) is not covered, as in the flush of an <see cref="ISession"/>. In the async forms this
+/// refusal faults the task, unlike the refusal at admission, which throws from the call.
+/// </para>
+/// <para>
+/// <see cref="InsertMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>,
+/// <see cref="UpdateMultiple{TEntity}(IReadOnlyCollection{TEntity})"/> and
+/// <see cref="DeleteMultiple{TEntity}(IReadOnlyCollection{TEntity})"/> send the rows of one type at
+/// once, and count as one write for everything above. Outside a transaction a call that writes more
+/// than one row is all or nothing: an insert goes in one batch the provider applies atomically, or in
+/// a transaction of the call's own; an update or a delete always runs in a transaction of the call's
+/// own, because a row that affects nothing must undo the others. The call commits that transaction, or
+/// rolls it back, before it returns; a rollback that succeeded leaves the outcome known and the
+/// session open, and a commit or rollback that failed leaves it <see cref="SessionState.Faulted"/>.
+/// </para>
+/// <para>
+/// A multiple call is one batch, built in memory: its statements, its parameters and a copy of the
+/// references of its collection all exist at once, and nothing is sent in chunks. For a very large
+/// import, split the collection into calls of a size the process and the server take, inside a
+/// transaction so that the whole import is still all or nothing.
+/// </para>
+/// <para>
+/// The collection is checked whole before anything is sent: a null element, or an entity of another
+/// tenant, anywhere in it refuses the call, with nothing sent and the tenant of no element filled;
+/// each call lists what its entity type refuses. An empty collection does nothing and opens no
+/// connection. The same instance twice is not detected: the database refuses the second insert on its
+/// key, and finds no row for the second delete, or the second update of a versioned entity; the call is
+/// undone.
+/// </para>
+/// <para>
+/// The references of the collection are copied once, through its enumerator, when the call begins,
+/// and the call verifies, binds and accepts only that copy: elements added, removed or replaced
+/// afterwards have no effect on it, whether the change comes from another thread or from a
+/// converter. The entities themselves are not copied (see above). A collection whose enumeration
+/// gives another number of elements than its <c>Count</c> reports, or that reports a negative count,
+/// is refused with <see cref="InvalidOperationException"/> before anything is sent. An exception its
+/// enumerator throws is thrown by the call itself, in the async forms too. The copy costs one
+/// reference per row, in memory rented from a pool and given back when the call ends.
+/// </para>
+/// <para>
+/// The async reads (<see cref="GetAsync{TEntity, TId}(TId, CancellationToken)"/>,
+/// <see cref="RefreshAsync{TEntity}(TEntity, CancellationToken)"/>,
+/// <see cref="ICriteria{TEntity}"/>, and <see cref="ISQLQuery"/>) follow the same rule: usage
+/// errors checked before preparing the command (a null argument, an unmapped entity or mismatched
+/// identifier type, an unsupported <see cref="LockMode"/>, a lock outside a user transaction, an
+/// explicit global session reading a tenanted entity, a call while a statement executes, or a
+/// disposed or faulted session) throw from the call itself before a task is returned; parameter
+/// preparation failures during async reads, driver errors, tenant-row verification failures, and
+/// hydration errors fault the returned task. A cancelled token returns a cancelled task and sends
+/// nothing.
 /// </para>
 /// <para>
 /// Collections are ignored on writes: neither inserts nor deletes cascade to their members.
@@ -227,7 +288,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Inserts a row now, asynchronously; see <see cref="Insert{TEntity}(TEntity)"/>.</summary>
-    /// <remarks>Usage errors throw from the call, other failures fault the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
@@ -266,7 +330,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Updates a row now, asynchronously; see <see cref="Update{TEntity}(TEntity)"/>.</summary>
-    /// <remarks>Usage errors throw from the call, other failures fault the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
@@ -292,12 +359,135 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Deletes a row now, asynchronously; see <see cref="Delete{TEntity}(TEntity)"/>.</summary>
-    /// <remarks>Usage errors throw from the call, other failures fault the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
     /// <returns>A task that completes when the row is deleted.</returns>
     ValueTask DeleteAsync<TEntity>(TEntity entity, CancellationToken cancellationToken = default)
+        where TEntity : class;
+
+    /// <summary>
+    /// Inserts many rows of one type now, in the collection's order, as the statements of
+    /// <see cref="Insert{TEntity}(TEntity)"/>. Outside a transaction the whole call is all or nothing;
+    /// inside one, its statements join it. Versions the statements return are stored on the entities
+    /// only once the whole call succeeded. A mixed import calls it once per type, parents first.
+    /// </summary>
+    /// <remarks>
+    /// An entity that is the child of a key-owning collection, anywhere in the collection, refuses the
+    /// call, since its owner's key is not part of it. See <see cref="IStatelessSession"/> for the
+    /// collection and for what a call costs.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entities">The entities; none may be null.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="entities"/> is null.</exception>
+    /// <exception cref="ArgumentException">An element is null; the message names its position.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity type is not mapped or is the child of a key-owning collection, a statement of the
+    /// session is executing, the collection enumerates another number of elements than it reports, or
+    /// the session must be discarded.
+    /// </exception>
+    /// <exception cref="TenantMismatchException">The tenant of an entity is not the session's.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void InsertMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+        where TEntity : class;
+
+    /// <summary>Inserts many rows now, asynchronously; see <see cref="InsertMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>.</summary>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entities">The entities.</param>
+    /// <param name="cancellationToken">Cancels the statements.</param>
+    /// <returns>A task that completes when the rows are written.</returns>
+    ValueTask InsertMultipleAsync<TEntity>(
+        IReadOnlyCollection<TEntity> entities,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class;
+
+    /// <summary>
+    /// Updates many rows of one type now, in the collection's order, as the statements of
+    /// <see cref="Update{TEntity}(TEntity)"/>: every updatable column, checked against the version each
+    /// entity carries. Outside a transaction the statements run in a transaction of the call's own, so a
+    /// row that affects nothing undoes the others; the call then throws
+    /// <see cref="StaleObjectStateException"/> and no entity is changed. Counter versions advance, and
+    /// generated ones are stored, only once the whole call succeeded.
+    /// </summary>
+    /// <remarks>
+    /// An entity mapped <c>Mutable(false)</c>, or with no column an update can set, refuses the call. See
+    /// <see cref="IStatelessSession"/> for the collection and for what a call costs.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entities">The entities; none may be null.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="entities"/> is null.</exception>
+    /// <exception cref="ArgumentException">An element is null; the message names its position.</exception>
+    /// <exception cref="StaleObjectStateException">A statement affected no row.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity type is not mapped, is mapped <c>Mutable(false)</c>, has no column an update can set,
+    /// a statement of the session is executing, the collection enumerates another number of elements
+    /// than it reports, or the session must be discarded.
+    /// </exception>
+    /// <exception cref="TenantMismatchException">The tenant of an entity is not the session's.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void UpdateMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+        where TEntity : class;
+
+    /// <summary>Updates many rows now, asynchronously; see <see cref="UpdateMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>.</summary>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entities">The entities.</param>
+    /// <param name="cancellationToken">Cancels the statements.</param>
+    /// <returns>A task that completes when the rows are written.</returns>
+    ValueTask UpdateMultipleAsync<TEntity>(
+        IReadOnlyCollection<TEntity> entities,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class;
+
+    /// <summary>
+    /// Deletes many rows of one type now, by identifier and version, in the collection's order, as
+    /// <see cref="Delete{TEntity}(TEntity)"/>; nothing cascades. Outside a transaction the statements
+    /// run in a transaction of the call's own, so a row that affects nothing undoes the others.
+    /// </summary>
+    /// <remarks>
+    /// No mapped type refuses a delete. See <see cref="IStatelessSession"/> for the collection and for
+    /// what a call costs.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entities">The entities; none may be null.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="entities"/> is null.</exception>
+    /// <exception cref="ArgumentException">An element is null; the message names its position.</exception>
+    /// <exception cref="StaleObjectStateException">A statement affected no row.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity type is not mapped, a statement of the session is executing, the collection
+    /// enumerates another number of elements than it reports, or the session must be discarded.
+    /// </exception>
+    /// <exception cref="TenantMismatchException">The tenant of an entity is not the session's.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void DeleteMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+        where TEntity : class;
+
+    /// <summary>Deletes many rows now, asynchronously; see <see cref="DeleteMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>.</summary>
+    /// <remarks>
+    /// What admission refuses throws from the call, every later failure faults the task: see
+    /// <see cref="IStatelessSession"/>.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entities">The entities.</param>
+    /// <param name="cancellationToken">Cancels the statements.</param>
+    /// <returns>A task that completes when the rows are deleted.</returns>
+    ValueTask DeleteMultipleAsync<TEntity>(
+        IReadOnlyCollection<TEntity> entities,
+        CancellationToken cancellationToken = default
+    )
         where TEntity : class;
 
     /// <summary>
