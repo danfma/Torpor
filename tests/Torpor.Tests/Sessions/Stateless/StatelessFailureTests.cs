@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Stateless;
 using Torpor.Testing.Sessions;
 using Torpor.Tests.Sessions.Fakes;
 
@@ -196,6 +197,39 @@ public sealed class StatelessFailureTests
 
         await scene.AssertSettled(Unknown(place), api);
         await Assert.That(crate.Version).IsEqualTo(5);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ARolledBackWriteWithNoRowCountLeavesNoUnknownOutcomeForTheNextWrite(
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld { Affected = -1 };
+        await using var scene = await Scene.Open(world, Place.OwnTransaction, api);
+        var source = ((StatelessSession)scene.Session).WritesOf<Crate>();
+
+        await Assert
+            .That(async () =>
+                await scene.Session.Update(api, new Crate(1, "title") { Version = 5 })
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("did not report the rows affected");
+        await scene.Transaction!.Rollback(api);
+
+        // The write source forgot the unknown outcome with the call, and the rollback undid it.
+        await Assert.That(source.IsIdle).IsTrue();
+        await Assert.That(scene.Session.State).IsEqualTo(SessionState.Open);
+
+        world.Driver.ExecuteFailure = StatelessWorld.Rejected;
+
+        await Assert
+            .That(async () => await scene.Session.Insert(api, new Crate(2, "other")))
+            .Throws<System.Data.Common.DbException>();
+
+        await Assert.That(source.IsIdle).IsTrue();
+        await Assert.That(scene.Session.State).IsEqualTo(SessionState.Open);
     }
 
     [Test]

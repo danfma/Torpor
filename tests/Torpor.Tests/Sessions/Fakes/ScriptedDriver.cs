@@ -34,6 +34,13 @@ internal sealed class ScriptedDriver
     /// <summary>Gets or sets a value indicating whether connections report <c>CanCreateBatch</c>.</summary>
     public bool SupportsBatches { get; set; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the connections open and begin without looking at the
+    /// token they are given, as a driver that does not honour cancellation does, so that a test can
+    /// tell whether the code under test stopped before calling it.
+    /// </summary>
+    public bool IgnoresCancellation { get; set; }
+
     /// <summary>Gets or sets a value indicating whether the next open throws.</summary>
     public bool FailsOpen { get; set; }
 

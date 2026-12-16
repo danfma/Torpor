@@ -207,6 +207,9 @@ public sealed class StatelessLifecycleTests
         await using var session = world.Open();
         using var cancelled = new CancellationTokenSource();
 
+        // A driver that ignores the token would begin: the session itself must stop before asking.
+        world.Driver.IgnoresCancellation = true;
+
         await cancelled.CancelAsync();
 
         await Assert
@@ -215,6 +218,8 @@ public sealed class StatelessLifecycleTests
 
         await Assert.That(world.Driver.Events).IsEqualTo("");
         await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+        world.Driver.IgnoresCancellation = false;
 
         var transaction = await session.BeginTransactionAsync();
 
