@@ -40,7 +40,7 @@ public abstract class VersionedEntity
 Version<int>("_version").DeclaredOn<VersionedEntity>();
 ```
 
-The insert writes the member's value (0 for a non-nullable entity), or seed `1` when a nullable
+The insert writes the member's value (0 for a new entity with a non-nullable counter), or seed `1` when a nullable
 counter is `null`: `null` means "not persisted yet", and the session fills the member (through any
 converter) only after the flush is accepted so a failed flush leaves it `null`. Each update sends
 `SET ..., version = old + 1 WHERE id = ... AND version = old`, and each delete checks the version

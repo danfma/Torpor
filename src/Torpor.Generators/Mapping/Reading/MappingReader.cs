@@ -454,27 +454,38 @@ internal sealed class MappingReader
             return;
         }
 
+        ITypeSymbol stored;
+
         if (settings.Conversion is not null)
         {
-            RequireConvertedVersion(
-                root,
-                target,
-                member,
-                settings.ProviderSymbol!,
-                generation.Value
-            );
+            if (
+                !RequireConvertedVersion(
+                    root,
+                    target,
+                    member,
+                    settings.ProviderSymbol!,
+                    generation.Value
+                )
+            )
+            {
+                return;
+            }
 
-            return;
+            stored = settings.ProviderSymbol!;
+        }
+        else
+        {
+            stored = UnderlyingOfNullable(target.FieldType) ?? target.FieldType;
         }
 
         if (generation == TorporNames.GenerationAlways)
         {
-            RequireGeneratedVersion(root, target, member);
+            RequireGeneratedVersion(root, target, member, stored);
 
             return;
         }
 
-        RequireCounterVersion(root, target, member);
+        RequireCounterVersion(root, target, member, stored);
     }
 
     /// <summary>
@@ -510,7 +521,7 @@ internal sealed class MappingReader
         return null;
     }
 
-    private void RequireConvertedVersion(
+    private bool RequireConvertedVersion(
         DslCall root,
         FieldTarget target,
         MemberMap member,
@@ -531,7 +542,7 @@ internal sealed class MappingReader
 
             _diagnosedVersions.Add(member.FieldName);
 
-            return;
+            return false;
         }
 
         if (IsNullableValue(provider))
@@ -539,7 +550,7 @@ internal sealed class MappingReader
             // TORP0025 was already reported by Converted.
             _diagnosedVersions.Add(member.FieldName);
 
-            return;
+            return false;
         }
 
         var validProvider =
@@ -558,43 +569,25 @@ internal sealed class MappingReader
 
             _diagnosedVersions.Add(member.FieldName);
 
-            return;
+            return false;
         }
 
-        if (generation == TorporNames.GenerationAlways)
-        {
-            var column = member.Columns[0];
-
-            if (column.ColumnName != GeneratedVersionColumn)
-            {
-                Report(
-                    MappingDiagnostics.InvalidGeneratedVersion,
-                    root.Call,
-                    target.FieldName,
-                    TypeDisplay.Readable(target.FieldType),
-                    column.ColumnName
-                );
-
-                _diagnosedVersions.Add(member.FieldName);
-
-                return;
-            }
-
-            _members[_members.IndexOf(member)] = member with { Kind = MemberKind.GeneratedVersion };
-
-            return;
-        }
-
-        _members[_members.IndexOf(member)] = member with { Kind = MemberKind.Version };
+        return true;
     }
 
-    private void RequireGeneratedVersion(DslCall root, FieldTarget target, MemberMap member)
+    private void RequireGeneratedVersion(
+        DslCall root,
+        FieldTarget target,
+        MemberMap member,
+        ITypeSymbol stored
+    )
     {
         var column = member.Columns[0];
-        var underlying = UnderlyingOfNullable(target.FieldType) ?? target.FieldType;
-        var isUint = underlying.SpecialType == SpecialType.System_UInt32;
 
-        if (isUint && column.ColumnName == GeneratedVersionColumn)
+        if (
+            stored.SpecialType == SpecialType.System_UInt32
+            && column.ColumnName == GeneratedVersionColumn
+        )
         {
             _members[_members.IndexOf(member)] = member with { Kind = MemberKind.GeneratedVersion };
 
@@ -612,14 +605,14 @@ internal sealed class MappingReader
         _diagnosedVersions.Add(member.FieldName);
     }
 
-    private void RequireCounterVersion(DslCall root, FieldTarget target, MemberMap member)
+    private void RequireCounterVersion(
+        DslCall root,
+        FieldTarget target,
+        MemberMap member,
+        ITypeSymbol stored
+    )
     {
-        var underlying = UnderlyingOfNullable(target.FieldType) ?? target.FieldType;
-
-        var isPlain =
-            underlying.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64;
-
-        if (!isPlain)
+        if (stored.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64))
         {
             Report(
                 MappingDiagnostics.InvalidVersion,
@@ -683,8 +676,9 @@ internal sealed class MappingReader
             allowEnumDefault: !isVersion
         );
 
-        // Versions are never dirty-checked; a column whose snapshot is not the field's own value
-        // (a JSON document) never boxes it either.
+        // Versions are never dirty-checked, and MatchesRowVersion compares them in their primitive
+        // provider type (`ToProvider(member) == value`), never via EqualityComparer<T>.Default;
+        // a column whose snapshot is not the field's own value (a JSON document) never boxes it either.
         if (!isVersion && !isIdentifier && settings.Conversion?.SnapshotType is null)
         {
             RequireUnboxedComparison(read.FieldType, root.Call);

@@ -249,12 +249,12 @@ public sealed class ConvertedVersionMappingTests
             .That(matches)
             .Contains("if (Accessors.OptionalRowVersion(entity) is not { } current)");
         await Assert.That(matches).Contains("return false;");
-        await Assert.That(matches).Contains($"{rowFromProvider}(reader.GetFieldValue<uint>");
+        await Assert.That(matches).Contains("!reader.IsDBNull(");
         await Assert
             .That(matches)
-            .Contains(
-                "global::System.Collections.Generic.EqualityComparer<global::Shop.RowVersion?>.Default.Equals("
-            );
+            .Contains($"{rowToProvider}(current) == reader.GetFieldValue<uint>(");
+        await Assert.That(matches).DoesNotContain("EqualityComparer");
+        await Assert.That(matches).DoesNotContain(rowFromProvider);
 
         var insert = Between(persistence, ".BindInsert(", ".BindUpdate(");
 
@@ -343,6 +343,9 @@ public sealed class ConvertedVersionMappingTests
             .That(matches)
             .Contains("if (Accessors.OptionalRevision(entity) is not { } current)");
         await Assert.That(matches).Contains("return false;");
+        await Assert.That(matches).Contains($"{revToProvider}(current) == reader.GetInt64(");
+        await Assert.That(matches).DoesNotContain("EqualityComparer");
+        await Assert.That(matches).DoesNotContain(revFromProvider);
 
         var insert = Between(persistence, ".BindInsert(", ".BindUpdate(");
 
@@ -550,9 +553,10 @@ public sealed class ConvertedVersionMappingTests
     )]
     public async Task ReportsTorp0122WhenConvertedVersionUsesWrongProviderType(string declaration)
     {
-        var (run, _) = Run(With(declaration));
+        var (run, output) = Run(With(declaration));
 
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0122"]);
+        await Assert.That(Problems(output)).IsEmpty();
     }
 
     [Test]
@@ -566,9 +570,10 @@ public sealed class ConvertedVersionMappingTests
     [Arguments("Version<string>(\"_nonNullTextVersion\").ConvertedBy<TextVersionConverter, int>()")]
     public async Task ReportsTorp0123WhenConvertedVersionIsNotAStruct(string declaration)
     {
-        var (run, _) = Run(With(declaration));
+        var (run, output) = Run(With(declaration));
 
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0123"]);
+        await Assert.That(Problems(output)).IsEmpty();
     }
 
     [Test]
@@ -586,9 +591,10 @@ public sealed class ConvertedVersionMappingTests
     )]
     public async Task ReportsTorp0056ForInvalidGeneratedVersion(string declaration)
     {
-        var (run, _) = Run(With(declaration));
+        var (run, output) = Run(With(declaration));
 
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0056"]);
+        await Assert.That(Problems(output)).IsEmpty();
     }
 
     [Test]
@@ -601,9 +607,10 @@ public sealed class ConvertedVersionMappingTests
     [Arguments("Version<VersionTag>(\"_enumVersion\")")]
     public async Task ReportsOnlyTorp0038ForInvalidUnconvertedCounterVersion(string declaration)
     {
-        var (run, _) = Run(With(declaration));
+        var (run, output) = Run(With(declaration));
 
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0038"]);
+        await Assert.That(Problems(output)).IsEmpty();
     }
 
     [Test]
@@ -615,15 +622,23 @@ public sealed class ConvertedVersionMappingTests
     )]
     public async Task ReportsTorp0021ForInstanceConvertedByOnNullableVersion(string declaration)
     {
-        var (run, _) = Run(ValidConverters, NullableTypeConverters, With(declaration));
+        var (run, output) = Run(ValidConverters, NullableTypeConverters, With(declaration));
 
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0021"]);
+        await Assert
+            .That(
+                Problems(output)
+                    .Where(problem =>
+                        !problem.StartsWith("Source2.cs", System.StringComparison.Ordinal)
+                    )
+            )
+            .IsEmpty();
     }
 
     [Test]
     public async Task ReportsTorp0025ForNullableProviderTypeOnConvertedVersion()
     {
-        var (run, _) = Run(
+        var (run, output) = Run(
             ValidConverters,
             NullableTypeConverters,
             With(
@@ -632,18 +647,27 @@ public sealed class ConvertedVersionMappingTests
         );
 
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0025"]);
+        await Assert
+            .That(
+                Problems(output)
+                    .Where(problem =>
+                        !problem.StartsWith("Source2.cs", System.StringComparison.Ordinal)
+                    )
+            )
+            .IsEmpty();
     }
 
     [Test]
     public async Task ReportsTorp0013ForRepeatedConvertedByOnVersion()
     {
-        var (run, _) = Run(
+        var (run, output) = Run(
             With(
                 "Version<Revision>(\"_revision\").ConvertedBy<RevisionConverter, long>().ConvertedBy<RevisionConverter, long>()"
             )
         );
 
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0013"]);
+        await Assert.That(Problems(output)).IsEmpty();
     }
 
     [Test]
@@ -677,9 +701,10 @@ public sealed class ConvertedVersionMappingTests
     )]
     public async Task EnforcesDecision6DiagnosticPrecedence(string declaration, string expectedId)
     {
-        var (run, _) = Run(With(declaration));
+        var (run, output) = Run(With(declaration));
 
         await Assert.That(Ids(run)).IsEquivalentTo([expectedId]);
+        await Assert.That(Problems(output)).IsEmpty();
     }
 
     private static string With(string declaration) => $$"""

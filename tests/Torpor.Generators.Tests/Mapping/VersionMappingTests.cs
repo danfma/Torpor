@@ -290,7 +290,7 @@ public sealed class VersionMappingTests
         await Assert
             .That(compare)
             .Contains(
-                "return global::System.Collections.Generic.EqualityComparer<int>.Default.Equals(reader.GetInt32(ordinal2), Accessors.Version(entity));"
+                "return !reader.IsDBNull(ordinal2) && Accessors.Version(entity) == reader.GetInt32(ordinal2);"
             );
     }
 

@@ -523,8 +523,9 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
-    /// Compares the version column of the current row with the entity's version (ADR-0020), read as
-    /// hydration reads it; an unversioned entity always agrees with its row.
+    /// Compares the version column of the current row with the entity's version in its stored
+    /// provider type (ADR-0020, ADR-0030), matching the <c>WHERE</c> criterion; an unversioned
+    /// entity always agrees with its row, and a null version never matches.
     /// </summary>
     private void WriteMatchesRowVersion()
     {
@@ -548,33 +549,29 @@ internal sealed class PersistenceEmitter
             _code.Close();
             _code.Line();
 
-            var nullableRow = ColumnReadExpression.WriteOrdinalAndRead(
+            var (nullableOrdinal, nullableRow) = ColumnReadExpression.WriteOrdinalAndReadProvider(
                 _code,
                 version.Map,
-                version.Ordinal,
-                _map.Table.Display
+                version.Ordinal
             );
 
-            var nullableComparer =
-                $"global::System.Collections.Generic.EqualityComparer<{version.Map.FieldType}>.Default";
-
-            _code.Line($"return {nullableComparer}.Equals({nullableRow}, current);");
+            _code.Line(
+                $"return !{ReaderParameter}.IsDBNull({nullableOrdinal}) && {version.Map.ToProviderValue("current")} == {nullableRow};"
+            );
             _code.Close();
 
             return;
         }
 
-        var row = ColumnReadExpression.WriteOrdinalAndRead(
+        var (ordinal, row) = ColumnReadExpression.WriteOrdinalAndReadProvider(
             _code,
             version.Map,
-            version.Ordinal,
-            _map.Table.Display
+            version.Ordinal
         );
 
-        var comparer =
-            $"global::System.Collections.Generic.EqualityComparer<{version.Map.FieldType}>.Default";
-
-        _code.Line($"return {comparer}.Equals({row}, {version.Value});");
+        _code.Line(
+            $"return !{ReaderParameter}.IsDBNull({ordinal}) && {version.Map.ToProviderValue(version.Value)} == {row};"
+        );
         _code.Close();
     }
 

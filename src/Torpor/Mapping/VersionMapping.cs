@@ -19,7 +19,7 @@ public sealed class VersionMapping<TVersion>
     /// <returns>The same version, for further modifiers.</returns>
     /// <remarks>
     /// For a nullable version use the lifted overload of <see cref="NullableColumnConversion"/>: the
-    /// generator rejects this form on one (TORP0021), and the compiler raises CS8631 or CS8714.
+    /// generator rejects this form on one (TORP0021), and the compiler raises CS0311.
     /// </remarks>
     // The DSL is never executed: the generator reads it at compile time. CS8714 is suppressed only so
     // that this declaration compiles for an unconstrained TVersion, which `notnull` would otherwise reject.

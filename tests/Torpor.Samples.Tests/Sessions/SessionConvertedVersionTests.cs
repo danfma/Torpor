@@ -719,6 +719,128 @@ public sealed class SessionConvertedVersionTests
         }
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task LockedReadWithByteArrayStructVersionMatchesInProviderSpace(SessionApi api)
+    {
+        var scenario = EdgeScenario();
+
+        scenario.Database.ReturnsRow([("id", Id), ("body", "initial"), ("version", 4)]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var note = (await session.Get<ByteVersionNote, Guid>(api, Id))!;
+
+        await Assert.That(BitConverter.ToInt32(note.Version.Bytes, 0)).IsEqualTo(4);
+
+        await using var transaction = await session.Begin(api);
+
+        scenario.Database.ReturnsRow([("id", Id), ("body", "initial"), ("version", 4)]);
+
+        var matched = await List(
+            session.Query<ByteVersionNote>().SetLockMode(LockMode.Upgrade),
+            api
+        );
+
+        await Assert.That(matched).Count().IsEqualTo(1);
+        await Assert.That(ReferenceEquals(matched[0], note)).IsTrue();
+        await Assert.That(BitConverter.ToInt32(matched[0].Version.Bytes, 0)).IsEqualTo(4);
+
+        scenario.Database.ReturnsRow([("id", Id), ("body", "changed"), ("version", 5)]);
+
+        await Assert
+            .That(async () =>
+                await List(session.Query<ByteVersionNote>().SetLockMode(LockMode.Upgrade), api)
+            )
+            .Throws<StaleObjectStateException>();
+
+        await transaction.Rollback(api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task LockModeUpgradeMatchesEqualAndRejectsStaleForConvertedXminAndCounter(
+        SessionApi api
+    )
+    {
+        var xminScenario = Scenario();
+
+        xminScenario.Database.ReturnsRow([("id", Id), ("body", "initial"), ("xmin", HighXmin)]);
+
+        await using (var session = xminScenario.Factory.OpenSession())
+        {
+            var note = (await session.Get<StampedNote, Guid>(api, Id))!;
+
+            await using var transaction = await session.Begin(api);
+
+            xminScenario.Database.ReturnsRow([("id", Id), ("body", "initial"), ("xmin", HighXmin)]);
+
+            var matched = await List(
+                session.Query<StampedNote>().SetLockMode(LockMode.Upgrade),
+                api
+            );
+
+            await Assert.That(matched).Count().IsEqualTo(1);
+            await Assert.That(ReferenceEquals(matched[0], note)).IsTrue();
+            await Assert.That(matched[0].Version).IsEqualTo(new RowVersion(HighXmin));
+
+            xminScenario.Database.ReturnsRow([
+                ("id", Id),
+                ("body", "changed"),
+                ("xmin", HighXmin + 1),
+            ]);
+
+            await Assert
+                .That(async () =>
+                    await List(session.Query<StampedNote>().SetLockMode(LockMode.Upgrade), api)
+                )
+                .Throws<StaleObjectStateException>();
+
+            await transaction.Rollback(api);
+        }
+
+        var counterScenario = Scenario();
+
+        counterScenario.Database.ReturnsRow([("id", Id), ("body", "initial"), ("revision", 7L)]);
+
+        await using (var session = counterScenario.Factory.OpenSession())
+        {
+            var note = (await session.Get<RevisionNote, Guid>(api, Id))!;
+
+            await using var transaction = await session.Begin(api);
+
+            counterScenario.Database.ReturnsRow([
+                ("id", Id),
+                ("body", "initial"),
+                ("revision", 7L),
+            ]);
+
+            var matched = await List(
+                session.Query<RevisionNote>().SetLockMode(LockMode.Upgrade),
+                api
+            );
+
+            await Assert.That(matched).Count().IsEqualTo(1);
+            await Assert.That(ReferenceEquals(matched[0], note)).IsTrue();
+            await Assert.That(matched[0].Revision).IsEqualTo(new Revision(7));
+
+            counterScenario.Database.ReturnsRow([
+                ("id", Id),
+                ("body", "changed"),
+                ("revision", 8L),
+            ]);
+
+            await Assert
+                .That(async () =>
+                    await List(session.Query<RevisionNote>().SetLockMode(LockMode.Upgrade), api)
+                )
+                .Throws<StaleObjectStateException>();
+
+            await transaction.Rollback(api);
+        }
+    }
+
     private static SessionScenario EdgeScenario(WriteBatching? batching = null) =>
         new(register: RegisterEdge, batching: batching);
 
@@ -728,6 +850,7 @@ public sealed class SessionConvertedVersionTests
         catalog.Add<RejectSeedNotePersistence, RejectSeedNote, Guid, RejectSeedNoteSnapshot>();
         catalog.Add<CappedXminNotePersistence, CappedXminNote, Guid, CappedXminNoteSnapshot>();
         catalog.Add<FlakyNotePersistence, FlakyNote, Guid, FlakyNoteSnapshot>();
+        catalog.Add<ByteVersionNotePersistence, ByteVersionNote, Guid, ByteVersionNoteSnapshot>();
     }
 
     private static async ValueTask<IList<T>> List<T>(ICriteria<T> criteria, SessionApi api)

@@ -218,3 +218,47 @@ public sealed class FlakyNoteMapping : ClassMapping<FlakyNote>
         Version<FlakyRevision>("_version").ConvertedBy<FlakyRevisionConverter, int>();
     }
 }
+
+public struct ByteArrayVersion
+{
+    public byte[] Bytes { get; init; }
+}
+
+public sealed class ByteArrayVersionConverter : IValueConverter<ByteArrayVersion, int>
+{
+    public static int ToProvider(ByteArrayVersion value) => BitConverter.ToInt32(value.Bytes, 0);
+
+    public static ByteArrayVersion FromProvider(int value) =>
+        new() { Bytes = BitConverter.GetBytes(value) };
+}
+
+public sealed class ByteVersionNote
+{
+    private ByteArrayVersion _version;
+
+    private ByteVersionNote() { }
+
+    public ByteVersionNote(Guid id, string body, ByteArrayVersion version)
+    {
+        Id = id;
+        Body = body;
+        _version = version;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Body { get; private set; } = "";
+
+    public ByteArrayVersion Version => _version;
+}
+
+public sealed class ByteVersionNoteMapping : ClassMapping<ByteVersionNote>
+{
+    public ByteVersionNoteMapping()
+    {
+        Table("byte_version_notes");
+        Id<Guid>("<Id>k__BackingField");
+        Property(note => note.Body);
+        Version<ByteArrayVersion>("_version").ConvertedBy<ByteArrayVersionConverter, int>();
+    }
+}

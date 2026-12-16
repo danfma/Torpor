@@ -221,7 +221,7 @@ Every path of the Context's list goes through the converter, in the generated co
 | Generated member | A converted and/or nullable version |
 |---|---|
 | `Hydrate`, `Refresh` (`EntityRefresh.Full`), `RefreshVersion` (`EntityRefresh.Version`) | The provider value is read and converted; NULL is null for a nullable member. |
-| `MatchesRowVersion` | The row's version, read as hydration reads it, compared with the member in the member's type; a null member never matches. |
+| `MatchesRowVersion` | Compares in the stored provider type: `!reader.IsDBNull(ordinal) && ToProvider(member) == value`, the same criterion as `WHERE` (zero boxing for structs without `IEquatable<T>` and value-based for structs holding reference fields such as `byte[]`); a null member never matches. |
 | `Capture` | The snapshot keeps the member, never compared (`Changes` skips the version). |
 | `BindInsert` | A counter binds `ToProvider(member)`, or validates `FromProvider(seed)` and binds the seed for a null member; a generated version is skipped. |
 | `BindUpdate`, `BindVersion` | A counter's next value is `ToProvider(member) + 1` in the provider type, validated with `FromProvider(nextValue)` before binding when converted, and its current value is `ToProvider(member)`; a generated version binds `int4` holding the bits of `ToProvider(member)`. A null member binds the NULL of that type. |
