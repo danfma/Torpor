@@ -612,6 +612,36 @@ public sealed class ReadOnlyCollectionsTests
         await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task TwoFlushesOfAnUnloadedBagKeepItsUnwrittenMemberInTheBagAndNeverWriteIt(
+        SessionApi api
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, BagState.Unloaded, unwritten);
+
+        folio.Add(new Leaf(21, "added once writable"));
+        await session.Flush(api);
+
+        folio.Add(new Leaf(22, "added once writable, again"));
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(2);
+        await Assert.That(world.Binder.Calls).Contains("Add<Int32>(21)");
+        await Assert.That(world.Binder.Calls).Contains("Add<Int32>(22)");
+        await Assert.That(world.Binder.Calls).DoesNotContain("Add<Int32>(20)");
+
+        // Still queued: the bag was never read, and loading it holds the member beside the rows.
+        await session.Initialize(api, folio.Leaves);
+
+        await Assert.That(folio.Leaves.Select(leaf => leaf.Id)).Contains(10);
+        await Assert.That(folio.Leaves.Select(leaf => leaf.Id)).Contains(20);
+    }
+
     private static Leaf PlacedIn(Folio folio, int id)
     {
         var leaf = new Leaf(id, "added once writable");

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
@@ -210,6 +211,13 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
     void IPersistentCollection.Accepted()
     {
+        // Rebaseline gives an unloaded bag a snapshot only to hold its unwritten members, which the
+        // rebuilt queue below relies on.
+        Debug.Assert(
+            _items is not null || _snapshot is null || _holdsUnwritten,
+            "An unloaded bag keeps a snapshot only for its unwritten members."
+        );
+
         _modified = false;
 
         // The queue is spent when a Persist cascade inserted its members; without one nothing
