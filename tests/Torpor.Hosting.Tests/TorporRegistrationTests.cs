@@ -265,6 +265,96 @@ public sealed class TorporRegistrationTests
     }
 
     [Test]
+    public async Task RegistersOneStatelessSessionPerScopeBesideTheSession()
+    {
+        await using var dataSource = DataSource();
+        await using var provider = Services(dataSource).BuildServiceProvider();
+        await using var firstScope = provider.CreateAsyncScope();
+        await using var secondScope = provider.CreateAsyncScope();
+
+        var first = firstScope.ServiceProvider.GetRequiredService<IStatelessSession>();
+        var repeated = firstScope.ServiceProvider.GetRequiredService<IStatelessSession>();
+        var second = secondScope.ServiceProvider.GetRequiredService<IStatelessSession>();
+        var session = firstScope.ServiceProvider.GetRequiredService<ISession>();
+
+        await Assert.That(first).IsSameReferenceAs(repeated);
+        await Assert.That(first).IsNotSameReferenceAs(second);
+        await Assert.That(first).IsNotSameReferenceAs(session);
+        await Assert.That(first.TenantIdentifier).IsNull();
+    }
+
+    [Test]
+    public async Task RegistersTheStatelessSessionWithScopedLifetime()
+    {
+        await using var dataSource = DataSource();
+        var services = Services(dataSource);
+        var registration = services.Single(descriptor =>
+            descriptor.ServiceType == typeof(IStatelessSession)
+        );
+
+        await Assert.That(registration.Lifetime).IsEqualTo(ServiceLifetime.Scoped);
+    }
+
+    [Test]
+    public async Task DisposesTheStatelessSessionWithItsScope()
+    {
+        await using var dataSource = DataSource();
+        await using var provider = Services(dataSource).BuildServiceProvider();
+        var scope = provider.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<IStatelessSession>();
+
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+        await scope.DisposeAsync();
+
+        await Assert.That(session.State).IsEqualTo(SessionState.Closed);
+    }
+
+    [Test]
+    public async Task DisposesTheStatelessSessionWithItsSynchronousScope()
+    {
+        await using var dataSource = DataSource();
+        using var provider = Services(dataSource).BuildServiceProvider();
+        var scope = provider.CreateScope();
+        var session = scope.ServiceProvider.GetRequiredService<IStatelessSession>();
+
+        scope.Dispose();
+
+        await Assert.That(session.State).IsEqualTo(SessionState.Closed);
+    }
+
+    [Test]
+    public async Task RejectsRootStatelessSessionResolutionWithoutContainerValidation()
+    {
+        await using var dataSource = DataSource();
+        await using var provider = Services(dataSource).BuildServiceProvider();
+
+        await Assert
+            .That(() => provider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining(
+                "IStatelessSession must be resolved from a dependency-injection scope"
+            );
+    }
+
+    [Test]
+    public async Task AllowsContainerProvidedScopeValidationInsteadForTheStatelessSession()
+    {
+        await using var dataSource = DataSource();
+        var services = new ServiceCollection();
+
+        services.AddTorpor(
+            NpgsqlProvider.Create(dataSource),
+            _ => { },
+            options => options.ValidateScopes = false
+        );
+
+        await using var provider = services.BuildServiceProvider();
+
+        await Assert.That(provider.GetRequiredService<IStatelessSession>()).IsNotNull();
+    }
+
+    [Test]
     public async Task FreezesOptionsBeforeTheFactoryIsResolved()
     {
         await using var dataSource = DataSource();

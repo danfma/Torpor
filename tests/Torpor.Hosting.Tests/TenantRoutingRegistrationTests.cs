@@ -227,6 +227,270 @@ public sealed class TenantRoutingRegistrationTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ASessionAndAStatelessSessionShareTheTenantAndEachOpeningResolvesItsRoute(
+        bool statelessFirst
+    )
+    {
+        // The route belongs to the factory, which resolves it once for every session it opens: the
+        // scope's holder shares the tenant, so both openings ask the registry about the same one.
+        await using var template = Source();
+        await using var route = Source();
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        var routes = new CountingRoutes(new() { [tenant] = NpgsqlProvider.Create(route) });
+        var services = new ServiceCollection();
+
+        services.AddScoped<AuthorizedTenant>();
+        services.AddScoped<ITenantResolver>(scope => scope.GetRequiredService<AuthorizedTenant>());
+
+        services.AddTorpor(
+            NpgsqlProvider.Create(template),
+            _ => { },
+            options => options.TenantIsolation = TenantIsolation.Database(routes)
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        var authorized = scope.ServiceProvider.GetRequiredService<AuthorizedTenant>();
+
+        authorized.Tenant = tenant;
+
+        var (session, stateless) = ScopedSessions.OpenBoth(scope.ServiceProvider, statelessFirst);
+
+        await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
+        await Assert.That(stateless.TenantIdentifier).IsEqualTo(tenant);
+        await Assert.That(authorized.Calls).IsEqualTo(1);
+        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant, tenant });
+    }
+
+    [Test]
+    public async Task EachScopeResolvesItsTenantAndRouteOnceForTheStatelessSession()
+    {
+        await using var template = Source();
+        await using var routeA = Source();
+        await using var routeB = Source();
+        var a = TenantIdentifier.From(Guid.NewGuid());
+        var b = TenantIdentifier.From(Guid.NewGuid());
+
+        var routes = new CountingRoutes(
+            new() { [a] = NpgsqlProvider.Create(routeA), [b] = NpgsqlProvider.Create(routeB) }
+        );
+
+        var services = new ServiceCollection();
+
+        services.AddScoped<AuthorizedTenant>();
+        services.AddScoped<ITenantResolver>(scope => scope.GetRequiredService<AuthorizedTenant>());
+
+        services.AddTorpor(
+            NpgsqlProvider.Create(template),
+            _ => { },
+            options => options.TenantIsolation = TenantIsolation.Database(routes)
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        foreach (var tenant in new[] { a, b, a })
+        {
+            await using var scope = provider.CreateAsyncScope();
+            var authorized = scope.ServiceProvider.GetRequiredService<AuthorizedTenant>();
+
+            authorized.Tenant = tenant;
+
+            var session = scope.ServiceProvider.GetRequiredService<IStatelessSession>();
+
+            await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
+
+            await Assert
+                .That(scope.ServiceProvider.GetRequiredService<IStatelessSession>())
+                .IsSameReferenceAs(session);
+
+            await Assert.That(authorized.Calls).IsEqualTo(1);
+        }
+
+        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { a, b, a });
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AMissingTenantFailsBeforeRoutingAndEitherSessionTypeRecoversOnceSet(
+        bool statelessFails
+    )
+    {
+        await using var template = Source();
+        await using var route = Source();
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        var routes = new CountingRoutes(new() { [tenant] = NpgsqlProvider.Create(route) });
+        var services = new ServiceCollection();
+
+        services.AddScoped<AuthorizedTenant>();
+        services.AddScoped<ITenantResolver>(scope => scope.GetRequiredService<AuthorizedTenant>());
+
+        services.AddTorpor(
+            NpgsqlProvider.Create(template),
+            _ => { },
+            options => options.TenantIsolation = TenantIsolation.Database(routes)
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        var authorized = scope.ServiceProvider.GetRequiredService<AuthorizedTenant>();
+
+        await Assert
+            .That(() => ScopedSessions.OpenOne(scope.ServiceProvider, statelessFails))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("valid tenant");
+
+        await Assert.That(authorized.Calls).IsEqualTo(1);
+        await Assert.That(routes.Resolved).IsEmpty();
+
+        authorized.Tenant = tenant;
+
+        var recovered = ScopedSessions.OpenOne(scope.ServiceProvider, !statelessFails);
+        var other = ScopedSessions.OpenOne(scope.ServiceProvider, statelessFails);
+
+        await Assert.That(recovered).IsEqualTo(tenant);
+        await Assert.That(other).IsEqualTo(tenant);
+        await Assert.That(authorized.Calls).IsEqualTo(2);
+        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant, tenant });
+    }
+
+    [Test]
+    public async Task ATenantWithoutARouteFailsBothSessionsAndKeepsTheTenantOfTheScope()
+    {
+        // The holder keeps the valid tenant it resolved, and nothing of the route failure: each
+        // opening asks the registry again, so a route registered later is found without asking the
+        // resolver a second time.
+        await using var template = Source();
+        await using var route = Source();
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        var table = new Dictionary<TenantIdentifier, DatabaseProvider>();
+        var routes = new CountingRoutes(table);
+        var services = new ServiceCollection();
+
+        services.AddScoped<AuthorizedTenant>();
+        services.AddScoped<ITenantResolver>(scope => scope.GetRequiredService<AuthorizedTenant>());
+
+        services.AddTorpor(
+            NpgsqlProvider.Create(template),
+            _ => { },
+            options => options.TenantIsolation = TenantIsolation.Database(routes)
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        var authorized = scope.ServiceProvider.GetRequiredService<AuthorizedTenant>();
+
+        authorized.Tenant = tenant;
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("No route");
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("No route");
+
+        await Assert.That(authorized.Calls).IsEqualTo(1);
+        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant, tenant });
+
+        table[tenant] = NpgsqlProvider.Create(route);
+
+        await Assert
+            .That(scope.ServiceProvider.GetRequiredService<IStatelessSession>().TenantIdentifier)
+            .IsEqualTo(tenant);
+        await Assert
+            .That(scope.ServiceProvider.GetRequiredService<ISession>().TenantIdentifier)
+            .IsEqualTo(tenant);
+        await Assert.That(authorized.Calls).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AStatelessRegisteredResolverReturningNullFailsBeforeResolvingARoute()
+    {
+        await using var template = Source();
+        var routes = new CountingRoutes([]);
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => null!);
+
+        services.AddTorpor(
+            NpgsqlProvider.Create(template),
+            _ => { },
+            options => options.TenantIsolation = TenantIsolation.Database(routes)
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("Tenant-enabled AddTorpor requires a scoped ITenantResolver");
+
+        await Assert.That(routes.Resolved).IsEmpty();
+    }
+
+    [Test]
+    public async Task AStatelessRootResolutionIsRefusedEvenWithScopeValidationOff()
+    {
+        await using var template = Source();
+        var routes = new CountingRoutes([]);
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver, AuthorizedTenant>();
+
+        services.AddTorpor(
+            NpgsqlProvider.Create(template),
+            _ => { },
+            options =>
+            {
+                options.ValidateScopes = false;
+                options.TenantIsolation = TenantIsolation.Database(routes);
+            }
+        );
+
+        await using var provider = services.BuildServiceProvider();
+
+        await Assert
+            .That(() => provider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("root provider");
+
+        await Assert.That(routes.Resolved).IsEmpty();
+    }
+
+    [Test]
+    public async Task AGlobalStatelessSessionUsesTheTemplateWithoutATenantOrARoute()
+    {
+        await using var template = Source();
+        var routes = new CountingRoutes([]);
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ =>
+            throw new InvalidOperationException("global opening must not resolve a tenant")
+        );
+
+        services.AddTorpor(
+            NpgsqlProvider.Create(template),
+            _ => { },
+            options => options.TenantIsolation = TenantIsolation.Database(routes)
+        );
+
+        await using var provider = services.BuildServiceProvider();
+
+        await using var global = provider
+            .GetRequiredService<SessionFactory>()
+            .OpenStatelessSession(TenantScope.Global);
+
+        await Assert.That(global.TenantIdentifier).IsNull();
+        await Assert.That(routes.Resolved).IsEmpty();
+    }
+
+    [Test]
     public async Task RootResolutionIsRefusedEvenWithScopeValidationOff()
     {
         await using var template = Source();
@@ -289,6 +553,9 @@ public sealed class TenantRoutingRegistrationTests
     [Arguments(ScopedCapture.ThroughTheKeyedServiceProvider)]
     [Arguments(ScopedCapture.ThroughAScope)]
     [Arguments(ScopedCapture.Session)]
+    [Arguments(ScopedCapture.Sessions)]
+    [Arguments(ScopedCapture.StatelessSession)]
+    [Arguments(ScopedCapture.StatelessSessions)]
     public async Task TheConnectionProviderFactoryCannotCaptureScopedTenancy(ScopedCapture capture)
     {
         await using var template = Source();
@@ -370,6 +637,9 @@ public sealed class TenantRoutingRegistrationTests
         ThroughTheKeyedServiceProvider,
         ThroughAScope,
         Session,
+        Sessions,
+        StatelessSession,
+        StatelessSessions,
     }
 
     private static object Capture(IServiceProvider root, ScopedCapture capture) =>
@@ -384,7 +654,10 @@ public sealed class TenantRoutingRegistrationTests
                     .GetRequiredService<ITenantResolver>(),
             ScopedCapture.ThroughAScope => root.CreateScope()
                 .ServiceProvider.GetRequiredService<ITenantResolver>(),
-            _ => root.GetRequiredService<ISession>(),
+            ScopedCapture.Session => root.GetRequiredService<ISession>(),
+            ScopedCapture.Sessions => root.GetServices<ISession>(),
+            ScopedCapture.StatelessSession => root.GetRequiredService<IStatelessSession>(),
+            _ => root.GetServices<IStatelessSession>(),
         };
 
     private static void Route(TorporOptions options, CountingRoutes routes, bool fromServices)
