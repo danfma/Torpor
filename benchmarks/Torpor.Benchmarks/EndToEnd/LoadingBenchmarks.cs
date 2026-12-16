@@ -121,6 +121,9 @@ public class ParentsOfManyBenchmarks : LoadingBenchmarks
     public Task<int> Torpor() => Stores.TorporLoading.ParentsOfManyAsync(_ids);
 
     [Benchmark]
+    public Task<int> TorporFetch() => Stores.TorporLoading.ParentsOfManyFetchAsync(_ids);
+
+    [Benchmark]
     public Task<int> NpgsqlJoin() => Stores.Npgsql.ParentsOfManyJoinAsync(_guids);
 
     [Benchmark]

@@ -84,6 +84,21 @@ public sealed class TorporLoading(SessionFactory sessions)
         return orders.Sum(order => order.Customer.TargetOrDefault?.Name.Length ?? 0);
     }
 
+    /// <summary>(c) with a fetch: the same criteria with <c>Fetch(OrderAssociations.Customer)</c>.</summary>
+    public async Task<int> ParentsOfManyFetchAsync(OrderId[] ids)
+    {
+        await using var session = sessions.OpenSession();
+
+        var orders = await session
+            .Query<Order>()
+            .Where(OrderColumns.Id.In(ids))
+            .OrderBy(OrderColumns.Id)
+            .Fetch(OrderAssociations.Customer)
+            .ListAsync();
+
+        return orders.Sum(order => order.Customer.TargetOrDefault?.Name.Length ?? 0);
+    }
+
     private static async Task<int> SumLinesAsync(ISession session, Order order)
     {
         await session.InitializeAsync(order.Lines);

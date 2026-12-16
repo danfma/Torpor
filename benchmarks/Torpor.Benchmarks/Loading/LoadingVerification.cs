@@ -154,6 +154,9 @@ public static class LoadingVerification
         await Measure(table, counter, name, "Torpor", expected, () =>
             torpor.ParentsOfManyAsync(ids)
         );
+        await Measure(table, counter, name, "TorporFetch", expected, () =>
+            torpor.ParentsOfManyFetchAsync(ids)
+        );
         await Measure(table, counter, name, "NpgsqlJoin", expected, () =>
             hand.ParentsOfManyJoinAsync(guids)
         );
