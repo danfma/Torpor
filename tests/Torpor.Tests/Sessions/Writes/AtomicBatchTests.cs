@@ -11,6 +11,7 @@ using Torpor.Sql.Binding;
 using Torpor.Sql.Failures;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;
+using AtomicBatch = Torpor.Sessions.Writes.AtomicBatch<Torpor.Sessions.Tracking.PendingWriteCursor>;
 
 namespace Torpor.Tests.Sessions.Writes;
 
@@ -89,6 +90,8 @@ public sealed class AtomicBatchTests
 
         public AutocommitOutcome Autocommit { get; } =
             new(connection, SqlStateFailureClassifier.Instance, () => { });
+
+        public void BeforeSend() { }
     }
 
     /// <summary>A tracker with no pending write of its own, whose updates and deletes are checked.</summary>

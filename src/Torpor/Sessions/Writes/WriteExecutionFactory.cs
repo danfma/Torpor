@@ -7,7 +7,7 @@ using Torpor.Sql.Providers;
 namespace Torpor.Sessions.Writes;
 
 /// <summary>
-/// Picks the <see cref="WriteExecution"/> of each flush from its <see cref="FlushProfile"/> and how
+/// Picks the <see cref="WriteExecution{TWrites}"/> of each flush from its <see cref="FlushProfile"/> and how
 /// the provider batches. Memoized per provider instance, so batch support is checked once even
 /// when factories or routed sessions share a provider; immutable and thread-safe.
 /// </summary>
@@ -21,27 +21,27 @@ namespace Torpor.Sessions.Writes;
 /// </listheader>
 /// <item>
 /// <term>one write, no transaction</term>
-/// <description><see cref="AutocommitStatement"/> (a checked write included: its 0 rows leave nothing to undo)</description>
+/// <description><see cref="AutocommitStatement{TWrites}"/> (a checked write included: its 0 rows leave nothing to undo)</description>
 /// </item>
 /// <item>
 /// <term>one write, in a transaction</term>
-/// <description><see cref="StatementsInTransaction"/></description>
+/// <description><see cref="StatementsInTransaction{TWrites}"/></description>
 /// </item>
 /// <item>
 /// <term>several, <see cref="WriteBatching.None"/></term>
-/// <description><see cref="StatementsInTransaction"/> (whatever else the profile says)</description>
+/// <description><see cref="StatementsInTransaction{TWrites}"/> (whatever else the profile says)</description>
 /// </item>
 /// <item>
 /// <term>several, <see cref="WriteBatching.InTransaction"/></term>
-/// <description><see cref="BatchInTransaction"/> (whatever else the profile says)</description>
+/// <description><see cref="BatchInTransaction{TWrites}"/> (whatever else the profile says)</description>
 /// </item>
 /// <item>
 /// <term>several, <see cref="WriteBatching.Atomic"/>, no transaction, no checked write</term>
-/// <description><see cref="AtomicBatch"/></description>
+/// <description><see cref="AtomicBatch{TWrites}"/></description>
 /// </item>
 /// <item>
 /// <term>several, <see cref="WriteBatching.Atomic"/>, in a transaction or with a checked write</term>
-/// <description><see cref="BatchInTransaction"/></description>
+/// <description><see cref="BatchInTransaction{TWrites}"/></description>
 /// </item>
 /// </list>
 /// </remarks>
@@ -51,30 +51,27 @@ internal sealed class WriteExecutionFactory
         new();
 
     private static readonly WriteExecutionFactory PerCommand = new(
-        StatementsInTransaction.Instance,
-        StatementsInTransaction.Instance
+        SeveralWrites.OneCommandEach,
+        SeveralWrites.OneCommandEach
     );
 
     private static readonly WriteExecutionFactory BatchedInTransaction = new(
-        BatchInTransaction.Instance,
-        BatchInTransaction.Instance
+        SeveralWrites.BatchInTransaction,
+        SeveralWrites.BatchInTransaction
     );
 
     private static readonly WriteExecutionFactory AtomicallyBatched = new(
-        AtomicBatch.Instance,
-        BatchInTransaction.Instance
+        SeveralWrites.AtomicBatch,
+        SeveralWrites.BatchInTransaction
     );
 
-    private readonly WriteExecution _severalOutsideTransaction;
-    private readonly WriteExecution _severalInTransaction;
+    private readonly SeveralWrites _outsideTransaction;
+    private readonly SeveralWrites _inTransaction;
 
-    private WriteExecutionFactory(
-        WriteExecution severalOutsideTransaction,
-        WriteExecution severalInTransaction
-    )
+    private WriteExecutionFactory(SeveralWrites outsideTransaction, SeveralWrites inTransaction)
     {
-        _severalOutsideTransaction = severalOutsideTransaction;
-        _severalInTransaction = severalInTransaction;
+        _outsideTransaction = outsideTransaction;
+        _inTransaction = inTransaction;
     }
 
     /// <summary>
@@ -82,32 +79,48 @@ internal sealed class WriteExecutionFactory
     /// an atomic batch is the pick for several writes outside a transaction. Otherwise the session
     /// need not look ahead for a checked write.
     /// </summary>
-    public bool NeedsCheckedWriteLookahead =>
-        !ReferenceEquals(_severalOutsideTransaction, _severalInTransaction);
+    public bool NeedsCheckedWriteLookahead => _outsideTransaction != _inTransaction;
 
     /// <summary>
     /// Picks the execution of one flush: the one the table above names, or, for a flush that reads
-    /// the versions its writes return (ADR-0016), its <see cref="WriteExecution.ReadingVersions"/>. The
+    /// the versions its writes return (ADR-0016), its <see cref="WriteExecution{TWrites}.ReadingVersions"/>. The
     /// latter is decided by the session, not by the flush: once the session tracks a type with a
     /// generated version, every flush reads, and a write that returns none still uses <c>ExecuteNonQuery</c>.
     /// </summary>
+    /// <typeparam name="TWrites">The cursor of the writes the execution will walk.</typeparam>
     /// <param name="flush">What the flush looks like.</param>
     /// <returns>The execution.</returns>
-    public WriteExecution For(FlushProfile flush)
+    public WriteExecution<TWrites> For<TWrites>(FlushProfile flush)
+        where TWrites : struct, IPendingWrites
     {
-        var pick = Pick(flush);
+        var pick = Pick<TWrites>(flush);
 
         return flush.ReadsVersions ? pick.ReadingVersions : pick;
     }
 
-    private WriteExecution Pick(FlushProfile flush) =>
+    private WriteExecution<TWrites> Pick<TWrites>(FlushProfile flush)
+        where TWrites : struct, IPendingWrites =>
         (flush.Several, flush.InTransaction) switch
         {
-            (false, false) => AutocommitStatement.Instance,
-            (false, true) => StatementsInTransaction.Instance,
-            (true, true) => _severalInTransaction,
-            (true, false) when flush.HasCheckedWrite => _severalInTransaction,
-            (true, false) => _severalOutsideTransaction,
+            (false, false) => AutocommitStatement<TWrites>.Instance,
+            (false, true) => StatementsInTransaction<TWrites>.Instance,
+            (true, true) => Several<TWrites>(_inTransaction),
+            (true, false) when flush.HasCheckedWrite => Several<TWrites>(_inTransaction),
+            (true, false) => Several<TWrites>(_outsideTransaction),
+        };
+
+    private static WriteExecution<TWrites> Several<TWrites>(SeveralWrites several)
+        where TWrites : struct, IPendingWrites =>
+        several switch
+        {
+            SeveralWrites.OneCommandEach => StatementsInTransaction<TWrites>.Instance,
+            SeveralWrites.BatchInTransaction => BatchInTransaction<TWrites>.Instance,
+            SeveralWrites.AtomicBatch => AtomicBatch<TWrites>.Instance,
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(several),
+                several,
+                "Unknown way of sending several writes."
+            ),
         };
 
     /// <summary>
@@ -152,6 +165,14 @@ internal sealed class WriteExecutionFactory
         using var connection = dataSource.CreateConnection();
 
         return connection.CanCreateBatch;
+    }
+
+    /// <summary>How several writes are sent, which the provider's batching decides.</summary>
+    private enum SeveralWrites
+    {
+        OneCommandEach,
+        BatchInTransaction,
+        AtomicBatch,
     }
 
     private sealed class ProviderExecutions

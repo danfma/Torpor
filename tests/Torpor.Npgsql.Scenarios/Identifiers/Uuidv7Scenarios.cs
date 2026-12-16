@@ -21,6 +21,7 @@ public abstract class Uuidv7Scenarios(ScenarioDatabase database)
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    [NotInParallel(ParcelTable.LockKey)]
     public async Task IdentifiersFromTheServersUuidv7IdentifyEntitiesAndSortByCreation(
         SessionApi api
     )

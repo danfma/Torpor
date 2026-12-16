@@ -34,6 +34,7 @@ internal sealed class EntityStatements
 
     private int _cachedUpdates;
     private string? _selectByKeys;
+    private string? _fullUpdate;
     private ConcurrentDictionary<SqlRowLock, string>? _lockedSelects;
     private ConcurrentDictionary<SqlRowLock, string>? _lockVerifications;
 
@@ -46,6 +47,7 @@ internal sealed class EntityStatements
     )
     {
         OwnerKey = ownerKey;
+        UpdatableColumns = UpdatableColumnsOf(shape);
         _syntax = new EntityStatementSyntax(shape);
         _renderer = new SqlRenderer(dialect, placeholders);
         SelectById = _renderer.Render(_syntax.SelectById());
@@ -94,6 +96,26 @@ internal sealed class EntityStatements
     /// <param name="changes">The changed columns; never empty for an unversioned shape and never a key column.</param>
     /// <returns>The SQL text; its parameters are the changed columns in ascending order, then the key.</returns>
     public string Update(ColumnSet changes) => Update(changes, VersionWrite.Checked);
+
+    /// <summary>
+    /// Gets the columns an update with no snapshot sets: every column of the shape but its key, its
+    /// version and its tenant, which <see cref="EntityStatementSyntax.Update(ColumnSet, VersionWrite)"/>
+    /// refuses. Empty for a shape made of those alone.
+    /// </summary>
+    public ColumnSet UpdatableColumns { get; }
+
+    /// <summary>
+    /// Gets the <c>UPDATE</c> that sets <see cref="UpdatableColumns"/> and checks the version (ADR-0033,
+    /// Decision 2): the update of a write that has no snapshot to tell which columns changed. Rendered
+    /// on first use and kept outside the <see cref="MaxCachedUpdates"/> sets, so it takes no slot of
+    /// that cache and is never rendered again once that cache is full.
+    /// </summary>
+    /// <returns>The SQL text; its parameters are those of <see cref="EntityStatementSyntax.Update(ColumnSet, VersionWrite)"/> for <see cref="UpdatableColumns"/>.</returns>
+    /// <exception cref="ArgumentException">
+    /// The shape has no updatable column and no version, so there is nothing to set.
+    /// </exception>
+    public string FullUpdate =>
+        _fullUpdate ??= _renderer.Render(_syntax.Update(UpdatableColumns, VersionWrite.Checked));
 
     /// <summary>
     /// Gets the <c>UPDATE</c> that sets exactly the changed columns and writes the version as
@@ -166,6 +188,25 @@ internal sealed class EntityStatements
         }
 
         return selects;
+    }
+
+    private static ColumnSet UpdatableColumnsOf(EntityShape shape)
+    {
+        var columns = default(ColumnSet);
+
+        for (var ordinal = 0; ordinal < shape.ColumnCount; ordinal++)
+        {
+            if (
+                ordinal != shape.VersionOrdinal
+                && ordinal != shape.TenantOrdinal
+                && !shape.KeyOrdinals.Contains(ordinal)
+            )
+            {
+                columns = columns.With(ordinal);
+            }
+        }
+
+        return columns;
     }
 
     private string Cache(ColumnSet changes, VersionWrite version)

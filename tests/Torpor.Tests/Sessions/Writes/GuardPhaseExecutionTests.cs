@@ -12,6 +12,11 @@ using Torpor.Sql.Binding;
 using Torpor.Sql.Failures;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;
+using AtomicBatch = Torpor.Sessions.Writes.AtomicBatch<Torpor.Sessions.Tracking.PendingWriteCursor>;
+using AutocommitStatement = Torpor.Sessions.Writes.AutocommitStatement<Torpor.Sessions.Tracking.PendingWriteCursor>;
+using BatchInTransaction = Torpor.Sessions.Writes.BatchInTransaction<Torpor.Sessions.Tracking.PendingWriteCursor>;
+using StatementsInTransaction = Torpor.Sessions.Writes.StatementsInTransaction<Torpor.Sessions.Tracking.PendingWriteCursor>;
+using WriteExecution = Torpor.Sessions.Writes.WriteExecution<Torpor.Sessions.Tracking.PendingWriteCursor>;
 
 namespace Torpor.Tests.Sessions.Writes;
 
@@ -220,6 +225,8 @@ public sealed class GuardPhaseExecutionTests
 
         public AutocommitOutcome Autocommit { get; } =
             new(connection, SqlStateFailureClassifier.Instance, static () => { });
+
+        public void BeforeSend() { }
     }
 
     /// <summary>A tracker whose entry <c>i</c> needs the write <c>kinds[i]</c>, and which records what was marked and prepared.</summary>

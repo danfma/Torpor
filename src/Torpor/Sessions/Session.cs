@@ -887,6 +887,9 @@ internal sealed class Session
 
     bool IFlushTarget.HasPendingWrites() => _trackers.PendingWrites().HasNext();
 
+    // A failed flush is settled the same way whether or not anything was sent (FailFlush).
+    void IWriteTarget.BeforeSend() { }
+
     void IFlushTarget.VerifyStreamOwnership()
     {
         _trackers.BeginFlush();
@@ -1099,7 +1102,7 @@ internal sealed class Session
                     _implicitTransaction.EnsureStarted();
                 }
 
-                var execution = _writeExecutions.For(
+                var execution = _writeExecutions.For<PendingWriteCursor>(
                     ProfileOf(writes, first, intoImplicitTransaction)
                 );
 
@@ -1165,7 +1168,7 @@ internal sealed class Session
                         .ConfigureAwait(false);
                 }
 
-                var execution = _writeExecutions.For(
+                var execution = _writeExecutions.For<PendingWriteCursor>(
                     ProfileOf(writes, first, intoImplicitTransaction)
                 );
 

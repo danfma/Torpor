@@ -2,7 +2,6 @@ using System;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Sessions.Tracking;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Sessions.Writes;
@@ -13,12 +12,19 @@ namespace Torpor.Sessions.Writes;
 /// <see cref="WriteExecutionFactory"/> picks one per flush. Each is a stateless singleton; the
 /// session it writes for comes in as an <see cref="IWriteTarget"/>.
 /// </summary>
+/// <typeparam name="TWrites">
+/// The cursor that walks the writes, a struct. It is a parameter of the class, not of
+/// <c>Execute</c>, for simplicity and to keep a generic virtual method out of Native AOT, which
+/// looks one up at run time. This was chosen without measuring the generic virtual call. A closed
+/// class has ordinary virtual methods, at the price of one set of singletons per cursor type.
+/// </typeparam>
 /// <remarks>
 /// An execution sends the writes and settles what only it knows about a failure (whether a write
 /// outside any transaction was sent). The session reverts the writes, rolls the implicit
 /// transaction back if one began, commits it and accepts the writes once the whole flush succeeded.
 /// </remarks>
-internal abstract class WriteExecution
+internal abstract class WriteExecution<TWrites>
+    where TWrites : struct, IPendingWrites
 {
     /// <summary>
     /// Gets the execution that sends the same commands as this one and also reads the versions
@@ -26,7 +32,7 @@ internal abstract class WriteExecution
     /// returns itself. <see cref="WriteExecutionFactory"/> picks it only for a flush that writes a
     /// generated-version entity, so every other flush runs the plain execution unchanged.
     /// </summary>
-    public abstract WriteExecution ReadingVersions { get; }
+    public abstract WriteExecution<TWrites> ReadingVersions { get; }
 
     /// <summary>Sends the flush's writes, starting with the one already found.</summary>
     /// <param name="target">The session being flushed.</param>
@@ -34,11 +40,7 @@ internal abstract class WriteExecution
     /// The cursor that found <paramref name="first"/>; it finds the others.
     /// </param>
     /// <param name="first">The first write, which <paramref name="writes"/> returned last.</param>
-    public abstract void Execute(
-        IWriteTarget target,
-        ref PendingWriteCursor writes,
-        in PendingWrite first
-    );
+    public abstract void Execute(IWriteTarget target, ref TWrites writes, in PendingWrite first);
 
     /// <summary>
     /// Sends the flush's writes asynchronously, starting with the one already found.
@@ -52,7 +54,7 @@ internal abstract class WriteExecution
     /// <returns>A task that completes when every write is sent.</returns>
     public abstract ValueTask ExecuteAsync(
         IWriteTarget target,
-        PendingWriteCursor writes,
+        TWrites writes,
         PendingWrite first,
         CancellationToken cancellationToken
     );
@@ -62,7 +64,7 @@ internal abstract class WriteExecution
         DbCommand command,
         in PendingWrite write,
         IParameterBinder binder
-    ) => command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
+    ) => command.CommandText = write.Source.PrepareWrite(write, command.Parameters, binder);
 
     /// <summary>
     /// Adds one command per write to a new batch, from <paramref name="first"/> to the end of the
@@ -82,7 +84,7 @@ internal abstract class WriteExecution
     protected static BatchWriteChecks Fill(
         DbBatch batch,
         IParameterBinder binder,
-        ref PendingWriteCursor writes,
+        ref TWrites writes,
         in PendingWrite first,
         bool readsVersions,
         out PendingWrite next
@@ -97,7 +99,7 @@ internal abstract class WriteExecution
             {
                 var command = batch.CreateBatchCommand();
 
-                command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
+                command.CommandText = write.Source.PrepareWrite(write, command.Parameters, binder);
 
                 checks.Note(batch.BatchCommands.Count, write, readsVersions);
                 batch.BatchCommands.Add(command);
@@ -192,9 +194,9 @@ internal abstract class WriteExecution
     /// </summary>
     protected static void VerifyReturned(in PendingWrite write, in ReturnedVersion outcome)
     {
-        write.Tracker.VerifyAffected(write, outcome.Affected);
+        write.Source.VerifyAffected(write, outcome.Affected);
 
-        write.Tracker.VerifyReturnedVersion(
+        write.Source.VerifyReturnedVersion(
             write,
             outcome.Affected,
             outcome.Returned,

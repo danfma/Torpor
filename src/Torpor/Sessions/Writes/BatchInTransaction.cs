@@ -1,7 +1,6 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Writes;
 
@@ -10,9 +9,10 @@ namespace Torpor.Sessions.Writes;
 /// path for a driver whose batch is not all-or-nothing on its own (<c>BEGIN</c>, the batch,
 /// <c>COMMIT</c>: three round trips whatever the number of writes, four when a guard phase precedes
 /// the rest, ADR-0024), and for any batch inside the user's transaction, which it joins. A failure is
-/// the session's to settle, as for <see cref="StatementsInTransaction"/>.
+/// the session's to settle, as for <see cref="StatementsInTransaction{TWrites}"/>.
 /// </summary>
-internal sealed class BatchInTransaction : WriteExecution
+internal sealed class BatchInTransaction<TWrites> : WriteExecution<TWrites>
+    where TWrites : struct, IPendingWrites
 {
     private readonly bool _readsVersions;
 
@@ -22,18 +22,14 @@ internal sealed class BatchInTransaction : WriteExecution
     }
 
     /// <summary>Gets the shared, stateless instance.</summary>
-    public static BatchInTransaction Instance { get; } = new(readsVersions: false);
+    public static BatchInTransaction<TWrites> Instance { get; } = new(readsVersions: false);
 
     /// <summary>Gets the shared, stateless instance that also reads the versions the writes return (ADR-0016).</summary>
-    private static BatchInTransaction Reading { get; } = new(readsVersions: true);
+    private static BatchInTransaction<TWrites> Reading { get; } = new(readsVersions: true);
 
-    public override WriteExecution ReadingVersions => Reading;
+    public override WriteExecution<TWrites> ReadingVersions => Reading;
 
-    public override void Execute(
-        IWriteTarget target,
-        ref PendingWriteCursor writes,
-        in PendingWrite first
-    )
+    public override void Execute(IWriteTarget target, ref TWrites writes, in PendingWrite first)
     {
         target.ImplicitTransaction.EnsureStarted();
 
@@ -49,7 +45,7 @@ internal sealed class BatchInTransaction : WriteExecution
     /// <returns>The first write of the next batch, or <c>default</c> when none is left.</returns>
     private PendingWrite ExecuteBatch(
         IWriteTarget target,
-        ref PendingWriteCursor writes,
+        ref TWrites writes,
         in PendingWrite first
     )
     {
@@ -60,6 +56,7 @@ internal sealed class BatchInTransaction : WriteExecution
         try
         {
             target.Connection.OpenFor(batch);
+            target.BeforeSend();
             target.Connection.BeginStatement(batch);
 
             try
@@ -94,7 +91,7 @@ internal sealed class BatchInTransaction : WriteExecution
 
     public override async ValueTask ExecuteAsync(
         IWriteTarget target,
-        PendingWriteCursor writes,
+        TWrites writes,
         PendingWrite first,
         CancellationToken cancellationToken
     )
@@ -117,9 +114,9 @@ internal sealed class BatchInTransaction : WriteExecution
     /// cursor goes in and out by value, because an async method cannot take it by reference.
     /// </summary>
     /// <returns>The first write of the next batch, or <c>default</c> when none is left, and the cursor after it.</returns>
-    private async ValueTask<(PendingWrite Next, PendingWriteCursor Writes)> ExecuteBatchAsync(
+    private async ValueTask<(PendingWrite Next, TWrites Writes)> ExecuteBatchAsync(
         IWriteTarget target,
-        PendingWriteCursor writes,
+        TWrites writes,
         PendingWrite first,
         CancellationToken cancellationToken
     )
@@ -143,6 +140,7 @@ internal sealed class BatchInTransaction : WriteExecution
                     .Connection.OpenForAsync(batch, cancellationToken)
                     .ConfigureAwait(false);
 
+                target.BeforeSend();
                 target.Connection.BeginStatement(batch);
 
                 try

@@ -12,6 +12,9 @@ using Torpor.Sql.Binding;
 using Torpor.Sql.Failures;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;
+using AtomicBatch = Torpor.Sessions.Writes.AtomicBatch<Torpor.Sessions.Tracking.PendingWriteCursor>;
+using BatchInTransaction = Torpor.Sessions.Writes.BatchInTransaction<Torpor.Sessions.Tracking.PendingWriteCursor>;
+using WriteExecution = Torpor.Sessions.Writes.WriteExecution<Torpor.Sessions.Tracking.PendingWriteCursor>;
 
 namespace Torpor.Tests.Sessions.Writes;
 
@@ -173,6 +176,8 @@ public sealed class CheckedBatchExecutionTests
 
         public AutocommitOutcome Autocommit { get; } =
             new(connection, SqlStateFailureClassifier.Instance, static () => { });
+
+        public void BeforeSend() { }
     }
 
     /// <summary>A tracker with <c>count</c> pending writes, which records the ones it was asked to verify: updates, which are always checked, or inserts, which never are.</summary>
