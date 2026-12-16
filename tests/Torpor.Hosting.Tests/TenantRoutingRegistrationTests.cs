@@ -157,6 +157,76 @@ public sealed class TenantRoutingRegistrationTests
     }
 
     [Test]
+    public async Task RegisteredResolverReturningNullFailsBeforeResolvingARoute()
+    {
+        await using var template = Source();
+        var routes = new CountingRoutes([]);
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => null!);
+
+        services.AddTorpor(
+            NpgsqlProvider.Create(template),
+            _ => { },
+            options => options.TenantIsolation = TenantIsolation.Database(routes)
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        await Assert.That(provider.GetRequiredService<SessionFactory>().RequiresTenant).IsTrue();
+
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("Tenant-enabled AddTorpor requires a scoped ITenantResolver");
+
+        await Assert.That(routes.Resolved).IsEmpty();
+    }
+
+    [Test]
+    public async Task MissingTenantFailsBeforeRoutingAndTheSameScopeRecoversOnceSet()
+    {
+        await using var template = Source();
+        await using var route = Source();
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        var routes = new CountingRoutes(new() { [tenant] = NpgsqlProvider.Create(route) });
+        var services = new ServiceCollection();
+
+        services.AddScoped<AuthorizedTenant>();
+        services.AddScoped<ITenantResolver>(scope => scope.GetRequiredService<AuthorizedTenant>());
+
+        services.AddTorpor(
+            NpgsqlProvider.Create(template),
+            _ => { },
+            options => options.TenantIsolation = TenantIsolation.Database(routes)
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        var authorized = scope.ServiceProvider.GetRequiredService<AuthorizedTenant>();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("valid tenant");
+
+        await Assert.That(authorized.Calls).IsEqualTo(1);
+        await Assert.That(routes.Resolved).IsEmpty();
+
+        authorized.Tenant = tenant;
+
+        var session = scope.ServiceProvider.GetRequiredService<ISession>();
+        var repeated = scope.ServiceProvider.GetRequiredService<ISession>();
+
+        await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
+        await Assert.That(repeated).IsSameReferenceAs(session);
+        await Assert.That(authorized.Calls).IsEqualTo(2);
+        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant });
+    }
+
+    [Test]
     public async Task RootResolutionIsRefusedEvenWithScopeValidationOff()
     {
         await using var template = Source();

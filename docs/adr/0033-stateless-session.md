@@ -679,10 +679,14 @@ route. `DefaultFlushMode` does not apply. The scope disposes it.
   `TorporServiceCollectionExtensions.cs:151-170`; ADR-0013, Decision 9). With two session types,
   the tenant is resolved once per scope into an internal scoped holder that both registrations
   read, so the two sessions of a scope can never see two tenants. **This changes how today's scoped
-  `ISession` gets its tenant**: it reads the holder instead of calling the resolver itself. What
-  ADR-0013 Decision 9 promises must hold unchanged (the resolver taken from that scope, called once
-  per scope, a missing resolver or tenant failing before the session opens, the root-provider guard
-  whenever tenancy is active); a regression test pins it before the holder replaces the call
+  `ISession` gets its tenant**: it reads the holder instead of calling the resolver itself. The
+  holder caches only the resolved tenant, never a failure: if an initial resolution in a scope fails
+  (for example, before the scope's tenant context is populated) and the tenant is set afterwards in
+  that same scope, a later resolution retries and succeeds, matching today's DI behaviour where a
+  throwing scoped resolution is not cached. What ADR-0013 Decision 9 promises must hold unchanged
+  (the resolver taken from that scope, called once per scope once resolved, a missing resolver or
+  tenant failing before the session opens with same-scope recovery afterwards, and the root-provider
+  guard whenever tenancy is active); regression tests pin it before the holder replaces the call
   (slice 5).
 
 **Alternative: no registration.** A job resolves `SessionFactory` and opens a stateless session
@@ -888,11 +892,14 @@ where there is one):
   by any call (the session's trackers stay empty); the write source holding no element after a call,
   successful or failed, and every rented array returned.
 - **Hosting tests** (`tests/Torpor.Hosting.Tests`): the scoped registration, root-provider refusal,
-  one tenant per scope shared with `ISession`, disposal by the scope. A regression test, written
-  before the holder replaces the call and kept after: a tenant-scoped host's scoped `ISession`
-  resolves the resolver from its own scope, calls `ResolveTenant` once per scope however often the
-  session is resolved, fails before opening with a missing resolver or tenant, and is refused from
-  the root provider (ADR-0013, Decision 9).
+  `ISession` and `IStatelessSession` resolved in the same scope in both orders (`ISession` then
+  `IStatelessSession`, and `IStatelessSession` then `ISession`) receiving the same tenant with a
+  single `ResolveTenant` call, and disposal by the scope. Regression coverage in the existing
+  hosting suites, written before the holder replaces the call and kept after: a tenant-scoped
+  host's scoped `ISession` resolves the resolver from its own scope, calls `ResolveTenant` once per
+  scope once a valid tenant is resolved, fails before opening or routing with a registered null
+  resolver or missing tenant, recovers in the same scope once the tenant is set after a failed
+  resolution, and is refused from the root provider (ADR-0013, Decision 9).
 - **PostgreSQL scenarios** (`tests/Torpor.Npgsql.Scenarios/Stateless/`), under JIT and as the Native
   AOT binary (`scripts/test-npgsql-aot.sh`): an import of parents then children with
   `InsertMultiple`; a paged read and `UpdateMultiple` of every row; a stale update between two
@@ -942,9 +949,11 @@ This ADR lands after #87 (the internal messages of `LazyInitializationException`
    reference fetch over the untracked reader and the collection fetch refusal; unit tests.
 4. **Multiple writes.** `InsertMultiple`, `UpdateMultiple`, `DeleteMultiple` and their async forms
    over the seam of slice 1; unit tests per `WriteBatching`.
-5. **Hosting.** The regression test of today's scoped `ISession` tenant resolution first; then the
-   scoped registration and the per-scope tenant holder, which `ISession` now reads too; hosting
-   tests.
+5. **Hosting.** The regression tests of today's scoped `ISession` tenant resolution first; then the
+   scoped registration and the per-scope tenant holder (caching the resolved tenant, never a
+   failure), which `ISession` now reads too; hosting tests including `ISession` and
+   `IStatelessSession` in the same scope in both orders with one tenant and a single
+   `ResolveTenant` call.
 6. **Proof and documentation.** The PostgreSQL scenarios (JIT and AOT), the allocation tests, the
    benchmark classes (measured later by the coordinator), the guide pages, and specification §8
    item 5 marked as designed here.
