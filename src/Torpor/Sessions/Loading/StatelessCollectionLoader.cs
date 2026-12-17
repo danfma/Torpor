@@ -23,7 +23,8 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
 {
     // Keep (_associations, _support, _index) instead of storing OneToManyEdge or unpacking its
     // fields: OneToManyEdge is a readonly record struct, so keeping it or its unpacked fields would
-    // grow this loader (one per collection edge read, per session) past 64 B and raise the stateless list allocation pins.
+    // grow this loader (one per collection edge read, per session) past 64 B and raise the
+    // stateless list allocation pins.
     private readonly EntityAssociations _associations;
     private readonly CollectionSupport _support;
     private readonly int _index;

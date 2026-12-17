@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
 using Torpor.Sql.Binding;
@@ -40,12 +41,6 @@ internal interface IAsyncCollectionGroupExecutor<TChild, TRows>
 /// </summary>
 internal static class CollectionBatchQuery
 {
-    /// <summary>Binds a tenant ownership parameter without interface dispatch (zero heap allocation).</summary>
-    public interface ITenantBinding
-    {
-        void Bind(ParameterSink sink);
-    }
-
     /// <summary>Controls whether preparation enters the statement guard around parameter binding.</summary>
     public interface IPrepareGuard
     {
@@ -71,38 +66,28 @@ internal static class CollectionBatchQuery
     }
 
     /// <summary>Prepares a scalar child select for a single owner, disposing the command on failure.</summary>
-    public static DbCommand PrepareSingle<TTenant>(
+    public static DbCommand PrepareSingle(
         SessionConnection connection,
         IParameterBinder binder,
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,
-        TTenant tenant
-    )
-        where TTenant : struct, ITenantBinding =>
-        PrepareSingle<UncheckedPrepare, TTenant>(
-            connection,
-            binder,
-            select,
-            ownerKey,
-            owner,
-            tenant
-        );
+        ITenantBinder tenant
+    ) => PrepareSingle<UncheckedPrepare>(connection, binder, select, ownerKey, owner, tenant);
 
     /// <summary>Executes a prepared grouped read synchronously and translates array-binding failures before the first row.</summary>
-    public static List<TChild>[] ExecuteGroups<TChild, TRows, TExecutor, TTenant>(
+    public static List<TChild>[] ExecuteGroups<TChild, TRows, TExecutor>(
         SessionConnection connection,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        TTenant tenant,
+        ITenantBinder tenant,
         TRows rows,
         TExecutor executor
     )
         where TChild : class
         where TRows : struct, IEntityRows<TChild>
-        where TExecutor : struct, ICollectionGroupExecutor<TChild, TRows>
-        where TTenant : struct, ITenantBinding =>
-        ExecuteGroups<TChild, TRows, TExecutor, UncheckedPrepare, TTenant>(
+        where TExecutor : struct, ICollectionGroupExecutor<TChild, TRows> =>
+        ExecuteGroups<TChild, TRows, TExecutor, UncheckedPrepare>(
             connection,
             binder,
             request,
@@ -112,20 +97,19 @@ internal static class CollectionBatchQuery
         );
 
     /// <summary>Executes a prepared grouped read asynchronously and translates array-binding failures before the first row.</summary>
-    public static ValueTask<List<TChild>[]> ExecuteGroupsAsync<TChild, TRows, TExecutor, TTenant>(
+    public static ValueTask<List<TChild>[]> ExecuteGroupsAsync<TChild, TRows, TExecutor>(
         SessionConnection connection,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        TTenant tenant,
+        ITenantBinder tenant,
         TRows rows,
         TExecutor executor,
         CancellationToken cancellationToken
     )
         where TChild : class
         where TRows : struct, IEntityRows<TChild>
-        where TExecutor : struct, IAsyncCollectionGroupExecutor<TChild, TRows>
-        where TTenant : struct, ITenantBinding =>
-        ExecuteGroupsAsync<TChild, TRows, TExecutor, UncheckedPrepare, TTenant>(
+        where TExecutor : struct, IAsyncCollectionGroupExecutor<TChild, TRows> =>
+        ExecuteGroupsAsync<TChild, TRows, TExecutor, UncheckedPrepare>(
             connection,
             binder,
             request,
@@ -136,22 +120,21 @@ internal static class CollectionBatchQuery
         );
 
     /// <summary>Executes a fetch child query (scalar for one owner, array batch for several) synchronously.</summary>
-    public static List<TChild>[] Fetch<TChild, TRows, TGuard, TTenant>(
+    public static List<TChild>[] Fetch<TChild, TRows, TGuard>(
         SessionConnection connection,
         IUserTransactionSource transactions,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        TTenant tenant,
+        ITenantBinder tenant,
         TRows rows
     )
         where TChild : class
         where TRows : struct, IEntityRows<TChild>
         where TGuard : struct, IPrepareGuard
-        where TTenant : struct, ITenantBinding
     {
         if (!request.UsesArray)
         {
-            var command = PrepareSingle<TGuard, TTenant>(
+            var command = PrepareSingle<TGuard>(
                 connection,
                 binder,
                 request.CommandText,
@@ -168,7 +151,7 @@ internal static class CollectionBatchQuery
             return [children];
         }
 
-        return ExecuteGroups<TChild, TRows, FetchGroupExecutor<TChild, TRows>, TGuard, TTenant>(
+        return ExecuteGroups<TChild, TRows, FetchGroupExecutor<TChild, TRows>, TGuard>(
             connection,
             binder,
             request,
@@ -178,26 +161,25 @@ internal static class CollectionBatchQuery
         );
     }
 
-    /// <summary>Executes a fetch child query asynchronously; see <see cref="Fetch{TChild, TRows, TGuard, TTenant}"/>.</summary>
-    public static async ValueTask<List<TChild>[]> FetchAsync<TChild, TRows, TGuard, TTenant>(
+    /// <summary>Executes a fetch child query asynchronously; see <see cref="Fetch{TChild, TRows, TGuard}"/>.</summary>
+    public static async ValueTask<List<TChild>[]> FetchAsync<TChild, TRows, TGuard>(
         SessionConnection connection,
         IUserTransactionSource transactions,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        TTenant tenant,
+        ITenantBinder tenant,
         TRows rows,
         CancellationToken cancellationToken
     )
         where TChild : class
         where TRows : struct, IEntityRows<TChild>
         where TGuard : struct, IPrepareGuard
-        where TTenant : struct, ITenantBinding
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         if (!request.UsesArray)
         {
-            var command = PrepareSingle<TGuard, TTenant>(
+            var command = PrepareSingle<TGuard>(
                 connection,
                 binder,
                 request.CommandText,
@@ -217,13 +199,7 @@ internal static class CollectionBatchQuery
             return [children];
         }
 
-        return await ExecuteGroupsAsync<
-            TChild,
-            TRows,
-            FetchGroupExecutor<TChild, TRows>,
-            TGuard,
-            TTenant
-        >(
+        return await ExecuteGroupsAsync<TChild, TRows, FetchGroupExecutor<TChild, TRows>, TGuard>(
                 connection,
                 binder,
                 request,
@@ -235,16 +211,15 @@ internal static class CollectionBatchQuery
             .ConfigureAwait(false);
     }
 
-    private static DbCommand PrepareSingle<TGuard, TTenant>(
+    private static DbCommand PrepareSingle<TGuard>(
         SessionConnection connection,
         IParameterBinder binder,
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,
-        TTenant tenant
+        ITenantBinder tenant
     )
         where TGuard : struct, IPrepareGuard
-        where TTenant : struct, ITenantBinding
     {
         TGuard.Enter(connection);
 
@@ -259,7 +234,7 @@ internal static class CollectionBatchQuery
                 var sink = new ParameterSink(command.Parameters, binder);
 
                 ownerKey.Bind(owner, sink);
-                tenant.Bind(sink);
+                tenant.BindTenant(sink);
 
                 return command;
             }
@@ -276,14 +251,13 @@ internal static class CollectionBatchQuery
         }
     }
 
-    private static (DbCommand Command, KeyBatch Keys) PrepareBatch<TGuard, TTenant>(
+    private static (DbCommand Command, KeyBatch Keys) PrepareBatch<TGuard>(
         SessionConnection connection,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        TTenant tenant
+        ITenantBinder tenant
     )
         where TGuard : struct, IPrepareGuard
-        where TTenant : struct, ITenantBinding
     {
         var collector = new KeyCollector(binder, request.ForeignKey.Count);
 
@@ -305,7 +279,7 @@ internal static class CollectionBatchQuery
                 }
 
                 collector.BindArray(command.Parameters);
-                tenant.Bind(new ParameterSink(command.Parameters, binder));
+                tenant.BindTenant(new ParameterSink(command.Parameters, binder));
 
                 return (command, collector.Keys);
             }
@@ -322,11 +296,11 @@ internal static class CollectionBatchQuery
         }
     }
 
-    private static List<TChild>[] ExecuteGroups<TChild, TRows, TExecutor, TGuard, TTenant>(
+    private static List<TChild>[] ExecuteGroups<TChild, TRows, TExecutor, TGuard>(
         SessionConnection connection,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        TTenant tenant,
+        ITenantBinder tenant,
         TRows rows,
         TExecutor executor
     )
@@ -334,10 +308,9 @@ internal static class CollectionBatchQuery
         where TRows : struct, IEntityRows<TChild>
         where TExecutor : struct, ICollectionGroupExecutor<TChild, TRows>
         where TGuard : struct, IPrepareGuard
-        where TTenant : struct, ITenantBinding
     {
         var progress = new ExecutionProgress();
-        var (command, keys) = PrepareBatch<TGuard, TTenant>(connection, binder, request, tenant);
+        var (command, keys) = PrepareBatch<TGuard>(connection, binder, request, tenant);
 
         try
         {
@@ -356,13 +329,12 @@ internal static class CollectionBatchQuery
         TChild,
         TRows,
         TExecutor,
-        TGuard,
-        TTenant
+        TGuard
     >(
         SessionConnection connection,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        TTenant tenant,
+        ITenantBinder tenant,
         TRows rows,
         TExecutor executor,
         CancellationToken cancellationToken
@@ -371,10 +343,9 @@ internal static class CollectionBatchQuery
         where TRows : struct, IEntityRows<TChild>
         where TExecutor : struct, IAsyncCollectionGroupExecutor<TChild, TRows>
         where TGuard : struct, IPrepareGuard
-        where TTenant : struct, ITenantBinding
     {
         var progress = new ExecutionProgress();
-        var (command, keys) = PrepareBatch<TGuard, TTenant>(connection, binder, request, tenant);
+        var (command, keys) = PrepareBatch<TGuard>(connection, binder, request, tenant);
 
         try
         {

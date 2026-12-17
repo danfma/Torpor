@@ -587,17 +587,28 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         _items = rows;
     }
 
-    /// <summary>Gives the same members to a bag of another session, which keeps its state: uninitialized stays so.</summary>
+    /// <summary>
+    /// Gives the same members to a bag of another session: uninitialized stays so, and a loaded
+    /// read-only bag leaves modified with no snapshot so it never enters a snapshot-keeping loader
+    /// as unmodified and snapshot-less (ADR-0033, Decision 5).
+    /// </summary>
     private PersistentBag<T> Rebound(CollectionLoader<T> loader)
     {
         Debug.Assert(
-            !(_items is not null && _loader.IsReadOnly && loader.KeepsSnapshot),
-            "A loaded read-only bag carries no snapshot and must never be rebound into a loader that keeps one (ADR-0033, Decision 5)."
+            !_loader.IsReadOnly || _snapshot is null,
+            "A read-only bag never keeps a snapshot (ADR-0033, Decision 5)."
         );
 
-        return new(_owner, loader, _items is null ? null : new List<T>(_items), _modified)
+        var fromLoadedReadOnly = _items is not null && _loader.IsReadOnly;
+
+        return new(
+            _owner,
+            loader,
+            _items is null ? null : new List<T>(_items),
+            fromLoadedReadOnly || _modified
+        )
         {
-            _snapshot = _snapshot,
+            _snapshot = fromLoadedReadOnly ? null : _snapshot,
             _unwrittenCount = _unwrittenCount,
             _holdsDomainMembers = _holdsDomainMembers,
             _queued = _queued is null ? null : new List<T>(_queued),

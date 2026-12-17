@@ -60,7 +60,7 @@ internal sealed class CollectionChildrenReader
             select,
             ownerKey,
             owner,
-            new TrackerTenant<TChild>(tracker)
+            tracker
         );
         var staged = EntityQueryRun.Stages(_origin);
 
@@ -96,7 +96,7 @@ internal sealed class CollectionChildrenReader
             select,
             ownerKey,
             owner,
-            new TrackerTenant<TChild>(tracker)
+            tracker
         );
         var staged = EntityQueryRun.Stages(_origin);
 
@@ -137,13 +137,12 @@ internal sealed class CollectionChildrenReader
         var groups = CollectionBatchQuery.ExecuteGroups<
             TChild,
             EntityRows<TChild>,
-            BatchGroupExecutor<TChild>,
-            TrackerTenant<TChild>
+            BatchGroupExecutor<TChild>
         >(
             _origin.Connection,
             _binder,
             request,
-            new TrackerTenant<TChild>(tracker),
+            tracker,
             RowsOf(tracker, request.CommandText, ImplicitMode).Staged(staged),
             new BatchGroupExecutor<TChild>(_origin, staged)
         );
@@ -165,16 +164,11 @@ internal sealed class CollectionChildrenReader
         var staged = EntityQueryRun.Stages(_origin);
 
         var groups = await CollectionBatchQuery
-            .ExecuteGroupsAsync<
-                TChild,
-                EntityRows<TChild>,
-                BatchGroupExecutor<TChild>,
-                TrackerTenant<TChild>
-            >(
+            .ExecuteGroupsAsync<TChild, EntityRows<TChild>, BatchGroupExecutor<TChild>>(
                 _origin.Connection,
                 _binder,
                 request,
-                new TrackerTenant<TChild>(tracker),
+                tracker,
                 RowsOf(tracker, request.CommandText, ImplicitMode).Staged(staged),
                 new BatchGroupExecutor<TChild>(_origin, staged),
                 cancellationToken
@@ -210,14 +204,13 @@ internal sealed class CollectionChildrenReader
             CollectionBatchQuery.Fetch<
                 TChild,
                 EntityRows<TChild>,
-                CollectionBatchQuery.UncheckedPrepare,
-                TrackerTenant<TChild>
+                CollectionBatchQuery.UncheckedPrepare
             >(
                 _origin.Connection,
                 _origin.Transactions,
                 _binder,
                 request,
-                new TrackerTenant<TChild>(tracker),
+                tracker,
                 RowsOf(tracker, request.CommandText, mode).Staged(staged)
             )
         );
@@ -236,17 +229,12 @@ internal sealed class CollectionChildrenReader
         var staged = Open(staging, tracker);
 
         var groups = await CollectionBatchQuery
-            .FetchAsync<
-                TChild,
-                EntityRows<TChild>,
-                CollectionBatchQuery.UncheckedPrepare,
-                TrackerTenant<TChild>
-            >(
+            .FetchAsync<TChild, EntityRows<TChild>, CollectionBatchQuery.UncheckedPrepare>(
                 _origin.Connection,
                 _origin.Transactions,
                 _binder,
                 request,
-                new TrackerTenant<TChild>(tracker),
+                tracker,
                 RowsOf(tracker, request.CommandText, mode).Staged(staged),
                 cancellationToken
             )
@@ -359,12 +347,5 @@ internal sealed class CollectionChildrenReader
                 staged,
                 cancellationToken
             );
-    }
-
-    private readonly struct TrackerTenant<TChild>(EntityTracker<TChild> tracker)
-        : CollectionBatchQuery.ITenantBinding
-        where TChild : class
-    {
-        public void Bind(ParameterSink sink) => tracker.BindTenant(sink);
     }
 }

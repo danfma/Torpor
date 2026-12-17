@@ -852,8 +852,9 @@ reference is the explicit `Unloaded(key)` state.
     the query or read the children with a query of their own."), a dedicated internal message beside
     the one ADR-0031 adds for evicted bags.
   - **Fetched collections** (amended on 2026-12-17 in `#140`): when `ICriteria.Fetch` fetches the
-    association, `PersistentBag.FillLoaded` initializes the existing bag (`LazyCollections.IsInitialized == true`)
-    with its hydrated children and `StatelessCollectionLoader<TChild>` keeps its state read-only
+    association, `PersistentBag.FillLoaded` initializes the existing bag
+    (`LazyCollections.IsInitialized == true`) with its hydrated children and
+    `StatelessCollectionLoader<TChild>` keeps its state read-only
     (`CollectionLoader<TChild>.IsReadOnly == true`, with no new collection type and no new field on
     `PersistentBag<T>`; `KeepsSnapshot` is `false`, so no `T[]` snapshot copy is allocated).
     `IList<T>.IsReadOnly` answers `true`; reads, `Count`, indexer reads and enumeration work, and
@@ -867,13 +868,15 @@ reference is the explicit `Unloaded(key)` state.
     identically to a detached or another-session bag (ADR-0031, Decision 2 item 3 and Decision 3):
     `ISession.Initialize(bag)` / `InitializeAsync(bag)` throws `ArgumentException` ("belongs to
     another session"); `ISession.Initialize(owner, association)` throws `ArgumentException`
-    (the owner is not tracked); `ISession.Add(owner)` rebinds the collection into a new writable bag
-    of that `ISession` over a copy of the fetched members (`Modified = true`, no snapshot), inserting
-    `owner` as new (and cascading `Persist` along persisting edges); and `ISession.Delete(owner)`
-    runs `AdoptUnseen`, replacing it with an uninitialized bag of that `ISession` so a
-    `Cascade.Remove` flush loads children from the database by the owner's key and deletes them,
-    never deleting untracked fetched instances directly. `ISession` offers no `Update`/`Merge`, so
-    `Adopt` cannot receive a fetched read-only bag today.
+    (the owner is not tracked); `ISession.Add(owner)` rebinds the collection through
+    `AdoptAdded`, `Adopt` and `Rebound` into a new writable bag of that `ISession` over a copy of
+    the fetched members (`Modified = true`, no snapshot), inserting `owner` as new (and cascading
+    `Persist` along persisting edges); and `ISession.Delete(owner)` runs `AdoptUnseen`, replacing
+    it with an uninitialized bag of that `ISession` so a `Cascade.Remove` flush loads children from
+    the database by the owner's key and deletes them, never deleting untracked fetched instances
+    directly. `Rebound` itself guarantees that a loaded read-only bag leaves modified
+    (`_modified = true`) with no snapshot (`_snapshot = null`), so it can never enter a
+    snapshot-keeping loader in an unmodified, snapshot-less state.
 
 Rejected: an empty bag that accepts reads for unfetched collections. It would answer "this order has
 no lines" for an order that has some, and an `ISession` that later receives the instance (through
@@ -888,12 +891,13 @@ same exception and rule as this decision's unfetched bag; `NHibernateUtil.Initia
 `HibernateException`.
 
 *The seam that enforces both rules* is the bag's loader, not the session. `AttachLoaders` installs
-a `CollectionLoader<TChild>` in each bag: `StatelessCollectionLoader<TChild>` throws the stateless `LazyInitializationException` from
-`ThrowIfDisconnected`, `Load` and `LoadAsync` when unfetched, and is constructed with `readOnly: true`
-while overriding `ReadOnlyMessage(owner)` (plus populating inverse back-references via `LinkLoaded`
-and owning the edge's selects for `Fetch`), so `CollectionLoader.ThrowIfReadOnly(owner)` refuses every
-mutation once loaded while keeping `IsLoadedBy` false for `ISession` rebinding. Neither
-`ICollectionSource` nor ADR-0031's `_detached` flag is needed.
+a `CollectionLoader<TChild>` in each bag: `StatelessCollectionLoader<TChild>` throws the stateless
+`LazyInitializationException` from `ThrowIfDisconnected`, `Load` and `LoadAsync` when unfetched,
+and is constructed with `readOnly: true` while overriding `ReadOnlyMessage(owner)` (plus populating
+inverse back-references via `LinkLoaded` and owning the edge's selects for `Fetch`), so
+`CollectionLoader.ThrowIfReadOnly(owner)` refuses every mutation once loaded while keeping
+`IsLoadedBy` false for `ISession` rebinding. Neither `ICollectionSource` nor ADR-0031's
+`_detached` flag is needed.
 
 **Fetch.** `ICriteria.Fetch` supports **both** many-to-one references and **one-to-many
 collections** (inverse and key-owning; amended on 2026-12-17 in `#140`). Criteria is the only

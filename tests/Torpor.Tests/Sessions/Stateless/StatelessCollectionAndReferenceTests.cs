@@ -921,6 +921,76 @@ public sealed class StatelessCollectionAndReferenceTests
         }
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task TrackedAddRebindsStatelessFetchedBagAndRemovesBeforeFlushWithoutOrphanDelete(
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld();
+
+        world.ReturnsCrates((1, "from-stateless", 1, null));
+        world.ReturnsSlats((10, "s10", 1), (11, "s11", 1));
+
+        Crate crate;
+        await using (var stateless = world.Open())
+        {
+            crate = (
+                await stateless.Query<Crate>().Fetch(CrateAssociations.Slats).List(api)
+            ).Single();
+        }
+
+        var firstSlat = crate.Slats[0];
+        var secondSlat = crate.Slats[1];
+
+        using var tracked = world.Factory.OpenSession();
+
+        tracked.Add(crate);
+
+        await Assert.That(LazyCollections.IsInitialized(crate.Slats)).IsTrue();
+        await Assert.That(crate.Slats.IsReadOnly).IsFalse();
+
+        // Removing a fetched member before the first flush must not emit a DELETE: Rebound keeps no snapshot.
+        crate.Slats.Remove(firstSlat);
+
+        var beforeFirstFlush = world.Texts.Count;
+
+        await tracked.Flush(api);
+
+        var firstFlushTexts = world.Texts.Skip(beforeFirstFlush).ToArray();
+
+        await Assert
+            .That(firstFlushTexts)
+            .Contains(
+                "INSERT INTO \"crates\" (\"id\", \"title\", \"version\", \"depot_id\") VALUES ($1, $2, $3, $4)"
+            );
+        await Assert
+            .That(
+                firstFlushTexts.Count(text =>
+                    text.StartsWith("INSERT INTO \"slats\"", StringComparison.Ordinal)
+                )
+            )
+            .IsEqualTo(1);
+        await Assert
+            .That(
+                firstFlushTexts.Any(text =>
+                    text.StartsWith("DELETE FROM \"slats\"", StringComparison.Ordinal)
+                )
+            )
+            .IsFalse();
+
+        // Removing the surviving fetched member after flush emits the orphan DELETE from the captured snapshot.
+        var beforeSecondFlush = world.Texts.Count;
+
+        crate.Slats.Remove(secondSlat);
+        await tracked.Flush(api);
+
+        var secondFlushTexts = world.Texts.Skip(beforeSecondFlush).ToArray();
+
+        await Assert.That(secondFlushTexts).Contains("DELETE FROM \"slats\" WHERE \"id\" = $1");
+    }
+
     private sealed class BaseReadOnlyLoader()
         : CollectionLoader<Slat>(
             typeof(Crate),

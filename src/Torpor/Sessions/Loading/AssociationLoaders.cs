@@ -50,6 +50,8 @@ public sealed class AssociationLoaders : ICollectionLoaders
     /// <summary>Gets whether the entity type has collection edges that its collection visitor must walk.</summary>
     internal bool HasCollections => _collections.Length > 0;
 
+    private bool IsStateless => _session is null && !ReferenceEquals(this, None);
+
     /// <summary>Gets the edges these loaders serve, against which a fetch descriptor is validated.</summary>
     internal EntityAssociations Associations => _associations;
 
@@ -65,9 +67,7 @@ public sealed class AssociationLoaders : ICollectionLoaders
     /// </exception>
     public CollectionLoader<TChild> Collection<TChild>(int index)
         where TChild : class =>
-        _session is null && !ReferenceEquals(this, None)
-            ? StatelessCollectionIn<TChild>(index)
-            : CollectionOf<TChild>(index);
+        IsStateless ? StatelessCollectionIn<TChild>(index) : CollectionOf<TChild>(index);
 
     private StatelessCollectionLoader<TChild> StatelessCollectionIn<TChild>(int index)
         where TChild : class
@@ -113,16 +113,13 @@ public sealed class AssociationLoaders : ICollectionLoaders
     internal StatelessCollectionLoader<TChild> StatelessCollection<TChild>(int index)
         where TChild : class
     {
-        if (_session is not null)
+        if (!IsStateless)
         {
-            throw new InvalidOperationException(
-                $"The association loaders of entity '{_owner.FullName}' belong to a tracked session, not a stateless session."
-            );
-        }
-
-        if (ReferenceEquals(this, None))
-        {
-            throw NoCollection(index);
+            throw _session is not null
+                ? new InvalidOperationException(
+                    $"The association loaders of entity '{_owner.FullName}' belong to a tracked session, not a stateless session."
+                )
+                : NoCollection(index);
         }
 
         return StatelessCollectionIn<TChild>(index);
@@ -163,7 +160,7 @@ public sealed class AssociationLoaders : ICollectionLoaders
     )
         where TChild : class
     {
-        _ = EdgeFor<TChild>(index);
+        EnsureEdgeFor<TChild>(index);
 
         var loader = new StatelessCollectionLoader<TChild>(_owner, _associations, support, index);
 
@@ -196,14 +193,20 @@ public sealed class AssociationLoaders : ICollectionLoaders
     private OneToManyEdge EdgeFor<TChild>(int index)
         where TChild : class
     {
+        EnsureEdgeFor<TChild>(index);
+
+        return _associations.OneToMany[index];
+    }
+
+    private void EnsureEdgeFor<TChild>(int index)
+        where TChild : class
+    {
         var edge = _associations.OneToMany[index];
 
         if (edge.Child != typeof(TChild))
         {
             throw WrongCollectionType<TChild>(index, edge.Child);
         }
-
-        return edge;
     }
 
     private InvalidOperationException NoStatelessCollection(int index) =>
