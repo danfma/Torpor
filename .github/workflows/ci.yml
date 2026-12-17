@@ -116,7 +116,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:18-alpine # in step with PostgresContainer.Image
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 # in step with PostgresContainer.Image
         env:
           POSTGRES_USER: torpor
           POSTGRES_PASSWORD: torpor

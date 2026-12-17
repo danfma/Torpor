@@ -13,7 +13,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 scenarios_project="$root/tests/Torpor.Npgsql.AotTests"
 app_project="$root/samples/Ordering/Ordering.App"
-image="postgres:18-alpine" # in step with PostgresContainer.Image and the npgsql-aot service in ci.yml
+image="postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5" # in step with PostgresContainer.Image and the npgsql-aot service in ci.yml
 ready_timeout_seconds=60
 work="$(mktemp -d "${TMPDIR:-/tmp}/torpor-npgsql-aot.XXXXXX")"
 container=""
@@ -85,7 +85,9 @@ if [ -n "$container" ]; then
     sleep 1
   done
 
-  port="$(docker port "$container" 5432/tcp | head -n 1 | sed 's/.*://')"
+  ports="$(docker port "$container" 5432/tcp)"
+  first_port="${ports%%$'\n'*}"
+  port="${first_port##*:}"
   export TORPOR_TEST_PG="Host=127.0.0.1;Port=$port;Username=torpor;Password=torpor;Database=torpor"
 fi
 
