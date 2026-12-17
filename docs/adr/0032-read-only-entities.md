@@ -291,12 +291,11 @@ type changes.
 `IReadModeSource`) is the one resolver of a call's mode: an explicit read takes
 `ExplicitReadMode(the query's flag)`, an implicit one `ImplicitReadMode`.
 `IEntityRowsSource.EntityQueryOf<TEntity>` takes `(command, refresh, readOnly)` and constructs
-`SqlEntityQuery<TEntity, EntityRows<TEntity>>` with `this` as `IReadModeSource`, without any
-placeholder mode (`ReadMode.NoPromotion` stays only for explicit locks and explicit version
-increments). When the native query executes, `ISqlEntityRows<TEntity>.Prepare(staged, readOnly)`
-resolves the mode through the `IReadModeSource` passed at construction against the session's current
-`DefaultReadOnly`; only `EntityRows`'s deferred constructor leaves `_mode` at `default` until
-`Prepare` runs, while some tests pass an explicit placeholder where the mode does not matter.
+`SqlEntityQuery<TEntity, EntityRows<TEntity>>` with `this` as `IReadModeSource` and
+`ReadMode.NoPromotion` as its initial placeholder (since `ReadMode` is never `default`). When the
+native query executes, `ISqlEntityRows<TEntity>.Prepare(staged, readOnly)` resolves the mode
+through the `IReadModeSource` passed at construction against the session's current
+`DefaultReadOnly`.
 
 `SetReadOnly` comes before `AddEntity`, so the flag is known when the query is built. The mode is
 not: without an explicit flag it is the session's `DefaultReadOnly` as it is when the query runs,

@@ -6,7 +6,7 @@ using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Queries.Criteria;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
 using Torpor.Sql;
 using Torpor.Sql.Binding;

@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Flushing;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
 

@@ -75,7 +75,7 @@ internal struct EntityRows<TEntity> : ISqlEntityRows<TEntity>
             commandText,
             staged: false,
             EntityRefresh.None,
-            mode: default,
+            ReadMode.NoPromotion,
             readModes
         ) { }
 
@@ -106,6 +106,7 @@ internal struct EntityRows<TEntity> : ISqlEntityRows<TEntity>
     void ISqlEntityRows<TEntity>.Prepare(bool staged, bool? readOnly)
     {
         _staged = staged;
+
         _mode = (
             _readModes
             ?? throw new InvalidOperationException(

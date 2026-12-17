@@ -1,8 +1,8 @@
 # ADR-0033: A stateless session for bulk work
 
 - **Status:** Proposed (design decided). Slice 1, the write seam (#125), slice 2, the session and its
-  single writes (#129), slice 4, the multiple writes (#135), and slice 5, hosting (#133), are on
-  main; slice 3, reads, arrives with #134; slice 6 is not implemented. Every decision below is the
+  single writes (#129), slice 3, reads (#134), slice 4, the multiple writes (#135), and slice 5,
+  hosting (#133), are on main; slice 6 is not implemented. Every decision below is the
   designer's recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
   with the recommended default of each (see *Open questions for the owner*), and confirmed two
   defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
@@ -747,9 +747,9 @@ no identity map, no staging. Where each read path picks it:
   staging that does nothing, since nothing is published, and `Stage` is ignored. Each row stays a
   constrained call on a struct, and the tracked rows (`EntityRows<TEntity>`,
   `EntityRows<TEntity, TColumns>`) do not change.
-- **Native SQL: `IEntityRowsSource.EntityRowsOf<TEntity>`** (`IEntityRowsSource.cs:19`) is where
-  a session says how `AddEntity`'s rows become entities. It returns the concrete tracked
-  `EntityRows<TEntity>` today (`Session.cs:694`), which `SqlEntityQuery<TEntity>` stores
+- **Native SQL: `IEntityRowsSource.EntityRowsOf<TEntity>`** (`IEntityRowsSource.cs:19` before slice 3)
+  was where a session said how `AddEntity`'s rows became entities; it returned the concrete tracked
+  `EntityRows<TEntity>` (`Session.cs:694`), which `SqlEntityQuery<TEntity>` stored
   (`SqlEntityQuery.cs:32`). Recommended: the seam creates the typed entity query instead
   (`ISQLQuery<TEntity> EntityQueryOf<TEntity>(...)`, called by `SqlQuery.AddEntity`), and the
   query class takes its rows type as a parameter (`SqlEntityQuery<TEntity, TRows>`), so `Session`
@@ -890,11 +890,13 @@ select binding live in one place, and exposes `HasSameIdentity` so `IEntityRows.
 rows keep reference equality. `IQueryOrigin.ExecutionFor` is answered directly (with
 `ExecuteOnly.Instance` on `StatelessSession` and `UnflushedOrigin`), and `QueryRun` requires
 `IFlushingQueryOrigin` for any non-`ExecuteOnly` execution. `IEntityRowsSource.EntityQueryOf`
-supplies `SqlEntityQuery<TEntity, EntityRows<TEntity>>` (constructed with `IReadModeSource`, without
-any placeholder `ReadMode`) and `SqlEntityQuery<TEntity, UntrackedRows<TEntity>>`.
+supplies `SqlEntityQuery<TEntity, EntityRows<TEntity>>` (constructed with `IReadModeSource` and
+`ReadMode.NoPromotion` until `Prepare` resolves the call's mode) and
+`SqlEntityQuery<TEntity, UntrackedRows<TEntity>>`.
 `StatelessCriteria` and `StatelessCriteriaCommands` share rendering, parameter binding and counts
-via `CriteriaCommandBuilder` while restoring synchronous exceptions on binder failures for
-`ISession.CountAsync` via `CriteriaCommands`. `StatelessAssociationFetch` refuses collections at
+with `SessionCriteria` and `CriteriaCommands` via `CriteriaCommandBuilder`; `CriteriaCommands`
+keeps synchronous exceptions on binder failures for `ISession.CountAsync` while
+`StatelessCriteriaCommands` faults the returned task through `CriteriaCommandBuilder.TryPrepare`. `StatelessAssociationFetch` refuses collections at
 `Fetch`, `StatelessReferenceFetches` validates the target type before root SQL runs, and
 `StatelessReferenceFetch` resolves targets once per key through `StatelessReferenceTargets` without
 caching; `StatelessCollectionLoader` leaves `IsLoadedBy` false so a tracked session rebinds
@@ -1020,7 +1022,7 @@ where there is one):
 | `Refresh` of a missing or invisible row | `ObjectNotFoundException` | a new internal message: "No '{Entity}' with identifier '{id}' exists, or it is not visible to this session: it cannot be refreshed." (today's text speaks of a dangling reference) |
 | 0 rows on `Update` or `Delete` | `StaleObjectStateException` | the existing message |
 | A tenant set to another tenant | `TenantMismatchException` | the existing messages, with the operations `insert` and `update` added to `TenantOperations` (`delete` exists); the verification when a write is bound names the operation `write binding` (`TenantOperations.WriteBinding`, which the flush uses) |
-| Any call on a faulted session | `InvalidOperationException` | "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, or its transaction ended with an unknown outcome. Dispose it and open a new one." |
+| Any call on a faulted session | `InvalidOperationException` | "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, a database call failed inside its supplied transaction, or its transaction ended with an unknown outcome. Dispose it and open a new one." |
 | Unmapped entity, wrong `TId`, disposed session, a call while a statement reads, `BeginTransaction` refused | as `ISession` | the existing messages |
 
 ## Deviations from NHibernate

@@ -84,6 +84,16 @@ internal sealed class StatelessSession
     private StatelessReferenceTargets Targets =>
         _targets ??= new StatelessReferenceTargets(this, Readers, _binder);
 
+    private StatelessRowReader ReadsById
+    {
+        get
+        {
+            ThrowIfUnusable();
+
+            return new(this, Readers, _binder);
+        }
+    }
+
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
 
     QueryExecution IQueryOrigin.ExecutionFor(StatementKind kind) => ExecuteOnly.Instance;
@@ -120,7 +130,7 @@ internal sealed class StatelessSession
 
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
-        where TId : notnull, IEquatable<TId> => RowReaderOf().Get<TEntity, TId>(id);
+        where TId : notnull, IEquatable<TId> => ReadsById.Get<TEntity, TId>(id);
 
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
         TId id,
@@ -128,11 +138,11 @@ internal sealed class StatelessSession
     )
         where TEntity : class
         where TId : notnull, IEquatable<TId> =>
-        RowReaderOf().GetAsync<TEntity, TId>(id, cancellationToken);
+        ReadsById.GetAsync<TEntity, TId>(id, cancellationToken);
 
     public TEntity? Get<TEntity, TId>(TId id, LockMode lockMode)
         where TEntity : class
-        where TId : notnull, IEquatable<TId> => RowReaderOf().Get<TEntity, TId>(id, lockMode);
+        where TId : notnull, IEquatable<TId> => ReadsById.Get<TEntity, TId>(id, lockMode);
 
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
         TId id,
@@ -141,26 +151,26 @@ internal sealed class StatelessSession
     )
         where TEntity : class
         where TId : notnull, IEquatable<TId> =>
-        RowReaderOf().GetAsync<TEntity, TId>(id, lockMode, cancellationToken);
+        ReadsById.GetAsync<TEntity, TId>(id, lockMode, cancellationToken);
 
     public void Refresh<TEntity>(TEntity entity)
-        where TEntity : class => RowReaderOf().Refresh(entity);
+        where TEntity : class => ReadsById.Refresh(entity);
 
     public ValueTask RefreshAsync<TEntity>(
         TEntity entity,
         CancellationToken cancellationToken = default
     )
-        where TEntity : class => RowReaderOf().RefreshAsync(entity, cancellationToken);
+        where TEntity : class => ReadsById.RefreshAsync(entity, cancellationToken);
 
     public void Refresh<TEntity>(TEntity entity, LockMode lockMode)
-        where TEntity : class => RowReaderOf().Refresh(entity, lockMode);
+        where TEntity : class => ReadsById.Refresh(entity, lockMode);
 
     public ValueTask RefreshAsync<TEntity>(
         TEntity entity,
         LockMode lockMode,
         CancellationToken cancellationToken = default
     )
-        where TEntity : class => RowReaderOf().RefreshAsync(entity, lockMode, cancellationToken);
+        where TEntity : class => ReadsById.RefreshAsync(entity, lockMode, cancellationToken);
 
     public ICriteria<TEntity> Query<TEntity>()
         where TEntity : class
@@ -297,13 +307,6 @@ internal sealed class StatelessSession
             transaction,
             discardsSession: outcome == TransactionOutcome.Unknown
         );
-
-    private StatelessRowReader RowReaderOf()
-    {
-        ThrowIfUnusable();
-
-        return new(this, Readers, _binder);
-    }
 
     private void Write<TEntity>(WriteKind kind, TEntity entity)
         where TEntity : class

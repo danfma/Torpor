@@ -1,6 +1,6 @@
 using System.Data.Common;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Queries.Criteria;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
