@@ -8,10 +8,12 @@ namespace Torpor.Npgsql.IntegrationTests;
 public sealed class PostgresContainer : ScenarioDatabase
 {
     /// <summary>
-    /// The image, kept in step with the postgres service of the CI aot job and with the copy in
-    /// <c>tests/Torpor.Reference.NHibernate</c> (<c>ReferenceDatabase.Image</c>).
+    /// The digest-pinned PostgreSQL image for reproducibility, kept in step with
+    /// <c>scripts/test-npgsql-aot.sh</c> and <c>ReferenceDatabase.Image</c>
+    /// (<c>scripts/check-postgres-image.sh</c>).
     /// </summary>
-    public const string Image = "postgres:18-alpine";
+    public const string Image =
+        "postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5";
 
     private readonly PostgreSqlContainer _container = new PostgreSqlBuilder(Image).Build();
 

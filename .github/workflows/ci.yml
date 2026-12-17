@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Secondary .NET runtime installed alongside global.json's SDK for net10.0 test and spike
+  # targets; scripts/test-cloud.sh reads this same value from HEAD.
+  SECONDARY_DOTNET_VERSION: 10.0.x
+
 jobs:
   # Also runs the PostgreSQL integration tests (Testcontainers; Docker is preinstalled on ubuntu
   # runners) through the solution, so a required check gates them.
@@ -25,7 +30,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-          dotnet-version: 10.0.x # runtime for the net10.0 test target
+          dotnet-version: ${{ env.SECONDARY_DOTNET_VERSION }}
 
       # main is squash-merge only and the squash commit message is the PR title, which is what
       # GitVersion reads. Individual PR commits are discarded, so only the title is validated.
@@ -44,6 +49,9 @@ jobs:
       # Runs GitVersion in build-server mode on the real checkout, as release.yml does.
       - name: Next version (preview)
         run: dotnet gitversion --no-cache --no-fetch -v SemVer
+
+      - name: Check pinned PostgreSQL image
+        run: scripts/check-postgres-image.sh
 
       - name: Check formatting
         run: dotnet csharpier check .
@@ -73,61 +81,18 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-          dotnet-version: 10.0.x
+          dotnet-version: ${{ env.SECONDARY_DOTNET_VERSION }}
 
-      # PublishAot comes from the project. Explicit `shell: bash` adds pipefail (the implicit default
-      # is `bash -e`), so a failed publish is not hidden by tee. Warnings as errors may turn IL
-      # warnings into errors, hence the grep for both.
-      - name: Publish member-access spike (Native AOT, no IL diagnostics allowed)
-        shell: bash
-        run: |
-          dotnet publish tests/Torpor.Spikes.AotAccess -c Release -f net10.0 \
-            --use-current-runtime -o aot/member-access | tee publish.log
-
-          if grep -qE "(warning|error) IL[0-9]{4}" publish.log; then
-            echo "::error::Native AOT publish produced IL diagnostics"
-            exit 1
-          fi
-
-      - name: Run native tests
-        run: aot/member-access/Torpor.Spikes.AotAccess
-
-      # Proves the generated persistence code (hydration, Verify's null-instance probe) under AOT.
-      - name: Publish mapping samples tests (Native AOT, no IL diagnostics allowed)
-        shell: bash
-        run: |
-          dotnet publish tests/Torpor.Samples.Tests -c Release \
-            --use-current-runtime -o aot/samples | tee samples-publish.log
-
-          if grep -qE "(warning|error) IL[0-9]{4}" samples-publish.log; then
-            echo "::error::Native AOT publish produced IL diagnostics"
-            exit 1
-          fi
-
-      - name: Run native mapping samples tests
-        run: aot/samples/Torpor.Samples.Tests
+      - name: Publish and run Native AOT spikes and mapping samples
+        run: scripts/test-aot-spikes.sh
 
   # ADR-0004 prototypes 3, 5 and 6, and the Ordering sample (samples/Ordering/Ordering.App), as
   # Native AOT binaries. The same scenarios run under JIT in `build`
-  # (tests/Torpor.Npgsql.IntegrationTests, Testcontainers). Testcontainers is not AOT-safe, so here
-  # the database is a service container, reached through TORPOR_TEST_PG.
+  # (tests/Torpor.Npgsql.IntegrationTests, Testcontainers). Docker is preinstalled on ubuntu
+  # runners, so scripts/test-npgsql-aot.sh runs its own digest-pinned PostgreSQL container.
   npgsql-aot:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:18-alpine # in step with PostgresContainer.Image
-        env:
-          POSTGRES_USER: torpor
-          POSTGRES_PASSWORD: torpor
-          POSTGRES_DB: torpor
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U torpor"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,11 +101,9 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-          dotnet-version: 10.0.x
+          dotnet-version: ${{ env.SECONDARY_DOTNET_VERSION }}
 
-      # Publishes both as Native AOT (no IL diagnostics allowed) and runs the binaries against the
-      # service container. The pre-commit hook runs the same script locally with a throwaway container.
+      # Publishes both as Native AOT (no IL diagnostics allowed) and runs the binaries against
+      # scripts/test-npgsql-aot.sh's pinned container.
       - name: Publish and run Npgsql scenarios and Ordering sample (Native AOT)
-        env:
-          TORPOR_TEST_PG: Host=localhost;Port=5432;Username=torpor;Password=torpor;Database=torpor
         run: scripts/test-npgsql-aot.sh

@@ -49,9 +49,9 @@
   </ItemGroup>
 
   <!--
-    Installs the git hooks once per local clone: .husky/commit-msg (Conventional Commits) and
-    .husky/pre-commit (runs the Npgsql Native AOT suite when code changes; see CONTRIBUTING.md).
-    Runs only on the outer build node of multi-target projects (or on single-target projects) and only until the hook exists, never in CI, and never fails the build.
+    Installs the git commit-msg hook once per local clone (.husky/commit-msg, Conventional Commits;
+    see CONTRIBUTING.md). Runs only on the outer build node of multi-target projects (or on
+    single-target projects) and only until the hook exists, never in CI, and never fails the build.
   -->
   <Target
     Name="InstallGitHooks"
