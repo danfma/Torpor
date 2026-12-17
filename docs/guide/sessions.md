@@ -395,9 +395,10 @@ or `Get`, `UniqueResultAsync` or `UniqueResult`; see the [guide's conventions](R
 
 An `IStatelessSession` is for a job that writes many rows and has no unit of work to keep: an
 import, an ETL step, a nightly clean-up ([ADR-0033](../adr/0033-stateless-session.md)). It has no
-identity map, no snapshots, no dirty check and no cascade, so its memory does not grow with the
-rows it writes, and nothing happens at a flush because there is none. Every write is sent before
-the call returns. It is NHibernate's `IStatelessSession`, and it is not a mode of `ISession`: it is
+identity map, no snapshots, no dirty check and no cascade, so what it keeps does not grow with the
+rows it has written, and nothing happens at a flush because there is none. Every write is sent
+before the call returns. (One call holds all its own rows at once: see
+[splitting a large import](#several-rows-in-one-call).) It is NHibernate's `IStatelessSession`, and it is not a mode of `ISession`: it is
 a separate interface, with no `Add`, `Flush`, `FlushMode`, `IsDirty`, `Lock`, `Initialize`, `Evict`,
 `Clear` or `Contains`.
 
@@ -429,7 +430,7 @@ statement and return. Outside a transaction each commits on its own.
   `StaleObjectStateException` when no row matched.
 
 ```csharp
-// tests/Torpor.Npgsql.Scenarios/Stateless/StatelessConvertedVersionScenarios.cs
+// tests/Torpor.Npgsql.Scenarios/Stateless/StatelessWriteScenarios.cs
 await session.Insert(api, note);
 // ...
 note.Edit("second");
@@ -440,7 +441,9 @@ await session.Update(api, note);
 
 `InsertMultiple`, `UpdateMultiple` and `DeleteMultiple` (and their async forms) take an
 `IReadOnlyCollection<TEntity>` of **one** type and send its rows together, in the collection's
-order, as one `DbBatch` where the provider has one. A mixed import calls once per type, parents
+order, as one `DbBatch` where the provider has one. Outside a transaction an insert goes in one
+atomic batch or an implicit transaction, and an update or a delete always runs in a transaction of
+the call's own, because a row that affects nothing must undo the others. A mixed import calls once per type, parents
 first, because the foreign keys decide the order:
 
 ```csharp
@@ -469,18 +472,24 @@ row that was stale.
 - The call copies the references of your collection when it starts, so adding or removing elements
   while it runs has no effect on it.
 
-**Splitting a large import.** A call sends one batch, with no chunk size to tune, and holds one
-reference per row in pooled memory. Split a very large import yourself, and decide what a failure
-undoes. Each chunk in its own call is its own all-or-nothing unit; the chunks before a failing one
-stay written. To make the whole import one unit, open a transaction of the session and call the
-chunks inside it:
+**Splitting a large import.** A multiple call is one batch built in memory: its statements, its
+parameters and a copy of the references of its collection all exist at once, and nothing is sent
+in chunks. For a very large import, split the collection into calls of a size the process and the
+server take, and decide what a failure undoes. Each chunk in a call of its own is its own
+all-or-nothing unit, and the chunks before a failing one stay written. To make the whole import one
+unit, open a transaction of the session and call the chunks inside it; a failing chunk makes the
+transaction rollback-only, and the application rolls it back:
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/Stateless/StatelessTransactionScenarios.cs
-var committed = await session.Begin(api);
+var import = await session.Begin(api);
 
-await session.InsertMultiple(api, boards);
-await committed.Commit(api);
+foreach (var chunk in boards.Chunk(ChunkSize))
+{
+    await session.InsertMultiple(api, chunk);
+}
+
+await import.Commit(api);
 ```
 
 ### What a stateless session ignores
@@ -505,7 +514,8 @@ There is no unit of work to carry anything beyond the row you hand it:
 ### Tenants
 
 A session opened for a tenant behaves as an `ISession` does ([multi-tenancy](multi-tenancy.md)). An
-instance with no tenant takes the session's, which `Insert` fills before the statement; an instance
+instance with no tenant takes the session's, which `Insert`, `Update` and `Delete` fill before the
+statement; an instance
 of another tenant, or a loaded reference target of another (or no) tenant, throws
 `TenantMismatchException` before any statement is sent, and a multiple call that meets one sends
 nothing and fills nothing. Every `UPDATE` and `DELETE` is qualified by the session's tenant, so an
@@ -518,13 +528,15 @@ a failure would make wrong. `session.State` says which:
 
 | What happened | Outside a transaction | Inside the session's own transaction | Inside a transaction you supplied |
 |---|---|---|---|
-| a usage error: an unmapped type, a refusal above, a disposed session | `Open` | `Open`, the transaction can still commit | `Open` |
+| a usage error: an unmapped type, a refusal above | `Open` | `Open`, the transaction can still commit | `Open` |
 | a failure on your side before the statement was sent (binding, a converter) | `Open`, nothing sent | `Open`, the transaction can still commit | `Open` |
 | the server rejected the statement, or no row matched (`StaleObjectStateException`) | `Open`, nothing applied | the transaction is rollback-only | the session is `Faulted` |
 | the outcome is unknown (a lost connection, a timeout after sending), or a write applied and its version could not be accepted | `Faulted` | the transaction is rollback-only | `Faulted` |
+| the commit or the rollback itself failed (its outcome is unknown) | not applicable | `Faulted` | not applicable |
 | you roll the transaction back | not applicable | **`Open`** | not applicable |
 
-A `Faulted` session must be disposed: open a new one. A rolled-back transaction leaves the session
+A `Faulted` session must be disposed: open a new one. A disposed session is `Closed`, and every call
+on it throws `ObjectDisposedException`. A rolled-back transaction leaves the session
 `Open`, unlike an `ISession`, which is discarded: a stateless session has no snapshot that
 describes writes the database no longer holds.
 
@@ -534,8 +546,8 @@ counter version it advanced, an `xmin` it stored, a tenant it filled. After a ro
 leaves the version alone; only an unset tenant, filled before the statement, stays filled.
 
 A session over your own connection and transaction follows the same table: Torpor never commits,
-rolls back, closes or disposes what it was given, and a failed write faults the session so that
-the application rolls back ([multi-tenancy](multi-tenancy.md#a-session-over-your-own-connection-and-transaction)).
+rolls back, closes or disposes what it was given, and a write the server rejects, one that finds no
+row or one whose outcome is unknown faults the session, so that the application rolls back ([multi-tenancy](multi-tenancy.md#a-session-over-your-own-connection-and-transaction)).
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/Stateless/StatelessTransactionScenarios.cs

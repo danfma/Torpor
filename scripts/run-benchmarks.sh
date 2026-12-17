@@ -4,7 +4,7 @@
 #   scripts/run-benchmarks.sh --filter '*' --launchCount 3      # the published run
 #   scripts/run-benchmarks.sh --filter '*GetById*' --job short  # a quick look
 #   scripts/run-benchmarks.sh --filter '*EndToEnd*.Torpor' '*EndToEnd*.DapperAot' \
-#     --runtimes nativeaot10.0                                    # end-to-end under Native AOT
+#     '*.TorporStateless*' --runtimes nativeaot10.0               # end-to-end under Native AOT
 #   scripts/run-benchmarks.sh --filter '*ParameterBinder*' '*IdentityMapHit*Torpor*' \
 #     '*CleanFlush*Torpor*' --runtimes nativeaot10.0 --launchCount 3  # unit of work, Native AOT
 # Under Native AOT only Torpor and Dapper.AOT run: EF Core, Dapper and NHibernate need reflection.

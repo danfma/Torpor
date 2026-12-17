@@ -405,7 +405,7 @@ callback before commit is empty.
 
 | Failure | Outside a transaction | Inside the session's transaction | Inside a supplied transaction |
 | --- | --- | --- | --- |
-| A usage error (unmapped type, disposed, guard, null argument, a refusal of Decision 2) | session `Open` | `Open`, transaction committable | `Open` |
+| A usage error (unmapped type, guard, null argument, a refusal of Decision 2); a disposed session is `Closed` and throws `ObjectDisposedException` | session `Open` | `Open`, transaction committable | `Open` |
 | A client-side failure before the statement is sent (binding, a converter) | `Open`, nothing sent | `Open`, transaction committable | `Open` |
 | The server rejected the statement and the connection is open (`IFailureClassifier`), a write | `Open`: nothing applied, the instance unchanged | transaction rollback-only | session `Faulted` (ADR-0018, Decision 5) |
 | `StaleObjectStateException` (0 rows) | `Open`, instance unchanged | transaction rollback-only | session `Faulted` |
@@ -702,6 +702,27 @@ the text above left open:
   the call (outside a transaction, when it began its own) and leaves every instance as it was, and a
   null counter seeded by `InsertMultiple` is not stale for the `UpdateMultiple` that follows it, in the
   same session or in another (pinned by `StatelessConvertedVersionMultipleTests`).
+
+*Built in slice 6 (writes).* The PostgreSQL scenarios of the writes (`StatelessConvertedVersionScenarios`,
+`StatelessTenantScenarios`, `StatelessTransactionScenarios`, beside the two of slices 2 and 4), the
+write allocation tests (`StatelessAllocationTests`: `InsertMultipleAllocatesNoEntry`,
+`SingleInsertIsFlat`, and one for the returned versions) and the write benchmarks
+(`StatelessInsertBenchmarks`, `StatelessUpdateBenchmarks`) are built; the reads and their tests, the
+list benchmark and the status of this ADR wait for slice 3. Two deviations from the test plan:
+
+- **The NHibernate contender is `NHibernateOrderWrites`, not `NHibernateOrderStore`.** The store's
+  mapping keeps the version as a plain property and omits `customer_id`, so its stateless writes would
+  neither check the version nor send every column Torpor's do. The contender has a mapping of its own
+  (a `<version>`, every column), one instance per variant (without a batch size, and with
+  `adonet.batch_size` and `adonet.batch_versioned_data`, which NHibernate needs to batch the updates of
+  a versioned entity), and the host's `StatelessWriteVerification` proves, before anything is measured
+  and only when a run selects these benchmarks, that every contender writes the same row, sends one
+  statement per row, commits once and checks the version.
+- **The update baseline measures the flush only.** The `ISession` opens its session and loads and
+  changes its orders before the clock starts, as the stateless contenders' instances are built before
+  it, because a stateless `Get` is not on main yet; the memory of tracking is therefore not in its
+  allocation column. A variant that measures load, change and write for every contender needs the
+  reads and belongs to slice 3.
 
 The session and `Session` share their lifecycle in the `SessionLifecycle` struct (begin, dispose, once
 and idempotent, the end of a transaction, the user's transaction, the disposed and discarded flags and

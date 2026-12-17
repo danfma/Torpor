@@ -283,7 +283,8 @@ Npgsql calls of the test.)
 - Hosting's scoped sessions (`ISession` and `IStatelessSession`) always own their connection; open
   supplied sessions from the `SessionFactory` singleton.
 - `OpenStatelessSession()` on the same builder takes the same connection and transaction. It
-  never ends the transaction either, and a write that fails inside it faults the session, so the
-  application rolls back ([sessions](sessions.md#stateless-sessions)).
+  never ends the transaction either. A write the server rejects, one that finds no row, or one whose
+  outcome is unknown faults the session, so the application rolls back; a failure before the
+  statement was sent does not ([sessions](sessions.md#stateless-sessions)).
 
 (The test calls the suite's `api` helpers; see the [guide's conventions](README.md#about-the-snippets).)
