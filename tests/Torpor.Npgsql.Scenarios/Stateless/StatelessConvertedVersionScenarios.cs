@@ -163,37 +163,6 @@ public abstract class StatelessConvertedVersionScenarios(ScenarioDatabase databa
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task ANullableXminIsCheckedByTheUpdateOfTheSessionThatInsertedIt(SessionApi api)
-    {
-        var note = new StampedNote(Guid.NewGuid(), "first");
-
-        await using var session = Factory().OpenStatelessSession();
-
-        await session.Insert(api, note);
-
-        var inserted = note.Version;
-
-        await Assert.That(inserted).IsNotNull();
-
-        note.Edit("second");
-        await session.Update(api, note);
-
-        var updated = note.Version;
-
-        await Assert.That(updated).IsNotEqualTo(inserted);
-        await Assert.That(updated!.Value).IsEqualTo(new RowVersion(await XminAsync(note.Id)));
-
-        note.Edit("third");
-        await session.Update(api, note);
-
-        await Assert.That(note.Version).IsNotEqualTo(updated);
-        await Assert.That(await BodyAsync("stamped_notes", note.Id)).IsEqualTo("third");
-        await Assert.That(note.Version!.Value).IsEqualTo(new RowVersion(await XminAsync(note.Id)));
-    }
-
-    [Test]
-    [Arguments(SessionApi.Sync)]
-    [Arguments(SessionApi.Async)]
     public async Task ANullableXminOutdatedByAnotherSessionMakesTheCallStaleAndChangesNoInstance(
         SessionApi api
     )

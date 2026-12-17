@@ -25,6 +25,7 @@ namespace Torpor.Npgsql.Scenarios.Stateless;
 public abstract class StatelessTransactionScenarios(ScenarioDatabase database)
 {
     private const int Rows = 3;
+    private const int ChunkSize = 3;
 
     [Test]
     [Arguments(SessionApi.Sync)]
@@ -244,9 +245,58 @@ public abstract class StatelessTransactionScenarios(ScenarioDatabase database)
         }
     }
 
-    private static List<Board> NewBoards() =>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ALargeImportSplitIntoChunksInOneTransactionIsOneUnitThatCommitsOrIsUndone(
+        SessionApi api
+    )
+    {
+        // Seven boards in chunks of three: two full calls and a partial one.
+        var boards = NewBoards(7);
+        var existing = new Board(Guid.NewGuid(), "existing");
+
+        await using var session = Factory().OpenStatelessSession();
+
+        await session.Insert(api, existing);
+
+        var import = await session.Begin(api);
+
+        foreach (var chunk in boards.Chunk(ChunkSize))
+        {
+            await session.InsertMultiple(api, chunk);
+        }
+
+        await import.Commit(api);
+
+        await Assert.That(await CountAsync("boards", boards)).IsEqualTo(7L);
+
+        // The last chunk repeats a key: it fails, and the chunks before it are undone with it.
+        var failing = NewBoards(7);
+
+        failing[^1] = new Board(existing.Id, "duplicate key");
+
+        var undone = await session.Begin(api);
+
+        await Assert
+            .That(async () =>
+            {
+                foreach (var chunk in failing.Chunk(ChunkSize))
+                {
+                    await session.InsertMultiple(api, chunk);
+                }
+            })
+            .Throws<PostgresException>();
+
+        await undone.Rollback(api);
+
+        await Assert.That(await CountAsync("boards", failing.Take(6))).IsEqualTo(0L);
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    private static List<Board> NewBoards(int count = Rows) =>
         Enumerable
-            .Range(0, Rows)
+            .Range(0, count)
             .Select(index => new Board(Guid.NewGuid(), $"board {index}"))
             .ToList();
 

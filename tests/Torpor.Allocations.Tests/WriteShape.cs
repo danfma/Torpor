@@ -2,6 +2,7 @@ using System;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
 using Ordering.Persistence;
+using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
@@ -44,7 +45,18 @@ internal abstract class WriteShape
     /// <returns>The session, and the work the tests measure.</returns>
     public abstract PreparedSession Prepare(int count, bool modified);
 
-    internal static SessionFactory FactoryOver(ScriptedDriver driver)
+    internal static SessionFactory FactoryOver(ScriptedDriver driver) =>
+        FactoryOver(driver, static catalog =>
+        {
+            OrderingMappings.AddTo(catalog);
+            catalog.Add<TagPersistence, Tag, Guid, TagSnapshot>();
+        });
+
+    /// <summary>A factory over the scripted driver that batches, for the entities <paramref name="register"/> adds.</summary>
+    internal static SessionFactory FactoryOver(
+        ScriptedDriver driver,
+        Action<MappingCatalog> register
+    )
     {
         var provider = new DatabaseProvider(
             PostgreSqlDialect.Instance,
@@ -57,15 +69,11 @@ internal abstract class WriteShape
             {
                 WriteBatching = WriteBatching.Atomic,
             },
-            static catalog =>
-            {
-                OrderingMappings.AddTo(catalog);
-                catalog.Add<TagPersistence, Tag, Guid, TagSnapshot>();
-            }
+            register
         );
     }
 
-    private static Order[] CreateOrders(int count)
+    internal static Order[] CreateOrders(int count)
     {
         var orders = new Order[count];
 

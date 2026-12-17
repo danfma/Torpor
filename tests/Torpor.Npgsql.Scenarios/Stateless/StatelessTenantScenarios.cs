@@ -65,6 +65,13 @@ public abstract class StatelessTenantScenarios(ScenarioDatabase database)
 
             await Assert.That(folders.All(folder => folder.Version == 1)).IsTrue();
 
+            foreach (var document in documents)
+            {
+                await Assert
+                    .That(await TitleAsync("tenant_documents", document.Id, world.Mine))
+                    .IsEqualTo("mine, retitled");
+            }
+
             foreach (var folder in folders)
             {
                 await Assert
