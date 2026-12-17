@@ -751,14 +751,16 @@ corresponding feature is implemented.
      no events or interceptors.
    - **Immediate and batched writes:** `Insert`, `Update` (all updatable columns checked by version
      and tenant), and `Delete` execute immediately; `InsertMultiple`, `UpdateMultiple`, and
-     `DeleteMultiple` send one type at a time in order in one atomic batch or implicit transaction
-     outside a user transaction.
+     `DeleteMultiple` accept `IEnumerable<TEntity>`, enumerate once, and send one type at a time in
+     order in one atomic batch or implicit transaction outside a user transaction.
    - **Detached reads:** `Get`, `Refresh`, `Query<T>()`, and `CreateSQLQuery` hydrate fresh
      untracked instances on every call (with `UniqueResult` comparing identifiers across joined rows),
      support `LockMode.Upgrade` / `UpgradeNoWait` / `UpgradeNoKey` inside transactions, load
-     many-to-one references lazily-absent or via batched `Query<T>().Fetch(...)`, and attach
-     detached collection bags that throw `LazyInitializationException` on read or `Add`.
-     `SetReadOnly` on queries is accepted as a no-op.
+     many-to-one references lazily-absent or via batched `Query<T>().Fetch(...)`, attach detached
+     unfetched collection bags that throw `LazyInitializationException` on read or mutation, and
+     return initialized **read-only** collection bags when fetched via `Query<T>().Fetch(...)`
+     (`InvalidOperationException` on mutating members). `SetReadOnly` on queries is accepted as a
+     no-op.
 6. **Isolation level (NHibernate parity); pessimistic locking is built.** Torpor's transactions
    are implicit by default and explicit for control (ADR-0006, Decision 9).
    - **Built ([ADR-0020](adr/0020-pessimistic-locking.md), §4.3):** row locking through

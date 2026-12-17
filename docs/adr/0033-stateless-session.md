@@ -860,7 +860,7 @@ reference is the explicit `Unloaded(key)` state.
     `StatelessCollectionLoader.IsLoadedBy(session)` always answers `false`, so `ISession` treats it
     identically to a detached or another-session bag (ADR-0031, Decision 2 item 3 and Decision 3):
     `ISession.Initialize(bag)` / `InitializeAsync(bag)` throws `ArgumentException` ("belongs to
-    another session"); `ISession.Initialize(owner, association)` throws `InvalidOperationException`
+    another session"); `ISession.Initialize(owner, association)` throws `ArgumentException`
     (the owner is not tracked); `ISession.Add(owner)` rebinds the collection into a new writable bag
     of that `ISession` over a copy of the fetched members (`Modified = true`, no snapshot), inserting
     `owner` as new (and cascading `Persist` along persisting edges); and `ISession.Delete(owner)`
@@ -987,9 +987,11 @@ supplies `SqlEntityQuery<TEntity, EntityRows<TEntity>>` (constructed with `IRead
 `StatelessCriteria` and `StatelessCriteriaCommands` share rendering, parameter binding and counts
 with `SessionCriteria` and `CriteriaCommands` via `CriteriaCommandBuilder`; `CriteriaCommands`
 keeps synchronous exceptions on binder failures for `ISession.CountAsync` while
-`StatelessCriteriaCommands` faults the returned task through `CriteriaCommandBuilder.TryPrepare`. `StatelessAssociationFetch` refuses collections at
-`Fetch`, `StatelessReferenceFetches` validates the target type before root SQL runs, and
-`StatelessReferenceFetch` resolves targets once per key through `StatelessReferenceTargets` without
+`StatelessCriteriaCommands` faults the returned task through `CriteriaCommandBuilder.TryPrepare`.
+`StatelessAssociationFetch` originally refused collections at `Fetch` (later changed in `#139` /
+slice 7 to build `StatelessCollectionFetch<TChild>` for read-only collection fetches alongside
+`…Multiple` accepting `IEnumerable<TEntity>`), `StatelessReferenceFetches` validates the target type
+before root SQL runs, and `StatelessReferenceFetch` resolves targets once per key through `StatelessReferenceTargets` without
 caching; `StatelessCollectionLoader` leaves `IsLoadedBy` false so a tracked session rebinds
 stateless bags on `Add` or `Delete`.
 
@@ -1385,7 +1387,7 @@ This ADR landed after #87 (the internal messages of `LazyInitializationException
    PostgreSQL scenarios (JIT and AOT), the allocation tests, the benchmark classes (measured in
    [benchmark note 0019](../benchmarks/0019-stateless-session.md)), the guide pages, and
    specification §8 item 5 marked as implemented here.
-7. **Follow-up (`#139`, 2026-12-17).** **Planned** (Decisions 4, 5, and 9 above): criteria
+7. **Follow-up (`#139`, 2026-12-17).** **Implemented** (Decisions 4, 5, and 9 above): criteria
    collection `Fetch` returning loaded read-only bags over `StatelessCollectionLoader`, `ISession`
    hand-off documented and tested, and `…Multiple` accepting `IEnumerable<TEntity>` with single
    enumeration and zero-overhead counted fast paths.
