@@ -4,16 +4,18 @@
 # binaries against the same PostgreSQL database. Used by the npgsql-aot CI job and the
 # pre-commit hook. Usage: scripts/test-npgsql-aot.sh
 #
-# Database: TORPOR_TEST_PG when set (the CI service container); otherwise a throwaway Docker
-# container on a free port, removed on exit, also on failure. It is not started with --rm, so a
-# container that dies during start-up keeps its logs for the error message. The torpor-aot-test
-# label finds leftovers after a SIGKILL: docker rm -f $(docker ps -aq --filter label=torpor-aot-test)
+# Database: TORPOR_TEST_PG when set; otherwise a throwaway digest-pinned container on a free port,
+# removed on exit, also on failure. It is not started with --rm, so a container that dies during
+# start-up keeps its logs for the error message. The torpor-aot-test label finds leftovers after a
+# SIGKILL: docker rm -f $(docker ps -aq --filter label=torpor-aot-test)
+# Pinned for reproducibility; see CONTRIBUTING.md ("Pinned sandbox and test dependencies") and
+# scripts/check-postgres-image.sh for renewal (update PostgresContainer.Image and ReferenceDatabase.Image too).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 scenarios_project="$root/tests/Torpor.Npgsql.AotTests"
 app_project="$root/samples/Ordering/Ordering.App"
-image="postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5" # in step with PostgresContainer.Image and the npgsql-aot service in ci.yml
+image="postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5" # verified against PostgresContainer.Image and ReferenceDatabase.Image by scripts/check-postgres-image.sh
 ready_timeout_seconds=60
 work="$(mktemp -d "${TMPDIR:-/tmp}/torpor-npgsql-aot.XXXXXX")"
 container=""
