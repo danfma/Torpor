@@ -734,21 +734,22 @@ corresponding feature is implemented.
      - value-object semantics in filters (§5.4) apply inside documents too;
      - predicates that PostgreSQL GIN indexes can serve (`@>`, `?`), documented as such.
    - **Later:** partial updates (`jsonb_set`) instead of rewriting the whole document.
-5. **Stateless session (NHibernate parity).** NHibernate's `IStatelessSession` is a session
-   without a unit of work, for bulk work such as imports and ETL:
-   - **No unit of work:** no first-level cache (identity map), no snapshots and so no dirty
-     checking, no cascades, and no events or interceptors.
-   - **Immediate writes:** `Insert`, `Update` and `Delete` each run their statement immediately.
-     There is no flush.
-   - **Detached reads:** `Get` and queries return entities the session does not track. Lazy
-     associations are not loaded.
-
-   Not the same feature as the `DbBatch` flush (item 1), which is how a stateful session sends its
-   flush. Torpor can reuse the generated persistence classes for hydration and binding. Without a
-   snapshot, an `Update` writes every mapped column. Open, decide in its ADR:
-   - the API shape (a separate `IStatelessSession` from `SessionFactory`, as in NHibernate);
-   - whether explicit batching is offered on top of immediate execution;
-   - how lazy references behave on detached entities.
+5. **Stateless session (NHibernate parity) — built ([ADR-0033](adr/0033-stateless-session.md)).**
+   - Separate `IStatelessSession` interface opened from `SessionFactory.OpenStatelessSession`
+     (including tenant overloads) and `SessionFactory.WithOptions().OpenStatelessSession()`, plus
+     scoped registration alongside `ISession` in `Torpor.Hosting` sharing one resolved tenant per
+     scope.
+   - **No unit of work:** no identity map, no snapshots, no dirty checking, no cascade, no flush, and
+     no events or interceptors.
+   - **Immediate and batched writes:** `Insert`, `Update` (all updatable columns checked by version
+     and tenant), and `Delete` execute immediately; `InsertMultiple`, `UpdateMultiple`, and
+     `DeleteMultiple` send one type at a time in order in one atomic batch or implicit transaction
+     outside a user transaction.
+   - **Detached reads:** `Get`, `Refresh`, `Query<T>()`, and `CreateSQLQuery` hydrate fresh
+     untracked instances on every call (with `UniqueResult` comparing identifiers across joined rows),
+     support `LockMode.Upgrade` / `UpgradeNoWait` / `UpgradeNoKey` inside transactions, load
+     many-to-one references lazily-absent or via batched `Query<T>().Fetch(...)`, and attach
+     detached collection bags that throw `LazyInitializationException` on read or `Add`.
 6. **Isolation level (NHibernate parity); pessimistic locking is built.** Torpor's transactions
    are implicit by default and explicit for control (ADR-0006, Decision 9).
    - **Built ([ADR-0020](adr/0020-pessimistic-locking.md), §4.3):** row locking through

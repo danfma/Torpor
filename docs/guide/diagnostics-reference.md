@@ -24,7 +24,7 @@ To find one, search this page for its id.
 - [Projections](#projections) (`Torpor.Projections`)
 - [Session contexts and repositories](#session-contexts-and-repositories) (`Torpor.Context`)
 - [Runtime errors of read-only entities](#runtime-errors-of-read-only-entities)
-- [Runtime errors of stateless writes](#runtime-errors-of-stateless-writes)
+- [Runtime errors of stateless sessions](#runtime-errors-of-stateless-sessions)
 - [Suppressions](#suppressions)
 
 ## Mappings
@@ -1156,9 +1156,9 @@ entity type, the identifier and the remedy.
 A `NotSupportedException` from a generated `BindUpdate` naming an entity mapped `Mutable(false)`
 means an update reached a type that is never updated; the session never sends one.
 
-## Runtime errors of stateless writes
+## Runtime errors of stateless sessions
 
-These are not build diagnostics either: the exceptions the writes of an `IStatelessSession` throw
+These are not build diagnostics either: the exceptions an `IStatelessSession` throws
 ([ADR-0033](../adr/0033-stateless-session.md), Decision 9; [sessions](sessions.md#stateless-sessions)).
 Each message names the entity type, and the identifier where there is one. No build-time diagnostic
 is needed: what a stateless session refuses depends on the call, not on the mapping, except the
@@ -1174,7 +1174,13 @@ stay reserved for a stateless context or such a call-site check.
 | `Update`, `UpdateMultiple`, `Delete`, `DeleteMultiple` | `StaleObjectStateException` | no row matched the key, the version and the tenant: the row changed, was deleted, never existed or belongs to another tenant |
 | any write | `TenantMismatchException` | the entity belongs to another tenant, or a loaded reference target it holds belongs to another tenant or has none (an entity with no tenant is filled, not refused; a target with none is refused in every write, since nothing would verify it), at admission, and again when it is bound |
 | `InsertMultiple`, `UpdateMultiple`, `DeleteMultiple` | `ArgumentException` | an element is `null`; the message names its position |
-| any call | `InvalidOperationException` | the session is faulted ("The stateless session must be discarded..."), disposed, or a statement of the session is still reading |
+| enumerating or calling `Add` on a collection of an entity read statelessly | `LazyInitializationException` | the entity was read by an `IStatelessSession`, which attaches a detached uninitialized bag |
+| `Query<T>().Fetch(collection)` | `InvalidOperationException` | a stateless query was asked to fetch a collection rather than a many-to-one reference |
+| `Get`, `Refresh`, `Query<T>()` | `InvalidOperationException` | a row lock was requested outside a user transaction, `Get` or `Refresh` was called with `LockMode.Force`, or an explicit global session tried to read a tenant-scoped entity (`Query<T>().SetLockMode(LockMode.Force)` throws `ArgumentOutOfRangeException`) |
+| `Refresh`, or `Query<T>().Fetch(reference)` | `ObjectNotFoundException` | no row with that identifier is visible to the session (missing or belongs to another tenant) |
+| `CreateSQLQuery().AddEntity<T>()` | `TenantMismatchException` | the SQL returned a row belonging to another tenant |
+| `UniqueResult`, `UniqueResultAsync` | `NonUniqueResultException` | rows with more than one distinct identifier matched (or more than one scalar/projected row) |
+| any call | `InvalidOperationException` | the session is faulted ("The stateless session must be discarded..."), or a statement of the session is still reading (calling a disposed session throws `ObjectDisposedException`) |
 
 A write that applied and whose version could not be accepted, or whose outcome is unknown, faults
 the session, except inside the session's own transaction, where it makes the transaction

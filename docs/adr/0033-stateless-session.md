@@ -1,12 +1,11 @@
 # ADR-0033: A stateless session for bulk work
 
-- **Status:** Proposed (design decided). Slice 1, the write seam (#125), slice 2, the session and its
-  single writes (#129), slice 3, reads (#134), slice 4, the multiple writes (#135), and slice 5,
-  hosting (#133), are on main; slice 6 is not implemented. Every decision below is the
-  designer's recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
-  with the recommended default of each (see *Open questions for the owner*), and confirmed two
-  defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
-  (Decision 2) and `Update` of an entity mapped `Mutable(false)` is refused (Decision 2, item 8).
+- **Status:** Accepted and implemented (slices 1–6: slice 1 `#125`, slice 2 `#129`, slice 3 `#134`,
+  slice 4 `#135`, slice 5 `#133`, slice 6 writes `#136`, and slice 6 reads). Every decision below is
+  implemented as decided: on 2026-12-11 the owner decided every open question, 1 to 15, with the
+  recommended default of each (see *Open questions for the owner*), and confirmed two defaults that
+  had no question of their own: `Insert` admits the tenant with `AcceptUnset` only (Decision 2) and
+  `Update` of an entity mapped `Mutable(false)` is refused (Decision 2, item 8).
 - **Date:** 2026-12-11
 - **Issue:** [#89](https://github.com/danfma/torpor/issues/89) (milestone MVP 2, "Session
   usability").
@@ -703,12 +702,17 @@ the text above left open:
   null counter seeded by `InsertMultiple` is not stale for the `UpdateMultiple` that follows it, in the
   same session or in another (pinned by `StatelessConvertedVersionMultipleTests`).
 
-*Built in slice 6 (writes).* The PostgreSQL scenarios of the writes (`StatelessConvertedVersionScenarios`,
-`StatelessTenantScenarios`, `StatelessTransactionScenarios`, beside the two of slices 2 and 4), the
-write allocation tests (`StatelessAllocationTests`: `InsertMultipleAllocatesNoEntry`,
-`SingleInsertIsFlat`, and one for the returned versions) and the write benchmarks
-(`StatelessInsertBenchmarks`, `StatelessUpdateBenchmarks`) are built; the reads and their tests, the
-list benchmark and the status of this ADR wait for slice 3. Two deviations from the test plan:
+*Built in slice 6.* The PostgreSQL scenarios of the writes (`StatelessConvertedVersionScenarios`,
+`StatelessTenantScenarios`, `StatelessTransactionScenarios`, beside the two of slices 2 and 4) and
+the reads (`StatelessReadScenarios`, `StatelessReadLockScenarios`, `StatelessTenantReadScenarios`),
+the allocation tests (`StatelessAllocationTests`: `InsertMultipleAllocatesNoEntry`,
+`SingleInsertIsFlat`, the returned-version pin, and `ListAllocatesNoEntryPerRow` in
+`StatelessAllocationTests.Reads.cs`), the benchmarks (`StatelessInsertBenchmarks`,
+`StatelessUpdateBenchmarks`, `StatelessUpdateLoadedBenchmarks`, and `StatelessListBenchmarks`
+reusing `TorporOrderListings` shared with `ReadOnlyListBenchmarks` and checked by
+`StatelessListVerification`), and the guide and specification updates (`sessions.md`, `queries.md`,
+`diagnostics-reference.md`, `specification.md` §8 item 5) are built. Two deviations from the test
+plan:
 
 - **The NHibernate contender is `NHibernateOrderWrites`, not `NHibernateOrderStore`.** The store's
   mapping keeps the version as a plain property and omits `customer_id`, so its stateless writes would
@@ -717,14 +721,14 @@ list benchmark and the status of this ADR wait for slice 3. Two deviations from 
   `adonet.batch_size` and `adonet.batch_versioned_data`, which NHibernate needs to batch the updates of
   a versioned entity), and the host's `StatelessWriteVerification` proves, before anything is measured
   and only when a run selects these benchmarks, that every contender commits once and checks the
-  version, writes the same row for an insert, and sends one statement per row for an update (the
-  columns of an update differ by API: a stateless session and NHibernate send every updatable one,
-  the tracked session the ones that changed).
-- **The update baseline measures the flush only.** The `ISession` opens its session and loads and
-  changes its orders before the clock starts, as the stateless contenders' instances are built before
-  it, because a stateless `Get` is not on main yet; the memory of tracking is therefore not in its
-  allocation column. A variant that measures load, change and write for every contender needs the
-  reads and belongs to slice 3.
+  version, writes the same row for an insert, and sends one statement per row for an update and for
+  load, change, and update (the columns of an update differ by API: a stateless session and
+  NHibernate send every updatable one, the tracked session the ones that changed).
+- **The update benchmarks are split across two classes.** `StatelessUpdateBenchmarks` measures only
+  the flush or write phase (`ISession` opens, loads, and changes its orders before the clock starts,
+  as the stateless contenders' instances are pre-loaded), whereas `StatelessUpdateLoadedBenchmarks`
+  opens the session, loads by number, annotates every order, and writes or flushes whole inside the
+  measured call for every contender.
 
 The session and `Session` share their lifecycle in the `SessionLifecycle` struct (begin, dispose, once
 and idempotent, the end of a transaction, the user's transaction, the disposed and discarded flags and
@@ -1247,14 +1251,15 @@ where there is one):
   `StatelessAllocationTests.InsertMultipleAllocatesNoEntry`: the bytes of `InsertMultiple` of N
   orders are the batch, its commands and parameters, compared with `Add` of N plus `Flush`.
   `StatelessAllocationTests.SingleInsertIsFlat`: N single inserts allocate N times one insert.
-- **Benchmarks** (the coordinator runs them; this ADR runs none): `EndToEnd/StatelessInsertBenchmarks`
-  and `EndToEnd/StatelessUpdateBenchmarks`, with N = 1000 and 10000 orders: `ISession` `Add` (or
-  load and change) plus one `Flush` (baseline), stateless single writes in one transaction,
-  stateless `InsertMultiple`/`UpdateMultiple`, and NHibernate's stateless session (one transaction,
-  with and without `SetBatchSize`) through `Contenders/Hibernate/NHibernateOrderStore`. An
-  `EndToEnd/StatelessListBenchmarks` reads N = 1000 orders: tracked, read-only (ADR-0032),
-  stateless, DTO projection. Filters to run: `*StatelessInsert*`, `*StatelessUpdate*`,
-  `*StatelessList*`; controls `*InsertMany*`, `*UpdateMany*`, `*LoadManyById*`.
+- **Benchmarks** (the coordinator runs them; this ADR runs none): `EndToEnd/StatelessInsertBenchmarks`,
+  `EndToEnd/StatelessUpdateBenchmarks`, and `EndToEnd/StatelessUpdateLoadedBenchmarks`, with
+  N = 1000 and 10000 orders: `ISession` `Add` (or load and change) plus one `Flush` (baseline),
+  stateless single writes in one transaction, stateless `InsertMultiple`/`UpdateMultiple`, and
+  NHibernate's stateless session (one transaction, with and without `SetBatchSize`) through
+  `Contenders/Hibernate/NHibernateOrderWrites`. An `EndToEnd/StatelessListBenchmarks` reads N = 1000
+  orders: tracked, read-only (ADR-0032), stateless, DTO projection. Filters to run:
+  `*StatelessInsert*`, `*StatelessUpdate*`, `*StatelessUpdateLoaded*`, `*StatelessList*`; controls
+  `*InsertMany*`, `*UpdateMany*`, `*ReadOnlyList*`, `*LoadManyById*`.
 - **Guide**: `sessions.md` (a section "Stateless sessions": when to use one, immediate writes,
   aliasing, with reference equality not guaranteed even within one call, rollback and re-read),
   `queries.md` (the table of query styles gains "stateless: untracked, no lazy collections"), the
@@ -1293,6 +1298,6 @@ This ADR lands after #87 (the internal messages of `LazyInitializationException`
    failure), which `ISession` now reads too; hosting tests including `ISession` and
    `IStatelessSession` in the same scope in both orders with one tenant and a single
    `ResolveTenant` call.
-6. **Proof and documentation.** The PostgreSQL scenarios (JIT and AOT), the allocation tests, the
-   benchmark classes (measured later by the coordinator), the guide pages, and specification §8
-   item 5 marked as designed here.
+6. **Proof and documentation.** **Implemented** (see *Built in slice 6* in Decision 4). The
+   PostgreSQL scenarios (JIT and AOT), the allocation tests, the benchmark classes (measured later
+   by the coordinator), the guide pages, and specification §8 item 5 marked as implemented here.

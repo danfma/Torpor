@@ -393,14 +393,15 @@ or `Get`, `UniqueResultAsync` or `UniqueResult`; see the [guide's conventions](R
 
 ## Stateless sessions
 
-An `IStatelessSession` is for a job that writes many rows and has no unit of work to keep: an
-import, an ETL step, a nightly clean-up ([ADR-0033](../adr/0033-stateless-session.md)). It has no
-identity map, no snapshots, no dirty check and no cascade, so what it keeps does not grow with the
-rows it has written, and nothing happens at a flush because there is none. Every write is sent
-before the call returns. (One call holds all its own rows at once: see
-[splitting a large import](#several-rows-in-one-call).) It is NHibernate's `IStatelessSession`, and it is not a mode of `ISession`: it is
-a separate interface, with no `Add`, `Flush`, `FlushMode`, `IsDirty`, `Lock`, `Initialize`, `Evict`,
-`Clear` or `Contains`.
+An `IStatelessSession` is for a job that reads or writes many rows and has no unit of work to keep:
+an import, a batch processor, an ETL step, a nightly clean-up
+([ADR-0033](../adr/0033-stateless-session.md)). It has no identity map, no snapshots, no dirty
+check and no cascade, so what it keeps does not grow with the rows it has read or written, and
+nothing happens at a flush because there is none. Every read and write executes immediately against
+the database. (One multiple write holds all its own rows at once: see
+[splitting a large import](#several-rows-in-one-call).) It is NHibernate's `IStatelessSession`, and
+it is not a mode of `ISession`: it is a separate interface, with no `Add`, `Flush`, `FlushMode`,
+`IsDirty`, `Lock`, `Initialize`, `Evict`, `Clear` or `Contains`.
 
 `factory.OpenStatelessSession()` opens one, with the same `TenantIdentifier` and `TenantScope`
 overloads as `OpenSession`. The builder of `factory.WithOptions()` opens one over a connection and
@@ -409,9 +410,6 @@ a transaction you supply, with `Connection(...)`, `Transaction(...)` and `OpenSt
 Opening sends nothing; the connection opens on first use and the session is not thread-safe, as
 for `ISession`. With `Torpor.Hosting`, `AddTorpor` also registers `IStatelessSession` as scoped
 ([getting started](getting-started.md#with-the-generic-host)).
-
-**Reading is not covered here yet.** What a stateless session reads (`Get`, `Refresh`, `Query`,
-`CreateSQLQuery`) is described with the reads, when they are released.
 
 ### Immediate writes
 
@@ -493,12 +491,83 @@ foreach (var chunk in boards.Chunk(ChunkSize))
 await import.Commit(api);
 ```
 
+### Reading
+
+`Get`, `Refresh`, `Query<T>()` and `CreateSQLQuery($"...")` (with their async forms) read rows
+directly from the database and hydrate fresh untracked instances. Nothing flushes beforehand because
+no unit of work is pending.
+
+- **Aliasing (no identity map).** Every read queries the database without consulting any cache, so
+  two reads of the same row return two distinct instances, and even within one
+  `CreateSQLQuery(...).AddEntity<T>().List()` over a join, repeated rows of the same entity hydrate
+  distinct instances. Compare identifiers, never object references. `UniqueResult` (and
+  `UniqueResultAsync`) checks identifiers: if every returned row has the same identifier it returns
+  the first instance, and if more than one distinct identifier appears it throws
+  `NonUniqueResultException`.
+- **`Refresh`.** `Refresh` / `RefreshAsync` re-reads the row by identifier (and tenant) and
+  overwrites every mapped member except its key, resetting any loaded many-to-one reference back to
+  its unloaded key and leaving collections untouched. If no visible row exists (missing or belonging
+  to another tenant) it throws `ObjectNotFoundException`. Any failure (missing row, tenant check,
+  lock error, or converter failure) leaves the instance untouched.
+- **References.** Many-to-one references hydrate `Unloaded` with only their key and never trigger a
+  lazy query. To load them eagerly, call `Query<T>().Fetch(association)`: it fetches one or several
+  distinct reference keys in one extra statement (`ObjectNotFoundException` if a key has no visible
+  row), sharing each loaded target instance by key *within that call* (not across separate reads or
+  across two associations to the same target type). Asking `Fetch` for a collection throws
+  `InvalidOperationException`.
+- **Collections.** Entities read by a stateless session receive a detached uninitialized bag in
+  their collection fields; enumerating or calling `Add` on it throws `LazyInitializationException`
+  naming the stateless session. Query the children directly instead.
+- **Keyset paging with `UpdateMultiple`.** Read one page with `Query<T>()`, mutate its instances,
+  and send the page with `UpdateMultiple` so memory holds one page at a time:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/Stateless/StatelessReadScenarios.cs
+OrderNumber? cursor = null;
+
+while (true)
+{
+    var query = session.Query<Order>().Where(OrderColumns.Id.In(ids));
+
+    if (cursor is { } after)
+    {
+        query = query.Where(OrderColumns.Number.Gt(after));
+    }
+
+    var page = await List(query.OrderBy(OrderColumns.Number).Take(pageSize), api);
+
+    if (page.Count == 0)
+    {
+        break;
+    }
+
+    foreach (var order in page)
+    {
+        order.Annotate($"processed-{order.Number.Value}");
+    }
+
+    await session.UpdateMultiple(api, (IReadOnlyCollection<Order>)page);
+
+    cursor = page[^1].Number;
+}
+```
+
+- **Row locks and `SetReadOnly`.** `Get(id, lockMode)`, `Refresh(entity, lockMode)` and
+  `Query<T>().SetLockMode(lockMode)` accept `LockMode.None`, `LockMode.Upgrade`,
+  `LockMode.UpgradeNoWait` (which fails immediately with PostgreSQL `55P03` against a held row) and
+  `LockMode.UpgradeNoKey`. Any locking mode requires an active transaction and throws
+  `InvalidOperationException` outside one. `LockMode.Force` is refused (`InvalidOperationException`
+  on `Get` and `Refresh`; `ArgumentOutOfRangeException` on `Query<T>().SetLockMode`).
+  `SetReadOnly` on criteria and native SQL is accepted as a no-op because stateless results are
+  already untracked.
+
 ### What a stateless session ignores
 
 There is no unit of work to carry anything beyond the row you hand it:
 
-- **Collections are ignored.** `Insert` and `Update` do not write the members of a collection and do
-  not attach a lazy bag: the instance keeps the list your domain gave it.
+- **Collections are ignored on writes and detached on reads.** `Insert` and `Update` do not write
+  the members of a collection and leave the instance's list untouched; reads attach a detached bag
+  whose read or `Add` throws `LazyInitializationException`.
 - **References are written, not cascaded.** The foreign key column receives the target's key,
   whether the reference holds only the key or the loaded target. A target without a row fails at
   the database, so insert parents before children yourself.
@@ -516,11 +585,16 @@ There is no unit of work to carry anything beyond the row you hand it:
 
 A session opened for a tenant behaves as an `ISession` does ([multi-tenancy](multi-tenancy.md)). An
 instance with no tenant takes the session's, which `Insert`, `Update` and `Delete` fill before the
-statement; an instance
-of another tenant, or a loaded reference target of another (or no) tenant, throws
-`TenantMismatchException` before any statement is sent, and a multiple call that meets one sends
-nothing and fills nothing. Every `UPDATE` and `DELETE` is qualified by the session's tenant, so an
-instance that names another tenant's row by identifier finds no row.
+statement; an instance of another tenant, or a loaded reference target of another (or no) tenant,
+throws `TenantMismatchException` before any statement is sent, and a multiple call that meets one
+sends nothing and fills nothing. Every `UPDATE` and `DELETE` is qualified by the session's tenant, so
+an instance that names another tenant's row by identifier finds no row.
+
+Reads follow the same isolation: `Get`, `Refresh`, `Query` and reference `Fetch` are qualified by
+the session's tenant, so another tenant's row is never returned (`Get` returns `null` and `Refresh`
+throws `ObjectNotFoundException`). `CreateSQLQuery(...).AddEntity<T>()` verifies the tenant of every
+hydrated row and throws `TenantMismatchException` if the SQL returned a row from another tenant. An
+explicit global session refuses reading tenant-scoped entities with `InvalidOperationException`.
 
 ### Failures and the state of the session
 
@@ -531,7 +605,7 @@ a failure would make wrong. `session.State` says which:
 |---|---|---|---|
 | a usage error: an unmapped type, a refusal above | `Open` | `Open`, the transaction can still commit | `Open` |
 | a failure on your side before the statement was sent (binding, a converter) | `Open`, nothing sent | `Open`, the transaction can still commit | `Open` |
-| the server rejected the statement, or no row matched (`StaleObjectStateException`) | `Open`, nothing applied | the transaction is rollback-only | the session is `Faulted` |
+| the server rejected the statement (read or write), or no row matched (`StaleObjectStateException`, `ObjectNotFoundException`) | `Open`, nothing applied | the transaction is rollback-only | the session is `Faulted` |
 | the outcome is unknown (a lost connection, a timeout after sending), or a write applied and its version could not be accepted | `Faulted` | the transaction is rollback-only | `Faulted` |
 | the commit or the rollback itself failed (its outcome is unknown), of your transaction or of the implicit one of a multiple call | `Faulted` | `Faulted` | not applicable |
 | you roll the transaction back | not applicable | **`Open`** | not applicable |
@@ -543,12 +617,13 @@ describes writes the database no longer holds.
 
 What a rollback does not undo is the **instances**: they keep what the session did to them, a
 counter version it advanced, an `xmin` it stored, a tenant it filled. After a rollback, or after a
-`StaleObjectStateException`, read the rows again before writing them again. A failed write itself
-leaves the version alone; only an unset tenant, filled before the statement, stays filled.
+`StaleObjectStateException`, read the rows again (with `Get`, `Query` or `Refresh`) before writing
+them again. A failed write itself leaves the version alone; only an unset tenant, filled before the
+statement, stays filled, and a failed read leaves the instance untouched.
 
 A session over your own connection and transaction follows the same table: Torpor never commits,
-rolls back, closes or disposes what it was given, and a write the server rejects, one that finds no
-row or one whose outcome is unknown faults the session, so that the application rolls back ([multi-tenancy](multi-tenancy.md#a-session-over-your-own-connection-and-transaction)).
+rolls back, closes or disposes what it was given, and any failed database call (write or read) faults
+the session, so that the application rolls back ([multi-tenancy](multi-tenancy.md#a-session-over-your-own-connection-and-transaction)).
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/Stateless/StatelessTransactionScenarios.cs
