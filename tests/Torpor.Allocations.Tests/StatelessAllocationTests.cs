@@ -21,7 +21,8 @@ namespace Torpor.Allocations.Tests;
 /// thousand). What is within a tolerance: Torpor's own bytes per order of <c>InsertMultiple</c>,
 /// which is a slope, <c>(bytes of 100 orders - bytes of 10) / 90</c>, and is zero within
 /// <see cref="OwnTolerance"/>; that is under the 8 bytes of one reference per order, so a copy of the
-/// orders in an array of their own, or an array of the versions of the call, shows. The comparison
+/// orders in an array that is not the pool's shows, and so does one of the versions of the call (in the
+/// test of the generated versions). The comparison
 /// with <c>Add</c> and <c>Flush</c> is a lower bound, the size of a snapshot. The reads of a
 /// stateless session are measured with the reads, in a later change.
 /// </remarks>
@@ -41,8 +42,10 @@ public sealed class StatelessAllocationTests
     private const double InsertManyBytesPerOrder = 0;
 
     // The same call for entities whose version comes back with the write, over the scripted driver:
-    // its result sets and the boxed versions it reads are the whole of the 40 B, the driver's. A
-    // rented array of the versions would add 4 B a row, which the tolerance does not hide.
+    // the call keeps the versions in an array rented from the pool until it accepts them, which costs
+    // nothing a row, so the 40 B are the driver's (its result sets and the boxed versions it reads).
+    // An array of the versions that is not the pool's would add 4 B a row, which the tolerance does
+    // not hide.
     private const double InsertManyStampsBytesPerStamp = 40;
 
     // The bytes of one single Insert after the first, over the scripted driver (a real driver
@@ -114,14 +117,14 @@ public sealed class StatelessAllocationTests
     }
 
     [Test]
-    public async Task InsertMultipleOfGeneratedVersionsKeepsNoArrayOfItsOwn()
+    public async Task InsertMultipleOfGeneratedVersionsAllocatesNoUnpooledArray()
     {
         ProveItSendsOneBatchOfEveryStamp(Many);
 
         var stateless = Slope(count => InsertManyStamps(count));
 
-        // The versions of the call are read into the entities as they come: a call that kept an array
-        // of them of its own, however small, would add its four bytes a row to the driver's.
+        // The versions of the call wait in a pooled array until the call accepts them: a call that held
+        // them in an array it allocates would add its four bytes a row to the driver's.
         await Assert
             .That(stateless)
             .IsEqualTo(InsertManyStampsBytesPerStamp)

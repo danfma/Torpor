@@ -4,8 +4,8 @@ namespace Torpor.Allocations.Tests;
 
 /// <summary>
 /// An entity whose version is the database's row version (<c>xmin</c>), which a write returns: the
-/// shape of the stateless allocation test that proves a call keeps no array of its own for the
-/// versions it gets back.
+/// shape of the stateless allocation test that proves a call holds the versions it gets back in a
+/// pooled array, and allocates none for them.
 /// </summary>
 internal sealed class Stamp
 {
