@@ -6,21 +6,25 @@ snapshots, no dirty check, and no cascade, and [ADR-0032](../adr/0032-read-only-
 inserts, write-only updates, whole-cycle load/change/write, and large read listings against
 `ISession` and NHibernate `5.7.1`.
 
-Measured on 2026-12-17. **Development notes, not a public claim.**
+Written on 2026-12-17. **Development notes, not a public claim.**
 
 **Read this first.**
 
-- **Bulk inserts (`InsertMultipleAsync`):** fastest and lightest contender at both sizes — `36.85 ms`
-  and `2.12 MB` at 1,000 orders (`0.93×` time and `0.82×` allocated against tracked `ISession.Add` +
-  `Flush`), and `367.28 ms` and `21.14 MB` at 10,000 (`0.97×` time and `0.77×` allocated, avoiding
-  Gen1/Gen2 GC). Single stateless inserts in a loop are `3.00×`–`3.38×` slower even on loopback.
-- **Whole-cycle load, change, and write (`StatelessUpdateLoadedBenchmarks`):** `ISession` wins when
-  updating a subset of columns on loaded rows. `TorporStatelessMultiple` is `1.11×`–`1.12×` slower
-  (`99.01 ms` vs `89.18 ms` at 1,000; `956.32 ms` vs `856.77 ms` at 10,000) and allocates `1.57×`
-  (`2.67 MB` vs `1.7 MB`; `26.66 MB` vs `16.93 MB`). Stateless loading saves tracking memory, but
-  with no snapshot each `UPDATE` sends all 8 updatable columns plus 2 `WHERE` parameters (10
+- **Bulk inserts (`InsertMultipleAsync`):** lightest contender at both sizes (`2.12 MB`, `0.82×`
+  at 1,000; `21.14 MB`, `0.77×` at 10,000 against `ISession.Add` + `Flush`, with `-` in Gen1/Gen2 at
+  10,000). Time is a firm win at 1,000 (`36.85 ms` vs `39.48 ms`, `0.93×`), whereas at 10,000 the
+  means overlap (`367.28 ± 7.29 ms` vs `379.77 ± 7.55 ms`, `0.97×`), making 10,000 a memory win
+  only. Single stateless inserts in a loop are `3.21×`–`3.48×` slower than `InsertMultipleAsync`
+  (`3.00×`–`3.38×` slower than `ISession`).
+- **Whole-cycle load, change, and write (`StatelessUpdateLoadedBenchmarks`):** `TorporStatelessMultiple`
+  is `1.11×`–`1.12×` (`11%`–`12%`) slower than `ISession` (`ISession` is about `10%` faster:
+  `89.18 ms` vs `99.01 ms` at 1,000; `856.77 ms` vs `956.32 ms` at 10,000) and allocates `1.57×`
+  (`2.67 MB` vs `1.7 MB`; `26.66 MB` vs `16.93 MB`). Stateless loading saves memory on the read,
+  but with no snapshot each `UPDATE` sends all 8 updatable columns plus 2 `WHERE` parameters (10
   `NpgsqlParameter`s per command) instead of the 2 changed columns plus 2 `WHERE` parameters (4
-  `NpgsqlParameter`s per command); those 6 extra parameters per row outweigh the load-side savings.
+  `NpgsqlParameter`s per command); those 6 extra parameters per row explain the higher allocation
+  (outweighing the load-side savings), and the `11%`–`12%` time gap is consistent with sending 8
+  columns instead of 2 (time cost not isolated).
 - **Write-only update (`StatelessUpdateBenchmarks`) is not a whole-cycle comparison:** its `ISession`
   baseline opens, loads, and mutates orders outside the clock, so its `Allocated` (`1.03 MB` /
   `10.23 MB`) excludes tracking and snapshot memory; the table isolates only the 2-column vs
@@ -30,13 +34,15 @@ Measured on 2026-12-17. **Development notes, not a public claim.**
   against `Tracked` (`2.058 ms` / `727.7 KB` vs `2.651 ms` / `1050.74 KB`), ahead of `ReadOnly`
   (`0.85×` time, `0.90×` allocated). `Dto` (`0.53×` time, `0.20×` allocated) is not apples-to-apples:
   it reads only 4 summary columns through native SQL `WHERE id = ANY($1)` into `OrderSummary`.
-- **Single stateless writes in a loop lose everywhere** (`2.11×`–`3.38×` slower than batched writes
-  even on loopback, and more allocated than `InsertMultipleAsync` or `UpdateMultipleAsync`).
+- **Single stateless writes in a loop lose everywhere:** against `TorporStatelessMultiple`, single
+  `Insert` / `Update` calls in one transaction are `1.87×`–`3.48×` slower (`3.21×` and `3.48×` on
+  insert, `1.97×` and `1.87×` on write-only update, `1.91×` and `1.89×` on load-change-write) and
+  allocate more.
 - **Single launch per benchmark, JIT only, loopback PostgreSQL:** each run used one cloud sandbox
   with `LaunchCount = 1`, so small time differences are within single-launch jitter (for instance,
   `Tracked` at `Count = 1000` in the same list run measured `2.651 ms` in `StatelessListBenchmarks`
-  and `2,439.7 μs` in `ReadOnlyListBenchmarks`, with identical allocations of `1050.74 KB` and
-  `1050.61 KB`). Allocations are deterministic.
+  and `2,439.7 μs` in `ReadOnlyListBenchmarks`, with near-identical allocations of `1050.74 KB` and
+  `1050.61 KB`, a difference of `0.13 KB` or `0.01%`).
 
 ## Machine and method
 
@@ -66,9 +72,11 @@ of `orders` with `<version>`), unbatched in `NHibernateStateless` and configured
 `adonet.batch_size = 1000` and `adonet.batch_versioned_data = true` in `NHibernateStatelessBatched`.
 For `ReadOnlyListBenchmarks`, `NHibernate` uses `OrderHibernateMapping.Mapping`, which maps 8 columns
 and omits `customer_id`, with `SetReadOnly(true)` on a stateful session. BenchmarkDotNet reported
-`MultimodalDistribution` on `StatelessInsertBenchmarks.TorporStatelessMultiple` (`1000`, `10000`)
-and `NHibernateStatelessBatched` (`1000`), and `MinIterationTime` (< 100 ms) on the batched 1,000-row
-targets of the three write classes; Run 3 (lists) reported no warnings.
+`MultimodalDistribution` on `StatelessInsertBenchmarks.TorporStatelessMultiple` and
+`NHibernateStatelessBatched` (the summary warnings do not name `Count`), and `MinIterationTime`
+(< 100 ms) at `Count = 1000` on `Torpor` and `TorporStatelessMultiple` in all three write classes and
+on `NHibernateStatelessBatched` in `StatelessInsertBenchmarks` and `StatelessUpdateBenchmarks`; Run 3
+(lists) reported no warnings.
 
 ## 1. Bulk inserts (`StatelessInsertBenchmarks`)
 
@@ -90,16 +98,18 @@ transaction (`74ab3c7`). The comparison is apples-to-apples.
 | NHibernateStatelessBatched | 10000 |   486.71 ms |  9.702 ms | 18.459 ms |   488.25 ms |   488.25 ms |   514.39 ms |   522.39 ms |  1.28 |    0.07 | 8000.0000 | 6000.0000 | 4000.0000 | 103.03 MB |        3.76 |
 
 - **`InsertMultipleAsync` (`TorporStatelessMultiple`)** allocates 18% less at 1,000 (`2.12 MB` vs
-  `2.58 MB`) and 23% less at 10,000 (`21.14 MB` vs `27.37 MB`, saving `6.23 MB` and avoiding Gen1/Gen2
-  collections), with slightly faster means (`0.93×` and `0.97×`; the 3% time difference at 10,000
-  overlaps the single-launch spread).
+  `2.58 MB`) and 23% less at 10,000 (`21.14 MB` vs `27.37 MB`, saving `6.23 MB`, with `-` in Gen1 and
+  Gen2). Time is a firm win at 1,000 (`36.85 ± 0.73 ms` vs `39.48 ± 0.76 ms`, `0.93×`), while at
+  10,000 the means overlap within the 99.9% error intervals (`367.28 ± 7.29 ms` vs
+  `379.77 ± 7.55 ms`, `0.97×`), making 10,000 a memory win only.
 - **Single inserts in one transaction (`TorporStatelessSingle`, `NHibernateStateless`)** pay N round
-  trips and run `3.00×`–`3.58×` slower even on loopback. `TorporStatelessSingle` also allocates more
-  than `ISession.Add` + `FlushAsync` (`1.07×` and `1.01×`) because each single call allocates its own
-  command state.
+  trips and run `3.00×`–`3.58×` slower than `Torpor` (`TorporStatelessSingle` is `3.21×` slower than
+  `TorporStatelessMultiple` at 1,000 and `3.48×` slower at 10,000). `TorporStatelessSingle` also
+  allocates slightly more than `ISession.Add` + `FlushAsync` (`1.07×` and `1.01×`), inferred from
+  per-call command and parameter state rather than isolated by an allocation probe.
 - **Batched NHibernate (`NHibernateStatelessBatched`)** is slower (`1.09×`–`1.28×` vs `Torpor`,
   `1.16×`–`1.33×` vs `TorporStatelessMultiple`) and allocates `4.87×`–`5.25×` what
-  `TorporStatelessMultiple` allocates, triggering 8,000/6,000/4,000 Gen0/Gen1/Gen2 collections per
+  `TorporStatelessMultiple` allocates, recording 8,000/6,000/4,000 Gen0/Gen1/Gen2 collections per
   1,000 operations at `N = 10000`.
 
 ## 2. Write-only updates (`StatelessUpdateBenchmarks`)
@@ -134,9 +144,12 @@ one commit.
    no snapshot and send all 8 updatable columns plus 2 `WHERE` parameters (`10` `NpgsqlParameter`s per
    command).
 
-Those 6 extra `NpgsqlParameter` instances per row add `+1.28 MB` at 1,000 rows (`2.31 MB` vs
-`1.03 MB`) and `+12.82 MB` at 10,000 rows (`23.05 MB` vs `10.23 MB`) to the write batch, making
-`TorporStatelessMultiple` allocate `2.25×` the tracked flush's write batch and run `1.13×` as long.
+Those 6 extra `NpgsqlParameter` instances per row explain the `+1.28 MB` at 1,000 rows (`2.31 MB` vs
+`1.03 MB`) and `+12.82 MB` at 10,000 rows (`23.05 MB` vs `10.23 MB`) added to the write batch (`2.25×`
+the tracked flush's write batch). `TorporStatelessMultiple` also ran `1.13×` as long, which is
+consistent with sending 8 columns instead of 2, though the time cost of the extra parameters was not
+isolated. `TorporStatelessSingle` ran `1.97×` slower at 1,000 and `1.87×` slower at 10,000 than
+`TorporStatelessMultiple` (`2.22×` and `2.11×` vs `Torpor`).
 
 ## 3. Load, change, and write (`StatelessUpdateLoadedBenchmarks`)
 
@@ -158,19 +171,23 @@ version check in one transaction.
 | NHibernateStateless        | 10000 | 1,973.53 ms | 39.352 ms | 45.318 ms | 1,957.27 ms | 1,957.27 ms | 2,042.02 ms | 2,059.12 ms |  2.30 |    0.06 |  7000.0000 | 1000.0000 |         - | 123.81 MB |        7.31 |
 | NHibernateStatelessBatched | 10000 | 1,112.76 ms | 15.930 ms | 14.122 ms | 1,112.47 ms | 1,112.47 ms | 1,135.32 ms | 1,135.66 ms |  1.30 |    0.02 | 10000.0000 | 7000.0000 | 4000.0000 | 133.11 MB |        7.86 |
 
-- **`ISession` beats `TorporStatelessMultiple` whole-cycle by ~11–12% in time and 36% in
-  allocation:** `TorporStatelessMultiple` runs at `1.11×` (`99.01 ms` vs `89.18 ms`) and `1.12×`
-  (`956.32 ms` vs `856.77 ms`), and allocates `1.57×` (`2.67 MB` vs `1.7 MB`; `26.66 MB` vs
-  `16.93 MB`).
+- **`TorporStatelessMultiple` is `11%`–`12%` slower than `ISession` (`ISession` is about `10%`
+  faster) and allocates `1.57×` as much (`ISession` allocates `36%` less):** `TorporStatelessMultiple`
+  runs at `1.11×` (`99.01 ms` vs `89.18 ms`) at 1,000 and `1.12×` (`956.32 ms` vs `856.77 ms`) at
+  10,000, and allocates `2.67 MB` vs `1.7 MB` and `26.66 MB` vs `16.93 MB`.
 - **Why:** stateless loading saves `~323 KB` at 1,000 rows (`~0.32 MB`, section 4), whereas sending
   6 extra `NpgsqlParameter` instances per `UPDATE` adds `+1.28 MB` at 1,000 rows (`+12.82 MB` at
-  10,000, section 2) — leaving a net `+0.97 MB` at 1,000 and `+9.73 MB` at 10,000 (`1.57×`) plus the
-  extra binding and wire work. Notice this reflects editing one field (`Notes` + version, 2 of 8
-  updatable columns); when updating rows held without loading them first or rewriting most columns,
-  the narrow-`UPDATE` advantage shrinks or reverses.
-- **`TorporStatelessSingle`** is `2.11×`–`2.13×` slower and allocates `1.95×`–`1.96×` the baseline.
-  **`NHibernateStatelessBatched`** is `1.20×`–`1.30×` slower than `Torpor` and allocates `~5.0×`–`5.3×`
-  what `TorporStatelessMultiple` allocates (`14.18 MB` vs `2.67 MB`; `133.11 MB` vs `26.66 MB`).
+  10,000, section 2), explaining the net `+0.97 MB` at 1,000 and `+9.73 MB` at 10,000 (`1.57×`)
+  allocation. The `11%`–`12%` slower time is consistent with sending 8 columns instead of 2 (time
+  cost not isolated). **No measured case here shows `IStatelessSession.UpdateMultiple` beating
+  `ISession`**: this workload edits one field (`Notes` + version, 2 of 8 updatable columns); whether a
+  stateless update catches up or wins when updating rows already held without a prior load, or when
+  overwriting most columns, is a hypothesis and was not measured.
+- **`TorporStatelessSingle`** is `2.11×`–`2.13×` slower than `Torpor` (`1.91×` slower than
+  `TorporStatelessMultiple` at 1,000 and `1.89×` slower at 10,000) and allocates `1.95×`–`1.96×` the
+  baseline. **`NHibernateStatelessBatched`** is `1.20×`–`1.30×` slower than `Torpor` and allocates
+  `~5.0×`–`5.3×` what `TorporStatelessMultiple` allocates (`14.18 MB` vs `2.67 MB`; `133.11 MB` vs
+  `26.66 MB`).
 
 ## 4. Read listings (`StatelessListBenchmarks` and `ReadOnlyListBenchmarks`)
 
@@ -207,39 +224,58 @@ childless orders from `SeedOrders.FirstChildlessRow`.
 
 - **`Tracked`, `ReadOnly`, and `Stateless` are apples-to-apples:** all three run the same
   `ICriteria<Order>` (`WHERE id IN (...) ORDER BY id`), hydrating all 9 mapped columns into `Order`.
-  At 1,000 rows, dropping snapshots (`ReadOnly`) cuts allocation by ~109 KB (`0.90×`), eliminates
-  Gen2 GC, and cuts time (`0.85×` / `0.89×`); dropping the tracker, entry table, identity map, and
-  session-bound loaders (`Stateless`) cuts allocation by `323 KB` (`0.69×` vs `Tracked`, `0.77×` vs
-  `ReadOnly`) and runs in `0.78×` (`2.058 ms`).
+  At 1,000 rows, `ReadOnly` cuts allocation by `~109 KB` (`0.90×`, no Gen2 recorded) and cuts time
+  (`0.85×` in `StatelessListBenchmarks`, `0.89×` in `ReadOnlyListBenchmarks`); `Stateless` cuts
+  allocation by `~323 KB` (`0.69×` vs `Tracked`, `0.77×` vs `ReadOnly`) and runs in `0.78×`
+  (`2.058 ms`). Attributions of those savings to omitting snapshots (`ReadOnly`) and omitting the
+  tracker, entry table, identity map, and session-bound loaders (`Stateless`) are inferences from
+  the design: phase-by-phase byte attribution was not measured in these runs.
 - **`Dto` is not apples-to-apples with entity reads:** it reads only **4 columns** (`number`,
   `status`, `notes`, `total_amount`) through native SQL `WHERE id = ANY($1) ORDER BY id` with
-  `AliasToBean<OrderSummary>()` — no entity instance, no detached `PersistentBag`, no `Reference`,
-  and one array parameter instead of 1,000 scalar `IN` parameters.
+  `AliasToBean<OrderSummary>()`, with a single array parameter rather than 1,000 `IN` parameters. That
+  it omits entity wrappers (`PersistentBag`, `Reference`) is inferred from its SQL/DTO projection
+  shape (not isolated by a probe).
 - **`NHibernate` in `ReadOnlyListBenchmarks`** reads 8 columns (it omits `customer_id`) through
-  `ISession` with `SetReadOnly(true)` and still takes `3.16×` tracked time and allocates
-  `5.85×` tracked memory (`8.45×` `Stateless` at `N = 1000`).
+  `ISession` with `SetReadOnly(true)` and still takes `3.16×` tracked time and allocates `5.85×`
+  tracked memory at `N = 1000`.
 - **Single-launch jitter:** across the two classes in Run 3, the identical `Tracked(1000)` benchmark
-  measured `2.651 ms` vs `2,439.7 μs` (`~8%` apart) with identical allocations (`1050.74 KB` vs
-  `1050.61 KB`). Time differences below ~10% across separate runs or processes must be read with
-  that spread in mind.
+  measured `2.651 ms` vs `2,439.7 μs` (`~8%` apart) with near-identical allocations (`1050.74 KB` vs
+  `1050.61 KB`, a difference of `0.13 KB`, `0.01%`). Time differences below ~10% across separate runs
+  or processes must be read with that spread in mind.
 
 ## Guidance
 
-- **Bulk imports (new rows):** use `IStatelessSession.InsertMultiple` / `InsertMultipleAsync`
-  (chunked to a few thousand rows per batch so a single `DbBatch` stays bounded). It is faster and
-  18%–23% lighter than `ISession.Add` + `Flush`, with no identity map growing between chunks.
-- **Loading and editing existing rows:** use **`ISession`** (clearing or reopening per batch for
-  large jobs). Dirty checking writes only changed columns, which beat `IStatelessSession` by
-  ~11%–12% in time and saved 36% of total allocation (`1.00×` vs `1.57×`) when updating one column of
-  eight. Reach for `IStatelessSession.UpdateMultiple` only when the job already holds every column
-  without loading first or overwrites most columns.
+- **Bulk imports (new rows):** use `IStatelessSession.InsertMultiple` / `InsertMultipleAsync`. It
+  allocated `18%`–`23%` less than `ISession.Add` + `Flush`, with a firm time win at 1,000 rows
+  (`0.93×`) and overlapping means at 10,000 rows (`0.97×`, memory win `0.77×`, saving `6.23 MB`).
+  The largest single call measured here is `10,000` rows (`21.14 MB`); chunk sizes and multi-batch
+  imports were not measured.
+- **Loading and editing existing rows:** use **`ISession`**. In the measured 2-of-8 column edit on
+  loaded orders, `ISession` was about `10%` faster (`TorporStatelessMultiple` was `11%`–`12%`
+  slower) and allocated `36%` less (`1.00×` vs `1.57×`). Calling `Clear()` or reopening sessions
+  between batches on larger jobs was not measured here, and no measured case shows
+  `IStatelessSession.UpdateMultiple` beating `ISession` (whether it wins when overwriting most
+  columns or writing already-held rows without loading first is a hypothesis, not measured).
 - **Large read-only queries and exports:** use a **DTO projection** (`CreateSQLQuery` or `[Sql]`
-  with `AliasToBean`) when you only need specific columns (`0.53×` time, `0.20×` allocation); use
-  **`IStatelessSession`** when you need full entity instances without identity or lazy collections
-  (`0.78×` time, `0.69×` allocation, flat memory across keyset pages); use **`ISession` with
-  `SetReadOnly(true)`** when you still need identity or lazy associations (`0.85×`–`0.89×` time,
-  `0.90×` allocation).
-- **Never write with single stateless calls in a loop:** calling `Insert`, `Update`, or `Delete` one
-  by one in a transaction is `2.1×`–`3.4×` slower than `InsertMultiple` / `UpdateMultiple` even on
-  loopback, and allocates more; over a real network the per-row round trips dominate. Always use
-  `InsertMultiple`, `UpdateMultiple`, or `DeleteMultiple`.
+  with `AliasToBean`) when a subset of columns suffices (`0.53×` time and `0.20×` allocation at
+  1,000 rows — noting that here `Dto` read **4 columns against 9** for the entity contenders); use
+  **`IStatelessSession`** when full entities without identity or lazy collections are needed (`0.78×`
+  time, `0.69×` allocation at 1,000 rows; only one 1,000-row listing was measured, not multi-page
+  reads); use **`ISession` with `SetReadOnly(true)`** when identity or lazy associations are still
+  needed (`0.85×`–`0.89×` time, `0.90×` allocation at 1,000 rows).
+- **Never write with single stateless calls in a loop:** in these single-sandbox runs, calling
+  `Insert` or `Update` one by one in a transaction was **`1.87×`–`3.48×` slower** than
+  `TorporStatelessMultiple` (`3.21×` and `3.48×` on insert, `1.97×` and `1.87×` on write-only update,
+  `1.91×` and `1.89×` on load-change-write) and allocated more. Always batch with `InsertMultiple`
+  or `UpdateMultiple` (`Delete` and `DeleteMultiple` were not measured here).
+
+## Reproduce
+
+Run each class on a `large` cloud sandbox against `postgres:17-alpine`:
+
+```bash
+scripts/run-benchmarks-cloud.sh --size large -- --filter '*StatelessInsertBenchmarks*'
+scripts/run-benchmarks-cloud.sh --size large -- --filter '*StatelessUpdateBenchmarks*'
+scripts/run-benchmarks-cloud.sh --size large -- --filter '*StatelessUpdateLoadedBenchmarks*'
+scripts/run-benchmarks-cloud.sh --size large -- --filter '*StatelessListBenchmarks*' '*ReadOnlyListBenchmarks*'
+```

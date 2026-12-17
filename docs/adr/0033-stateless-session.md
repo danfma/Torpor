@@ -712,12 +712,13 @@ the text above left open:
 the reads (`StatelessReadScenarios`, `StatelessReadLockScenarios`, `StatelessTenantReadScenarios`),
 the allocation tests (`StatelessAllocationTests`: `InsertMultipleAllocatesNoEntry`,
 `SingleInsertIsFlat`, the returned-version pin, and `ListAllocatesNoEntryPerRow` in
-`StatelessAllocationTests.Reads.cs`), the benchmarks (`StatelessInsertBenchmarks`, `StatelessUpdateBenchmarks`,
-`StatelessUpdateLoadedBenchmarks`, and `StatelessListBenchmarks` reusing `TorporOrderListings`
-shared with `ReadOnlyListBenchmarks` and checked by `StatelessListVerification`; measured in
-[benchmark note 0019](../benchmarks/0019-stateless-session.md)), and the guide and specification updates (`sessions.md`, `queries.md`,
-`diagnostics-reference.md`, `specification.md` §8 item 5) are built. Two deviations from the test
-plan:
+`StatelessAllocationTests.Reads.cs`), the benchmarks (`StatelessInsertBenchmarks`,
+`StatelessUpdateBenchmarks`, `StatelessUpdateLoadedBenchmarks`, and `StatelessListBenchmarks`
+reusing `TorporOrderListings` shared with `ReadOnlyListBenchmarks` and checked by
+`StatelessListVerification`; measured in
+[benchmark note 0019](../benchmarks/0019-stateless-session.md)), and the guide and specification
+updates (`sessions.md`, `queries.md`, `diagnostics-reference.md`, `specification.md` §8 item 5) are
+built. Two deviations from the test plan:
 
 - **The NHibernate contender is `NHibernateOrderWrites`, not `NHibernateOrderStore`.** The store's
   mapping keeps the version as a plain property and omits `customer_id`, so its stateless writes would
@@ -1257,16 +1258,17 @@ where there is one):
   `StatelessAllocationTests.InsertMultipleAllocatesNoEntry`: the bytes of `InsertMultiple` of N
   orders are the batch, its commands and parameters, compared with `Add` of N plus `Flush`.
   `StatelessAllocationTests.SingleInsertIsFlat`: N single inserts allocate N times one insert.
-- **Benchmarks** (the coordinator runs them; this ADR runs none): `EndToEnd/StatelessInsertBenchmarks`
-  and `EndToEnd/StatelessUpdateBenchmarks`, with N = 1000 and 10000 orders: `ISession` `Add` (or
-  load and change) plus one `Flush` (baseline), stateless single writes in one transaction,
-  stateless `InsertMultiple`/`UpdateMultiple`, and NHibernate's stateless session (one transaction,
-  with and without `SetBatchSize`) through `Contenders/Hibernate/NHibernateOrderStore`. An
-  `EndToEnd/StatelessListBenchmarks` reads N = 1000 orders: tracked, read-only (ADR-0032),
-  stateless, DTO projection. Filters to run: `*StatelessInsert*`, `*StatelessUpdate*`,
-  `*StatelessList*`; controls `*InsertMany*`, `*UpdateMany*`, `*LoadManyById*`. (See Decision 4 for
-  the two deviations built in slice 6, including `NHibernateOrderWrites`, `StatelessUpdateLoadedBenchmarks`,
-  and `*StatelessUpdateLoaded*`.)
+- **Benchmarks** (measured in [benchmark note 0019](../benchmarks/0019-stateless-session.md)):
+  `EndToEnd/StatelessInsertBenchmarks` and `EndToEnd/StatelessUpdateBenchmarks`, with N = 1000 and
+  10000 orders: `ISession` `Add` (or load and change) plus one `Flush` (baseline), stateless single
+  writes in one transaction, stateless `InsertMultiple`/`UpdateMultiple`, and NHibernate's stateless
+  session (one transaction, with and without `SetBatchSize`) through
+  `Contenders/Hibernate/NHibernateOrderStore`. An `EndToEnd/StatelessListBenchmarks` reads N = 1000
+  orders: tracked, read-only (ADR-0032), stateless, DTO projection. Filters to run:
+  `*StatelessInsert*`, `*StatelessUpdate*`, `*StatelessList*`; controls `*InsertMany*`,
+  `*UpdateMany*`, `*LoadManyById*`. (See Decision 4 for the two deviations built in slice 6,
+  including `NHibernateOrderWrites`, `StatelessUpdateLoadedBenchmarks`, and
+  `*StatelessUpdateLoaded*`.)
 - **Guide**: `sessions.md` (a section "Stateless sessions": when to use one, immediate writes,
   aliasing, with reference equality not guaranteed even within one call, rollback and re-read),
   `queries.md` (the table of query styles gains "stateless: untracked, no lazy collections"), the
