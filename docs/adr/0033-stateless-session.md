@@ -1,16 +1,19 @@
 # ADR-0033: A stateless session for bulk work
 
 - **Status:** Accepted and implemented (slices 1–6: slice 1 `#125`, slice 2 `#129`, slice 3 `#134`,
-  slice 4 `#135`, slice 5 `#133`, slice 6 writes `#136`, and slice 6 reads `#137`). Every decision
-  below is implemented as decided, except Question 13's internal write-seam shape (class-level
-  `WriteExecution<TWrites>` instead of a per-method cursor, reported to the owner on 2026-12-16;
-  see Decision 4): on 2026-12-11 the owner decided every open question, 1 to 15, with the
-  recommended default of each (see *Open questions for the owner*), and confirmed two defaults that
-  had no question of their own: `Insert` admits the tenant with `AcceptUnset` only (Decision 2) and
-  `Update` of an entity mapped `Mutable(false)` is refused (Decision 2, item 8).
-- **Date:** 2026-12-11
+  slice 4 `#135`, slice 5 `#133`, slice 6 writes `#136`, and slice 6 reads `#137`; amended in
+  `#139` on 2026-12-17 for read-only collection `Fetch` and `IEnumerable<TEntity>` on the
+  multiple-write calls). Every decision below is implemented as decided, except Question 13's
+  internal write-seam shape (class-level `WriteExecution<TWrites>` instead of a per-method cursor,
+  reported to the owner on 2026-12-16; see Decision 4): on 2026-12-11 the owner decided every open
+  question, 1 to 15, with the recommended default of each (see *Open questions for the owner*), and
+  confirmed two defaults that had no question of their own: `Insert` admits the tenant with
+  `AcceptUnset` only (Decision 2) and `Update` of an entity mapped `Mutable(false)` is refused
+  (Decision 2, item 8). On 2026-12-17 (`#139`), the owner amended Question 4 and Decision 4 as
+  recorded below.
+- **Date:** 2026-12-11 (amended 2026-12-17)
 - **Issue:** [#89](https://github.com/danfma/torpor/issues/89) (milestone MVP 2, "Session
-  usability").
+  usability"), [#139](https://github.com/danfma/torpor/issues/139).
 - **Depends on:** [#87](https://github.com/danfma/torpor/issues/87) (ADR-0031, `Evict`, `Clear`,
   `Contains`, on `feat/session-evict`: the internal messages of `LazyInitializationException` it
   adds, `LazyInitializationException.cs:32` at `6c0c0f0`) and
@@ -152,15 +155,15 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     ValueTask DeleteAsync<TEntity>(TEntity entity, CancellationToken cancellationToken = default)
         where TEntity : class;
 
-    // Decision 4
-    void InsertMultiple<TEntity>(IReadOnlyCollection<TEntity> entities) where TEntity : class;
-    ValueTask InsertMultipleAsync<TEntity>(IReadOnlyCollection<TEntity> entities,
+    // Decision 4 (amended to IEnumerable<TEntity> in #139)
+    void InsertMultiple<TEntity>(IEnumerable<TEntity> entities) where TEntity : class;
+    ValueTask InsertMultipleAsync<TEntity>(IEnumerable<TEntity> entities,
         CancellationToken cancellationToken = default) where TEntity : class;
-    void UpdateMultiple<TEntity>(IReadOnlyCollection<TEntity> entities) where TEntity : class;
-    ValueTask UpdateMultipleAsync<TEntity>(IReadOnlyCollection<TEntity> entities,
+    void UpdateMultiple<TEntity>(IEnumerable<TEntity> entities) where TEntity : class;
+    ValueTask UpdateMultipleAsync<TEntity>(IEnumerable<TEntity> entities,
         CancellationToken cancellationToken = default) where TEntity : class;
-    void DeleteMultiple<TEntity>(IReadOnlyCollection<TEntity> entities) where TEntity : class;
-    ValueTask DeleteMultipleAsync<TEntity>(IReadOnlyCollection<TEntity> entities,
+    void DeleteMultiple<TEntity>(IEnumerable<TEntity> entities) where TEntity : class;
+    ValueTask DeleteMultipleAsync<TEntity>(IEnumerable<TEntity> entities,
         CancellationToken cancellationToken = default) where TEntity : class;
 
     void Refresh<TEntity>(TEntity entity) where TEntity : class;
@@ -472,8 +475,14 @@ callback before commit is empty.
 
 **Recommended: single writes are immediate, and three explicit calls send many rows of one type at
 once: `InsertMultiple`, `UpdateMultiple` and `DeleteMultiple`** (and their async forms), each taking
-an `IReadOnlyCollection<TEntity>`. Each is still immediate: the statements are sent before the call
-returns, and nothing is pending afterwards.
+an `IEnumerable<TEntity>` (changed from `IReadOnlyCollection<TEntity>` on 2026-12-17 in `#139`, so
+collections declared as `IList<TEntity>` such as `parent.Children` and lazy sequences compile
+directly). Each is still immediate: the statements are sent before the call returns, and nothing is
+pending afterwards.
+
+- **Naming (`#139`, 2026-12-17).** The `…Multiple` names stay (Hibernate ORM 7). `…All` was
+  rejected (`DeleteAll` reads as "delete the table", and `All` is a LINQ predicate in C#); `…Range`
+  was considered and not taken.
 
 - **What is sent.** Every element is prepared exactly as its single write (Decision 2), in the
   collection's order, and the statements go through the execution `WriteExecutionFactory` picks
@@ -496,7 +505,7 @@ returns, and nothing is pending afterwards.
   has no chunk size), and Npgsql takes thousands of statements in one batch. A chunk size (a
   parameter, or Hibernate's JDBC batch size) is not offered (question 2, decided); chunks would
   need the implicit transaction outside a user's transaction to stay all-or-nothing.
-- **An empty collection** does nothing and opens no connection. A `null` element throws
+- **An empty sequence** does nothing and opens no connection. A `null` element throws
   `ArgumentException` before anything is prepared. The same instance twice is not detected: two
   inserts fail on the key, two updates of a versioned entity fail stale, and the call is undone.
 - **One type per call.** A mixed import calls `InsertMultiple` once per type, parents first.
@@ -548,20 +557,27 @@ this session does not have. Slice 1 built:
    | `Changes` | the columns `Changes` found | the type's full updatable set (Decision 2) for `Update`, `default` otherwise |
 
    The call's elements are held by the source only while the call runs: a single write holds the
-   entity in a field, with no allocation; a multiple call copies the references of the
-   `IReadOnlyCollection<TEntity>` once, when it is admitted, into an array rented from the shared
-   pool, **lists included**, read through the enumerator and never by index. Every later step
-   (verify, fill, bind, read the identifier, accept) reads that copy. A list read in place cannot
-   guarantee that what was verified is what is written: its indexer may build another instance on
-   every read (a lazy projection), and an element replaced while the statements are bound or after
-   they were sent would be written, or would have its version advanced, with no tenant check ever
-   having seen it. That is a tenant-isolation hole the caller did nothing wrong to open. The cost is
-   one reference per row, in pooled memory, and in exchange the call needs no rule about what the
-   caller may do to its collection. The returned versions of a call go into a rented `uint` array
-   indexed like the elements, are verified during execution with `VerifyGeneratedVersion`, and are
-   applied (`AcceptInsertedVersion` on counter inserts, `AdvanceVersion` on counter updates, and
-   `AcceptGeneratedVersion` on generated versions) only after the whole call succeeded. When the call
-   ends, successful or not, the source returns what it rented and drops its references.
+   entity in a field, with no allocation; a multiple call enumerates the `IEnumerable<TEntity>`
+   **exactly once**, when it is admitted, **lists included** (read through the enumerator and never by
+   index). When the source implements `ICollection<TEntity>` or `IReadOnlyCollection<TEntity>`, it
+   reads `Count` (refusing negative counts or enumerations whose length differs from `Count`), rents
+   one `TEntity[]` of that size from the shared pool, and copies once with no extra allocation over
+   that rent (or returns immediately before renting if `Count == 0`). When it implements neither, it
+   enumerates once into pooled memory: an empty sequence rents nothing and opens no connection, a
+   single-element sequence uses the source's single-entity slot with no array rent, and two or more
+   elements rent and grow via `ArrayPool<TEntity>.Shared` (returning and clearing superseded buffers
+   before propagating any error). Every later step (verify, fill, bind, read the identifier,
+   accept) reads that copy. A list read in place cannot guarantee that what was verified is what is
+   written: its indexer may build another instance on every read (a lazy projection), and an element
+   replaced while the statements are bound or after they were sent would be written, or would have
+   its version advanced, with no tenant check ever having seen it. That is a tenant-isolation hole
+   the caller did nothing wrong to open. The cost is one reference per row, in pooled memory, and in
+   exchange the call needs no rule about what the caller may do to its collection. The returned
+   versions of a call go into a rented `uint` array indexed like the elements, are verified during
+   execution with `VerifyGeneratedVersion`, and are applied (`AcceptInsertedVersion` on counter
+   inserts, `AdvanceVersion` on counter updates, and `AcceptGeneratedVersion` on generated versions)
+   only after the whole call succeeded. When the call ends, successful or not, the source returns what
+   it rented and drops its references.
 4. **The cursor is a struct type parameter**, `TWrites : struct, IPendingWrites`, so the flush stays
    allocation-free and a stateless call supplies `StatelessWriteCursor`, which walks its source's
    elements (slice 2). `IPendingWrites` holds what an execution calls, `Next`, which advances to the
@@ -818,41 +834,78 @@ NHibernate returns an uninitialized proxy whose first access throws (**pinned**:
 cannot tell it from any other member); Torpor's answer to spec question 3 is that a detached
 reference is the explicit `Unloaded(key)` state.
 
-**Collections** get a detached bag: a `PersistentBag` whose loader belongs to no session that can
-load it. **Recommended: its first read throws `LazyInitializationException`**, with a message that
-names the stateless session ("…was read by a stateless session, which never loads collections:
-read the children with a query of their own"), a new internal message beside the one ADR-0031 adds
-for evicted bags. `LazyCollections.IsInitialized` answers `false`. `Add` on it throws too (it cannot
-queue for a session that will never write it).
+- **Collections.** Entities read by a stateless session receive a detached `PersistentBag<T>` whose
+  loader is `StatelessCollectionLoader<TChild>`. What the bag permits depends on whether the query
+  fetched the association:
+  - **Unfetched collections** stay unloaded (`LazyCollections.IsInitialized == false`,
+    `IList<T>.IsReadOnly == false`): any read or mutating member (`Count`, enumeration, indexer,
+    `Contains`, `IndexOf`, `CopyTo`, `Add`, `Insert`, `Remove`, `RemoveAt`, `Clear`,
+    `Initialize`) throws `LazyInitializationException` with a message naming the stateless session
+    ("…was read by a stateless session, which never loads collections lazily. Fetch the collection in
+    the query or read the children with a query of their own."), a dedicated internal message beside
+    the one ADR-0031 adds for evicted bags.
+  - **Fetched collections** (amended on 2026-12-17 in `#139`): when `ICriteria.Fetch` fetches the
+    association, `PersistentBag.FillLoaded` initializes the existing bag (`LazyCollections.IsInitialized == true`)
+    with its hydrated children and `StatelessCollectionLoader<TChild>` keeps its state read-only
+    (`CollectionLoader<TChild>.IsReadOnly == true`, stored in existing loader padding with zero new
+    collection type and zero bytes added to `PersistentBag<T>` or `StatelessCollectionLoader<TChild>`;
+    `KeepsSnapshot` is `false`, so no `T[]` snapshot copy is allocated). `IList<T>.IsReadOnly`
+    answers `true`; reads, `Count`, indexer reads and enumeration work, and every mutating member
+    (`Add`, `Insert`, `Remove`, `RemoveAt`, `Clear`, and the indexer setter) throws
+    `InvalidOperationException` naming the child type, collection field, owner type and identifier,
+    and saying that a stateless session never writes collection changes. (On an unfetched bag, every
+    mutator still throws `LazyInitializationException` first because loading is checked before
+    read-only state.)
+  - **`ISession` receiving an entity with a stateless collection (unfetched or fetched):**
+    `StatelessCollectionLoader.IsLoadedBy(session)` always answers `false`, so `ISession` treats it
+    identically to a detached or another-session bag (ADR-0031, Decision 2 item 3 and Decision 3):
+    `ISession.Initialize(bag)` / `InitializeAsync(bag)` throws `ArgumentException` ("belongs to
+    another session"); `ISession.Initialize(owner, association)` throws `InvalidOperationException`
+    (the owner is not tracked); `ISession.Add(owner)` rebinds the collection into a new writable bag
+    of that `ISession` over a copy of the fetched members (`Modified = true`, no snapshot), inserting
+    `owner` as new (and cascading `Persist` along persisting edges); and `ISession.Delete(owner)`
+    runs `AdoptUnseen`, replacing it with an uninitialized bag of that `ISession` so a
+    `Cascade.Remove` flush loads children from the database by the owner's key and deletes them,
+    never deleting untracked fetched instances directly.
 
-Rejected: an empty bag that accepts reads. It would answer "this order has no lines" for an order
-that has some, and an `ISession` that later receives the instance (through `Add` or `Delete`) would
-rebind that empty, apparently initialized list as the truth (ADR-0009, Decision 2). The recommended
-bag is uninitialized, and a bag of another session keeps that state when an `ISession` rebinds it
-(`PersistentBag.Rebound`), so there it simply loads. NHibernate documents that "collections are
-ignored by a stateless session"; what reading one does is **pinned** on 5.7.1: the field holds an
-uninitialized `PersistentGenericBag`, and its first read (`Count`, enumeration) or `Add`, inverse
-side or not, throws `LazyInitializationException` ("failed to lazily initialize a collection of
-role: ...Dossier._sheets, no session or session was closed"), the same exception and rule as this
-decision's bag; `NHibernateUtil.Initialize` on it throws `HibernateException`.
+Rejected: an empty bag that accepts reads for unfetched collections. It would answer "this order has
+no lines" for an order that has some, and an `ISession` that later receives the instance (through
+`Add` or `Delete`) would rebind that empty, apparently initialized list as the truth (ADR-0009,
+Decision 2). An unfetched bag stays uninitialized, and a bag of another session keeps that state
+when an `ISession` rebinds it (`PersistentBag.Rebound`), so there it simply loads. NHibernate
+documents that "collections are ignored by a stateless session"; what reading an unfetched one does
+is **pinned** on 5.7.1: the field holds an uninitialized `PersistentGenericBag`, and its first read
+(`Count`, enumeration) or `Add`, inverse side or not, throws `LazyInitializationException` ("failed
+to lazily initialize a collection of role: ...Dossier._sheets, no session or session was closed"), the
+same exception and rule as this decision's unfetched bag; `NHibernateUtil.Initialize` on it throws
+`HibernateException`.
 
-*The seam that makes it throw* is the bag's loader, not the session. `AttachLoaders` installs a
-`CollectionLoader<TChild>` in each bag, and the bag calls the loader's internal
-`ThrowIfDisconnected(owner)` before it queues an `Add` on an unloaded collection
-(`PersistentBag.cs:114`) and the loader calls it again before a load
-(`SessionCollectionLoader.cs:126`). The stateless session's loaders install a
-`StatelessCollectionLoader<TChild>` (an internal subclass of `CollectionLoader<TChild>`,
-`CollectionLoader.cs:17`): its `ThrowIfDisconnected`, `Load` and `LoadAsync` throw the stateless
-message, and its `IsLoadedBy` answers `false` for every session, so an `ISession` that receives the
-instance rebinds the bag as another session's (`PersistentBag.Rebound`).
-`ICollectionSource.ThrowIfCannotLoad` is not the seam: a session's loader consults it only on a
-batched load (`SessionCollectionLoader.cs:133`, `:184`), so an unbatched load or a queued `Add`
-would never reach it. The bag's detached state of ADR-0031 (`PersistentBag.Detach`) is not needed
-either: the loader alone refuses.
+*The seam that enforces both rules* is the bag's loader, not the session. `AttachLoaders` installs
+a `CollectionLoader<TChild>` in each bag: `StatelessCollectionLoader<TChild>` throws the stateless
+`LazyInitializationException` from `ThrowIfDisconnected`, `Load` and `LoadAsync` when unfetched, and
+exposes `IsReadOnly => true` and `ReadOnly(owner)` so `PersistentBag` refuses every mutation once
+loaded while keeping `IsLoadedBy` false for `ISession` rebinding. Neither `ICollectionSource` nor
+ADR-0031's `_detached` flag is needed.
 
-**Fetch.** `ICriteria.Fetch` of a **many-to-one reference** is allowed and is the way to read a
-graph: after the root rows, one statement reads the distinct keys (`ReferenceFetch`), the targets
-are hydrated untracked, and each owner's field becomes `Loaded(target)`.
+**Fetch.** `ICriteria.Fetch` supports **both** many-to-one references and **one-to-many
+collections** (inverse and key-owning; amended on 2026-12-17 in `#139`). Criteria is the only
+fetch entry point on `IStatelessSession`: Torpor has no HQL (Deviation 11), and
+`IStatelessSession` has no `Get(id, association)` overload.
+
+- **Many-to-one references:** after the root rows, one statement reads the distinct keys
+  (`StatelessReferenceFetch`), the targets are hydrated untracked, and each owner's field becomes
+  `Loaded(target)`.
+- **One-to-many collections:** after the root rows, `StatelessCollectionFetch<TChild>` reads the
+  children in one statement (`CollectionSelects` for a single owner, `CollectionArraySelects` with
+  `KeyCollector` and `GroupedEntityList<TChild, UntrackedOrderedRows<TChild>>` for two or more),
+  hydrating them untracked with tenant filtering and row verification, populating `OwnerReference` on
+  inverse edges without extra queries, and filling each owner's existing bag via `FillLoaded`
+  atomically after all fetches of the query succeed (with child collections left unfetched). The
+  initial version refused collection fetches in `Fetch` to avoid a mutable detached bag whose changes
+  are never saved; making the fetched bag read-only (Decision 9) closes that trap directly.
+  Cascading or synchronising edits made to a collection (inserting new children and deleting removed
+  ones) remains out of scope for `IStatelessSession` and requires a unit-of-work snapshot (Question
+  16); inserting the child of a key-owning collection stays refused.
 
 *Which instances are shared* (recommended: one per key per fetched association, per call). The
 deduplication a reference fetch needs is already per call, in `ReferenceResolution`, which belongs
@@ -872,11 +925,15 @@ within a call. A per-call map owned by the call's fetch run (`FetchingQueryRun`)
 identifier and shared by every reference fetch and the root rows, would remove it at the cost of a
 map per call; it is not taken (question 12, decided).
 
-`Fetch` of a **collection** is refused by `Fetch` itself, with `InvalidOperationException`, for the
-first version: the collection fetch fills bags of the session's loaders and stitches children
-through tracked owners (`CollectionFetch<TChild>`, `ICollectionSource.FetchChildren`), and a filled
-bag in an entity whose collection changes are never written invites the wrong expectation. Allowing
-it (a filled detached bag) is not done in the first version (question 4, decided).
+*Note (2026-12-17, `#139`):* the slice 3 collection-fetch refusal was replaced by
+`StatelessCollectionFetch` (criteria collection `Fetch`, inverse and key-owning), `EntityModel`
+passing `CollectionSupportOf` to `AssociationLoaders.Stateless`, and `CollectionLoader.IsReadOnly` /
+`PersistentBag` mutator guards making fetched bags read-only (while leaving slice 3's unfetched
+loader behaviour intact); `IStatelessSession` and the write source/elements now take
+`IEnumerable<TEntity>` instead of `IReadOnlyCollection<TEntity>`.
+
+`Fetch` of a **collection** was refused in the first version and is now allowed (see *Collections*
+and *Fetch* above).
 
 **Native SQL.** `CreateSQLQuery(...).AddEntity<T>()` hydrates untracked; an `AddEntity(EntityRefresh)`
 value is accepted and has no effect, since no tracked instance exists to refresh. Projections,
@@ -1049,8 +1106,8 @@ where there is one):
 | `Insert` of a key-owning collection's child | `InvalidOperationException` | "'{Child}' is the child of the key-owning collection '{Owner}.{collection}' (ADR-0019): its owner's key is not part of the entity, so a stateless session cannot insert it. Insert it through its owner's collection in an ISession." |
 | `Update` of an entity with nothing to update | `InvalidOperationException` | "'{Entity}' has no column a stateless update can set: its columns are its key and tenant, and it has no version." |
 | `Update` of an entity mapped `Mutable(false)` (ADR-0032) | `InvalidOperationException` | "'{Entity}' is mapped Mutable(false): its rows are never updated." |
-| Reading, or adding to, a collection of an entity it read | `LazyInitializationException` | "Could not load the {Child} collection '{collection}' of {Owner} '{id}': it was read by a stateless session, which never loads collections. Read the children with a query of their own." |
-| `Fetch` of a collection on its criteria | `InvalidOperationException` | "A stateless session does not fetch collections: '{Owner}.{collection}'. Fetch references only, and read the children with a query of their own." |
+| Reading, or mutating, an unfetched collection of an entity it read | `LazyInitializationException` | "Could not load the {Child} collection '{collection}' of {Owner} '{id}': it was read by a stateless session, which never loads collections lazily. Fetch the collection in the query or read the children with a query of their own." |
+| Mutating a collection fetched by a stateless session (`Add`, `Insert`, `Remove`, `RemoveAt`, `Clear`, indexer setter) | `InvalidOperationException` | "Cannot modify the {Child} collection '{collection}' of {Owner} '{id}': it was fetched by a stateless session, which never writes collection changes." |
 | `Get` or `Refresh` with `LockMode.Force` | `InvalidOperationException` | "LockMode.Force increments the version of an entity a session tracks; a stateless session tracks none. Update the entity instead." |
 | A lock without a transaction of the session | `InvalidOperationException` | `LockTransactionRule`'s existing message |
 | `Refresh` of a missing or invisible row | `ObjectNotFoundException` | a dedicated internal message: "No '{Entity}' with identifier '{id}' exists, or it is not visible to this session: it cannot be refreshed." (distinct from the dangling-reference message) |
@@ -1077,13 +1134,13 @@ where there is one):
 7. **Reading a collection of a stateless entity throws `LazyInitializationException`** with a
    message of its own (**pinned**: NHibernate throws the same exception on the first read or `Add`,
    with its generic "no session or session was closed" text).
-8. **A collection fetch is refused** (question 4). NHibernate allows it (**pinned**: in a criteria
-   with `SelectMode.Fetch` and in an HQL `join fetch`, and the collection comes back initialized
-   with its children; a many-to-one fetched the same way is the real target, not a proxy). The owner
-   decided question 4 on 2026-12-11 on the recommended default, before the reference test observed
-   NHibernate's behaviour, so that decision did not weigh this difference. The refusal is kept (a
-   filled bag in an entity whose collection changes are never written invites the wrong
-   expectation, Decision 5) and stays open to the owner's review.
+8. **Collection `Fetch` returns a read-only bag.** In the initial version (2026-12-11), collection
+   `Fetch` was refused; on 2026-12-17 (`#139`) the owner amended Question 4 to allow collection
+   `Fetch` in criteria (`SelectMode.Fetch` parity; Torpor has no HQL, Deviation 11), returning a
+   loaded collection. Where NHibernate 5.7.1 (**pinned**) returns a mutable detached
+   `PersistentGenericBag` whose changes are silently ignored unless explicitly saved, Torpor
+   returns a read-only `PersistentBag` (`IList<T>.IsReadOnly == true`) whose mutating members throw
+   `InvalidOperationException` so accidental collection edits never disappear silently.
 9. **`Refresh` of a missing row throws `ObjectNotFoundException`** (**pinned**: NHibernate throws
    `UnresolvableObjectException` itself, "No row with the given identifier exists", and not its
    subclass `ObjectNotFoundException`, for a row deleted after the read and for an instance that
@@ -1123,8 +1180,11 @@ where there is one):
 - A stateless `Update` writes every column: wider statements than `ISession`'s, and a `jsonb`
   document is serialized and sent on every update. That is the cost of having no snapshot, and the
   reason `ISession` stays the default for edits.
-- Instances read statelessly are plain objects with a detached bag in each collection field; the
-  bag throws on read. Code that walks an aggregate must fetch what it needs or query the children.
+- Instances read statelessly are plain objects with a `PersistentBag` in each collection field:
+  unfetched collections throw `LazyInitializationException` on read or mutation, and fetched
+  collections are initialized read-only bags whose mutating members throw
+  `InvalidOperationException`. Cascading writes or synchronising collection changes remains out of
+  scope.
 - Two session types in one scope means two connections; the guide's hosting page says when to use
   which.
 - After a rollback the instances a stateless session wrote may hold versions the rows do not
@@ -1144,7 +1204,11 @@ where there is one):
    **Decided** by the owner on 2026-12-11: the recommended default.
 4. **Collection fetch**: refused by `Fetch` (recommended for the first version), or allowed,
    filling a detached bag that never loads again and whose changes are never written?
-   **Decided** by the owner on 2026-12-11: the recommended default.
+   **Decided** by the owner on 2026-12-11: the recommended default. **Amended** by the owner on
+   2026-12-17 (`#139`): allowed in criteria, returning a loaded **read-only** collection whose reads,
+   `Count` and enumeration work and whose mutating members (`Add`, `Insert`, `Remove`, `RemoveAt`,
+   `Clear`, indexer setter) throw `InvalidOperationException` (inverse `OwnerReference` populated;
+   unfetched collections unchanged).
 5. **Key-owning children**: refuse their `Insert` (recommended), or add
    `Insert(child, owner, association)` that binds the owner's key from an owner the caller names?
    **Decided** by the owner on 2026-12-11: the recommended default.
@@ -1190,6 +1254,10 @@ where there is one):
 15. **Native SQL handler members**: `SqlQueryHandler.Complete` and `SqlQuery.IsPreparedBy` typed on
     the internal `IQueryOrigin` (recommended), or a stateless overload of each?
     **Decided** by the owner on 2026-12-11: the recommended default.
+16. **Cascade and synchronising a collection** (added 2026-12-17, `#139`): should `IStatelessSession`
+    cascade writes from or synchronise changes to a collection (inserting new children and deleting
+    removed ones)? Both require a snapshot (the unit of work this session avoids) and inserting the
+    child of a key-owning collection stays refused. **Open**, out of scope for `#139`.
 
 ## Test plan
 
@@ -1225,8 +1293,11 @@ where there is one):
   `null` elements, all-or-nothing in memory; `Get` twice gives two instances and two statements;
   `Refresh` with and without a lock; references hydrated `Unloaded`, a reference `Fetch` sharing one
   target per key within a call, and two associations to one type giving two instances (Decision 5);
-  a detached bag throwing on read and on `Add`, `LazyInitializationException`'s message; collection
-  `Fetch` refused; native `AddEntity` with every `EntityRefresh` value; no flush before a criteria
+  an unfetched bag throwing `LazyInitializationException` on read and mutation; collection `Fetch`
+  loading read-only bags (inverse, key-owning, 1 owner scalar and 2+ owners array, tenanted, empty
+  collection, every mutating member throwing `InvalidOperationException`, `ISession` receiving a
+  fetched instance); `…Multiple` accepting `IList<T>`, lazy `IEnumerable<T>` enumerated once, and
+  empty sequences; native `AddEntity` with every `EntityRefresh` value; no flush before a criteria
   or native statement; locks need a transaction, `Force` refused; tenancy (row verification, fill on
   insert, foreign tenant refused on every write); `Insert` refusing a loaded reference target whose
   tenant is unset; `Update` of a `Mutable(false)` entity refused; opening through the factory and
@@ -1248,8 +1319,10 @@ where there is one):
   `InsertMultiple`; a paged read and `UpdateMultiple` of every row; a stale update between two
   sessions; an `xmin` entity inserted and updated statelessly; an entity with a null converted counter
   or a nullable converted `xmin` inserted and then updated, in the same session and in another; a
-  tenant-scoped import; a stateless
-  session over a supplied connection and transaction; a rollback and re-read.
+  tenant-scoped import; a stateless session over a supplied connection and transaction; a rollback
+  and re-read; collection `Fetch` (1 owner scalar, several owners array, mutators throwing,
+  tenanted isolation, and `ISession` hand-off); and `UpdateMultiple` over `IList<T>` (`order.Lines`)
+  and a lazy `IEnumerable<T>` enumerated once.
 - **Allocation tests** (`tests/Torpor.Allocations.Tests`, exact bytes, both target frameworks):
   `StatelessAllocationTests.ListAllocatesNoEntryPerRow`: `Query<Order>().List()` of N orders in a
   stateless session allocates the entities, their detached bags and the list, and no entry,
@@ -1270,8 +1343,9 @@ where there is one):
   including `NHibernateOrderWrites`, `StatelessUpdateLoadedBenchmarks`, and
   `*StatelessUpdateLoaded*`.)
 - **Guide**: `sessions.md` (a section "Stateless sessions": when to use one, immediate writes,
-  aliasing, with reference equality not guaranteed even within one call, rollback and re-read),
-  `queries.md` (the table of query styles gains "stateless: untracked, no lazy collections"), the
+  `IEnumerable<T>` multiple calls, read-only collection `Fetch`, `ISession` hand-off, aliasing with
+  reference equality not guaranteed even within one call, rollback and re-read),
+  `queries.md` (the table of query styles gains "stateless: untracked, no lazy loading"), the
   hosting page, `diagnostics-reference.md` for the runtime errors.
 
 ## Slices
@@ -1311,3 +1385,7 @@ This ADR landed after #87 (the internal messages of `LazyInitializationException
    PostgreSQL scenarios (JIT and AOT), the allocation tests, the benchmark classes (measured in
    [benchmark note 0019](../benchmarks/0019-stateless-session.md)), the guide pages, and
    specification §8 item 5 marked as implemented here.
+7. **Follow-up (`#139`, 2026-12-17).** **Planned** (Decisions 4, 5, and 9 above): criteria
+   collection `Fetch` returning loaded read-only bags over `StatelessCollectionLoader`, `ISession`
+   hand-off documented and tested, and `…Multiple` accepting `IEnumerable<TEntity>` with single
+   enumeration and zero-overhead counted fast paths.
