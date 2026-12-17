@@ -104,6 +104,6 @@ jobs:
           dotnet-version: ${{ env.SECONDARY_DOTNET_VERSION }}
 
       # Publishes both as Native AOT (no IL diagnostics allowed) and runs the binaries against
-      # scripts/test-npgsql-aot.sh's pinned container. The pre-commit hook runs the same script.
+      # scripts/test-npgsql-aot.sh's pinned container.
       - name: Publish and run Npgsql scenarios and Ordering sample (Native AOT)
         run: scripts/test-npgsql-aot.sh

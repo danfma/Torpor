@@ -8,12 +8,13 @@
   `ReadOnlyAllocationTests.ReadOnlyFetchSavesTheSnapshotOfEachChild` and the statement-log pins)
   fail in Debug. Run it with `dotnet test --project tests/Torpor.Allocations.Tests -c Release`.
   CI runs `dotnet test --solution Torpor.slnx -c Release`, which is the command to use to match it.
-- `scripts/test-npgsql-aot.sh` publishes the PostgreSQL scenarios and
-  `samples/Ordering/Ordering.App` as Native AOT, fails on any IL diagnostic and runs both against
-  `TORPOR_TEST_PG`, or against a throwaway container using the digest-pinned `postgres:18-alpine`
-  image defined in that script (kept in step with `PostgresContainer.Image` and
-  `ReferenceDatabase.Image`, verified by `scripts/check-postgres-image.sh`). CI's `npgsql-aot` job
-  runs the same script.
+- CI's `npgsql-aot` job (required on `main`) and `aot-spikes` job cover Native AOT compilation
+  routinely. `scripts/test-npgsql-aot.sh` remains available for optional runs: it publishes the
+  PostgreSQL scenarios and `samples/Ordering/Ordering.App` as Native AOT, fails on any IL
+  diagnostic and runs both against `TORPOR_TEST_PG`, or against a throwaway container using the
+  digest-pinned `postgres:18-alpine` image defined in that script (kept in step with
+  `PostgresContainer.Image` and `ReferenceDatabase.Image`, verified by
+  `scripts/check-postgres-image.sh`).
 - PostgreSQL scenarios run in parallel against one shared database: filter queries by the
   scenario's own identifiers or keys, and when an assertion compares whole-table queries, read
   them in a single `REPEATABLE READ` snapshot.
@@ -22,13 +23,9 @@
   `samples/Ordering/Ordering.App/Ordering.App.csproj` does:
   `<InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>`.
   Without it, an `AliasToBean<T>()` call fails with `CS9137`.
-- The Husky.Net hooks install on the first local build:
-  - `commit-msg` checks Conventional Commits;
-  - `pre-commit` runs `scripts/test-npgsql-aot.sh` when the staged files touch `src/`, `samples/`,
-    `tests/Torpor.Npgsql*`, `tests/Torpor.Testing.*`, the script, the hook itself or the build files
-    (`Directory.Build.props`, `Directory.Packages.props`, `global.json`, `Torpor.slnx`). It builds
-    the working tree, not the staged snapshot. It fails if neither Docker nor `TORPOR_TEST_PG` is
-    available; `git commit --no-verify` is the explicit way to skip it.
+- The Husky.Net `commit-msg` hook installs on the first local build and checks Conventional Commits
+  via `scripts/check-commit-message.sh`. Native AOT compilation is covered by CI (`npgsql-aot` and
+  `aot-spikes`) rather than a pre-commit hook.
 
 ## Run the sample
 
@@ -59,9 +56,11 @@ docker rm -f torpor-sample
 
 `scripts/test-cloud.sh` runs the Release solution suite (`dotnet build` and
 `dotnet test --solution Torpor.slnx -c Release`, including `Torpor.Allocations.Tests` on `net10.0`
-and `net11.0` and the PostgreSQL Testcontainers suites), `scripts/test-npgsql-aot.sh`, and
-`scripts/test-aot-spikes.sh` on a throwaway Docker cloud sandbox (`sbx`, signed in via `sbx login`),
-avoiding local Docker and full suite runs.
+and `net11.0` and the PostgreSQL Testcontainers suites) and optional Native AOT suites
+(`scripts/test-npgsql-aot.sh` and `scripts/test-aot-spikes.sh`) on a throwaway Docker cloud sandbox
+(`sbx`, signed in via `sbx login`), avoiding local Docker and full suite runs. Native AOT
+compilation is covered routinely by CI's `npgsql-aot` and `aot-spikes` jobs, so `--no-aot` is the
+normal option for verification runs and running the AOT steps in the script is optional.
 
 - **Tests committed `HEAD` only:** the sandbox receives a `git archive` of `HEAD` (pass
   `--repo PATH` for another worktree); uncommitted working-tree edits are ignored.
@@ -70,12 +69,13 @@ avoiding local Docker and full suite runs.
   (default `1h`).
 - **Results location:** logs (`test.log`) and `TestResults` land in
   `TestResults/cloud/<sandbox name>/` under the target repository (git-ignored).
-- **Selected runs:** `--no-aot` skips the Native AOT scripts, `--aot-only` runs only
-  `scripts/test-npgsql-aot.sh` and `scripts/test-aot-spikes.sh`, and
-  `--project PATH [-- <dotnet test args>]` runs a single project instead of `Torpor.slnx`.
+- **Selected runs:** `--no-aot` skips the Native AOT scripts (recommended for routine verification,
+  leaving AOT to CI), `--aot-only` runs only `scripts/test-npgsql-aot.sh` and
+  `scripts/test-aot-spikes.sh`, and `--project PATH [-- <dotnet test args>]` runs a single project
+  instead of `Torpor.slnx`.
 
 ```sh
-scripts/test-cloud.sh
+scripts/test-cloud.sh --no-aot
 scripts/test-cloud.sh --no-aot --project tests/Torpor.Tests
 scripts/test-cloud.sh --aot-only --size medium
 ```
@@ -107,7 +107,7 @@ Causes of exit code `1`:
 
 ### Pinned sandbox and test dependencies
 
-These pins ensure test and benchmark runs are reproducible across CI, local hooks, and throwaway
+These pins ensure test and benchmark runs are reproducible across CI, local runs, and throwaway
 sandboxes, and fail closed if an upstream installer changes unexpectedly:
 
 - **`dotnet-install.sh` SHA-256 (`SBX_DOTNET_INSTALL_SHA256` in `scripts/lib/sbx-cloud.sh`):**

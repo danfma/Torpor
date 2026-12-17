@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Publishes the Npgsql scenarios (tests/Torpor.Npgsql.AotTests) and the Ordering sample
 # (samples/Ordering/Ordering.App) as Native AOT, fails on any IL diagnostic, and runs both native
-# binaries against the same PostgreSQL database. Used by the npgsql-aot CI job and the
-# pre-commit hook. Usage: scripts/test-npgsql-aot.sh
+# binaries against the same PostgreSQL database. Used by the npgsql-aot CI job and (optionally)
+# scripts/test-cloud.sh. Usage: scripts/test-npgsql-aot.sh
 #
 # Database: TORPOR_TEST_PG when set; otherwise a throwaway digest-pinned container on a free port,
 # removed on exit, also on failure. It is not started with --rm, so a container that dies during
