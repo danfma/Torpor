@@ -190,6 +190,7 @@ internal sealed class StatelessCollectionFetch<TChild>(
     private (DbCommand Command, KeyBatch Keys) PrepareBatch()
     {
         var collector = new KeyCollector(binder, selects.ForeignKey.Count);
+
         var command = PrepareCommand(
             (selects, binder, childReader, _owners, collector),
             static (cmd, state) =>

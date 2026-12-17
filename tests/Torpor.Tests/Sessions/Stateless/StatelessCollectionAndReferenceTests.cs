@@ -16,9 +16,10 @@ namespace Torpor.Tests.Sessions.Stateless;
 
 /// <summary>
 /// Collections and references on entities read through a stateless session (ADR-0033, Decision 5):
-/// collections carry detached uninitialized bags that refuse loading with Decision 9's message and
-/// can rebind into a tracked session; many-to-one references hold unloaded keys and may be
-/// fetched per association without session caching.
+/// unfetched collections carry detached uninitialized bags that refuse loading with Decision 9's
+/// message, fetched collections come back initialized and read-only, both can rebind into a tracked
+/// session, and many-to-one references hold unloaded keys and may be fetched per association
+/// without session caching.
 /// </summary>
 public sealed class StatelessCollectionAndReferenceTests
 {
@@ -474,6 +475,28 @@ public sealed class StatelessCollectionAndReferenceTests
         await Assert.That(hydrated).Count().IsEqualTo(1);
         await Assert.That(LazyCollections.IsInitialized(((Crate)hydrated[0]).Slats)).IsFalse();
 
+        // Reverse order (collection before failing reference): collection still stays uninitialized.
+        var reverseHydrated = PersistenceLog.CaptureHydrated();
+
+        world.ReturnsCrates((2, "c2", 1, 999));
+        world.ReturnsSlats((51, "s51", 2));
+        world.ReturnsNoRows("id", "name");
+
+        await Assert
+            .That(async () =>
+                await session
+                    .Query<Crate>()
+                    .Fetch(CrateAssociations.Slats)
+                    .Fetch(CrateAssociations.Depot)
+                    .List(api)
+            )
+            .Throws<ObjectNotFoundException>();
+
+        await Assert.That(reverseHydrated).Count().IsEqualTo(1);
+        await Assert
+            .That(LazyCollections.IsInitialized(((Crate)reverseHydrated[0]).Slats))
+            .IsFalse();
+
         // Both succeed together, then Refresh leaves the fetched read-only collection untouched.
         world.ReturnsCrates((1, "c1", 1, 10));
         world.ReturnsDepots((10, "Hub"));
@@ -507,13 +530,18 @@ public sealed class StatelessCollectionAndReferenceTests
         SessionApi api
     )
     {
-        // Global session refuses tenanted child before root SQL runs.
+        // Global session refuses tenanted query and collection fetch before root SQL runs.
         var tenantedWorld = new StatelessWorld(tenanted: true);
 
         await using (var global = tenantedWorld.OpenGlobal())
         {
             await Assert
-                .That(async () => await global.Query<TenantBasket>().List(api))
+                .That(async () =>
+                    await global
+                        .Query<TenantBasket>()
+                        .Fetch(TenantBasketAssociations.Items)
+                        .List(api)
+                )
                 .Throws<InvalidOperationException>();
 
             await Assert.That(tenantedWorld.Texts).IsEmpty();

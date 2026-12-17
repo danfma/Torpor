@@ -129,7 +129,8 @@ internal sealed class PureList<T>(List<T> items, int? reported = null) : IList<T
 internal sealed class LazySequence<T>(
     List<T> items,
     int? faultAfter = null,
-    Exception? failure = null
+    Exception? failure = null,
+    bool faultOnCurrent = false
 ) : IEnumerable<T>
 {
     public int Enumerations { get; private set; }
@@ -142,7 +143,7 @@ internal sealed class LazySequence<T>(
     {
         Enumerations++;
 
-        return new Enumerator(this, items, faultAfter, failure);
+        return new Enumerator(this, items, faultAfter, failure, faultOnCurrent);
     }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
@@ -151,12 +152,16 @@ internal sealed class LazySequence<T>(
         LazySequence<T> owner,
         List<T> items,
         int? faultAfter,
-        Exception? failure
+        Exception? failure,
+        bool faultOnCurrent
     ) : IEnumerator<T>
     {
         private int _index = -1;
 
-        public T Current => items[_index];
+        public T Current =>
+            faultOnCurrent && faultAfter is { } limit && _index == limit
+                ? throw failure ?? new FormatException("The lazy enumerator failed on Current.")
+                : items[_index];
 
         object IEnumerator.Current => Current!;
 
@@ -164,7 +169,7 @@ internal sealed class LazySequence<T>(
         {
             var next = _index + 1;
 
-            if (faultAfter is { } limit && next == limit)
+            if (faultAfter is { } limit && !faultOnCurrent && next == limit)
             {
                 throw failure ?? new FormatException("The lazy enumerator broke.");
             }

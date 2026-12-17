@@ -131,6 +131,7 @@ public sealed class AssociationLoaders : ICollectionLoaders
 
         var edge = EdgeFor<TChild>(index);
         var loader = StatelessCollection<TChild>(support.OwnerKey, index);
+
         var selects = new FetchSelects(
             support.Selects[index],
             support.ArraySelects[index],

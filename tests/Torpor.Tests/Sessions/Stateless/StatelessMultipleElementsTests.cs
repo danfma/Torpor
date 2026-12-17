@@ -824,6 +824,25 @@ public sealed class StatelessMultipleElementsTests
     }
 
     [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task EverythingRentedIsReturnedAndClearedWhenSecondElementCurrentThrows(
+        SessionApi api
+    )
+    {
+        var observed = await Task.Factory.StartNew(
+            () => RunSecondElementCurrentFailureAndRent(api),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default
+        );
+
+        await Assert.That(observed.Idle).IsTrue();
+        await Assert.That(observed.BucketReturned).IsTrue();
+        await Assert.That(observed.BucketCleared).IsTrue();
+    }
+
+    [Test]
     [MatrixDataSource]
     public async Task EverythingRentedIsReturnedAndClearedAfterSuccessFailureAndSendingNothing(
         [Matrix(
@@ -1007,6 +1026,48 @@ public sealed class StatelessMultipleElementsTests
             returnedSmall.All(element => element is null),
             ReferenceEquals(returnedLarge, seededLarge),
             returnedLarge.All(element => element is null)
+        );
+    }
+
+    private static (
+        bool Idle,
+        bool BucketReturned,
+        bool BucketCleared
+    ) RunSecondElementCurrentFailureAndRent(SessionApi api)
+    {
+        var world = new StatelessWorld(batching: WriteBatching.InTransaction);
+
+        using var session = world.Open();
+
+        var source = ((StatelessSession)session).WritesOf<Tote>();
+        var sequence = new LazySequence<Tote>(
+            StatelessInventory.Totes(3),
+            faultAfter: 1,
+            new FormatException("Current failed on second element."),
+            faultOnCurrent: true
+        );
+
+        var seeded = ArrayPool<Tote>.Shared.Rent(16);
+
+        ArrayPool<Tote>.Shared.Return(seeded, clearArray: true);
+
+        try
+        {
+            session.Run(api, ManyWrites.Update, sequence).AsTask().GetAwaiter().GetResult();
+        }
+        catch (FormatException)
+        {
+            // Expected when Current throws after MoveNext on element index 1.
+        }
+
+        var returned = ArrayPool<Tote>.Shared.Rent(16);
+
+        ArrayPool<Tote>.Shared.Return(returned, clearArray: true);
+
+        return (
+            source.IsIdle,
+            ReferenceEquals(returned, seeded),
+            returned.All(element => element is null)
         );
     }
 

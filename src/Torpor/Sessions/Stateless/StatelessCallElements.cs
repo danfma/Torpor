@@ -43,19 +43,27 @@ internal struct StatelessCallElements<TEntity>
     /// </summary>
     /// <param name="entities">The caller's collection.</param>
     /// <param name="count">The number of elements, as the collection reported it when the call began.</param>
+    /// <returns>The number of elements held.</returns>
     /// <exception cref="InvalidOperationException">
     /// The collection reported a negative number of elements, or enumerated another number than it
     /// reported.
     /// </exception>
-    public void Hold(IEnumerable<TEntity> entities, int count)
+    public int Hold(IEnumerable<TEntity> entities, int count)
     {
         if (count < 0)
         {
             throw ReportedNegative(count);
         }
 
+        if (count == 0)
+        {
+            return 0;
+        }
+
         _rented = Copy(entities, count);
         _count = count;
+
+        return count;
     }
 
     /// <summary>
@@ -87,11 +95,11 @@ internal struct StatelessCallElements<TEntity>
         var rented = ArrayPool<TEntity>.Shared.Rent(16);
         var count = 2;
 
-        rented[0] = first;
-        rented[1] = enumerator.Current;
-
         try
         {
+            rented[0] = first;
+            rented[1] = enumerator.Current;
+
             while (enumerator.MoveNext())
             {
                 if (count == rented.Length)
