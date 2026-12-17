@@ -1,82 +1,54 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
-using System.Text.RegularExpressions;
-using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.ConsoleArguments;
+using BenchmarkDotNet.Loggers;
+using BenchmarkDotNet.Running;
 
 namespace Torpor.Benchmarks.Reporting;
 
 /// <summary>
-/// Whether the arguments of a run select a benchmark of some classes, for what must happen only
-/// before they run: no filter selects every benchmark, an information request (<c>--list</c>,
-/// <c>--info</c>) runs none, and a filter selects those its glob patterns match (<c>*</c> and
-/// <c>?</c>, case-insensitive, as BenchmarkDotNet's) in the full name of a benchmark, which this also
-/// matches against the class's name and the class's full name. It errs on the side of selecting: a
-/// check that runs when it need not costs time, one that is skipped leaves benchmarks unverified.
+/// Whether a run selects a benchmark of some classes, for what must happen only before they run:
+/// the arguments are parsed by BenchmarkDotNet's own parser and its filters are applied to the
+/// benchmark cases of those classes, so every form it accepts (a glob on the name, on the
+/// parameters, a category, an attribute) selects what it selects when the run starts. An information
+/// request (<c>--list</c>, <c>--info</c>) runs none. When the arguments cannot be parsed, or the
+/// cases cannot be built, the answer is yes: a check that runs when it need not costs time, one that
+/// is skipped leaves benchmarks unverified.
 /// </summary>
 public static class BenchmarkSelection
 {
-    private const string FilterOption = "--filter";
-    private const string FilterShortOption = "-f";
-
     /// <summary>Whether a run with <paramref name="args"/> runs a benchmark of one of <paramref name="classes"/>.</summary>
-    public static bool Includes(IReadOnlyList<string> args, params Type[] classes)
+    /// <param name="args">The arguments of the host.</param>
+    /// <param name="classes">The benchmark classes.</param>
+    /// <returns><see langword="true"/> when one runs, or when that cannot be told.</returns>
+    public static bool Includes(IReadOnlyList<string> args, IEnumerable<Type> classes)
     {
         if (InformationRequest.Matches(args))
         {
             return false;
         }
 
-        var patterns = PatternsOf(args);
-
-        return patterns.Count == 0
-            || classes
-                .SelectMany(NamesOf)
-                .Any(name => patterns.Any(pattern => Glob(pattern).IsMatch(name)));
-    }
-
-    private static List<string> PatternsOf(IReadOnlyList<string> args)
-    {
-        var patterns = new List<string>();
-
-        for (var index = 0; index < args.Count; index++)
+        try
         {
-            var argument = args[index];
+            var (isSuccess, config, _) = ConfigParser.Parse([.. args], NullLogger.Instance);
 
-            if (argument.StartsWith(FilterOption + "=", StringComparison.OrdinalIgnoreCase))
+            if (!isSuccess || config is null)
             {
-                patterns.Add(argument[(FilterOption.Length + 1)..]);
+                return true;
             }
-            else if (
-                argument.Equals(FilterOption, StringComparison.OrdinalIgnoreCase)
-                || argument.Equals(FilterShortOption, StringComparison.OrdinalIgnoreCase)
-            )
-            {
-                patterns.AddRange(args.Skip(index + 1).TakeWhile(next => !next.StartsWith('-')));
-            }
+
+            var filters = config.GetFilters().ToList();
+
+            return classes
+                .SelectMany(type =>
+                    BenchmarkConverter.TypeToBenchmarks(type, config).BenchmarksCases
+                )
+                .Any(benchmark => filters.All(filter => filter.Predicate(benchmark)));
         }
-
-        return patterns;
+        catch (Exception)
+        {
+            return true;
+        }
     }
-
-    private static IEnumerable<string> NamesOf(Type benchmarkClass) =>
-        benchmarkClass
-            .GetMethods()
-            .Where(method => method.IsDefined(typeof(BenchmarkAttribute)))
-            .SelectMany(method =>
-                new[]
-                {
-                    $"{benchmarkClass.FullName}.{method.Name}",
-                    $"{benchmarkClass.Name}.{method.Name}",
-                    benchmarkClass.FullName!,
-                    benchmarkClass.Name,
-                }
-            );
-
-    private static Regex Glob(string pattern) =>
-        new(
-            "^" + Regex.Escape(pattern).Replace("\\*", ".*").Replace("\\?", ".") + "$",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
-        );
 }

@@ -160,17 +160,22 @@ public sealed class OrderStores : IDisposable
             factory => new NHibernateOrderStore(factory)
         );
 
-    public void OpenNHibernateStateless() =>
+    public void OpenNHibernateStateless(bool generateStatistics = false) =>
         NHibernateStateless = Own(
-            OrderHibernateMapping.BuildStatelessWriteFactory(_connectionString, null),
+            OrderHibernateMapping.BuildStatelessWriteFactory(
+                _connectionString,
+                null,
+                generateStatistics
+            ),
             factory => new NHibernateOrderWrites(factory, null)
         );
 
-    public void OpenNHibernateStatelessBatched() =>
+    public void OpenNHibernateStatelessBatched(bool generateStatistics = false) =>
         NHibernateStatelessBatched = Own(
             OrderHibernateMapping.BuildStatelessWriteFactory(
                 _connectionString,
-                NHibernateOrderWrites.BatchSize
+                NHibernateOrderWrites.BatchSize,
+                generateStatistics
             ),
             factory => new NHibernateOrderWrites(factory, NHibernateOrderWrites.BatchSize)
         );

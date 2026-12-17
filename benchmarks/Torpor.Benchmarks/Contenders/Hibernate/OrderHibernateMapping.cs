@@ -79,12 +79,22 @@ public static class OrderHibernateMapping
     /// </summary>
     /// <param name="connectionString">The database; NHibernate opens its own Npgsql connections.</param>
     /// <param name="batchSize">The batch size, or <see langword="null"/> to leave NHibernate unbatched.</param>
+    /// <param name="generateStatistics">
+    /// Whether the factory counts what it prepares, which the host's check reads to prove a batch is
+    /// sent; never for a measured contender, whose time it would change.
+    /// </param>
     public static ISessionFactory BuildStatelessWriteFactory(
         string connectionString,
-        short? batchSize
-    ) => Build(connectionString, WriteMapping, batchSize);
+        short? batchSize,
+        bool generateStatistics = false
+    ) => Build(connectionString, WriteMapping, batchSize, generateStatistics);
 
-    private static ISessionFactory Build(string connectionString, string mapping, short? batchSize)
+    private static ISessionFactory Build(
+        string connectionString,
+        string mapping,
+        short? batchSize,
+        bool generateStatistics = false
+    )
     {
         var configuration = new Configuration();
 
@@ -103,6 +113,11 @@ public static class OrderHibernateMapping
         if (batchSize is not null)
         {
             configuration.SetProperty(Environment.BatchVersionedData, "true");
+        }
+
+        if (generateStatistics)
+        {
+            configuration.SetProperty(Environment.GenerateStatistics, "true");
         }
 
         configuration.AddXmlString(mapping);

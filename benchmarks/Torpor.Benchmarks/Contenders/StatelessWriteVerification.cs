@@ -17,12 +17,15 @@ namespace Torpor.Benchmarks.Contenders;
 /// (each pointing to a customer): an insert stores the same row in every column, read back whole; a
 /// failing last statement leaves nothing of the earlier ones and fails with a unique violation
 /// (<c>23505</c>), so the call commits once; an update sends one <c>UPDATE</c> per order (counted by
-/// <see cref="UpdateAudit"/>) after the stored row was changed by SQL in every column but the
-/// version, and the row read back shows what the call sent: the contenders with no snapshot restore
-/// every column, the tracked session leaves the ones it did not change; and an update after another
-/// writer moved one row's version on fails with the library's stale exception and changes none. The
-/// count crosses NHibernate's batch size, so a batched contender sends a full batch and a partial
-/// one. It leaves the table vacuumed, since it writes tens of thousands of rows the other benchmarks
+/// <see cref="UpdateAudit"/>) after the stored rows were changed by SQL in every column but the key
+/// and the version, and the row read back shows what the call sent: the contenders with no snapshot
+/// restore every column, the tracked session leaves the ones it did not change; and an update after
+/// another writer moved one row's version on fails with the library's stale exception and changes
+/// none. The count crosses NHibernate's batch size. For the updates, NHibernate's own count of the
+/// statements it prepared shows that its batched contender sends them in batches and its other one
+/// one by one. Nothing here shows that NHibernate batches its inserts (it prepares one statement
+/// either way), or how Torpor groups its writes (its unit tests do).
+/// It leaves the table vacuumed, since it writes tens of thousands of rows the other benchmarks
 /// read past.
 /// </summary>
 public static class StatelessWriteVerification
@@ -41,8 +44,8 @@ public static class StatelessWriteVerification
                   version::text, total_amount::text, total_currency, coalesce(customer_id::text, '∅'))
         """;
 
-    // What the SQL does to a stored row before an update: every column but the key, the number and
-    // the version.
+    // What the SQL does to a stored row before an update: every column but the key and the version.
+    private const string TamperedNumber = "bench-insert-tampered";
     private const string TamperedPlacedAt = "2026-01-02T03:04:05";
 
     private static readonly string Customer = SeedChildren.CustomerIdAt(1).Value.ToString();
@@ -53,15 +56,15 @@ public static class StatelessWriteVerification
         $"{NewOrders.Number}|draft|{OrderNotes.First}|{Nothing}|1|99.9|BRL|{Customer}";
 
     private static readonly string UpdatedOverTheTamperedRow =
-        $"{NewOrders.Number}|placed|{OrderNotes.First}|{TamperedPlacedAt}|1|1.5|USD|{Nothing}";
+        $"{TamperedNumber}|placed|{OrderNotes.First}|{TamperedPlacedAt}|1|1.5|USD|{Nothing}";
 
     public static async Task RunAsync(string connectionString)
     {
         using var stores = new OrderStores(connectionString);
 
         stores.OpenTorpor();
-        stores.OpenNHibernateStateless();
-        stores.OpenNHibernateStatelessBatched();
+        stores.OpenNHibernateStateless(generateStatistics: true);
+        stores.OpenNHibernateStatelessBatched(generateStatistics: true);
 
         var contenders = ContendersOf(stores);
 
@@ -91,6 +94,17 @@ public static class StatelessWriteVerification
         finally
         {
             BenchmarkDatabase.DeleteInsertedOrders(connectionString);
+            await using (
+                var tampered = dataSource.CreateCommand("DELETE FROM orders WHERE number = $1")
+            )
+            {
+                tampered.Parameters.Add(
+                    new NpgsqlParameter<string> { TypedValue = TamperedNumber }
+                );
+
+                await tampered.ExecuteNonQueryAsync();
+            }
+
             BenchmarkDatabase.VacuumOrders(connectionString);
         }
     }
@@ -168,10 +182,13 @@ public static class StatelessWriteVerification
         var orders = OrdersWithACustomer(Count);
 
         await StoredOrders.InsertAsync(connectionString, orders);
-        await TamperAsync(dataSource);
+        await TamperAsync(dataSource, orders);
 
         var run = await contender.PrepareUpdate(orders);
+        var prepared = contender.Prepared();
         var updates = await audit.CountAsync(run);
+
+        ExpectBatching(contender, contender.Prepared() - prepared, "an update");
 
         if (updates != Count)
         {
@@ -239,17 +256,37 @@ public static class StatelessWriteVerification
         );
     }
 
-    /// <summary>Changes, by SQL, every column of the stored orders an update can send but the version.</summary>
-    private static async Task TamperAsync(NpgsqlDataSource dataSource)
+    /// <summary>Changes, by SQL, every column of the stored orders an update can send but the key and the version.</summary>
+    private static async Task TamperAsync(NpgsqlDataSource dataSource, Order[] orders)
     {
         await using var command = dataSource.CreateCommand(
-            $"UPDATE orders SET status = 'placed', placed_at = '{TamperedPlacedAt}Z', "
-                + "total_amount = 1.5, total_currency = 'USD', customer_id = NULL WHERE number = $1"
+            $"UPDATE orders SET number = '{TamperedNumber}', status = 'placed', placed_at = '{TamperedPlacedAt}Z', "
+                + "total_amount = 1.5, total_currency = 'USD', customer_id = NULL WHERE id = ANY($1)"
         );
 
-        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = NewOrders.Number });
+        command.Parameters.Add(
+            new NpgsqlParameter<Guid[]> { TypedValue = [.. orders.Select(order => order.Id.Value)] }
+        );
 
         await command.ExecuteNonQueryAsync();
+    }
+
+    // For an update NHibernate prepares a statement for each write it sends one by one and a few for
+    // the batches it sends: the count it keeps tells which a contender did. Torpor's contenders keep
+    // no such count.
+    private static void ExpectBatching(Contender contender, long prepared, string operation)
+    {
+        switch (contender.Batches)
+        {
+            case Batching.Batched when prepared * 10 >= Count:
+                throw new InvalidOperationException(
+                    $"{contender.Library} prepared {prepared} statements for {Count} rows by {operation}: it does not send them in batches."
+                );
+            case Batching.OneByOne when prepared < Count:
+                throw new InvalidOperationException(
+                    $"{contender.Library} prepared {prepared} statements for {Count} rows by {operation}: it sends them in batches, and was to send them one by one."
+                );
+        }
     }
 
     private static async Task ExpectRowsAsync(
@@ -389,21 +426,31 @@ public static class StatelessWriteVerification
                 SendsEveryColumn: true,
                 IsStale: IsTorporStale
             ),
-            NHibernate("NHibernate stateless", stores.NHibernateStateless),
-            NHibernate("NHibernate stateless, batched", stores.NHibernateStatelessBatched),
+            NHibernate("NHibernate stateless", stores.NHibernateStateless, Batching.OneByOne),
+            NHibernate(
+                "NHibernate stateless, batched",
+                stores.NHibernateStatelessBatched,
+                Batching.Batched
+            ),
         ];
     }
 
     // NHibernate seeds a version it manages itself (1) where Torpor inserts the one the instance
     // holds (0): the same column, written once.
-    private static Contender NHibernate(string library, Hibernate.NHibernateOrderWrites writes) =>
+    private static Contender NHibernate(
+        string library,
+        Hibernate.NHibernateOrderWrites writes,
+        Batching batches
+    ) =>
         new(
             library,
             writes.InsertAsync,
             Changed(writes.UpdateAsync),
             InsertedVersion: 1,
             SendsEveryColumn: true,
-            IsStale: failure => failure is NHibernate.StaleStateException
+            IsStale: failure => failure is NHibernate.StaleStateException,
+            Batches: batches,
+            PreparedStatements: () => writes.PreparedStatements
         );
 
     private static bool IsTorporStale(Exception failure) =>
@@ -429,6 +476,18 @@ public static class StatelessWriteVerification
         Func<IReadOnlyList<Order>, Task<Func<Task>>> PrepareUpdate,
         int InsertedVersion,
         bool SendsEveryColumn,
-        Func<Exception, bool> IsStale
-    );
+        Func<Exception, bool> IsStale,
+        Batching Batches = Batching.Unchecked,
+        Func<long>? PreparedStatements = null
+    )
+    {
+        public long Prepared() => PreparedStatements?.Invoke() ?? 0;
+    }
+
+    private enum Batching
+    {
+        Unchecked,
+        OneByOne,
+        Batched,
+    }
 }

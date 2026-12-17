@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+using System.Reflection;
 using BenchmarkDotNet.Attributes;
 using Ordering.Domain.Orders;
 using Torpor.Benchmarks.Database;
@@ -53,6 +56,14 @@ public abstract class StatelessWriteBenchmarks : EndToEndBenchmarks
         BenchmarkDatabase.DeleteInsertedOrders(BenchmarkDatabase.ConnectionString);
         BenchmarkDatabase.VacuumOrders(BenchmarkDatabase.ConnectionString);
     }
+
+    /// <summary>The benchmark classes of <paramref name="assembly"/> that derive from this one.</summary>
+    /// <param name="assembly">The benchmark assembly.</param>
+    /// <returns>The classes, which the host's check of these benchmarks runs for.</returns>
+    public static IEnumerable<Type> ClassesOf(Assembly assembly) =>
+        assembly
+            .GetTypes()
+            .Where(type => !type.IsAbstract && type.IsSubclassOf(typeof(StatelessWriteBenchmarks)));
 
     /// <summary>Builds the orders of one invocation, with new identifiers and the version of a new order.</summary>
     protected static Order[] NewOrdersOf(int count) => Ordering.Benchmarks.NewOrders.Create(count);

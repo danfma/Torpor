@@ -15,6 +15,9 @@ namespace Torpor.Benchmarks.Contenders.Hibernate;
 /// </summary>
 public sealed class NHibernateOrderWrites(ISessionFactory factory, short? batchSize)
 {
+    /// <summary>Gets the statements the factory has prepared, when it was built to count them; else zero.</summary>
+    public long PreparedStatements => factory.Statistics.PrepareStatementCount;
+
     /// <summary>The batch size of the batched contender, as <c>adonet.batch_size</c> and <c>SetBatchSize</c>.</summary>
     public const short BatchSize = 1_000;
 
