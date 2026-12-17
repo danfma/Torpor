@@ -6,6 +6,7 @@ using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -181,7 +182,8 @@ internal abstract partial class EntityTracker<TEntity>
     : EntityTracker,
         IEntityStaging,
         ICascadeMembers<TEntity>,
-        IOwnerLinks<TEntity>
+        IOwnerLinks<TEntity>,
+        ITenantBinder
     where TEntity : class
 {
     protected EntityTracker(int flushRank)
@@ -506,7 +508,9 @@ internal abstract partial class EntityTracker<TEntity>
 /// <summary>The per-session state of one entity type, as <c>Get</c> sees it.</summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
 /// <typeparam name="TId">The identifier type.</typeparam>
-internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
+internal abstract class EntityTracker<TEntity, TId>
+    : EntityTracker<TEntity>,
+        IEntityIdentifier<TEntity, TId>
     where TEntity : class
     where TId : notnull, IEquatable<TId>
 {
@@ -701,7 +705,15 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     public override AssociationLoaders Loaders => _loaders;
 
-    public override void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
+    public override void BindTenant(ParameterSink sink) => Reader.BindTenant(sink);
+
+    /// <summary>
+    /// Gets the binding and tenant verification of this type's selects, composed from what the
+    /// tracker holds. Built where it is used, not kept in a field, for the same reason as
+    /// <see cref="Writer"/>.
+    /// </summary>
+    private EntityReader<TEntity, TId, TSnapshot, TPersistence, TOwnership> Reader =>
+        new(_statements, _ownership);
 
     /// <summary>
     /// Gets the binding and statements of this type's writes, composed from what the tracker holds.
@@ -784,48 +796,21 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         return true;
     }
 
-    public override void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder)
-    {
-        command.CommandText = _statements.SelectById;
-        var sink = new ParameterSink(command.Parameters, binder);
-
-        TPersistence.BindId(id, sink);
-        _ownership.Bind(sink);
-    }
+    public override void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder) =>
+        Reader.PrepareById(id, rowLock: null, command, binder);
 
     public override void PrepareSelectByKeys(
         IReadOnlyList<TId> keys,
         DbCommand command,
         IParameterBinder binder
-    )
-    {
-        // One value per key column: SelectByKeys reads a composite key through one array per leaf.
-        var collector = new KeyCollector(binder, TPersistence.Shape.KeyOrdinals.Length);
-
-        foreach (var key in keys)
-        {
-            TPersistence.BindId(key, collector.Sink());
-            collector.EndKey();
-        }
-
-        command.CommandText = _statements.SelectByKeys;
-        collector.BindArray(command.Parameters);
-        _ownership.Bind(new ParameterSink(command.Parameters, binder));
-    }
+    ) => Reader.PrepareByKeys(keys, command, binder);
 
     public override void PrepareSelectByIdLocked(
         TId id,
         SqlRowLock rowLock,
         DbCommand command,
         IParameterBinder binder
-    )
-    {
-        command.CommandText = _statements.SelectByIdLocked(rowLock);
-        var sink = new ParameterSink(command.Parameters, binder);
-
-        TPersistence.BindId(id, sink);
-        _ownership.Bind(sink);
-    }
+    ) => Reader.PrepareById(id, rowLock, command, binder);
 
     public override TEntity? Load(DbDataReader reader, TId requestedId, ReadMode mode)
     {
@@ -924,8 +909,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         out bool added
     )
     {
-        _ownership.VerifyRow(reader, columns);
-        var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
+        var id = Reader.ReadVerifiedId(reader, columns);
 
         if (_entries.TryFindIndex(id, out var index))
         {
@@ -947,8 +931,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         out int? stale
     )
     {
-        _ownership.VerifyRow(reader, columns);
-        var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
+        var id = Reader.ReadVerifiedId(reader, columns);
 
         if (!_entries.TryFindIndex(id, out var index))
         {
@@ -984,8 +967,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             ? open
             : throw new InvalidOperationException("No staging set is open for this query.");
 
-        _ownership.VerifyRow(reader, columns);
-        var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
+        var id = Reader.ReadVerifiedId(reader, columns);
 
         if (_entries.TryFindIndex(id, out var index))
         {
@@ -1409,8 +1391,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         out int index
     )
     {
-        _ownership.VerifyRow(reader, columns);
-        id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
+        id = Reader.ReadVerifiedId(reader, columns);
         index = default;
 
         return !EqualityComparer<TId>.Default.Equals(id, requestedId)
@@ -2269,15 +2250,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     private static InvalidOperationException AlreadyTracked(TId id) =>
         new(
             $"Another instance of '{typeof(TEntity).FullName}' with identifier '{id}' is already tracked by this session."
-        );
-
-    /// <summary>
-    /// A persistence that is not generated, or a converter that breaks its contract, can return a
-    /// null key; the identity map cannot hold one.
-    /// </summary>
-    private static InvalidOperationException NullKey() =>
-        new(
-            $"The key of a '{typeof(TEntity).FullName}' row was read as null by '{typeof(TPersistence).FullName}'."
         );
 
     private static EntryState StateWhileWriting(WriteKind kind) =>

@@ -64,7 +64,29 @@ public sealed class AssociationLoaders : ICollectionLoaders
     /// The entity has no collection at <paramref name="index"/>, or its loader was created for another child type.
     /// </exception>
     public CollectionLoader<TChild> Collection<TChild>(int index)
-        where TChild : class => CollectionOf<TChild>(index);
+        where TChild : class =>
+        _session is null && _support is { } support
+            ? StatelessCollection<TChild>(support.OwnerKey, index)
+            : CollectionOf<TChild>(index);
+
+    private StatelessCollectionLoader<TChild> StatelessCollection<TChild>(
+        ICollectionOwnerKey ownerKey,
+        int index
+    )
+        where TChild : class
+    {
+        if ((uint)index >= (uint)_collections.Length)
+        {
+            throw NoCollection(index);
+        }
+
+        return _collections[index] switch
+        {
+            null => CreateStatelessCollection<TChild>(ownerKey, index),
+            StatelessCollectionLoader<TChild> loader => loader,
+            var other => throw WrongCollectionType<TChild>(index, other),
+        };
+    }
 
     private SessionCollectionLoader<TChild> CollectionOf<TChild>(int index)
         where TChild : class
@@ -119,11 +141,45 @@ public sealed class AssociationLoaders : ICollectionLoaders
     bool ICollectionLoaders.Holds(int index, object loader) =>
         (uint)index < (uint)_collections.Length && ReferenceEquals(_collections[index], loader);
 
+    private StatelessCollectionLoader<TChild> CreateStatelessCollection<TChild>(
+        ICollectionOwnerKey ownerKey,
+        int index
+    )
+        where TChild : class
+    {
+        var loader = new StatelessCollectionLoader<TChild>(
+            _owner,
+            EdgeFor<TChild>(index),
+            ownerKey
+        );
+
+        _collections[index] = loader;
+
+        return loader;
+    }
+
     private SessionCollectionLoader<TChild> CreateCollection<TChild>(
         ICollectionSource session,
         CollectionSupport support,
         int index
     )
+        where TChild : class
+    {
+        var loader = new SessionCollectionLoader<TChild>(
+            session,
+            _owner,
+            EdgeFor<TChild>(index),
+            support,
+            index,
+            _owners
+        );
+
+        _collections[index] = loader;
+
+        return loader;
+    }
+
+    private OneToManyEdge EdgeFor<TChild>(int index)
         where TChild : class
     {
         var edge = _associations.OneToMany[index];
@@ -133,18 +189,7 @@ public sealed class AssociationLoaders : ICollectionLoaders
             throw WrongCollectionType<TChild>(index, edge.Child);
         }
 
-        var loader = new SessionCollectionLoader<TChild>(
-            session,
-            _owner,
-            edge,
-            support,
-            index,
-            _owners
-        );
-
-        _collections[index] = loader;
-
-        return loader;
+        return edge;
     }
 
     private InvalidOperationException NoCollection(int index) =>
@@ -176,4 +221,23 @@ public sealed class AssociationLoaders : ICollectionLoaders
         CollectionSupport? support = null
     ) =>
         associations.IsEmpty ? None : new AssociationLoaders(session, owner, associations, support);
+
+    /// <summary>Creates the stateless loaders of an entity type (ADR-0033, Decision 5).</summary>
+    /// <param name="owner">The entity type that owns the associations, for messages.</param>
+    /// <param name="associations">The associations of the entity type.</param>
+    /// <param name="ownerKey">How the owner's key is extracted for error messages; required when the entity has collection edges.</param>
+    /// <returns>The loaders; <see cref="None"/> when the entity has no association.</returns>
+    internal static AssociationLoaders Stateless(
+        Type owner,
+        EntityAssociations associations,
+        ICollectionOwnerKey? ownerKey
+    ) =>
+        associations.IsEmpty
+            ? None
+            : new AssociationLoaders(
+                session: null,
+                owner,
+                associations,
+                ownerKey is null ? null : new CollectionSupport([], [], ownerKey)
+            );
 }

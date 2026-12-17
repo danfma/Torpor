@@ -7,10 +7,11 @@ namespace Torpor.Sessions.Queries;
 
 /// <summary>
 /// The materializer of <see cref="ISQLQuery{TResult}.UniqueResult"/> for an entity (ADR-0006,
-/// Decision 6): no row gives <see langword="null"/>; rows that all give the same instance give it,
-/// as NHibernate's <c>UniqueElement</c> compares by reference; the first row of a different
-/// instance throws <see cref="NonUniqueResultException"/>, unless the row source ends by throwing
-/// first (a stale locked row, ADR-0020), which wins. It reads until then or the end.
+/// Decision 6; ADR-0033, Decision 5): no row gives <see langword="null"/>; rows that match the
+/// first instance (by reference when tracked, or by identifier when untracked) keep and return that
+/// first instance; the first row of a different entity throws
+/// <see cref="NonUniqueResultException"/>, unless the row source ends by throwing first (a stale
+/// locked row, ADR-0020), which wins. It reads until then or the end.
 /// </summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
 /// <typeparam name="TRows">The execution's native or ordered row source.</typeparam>
@@ -50,7 +51,14 @@ internal struct UniqueEntity<TEntity, TRows> : IFetchingMaterializer<TEntity?>
     {
         var entity = _rows.Read(reader);
 
-        if (_entity is not null && !ReferenceEquals(entity, _entity))
+        if (_entity is null)
+        {
+            _entity = entity;
+
+            return true;
+        }
+
+        if (!_rows.IsSameEntity(_entity, entity))
         {
             // A stale row read so far outranks the non-uniqueness: the session must hear of it.
             _rows.End();
@@ -59,8 +67,6 @@ internal struct UniqueEntity<TEntity, TRows> : IFetchingMaterializer<TEntity?>
                 $"UniqueResult() expected at most one {TypeNames.Of<TEntity>()}, but the query returned rows of different entities."
             );
         }
-
-        _entity = entity;
 
         return true;
     }

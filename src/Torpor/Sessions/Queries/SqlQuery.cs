@@ -83,8 +83,8 @@ internal sealed class SqlQuery : ISQLQuery
     /// <summary>Gets the quoted names of the factory's entities.</summary>
     internal MappedNames Names => _names;
 
-    /// <summary>Tells whether <paramref name="session"/> prepared this query.</summary>
-    public bool IsPreparedBy(ISession session) => ReferenceEquals(_origin, session);
+    /// <summary>Tells whether <paramref name="origin"/> prepared this query.</summary>
+    public bool IsPreparedBy(IQueryOrigin origin) => ReferenceEquals(_origin, origin);
 
     /// <summary>Binds the next parameter through the factory's value conversions.</summary>
     public void Bind<T>(T value) => _conversions.Bind(_parameters, value);
@@ -124,9 +124,18 @@ internal sealed class SqlQuery : ISQLQuery
 
         _command.EnsureRunnable(_origin);
 
-        var rows = EntityRowsOrAbandon<TEntity>(refresh);
+        var command = Take();
 
-        return new SqlEntityQuery<TEntity>(_origin, Take(), rows, _readOnly);
+        try
+        {
+            return _entities.EntityQueryOf<TEntity>(command, refresh, _readOnly);
+        }
+        catch
+        {
+            command.Dispose();
+
+            throw;
+        }
     }
 
     public ISQLQuery<TResult> SetResultTransformer<TResult>(ResultTransformer<TResult> transformer)
@@ -230,28 +239,6 @@ internal sealed class SqlQuery : ISQLQuery
         try
         {
             _conversions.EnsureScalar<T>();
-        }
-        catch
-        {
-            Abandon();
-
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// Finds how the rows become entities of <typeparamref name="TEntity"/>, with the command's
-    /// text as the key of its column map; an unmapped type spends the query and disposes the
-    /// command.
-    /// </summary>
-    private EntityRows<TEntity> EntityRowsOrAbandon<TEntity>(EntityRefresh refresh)
-        where TEntity : class
-    {
-        try
-        {
-            return _entities
-                .EntityRowsOf<TEntity>(_command.Current.CommandText)
-                .Refreshing(refresh);
         }
         catch
         {

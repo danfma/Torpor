@@ -1,13 +1,20 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Diagnostics;
 using Torpor.Sessions.Connections;
+using Torpor.Sessions.Flushing;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sessions.Transactions;
 using Torpor.Sessions.Writes;
+using Torpor.Sql.Binding;
 using Torpor.Sql.Providers;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions.Stateless;
 
@@ -20,12 +27,20 @@ namespace Torpor.Sessions.Stateless;
 internal sealed class StatelessSession
     : IStatelessSession,
         ITransactionOwner,
-        IUserTransactionSource
+        IUserTransactionSource,
+        IQueryOrigin,
+        IEntityRowsSource,
+        IRowReaderSource
 {
+    private readonly IParameterBinder _binder;
+    private readonly CompiledCatalog _catalog;
+    private readonly ISqlDialect _dialect;
     private readonly SessionConnection _connection;
     private readonly StatelessWriteSender _sender;
     private readonly StatelessWriteSources _writes;
 
+    private StatelessReaders? _readers;
+    private StatelessReferenceTargets? _targets;
     private SessionLifecycle _lifecycle;
 
     public StatelessSession(
@@ -40,6 +55,9 @@ internal sealed class StatelessSession
         var discard = Discard;
         TenantIdentifier = tenant;
 
+        _binder = provider.Binder;
+        _catalog = catalog;
+        _dialect = provider.Dialect;
         _connection = ownership.Connect(provider, observer);
         _sender = new StatelessWriteSender(provider, writeExecutions, _connection, discard, this);
         _writes = new StatelessWriteSources(catalog, tenant);
@@ -50,7 +68,56 @@ internal sealed class StatelessSession
 
     public SessionState State => _lifecycle.State;
 
+    // SessionLifecycle must stay a mutable value field on the session rather than implementing an
+    // interface itself (boxing would copy it), so the session forwards Transactions.Current here.
     IUserTransaction? IUserTransactionSource.Current => _lifecycle.Current;
+
+    SessionConnection IQueryOrigin.Connection => _connection;
+
+    IUserTransactionSource IQueryOrigin.Transactions => this;
+
+    bool IQueryOrigin.StagesEntities => false;
+
+    private StatelessReaders Readers =>
+        _readers ??= new StatelessReaders(_catalog, TenantIdentifier);
+
+    private StatelessReferenceTargets Targets =>
+        _targets ??= new StatelessReferenceTargets(this, Readers, _binder);
+
+    private StatelessRowReader ReadsById
+    {
+        get
+        {
+            ThrowIfUnusable();
+
+            return new(this, Readers, _binder);
+        }
+    }
+
+    void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
+
+    QueryExecution IQueryOrigin.ExecutionFor(StatementKind kind) => ExecuteOnly.Instance;
+
+    ISQLQuery<TEntity> IEntityRowsSource.EntityQueryOf<TEntity>(
+        DbCommand command,
+        EntityRefresh refresh,
+        bool? readOnly
+    )
+    {
+        var reader = Readers.For<TEntity>();
+
+        return new SqlEntityQuery<TEntity, UntrackedRows<TEntity>>(
+            this,
+            command,
+            new(reader, _catalog.ColumnMapsOf<TEntity>(), command.CommandText),
+            readOnly
+        );
+    }
+
+    RowReader<TResult> IRowReaderSource.RowReaderOf<TResult>(
+        ResultTransformer<TResult> transformer,
+        string commandText
+    ) => transformer.CreateReader(_catalog, commandText);
 
     /// <summary>
     /// Gets the write source of an entity type, creating it; for tests only, the one test-only seam
@@ -60,6 +127,87 @@ internal sealed class StatelessSession
     /// <returns>The source.</returns>
     internal StatelessWrites<TEntity> WritesOf<TEntity>()
         where TEntity : class => _writes.For<TEntity>();
+
+    public TEntity? Get<TEntity, TId>(TId id)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> => ReadsById.Get<TEntity, TId>(id);
+
+    public ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> =>
+        ReadsById.GetAsync<TEntity, TId>(id, cancellationToken);
+
+    public TEntity? Get<TEntity, TId>(TId id, LockMode lockMode)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> => ReadsById.Get<TEntity, TId>(id, lockMode);
+
+    public ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> =>
+        ReadsById.GetAsync<TEntity, TId>(id, lockMode, cancellationToken);
+
+    public void Refresh<TEntity>(TEntity entity)
+        where TEntity : class => ReadsById.Refresh(entity);
+
+    public ValueTask RefreshAsync<TEntity>(
+        TEntity entity,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class => ReadsById.RefreshAsync(entity, cancellationToken);
+
+    public void Refresh<TEntity>(TEntity entity, LockMode lockMode)
+        where TEntity : class => ReadsById.Refresh(entity, lockMode);
+
+    public ValueTask RefreshAsync<TEntity>(
+        TEntity entity,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class => ReadsById.RefreshAsync(entity, lockMode, cancellationToken);
+
+    public ICriteria<TEntity> Query<TEntity>()
+        where TEntity : class
+    {
+        ThrowIfUnusable();
+
+        var reader = Readers.For<TEntity>();
+
+        return new StatelessCriteria<TEntity>(
+            new(this, reader, _dialect, _binder, Targets, Readers, TenantIdentifier),
+            new(_catalog.ShapeOf<TEntity>())
+        );
+    }
+
+    public ISQLQuery CreateSQLQuery(
+        [InterpolatedStringHandlerArgument("")] ref SqlQueryHandler sql
+    ) =>
+        sql.IsPrepared
+            ? sql.Complete(this)
+            : throw new ArgumentException(SqlQueryHandler.NotPrepared, nameof(sql));
+
+    public PreparedSqlQuery PrepareSQLQuery()
+    {
+        ThrowIfUnusable();
+
+        return new PreparedSqlQuery(
+            new SqlQuery(
+                this,
+                this,
+                this,
+                _connection.CreateCommand(),
+                _binder,
+                _catalog.Conversions,
+                _catalog.MappedNames
+            )
+        );
+    }
 
     public void Insert<TEntity>(TEntity entity)
         where TEntity : class => Write(WriteKind.Insert, entity);
@@ -259,6 +407,6 @@ internal sealed class StatelessSession
 
     private static InvalidOperationException MustBeDiscarded() =>
         new(
-            "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, or its transaction ended with an unknown outcome. Dispose it and open a new one."
+            "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, a database call failed inside its supplied transaction, or its transaction ended with an unknown outcome. Dispose it and open a new one."
         );
 }

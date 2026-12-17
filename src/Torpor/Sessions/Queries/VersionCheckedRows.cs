@@ -75,6 +75,9 @@ internal struct VersionCheckedRows<TEntity> : IEntityRows<TEntity>
         return entity;
     }
 
+    public readonly bool IsSameEntity(TEntity first, TEntity candidate) =>
+        ReferenceEquals(first, candidate);
+
     /// <summary>Throws the first mismatch recorded while the rows were read.</summary>
     /// <exception cref="StaleObjectStateException">A returned row's tracked entity has another version.</exception>
     public readonly void End()

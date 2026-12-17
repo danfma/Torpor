@@ -1,6 +1,11 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading;
+using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql;
@@ -29,6 +34,7 @@ internal sealed class StatelessWorld
     public static readonly Guid Foreign = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
     private readonly bool _tenanted;
+    private readonly Queue<Func<DbDataReader>> _readers = new();
 
     private int _writes;
 
@@ -39,9 +45,9 @@ internal sealed class StatelessWorld
     )
     {
         _tenanted = tenanted;
-
         Driver = new ScriptedDriver
         {
+            ReaderFor = Read,
             AffectedFor = Affect,
             BatchAffectedFor = _ => NextAffected(),
             OnBatchStatement = Texts.Add,
@@ -90,6 +96,9 @@ internal sealed class StatelessWorld
             ? Factory.OpenStatelessSession(TenantIdentifier.From(Tenant))
             : Factory.OpenStatelessSession();
 
+    /// <summary>Opens an explicit global stateless session on the tenanted factory.</summary>
+    public IStatelessSession OpenGlobal() => Factory.OpenStatelessSession(TenantScope.Global);
+
     /// <summary>An error the server reported for a statement: it did not apply.</summary>
     public static DbException Rejected() => new ServerRejection("23505");
 
@@ -98,6 +107,226 @@ internal sealed class StatelessWorld
 
     /// <summary>Gets or sets what runs once the driver was called, as the statement executes: a converter that calls back.</summary>
     public Action? AfterSend { get; set; }
+
+    /// <summary>Gets or sets a callback invoked once while reading the first row from a scripted reader.</summary>
+    public Action? OnRowRead { get; set; }
+
+    /// <summary>Enqueues a table reader built by <paramref name="build"/> for the next read statement.</summary>
+    public StatelessWorld ReturnsRows(Action<DataTable> build)
+    {
+        _readers.Enqueue(() =>
+        {
+            var table = new DataTable();
+
+            build(table);
+
+            return new ScriptedTableReader(table.CreateDataReader(), Driver, ConsumeOnRowRead);
+        });
+
+        return this;
+    }
+
+    /// <summary>Enqueues an empty result set with the named columns.</summary>
+    public StatelessWorld ReturnsNoRows(params string[] columns) =>
+        ReturnsRows(table =>
+        {
+            foreach (var column in columns)
+            {
+                table.Columns.Add(column, typeof(object));
+            }
+        });
+
+    public StatelessWorld ReturnsCrates(
+        params (int Id, string Title, int Version, int? DepotId)[] rows
+    ) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("title", typeof(string));
+            table.Columns.Add("version", typeof(int));
+            table.Columns.Add("depot_id", typeof(int));
+
+            foreach (var (id, title, version, depotId) in rows)
+            {
+                table.Rows.Add(id, title, version, depotId is { } key ? key : DBNull.Value);
+            }
+        });
+
+    public StatelessWorld ReturnsDepots(params (int Id, string Name)[] rows) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("name", typeof(string));
+
+            foreach (var (id, name) in rows)
+            {
+                table.Rows.Add(id, name);
+            }
+        });
+
+    public StatelessWorld ReturnsShipments(
+        params (int Id, string Code, int? OriginId, int? DestinationId)[] rows
+    ) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("code", typeof(string));
+            table.Columns.Add("origin_id", typeof(int));
+            table.Columns.Add("destination_id", typeof(int));
+
+            foreach (var (id, code, originId, destinationId) in rows)
+            {
+                table.Rows.Add(
+                    id,
+                    code,
+                    originId is { } origin ? origin : DBNull.Value,
+                    destinationId is { } destination ? destination : DBNull.Value
+                );
+            }
+        });
+
+    public StatelessWorld ReturnsMarkers(params int[] ids) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+
+            foreach (var id in ids)
+            {
+                table.Rows.Add(id);
+            }
+        });
+
+    public StatelessWorld ReturnsPallets(
+        params (int Id, Guid Tenant, string Title, int Version)[] rows
+    ) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("tenant_id", typeof(Guid));
+            table.Columns.Add("title", typeof(string));
+            table.Columns.Add("version", typeof(int));
+
+            foreach (var (id, tenant, title, version) in rows)
+            {
+                table.Rows.Add(id, tenant, title, version);
+            }
+        });
+
+    public StatelessWorld ReturnsGlobalLookups(params (int Id, string Name)[] rows) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("name", typeof(string));
+
+            foreach (var (id, name) in rows)
+            {
+                table.Rows.Add(id, name);
+            }
+        });
+
+    public StatelessWorld ReturnsTenantBaskets(
+        params (int Id, Guid Tenant, int? LookupId)[] rows
+    ) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("tenant_id", typeof(Guid));
+            table.Columns.Add("lookup_id", typeof(int));
+
+            foreach (var (id, tenant, lookupId) in rows)
+            {
+                table.Rows.Add(id, tenant, lookupId is { } key ? key : DBNull.Value);
+            }
+        });
+
+    public StatelessWorld ReturnsTenantItems(params (int Id, Guid Tenant, int? BasketId)[] rows) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("tenant_id", typeof(Guid));
+            table.Columns.Add("basket_id", typeof(int));
+
+            foreach (var (id, tenant, basketId) in rows)
+            {
+                table.Rows.Add(id, tenant, basketId is { } key ? key : DBNull.Value);
+            }
+        });
+
+    public StatelessWorld ReturnsTallies(
+        params (int Id, string Title, string Code, int Version, int? DepotId)[] rows
+    ) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("title", typeof(string));
+            table.Columns.Add("code", typeof(string));
+            table.Columns.Add("version", typeof(int));
+            table.Columns.Add("depot_id", typeof(int));
+
+            foreach (var (id, title, code, version, depotId) in rows)
+            {
+                table.Rows.Add(id, title, code, version, depotId is { } key ? key : DBNull.Value);
+            }
+        });
+
+    public StatelessWorld ReturnsScalar<T>(string column, params T[] values) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add(column, typeof(T));
+
+            foreach (var value in values)
+            {
+                table.Rows.Add(value is null ? DBNull.Value : value);
+            }
+        });
+
+    public StatelessWorld ReturnsCount(long count) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("count", typeof(long));
+            table.Rows.Add(count);
+        });
+
+    private DbDataReader Read(DbCommand command)
+    {
+        if (Driver.Returned.Count > 0)
+        {
+            var version = Driver.Returned[0];
+
+            Driver.Returned.RemoveAt(0);
+
+            return new ReturningReader(
+                [version],
+                Driver.ReturnedFieldCount,
+                Affect(command),
+                Driver
+            );
+        }
+
+        Texts.Add(command.CommandText);
+
+        if (AfterSend is { } during)
+        {
+            AfterSend = null;
+            during();
+        }
+
+        if (_readers.Count > 0)
+        {
+            return _readers.Dequeue()();
+        }
+
+        return new ScriptedReader(Driver);
+    }
+
+    private Action? ConsumeOnRowRead()
+    {
+        var callback = OnRowRead;
+
+        OnRowRead = null;
+
+        return callback;
+    }
 
     private int NextAffected() => AffectedAt?.Invoke(++_writes) ?? Affected;
 
@@ -150,8 +379,15 @@ internal sealed class StatelessWorld
         catalog.Add<MarkerPersistence, Marker, int, MarkerSnapshot>();
         catalog.Add<DockPersistence, Dock, int, DockSnapshot>();
         catalog.Add<CargoPersistence, Cargo, int, CargoSnapshot>();
+        catalog.Add<
+            CountingPersistence<ShipmentPersistence, Shipment, int, ShipmentSnapshot>,
+            Shipment,
+            int,
+            ShipmentSnapshot
+        >();
         catalog.Add<NoticePersistence, Notice, int, NoticeSnapshot>();
         catalog.Add<NoticeTagPersistence, NoticeTag, int, NoticeTagSnapshot>();
+        catalog.Add<TallyPersistence, Tally, int, TallySnapshot>();
     }
 
     private static void RegisterTenanted(MappingCatalog catalog)
@@ -248,5 +484,136 @@ internal sealed class StatelessWorld
     private sealed class ServerRejection(string sqlState) : DbException("rejected")
     {
         public override string? SqlState => sqlState;
+    }
+
+    private sealed class ScriptedTableReader(
+        DataTableReader inner,
+        ScriptedDriver driver,
+        Func<Action?> consumeRowCallback
+    ) : DbDataReader
+    {
+        private int _reads;
+
+        public override int FieldCount => inner.FieldCount;
+
+        public override bool HasRows => inner.HasRows;
+
+        public override bool IsClosed => inner.IsClosed;
+
+        public override int Depth => inner.Depth;
+
+        public override int RecordsAffected => inner.RecordsAffected;
+
+        public override object this[int ordinal] => inner[ordinal];
+
+        public override object this[string name] => inner[name];
+
+        public override bool Read()
+        {
+            var call = _reads++;
+
+            driver.Read(call);
+
+            var hasRow = inner.Read();
+
+            if (hasRow && consumeRowCallback() is { } callback)
+            {
+                callback();
+            }
+
+            return hasRow;
+        }
+
+        public override async Task<bool> ReadAsync(CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+
+            return Read();
+        }
+
+        public override bool NextResult() => inner.NextResult();
+
+        public override bool IsDBNull(int ordinal) => inner.IsDBNull(ordinal);
+
+        public override object GetValue(int ordinal) => inner.GetValue(ordinal);
+
+        public override string GetName(int ordinal) => inner.GetName(ordinal);
+
+        public override int GetOrdinal(string name) => inner.GetOrdinal(name);
+
+        [return: DynamicallyAccessedMembers(
+            DynamicallyAccessedMemberTypes.PublicFields
+                | DynamicallyAccessedMemberTypes.PublicProperties
+        )]
+        public override Type GetFieldType(int ordinal) => inner.GetFieldType(ordinal);
+
+        public override string GetDataTypeName(int ordinal) => inner.GetDataTypeName(ordinal);
+
+        public override int GetValues(object[] values) => inner.GetValues(values);
+
+        public override bool GetBoolean(int ordinal) => inner.GetBoolean(ordinal);
+
+        public override byte GetByte(int ordinal) => inner.GetByte(ordinal);
+
+        public override long GetBytes(
+            int ordinal,
+            long dataOffset,
+            byte[]? buffer,
+            int bufferOffset,
+            int length
+        ) => inner.GetBytes(ordinal, dataOffset, buffer, bufferOffset, length);
+
+        public override char GetChar(int ordinal) => inner.GetChar(ordinal);
+
+        public override long GetChars(
+            int ordinal,
+            long dataOffset,
+            char[]? buffer,
+            int bufferOffset,
+            int length
+        ) => inner.GetChars(ordinal, dataOffset, buffer, bufferOffset, length);
+
+        public override DateTime GetDateTime(int ordinal) => inner.GetDateTime(ordinal);
+
+        public override decimal GetDecimal(int ordinal) => inner.GetDecimal(ordinal);
+
+        public override double GetDouble(int ordinal) => inner.GetDouble(ordinal);
+
+        public override float GetFloat(int ordinal) => inner.GetFloat(ordinal);
+
+        public override Guid GetGuid(int ordinal) => inner.GetGuid(ordinal);
+
+        public override short GetInt16(int ordinal) => inner.GetInt16(ordinal);
+
+        public override int GetInt32(int ordinal) => inner.GetInt32(ordinal);
+
+        public override long GetInt64(int ordinal) => inner.GetInt64(ordinal);
+
+        public override string GetString(int ordinal) => inner.GetString(ordinal);
+
+        public override IEnumerator GetEnumerator() => inner.GetEnumerator();
+
+        public override async ValueTask DisposeAsync()
+        {
+            await Task.Yield();
+            await base.DisposeAsync();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            try
+            {
+                if (disposing)
+                {
+                    inner.Dispose();
+                    driver.Close();
+                }
+            }
+            finally
+            {
+                base.Dispose(disposing);
+            }
+        }
     }
 }

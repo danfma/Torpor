@@ -35,7 +35,8 @@ internal sealed class Session
         IWriteTarget,
         IUserTransactionSource,
         IFlushTarget,
-        IQueryOrigin,
+        IFlushingQueryOrigin,
+        ITrackedQueryOrigin,
         IEntityRowsSource,
         IRowReaderSource,
         ILoaderSession
@@ -104,20 +105,20 @@ internal sealed class Session
 
     IUserTransactionSource IQueryOrigin.Transactions => this;
 
-    IFlushTarget IQueryOrigin.Flushing => this;
+    bool IQueryOrigin.StagesEntities => !InUserTransaction;
 
-    bool IQueryOrigin.InUserTransaction => InUserTransaction;
+    IFlushTarget IFlushingQueryOrigin.Flushing => this;
 
-    ReadMode IQueryOrigin.ImplicitReadMode => ReadMode.Implicit(_defaultReadOnly);
+    ReadMode IReadModeSource.ImplicitReadMode => ReadMode.Implicit(_defaultReadOnly);
 
-    ReadMode IQueryOrigin.ExplicitReadMode(bool? readOnly) =>
+    ReadMode IReadModeSource.ExplicitReadMode(bool? readOnly) =>
         ReadMode.Explicit(readOnly ?? _defaultReadOnly);
 
     /// <summary>Gets the mode of an explicit read that does not say otherwise: <c>Get</c> and the queries the application runs (ADR-0032, Decision 5).</summary>
-    private ReadMode ExplicitMode => ((IQueryOrigin)this).ExplicitReadMode(readOnly: null);
+    private ReadMode ExplicitMode => ((IReadModeSource)this).ExplicitReadMode(readOnly: null);
 
     /// <summary>Gets the mode of an implicit read: <c>Initialize</c> and <c>Get(id, association)</c>'s association, which promote nothing.</summary>
-    private ReadMode ImplicitMode => ((IQueryOrigin)this).ImplicitReadMode;
+    private ReadMode ImplicitMode => ((IReadModeSource)this).ImplicitReadMode;
 
     /// <summary>
     /// Gets whether the user's transaction (a <see cref="SessionTransaction"/>, or the application's
@@ -797,18 +798,23 @@ internal sealed class Session
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
 
     // No mode yet: a query without an explicit SetReadOnly reads in the session's DefaultReadOnly
-    // as it is when the query runs, not when AddEntity is called, so the query resolves its own
-    // through ExplicitReadMode each time it runs (ReadingIn). The rows carry the placeholder
-    // NoPromotion until then. A caller that skips ReadingIn reads writable and ignores
-    // DefaultReadOnly. ADR-0033 (Decision 5) replaces this seam with EntityQueryOf, so the
-    // placeholder is temporary.
-    EntityRows<TEntity> IEntityRowsSource.EntityRowsOf<TEntity>(string commandText) =>
-        new(
+    // as it is when the query runs, not when AddEntity is called, so Prepare resolves the mode
+    // through this session as IReadModeSource each time it executes.
+    ISQLQuery<TEntity> IEntityRowsSource.EntityQueryOf<TEntity>(
+        DbCommand command,
+        EntityRefresh refresh,
+        bool? readOnly
+    )
+    {
+        var rows = new EntityRows<TEntity>(
             _trackers.For<TEntity>(),
             _trackers.ColumnMapsOf<TEntity>(),
-            commandText,
-            ReadMode.NoPromotion
-        );
+            command.CommandText,
+            (IReadModeSource)this
+        ).Refreshing(refresh);
+
+        return new SqlEntityQuery<TEntity, EntityRows<TEntity>>(this, command, rows, readOnly);
+    }
 
     RowReader<TResult> IRowReaderSource.RowReaderOf<TResult>(
         ResultTransformer<TResult> transformer,

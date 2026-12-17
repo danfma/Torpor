@@ -8,9 +8,10 @@ namespace Torpor.Sessions.Tracking;
 /// </summary>
 /// <remarks>
 /// A mode is made by a factory, never by <c>default</c>: <see cref="Explicit"/> and
-/// <see cref="Implicit"/> for the reads that load rows, <see cref="NoPromotion"/> for a call that
-/// tracks writable and promotes nothing: an explicit lock of an instance, and the rows of a native
-/// query until it runs and resolves its own mode.
+/// <see cref="Implicit"/> for the reads that load rows, and <see cref="NoPromotion"/> for a call
+/// that tracks writable and promotes nothing: an explicit lock of an instance, explicit version
+/// increments, and the initial placeholder of deferred native SQL rows (<c>EntityRows</c>) before
+/// <c>Prepare</c> resolves the call's mode.
 /// </remarks>
 internal readonly record struct ReadMode
 {
@@ -31,10 +32,10 @@ internal readonly record struct ReadMode
     public bool Promotes { get; }
 
     /// <summary>
-    /// The mode of a call that tracks writable and promotes nothing: <c>Lock(entity, …)</c>, which
-    /// is given the instance and refuses a read-only one that needs a write (Decision 6), and the
-    /// placeholder of the rows of a native query, whose run replaces it with the mode it resolves
-    /// (<c>EntityRows.ReadingIn</c>). The same mode as <c>Implicit(false)</c>.
+    /// The mode of a call that tracks writable and promotes nothing: <c>Lock(entity, …)</c> and
+    /// <c>IncrementVersion</c>, which are given an instance and refuse a read-only one when a write
+    /// is needed (Decision 6), and the initial placeholder of deferred <c>EntityRows</c> until
+    /// <c>Prepare</c> resolves the call's mode. The same mode as <c>Implicit(false)</c>.
     /// </summary>
     /// <returns>The mode.</returns>
     public static ReadMode NoPromotion => new(EntityTracking.Writable, false);

@@ -1,8 +1,8 @@
 # ADR-0033: A stateless session for bulk work
 
 - **Status:** Proposed (design decided). Slice 1, the write seam (#125), slice 2, the session and its
-  single writes (#129), and slice 5, hosting (#133), are on main; slice 4, the multiple writes, arrives
-  with #135; slices 3 and 6 are not implemented. Every decision below is the
+  single writes (#129), slice 3, reads (#134), slice 4, the multiple writes (#135), and slice 5,
+  hosting (#133), are on main; slice 6 is not implemented. Every decision below is the
   designer's recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
   with the recommended default of each (see *Open questions for the owner*), and confirmed two
   defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
@@ -770,9 +770,9 @@ no identity map, no staging. Where each read path picks it:
   staging that does nothing, since nothing is published, and `Stage` is ignored. Each row stays a
   constrained call on a struct, and the tracked rows (`EntityRows<TEntity>`,
   `EntityRows<TEntity, TColumns>`) do not change.
-- **Native SQL: `IEntityRowsSource.EntityRowsOf<TEntity>`** (`IEntityRowsSource.cs:19`) is where
-  a session says how `AddEntity`'s rows become entities. It returns the concrete tracked
-  `EntityRows<TEntity>` today (`Session.cs:694`), which `SqlEntityQuery<TEntity>` stores
+- **Native SQL: `IEntityRowsSource.EntityRowsOf<TEntity>`** (`IEntityRowsSource.cs:19` before slice 3)
+  was where a session said how `AddEntity`'s rows became entities; it returned the concrete tracked
+  `EntityRows<TEntity>` (`Session.cs:694`), which `SqlEntityQuery<TEntity>` stored
   (`SqlEntityQuery.cs:32`). Recommended: the seam creates the typed entity query instead
   (`ISQLQuery<TEntity> EntityQueryOf<TEntity>(...)`, called by `SqlQuery.AddEntity`), and the
   query class takes its rows type as a parameter (`SqlEntityQuery<TEntity, TRows>`), so `Session`
@@ -904,6 +904,27 @@ returns one instance"). Per session it is a first-level cache by another name, t
 session exists to drop; per call it is what the reference fetch above already does, where it
 matters.
 
+*Built in slice 3.* `StatelessRowReader` implements `Get`, `GetAsync`, `Refresh`, `RefreshAsync`,
+row-lock validation and the `LockMode.Force` refusal for `StatelessSession` over `StatelessReaders`
+and `IQueryOrigin`. `UntrackedEntities` composes
+`EntityReader` (shared with `EntityTracker`) so tenant predicates, row tenant verification and
+select binding live in one place, and exposes `HasSameIdentity` so `IEntityRows.IsSameEntity` lets
+`UniqueEntity` keep the first instance across duplicate untracked rows of one entity while tracked
+rows keep reference equality. `IQueryOrigin.ExecutionFor` is answered directly (with
+`ExecuteOnly.Instance` on `StatelessSession` and `UnflushedOrigin`), and `QueryRun` requires
+`IFlushingQueryOrigin` for any non-`ExecuteOnly` execution. `IEntityRowsSource.EntityQueryOf`
+supplies `SqlEntityQuery<TEntity, EntityRows<TEntity>>` (constructed with `IReadModeSource` and
+`ReadMode.NoPromotion` until `Prepare` resolves the call's mode) and
+`SqlEntityQuery<TEntity, UntrackedRows<TEntity>>`.
+`StatelessCriteria` and `StatelessCriteriaCommands` share rendering, parameter binding and counts
+with `SessionCriteria` and `CriteriaCommands` via `CriteriaCommandBuilder`; `CriteriaCommands`
+keeps synchronous exceptions on binder failures for `ISession.CountAsync` while
+`StatelessCriteriaCommands` faults the returned task through `CriteriaCommandBuilder.TryPrepare`. `StatelessAssociationFetch` refuses collections at
+`Fetch`, `StatelessReferenceFetches` validates the target type before root SQL runs, and
+`StatelessReferenceFetch` resolves targets once per key through `StatelessReferenceTargets` without
+caching; `StatelessCollectionLoader` leaves `IsLoadedBy` false so a tracked session rebinds
+stateless bags on `Add` or `Delete`.
+
 ## Decision 6: hosting
 
 **Recommended: `AddTorpor` also registers `IStatelessSession` as scoped**, opened from the same
@@ -1024,7 +1045,7 @@ where there is one):
 | `Refresh` of a missing or invisible row | `ObjectNotFoundException` | a new internal message: "No '{Entity}' with identifier '{id}' exists, or it is not visible to this session: it cannot be refreshed." (today's text speaks of a dangling reference) |
 | 0 rows on `Update` or `Delete` | `StaleObjectStateException` | the existing message |
 | A tenant set to another tenant | `TenantMismatchException` | the existing messages, with the operations `insert` and `update` added to `TenantOperations` (`delete` exists); the verification when a write is bound names the operation `write binding` (`TenantOperations.WriteBinding`, which the flush uses) |
-| Any call on a faulted session | `InvalidOperationException` | "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, or its transaction ended with an unknown outcome. Dispose it and open a new one." |
+| Any call on a faulted session | `InvalidOperationException` | "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, a database call failed inside its supplied transaction, or its transaction ended with an unknown outcome. Dispose it and open a new one." |
 | Unmapped entity, wrong `TId`, disposed session, a call while a statement reads, `BeginTransaction` refused | as `ISession` | the existing messages |
 
 ## Deviations from NHibernate
@@ -1066,6 +1087,11 @@ where there is one):
     (**pinned**: PostgreSQL refuses every later statement of the aborted transaction, with `25P02`,
     and the commit completes), so a port that commits after catching the failure sees a different
     outcome. This is Decision 3's "one rule for rollback-only".
+14. **`List()` on duplicate rows of one entity returns distinct instances.** With no per-call
+    identity map (question 12), native SQL `List()` over two rows of the same entity (such as a
+    join) hydrates two separate instances with the same identifier, whereas `ISession` returns
+    the same tracked instance twice. `UniqueResult()` compares mapped identifiers and returns the
+    first instance.
 
 ## Consequences
 
@@ -1251,11 +1277,13 @@ This ADR lands after #87 (the internal messages of `LazyInitializationException`
    `StatelessWrites` over `EntityWriter`; `Insert`, `Update` (`EntityStatements.FullUpdate`),
    `Delete`; transactions with the three-valued
    `ITransactionOwner` outcome; the failure table; tenancy; the key-owning refusal; unit tests.
-3. **Reads.** `Get` (with locks), `Refresh`, `Query`, `CreateSQLQuery`, the `SqlQueryHandler`
-   constructor and the two members retyped on `IQueryOrigin`; the untracked reader and
-   `UntrackedRows`, `IEntityRowsSource` creating the typed native entity query, the stateless
-   criteria commands and by-identifier read; `StatelessCollectionLoader` and its message; the
-   reference fetch over the untracked reader and the collection fetch refusal; unit tests.
+3. **Reads.** **Implemented** (see *Built in slice 3* in Decision 5). `Get` (with locks),
+   `Refresh`, `Query`, `CreateSQLQuery`, the `SqlQueryHandler` constructor and `ExecutionFor` on
+   `IQueryOrigin`; `EntityReader`, the untracked reader and `UntrackedRows`, `IEntityRowsSource`
+   creating the typed native entity query, `StatelessRowReader`, `StatelessCriteriaCommands`, and
+   by-identifier reads; `StatelessCollectionLoader` and its message; `UniqueEntity` identifier
+   matching via `IEntityRows.IsSameEntity`; the reference fetch over the untracked reader and the
+   collection fetch refusal; unit tests.
 4. **Multiple writes.** **Implemented** (see *Built in slice 4* in Decision 4). `InsertMultiple`,
    `UpdateMultiple`, `DeleteMultiple` and their async forms over the seam of slice 1; unit tests per
    `WriteBatching`; two PostgreSQL scenarios (an import of parents then children, and an update with a

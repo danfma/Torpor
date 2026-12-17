@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using Torpor.Sessions.Associations;
-using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Loading;
 
@@ -44,12 +43,12 @@ internal sealed class ReferenceResolution<TEntity, TTarget, TId>
 
     /// <summary>Matches the rows to the keys asked for.</summary>
     /// <param name="rows">The statement's rows, as entities.</param>
-    /// <param name="tracker">The target's tracker, which reads a row's identifier.</param>
+    /// <param name="identifier">Reads each target row's identifier.</param>
     /// <param name="unanswered">The first key no row answers.</param>
     /// <returns><see langword="true"/> when every key resolved.</returns>
     public bool Complete(
         List<TTarget> rows,
-        EntityTracker<TTarget, TId> tracker,
+        IEntityIdentifier<TTarget, TId> identifier,
         [MaybeNullWhen(true)] out TId unanswered
     )
     {
@@ -57,7 +56,7 @@ internal sealed class ReferenceResolution<TEntity, TTarget, TId>
 
         foreach (var row in rows)
         {
-            _read[tracker.IdOf(row)] = row;
+            _read[identifier.IdOf(row)] = row;
         }
 
         foreach (var key in Missing)

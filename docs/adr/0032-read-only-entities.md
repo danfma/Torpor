@@ -287,19 +287,20 @@ resolved once per call (the query's flag, else `DefaultReadOnly`) and passed as 
 costs one comparison. The generated code is not involved: `Capture` is simply not called. No public
 type changes.
 
-*Implementation notes.* The query origin (`IQueryOrigin`) is the one resolver of a call's mode: an
-explicit read takes `ExplicitReadMode(the query's flag)`, an implicit one `ImplicitReadMode`, and
-`IEntityRowsSource.EntityRowsOf` takes no mode, since a native query resolves its own each time it
-runs. The rows it returns carry `ReadMode.NoPromotion`, a named mode (writable, promotes nothing),
-and `EntityRows.ReadingIn` replaces it. Nothing in `src` passes `default` for a `ReadMode`; some
-tests still do, where the mode does not matter.
+*Implementation notes.* The query origin (`IQueryOrigin`, via `ITrackedQueryOrigin` and
+`IReadModeSource`) is the one resolver of a call's mode: an explicit read takes
+`ExplicitReadMode(the query's flag)`, an implicit one `ImplicitReadMode`.
+`IEntityRowsSource.EntityQueryOf<TEntity>` takes `(command, refresh, readOnly)` and constructs
+`SqlEntityQuery<TEntity, EntityRows<TEntity>>` with `this` as `IReadModeSource` and
+`ReadMode.NoPromotion` as its initial placeholder (since `ReadMode` is never `default`). When the
+native query executes, `ISqlEntityRows<TEntity>.Prepare(staged, readOnly)` resolves the mode
+through the `IReadModeSource` passed at construction against the session's current
+`DefaultReadOnly`.
 
-`SetReadOnly` comes before `AddEntity`, so the flag is known when the rows are made. The mode is
+`SetReadOnly` comes before `AddEntity`, so the flag is known when the query is built. The mode is
 not: without an explicit flag it is the session's `DefaultReadOnly` as it is when the query runs,
-not when `AddEntity` is called. For that reason the mode cannot be a required argument of
-`EntityRowsOf`: it would only move the placeholder to the caller. A caller of the seam that skips
-`ReadingIn` reads writable and ignores `DefaultReadOnly`; the interface says so. ADR-0033
-(Decision 5) replaces this seam with `EntityQueryOf`, so the placeholder is temporary.
+not when `AddEntity` is called. For that reason `EntityRows` keeps the `IReadModeSource` until
+execution rather than resolving the mode in `EntityQueryOf`.
 
 One call never stages a type in two trackings, because its fetches read in its mode (Decision 4)
 and no lazy load runs while it reads; the staging set refuses a second tracking as a broken
@@ -310,10 +311,10 @@ invariant.
 no entry table, no staging, no identity map, no owner links. ADR-0033 supplies untracked rows at the
 rows seam instead: the code that consumes rows is already generic over the rows type
 (`EntityList<TEntity, TRows>`, `UniqueEntity<TEntity, TRows>`, `EntityRowList`, each with
-`TRows : struct, IEntityRows<TEntity>`), and `IEntityRowsSource.EntityRowsOf<TEntity>`
-(`IEntityRowsSource.cs:19`, `Session.cs:694`) is where a session chooses how native rows become
-entities. The six tracker paths stay at two modes, and a stateless session never builds a tracker
-(ADR-0033, Decisions 1 and 5).
+`TRows : struct, IEntityRows<TEntity>`), and `IEntityRowsSource.EntityQueryOf<TEntity>`
+(`IEntityRowsSource.cs:15`, `Session.cs:804`) is where a session chooses how native rows become
+entities (`EntityRows<TEntity>` vs `UntrackedRows<TEntity>`). The six tracker paths stay at two
+modes, and a stateless session never builds a tracker (ADR-0033, Decisions 1 and 5).
 
 ## Decision 4: collections, references and fetches of a read-only entity
 

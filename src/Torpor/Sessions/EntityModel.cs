@@ -160,6 +160,16 @@ internal abstract class EntityModel
         EntityStatements statements,
         MultiTenancy.TenantIdentifier? tenant
     );
+
+    /// <summary>Creates the untracked reader of this entity for a stateless session, typed by the closed persistence (ADR-0033, Decision 5).</summary>
+    /// <param name="statements">The SQL the owning factory rendered for this entity.</param>
+    /// <param name="tenant">The tenant of the session, if any.</param>
+    /// <returns>A reader that is an <see cref="UntrackedEntities{TEntity}"/> of the model's entity.</returns>
+    /// <exception cref="InvalidOperationException">The entity is tenant-scoped and the session has no tenant.</exception>
+    public abstract UntrackedEntities CreateUntrackedEntities(
+        EntityStatements statements,
+        MultiTenancy.TenantIdentifier? tenant
+    );
 }
 
 /// <summary>
@@ -192,6 +202,12 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel
         EntityStatements statements,
         int flushRank,
         ILoaderSession session
+    );
+
+    /// <inheritdoc />
+    public abstract override UntrackedEntities<TEntity, TId> CreateUntrackedEntities(
+        EntityStatements statements,
+        MultiTenancy.TenantIdentifier? tenant
     );
 }
 
@@ -239,6 +255,16 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
         EntityStatements statements,
         MultiTenancy.TenantIdentifier? tenant
     ) => CreateOwned<StatelessWritesCreation, StatelessWrites>(new(statements), tenant);
+
+    /// <inheritdoc />
+    public override UntrackedEntities<TEntity, TId> CreateUntrackedEntities(
+        EntityStatements statements,
+        MultiTenancy.TenantIdentifier? tenant
+    ) =>
+        CreateOwned<UntrackedEntitiesCreation, UntrackedEntities<TEntity, TId>>(
+            new(this, statements),
+            tenant
+        );
 
     /// <summary>
     /// Chooses how the entity type is owned in a session (no tenant column, or the session's tenant) in
@@ -297,9 +323,33 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
             ? new CollectionSupport(
                 statements.CollectionSelects,
                 statements.CollectionArraySelects,
-                new CollectionOwnerKey<TEntity, TId, TSnapshot, TPersistence, TOwnership>(ownership)
+                OwnerKeyOf(ownership)
             )
             : null;
+
+    private UntrackedEntities<TEntity, TId> CreateUntrackedWith<TOwnership>(
+        EntityStatements statements,
+        TOwnership ownership
+    )
+        where TOwnership : struct, IEntityOwnership<TEntity> =>
+        new UntrackedEntities<TEntity, TId, TSnapshot, TPersistence, TOwnership>(
+            statements,
+            AssociationLoaders.Stateless(
+                typeof(TEntity),
+                Associations,
+                Associations.HasCollections ? OwnerKeyOf(ownership) : null
+            ),
+            ownership
+        );
+
+    private static CollectionOwnerKey<
+        TEntity,
+        TId,
+        TSnapshot,
+        TPersistence,
+        TOwnership
+    > OwnerKeyOf<TOwnership>(TOwnership ownership)
+        where TOwnership : struct, IEntityOwnership<TEntity> => new(ownership);
 
     private static bool IsOwned<TOwnership>(TEntity entity, TOwnership ownership)
         where TOwnership : struct, IEntityOwnership<TEntity> => ownership.IsOwned(entity);
@@ -332,5 +382,15 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
                 statements,
                 ownership
             );
+    }
+
+    private readonly struct UntrackedEntitiesCreation(
+        EntityModel<TEntity, TId, TSnapshot, TPersistence> model,
+        EntityStatements statements
+    ) : IOwnedCreation<UntrackedEntities<TEntity, TId>>
+    {
+        public UntrackedEntities<TEntity, TId> With<TOwnership>(TOwnership ownership)
+            where TOwnership : struct, IEntityOwnership<TEntity> =>
+            model.CreateUntrackedWith(statements, ownership);
     }
 }

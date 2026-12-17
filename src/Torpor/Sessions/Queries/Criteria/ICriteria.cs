@@ -100,16 +100,28 @@ public interface ICriteria<TEntity>
     )]
     ICriteria<TEntity> SetReadOnly(bool readOnly);
 
-    /// <summary>Returns tracked entities in database row order.</summary>
+    /// <summary>
+    /// Returns matching entities in database row order: tracked by an <see cref="ISession"/>, or
+    /// fresh untracked instances on an <see cref="IStatelessSession"/>.
+    /// </summary>
     IList<TEntity> List();
 
-    /// <summary>Returns tracked entities asynchronously.</summary>
+    /// <summary>Returns matching entities asynchronously; see <see cref="List"/>.</summary>
     ValueTask<IList<TEntity>> ListAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>Returns null, one instance, or throws for distinct instances.</summary>
+    /// <summary>
+    /// Returns <see langword="null"/> when no row matches, the single matching entity, or throws
+    /// <see cref="NonUniqueResultException"/> when rows belong to different entities.
+    /// </summary>
+    /// <remarks>
+    /// Several rows that all belong to one entity (the same tracked instance on an
+    /// <see cref="ISession"/>, or the same mapped identifier on an <see cref="IStatelessSession"/>)
+    /// return the first instance, as NHibernate's <c>UniqueResult</c> does; it reads until a
+    /// different entity or the end.
+    /// </remarks>
     TEntity? UniqueResult();
 
-    /// <summary>Returns a unique instance asynchronously.</summary>
+    /// <summary>Returns the unique matching entity asynchronously; see <see cref="UniqueResult"/>.</summary>
     ValueTask<TEntity?> UniqueResultAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Counts database rows, ignoring ordering and paging and hydrating nothing.</summary>

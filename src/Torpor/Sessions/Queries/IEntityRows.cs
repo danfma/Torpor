@@ -16,6 +16,13 @@ internal interface IEntityRows<TEntity>
     TEntity Read(DbDataReader reader);
 
     /// <summary>
+    /// Tells whether <paramref name="candidate"/> represents the same entity as
+    /// <paramref name="first"/>: tracked row sources compare references, while untracked row
+    /// sources compare mapped identifiers (ADR-0033, Decision 5).
+    /// </summary>
+    bool IsSameEntity(TEntity first, TEntity candidate);
+
+    /// <summary>
     /// Ends the reading, before the materializer hands out its result: a source that verifies its
     /// rows while it reads them (<see cref="VersionCheckedRows{TEntity}"/>) throws here; any other
     /// does nothing. Normally called once the reader closed; a materializer that stops early (a

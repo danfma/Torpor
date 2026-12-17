@@ -1,25 +1,33 @@
+using System.Data.Common;
+using Torpor.Sql;
+
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
-/// Where <see cref="ISQLQuery.AddEntity{TEntity}()"/> finds how a command's rows become entities: the
-/// session's tracker of the entity and the factory's column maps (ADR-0006, Decisions 8 and 12). A
-/// port of its own, apart from <see cref="IQueryOrigin"/>'s execution capabilities, received only by
+/// Where <see cref="ISQLQuery.AddEntity{TEntity}()"/> asks a session for the typed entity query
+/// over one prepared command: a tracked session supplies <see cref="EntityRows{TEntity}"/>, and a
+/// stateless session supplies untracked rows (ADR-0006, Decisions 8 and 12; ADR-0033, Decision 5).
+/// A port of its own, apart from <see cref="IQueryOrigin"/>'s execution capabilities, received only by
 /// the untyped query.
 /// </summary>
 internal interface IEntityRowsSource
 {
     /// <summary>
-    /// Finds or creates the session's tracker of <typeparamref name="TEntity"/> and pairs it with the
-    /// entity's column maps, for the rows of one command.
+    /// Creates the entity query over <paramref name="command"/> for <typeparamref name="TEntity"/>;
+    /// the caller transfers command ownership on return.
     /// </summary>
     /// <typeparam name="TEntity">The entity type.</typeparam>
-    /// <param name="commandText">The command's text, the key of its column map.</param>
-    /// <returns>
-    /// How the command's rows become entities, read in <c>ReadMode.NoPromotion</c> until the caller
-    /// goes through <see cref="EntityRows{TEntity}.ReadingIn"/> with the mode of the call that runs
-    /// them: a caller that does not reads writable and ignores the session's <c>DefaultReadOnly</c>.
-    /// </returns>
-    /// <exception cref="System.InvalidOperationException">The entity is not mapped in the session's factory.</exception>
-    EntityRows<TEntity> EntityRowsOf<TEntity>(string commandText)
+    /// <param name="command">The prepared command, already taken from <see cref="SqlQuery"/>.</param>
+    /// <param name="refresh">How tracked entities are refreshed when read (ADR-0023, Amendment 2).</param>
+    /// <param name="readOnly">The query's explicit read-only setting, if any.</param>
+    /// <returns>The typed entity query.</returns>
+    /// <exception cref="System.InvalidOperationException">
+    /// The entity is not mapped in the session's factory, or the refresh mode is invalid for it.
+    /// </exception>
+    ISQLQuery<TEntity> EntityQueryOf<TEntity>(
+        DbCommand command,
+        EntityRefresh refresh,
+        bool? readOnly
+    )
         where TEntity : class;
 }

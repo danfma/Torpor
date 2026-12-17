@@ -21,19 +21,20 @@ namespace Torpor.Sessions.Queries;
 /// that materializer's copy for the execution.
 /// </remarks>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal struct EntityRows<TEntity> : IEntityRows<TEntity>
+internal struct EntityRows<TEntity> : ISqlEntityRows<TEntity>
     where TEntity : class
 {
     private readonly EntityTracker<TEntity> _tracker;
     private readonly EntityColumnMapCache _columnMaps;
     private readonly string _commandText;
     private readonly EntityRefresh _refresh;
-    private readonly ReadMode _mode;
+    private readonly IReadModeSource? _readModes;
 
     private ColumnMap _columns;
     private bool _staged;
+    private ReadMode _mode;
 
-    /// <summary>Prepares the rows of one command.</summary>
+    /// <summary>Prepares the rows of one command whose read mode is already resolved.</summary>
     /// <param name="tracker">The session's tracker of the entity.</param>
     /// <param name="columnMaps">The entity's column maps, shared by the factory's sessions.</param>
     /// <param name="commandText">The command's text, the key of its column map.</param>
@@ -44,7 +45,39 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
         string commandText,
         ReadMode mode
     )
-        : this(tracker, columnMaps, commandText, staged: false, EntityRefresh.None, mode) { }
+        : this(
+            tracker,
+            columnMaps,
+            commandText,
+            staged: false,
+            EntityRefresh.None,
+            mode,
+            readModes: null
+        ) { }
+
+    /// <summary>
+    /// Prepares the rows of one native SQL query whose read mode is resolved when it executes
+    /// (ADR-0032, Decisions 1 and 3).
+    /// </summary>
+    /// <param name="tracker">The session's tracker of the entity.</param>
+    /// <param name="columnMaps">The entity's column maps, shared by the factory's sessions.</param>
+    /// <param name="commandText">The command's text, the key of its column map.</param>
+    /// <param name="readModes">Resolves the query's read mode when <see cref="ISqlEntityRows{TEntity}.Prepare"/> runs.</param>
+    public EntityRows(
+        EntityTracker<TEntity> tracker,
+        EntityColumnMapCache columnMaps,
+        string commandText,
+        IReadModeSource readModes
+    )
+        : this(
+            tracker,
+            columnMaps,
+            commandText,
+            staged: false,
+            EntityRefresh.None,
+            ReadMode.NoPromotion,
+            readModes
+        ) { }
 
     private EntityRows(
         EntityTracker<TEntity> tracker,
@@ -52,7 +85,8 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
         string commandText,
         bool staged,
         EntityRefresh refresh,
-        ReadMode mode
+        ReadMode mode,
+        IReadModeSource? readModes
     )
     {
         _tracker = tracker;
@@ -61,12 +95,25 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
         _staged = staged;
         _refresh = refresh;
         _mode = mode;
+        _readModes = readModes;
     }
 
     /// <summary>Gets the staging protocol of the entity's tracker, which holds the call's set.</summary>
     public readonly IEntityStaging Staging => _tracker;
 
     public void Stage(bool staged) => _staged = staged;
+
+    void ISqlEntityRows<TEntity>.Prepare(bool staged, bool? readOnly)
+    {
+        _staged = staged;
+
+        _mode = (
+            _readModes
+            ?? throw new InvalidOperationException(
+                "EntityRows.Prepare requires rows constructed with an IReadModeSource."
+            )
+        ).ExplicitReadMode(readOnly);
+    }
 
     /// <summary>
     /// The same rows, read by the call that owns the tracker's staging set when
@@ -75,16 +122,7 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     /// <param name="staged">Whether the reading call stages its new entities.</param>
     /// <returns>The rows of that call.</returns>
     public readonly EntityRows<TEntity> Staged(bool staged) =>
-        new(_tracker, _columnMaps, _commandText, staged, _refresh, _mode);
-
-    /// <summary>
-    /// The same rows, read in <paramref name="mode"/>: for a query made before it runs, whose mode is
-    /// resolved when it runs (ADR-0032, Decision 3).
-    /// </summary>
-    /// <param name="mode">How the call tracks the entities it reads.</param>
-    /// <returns>The rows of that call.</returns>
-    public readonly EntityRows<TEntity> ReadingIn(ReadMode mode) =>
-        new(_tracker, _columnMaps, _commandText, _staged, _refresh, mode);
+        new(_tracker, _columnMaps, _commandText, staged, _refresh, _mode, _readModes);
 
     /// <summary>
     /// The same rows, refreshing the tracked entities they find as <paramref name="refresh"/> says
@@ -115,7 +153,8 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
             _commandText,
             _staged,
             refresh,
-            _mode
+            _mode,
+            _readModes
         );
     }
 
@@ -131,6 +170,9 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
         _staged
             ? _tracker.MaterializeStaged(reader, _columns, _refresh, _mode, out _)
             : _tracker.Materialize(reader, _columns, _refresh, _mode, out _);
+
+    public readonly bool IsSameEntity(TEntity first, TEntity candidate) =>
+        ReferenceEquals(first, candidate);
 
     /// <summary>Does nothing: these rows verify nothing after they are read.</summary>
     public readonly void End() { }
