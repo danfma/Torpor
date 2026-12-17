@@ -15,8 +15,8 @@ namespace Torpor.Sessions.Stateless;
 
 /// <summary>
 /// The stateless session side of a criteria query (ADR-0033, Decision 5): shares rendering, binding,
-/// guard checks and counts with tracked criteria via <see cref="CriteriaCommandBuilder"/>, validates
-/// fetches (refusing collections at <c>Fetch</c>), and reads rows untracked.
+/// guard checks and counts with tracked criteria via <see cref="CriteriaCommandBuilder"/>, builds
+/// untracked reference and read-only collection fetches, and reads rows untracked.
 /// </summary>
 /// <typeparam name="TEntity">The mapped entity.</typeparam>
 internal readonly struct StatelessCriteriaCommands<TEntity>(
@@ -36,15 +36,10 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
 
     public void EnsureRunnable() => CriteriaCommandBuilder.EnsureRunnable(origin);
 
-    public void Validate(Association<TEntity> association, CriteriaDefinition<TEntity> definition)
-    {
-        association.Validate(definition.Shape, reader.Loaders.Associations);
-
-        if (association.IsCollection)
-        {
-            throw StatelessAssociationFetch<TEntity>.RefuseCollection(association.Name);
-        }
-    }
+    public void Validate(
+        Association<TEntity> association,
+        CriteriaDefinition<TEntity> definition
+    ) => association.Validate(definition.Shape, reader.Loaders.Associations);
 
     public FetchedAssociation[] FetchesOf(CriteriaDefinition<TEntity> definition)
     {
@@ -59,7 +54,16 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
         {
             fetches[i] = definition
                 .Fetches[i]
-                .Accept(new StatelessAssociationFetch<TEntity>(reader, targets, readers, tenant));
+                .Accept(
+                    new StatelessAssociationFetch<TEntity>(
+                        origin,
+                        reader,
+                        binder,
+                        targets,
+                        readers,
+                        tenant
+                    )
+                );
         }
 
         return fetches;

@@ -43,7 +43,7 @@ public sealed class LazyInitializationException : InvalidOperationException
             "its owner was evicted from the session that read it, or that session was cleared. Initialize collections before evicting their owner."
         );
 
-    /// <summary>Initializes the exception for a collection on an entity read by a stateless session (ADR-0033, Decision 5).</summary>
+    /// <summary>Initializes the exception for an unfetched collection on an entity read by a stateless session (ADR-0033, Decision 5).</summary>
     internal static LazyInitializationException Stateless(
         Type childType,
         string collection,
@@ -55,7 +55,7 @@ public sealed class LazyInitializationException : InvalidOperationException
             collection,
             ownerIdentifier,
             ownerType,
-            "it was read by a stateless session, which never loads collections. Read the children with a query of their own."
+            "it was read by a stateless session, which never loads collections lazily. Fetch the collection in the query or read the children with a query of their own."
         );
 
     private LazyInitializationException(

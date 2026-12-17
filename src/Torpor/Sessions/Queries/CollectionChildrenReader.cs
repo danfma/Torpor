@@ -413,10 +413,10 @@ internal sealed class CollectionChildrenReader
     }
 
     /// <summary>An <see cref="InvalidCastException"/> or <see cref="NotSupportedException"/> before the first row: the driver could not write the array.</summary>
-    private static bool IsArrayBinding(Exception failure, ExecutionProgress progress) =>
+    internal static bool IsArrayBinding(Exception failure, ExecutionProgress progress) =>
         !progress.Reading && failure is InvalidCastException or NotSupportedException;
 
-    private static InvalidOperationException ArrayNotBound(Exception failure) =>
+    internal static InvalidOperationException ArrayNotBound(Exception failure) =>
         new(
             "Binding the keys of a batch or fetch load as one array parameter failed: the data source must bind array parameters; see the database provider's documentation.",
             failure

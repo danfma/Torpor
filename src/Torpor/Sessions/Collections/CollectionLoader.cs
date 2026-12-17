@@ -21,13 +21,15 @@ public abstract class CollectionLoader<TChild>
         Type ownerType,
         string collection,
         Cascade cascade,
-        bool optimisticLock
+        bool optimisticLock,
+        bool readOnly = false
     )
     {
         OwnerType = ownerType;
         Collection = collection;
         Cascade = cascade;
         OptimisticLock = optimisticLock;
+        IsReadOnly = readOnly;
     }
 
     /// <summary>Gets the type of the entity that owns the collection.</summary>
@@ -38,6 +40,9 @@ public abstract class CollectionLoader<TChild>
 
     /// <summary>Gets what the collection cascades at the flush.</summary>
     internal Cascade Cascade { get; }
+
+    /// <summary>Gets whether a loaded bag using this loader refuses mutating members.</summary>
+    internal bool IsReadOnly { get; }
 
     /// <summary>Gets whether a change of the collection's membership increments and checks its owner's version (ADR-0024).</summary>
     internal bool OptimisticLock { get; }
@@ -57,12 +62,20 @@ public abstract class CollectionLoader<TChild>
     internal virtual void LinkLoaded(IList<TChild> members, object owner) { }
 
     /// <summary>Gets whether a loaded collection keeps a snapshot of its members, to find orphans.</summary>
-    internal bool KeepsSnapshot => (Cascade & Cascade.DeleteOrphans) != 0;
+    internal bool KeepsSnapshot => !IsReadOnly && (Cascade & Cascade.DeleteOrphans) != 0;
 
     /// <summary>Tells whether the loader reads through a session: a collection belongs to one only.</summary>
     /// <param name="session">The session.</param>
     /// <returns><see langword="true"/> for the session that created the loader.</returns>
     internal abstract bool IsLoadedBy(object session);
+
+    /// <summary>Throws when the bag refuses mutations once loaded.</summary>
+    /// <param name="owner">The entity that owns the collection.</param>
+    /// <returns>The exception refusing the mutation.</returns>
+    internal virtual InvalidOperationException ReadOnly(object owner) =>
+        new(
+            $"Cannot modify the {typeof(TChild).Name} collection '{Collection}' of {OwnerType.Name} '{owner}': it is read-only."
+        );
 
     /// <summary>
     /// Throws <see cref="LazyInitializationException"/> when the session is disposed, so a queued

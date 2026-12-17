@@ -31,10 +31,16 @@ public interface ICriteria<TEntity>
 
     /// <summary>
     /// Loads <paramref name="association"/> of every returned entity with the result (ADR-0017,
-    /// Decision 5): after the entities' statement, one statement for the collections of all of them,
-    /// filled before the call returns. Paging applies to the entities only; <c>Count</c> ignores it;
-    /// fetching the same association twice is one fetch.
+    /// Decision 5): after the entities' statement, one statement for the references or collections of
+    /// all of them, filled before the call returns. Paging applies to the entities only; <c>Count</c>
+    /// ignores it; fetching the same association twice is one fetch.
     /// </summary>
+    /// <remarks>
+    /// On an <see cref="IStatelessSession"/>, a fetched collection is returned initialized and
+    /// read-only: reads, <c>Count</c>, and enumeration work, and every mutating member
+    /// (<c>Add</c>, <c>Insert</c>, <c>Remove</c>, <c>RemoveAt</c>, <c>Clear</c>, and the indexer
+    /// setter) throws <see cref="System.InvalidOperationException"/> (ADR-0033, Decision 5).
+    /// </remarks>
     /// <param name="association">A generated descriptor of the entity, from <c>&lt;Stem&gt;Associations</c>.</param>
     /// <returns>A new criteria with the fetch.</returns>
     /// <exception cref="System.ArgumentException">The descriptor does not describe this entity as the session compiled it.</exception>

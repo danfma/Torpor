@@ -112,6 +112,35 @@ public sealed class AssociationLoaders : ICollectionLoaders
     internal FetchedAssociation Fetch<TChild>(int index, ReadMode mode)
         where TChild : class => CollectionOf<TChild>(index).Fetch(mode);
 
+    /// <summary>Returns the stateless loader, edge metadata, and selects needed to fetch the collection at <paramref name="index"/> read-only (ADR-0033, Decision 5).</summary>
+    internal (
+        CollectionLoader<TChild> Loader,
+        OneToManyEdge Edge,
+        FetchSelects Selects
+    ) StatelessFetch<TChild>(int index)
+        where TChild : class
+    {
+        if (
+            _session is not null
+            || _support is not { } support
+            || (uint)index >= (uint)_collections.Length
+        )
+        {
+            throw NoCollection(index);
+        }
+
+        var edge = EdgeFor<TChild>(index);
+        var loader = StatelessCollection<TChild>(support.OwnerKey, index);
+        var selects = new FetchSelects(
+            support.Selects[index],
+            support.ArraySelects[index],
+            edge.ForeignKey,
+            support.OwnerKey
+        );
+
+        return (loader, edge, selects);
+    }
+
     /// <summary>Moves the batch marks of the collection loaders after the owners' entry table compacted (ADR-0031, Decision 6).</summary>
     /// <param name="map">For each former entry index, the new one, or <c>-1</c> for a forgotten entry.</param>
     /// <param name="count">The number of entries after the compaction.</param>
@@ -225,19 +254,14 @@ public sealed class AssociationLoaders : ICollectionLoaders
     /// <summary>Creates the stateless loaders of an entity type (ADR-0033, Decision 5).</summary>
     /// <param name="owner">The entity type that owns the associations, for messages.</param>
     /// <param name="associations">The associations of the entity type.</param>
-    /// <param name="ownerKey">How the owner's key is extracted for error messages; required when the entity has collection edges.</param>
+    /// <param name="support">What collection loaders and stateless collection fetches need; required when the entity has collection edges.</param>
     /// <returns>The loaders; <see cref="None"/> when the entity has no association.</returns>
     internal static AssociationLoaders Stateless(
         Type owner,
         EntityAssociations associations,
-        ICollectionOwnerKey? ownerKey
+        CollectionSupport? support
     ) =>
         associations.IsEmpty
             ? None
-            : new AssociationLoaders(
-                session: null,
-                owner,
-                associations,
-                ownerKey is null ? null : new CollectionSupport([], [], ownerKey)
-            );
+            : new AssociationLoaders(session: null, owner, associations, support);
 }

@@ -90,7 +90,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     public int Count => Loaded().Count;
 
     /// <inheritdoc />
-    public bool IsReadOnly => false;
+    public bool IsReadOnly => _items is not null && _loader.IsReadOnly;
 
     /// <inheritdoc />
     public T this[int index]
@@ -99,6 +99,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         set
         {
             var items = Loaded();
+
+            ThrowIfReadOnly();
+
             var replaced = items[index];
 
             items[index] = value;
@@ -126,26 +129,31 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// inverse bag, so appending to a loaded owner never selects all its members.
     /// </summary>
     /// <param name="item">The member.</param>
-    /// <exception cref="LazyInitializationException">The bag is uninitialized and its session is disposed.</exception>
+    /// <exception cref="LazyInitializationException">The bag is uninitialized and its session is disposed or stateless.</exception>
+    /// <exception cref="InvalidOperationException">The bag is loaded and read-only (for example, fetched by a stateless session).</exception>
     public void Add(T item)
     {
-        _modified = true;
-
         if (_items is { } items)
         {
+            ThrowIfReadOnly();
             items.Add(item);
+            _modified = true;
 
             return;
         }
 
         ThrowIfCannotLoad();
+        _modified = true;
         (_queued ??= []).Add(item);
     }
 
     /// <inheritdoc />
     public void Insert(int index, T item)
     {
-        Loaded().Insert(index, item);
+        var items = Loaded();
+
+        ThrowIfReadOnly();
+        items.Insert(index, item);
         _modified = true;
     }
 
@@ -153,6 +161,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     public bool Remove(T item)
     {
         var items = Loaded();
+
+        ThrowIfReadOnly();
+
         var index = items.IndexOf(item);
 
         if (index < 0)
@@ -174,6 +185,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     public void RemoveAt(int index)
     {
         var items = Loaded();
+
+        ThrowIfReadOnly();
+
         var item = items[index];
 
         items.RemoveAt(index);
@@ -184,6 +198,8 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     public void Clear()
     {
         var items = Loaded();
+
+        ThrowIfReadOnly();
 
         if (_unwrittenCount == 0)
         {
@@ -508,6 +524,14 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         ThrowIfDetached();
         _loader.ThrowIfDisconnected(_owner);
+    }
+
+    private void ThrowIfReadOnly()
+    {
+        if (_loader.IsReadOnly)
+        {
+            throw _loader.ReadOnly(_owner);
+        }
     }
 
     private void ThrowIfDetached()

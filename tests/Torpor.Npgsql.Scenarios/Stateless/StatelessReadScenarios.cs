@@ -204,10 +204,6 @@ public abstract class StatelessReadScenarios(ScenarioDatabase database)
             .That(async () => await UniqueResult(ordered, api))
             .Throws<NonUniqueResultException>();
 
-        await Assert
-            .That(() => session.Query<Order>().Fetch(OrderAssociations.Lines))
-            .Throws<InvalidOperationException>();
-
         // Native SQL entity list returns fresh instances in SQL order.
         var (id0, id1, id2) = (ids[0].Value, ids[1].Value, ids[2].Value);
 
@@ -738,6 +734,198 @@ public abstract class StatelessReadScenarios(ScenarioDatabase database)
 
         await Assert.That(reloaded.Notes).IsEqualTo("updated after SetReadOnly");
         await Assert.That(reloaded.Version).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task CriteriaFetchLoadsCollectionsReadOnlyForOneAndSeveralOrdersAndSupportsSessionHandoff(
+        SessionApi api
+    )
+    {
+        var customer = new Customer(CustomerId.From(Guid.NewGuid()), "Collection Buyer");
+        var prefix = $"STATELESS-COL-{Guid.NewGuid():N}";
+        var orderA = NewOrder($"{prefix}-0", 30m, "with lines");
+        var orderB = NewOrder($"{prefix}-1", 20m, "empty");
+        var orderC = NewOrder($"{prefix}-2", 10m, "one line");
+
+        orderA.PlaceFor(customer);
+        orderA.AddLine(new OrderLine(Guid.NewGuid(), "line-a1", 2));
+        orderA.AddLine(new OrderLine(Guid.NewGuid(), "line-a2", 3));
+        orderC.AddLine(new OrderLine(Guid.NewGuid(), "line-c1", 1));
+
+        await using (var seeder = NpgsqlScenario.Open(database))
+        await using (var seed = seeder.Factory.OpenSession())
+        {
+            seed.Add(customer);
+            seed.Add(orderA);
+            seed.Add(orderB);
+            seed.Add(orderC);
+            await seed.Flush(api);
+        }
+
+        // Single owner uses the scalar select and returns a read-only collection.
+        await using (var singleScenario = NpgsqlScenario.Open(database))
+        await using (var session = singleScenario.Factory.OpenStatelessSession())
+        {
+            var single = (
+                await UniqueResult(
+                    session
+                        .Query<Order>()
+                        .Where(OrderColumns.Id.Eq(orderA.Id))
+                        .Fetch(OrderAssociations.Lines),
+                    api
+                )
+            )!;
+
+            var singleStatements = singleScenario.Statements.Split(
+                '\n',
+                StringSplitOptions.RemoveEmptyEntries
+            );
+
+            await Assert.That(singleStatements.Length).IsEqualTo(2);
+            await Assert.That(singleStatements[1]).Contains("FROM \"order_lines\"");
+            await Assert.That(singleStatements[1]).Contains("WHERE \"order_id\" = $1");
+            await Assert.That(singleStatements[1]).DoesNotContain("ANY(");
+
+            var lineList = (IList<OrderLine>)single.Lines;
+
+            await Assert.That(LazyCollections.IsInitialized(single.Lines)).IsTrue();
+            await Assert.That(lineList.IsReadOnly).IsTrue();
+            await Assert.That(lineList.Count).IsEqualTo(2);
+            await Assert
+                .That(
+                    lineList
+                        .Select(line => line.Description)
+                        .OrderBy(text => text, StringComparer.Ordinal)
+                        .SequenceEqual(["line-a1", "line-a2"])
+                )
+                .IsTrue();
+            await Assert.That(lineList.All(line => line.OrderId == orderA.Id)).IsTrue();
+
+            await AssertOrderLinesReadOnly(lineList, orderA.Id, lineList[0]);
+
+            // Refresh leaves the fetched read-only collection intact.
+            await ExecuteAsync(
+                "UPDATE orders SET notes = $1, version = version + 1 WHERE id = $2",
+                "refreshed notes",
+                orderA.Id.Value
+            );
+
+            await session.Refresh(api, single);
+
+            await Assert.That(single.Notes).IsEqualTo("refreshed notes");
+            await Assert.That(LazyCollections.IsInitialized(single.Lines)).IsTrue();
+            await Assert.That(lineList.Count).IsEqualTo(2);
+            await AssertOrderLinesReadOnly(lineList, orderA.Id, lineList[0]);
+
+            // Unfetched collection on Get remains uninitialized and refuses reading.
+            var unfetched = (await session.Get<Order, OrderId>(api, orderA.Id))!;
+
+            await Assert.That(LazyCollections.IsInitialized(unfetched.Lines)).IsFalse();
+            await Assert.That(() => unfetched.Lines.Count()).Throws<LazyInitializationException>();
+        }
+
+        // Several owners batch via ANY($1), including an owner with zero lines.
+        Order fetchedForDelete;
+        await using (var batchScenario = NpgsqlScenario.Open(database))
+        await using (var session = batchScenario.Factory.OpenStatelessSession())
+        {
+            var orders = await List(
+                session
+                    .Query<Order>()
+                    .Where(OrderColumns.Id.In(orderA.Id, orderB.Id, orderC.Id))
+                    .OrderBy(OrderColumns.Number)
+                    .Fetch(OrderAssociations.Lines),
+                api
+            );
+
+            var batchStatements = batchScenario.Statements.Split(
+                '\n',
+                StringSplitOptions.RemoveEmptyEntries
+            );
+
+            await Assert.That(batchStatements.Length).IsEqualTo(2);
+            await Assert.That(batchStatements[1]).Contains("FROM \"order_lines\"");
+            await Assert.That(batchStatements[1]).Contains("= ANY($1)");
+            await Assert.That(orders.Count).IsEqualTo(3);
+            await Assert.That(orders[0].Lines.Count()).IsEqualTo(2);
+            await Assert.That(orders[1].Lines).IsEmpty();
+            await Assert.That(LazyCollections.IsInitialized(orders[1].Lines)).IsTrue();
+            await Assert.That(((IList<OrderLine>)orders[1].Lines).IsReadOnly).IsTrue();
+            await Assert.That(orders[2].Lines.Single().Description).IsEqualTo("line-c1");
+
+            await AssertOrderLinesReadOnly(
+                (IList<OrderLine>)orders[1].Lines,
+                orderB.Id,
+                existing: null
+            );
+
+            fetchedForDelete = orders[0];
+        }
+
+        // Hand-off to ISession: Initialize is refused and Delete cascades DB children by owner key.
+        await using (var trackedScenario = NpgsqlScenario.Open(database))
+        await using (var tracked = trackedScenario.Factory.OpenSession())
+        {
+            await Assert
+                .That(() => tracked.Initialize(fetchedForDelete.Lines))
+                .Throws<ArgumentException>()
+                .WithMessageContaining("belongs to another session");
+            await Assert
+                .That(() => tracked.Initialize(fetchedForDelete, OrderAssociations.Lines))
+                .Throws<ArgumentException>()
+                .WithMessageContaining("not tracked");
+
+            tracked.Delete(fetchedForDelete);
+            await Assert.That(LazyCollections.IsInitialized(fetchedForDelete.Lines)).IsFalse();
+            await tracked.Flush(api);
+        }
+
+        await using var verify = NpgsqlScenario.Open(database);
+
+        await Assert.That(await verify.Orders.FindAsync(orderA.Id.Value)).IsNull();
+
+        await using var remainingCmd = database.DataSource.CreateCommand(
+            "SELECT count(*) FROM order_lines WHERE order_id = $1"
+        );
+
+        remainingCmd.Parameters.Add(new NpgsqlParameter { Value = orderA.Id.Value });
+        var remaining = (long)(await remainingCmd.ExecuteScalarAsync())!;
+
+        await Assert.That(remaining).IsEqualTo(0L);
+    }
+
+    private static async ValueTask AssertOrderLinesReadOnly(
+        IList<OrderLine> lines,
+        OrderId orderId,
+        OrderLine? existing
+    )
+    {
+        var replacement = new OrderLine(Guid.NewGuid(), "extra", 1);
+        Action[] mutations =
+        [
+            () => lines.Add(replacement),
+            () => lines.Insert(0, replacement),
+            () => lines.Remove(existing ?? replacement),
+            () => lines.Remove(replacement),
+            () => lines.RemoveAt(0),
+            () => lines.Clear(),
+            () => lines[0] = replacement,
+        ];
+
+        foreach (var mutate in mutations)
+        {
+            var refusal = await Assert.That(mutate).Throws<InvalidOperationException>();
+
+            await Assert.That(refusal!.Message).Contains(nameof(OrderLine));
+            await Assert.That(refusal.Message).Contains("_lines");
+            await Assert.That(refusal.Message).Contains(nameof(Order));
+            await Assert.That(refusal.Message).Contains(orderId.ToString());
+            await Assert
+                .That(refusal.Message)
+                .Contains("stateless session, which never writes collection changes");
+        }
     }
 
     private async Task<Customer> FetchSharedCustomerFromSubsetAsync(

@@ -11,18 +11,32 @@ namespace Torpor.Sessions.Loading;
 /// The detached loader placed in every collection bag hydrated by an
 /// <see cref="IStatelessSession"/> (ADR-0033, Decision 5): <see cref="IsLoadedBy"/> answers
 /// <see langword="false"/> so an <see cref="ISession"/> rebinds the bag if the owner is later
-/// attached, while any read or queued <c>Add</c> throws
-/// <see cref="LazyInitializationException"/> naming the stateless session.
+/// attached; an unfetched bag throws <see cref="LazyInitializationException"/> on any read or
+/// mutation, while a bag fetched through <see cref="Queries.Criteria.ICriteria{TEntity}.Fetch"/>
+/// is initialized read-only and refuses every mutating member with
+/// <see cref="InvalidOperationException"/>.
 /// </summary>
 /// <typeparam name="TChild">The member entity.</typeparam>
 internal sealed class StatelessCollectionLoader<TChild>(
     Type ownerType,
     OneToManyEdge edge,
     ICollectionOwnerKey ownerKey
-) : CollectionLoader<TChild>(ownerType, edge.Collection, edge.Cascade, edge.OptimisticLock)
+)
+    : CollectionLoader<TChild>(
+        ownerType,
+        edge.Collection,
+        edge.Cascade,
+        edge.OptimisticLock,
+        readOnly: true
+    )
     where TChild : class
 {
     internal override bool IsLoadedBy(object session) => false;
+
+    internal override InvalidOperationException ReadOnly(object owner) =>
+        new(
+            $"Cannot modify the {typeof(TChild).Name} collection '{Collection}' of {OwnerType.Name} '{ownerKey.Identify(owner)}': it was fetched by a stateless session, which never writes collection changes."
+        );
 
     internal override void ThrowIfDisconnected(object owner) => throw Stateless(owner);
 

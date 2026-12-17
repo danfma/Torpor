@@ -239,6 +239,56 @@ internal sealed class StatelessWorld
             }
         });
 
+    public StatelessWorld ReturnsSlats(params (int Id, string Label, int CrateId)[] rows) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("label", typeof(string));
+            table.Columns.Add("crate_id", typeof(int));
+
+            foreach (var (id, label, crateId) in rows)
+            {
+                table.Rows.Add(id, label, crateId);
+            }
+        });
+
+    public StatelessWorld ReturnsDocks(params (int Id, string Name)[] rows) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("name", typeof(string));
+
+            foreach (var (id, name) in rows)
+            {
+                table.Rows.Add(id, name);
+            }
+        });
+
+    public StatelessWorld ReturnsCargo(params (int Id, string Note)[] rows) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("note", typeof(string));
+
+            foreach (var (id, note) in rows)
+            {
+                table.Rows.Add(id, note);
+            }
+        });
+
+    public StatelessWorld ReturnsCargoWithOwner(params (int Id, string Note, int DockId)[] rows) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(int));
+            table.Columns.Add("note", typeof(string));
+            table.Columns.Add("dock_id", typeof(int));
+
+            foreach (var (id, note, dockId) in rows)
+            {
+                table.Rows.Add(id, note, dockId);
+            }
+        });
+
     public StatelessWorld ReturnsTenantItems(params (int Id, Guid Tenant, int? BasketId)[] rows) =>
         ReturnsRows(table =>
         {

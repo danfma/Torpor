@@ -29,9 +29,13 @@ namespace Torpor.Sessions;
 /// <para>
 /// <b>Reads and data aliasing.</b> Every read queries the database without consulting any cache
 /// and returns new untracked instances, so two reads of one row yield two distinct objects and code
-/// must compare identifiers rather than references. Collections receive detached uninitialized bags
-/// whose first read or <c>Add</c> throws <see cref="LazyInitializationException"/>, and many-to-one
-/// references stay unloaded unless eagerly loaded with <see cref="ICriteria{TEntity}.Fetch"/>.
+/// must compare identifiers rather than references. Unfetched collections receive detached
+/// uninitialized bags whose first read or mutation throws <see cref="LazyInitializationException"/>;
+/// collections and many-to-one references can be eagerly loaded via
+/// <see cref="ICriteria{TEntity}.Fetch"/>, where fetched collections come back initialized and
+/// read-only (reads, <c>Count</c>, and enumeration work, while <c>Add</c>, <c>Insert</c>,
+/// <c>Remove</c>, <c>RemoveAt</c>, <c>Clear</c>, and the indexer setter throw
+/// <see cref="InvalidOperationException"/>).
 /// </para>
 /// <para>
 /// Without a transaction of its own every write commits on its own and reads execute directly. A
@@ -491,8 +495,9 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>
-    /// Creates an immutable criteria query that reads untracked entities; references may be
-    /// fetched, while collections are refused by <see cref="ICriteria{TEntity}.Fetch"/> (ADR-0033, Decision 5).
+    /// Creates an immutable criteria query that reads untracked entities; both many-to-one
+    /// references and one-to-many collections may be eagerly loaded with
+    /// <see cref="ICriteria{TEntity}.Fetch"/> (collections return read-only; ADR-0033, Decision 5).
     /// </summary>
     ICriteria<TEntity> Query<TEntity>()
         where TEntity : class;
