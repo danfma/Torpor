@@ -4,7 +4,8 @@ A session (`ISession`) is one unit of work over one database connection. It keep
 of the entities it loaded or was given, and writes their changes when it flushes. It is not
 thread-safe: open one per unit of work from the shared `SessionFactory`, or let the host give one
 per scope ([getting started](getting-started.md)). The connection opens on first use and closes
-when the session is disposed.
+when the session is disposed. For a job that writes many rows and needs no unit of work, see
+[stateless sessions](#stateless-sessions).
 
 The snippets are steps of the Ordering sample's walkthrough
 (`samples/Ordering/Ordering.App/OrderWalkthrough.cs`); each step runs in a scope of its own, so each
@@ -389,3 +390,191 @@ of a row.
 
 (The test calls the suite's `Get(api, ...)` and `UniqueResult(api)` helpers, which call `GetAsync`
 or `Get`, `UniqueResultAsync` or `UniqueResult`; see the [guide's conventions](README.md#about-the-snippets).)
+
+## Stateless sessions
+
+An `IStatelessSession` is for a job that writes many rows and has no unit of work to keep: an
+import, an ETL step, a nightly clean-up ([ADR-0033](../adr/0033-stateless-session.md)). It has no
+identity map, no snapshots, no dirty check and no cascade, so what it keeps does not grow with the
+rows it has written, and nothing happens at a flush because there is none. Every write is sent
+before the call returns. (One call holds all its own rows at once: see
+[splitting a large import](#several-rows-in-one-call).) It is NHibernate's `IStatelessSession`, and it is not a mode of `ISession`: it is
+a separate interface, with no `Add`, `Flush`, `FlushMode`, `IsDirty`, `Lock`, `Initialize`, `Evict`,
+`Clear` or `Contains`.
+
+`factory.OpenStatelessSession()` opens one, with the same `TenantIdentifier` and `TenantScope`
+overloads as `OpenSession`. The builder of `factory.WithOptions()` opens one over a connection and
+a transaction you supply, with `Connection(...)`, `Transaction(...)` and `OpenStatelessSession()`.
+
+Opening sends nothing; the connection opens on first use and the session is not thread-safe, as
+for `ISession`. With `Torpor.Hosting`, `AddTorpor` also registers `IStatelessSession` as scoped
+([getting started](getting-started.md#with-the-generic-host)).
+
+**Reading is not covered here yet.** What a stateless session reads (`Get`, `Refresh`, `Query`,
+`CreateSQLQuery`) is described with the reads, when they are released.
+
+### Immediate writes
+
+`Insert`, `Update` and `Delete` (and `InsertAsync`, `UpdateAsync`, `DeleteAsync`) each send one
+statement and return. Outside a transaction each commits on its own.
+
+- **`Insert`** writes every mapped column. The identifier is yours: Torpor has no identity keys. A
+  version the database generates (`xmin`) comes back with the statement and is stored in the
+  instance; a counter version nullable and `null` is seeded to `1` once the row exists.
+- **`Update`** has no snapshot to compare, so it writes **every updatable column** (everything but
+  the key, the version and the tenant) and checks the version the instance carries. A row that
+  changed since the instance was read, was deleted, never existed, or belongs to another tenant
+  affects no row, and the call throws `StaleObjectStateException`. After it succeeds, the instance
+  holds the new version, so the next `Update` of it checks that one.
+- **`Delete`** deletes by identifier (and version, and tenant) and throws
+  `StaleObjectStateException` when no row matched.
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/Stateless/StatelessWriteScenarios.cs
+await session.Insert(api, note);
+// ...
+note.Edit("second");
+await session.Update(api, note);
+```
+
+### Several rows in one call
+
+`InsertMultiple`, `UpdateMultiple` and `DeleteMultiple` (and their async forms) take an
+`IReadOnlyCollection<TEntity>` of **one** type and send its rows together, in the collection's
+order, as one `DbBatch` where the provider has one. Outside a transaction, a call of two rows or
+more sends an insert in one atomic batch or an implicit transaction, and an update or a delete in a
+transaction of the call's own, because a row that affects nothing must undo the others; a call of
+one row is a single write, one autocommit statement. A mixed import calls once per type, parents
+first, because the foreign keys decide the order:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/Stateless/StatelessTenantScenarios.cs
+await using (
+    var session = Factory().OpenStatelessSession(TenantIdentifier.From(world.Mine))
+)
+{
+    // The foreign key makes the order the job's: folders, then the documents that name them.
+    await session.InsertMultiple(api, folders);
+    await session.InsertMultiple(api, documents);
+    // ...
+}
+```
+
+**A call is all or nothing.** Outside a transaction, Torpor runs it in one atomic batch or an
+implicit transaction of its own: if any row fails (a key that exists, a foreign key, a stale
+version), none is written, and no instance takes a new version. Inside a transaction, the call
+joins it and the transaction decides. A `StaleObjectStateException` names the identifier of the
+row that was stale.
+
+- An empty collection does nothing and opens no connection. A `null` element throws
+  `ArgumentException` before anything is sent.
+- The same instance twice is not detected: two inserts fail on the key, two updates of a versioned
+  entity fail stale, and the call is undone.
+- The call copies the references of your collection when it starts, so adding or removing elements
+  while it runs has no effect on it.
+
+**Splitting a large import.** A multiple call is one batch built in memory: its statements, its
+parameters and a copy of the references of its collection all exist at once, and nothing is sent
+in chunks. For a very large import, split the collection into calls of a size the process and the
+server take, and decide what a failure undoes. Each chunk in a call of its own is its own
+all-or-nothing unit, and the chunks before a failing one stay written. To make the whole import one
+unit, open a transaction of the session and call the chunks inside it; a failing chunk makes the
+transaction rollback-only, and the application rolls it back:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/Stateless/StatelessTransactionScenarios.cs
+var import = await session.Begin(api);
+
+foreach (var chunk in boards.Chunk(ChunkSize))
+{
+    await session.InsertMultiple(api, chunk);
+}
+
+await import.Commit(api);
+```
+
+### What a stateless session ignores
+
+There is no unit of work to carry anything beyond the row you hand it:
+
+- **Collections are ignored.** `Insert` and `Update` do not write the members of a collection and do
+  not attach a lazy bag: the instance keeps the list your domain gave it.
+- **References are written, not cascaded.** The foreign key column receives the target's key,
+  whether the reference holds only the key or the loaded target. A target without a row fails at
+  the database, so insert parents before children yourself.
+- **No cascade of any kind on `Delete`.** Children are neither loaded nor deleted. A parent whose
+  children still reference it fails at the database, unless the schema itself cascades.
+- **The child of a key-owning collection cannot be inserted.** Its table holds its owner's key,
+  but the entity has no member for it, so only the owner's collection can supply it:
+  `Insert` throws `InvalidOperationException`. Insert it through its owner in an `ISession`.
+  `Update` and `Delete` of such a child work.
+- **An entity mapped `Mutable(false)` cannot be updated**, and one whose only columns are its key
+  and tenant, with no version, has nothing to update. Both throw `InvalidOperationException` before
+  any statement.
+
+### Tenants
+
+A session opened for a tenant behaves as an `ISession` does ([multi-tenancy](multi-tenancy.md)). An
+instance with no tenant takes the session's, which `Insert`, `Update` and `Delete` fill before the
+statement; an instance
+of another tenant, or a loaded reference target of another (or no) tenant, throws
+`TenantMismatchException` before any statement is sent, and a multiple call that meets one sends
+nothing and fills nothing. Every `UPDATE` and `DELETE` is qualified by the session's tenant, so an
+instance that names another tenant's row by identifier finds no row.
+
+### Failures and the state of the session
+
+The session stays usable more often than an `ISession` does, because it keeps nothing pending that
+a failure would make wrong. `session.State` says which:
+
+| What happened | Outside a transaction | Inside the session's own transaction | Inside a transaction you supplied |
+|---|---|---|---|
+| a usage error: an unmapped type, a refusal above | `Open` | `Open`, the transaction can still commit | `Open` |
+| a failure on your side before the statement was sent (binding, a converter) | `Open`, nothing sent | `Open`, the transaction can still commit | `Open` |
+| the server rejected the statement, or no row matched (`StaleObjectStateException`) | `Open`, nothing applied | the transaction is rollback-only | the session is `Faulted` |
+| the outcome is unknown (a lost connection, a timeout after sending), or a write applied and its version could not be accepted | `Faulted` | the transaction is rollback-only | `Faulted` |
+| the commit or the rollback itself failed (its outcome is unknown), of your transaction or of the implicit one of a multiple call | `Faulted` | `Faulted` | not applicable |
+| you roll the transaction back | not applicable | **`Open`** | not applicable |
+
+A `Faulted` session must be disposed: open a new one. A disposed session is `Closed`, and every call
+on it throws `ObjectDisposedException`. A rolled-back transaction leaves the session
+`Open`, unlike an `ISession`, which is discarded: a stateless session has no snapshot that
+describes writes the database no longer holds.
+
+What a rollback does not undo is the **instances**: they keep what the session did to them, a
+counter version it advanced, an `xmin` it stored, a tenant it filled. After a rollback, or after a
+`StaleObjectStateException`, read the rows again before writing them again. A failed write itself
+leaves the version alone; only an unset tenant, filled before the statement, stays filled.
+
+A session over your own connection and transaction follows the same table: Torpor never commits,
+rolls back, closes or disposes what it was given, and a write the server rejects, one that finds no
+row or one whose outcome is unknown faults the session, so that the application rolls back ([multi-tenancy](multi-tenancy.md#a-session-over-your-own-connection-and-transaction)).
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/Stateless/StatelessTransactionScenarios.cs
+private IStatelessSession Supplied(
+    NpgsqlConnection connection,
+    NpgsqlTransaction transaction
+) =>
+    Factory()
+        .WithOptions()
+        .Connection(connection)
+        .Transaction(transaction)
+        .OpenStatelessSession();
+```
+
+### Do not change an entity until its call ends
+
+A call reads the entities while it binds and sends them, and writes the versions back when it
+succeeds. An entity passed to a call must not be changed, by your code on another thread or by a
+value converter, until the call returns (or its task completes). The tenant of every entity is
+verified again immediately before it is bound, so an instance that was changed to another tenant
+in between is refused, but a change made while that very entity is being bound is not detected.
+
+### Observability and hosting
+
+A batch is one `torpor.statement` activity with `db.operation.batch.size`, and a call sent statement
+by statement is one activity each, as for `ISession`. A stateless session records no flush activity
+and no flush metrics. `torpor.stale_object.failures` counts its stale writes. In a scope that
+resolves both `ISession` and `IStatelessSession`, each has a connection of its own and the same
+tenant.

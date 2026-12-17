@@ -75,7 +75,7 @@ zlib1g-dev), and every benchmark is compiled natively first, so their default `-
 scripts/run-benchmarks-cloud.sh -- --filter '*' --launchCount 3          # the published run
 scripts/run-benchmarks-cloud.sh --size large -- --filter '*GetById*' --job short
 scripts/run-benchmarks-cloud.sh -- --filter '*EndToEnd*.Torpor' '*EndToEnd*.DapperAot' \
-  --runtimes nativeaot10.0                                               # end-to-end, Native AOT
+  '*.TorporStateless*' --runtimes nativeaot10.0                          # end-to-end, Native AOT
 ```
 
 Separate sandboxes differ by more than the 2% gates: identical code moved 2 to 5 points between

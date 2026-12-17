@@ -99,29 +99,85 @@ public static class SeedOrders
         return ids;
     }
 
+    /// <summary>The binary COPY of the <c>orders</c> rows: the seed's, and the rows other benchmarks store.</summary>
+    public const string CopyStatement =
+        "COPY orders (id, number, status, notes, placed_at, version, total_amount, total_currency, customer_id) FROM STDIN (FORMAT BINARY)";
+
     /// <summary>
     /// Inserts every row with binary COPY. Each row is a placed order with notes, so hydration reads
     /// every column, including the nullable ones, with a value.
     /// </summary>
     public static async Task InsertAsync(NpgsqlConnection connection)
     {
-        await using var writer = await connection.BeginBinaryImportAsync(
-            "COPY orders (id, number, status, notes, placed_at, version, total_amount, total_currency) FROM STDIN (FORMAT BINARY)"
-        );
+        await using var writer = await connection.BeginBinaryImportAsync(CopyStatement);
 
         for (var row = 1; row <= Count; row++)
         {
-            await writer.StartRowAsync();
-            await writer.WriteAsync(IdAt(row).Value, NpgsqlDbType.Uuid);
-            await writer.WriteAsync(NumberAt(row), NpgsqlDbType.Text);
-            await writer.WriteAsync(Status, NpgsqlDbType.Text);
-            await writer.WriteAsync(Notes, NpgsqlDbType.Text);
-            await writer.WriteAsync(PlacedAt, NpgsqlDbType.TimestampTz);
-            await writer.WriteAsync(Version, NpgsqlDbType.Integer);
-            await writer.WriteAsync(AmountAt(row), NpgsqlDbType.Numeric);
-            await writer.WriteAsync(Currency, NpgsqlDbType.Text);
+            await WriteRowAsync(
+                writer,
+                IdAt(row).Value,
+                NumberAt(row),
+                Status,
+                Notes,
+                PlacedAt,
+                Version,
+                AmountAt(row),
+                Currency,
+                customer: null
+            );
         }
 
         await writer.CompleteAsync();
+    }
+
+    /// <summary>Writes one row of <see cref="CopyStatement"/>, each column as the table declares it.</summary>
+    public static async Task WriteRowAsync(
+        NpgsqlBinaryImporter writer,
+        Guid id,
+        string number,
+        string status,
+        string? notes,
+        DateTimeOffset? placedAt,
+        int version,
+        decimal amount,
+        string currency,
+        Guid? customer
+    )
+    {
+        await writer.StartRowAsync();
+        await writer.WriteAsync(id, NpgsqlDbType.Uuid);
+        await writer.WriteAsync(number, NpgsqlDbType.Text);
+        await writer.WriteAsync(status, NpgsqlDbType.Text);
+
+        if (notes is null)
+        {
+            await writer.WriteNullAsync();
+        }
+        else
+        {
+            await writer.WriteAsync(notes, NpgsqlDbType.Text);
+        }
+
+        if (placedAt is null)
+        {
+            await writer.WriteNullAsync();
+        }
+        else
+        {
+            await writer.WriteAsync(placedAt.Value, NpgsqlDbType.TimestampTz);
+        }
+
+        await writer.WriteAsync(version, NpgsqlDbType.Integer);
+        await writer.WriteAsync(amount, NpgsqlDbType.Numeric);
+        await writer.WriteAsync(currency, NpgsqlDbType.Text);
+
+        if (customer is null)
+        {
+            await writer.WriteNullAsync();
+        }
+        else
+        {
+            await writer.WriteAsync(customer.Value, NpgsqlDbType.Uuid);
+        }
     }
 }

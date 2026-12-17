@@ -172,6 +172,41 @@ public abstract class StatelessWriteScenarios(ScenarioDatabase database)
             .IsEqualTo(new RowVersion(await StampedXminAsync(note.Id)));
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANullableXminIsCheckedByTheUpdateOfTheSessionThatInsertedIt(SessionApi api)
+    {
+        var note = new StampedNote(Guid.NewGuid(), "first");
+
+        await using var session = Factory().OpenStatelessSession();
+
+        await session.Insert(api, note);
+
+        var inserted = note.Version;
+
+        await Assert.That(inserted).IsNotNull();
+
+        note.Edit("second");
+        await session.Update(api, note);
+
+        var updated = note.Version;
+
+        await Assert.That(updated).IsNotEqualTo(inserted);
+        await Assert
+            .That(updated!.Value)
+            .IsEqualTo(new RowVersion(await StampedXminAsync(note.Id)));
+
+        note.Edit("third");
+        await session.Update(api, note);
+
+        await Assert.That(note.Version).IsNotEqualTo(updated);
+        await Assert.That(await StampedBodyAsync(note.Id)).IsEqualTo("third");
+        await Assert
+            .That(note.Version!.Value)
+            .IsEqualTo(new RowVersion(await StampedXminAsync(note.Id)));
+    }
+
     private enum StatelessKind
     {
         Insert,
@@ -256,6 +291,17 @@ public abstract class StatelessWriteScenarios(ScenarioDatabase database)
         command.Parameters.Add(new NpgsqlParameter { Value = id });
 
         return (uint)(long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<string?> StampedBodyAsync(Guid id)
+    {
+        await using var command = database.DataSource.CreateCommand(
+            "SELECT body FROM stamped_notes WHERE id = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter { Value = id });
+
+        return await command.ExecuteScalarAsync() as string;
     }
 
     private async Task<string?> TitleAsync(Guid id)
