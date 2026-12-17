@@ -33,9 +33,6 @@ internal readonly struct EntityReader<TEntity, TId, TSnapshot, TPersistence, TOw
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
     where TOwnership : struct, IEntityOwnership<TEntity>
 {
-    /// <summary>Gets the tenant identifier bound as a query predicate parameter, or <see langword="null"/> when un-scoped.</summary>
-    public Guid? TenantParameter => ownership.TenantParameter;
-
     /// <summary>Binds this session's mandatory tenant ownership parameter, if mapped.</summary>
     public void BindTenant(ParameterSink sink) => ownership.Bind(sink);
 

@@ -200,9 +200,6 @@ internal abstract partial class EntityTracker<TEntity>
     /// <exception cref="InvalidOperationException">Another instance with the same identifier is tracked.</exception>
     public abstract void Add(TEntity entity);
 
-    /// <summary>Gets the tenant identifier bound as a query predicate parameter, or <see langword="null"/> when un-scoped.</summary>
-    public abstract Guid? TenantParameter { get; }
-
     /// <summary>Binds this session's mandatory ownership parameter, if mapped.</summary>
     public abstract void BindTenant(ParameterSink sink);
 
@@ -707,8 +704,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     public override bool RequiresMembershipVerification => _ownership.HasTenantPredicate;
 
     public override AssociationLoaders Loaders => _loaders;
-
-    public override Guid? TenantParameter => Reader.TenantParameter;
 
     public override void BindTenant(ParameterSink sink) => Reader.BindTenant(sink);
 

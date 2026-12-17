@@ -65,19 +65,16 @@ public sealed class AssociationLoaders : ICollectionLoaders
     /// </exception>
     public CollectionLoader<TChild> Collection<TChild>(int index)
         where TChild : class =>
-        _session is null && _support is { } support
-            ? StatelessCollection<TChild>(support, index)
+        _session is null && !ReferenceEquals(this, None)
+            ? StatelessCollectionIn<TChild>(index)
             : CollectionOf<TChild>(index);
 
-    private StatelessCollectionLoader<TChild> StatelessCollection<TChild>(
-        CollectionSupport support,
-        int index
-    )
+    private StatelessCollectionLoader<TChild> StatelessCollectionIn<TChild>(int index)
         where TChild : class
     {
-        if ((uint)index >= (uint)_collections.Length)
+        if ((uint)index >= (uint)_collections.Length || _support is not { } support)
         {
-            throw NoCollection(index);
+            throw NoStatelessCollection(index);
         }
 
         return _collections[index] switch
@@ -123,12 +120,12 @@ public sealed class AssociationLoaders : ICollectionLoaders
             );
         }
 
-        if (_support is not { } support)
+        if (ReferenceEquals(this, None))
         {
             throw NoCollection(index);
         }
 
-        return StatelessCollection<TChild>(support, index);
+        return StatelessCollectionIn<TChild>(index);
     }
 
     /// <summary>Moves the batch marks of the collection loaders after the owners' entry table compacted (ADR-0031, Decision 6).</summary>
@@ -166,13 +163,9 @@ public sealed class AssociationLoaders : ICollectionLoaders
     )
         where TChild : class
     {
-        var loader = new StatelessCollectionLoader<TChild>(
-            _owner,
-            EdgeFor<TChild>(index),
-            _associations,
-            support,
-            index
-        );
+        _ = EdgeFor<TChild>(index);
+
+        var loader = new StatelessCollectionLoader<TChild>(_owner, _associations, support, index);
 
         _collections[index] = loader;
 
@@ -212,6 +205,13 @@ public sealed class AssociationLoaders : ICollectionLoaders
 
         return edge;
     }
+
+    private InvalidOperationException NoStatelessCollection(int index) =>
+        new(
+            _support is null
+                ? $"The association loaders of entity '{_owner.FullName}' belong to a stateless session without collection support for index {index}."
+                : $"Entity '{_owner.FullName}' has no collection at index {index}: it declares {_collections.Length}."
+        );
 
     private InvalidOperationException NoCollection(int index) =>
         new(

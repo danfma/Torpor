@@ -35,13 +35,14 @@ internal sealed class StatelessCollectionSource(
         return CollectionBatchQuery.Fetch<
             TChild,
             UntrackedOrderedRows<TChild>,
-            CollectionBatchQuery.GuardedPrepare
+            CollectionBatchQuery.GuardedPrepare,
+            UntrackedTenant<TChild>
         >(
             connection,
             transactions,
             binder,
             request,
-            reader.TenantParameter,
+            new UntrackedTenant<TChild>(reader),
             new UntrackedOrderedRows<TChild>(reader)
         );
     }
@@ -59,15 +60,23 @@ internal sealed class StatelessCollectionSource(
         return CollectionBatchQuery.FetchAsync<
             TChild,
             UntrackedOrderedRows<TChild>,
-            CollectionBatchQuery.GuardedPrepare
+            CollectionBatchQuery.GuardedPrepare,
+            UntrackedTenant<TChild>
         >(
             connection,
             transactions,
             binder,
             request,
-            reader.TenantParameter,
+            new UntrackedTenant<TChild>(reader),
             new UntrackedOrderedRows<TChild>(reader),
             cancellationToken
         );
+    }
+
+    private readonly struct UntrackedTenant<TChild>(UntrackedEntities<TChild> reader)
+        : CollectionBatchQuery.ITenantBinding
+        where TChild : class
+    {
+        public void Bind(ParameterSink sink) => reader.BindTenant(sink);
     }
 }

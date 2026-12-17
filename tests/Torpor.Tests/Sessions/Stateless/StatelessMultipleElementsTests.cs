@@ -85,6 +85,32 @@ public sealed class StatelessMultipleElementsTests
 
     [Test]
     [MatrixDataSource]
+    public async Task EmptyMultipleCallWhileReaderIsOpenThrowsWithoutEnumerating(
+        [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld();
+        var empty = new LazySequence<Marker>([]);
+        Exception? reentrant = null;
+
+        world.ReturnsCrates((1, "row", 1, null));
+
+        await using var session = world.Open();
+
+        world.OnRowRead = () =>
+            reentrant = ThrownByTheCall(() => StartOf(session, api, many, empty));
+
+        var crate = session.Get<Crate, int>(1);
+
+        await Assert.That(crate!.Title).IsEqualTo("row");
+        await Assert.That(reentrant).IsTypeOf<InvalidOperationException>();
+        await Assert.That(reentrant!.Message).Contains("still executing");
+        await Assert.That(empty.Enumerations).IsEqualTo(0);
+    }
+
+    [Test]
+    [MatrixDataSource]
     public async Task ANullElementNamesItsPositionAndSendsAndFillsNothing(
         [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api

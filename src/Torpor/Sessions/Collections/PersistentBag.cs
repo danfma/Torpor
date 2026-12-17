@@ -90,7 +90,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     public int Count => Loaded().Count;
 
     /// <inheritdoc />
-    public bool IsReadOnly => _items is not null && _loader.IsReadOnly;
+    public bool IsReadOnly => _loader.IsReadOnly;
 
     /// <inheritdoc />
     public T this[int index]
@@ -588,14 +588,21 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     }
 
     /// <summary>Gives the same members to a bag of another session, which keeps its state: uninitialized stays so.</summary>
-    private PersistentBag<T> Rebound(CollectionLoader<T> loader) =>
-        new(_owner, loader, _items is null ? null : new List<T>(_items), _modified)
+    private PersistentBag<T> Rebound(CollectionLoader<T> loader)
+    {
+        Debug.Assert(
+            !(_items is not null && _loader.IsReadOnly && loader.KeepsSnapshot),
+            "A loaded read-only bag carries no snapshot and must never be rebound into a loader that keeps one (ADR-0033, Decision 5)."
+        );
+
+        return new(_owner, loader, _items is null ? null : new List<T>(_items), _modified)
         {
             _snapshot = _snapshot,
             _unwrittenCount = _unwrittenCount,
             _holdsDomainMembers = _holdsDomainMembers,
             _queued = _queued is null ? null : new List<T>(_queued),
         };
+    }
 
     /// <summary>
     /// Makes the field the owner's own bag of this session: a field that already is stays; the bag

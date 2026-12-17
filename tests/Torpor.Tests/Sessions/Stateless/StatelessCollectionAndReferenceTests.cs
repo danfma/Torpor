@@ -38,7 +38,7 @@ public sealed class StatelessCollectionAndReferenceTests
         var crate = session.Get<Crate, int>(42)!;
 
         await Assert.That(LazyCollections.IsInitialized(crate.Slats)).IsFalse();
-        await Assert.That(crate.Slats.IsReadOnly).IsFalse();
+        await Assert.That(crate.Slats.IsReadOnly).IsTrue();
 
         var fromCount = await Assert
             .That(() => crate.Slats.Count)
@@ -863,6 +863,26 @@ public sealed class StatelessCollectionAndReferenceTests
 
         await Assert.That(failure!.Message).Contains("tracked session");
         await Assert.That(failure.Message).DoesNotContain("belong to no session");
+
+        var unsupportedStateless = AssociationLoaders.Stateless(
+            typeof(Crate),
+            associations,
+            support: null
+        );
+
+        var missingCollection = await Assert
+            .That(() => unsupportedStateless.Collection<Slat>(0))
+            .Throws<InvalidOperationException>();
+        var missingStatelessCollection = await Assert
+            .That(() => unsupportedStateless.StatelessCollection<Slat>(0))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(missingCollection!.Message).Contains("stateless session");
+        await Assert.That(missingCollection.Message).DoesNotContain("belong to no session");
+        await Assert.That(missingStatelessCollection!.Message).Contains("stateless session");
+        await Assert
+            .That(missingStatelessCollection.Message)
+            .DoesNotContain("belong to no session");
     }
 
     private static async ValueTask AssertCollectionReadOnly<TChild>(

@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
-using Torpor.Sessions.Associations;
 
 namespace Torpor.Sessions.Collections;
 
@@ -42,7 +41,7 @@ public abstract class CollectionLoader<TChild>
     /// <summary>Gets what the collection cascades at the flush.</summary>
     internal Cascade Cascade { get; }
 
-    /// <summary>Gets whether a loaded bag using this loader refuses mutating members.</summary>
+    /// <summary>Gets whether bags using this loader refuse mutating members.</summary>
     internal bool IsReadOnly { get; }
 
     /// <summary>Gets whether a change of the collection's membership increments and checks its owner's version (ADR-0024).</summary>
@@ -61,28 +60,6 @@ public abstract class CollectionLoader<TChild>
     /// <param name="members">The loaded children.</param>
     /// <param name="owner">The entity that owns the collection.</param>
     internal virtual void LinkLoaded(IList<TChild> members, object owner) { }
-
-    /// <summary>
-    /// Writes the owner a collection loaded for into each inverse member's reference when that
-    /// reference holds only the owner's key (ADR-0022, Decision 4): no-op when the collection owns
-    /// the key or the member reference is key-only.
-    /// </summary>
-    private protected static void WriteOwner(
-        OwnerReference? ownerReference,
-        IList<TChild> members,
-        object owner
-    )
-    {
-        if (ownerReference is null)
-        {
-            return;
-        }
-
-        foreach (var member in members)
-        {
-            ownerReference.Write(member, owner);
-        }
-    }
 
     /// <summary>Gets whether a loaded collection keeps a snapshot of its members, to find orphans.</summary>
     // Read-only bags refuse mutations, so they never produce orphans to diff against a snapshot.

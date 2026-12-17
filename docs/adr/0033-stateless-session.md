@@ -475,7 +475,7 @@ callback before commit is empty.
 
 **Recommended: single writes are immediate, and three explicit calls send many rows of one type at
 once: `InsertMultiple`, `UpdateMultiple` and `DeleteMultiple`** (and their async forms), each taking
-an `IEnumerable<TEntity>` (changed from `IReadOnlyCollection<TEntity>` on 2026-12-17 in `#139`, so
+an `IEnumerable<TEntity>` (changed from `IReadOnlyCollection<TEntity>` on 2026-12-17 in `#140`, so
 collections declared as `IList<TEntity>` such as `parent.Children` and lazy sequences compile
 directly). Each is still immediate: the statements are sent before the call returns, and nothing is
 pending afterwards.
@@ -505,11 +505,13 @@ pending afterwards.
   has no chunk size), and Npgsql takes thousands of statements in one batch. A chunk size (a
   parameter, or Hibernate's JDBC batch size) is not offered (question 2, decided); chunks would
   need the implicit transaction outside a user's transaction to stay all-or-nothing.
-- **An empty sequence** of an allowed entity type does nothing and opens no connection; entity-type
-  refusals (such as `InsertMultiple` of a key-owning child or `UpdateMultiple` of a `Mutable(false)`
-  entity) run before `GetEnumerator()` and throw even when the sequence is empty (changed in
-  `#140` from slice 4's pre-admission `Count == 0` return; when `Count == 0` on a counted collection,
-  `HoldCounted` still checks one `MoveNext()` so a misreporting collection throws). A `null` element throws
+- **An empty sequence** of an allowed entity type does nothing and opens no connection; entering
+  the statement guard and entity-type refusals (such as `InsertMultiple` of a key-owning child or
+  `UpdateMultiple` of a `Mutable(false)` entity) run before `GetEnumerator()` and throw even when the
+  sequence is empty (changed in `#140` from slice 4's pre-admission `Count == 0` return, so an empty
+  call made while another statement of the session is executing throws without enumerating; when
+  `Count == 0` on a counted collection, `HoldCounted` still checks one `MoveNext()` so a
+  misreporting collection throws). A `null` element throws
   `ArgumentException` before anything is prepared. The same instance twice is not detected: two
   inserts fail on the key, two updates of a versioned entity fail stale, and the call is undone.
 - **One type per call.** A mixed import calls `InsertMultiple` once per type, parents first.
@@ -843,13 +845,13 @@ reference is the explicit `Unloaded(key)` state.
   loader is `StatelessCollectionLoader<TChild>`. What the bag permits depends on whether the query
   fetched the association:
   - **Unfetched collections** stay unloaded (`LazyCollections.IsInitialized == false`,
-    `IList<T>.IsReadOnly == false`): any read or mutating member (`Count`, enumeration, indexer,
+    `IList<T>.IsReadOnly == true`): any read or mutating member (`Count`, enumeration, indexer,
     `Contains`, `IndexOf`, `CopyTo`, `Add`, `Insert`, `Remove`, `RemoveAt`, `Clear`,
     `Initialize`) throws `LazyInitializationException` with a message naming the stateless session
     ("…was read by a stateless session, which never loads collections lazily. Fetch the collection in
     the query or read the children with a query of their own."), a dedicated internal message beside
     the one ADR-0031 adds for evicted bags.
-  - **Fetched collections** (amended on 2026-12-17 in `#139`): when `ICriteria.Fetch` fetches the
+  - **Fetched collections** (amended on 2026-12-17 in `#140`): when `ICriteria.Fetch` fetches the
     association, `PersistentBag.FillLoaded` initializes the existing bag (`LazyCollections.IsInitialized == true`)
     with its hydrated children and `StatelessCollectionLoader<TChild>` keeps its state read-only
     (`CollectionLoader<TChild>.IsReadOnly == true`, with no new collection type and no new field on
@@ -886,16 +888,15 @@ same exception and rule as this decision's unfetched bag; `NHibernateUtil.Initia
 `HibernateException`.
 
 *The seam that enforces both rules* is the bag's loader, not the session. `AttachLoaders` installs
-a `CollectionLoader<TChild>` in each bag: `StatelessCollectionLoader<TChild>` throws the stateless
-`LazyInitializationException` from `ThrowIfDisconnected`, `Load` and `LoadAsync` when unfetched, and
-keeps `IsReadOnly => true` while overriding `ReadOnlyMessage(owner)` (plus populating inverse
-back-references via `LinkLoaded` and owning the edge's selects for `Fetch`), so
-`CollectionLoader.ThrowIfReadOnly(owner)` refuses every mutation once loaded while keeping
-`IsLoadedBy` false for `ISession` rebinding. Neither `ICollectionSource` nor ADR-0031's
-`_detached` flag is needed.
+a `CollectionLoader<TChild>` in each bag: `StatelessCollectionLoader<TChild>` throws the stateless `LazyInitializationException` from
+`ThrowIfDisconnected`, `Load` and `LoadAsync` when unfetched, and is constructed with `readOnly: true`
+while overriding `ReadOnlyMessage(owner)` (plus populating inverse back-references via `LinkLoaded`
+and owning the edge's selects for `Fetch`), so `CollectionLoader.ThrowIfReadOnly(owner)` refuses every
+mutation once loaded while keeping `IsLoadedBy` false for `ISession` rebinding. Neither
+`ICollectionSource` nor ADR-0031's `_detached` flag is needed.
 
 **Fetch.** `ICriteria.Fetch` supports **both** many-to-one references and **one-to-many
-collections** (inverse and key-owning; amended on 2026-12-17 in `#139`). Criteria is the only
+collections** (inverse and key-owning; amended on 2026-12-17 in `#140`). Criteria is the only
 fetch entry point on `IStatelessSession`: Torpor has no HQL (Deviation 11), and
 `IStatelessSession` has no `Get(id, association)` overload.
 

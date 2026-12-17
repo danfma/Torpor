@@ -62,7 +62,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         {
             // Writes the owner into each inverse member's reference when that reference holds only
             // the owner's key (ADR-0022, Decision 4): no lookup when the owner is already in hand.
-            WriteOwner(_ownerReference, members, owner);
+            _ownerReference?.WriteAll(members, owner);
 
             return;
         }

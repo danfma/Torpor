@@ -93,9 +93,10 @@ namespace Torpor.Sessions;
 /// <para>
 /// The sequence is enumerated once and checked whole before anything is sent: a null element, or an
 /// entity of another tenant, anywhere in it refuses the call, with nothing sent and the tenant of
-/// no element filled; each call checks what its entity type refuses before enumerating, so a
-/// type-level refusal throws even on an empty sequence, while an empty sequence of an allowed
-/// entity type does nothing and opens no connection. The same instance twice is not detected: the
+/// no element filled; each call enters the statement guard and checks what its entity type refuses
+/// before enumerating, so calling it while another statement of the session is executing or on a
+/// refused entity type throws even when the sequence is empty, while an empty sequence of an
+/// allowed entity type does nothing and opens no connection. The same instance twice is not detected: the
 /// database refuses the second insert on its key, and finds no row for the second delete, or the second
 /// update of a versioned entity; the call is undone.
 /// </para>

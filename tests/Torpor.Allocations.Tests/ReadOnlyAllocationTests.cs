@@ -40,6 +40,8 @@ public sealed class ReadOnlyAllocationTests
     // its 24 B header). The fetch saves about 49 B per line against 399.2 B tracked, and the jsonb read
     // 128 B per row (the document's 104 B text and its 24 B slot) against 57,352 B tracked.
     private const long ReadOnlyListBytes = 72_928;
+
+    // net10.0 and net11.0 now measure the same 349,992 B (the earlier 8 B runtime difference disappeared with the delegate).
     private const long ReadOnlyFetchBytes = 349_992;
     private const long ReadOnlyJsonbBytes = 44_528;
 

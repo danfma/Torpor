@@ -28,9 +28,6 @@ internal abstract class UntrackedEntities<TEntity>(AssociationLoaders loaders)
     /// <summary>Hydrates an untracked entity from a query whose columns are in shape order.</summary>
     public abstract TEntity HydrateOrdered(DbDataReader reader);
 
-    /// <summary>Gets the tenant identifier bound as a query predicate parameter, or <see langword="null"/> when un-scoped.</summary>
-    public abstract Guid? TenantParameter { get; }
-
     /// <inheritdoc />
     public abstract void BindTenant(ParameterSink sink);
 

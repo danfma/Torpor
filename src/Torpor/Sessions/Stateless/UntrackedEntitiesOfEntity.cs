@@ -37,8 +37,6 @@ internal sealed class UntrackedEntities<TEntity, TId, TSnapshot, TPersistence, T
     public override TEntity HydrateOrdered(DbDataReader reader) =>
         HydrateRow(reader, default(OrderedColumns));
 
-    public override Guid? TenantParameter => _reader.TenantParameter;
-
     public override void BindTenant(ParameterSink sink) => _reader.BindTenant(sink);
 
     public override TId IdOf(TEntity entity) => TPersistence.IdOf(entity);
