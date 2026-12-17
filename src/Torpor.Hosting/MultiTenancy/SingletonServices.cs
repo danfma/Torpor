@@ -13,8 +13,9 @@ namespace Torpor.Hosting.MultiTenancy;
 /// <remarks>
 /// Refused: <see cref="ITenantResolver"/>, <see cref="ISession"/> and
 /// <see cref="IStatelessSession"/>, alone or as an <see cref="IEnumerable{T}"/>, keyed or not, and
-/// <see cref="IServiceScopeFactory"/>, whose scope would be gone by the time a route is asked for. Asking for the service provider itself returns
-/// this guard, not the root. It is a guard against the obvious mistakes, not a proof: the
+/// <see cref="IServiceScopeFactory"/>, whose scope would be gone by the time a route is asked for.
+/// Asking for the service provider itself returns this guard, not the root. It is a guard against
+/// the obvious mistakes, not a proof: the
 /// application's concrete resolver type, or a singleton that itself depends on a scoped service,
 /// is the container's to catch (<c>ValidateScopes</c>), since the guard cannot see inside another
 /// registration.

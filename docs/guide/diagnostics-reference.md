@@ -24,6 +24,7 @@ To find one, search this page for its id.
 - [Projections](#projections) (`Torpor.Projections`)
 - [Session contexts and repositories](#session-contexts-and-repositories) (`Torpor.Context`)
 - [Runtime errors of read-only entities](#runtime-errors-of-read-only-entities)
+- [Runtime errors of stateless writes](#runtime-errors-of-stateless-writes)
 - [Suppressions](#suppressions)
 
 ## Mappings
@@ -1154,6 +1155,26 @@ entity type, the identifier and the remedy.
 
 A `NotSupportedException` from a generated `BindUpdate` naming an entity mapped `Mutable(false)`
 means an update reached a type that is never updated; the session never sends one.
+
+## Runtime errors of stateless writes
+
+These are not build diagnostics either: the exceptions the writes of an `IStatelessSession` throw
+([ADR-0033](../adr/0033-stateless-session.md), Decision 9; [sessions](sessions.md#stateless-sessions)).
+Each message names the entity type, and the identifier where there is one. No build-time diagnostic
+is needed: everything a stateless session refuses depends on the call, not on the mapping. TORP0140
+to TORP0144 stay reserved for the design.
+
+| Call | Exception | Thrown when |
+|---|---|---|
+| `Insert`, `InsertMultiple` | `InvalidOperationException` | the entity is the child of a key-owning collection ([ADR-0019](../adr/0019-unidirectional-one-to-many.md)): its owner's key is not part of it, so it can only be inserted through its owner in an `ISession` |
+| `Update`, `UpdateMultiple` | `InvalidOperationException` | the entity is mapped `Mutable(false)` ([ADR-0032](../adr/0032-read-only-entities.md)), or has no column to set (only its key and tenant, and no version) |
+| `Update`, `UpdateMultiple`, `Delete`, `DeleteMultiple` | `StaleObjectStateException` | no row matched the key, the version and the tenant: the row changed, was deleted, never existed or belongs to another tenant |
+| any write | `TenantMismatchException` | the entity, or a loaded reference target it holds, belongs to another tenant (or, for a target of an insert, has none), at admission or when it is bound |
+| `InsertMultiple`, `UpdateMultiple`, `DeleteMultiple` | `ArgumentException` | an element is `null`; the message names its position |
+| any call | `InvalidOperationException` | the session is faulted ("The stateless session must be discarded..."), disposed, or a statement of the session is still reading |
+
+A write that applied and whose version could not be accepted, or whose outcome is unknown, faults
+the session; see the table of failures in [sessions](sessions.md#failures-and-the-state-of-the-session).
 
 ## Suppressions
 

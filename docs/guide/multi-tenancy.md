@@ -56,7 +56,8 @@ Without a host, pass it when the session opens: `factory.OpenSession(tenant)`, w
 entities only; it refuses tenant-owned ones.
 
 With `Torpor.Hosting`, register a scoped `ITenantResolver` **before** `AddTorpor`. Torpor asks it once
-per scope, when the scope first resolves `ISession`. The sample's resolver is filled by the worker
+per scope, when the scope first resolves `ISession` or `IStatelessSession`; the two share that
+tenant, so the sessions of one scope never see two tenants. The sample's resolver is filled by the worker
 that authorized the job:
 
 ```csharp
@@ -109,7 +110,7 @@ await session.FlushAsync(cancellationToken);
 
 In a web application the resolver reads the authenticated tenant of the request. It must answer
 from data already authorized: Torpor trusts it. A resolver registered after `AddTorpor` is refused
-when `ISession` is resolved. `TorporOptions.TenantResolver` is an alternative: a factory called
+when `ISession` or `IStatelessSession` is resolved. `TorporOptions.TenantResolver` is an alternative: a factory called
 once per scope, which a test host can replace after `AddTorpor`.
 
 `session.TenantIdentifier` returns the session's tenant (`null` for a session without one).
@@ -279,7 +280,10 @@ Npgsql calls of the test.)
 - The connection must be open and own the transaction. A factory with `TenantIsolation.Database`
   refuses a supplied connection; with the column model, keeping `app.tenant_id` equal to the
   session's tenant is the application's job.
-- Hosting's scoped session always owns its connection; open supplied sessions from the
-  `SessionFactory` singleton.
+- Hosting's scoped sessions (`ISession` and `IStatelessSession`) always own their connection; open
+  supplied sessions from the `SessionFactory` singleton.
+- `OpenStatelessSession()` on the same builder takes the same connection and transaction. It
+  never ends the transaction either, and a write that fails inside it faults the session, so the
+  application rolls back ([sessions](sessions.md#stateless-sessions)).
 
 (The test calls the suite's `api` helpers; see the [guide's conventions](README.md#about-the-snippets).)

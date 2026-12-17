@@ -12,7 +12,9 @@ namespace Torpor.Hosting.MultiTenancy;
 /// tenant context was not populated yet) leaves it empty, and the next resolution in the same scope
 /// asks the resolver again. A resolver that asks the scope for a session while its own tenant is
 /// being resolved can never finish (the session needs the tenant the resolver is producing), so that
-/// call is refused instead of recursing. It synchronizes itself, so it does not depend on how the
+/// call is refused instead of recursing. The refusal is per scope: each scope has its own holder, so
+/// a resolver that opens a child scope and asks that one for a session is not seen (the child's
+/// holder asks the resolver again, and so on). It synchronizes itself, so it does not depend on how the
 /// container serializes the resolutions of one scope. It must be registered scoped, with the scope's
 /// own provider.
 /// </remarks>
