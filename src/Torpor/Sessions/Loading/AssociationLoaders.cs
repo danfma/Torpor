@@ -114,8 +114,22 @@ public sealed class AssociationLoaders : ICollectionLoaders
 
     /// <summary>Gets the stateless loader of the collection at <paramref name="index"/> (ADR-0033, Decision 5).</summary>
     internal StatelessCollectionLoader<TChild> StatelessCollection<TChild>(int index)
-        where TChild : class =>
-        Collection<TChild>(index) as StatelessCollectionLoader<TChild> ?? throw NoCollection(index);
+        where TChild : class
+    {
+        if (_session is not null)
+        {
+            throw new InvalidOperationException(
+                $"The association loaders of entity '{_owner.FullName}' belong to a tracked session, not a stateless session."
+            );
+        }
+
+        if (_support is not { } support)
+        {
+            throw NoCollection(index);
+        }
+
+        return StatelessCollection<TChild>(support, index);
+    }
 
     /// <summary>Moves the batch marks of the collection loaders after the owners' entry table compacted (ADR-0031, Decision 6).</summary>
     /// <param name="map">For each former entry index, the new one, or <c>-1</c> for a forgotten entry.</param>
@@ -152,9 +166,13 @@ public sealed class AssociationLoaders : ICollectionLoaders
     )
         where TChild : class
     {
-        _ = EdgeFor<TChild>(index);
-
-        var loader = new StatelessCollectionLoader<TChild>(_owner, _associations, support, index);
+        var loader = new StatelessCollectionLoader<TChild>(
+            _owner,
+            EdgeFor<TChild>(index),
+            _associations,
+            support,
+            index
+        );
 
         _collections[index] = loader;
 

@@ -226,7 +226,13 @@ public sealed class StatelessMultipleElementsTests
     [Test]
     [MatrixDataSource]
     public async Task WhatAdmissionRefusesThrowsFromTheAsyncCallAndNotFromTheTask(
-        [Matrix(Admission.Enumerator, Admission.Count, Admission.Tenant, Admission.NullElement)]
+        [Matrix(
+            Admission.Enumerator,
+            Admission.Count,
+            Admission.ZeroCount,
+            Admission.Tenant,
+            Admission.NullElement
+        )]
             Admission refused,
         [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many
     )
@@ -246,6 +252,7 @@ public sealed class StatelessMultipleElementsTests
                 new FormatException("The enumerator broke.")
             ),
             Admission.Count => new Enumerated<TenantBasket>(baskets, reported: 3),
+            Admission.ZeroCount => new Enumerated<TenantBasket>(baskets, reported: 0),
             Admission.NullElement => new[] { baskets[0], null! },
             _ => baskets,
         };
@@ -296,7 +303,7 @@ public sealed class StatelessMultipleElementsTests
     [Test]
     [MatrixDataSource]
     public async Task ACollectionThatMisreportsItsCountIsRefusedBeforeAnythingIsSent(
-        [Matrix(-1, 2, 4)] int reported,
+        [Matrix(-1, 0, 2, 4)] int reported,
         [Matrix(true, false)] bool isList,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
     )
@@ -558,7 +565,7 @@ public sealed class StatelessMultipleElementsTests
     [Test]
     [MatrixDataSource]
     public async Task APureIListThatMisreportsItsCountIsRefusedBeforeAnythingIsSent(
-        [Matrix(-1, 2, 4)] int reported,
+        [Matrix(-1, 0, 2, 4)] int reported,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
     )
     {
@@ -892,6 +899,7 @@ public sealed class StatelessMultipleElementsTests
     {
         Enumerator,
         Count,
+        ZeroCount,
         Tenant,
         NullElement,
     }
@@ -1128,7 +1136,7 @@ public sealed class StatelessMultipleElementsTests
         refused switch
         {
             Admission.Enumerator => typeof(FormatException),
-            Admission.Count => typeof(InvalidOperationException),
+            Admission.Count or Admission.ZeroCount => typeof(InvalidOperationException),
             Admission.Tenant => typeof(TenantMismatchException),
             _ => typeof(ArgumentException),
         };

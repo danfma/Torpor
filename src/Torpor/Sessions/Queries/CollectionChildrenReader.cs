@@ -1,6 +1,4 @@
-using System;
 using System.Collections.Generic;
-using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -55,13 +53,14 @@ internal sealed class CollectionChildrenReader
         _origin.ThrowIfUnusable();
         _origin.Connection.Guard.ThrowIfReading();
 
+        var tracker = _trackers.For<TChild>();
         var command = CollectionBatchQuery.PrepareSingle(
             _origin.Connection,
             _binder,
             select,
             ownerKey,
             owner,
-            _trackers.For<TChild>()
+            tracker.TenantParameter
         );
         var staged = EntityQueryRun.Stages(_origin);
 
@@ -69,12 +68,12 @@ internal sealed class CollectionChildrenReader
             _origin,
             command,
             new EntityRowList<TChild, EntityRows<TChild>>(
-                RowsOf<TChild>(select, ImplicitMode).Staged(staged)
+                RowsOf(tracker, select, ImplicitMode).Staged(staged)
             ),
             staged
         );
 
-        return WithoutRemoved(children);
+        return WithoutRemoved(tracker, children);
     }
 
     /// <summary>Selects the children of one collection asynchronously; see <see cref="ReadChildren{TChild}"/>.</summary>
@@ -90,13 +89,14 @@ internal sealed class CollectionChildrenReader
         _origin.Connection.Guard.ThrowIfReading();
         cancellationToken.ThrowIfCancellationRequested();
 
+        var tracker = _trackers.For<TChild>();
         var command = CollectionBatchQuery.PrepareSingle(
             _origin.Connection,
             _binder,
             select,
             ownerKey,
             owner,
-            _trackers.For<TChild>()
+            tracker.TenantParameter
         );
         var staged = EntityQueryRun.Stages(_origin);
 
@@ -105,14 +105,14 @@ internal sealed class CollectionChildrenReader
                 _origin,
                 command,
                 new EntityRowList<TChild, EntityRows<TChild>>(
-                    RowsOf<TChild>(select, ImplicitMode).Staged(staged)
+                    RowsOf(tracker, select, ImplicitMode).Staged(staged)
                 ),
                 staged,
                 cancellationToken
             )
             .ConfigureAwait(false);
 
-        return WithoutRemoved(children);
+        return WithoutRemoved(tracker, children);
     }
 
     /// <summary>Throws what any load throws first: an unusable session, or a statement that is reading.</summary>
@@ -131,6 +131,7 @@ internal sealed class CollectionChildrenReader
     {
         ThrowIfCannotLoad();
 
+        var tracker = _trackers.For<TChild>();
         var staged = EntityQueryRun.Stages(_origin);
 
         var groups = CollectionBatchQuery.ExecuteGroups<
@@ -141,12 +142,12 @@ internal sealed class CollectionChildrenReader
             _origin.Connection,
             _binder,
             request,
-            _trackers.For<TChild>(),
-            RowsOf<TChild>(request.CommandText, ImplicitMode).Staged(staged),
+            tracker.TenantParameter,
+            RowsOf(tracker, request.CommandText, ImplicitMode).Staged(staged),
             new BatchGroupExecutor<TChild>(_origin, staged)
         );
 
-        return WithoutRemoved(groups);
+        return WithoutRemoved(tracker, groups);
     }
 
     /// <summary>Selects the children of several owners asynchronously; see <see cref="ReadChildrenBatch{TChild}"/>.</summary>
@@ -159,6 +160,7 @@ internal sealed class CollectionChildrenReader
         ThrowIfCannotLoad();
         cancellationToken.ThrowIfCancellationRequested();
 
+        var tracker = _trackers.For<TChild>();
         var staged = EntityQueryRun.Stages(_origin);
 
         var groups = await CollectionBatchQuery
@@ -166,14 +168,14 @@ internal sealed class CollectionChildrenReader
                 _origin.Connection,
                 _binder,
                 request,
-                _trackers.For<TChild>(),
-                RowsOf<TChild>(request.CommandText, ImplicitMode).Staged(staged),
+                tracker.TenantParameter,
+                RowsOf(tracker, request.CommandText, ImplicitMode).Staged(staged),
                 new BatchGroupExecutor<TChild>(_origin, staged),
                 cancellationToken
             )
             .ConfigureAwait(false);
 
-        return WithoutRemoved(groups);
+        return WithoutRemoved(tracker, groups);
     }
 
     /// <summary>
@@ -194,15 +196,22 @@ internal sealed class CollectionChildrenReader
     )
         where TChild : class
     {
-        var staged = Open<TChild>(staging);
+        var tracker = _trackers.For<TChild>();
+        var staged = Open(staging, tracker);
 
         return WithoutRemoved(
-            CollectionBatchQuery.Fetch<TChild, EntityRows<TChild>>(
-                _origin,
+            tracker,
+            CollectionBatchQuery.Fetch<
+                TChild,
+                EntityRows<TChild>,
+                CollectionBatchQuery.UncheckedPrepare
+            >(
+                _origin.Connection,
+                _origin.Transactions,
                 _binder,
                 request,
-                _trackers.For<TChild>(),
-                RowsOf<TChild>(request.CommandText, mode).Staged(staged)
+                tracker.TenantParameter,
+                RowsOf(tracker, request.CommandText, mode).Staged(staged)
             )
         );
     }
@@ -216,24 +225,26 @@ internal sealed class CollectionChildrenReader
     )
         where TChild : class
     {
-        var staged = Open<TChild>(staging);
+        var tracker = _trackers.For<TChild>();
+        var staged = Open(staging, tracker);
 
         var groups = await CollectionBatchQuery
-            .FetchAsync<TChild, EntityRows<TChild>>(
-                _origin,
+            .FetchAsync<TChild, EntityRows<TChild>, CollectionBatchQuery.UncheckedPrepare>(
+                _origin.Connection,
+                _origin.Transactions,
                 _binder,
                 request,
-                _trackers.For<TChild>(),
-                RowsOf<TChild>(request.CommandText, mode).Staged(staged),
+                tracker.TenantParameter,
+                RowsOf(tracker, request.CommandText, mode).Staged(staged),
                 cancellationToken
             )
             .ConfigureAwait(false);
 
-        return WithoutRemoved(groups);
+        return WithoutRemoved(tracker, groups);
     }
 
     /// <summary>Opens the child tracker's set in the call's staging; inside an explicit transaction nothing stages.</summary>
-    private bool Open<TChild>(CallStaging? staging)
+    private static bool Open<TChild>(CallStaging? staging, EntityTracker<TChild> tracker)
         where TChild : class
     {
         if (staging is null)
@@ -241,17 +252,20 @@ internal sealed class CollectionChildrenReader
             return false;
         }
 
-        staging.Open(_trackers.For<TChild>());
+        staging.Open(tracker);
 
         return true;
     }
 
-    private List<TChild>[] WithoutRemoved<TChild>(List<TChild>[] groups)
+    private static List<TChild>[] WithoutRemoved<TChild>(
+        EntityTracker<TChild> tracker,
+        List<TChild>[] groups
+    )
         where TChild : class
     {
         for (var i = 0; i < groups.Length; i++)
         {
-            groups[i] = WithoutRemoved<TChild>(groups[i]);
+            groups[i] = WithoutRemoved(tracker, groups[i]);
         }
 
         return groups;
@@ -260,20 +274,24 @@ internal sealed class CollectionChildrenReader
     /// <summary>Gets the mode of a lazy or batched load: the session's default, promoting nothing (ADR-0032, Decision 5).</summary>
     private ReadMode ImplicitMode => _origin.ImplicitReadMode;
 
-    private EntityRows<TChild> RowsOf<TChild>(string select, ReadMode mode)
-        where TChild : class =>
-        new(_trackers.For<TChild>(), _trackers.ColumnMapsOf<TChild>(), select, mode);
+    private EntityRows<TChild> RowsOf<TChild>(
+        EntityTracker<TChild> tracker,
+        string select,
+        ReadMode mode
+    )
+        where TChild : class => new(tracker, _trackers.ColumnMapsOf<TChild>(), select, mode);
 
     /// <summary>
     /// A collection of loaded children never holds one the session deleted (ADR-0009, Decision 3).
     /// The list read is the caller's to own and is returned as it is when none was deleted, which is
     /// nearly always, so no second list is built per owner; otherwise a copy without the deleted ones.
     /// </summary>
-    private List<TChild> WithoutRemoved<TChild>(List<TChild> children)
+    private static List<TChild> WithoutRemoved<TChild>(
+        EntityTracker<TChild> tracker,
+        List<TChild> children
+    )
         where TChild : class
     {
-        var tracker = _trackers.For<TChild>();
-
         for (var i = 0; i < children.Count; i++)
         {
             if (tracker.StandingOf(children[i]) == EntityStanding.Removed)

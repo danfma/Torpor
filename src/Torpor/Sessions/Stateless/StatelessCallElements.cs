@@ -59,6 +59,13 @@ internal struct StatelessCallElements<TEntity>
 
         if (count == 0)
         {
+            using var enumerator = entities.GetEnumerator();
+
+            if (enumerator.MoveNext())
+            {
+                throw EnumeratedMore(0);
+            }
+
             return 0;
         }
 

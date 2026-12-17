@@ -1,9 +1,11 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Transactions;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Sessions.Stateless;
@@ -15,7 +17,8 @@ namespace Torpor.Sessions.Stateless;
 /// <see cref="CollectionBatchQuery"/>.
 /// </summary>
 internal sealed class StatelessCollectionSource(
-    IQueryOrigin origin,
+    SessionConnection connection,
+    IUserTransactionSource transactions,
     StatelessReaders readers,
     IParameterBinder binder
 ) : ICollectionFetchSource
@@ -29,13 +32,17 @@ internal sealed class StatelessCollectionSource(
     {
         var reader = readers.For<TChild>();
 
-        return CollectionBatchQuery.Fetch<TChild, UntrackedOrderedRows<TChild>>(
-            origin,
+        return CollectionBatchQuery.Fetch<
+            TChild,
+            UntrackedOrderedRows<TChild>,
+            CollectionBatchQuery.GuardedPrepare
+        >(
+            connection,
+            transactions,
             binder,
             request,
-            reader,
-            new UntrackedOrderedRows<TChild>(reader),
-            guard: true
+            reader.TenantParameter,
+            new UntrackedOrderedRows<TChild>(reader)
         );
     }
 
@@ -49,14 +56,18 @@ internal sealed class StatelessCollectionSource(
     {
         var reader = readers.For<TChild>();
 
-        return CollectionBatchQuery.FetchAsync<TChild, UntrackedOrderedRows<TChild>>(
-            origin,
+        return CollectionBatchQuery.FetchAsync<
+            TChild,
+            UntrackedOrderedRows<TChild>,
+            CollectionBatchQuery.GuardedPrepare
+        >(
+            connection,
+            transactions,
             binder,
             request,
-            reader,
+            reader.TenantParameter,
             new UntrackedOrderedRows<TChild>(reader),
-            cancellationToken,
-            guard: true
+            cancellationToken
         );
     }
 }

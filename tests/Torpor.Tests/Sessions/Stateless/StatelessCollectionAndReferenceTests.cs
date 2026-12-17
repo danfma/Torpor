@@ -7,10 +7,12 @@ using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql.Providers;
 using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Testing.Sessions;
+using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sessions.ReadOnly;
 using Torpor.Tests.Sessions.TenancyFixtures;
 
@@ -757,46 +759,6 @@ public sealed class StatelessCollectionAndReferenceTests
             await Assert.That(removedTexts).Contains("DELETE FROM \"slats\" WHERE \"id\" = $1");
         }
 
-        // Direct Adopt (with DeleteOrphans) on a fetched read-only bag snapshots its fetched members
-        // so removing a child later does not lose orphan tracking.
-        world.ReturnsDocks((5, "North Dock"));
-        world.ReturnsCargo((100, "pallet-a"), (101, "pallet-b"));
-
-        Dock adoptedDock;
-        await using (var statelessDock = world.Open())
-        {
-            adoptedDock = (
-                await statelessDock.Query<Dock>().Fetch(DockAssociations.Cargo).UniqueResult(api)
-            )!;
-        }
-
-        var statelessBag = (PersistentBag<Cargo>)adoptedDock.Cargo;
-
-        await Assert.That(statelessBag.IsInitialized).IsTrue();
-        await Assert.That(statelessBag.IsReadOnly).IsTrue();
-        await Assert.That(statelessBag.Snapshot().IsEmpty).IsTrue();
-
-        var field = adoptedDock.Cargo;
-        var adopted = PersistentBag<Cargo>.Adopt(
-            ref field,
-            adoptedDock,
-            new AdoptDeleteOrphansLoader()
-        );
-
-        await Assert.That(adopted.IsInitialized).IsTrue();
-        await Assert.That(adopted.IsReadOnly).IsFalse();
-        await Assert.That(adopted.Modified).IsFalse();
-        await Assert
-            .That(adopted.Snapshot().ToArray().Select(cargo => cargo.Id).SequenceEqual([100, 101]))
-            .IsTrue();
-
-        adopted.Remove(adopted[0]);
-
-        await Assert.That(adopted.Modified).IsTrue();
-        await Assert
-            .That(adopted.Snapshot().ToArray().Select(cargo => cargo.Id).SequenceEqual([100, 101]))
-            .IsTrue();
-
         // Rejected tenant Add leaves a stateless-fetched read-only bag untouched and still read-only.
         var tenantedWorld = new StatelessWorld(tenanted: true);
 
@@ -859,6 +821,50 @@ public sealed class StatelessCollectionAndReferenceTests
         await Assert.That(world.Texts).IsEmpty();
     }
 
+    [Test]
+    public async Task ReadOnlyBaseLoaderRefusesMutationsEvenWithoutCustomMessage()
+    {
+        var crate = new Crate(7, "read-only");
+        var existing = new Slat(1, "s1");
+        var extra = new Slat(2, "s2");
+        var bag = new PersistentBag<Slat>(crate, new BaseReadOnlyLoader(), [existing], false);
+
+        await Assert.That(bag.IsReadOnly).IsTrue();
+        await Assert.That(() => bag.Add(extra)).Throws<NotSupportedException>();
+        await Assert.That(() => bag.Insert(0, extra)).Throws<NotSupportedException>();
+        await Assert.That(() => bag.Remove(existing)).Throws<NotSupportedException>();
+        await Assert.That(() => bag.RemoveAt(0)).Throws<NotSupportedException>();
+        await Assert.That(() => bag.Clear()).Throws<NotSupportedException>();
+        await Assert.That(() => bag[0] = extra).Throws<NotSupportedException>();
+        await Assert.That(bag).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task StatelessCollectionLookupOnTrackedLoadersThrowsAccurateMessage()
+    {
+        var associations = EntityAssociations.Create(
+            [],
+            [
+                new OneToManyEdge(
+                    typeof(Slat),
+                    "crate_id",
+                    Cascade.None,
+                    "_slats",
+                    BatchSize.One,
+                    CollectionFieldReader.For<Crate, Slat>(static crate => crate.Slats)
+                ),
+            ]
+        );
+        var loaders = AssociationLoaders.For(NoLoaderSession.Instance, typeof(Crate), associations);
+
+        var failure = await Assert
+            .That(() => loaders.StatelessCollection<Slat>(0))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("tracked session");
+        await Assert.That(failure.Message).DoesNotContain("belong to no session");
+    }
+
     private static async ValueTask AssertCollectionReadOnly<TChild>(
         IList<TChild> collection,
         string ownerType,
@@ -895,23 +901,24 @@ public sealed class StatelessCollectionAndReferenceTests
         }
     }
 
-    private sealed class AdoptDeleteOrphansLoader()
-        : CollectionLoader<Cargo>(
-            typeof(Dock),
-            "_cargo",
-            Cascade.All | Cascade.DeleteOrphans,
-            optimisticLock: false
+    private sealed class BaseReadOnlyLoader()
+        : CollectionLoader<Slat>(
+            typeof(Crate),
+            "_slats",
+            Cascade.None,
+            optimisticLock: false,
+            readOnly: true
         )
     {
-        internal override bool IsLoadedBy(object session) => true;
+        internal override bool IsLoadedBy(object session) => false;
 
         internal override void ThrowIfDisconnected(object owner) { }
 
-        internal override List<Cargo> Load(object owner) => [];
+        internal override List<Slat> Load(object owner) => [];
 
-        internal override ValueTask<List<Cargo>> LoadAsync(
+        internal override ValueTask<List<Slat>> LoadAsync(
             object owner,
             CancellationToken cancellationToken
-        ) => ValueTask.FromResult<List<Cargo>>([]);
+        ) => ValueTask.FromResult<List<Slat>>([]);
     }
 }

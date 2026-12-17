@@ -1,8 +1,8 @@
 # ADR-0033: A stateless session for bulk work
 
 - **Status:** Accepted and implemented (slices 1–6: slice 1 `#125`, slice 2 `#129`, slice 3 `#134`,
-  slice 4 `#135`, slice 5 `#133`, slice 6 writes `#136`, and slice 6 reads `#137`; amended in
-  `#139` on 2026-12-17 for read-only collection `Fetch` and `IEnumerable<TEntity>` on the
+  slice 4 `#135`, slice 5 `#133`, slice 6 writes `#136`, and slice 6 reads `#137`; follow-up `#140`
+  (implementing `#139`) on 2026-12-17 for read-only collection `Fetch` and `IEnumerable<TEntity>` on the
   multiple-write calls). Every decision below is implemented as decided, except Question 13's
   internal write-seam shape (class-level `WriteExecution<TWrites>` instead of a per-method cursor,
   reported to the owner on 2026-12-16; see Decision 4): on 2026-12-11 the owner decided every open
@@ -508,7 +508,8 @@ pending afterwards.
 - **An empty sequence** of an allowed entity type does nothing and opens no connection; entity-type
   refusals (such as `InsertMultiple` of a key-owning child or `UpdateMultiple` of a `Mutable(false)`
   entity) run before `GetEnumerator()` and throw even when the sequence is empty (changed in
-  `#139` from slice 4's pre-admission `Count == 0` return). A `null` element throws
+  `#140` from slice 4's pre-admission `Count == 0` return; when `Count == 0` on a counted collection,
+  `HoldCounted` still checks one `MoveNext()` so a misreporting collection throws). A `null` element throws
   `ArgumentException` before anything is prepared. The same instance twice is not detected: two
   inserts fail on the key, two updates of a versioned entity fail stale, and the call is undone.
 - **One type per call.** A mixed import calls `InsertMultiple` once per type, parents first.
@@ -869,9 +870,8 @@ reference is the explicit `Unloaded(key)` state.
     `owner` as new (and cascading `Persist` along persisting edges); and `ISession.Delete(owner)`
     runs `AdoptUnseen`, replacing it with an uninitialized bag of that `ISession` so a
     `Cascade.Remove` flush loads children from the database by the owner's key and deletes them,
-    never deleting untracked fetched instances directly. `ISession` offers no `Update`/`Merge` that
-    would reach `Adopt` on an untracked owner, and `PersistentBag.Rebound` defensively snapshots
-    `_items` if `Adopt` is ever called on a loaded read-only bag under a `DeleteOrphans` loader.
+    never deleting untracked fetched instances directly. `ISession` offers no `Update`/`Merge`, so
+    `Adopt` cannot receive a fetched read-only bag today.
 
 Rejected: an empty bag that accepts reads for unfetched collections. It would answer "this order has
 no lines" for an order that has some, and an `ISession` that later receives the instance (through
@@ -888,10 +888,11 @@ same exception and rule as this decision's unfetched bag; `NHibernateUtil.Initia
 *The seam that enforces both rules* is the bag's loader, not the session. `AttachLoaders` installs
 a `CollectionLoader<TChild>` in each bag: `StatelessCollectionLoader<TChild>` throws the stateless
 `LazyInitializationException` from `ThrowIfDisconnected`, `Load` and `LoadAsync` when unfetched, and
-exposes `IsReadOnly => true` and `ThrowIfReadOnly(owner)` (while populating inverse back-references
-via `LinkLoaded` and owning the edge's selects for `Fetch`) so `PersistentBag` refuses every
-mutation once loaded while keeping `IsLoadedBy` false for `ISession` rebinding. Neither
-`ICollectionSource` nor ADR-0031's `_detached` flag is needed.
+keeps `IsReadOnly => true` while overriding `ReadOnlyMessage(owner)` (plus populating inverse
+back-references via `LinkLoaded` and owning the edge's selects for `Fetch`), so
+`CollectionLoader.ThrowIfReadOnly(owner)` refuses every mutation once loaded while keeping
+`IsLoadedBy` false for `ISession` rebinding. Neither `ICollectionSource` nor ADR-0031's
+`_detached` flag is needed.
 
 **Fetch.** `ICriteria.Fetch` supports **both** many-to-one references and **one-to-many
 collections** (inverse and key-owning; amended on 2026-12-17 in `#139`). Criteria is the only
@@ -935,11 +936,11 @@ within a call. A per-call map owned by the call's fetch run (`FetchingQueryRun`)
 identifier and shared by every reference fetch and the root rows, would remove it at the cost of a
 map per call; it is not taken (question 12, decided).
 
-*Note (2026-12-17, `#139`):* the slice 3 collection-fetch refusal was replaced by
+*Note (2026-12-17, `#140`):* the slice 3 collection-fetch refusal was replaced by
 `CollectionFetch<TChild>` over `StatelessCollectionSource` and `StatelessCollectionLoader`
 (criteria collection `Fetch`, inverse and key-owning), `EntityModel` passing
 `CollectionSupportOf` to `AssociationLoaders.Stateless`, and `CollectionLoader.IsReadOnly` /
-`PersistentBag` mutator guards making fetched bags read-only (while leaving slice 3's unfetched
+`CollectionLoader.ThrowIfReadOnly` making fetched bags read-only (while leaving slice 3's unfetched
 loader behaviour intact); `IStatelessSession` and the write source/elements now take
 `IEnumerable<TEntity>` instead of `IReadOnlyCollection<TEntity>`.
 
@@ -999,8 +1000,8 @@ supplies `SqlEntityQuery<TEntity, EntityRows<TEntity>>` (constructed with `IRead
 with `SessionCriteria` and `CriteriaCommands` via `CriteriaCommandBuilder`; `CriteriaCommands`
 keeps synchronous exceptions on binder failures for `ISession.CountAsync` while
 `StatelessCriteriaCommands` faults the returned task through `CriteriaCommandBuilder.TryPrepare`.
-`StatelessAssociationFetch` originally refused collections at `Fetch` (later changed in `#139` /
-slice 7 to return `CollectionFetch<TChild>` over `StatelessCollectionSource` and
+`StatelessAssociationFetch` originally refused collections at `Fetch` (later changed in `#140` /
+slice 7 for `#139` to return `CollectionFetch<TChild>` over `StatelessCollectionSource` and
 `StatelessCollectionLoader` for read-only collection fetches alongside `…Multiple` accepting
 `IEnumerable<TEntity>`), `StatelessReferenceFetches` validates the target type
 before root SQL runs, and `StatelessReferenceFetch` resolves targets once per key through `StatelessReferenceTargets` without
@@ -1309,8 +1310,8 @@ where there is one):
   target per key within a call, and two associations to one type giving two instances (Decision 5);
   an unfetched bag throwing `LazyInitializationException` on read and mutation; collection `Fetch`
   loading read-only bags (inverse, key-owning, 1 owner scalar and 2+ owners array, tenanted, empty
-  collection, every mutating member throwing `NotSupportedException`, `ISession` receiving a
-  fetched instance, and `Adopt` under `DeleteOrphans`); `…Multiple` accepting `IList<T>`, lazy
+  collection, every mutating member throwing `NotSupportedException`, and `ISession` receiving a
+  fetched instance); `…Multiple` accepting `IList<T>`, lazy
   `IEnumerable<T>` enumerated once, and empty sequences (while entity-type refusals throw before
   enumerating); native `AddEntity` with every `EntityRefresh` value; no flush before a criteria
   or native statement; locks need a transaction, `Force` refused; tenancy (row verification, fill on
@@ -1400,10 +1401,10 @@ This ADR landed after #87 (the internal messages of `LazyInitializationException
    PostgreSQL scenarios (JIT and AOT), the allocation tests, the benchmark classes (measured in
    [benchmark note 0019](../benchmarks/0019-stateless-session.md)), the guide pages, and
    specification §8 item 5 marked as implemented here.
-7. **Follow-up (`#139`, 2026-12-17).** **Implemented** (Decisions 4, 5, and 9 above): criteria
+7. **Follow-up (`#140` for `#139`, 2026-12-17).** **Implemented** (Decisions 4, 5, and 9 above): criteria
    collection `Fetch` reusing `CollectionFetch<TChild>` over `ICollectionFetchSource` and
    `StatelessCollectionSource` to return loaded read-only bags via `StatelessCollectionLoader`
-   (`NotSupportedException` on mutators), `ISession` hand-off documented and tested (including
-   defensive snapshot in `PersistentBag.Rebound` on `Adopt`), and `…Multiple` accepting
+   (`NotSupportedException` enforced by `CollectionLoader.ThrowIfReadOnly`), `ISession` hand-off
+   documented and tested, and `…Multiple` accepting
    `IEnumerable<TEntity>` with single enumeration, zero-overhead counted fast paths, and entity-type
    refusal checked before enumerating empty sequences.

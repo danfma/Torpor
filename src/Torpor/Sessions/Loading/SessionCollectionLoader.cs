@@ -60,7 +60,9 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     {
         if (!_ownsKey)
         {
-            WriteOwner(members, owner);
+            // Writes the owner into each inverse member's reference when that reference holds only
+            // the owner's key (ADR-0022, Decision 4): no lookup when the owner is already in hand.
+            WriteOwner(_ownerReference, members, owner);
 
             return;
         }
@@ -81,24 +83,6 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
                     _ownerKey
                 );
             }
-        }
-    }
-
-    /// <summary>
-    /// Writes the owner a member was read through into its reference, when that reference holds only
-    /// the owner's key (ADR-0022, Decision 4): the owner is in hand, so it costs a store and no
-    /// lookup. A member whose reference is loaded, empty or names another key is left as it is.
-    /// </summary>
-    private void WriteOwner(IList<TChild> members, object owner)
-    {
-        if (_ownerReference is null)
-        {
-            return;
-        }
-
-        foreach (var member in members)
-        {
-            _ownerReference.Write(member, owner);
         }
     }
 

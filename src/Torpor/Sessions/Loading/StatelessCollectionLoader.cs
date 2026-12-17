@@ -21,24 +21,30 @@ namespace Torpor.Sessions.Loading;
 internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
     where TChild : class
 {
+    // Keep (_associations, _support, _index) instead of storing OneToManyEdge or unpacking its
+    // fields: OneToManyEdge is a readonly record struct, so keeping it or its unpacked fields would
+    // grow this one-per-session loader past 64 B and raise the stateless list allocation pins.
     private readonly EntityAssociations _associations;
     private readonly CollectionSupport _support;
     private readonly int _index;
 
     public StatelessCollectionLoader(
         Type ownerType,
+        OneToManyEdge edge,
         EntityAssociations associations,
         CollectionSupport support,
         int index
     )
-        : base(
-            ownerType,
-            associations.OneToMany[index].Collection,
-            associations.OneToMany[index].Cascade,
-            associations.OneToMany[index].OptimisticLock,
-            readOnly: true
-        )
+        : base(ownerType, edge.Collection, edge.Cascade, edge.OptimisticLock, readOnly: true)
     {
+        if (edge.Child != typeof(TChild))
+        {
+            throw new ArgumentException(
+                $"The collection '{edge.Collection}' of '{ownerType.FullName}' is declared for '{edge.Child}', not '{typeof(TChild)}'.",
+                nameof(edge)
+            );
+        }
+
         _associations = associations;
         _support = support;
         _index = index;
@@ -50,15 +56,12 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
     {
         var edge = _associations.OneToMany[_index];
 
-        if (edge.OwnsKey || edge.OwnerReference is not { } ownerReference)
+        if (edge.OwnsKey)
         {
             return;
         }
 
-        foreach (var member in members)
-        {
-            ownerReference.Write(member, owner);
-        }
+        WriteOwner(edge.OwnerReference, members, owner);
     }
 
     /// <summary>Creates the stateless fetch of this edge for one criteria query call (ADR-0033, Decision 5).</summary>
@@ -80,10 +83,8 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
         );
     }
 
-    internal override void ThrowIfReadOnly(object owner) =>
-        throw new NotSupportedException(
-            $"Cannot modify the {typeof(TChild).Name} collection '{Collection}' of {OwnerType.Name} '{_support.OwnerKey.Identify(owner)}': it was fetched by a stateless session, which never writes collection changes."
-        );
+    private protected override string ReadOnlyMessage(object owner) =>
+        $"Cannot modify the {typeof(TChild).Name} collection '{Collection}' of {OwnerType.Name} '{_support.OwnerKey.Identify(owner)}': it was fetched by a stateless session, which never writes collection changes.";
 
     internal override void ThrowIfDisconnected(object owner) => throw Stateless(owner);
 

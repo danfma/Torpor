@@ -100,7 +100,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         {
             var items = Loaded();
 
-            ThrowIfReadOnly();
+            _loader.ThrowIfReadOnly(_owner);
 
             var replaced = items[index];
 
@@ -135,7 +135,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         if (_items is { } items)
         {
-            ThrowIfReadOnly();
+            _loader.ThrowIfReadOnly(_owner);
             items.Add(item);
             _modified = true;
 
@@ -152,7 +152,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         var items = Loaded();
 
-        ThrowIfReadOnly();
+        _loader.ThrowIfReadOnly(_owner);
         items.Insert(index, item);
         _modified = true;
     }
@@ -162,7 +162,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         var items = Loaded();
 
-        ThrowIfReadOnly();
+        _loader.ThrowIfReadOnly(_owner);
 
         var index = items.IndexOf(item);
 
@@ -186,7 +186,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         var items = Loaded();
 
-        ThrowIfReadOnly();
+        _loader.ThrowIfReadOnly(_owner);
 
         var item = items[index];
 
@@ -199,7 +199,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         var items = Loaded();
 
-        ThrowIfReadOnly();
+        _loader.ThrowIfReadOnly(_owner);
 
         if (_unwrittenCount == 0)
         {
@@ -526,14 +526,6 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         _loader.ThrowIfDisconnected(_owner);
     }
 
-    private void ThrowIfReadOnly()
-    {
-        if (_loader.IsReadOnly)
-        {
-            _loader.ThrowIfReadOnly(_owner);
-        }
-    }
-
     private void ThrowIfDetached()
     {
         if (_detached)
@@ -596,17 +588,10 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     }
 
     /// <summary>Gives the same members to a bag of another session, which keeps its state: uninitialized stays so.</summary>
-    private PersistentBag<T> Rebound(CollectionLoader<T> loader, bool keepSnapshot) =>
+    private PersistentBag<T> Rebound(CollectionLoader<T> loader) =>
         new(_owner, loader, _items is null ? null : new List<T>(_items), _modified)
         {
-            _snapshot =
-                !keepSnapshot ? null
-                : _snapshot is null
-                && _loader.IsReadOnly
-                && loader.KeepsSnapshot
-                && _items is not null
-                    ? Copy(_items)
-                : _snapshot,
+            _snapshot = _snapshot,
             _unwrittenCount = _unwrittenCount,
             _holdsDomainMembers = _holdsDomainMembers,
             _queued = _queued is null ? null : new List<T>(_queued),
@@ -627,16 +612,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         ref IList<T> field,
         object owner,
         CollectionLoader<T> loader
-    ) => AdoptCore(ref field, owner, loader, keepSnapshot: true);
-
-    private static PersistentBag<T> AdoptCore(
-        ref IList<T> field,
-        object owner,
-        CollectionLoader<T> loader,
-        bool keepSnapshot
     )
     {
-        if (Reuse(ref field, owner, loader, keepSnapshot) is { } reused)
+        if (Reuse(ref field, owner, loader) is { } reused)
         {
             return reused;
         }
@@ -671,7 +649,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
             field is PersistentBag<T> other
             && (!ReferenceEquals(other._loader, loader) || other._detached);
 
-        var bag = AdoptCore(ref field, owner, loader, keepSnapshot: false);
+        var bag = Adopt(ref field, owner, loader);
 
         if (foreign)
         {
@@ -738,8 +716,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     private static PersistentBag<T>? Reuse(
         ref IList<T> field,
         object owner,
-        CollectionLoader<T> loader,
-        bool keepSnapshot = true
+        CollectionLoader<T> loader
     )
     {
         switch (field)
@@ -749,7 +726,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
             case PersistentBag<T> own when ReferenceEquals(own._loader, loader) && !own._detached:
                 return own;
             case PersistentBag<T> foreign:
-                var rebound = foreign.Rebound(loader, keepSnapshot);
+                var rebound = foreign.Rebound(loader);
 
                 field = rebound;
 

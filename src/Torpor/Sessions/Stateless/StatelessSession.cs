@@ -86,7 +86,7 @@ internal sealed class StatelessSession
         _targets ??= new StatelessReferenceTargets(this, Readers, _binder);
 
     private StatelessCollectionSource Collections =>
-        _collections ??= new StatelessCollectionSource(this, Readers, _binder);
+        _collections ??= new StatelessCollectionSource(_connection, this, Readers, _binder);
 
     private StatelessRowReader ReadsById
     {
