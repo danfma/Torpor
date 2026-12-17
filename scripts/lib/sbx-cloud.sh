@@ -217,7 +217,7 @@ sbx_preflight() {
 }
 
 sbx_create() {
-  local aot="$1" margin created sandbox_matches
+  local aot="$1" host margin created sandbox_matches
   local allowed=(
     deb.debian.org security.debian.org
     builds.dotnet.microsoft.com

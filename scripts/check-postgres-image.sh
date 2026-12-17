@@ -6,12 +6,8 @@
 # so benchmark runs compare directly against earlier benchmark notes. Run by CI (`build` job).
 # Usage: scripts/check-postgres-image.sh
 #
-# To renew the pinned PostgreSQL test image digest across the repository:
-#   1. Inspect the multi-arch manifest list: docker buildx imagetools inspect postgres:18-alpine
-#   2. Update the digest identically in every test/AOT file referencing it (currently
-#      scripts/test-npgsql-aot.sh, tests/Torpor.Npgsql.IntegrationTests/PostgresContainer.cs, and
-#      tests/Torpor.Reference.NHibernate/Database/ReferenceDatabase.cs).
-#   3. Run scripts/check-postgres-image.sh to confirm zero drift.
+# For how to renew the pinned PostgreSQL test image digest, see CONTRIBUTING.md ("Pinned sandbox and
+# test dependencies").
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"

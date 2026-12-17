@@ -8,11 +8,12 @@
   `ReadOnlyAllocationTests.ReadOnlyFetchSavesTheSnapshotOfEachChild` and the statement-log pins)
   fail in Debug. Run it with `dotnet test --project tests/Torpor.Allocations.Tests -c Release`.
   CI runs `dotnet test --solution Torpor.slnx -c Release`, which is the command to use to match it.
-- `scripts/test-npgsql-aot.sh` publishes the PostgreSQL scenarios and `samples/Ordering/Ordering.App`
-  as Native AOT, fails on any IL diagnostic and runs both against `TORPOR_TEST_PG`, or against a
-  throwaway container using the digest-pinned `postgres:18-alpine` image defined in that script
-  (kept in step with `PostgresContainer.Image` and `ReferenceDatabase.Image`, verified by
-  `scripts/check-postgres-image.sh`). CI's `npgsql-aot` job runs the same script.
+- `scripts/test-npgsql-aot.sh` publishes the PostgreSQL scenarios and
+  `samples/Ordering/Ordering.App` as Native AOT, fails on any IL diagnostic and runs both against
+  `TORPOR_TEST_PG`, or against a throwaway container using the digest-pinned `postgres:18-alpine`
+  image defined in that script (kept in step with `PostgresContainer.Image` and
+  `ReferenceDatabase.Image`, verified by `scripts/check-postgres-image.sh`). CI's `npgsql-aot` job
+  runs the same script.
 - PostgreSQL scenarios run in parallel against one shared database: filter queries by the
   scenario's own identifiers or keys, and when an assertion compares whole-table queries, read
   them in a single `REPEATABLE READ` snapshot.
@@ -87,12 +88,22 @@ sandbox runner and exit codes:
 | Code | Meaning |
 | --- | --- |
 | 0 | All selected tests passed, or `run-benchmarks.sh` exited with 0 in the sandbox. |
-| 1 | A local or sandbox runner failure: reading `HEAD`'s SDK/runtime config, `sbx` preflight (`command -v sbx` or `sbx --cloud ls`), `git archive`, creating the sandbox or reading its ID, uploading sources, setup (packages, `dotnet-install.sh` SHA-256 check, .NET, Docker), starting or polling the run (five failed polls), `--ttl` deadline reached (after attempting to pull partial logs), packaging, downloading, or safely unpacking the archive, or an unreadable exit file. |
+| 1 | A local or sandbox runner failure (see the causes below). |
 | 2 | A bad argument (plus `--no-aot`/`--aot-only`/`--project` conflicts or missing AOT scripts on `HEAD` in `test-cloud.sh`, and invalid `--compare`/`--rounds`/`--artifacts` or mismatched SDK/runtime refs in `run-benchmarks-cloud.sh`). |
-| 3 | Benchmark runner only: `run-benchmarks.sh` exited with 3 (NA, failed benchmark, or nothing ran on either side). |
-| 4 | The sandbox's removal could not be confirmed (`sbx --cloud rm` or `sbx --cloud ls` failed or still listed it); overrides any other code, and `--ttl` deletes it at the latest. |
-| 5 | The test or benchmark run failed inside the sandbox, or stopped without writing an exit status (killed, e.g., out of memory). Results and logs are downloaded before exiting when reachable. |
+| 3 | Benchmark runner only: `run-benchmarks.sh` exited with 3 in the sandbox (NA, failed benchmark, or nothing ran); with `--compare`, in any run of either side, and the remaining runs still ran. |
+| 4 | The sandbox's removal could not be confirmed: removing it failed, or listing the sandboxes failed or still shows it. It overrides any other code; the message names the sandbox and the command that removes it, and `--ttl` deletes it at the latest. |
+| 5 | The test or benchmark run failed inside the sandbox, or stopped without writing an exit status (killed, e.g., out of memory). With `--compare`, the first such run stops the remaining ones. Results and logs are downloaded before exiting when reachable. |
 | 129, 130, 143 | Hang-up (`HUP`), Ctrl+C (`INT`), or `TERM` stopped the script. |
+
+Causes of exit code `1`:
+
+- reading `HEAD`'s SDK or runtime config (or the `--compare` ref);
+- `sbx` preflight (`command -v sbx` or `sbx --cloud ls --format json`);
+- `git archive`, creating the sandbox or reading its ID, uploading sources, or sandbox setup
+  (packages, `dotnet-install.sh` SHA-256 check, .NET, Docker);
+- starting or polling the run (five failed polls in a row), `--ttl` deadline reached (after
+  attempting to pull partial logs), packaging, downloading, or safely unpacking the archive, or
+  an unreadable exit file.
 
 ### Pinned sandbox and test dependencies
 
@@ -176,8 +187,8 @@ Exit codes of `scripts/run-benchmarks.sh`:
 | Any other | The benchmark host crashed before BenchmarkDotNet reported, for example a store verification failed. |
 
 The exit codes of `scripts/run-benchmarks-cloud.sh` follow the shared table in
-[Cloud sandbox exit codes](#cloud-sandbox-exit-codes) above (results are copied back for 0, 3, and 5,
-as well as partial logs on `--ttl` deadline).
+[Cloud sandbox exit codes](#cloud-sandbox-exit-codes) above (results are copied back for 0, 3,
+and 5, as well as partial logs on `--ttl` deadline).
 
 The EF Core baseline (`benchmarks/Baselines/Ordering.EntityFrameworkCore`) commits its compiled
 model. After changing `OrderEntityConfiguration`, regenerate it from that folder with dotnet-ef,
