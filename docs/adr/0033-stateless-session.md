@@ -47,14 +47,15 @@
   `src/Torpor/Sql/Syntax/EntityStatementSyntax.cs`,
   `src/Torpor.Hosting/TorporServiceCollectionExtensions.cs`, `src/Torpor/Diagnostics/*`; ADR-0031 as
   committed on `origin/feat/session-evict` (`41aba5a`) and its implementation there (`6c0c0f0`); `docs/specification.md` §8 item 5.
-  NHibernate and Hibernate behaviour quoted below is from their documentation and from memory of
-  their source unless it is marked **pinned**: a pinned item was observed on NHibernate 5.7.1 by a
+  NHibernate and Hibernate behaviour quoted below is from their documentation and assembly source
+  unless it is marked **pinned**: a pinned item was observed on NHibernate 5.7.1 by a
   reference test of slice 1 (`tests/Torpor.Reference.NHibernate/Stateless/`, 39 tests), and the
-  text says what was seen. Each NHibernate item noted below was checked against NHibernate 5.7.1
-  (except Hibernate 6's `fetch` note in Question 10, which stays unverified and rejected). The
-  phrases quoted as "documented" match `NHibernate.IStatelessSession`'s XML documentation ("does not
-  implement transactional write-behind or automatic dirty checking, nor do operations cascade to
-  associated instances. Collections are ignored by a stateless session... vulnerable to data aliasing
+  text says what was seen. Unpinned NHibernate items noted below as "from the 5.7.1 source" were
+  checked in the NHibernate 5.7.1 assembly and XML documentation rather than executed in a test
+  (and Hibernate 6's `fetch` note in Question 10 stays unverified and rejected). The phrases quoted
+  as "documented" match `NHibernate.IStatelessSession`'s XML documentation ("does not implement
+  transactional write-behind or automatic dirty checking, nor do operations cascade to associated
+  instances. Collections are ignored by a stateless session... vulnerable to data aliasing
   effects").
 
 ## Context
@@ -194,7 +195,7 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
   `TenantMismatchException` of the verification at binding (Decision 2); a cancelled token returns a
   cancelled task and sends nothing.
 - **`Refresh`** re-reads the entity's row into the instance (NHibernate has `Refresh(object)` and
-  `Refresh(object, LockMode)`, verified in NHibernate 5.7.1): `SelectById` (or `SelectByIdLocked`) by
+  `Refresh(object, LockMode)`, from the 5.7.1 source): `SelectById` (or `SelectByIdLocked`) by
   `IdOf(entity)`, then the generated `IEntityPersistence.Refresh`, which overwrites every member
   but the key and keeps a loaded reference's target when the foreign key is unchanged, replacing it
   with the new unloaded key (or clearing it) only when the foreign key changed (matching
@@ -264,8 +265,8 @@ writes, the stateless one writes now and checks the row now; a criteria of one s
 before it runs (`FlushMode.Auto`), the other never does. A method that takes the base type cannot
 rely on any of it, and a base type invites passing a stateless session where a unit of work was
 meant, which compiles and then loses every change made to the instances it returns. NHibernate
-keeps the two interfaces unrelated, apart from `IDisposable` (verified in NHibernate 5.7.1). The query seam the
-two share is internal (`IQueryOrigin`), which is where the sharing belongs.
+keeps the two interfaces unrelated, apart from `IDisposable` (from the 5.7.1 source). The query seam
+the two share is internal (`IQueryOrigin`), which is where the sharing belongs.
 
 ## Decision 2: writes run at once, with no snapshot and no cascade
 
@@ -385,8 +386,8 @@ decided).
 **Rejected: an `Update` of the changed columns only**, from a snapshot the stateless session would
 capture at `Get`. It is exactly the state this session exists not to keep, and an instance the job
 built itself (the common ETL case) has no snapshot anyway. Writing every column is what NHibernate
-does (verified in NHibernate 5.7.1: `StatelessSessionImpl.Update` passes `null` for the dirty fields array) and what specification
-§8 item 5 states.
+does (from the 5.7.1 source: `StatelessSessionImpl.Update` passes `null` for `dirtyFields`) and
+what specification §8 item 5 states.
 
 **Rejected: cascading inserts and deletes along `Cascade.All`.** A cascade needs to know which
 members are new and which rows exist, which is the unit of work's knowledge. NHibernate's stateless
@@ -462,10 +463,10 @@ callback before commit is empty.
   and PostgreSQL has not aborted the transaction, so leaving it committable is defensible; it is
   not recommended, because a multiple call's stale write comes after writes that did apply, and two
   rules for one exception are a trap.
-- **Implementation:** `ITransactionOwner.TransactionEnded(transaction, committed)` cannot tell an
-  explicit rollback from a failed commit or rollback (both report `committed: false`,
-  `SessionTransaction.End`); it gains a three-valued outcome (committed, rolled back, unknown), and
-  `Session` keeps discarding on the last two.
+- **Implementation:** `ITransactionOwner.TransactionEnded(transaction, committed)` could not tell
+  an explicit rollback from a failed commit or rollback (both reported `committed: false` in
+  `SessionTransaction.End`); it gained a three-valued outcome (committed, rolled back, unknown), and
+  `Session` still discards on the last two.
 
 ## Decision 4: batching, explicit and immediate
 
@@ -728,7 +729,12 @@ plan:
   version, writes the same row for an insert, and sends one statement per row for an update and for
   load, change, and update (the columns of an update differ by API: a stateless session and
   NHibernate send every updatable one, the tracked session the ones that changed).
-- **The update benchmarks are split across two classes.** Instead of putting load, change, and write inside `StatelessUpdateBenchmarks`, `StatelessUpdateBenchmarks` isolates only the flush/write phase (`ISession` opens, loads, and changes its orders before the clock starts, as the stateless contenders' instances are pre-loaded), whereas `StatelessUpdateLoadedBenchmarks` (`*StatelessUpdateLoaded*`) opens the session, loads by number, annotates every order, and writes or flushes whole inside the measured call for every contender.
+- **The update benchmarks are split across two classes.** Instead of measuring load, change, and
+  write inside `StatelessUpdateBenchmarks`, that class isolates only the flush/write phase
+  (`ISession` opens, loads, and changes its orders before the clock starts, as the stateless
+  contenders' instances are pre-loaded), whereas `StatelessUpdateLoadedBenchmarks`
+  (`*StatelessUpdateLoaded*`) opens the session, loads by number, annotates every order, and writes
+  or flushes whole inside the measured call for every contender.
 
 The session and `Session` share their lifecycle in the `SessionLifecycle` struct (begin, dispose, once
 and idempotent, the end of a transaction, the user's transaction, the disposed and discarded flags and
@@ -1046,7 +1052,7 @@ where there is one):
 | `Fetch` of a collection on its criteria | `InvalidOperationException` | "A stateless session does not fetch collections: '{Owner}.{collection}'. Fetch references only, and read the children with a query of their own." |
 | `Get` or `Refresh` with `LockMode.Force` | `InvalidOperationException` | "LockMode.Force increments the version of an entity a session tracks; a stateless session tracks none. Update the entity instead." |
 | A lock without a transaction of the session | `InvalidOperationException` | `LockTransactionRule`'s existing message |
-| `Refresh` of a missing or invisible row | `ObjectNotFoundException` | a new internal message: "No '{Entity}' with identifier '{id}' exists, or it is not visible to this session: it cannot be refreshed." (today's text speaks of a dangling reference) |
+| `Refresh` of a missing or invisible row | `ObjectNotFoundException` | a dedicated internal message: "No '{Entity}' with identifier '{id}' exists, or it is not visible to this session: it cannot be refreshed." (distinct from the dangling-reference message) |
 | 0 rows on `Update` or `Delete` | `StaleObjectStateException` | the existing message |
 | A tenant set to another tenant | `TenantMismatchException` | the existing messages, with the operations `insert` and `update` added to `TenantOperations` (`delete` exists); the verification when a write is bound names the operation `write binding` (`TenantOperations.WriteBinding`, which the flush uses) |
 | Any call on a faulted session | `InvalidOperationException` | "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, a database call failed inside its supplied transaction, or its transaction ended with an unknown outcome. Dispose it and open a new one." |
@@ -1082,7 +1088,7 @@ where there is one):
    subclass `ObjectNotFoundException`, for a row deleted after the read and for an instance that
    never had one).
 10. **A supplied connection needs its transaction** (ADR-0018): NHibernate's
-    `OpenStatelessSession(DbConnection)` takes a connection alone (verified in NHibernate 5.7.1).
+    `OpenStatelessSession(DbConnection)` takes a connection alone (from the 5.7.1 source).
 11. **Only criteria and native SQL**; no HQL, `QueryOver` or LINQ, as for `ISession`.
 12. **A scoped registration in hosting** (Decision 6); NHibernate has no container integration.
 13. **After a rejected statement, `Commit()` throws.** Inside a transaction, a statement the server
@@ -1294,11 +1300,11 @@ This ADR landed after #87 (the internal messages of `LazyInitializationException
    `UpdateMultiple`, `DeleteMultiple` and their async forms over the seam of slice 1; unit tests per
    `WriteBatching`; two PostgreSQL scenarios (an import of parents then children, and an update with a
    stale row in the middle).
-5. **Hosting.** **Implemented** (see *Built in slice 5* in Decision 6). The regression tests of today's scoped `ISession` tenant resolution first; then the
-   scoped registration and the per-scope tenant holder (caching the resolved tenant, never a
-   failure), which `ISession` now reads too; hosting tests including `ISession` and
-   `IStatelessSession` in the same scope in both orders with one tenant and a single
-   `ResolveTenant` call.
+5. **Hosting.** **Implemented** (see *Built in slice 5* in Decision 6). The regression tests of
+   pre-holder scoped `ISession` tenant resolution, followed by the scoped registration and the
+   per-scope tenant holder (caching the resolved tenant, never a failure), which `ISession` now reads
+   too; hosting tests including `ISession` and `IStatelessSession` in the same scope in both orders
+   with one tenant and a single `ResolveTenant` call.
 6. **Proof and documentation.** **Implemented** (see *Built in slice 6* in Decision 4). The
    PostgreSQL scenarios (JIT and AOT), the allocation tests, the benchmark classes (measured later
    by the coordinator), the guide pages, and specification §8 item 5 marked as implemented here.

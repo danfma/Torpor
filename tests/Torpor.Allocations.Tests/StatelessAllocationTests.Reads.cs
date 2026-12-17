@@ -27,6 +27,9 @@ public sealed partial class StatelessAllocationTests
     // a stateless session allocates no tracker, no entry table, no snapshot array, and no identity
     // map, so 100 rows cost 39,568 B (395.7 B/row), 1,000 rows cost 370,776 B (370.8 B/row), and a
     // second listing on the same stateless session costs 37,560 B. Identical on net10.0 and net11.0.
+    // Because read-only ISession allocates extra per-row state beyond the 59 B/row lower bound in
+    // EntrySlotBytes (~200 B/row of slack in the relative checks below), the exact byte pins here
+    // are what catch a regression.
     private const long StatelessSmallListBytes = 39_568;
     private const long StatelessLargeListBytes = 370_776;
     private const long StatelessSecondListingBytes = 37_560;

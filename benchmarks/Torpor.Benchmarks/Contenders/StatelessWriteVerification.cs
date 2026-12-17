@@ -21,9 +21,10 @@ namespace Torpor.Benchmarks.Contenders;
 /// <see cref="UpdateAudit"/>) after the stored rows were changed by SQL in every column but the key
 /// and the version, and the row read back shows what the call sent: the contenders with no snapshot
 /// restore every column, the tracked session leaves the ones it did not change; in the
-/// load-change-and-update cycle every contender reads once (<c>1 SELECT</c> counted via
-/// <see cref="StatementCounter"/> for Torpor and <c>QueryExecutionCount</c> for NHibernate) and
-/// writes every updated row in one PostgreSQL transaction (one distinct <c>xmin</c>); and an update
+/// load-change-and-update cycle every contender sends 1 statement besides the <c>UPDATE</c>s
+/// (non-<c>UPDATE</c> count via <see cref="StatementCounter"/> for Torpor and
+/// <c>QueryExecutionCount</c> for NHibernate) and writes every updated row in one PostgreSQL
+/// transaction (one distinct <c>xmin</c>); and an update
 /// after another writer moved one row's version on fails with the library's stale exception and
 /// changes none. The count crosses NHibernate's batch size. For the updates, NHibernate's own count
 /// of the statements it prepared shows that its batched contender sends them in batches and its other
@@ -231,9 +232,9 @@ public static class StatelessWriteVerification
 
         var number = OrderNumber.From(NewOrders.Number);
         var prepared = contender.Prepared();
-        var selectsBefore = contender.ReadSelectsTotal();
+        var nonUpdatesBefore = contender.ReadSelectsTotal();
         var updates = await audit.CountAsync(() => contender.LoadAndUpdate(number));
-        var selects = contender.SelectsFrom(selectsBefore, updates);
+        var nonUpdates = contender.SelectsFrom(nonUpdatesBefore, updates);
 
         ExpectBatching(
             contender,
@@ -241,10 +242,10 @@ public static class StatelessWriteVerification
             "a load, change, and update"
         );
 
-        if (selects != 1)
+        if (nonUpdates != 1)
         {
             throw new InvalidOperationException(
-                $"{contender.Library} sent {selects} SELECT statement(s) for a load, change, and update (expected 1)."
+                $"{contender.Library} sent {nonUpdates} statement(s) besides the UPDATEs for a load, change, and update (expected 1)."
             );
         }
 
@@ -264,7 +265,7 @@ public static class StatelessWriteVerification
         );
 
         Console.WriteLine(
-            $"// Verified: {contender.Library} loads {Count} orders in 1 SELECT, changes them, and sends {Count} UPDATEs in 1 transaction"
+            $"// Verified: {contender.Library} loads {Count} orders in 1 statement besides the UPDATEs, changes them, and sends {Count} UPDATEs in 1 transaction"
         );
     }
 
