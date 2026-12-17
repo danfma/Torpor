@@ -45,12 +45,13 @@ the method the helper stands for:
 | Helper in a test | Call it as |
 |---|---|
 | `session.Get<T, TId>(api, id)`, `session.Get<T, TId>(api, id, mode)` | `session.GetAsync<T, TId>(id)`, `session.GetAsync<T, TId>(id, mode)` |
+| `session.Refresh(api, entity)`, `session.Refresh(api, entity, mode)` | `session.RefreshAsync(entity)`, `session.RefreshAsync(entity, mode)` |
 | `session.Lock(api, entity, mode)` | `session.LockAsync(entity, mode)` |
 | `session.Initialize(api, owners, association)` | `session.InitializeAsync(owners, association)` |
 | `session.Flush(api)` | `session.FlushAsync()` |
 | `session.Begin(api)`, `transaction.Commit(api)` | `session.BeginTransactionAsync()`, `transaction.CommitAsync()` |
 | `session.Insert(api, entity)`, `session.Update(api, entity)`, `session.Delete(api, entity)`, `session.InsertMultiple(api, entities)`, `session.UpdateMultiple(api, entities)`, `session.DeleteMultiple(api, entities)` on an `IStatelessSession` | `session.InsertAsync(entity)`, `UpdateAsync(entity)`, `DeleteAsync(entity)`, `InsertMultipleAsync(entities)`, `UpdateMultipleAsync(entities)`, `DeleteMultipleAsync(entities)` |
-| `query.UniqueResult(api)`, `query.UniqueResult<T>(api)`, `query.List(api)`, `query.ExecuteUpdate(api)` | `UniqueResultAsync()`, `UniqueResultAsync<T>()`, `ListAsync()`, `ExecuteUpdateAsync()` |
+| `List(query, api)`, `query.UniqueResult(api)`, `query.UniqueResult<T>(api)`, `query.List(api)`, `query.ExecuteUpdate(api)` | `query.ListAsync()`, `UniqueResultAsync()`, `UniqueResultAsync<T>()`, `ListAsync()`, `ExecuteUpdateAsync()` |
 
 Every asynchronous method takes an optional `CancellationToken` and has a synchronous twin
 (`Get`, `Flush`, `List`...).

@@ -1182,10 +1182,11 @@ stay reserved for a stateless context or such a call-site check.
 | `UniqueResult`, `UniqueResultAsync` | `NonUniqueResultException` | rows with more than one distinct identifier matched (or more than one scalar/projected row) |
 | any call | `InvalidOperationException` | the session is faulted ("The stateless session must be discarded..."), or a statement of the session is still reading (calling a disposed session throws `ObjectDisposedException`) |
 
-A write that applied and whose version could not be accepted, or whose outcome is unknown, faults
-the session, except inside the session's own transaction, where it makes the transaction
-rollback-only; see the table of failures in
-[sessions](sessions.md#failures-and-the-state-of-the-session).
+A write that applied and whose version could not be accepted, or a failed driver call (read or write),
+affects session state and transactions according to the failure table in
+[sessions](sessions.md#failures-and-the-state-of-the-session); non-driver read errors such as
+`ObjectNotFoundException`, converter failures during hydration, and `NonUniqueResultException` leave
+the session `Open` and its own transaction committable.
 
 ## Suppressions
 

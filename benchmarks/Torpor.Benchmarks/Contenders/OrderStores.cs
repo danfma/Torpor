@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Ordering.Dapper.Orders;
 using Ordering.EntityFrameworkCore;
@@ -72,26 +73,23 @@ public sealed class OrderStores : IDisposable
     /// <summary>Gets NHibernate's stateless writes with a batch size, over a session factory of their own.</summary>
     public NHibernateOrderWrites NHibernateStatelessBatched { get; private set; } = null!;
 
-    public void OpenTorpor() =>
-        Torpor = Own(
-            new NpgsqlSlimDataSourceBuilder(_connectionString).EnableArrays().Build(),
-            source =>
-            {
-                var sessions = SessionFactory.Create(
-                    NpgsqlProvider.Create(source),
-                    OrderingMappings.AddTo
-                );
+    public void OpenTorpor(ILoggerFactory? loggerFactory = null) =>
+        Torpor = Own(TorporDataSource(loggerFactory), source =>
+        {
+            var sessions = SessionFactory.Create(
+                NpgsqlProvider.Create(source),
+                OrderingMappings.AddTo
+            );
 
-                TorporLoading = new TorporLoading(sessions);
-                TorporWrites = new TorporOrderWrites(sessions);
+            TorporLoading = new TorporLoading(sessions);
+            TorporWrites = new TorporOrderWrites(sessions);
 
-                // Its own factory: a catalog with one more entity would add a tracker slot to every
-                // session of the order rows, which earlier notes measured without it.
-                TorporTags = TagStoreOver(NpgsqlProvider.Create(source));
+            // Its own factory: a catalog with one more entity would add a tracker slot to every
+            // session of the order rows, which earlier notes measured without it.
+            TorporTags = TagStoreOver(NpgsqlProvider.Create(source));
 
-                return new TorporOrderStore(sessions);
-            }
-        );
+            return new TorporOrderStore(sessions);
+        });
 
     public void OpenNpgsql() =>
         Npgsql = Own(
@@ -182,6 +180,13 @@ public sealed class OrderStores : IDisposable
 
     /// <summary>Disposes every pool and session factory opened, the last one first.</summary>
     public void Dispose() => DisposeFrom(_resources);
+
+    private NpgsqlDataSource TorporDataSource(ILoggerFactory? loggerFactory)
+    {
+        var builder = new NpgsqlSlimDataSourceBuilder(_connectionString).EnableArrays();
+
+        return (loggerFactory is null ? builder : builder.UseLoggerFactory(loggerFactory)).Build();
+    }
 
     /// <summary>Takes ownership of <paramref name="resource"/> once the store over it is built.</summary>
     private TStore Own<TResource, TStore>(TResource resource, Func<TResource, TStore> build)

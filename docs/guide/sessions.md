@@ -505,10 +505,12 @@ no unit of work is pending.
   the first instance, and if more than one distinct identifier appears it throws
   `NonUniqueResultException`.
 - **`Refresh`.** `Refresh` / `RefreshAsync` re-reads the row by identifier (and tenant) and
-  overwrites every mapped member except its key, resetting any loaded many-to-one reference back to
-  its unloaded key and leaving collections untouched. If no visible row exists (missing or belonging
-  to another tenant) it throws `ObjectNotFoundException`. Any failure (missing row, tenant check,
-  lock error, or converter failure) leaves the instance untouched.
+  overwrites every mapped member except its key, leaving collections untouched. A loaded many-to-one
+  reference whose foreign key did not change keeps its loaded target instance, while one whose
+  foreign key changed (or became `NULL`) replaces it with the new unloaded key or empty reference.
+  If no visible row exists (missing or belonging to another tenant) it throws
+  `ObjectNotFoundException`. Any failure (missing row, tenant check, lock error, or converter
+  failure) leaves the instance untouched.
 - **References.** Many-to-one references hydrate `Unloaded` with only their key and never trigger a
   lazy query. To load them eagerly, call `Query<T>().Fetch(association)`: it fetches one or several
   distinct reference keys in one extra statement (`ObjectNotFoundException` if a key has no visible
@@ -523,18 +525,14 @@ no unit of work is pending.
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/Stateless/StatelessReadScenarios.cs
-OrderNumber? cursor = null;
+var cursor = default(OrderNumber?);
 
 while (true)
 {
-    var query = session.Query<Order>().Where(OrderColumns.Id.In(ids));
-
-    if (cursor is { } after)
-    {
-        query = query.Where(OrderColumns.Number.Gt(after));
-    }
-
-    var page = await List(query.OrderBy(OrderColumns.Number).Take(pageSize), api);
+    var page = await List(
+        NextPageQuery(session, ids, cursor).OrderBy(OrderColumns.Number).Take(pageSize),
+        api
+    );
 
     if (page.Count == 0)
     {
@@ -605,8 +603,10 @@ a failure would make wrong. `session.State` says which:
 |---|---|---|---|
 | a usage error: an unmapped type, a refusal above | `Open` | `Open`, the transaction can still commit | `Open` |
 | a failure on your side before the statement was sent (binding, a converter) | `Open`, nothing sent | `Open`, the transaction can still commit | `Open` |
-| the server rejected the statement (read or write), or no row matched (`StaleObjectStateException`, `ObjectNotFoundException`) | `Open`, nothing applied | the transaction is rollback-only | the session is `Faulted` |
-| the outcome is unknown (a lost connection, a timeout after sending), or a write applied and its version could not be accepted | `Faulted` | the transaction is rollback-only | `Faulted` |
+| a missing row on `Refresh` or reference `Fetch` (`ObjectNotFoundException`), a converter or tenant check failure while hydrating rows, or `NonUniqueResultException` | `Open` | `Open`, the transaction can still commit | `Open` |
+| a failed driver call on a read (server error, lock failure, lost connection, timeout) | `Open` | the transaction is rollback-only | the session is `Faulted` |
+| the server rejected a write, or no row matched (`StaleObjectStateException`) | `Open`, nothing applied | the transaction is rollback-only | the session is `Faulted` |
+| the outcome of a write is unknown (a lost connection, a timeout after sending), or a write applied and its version could not be accepted | `Faulted` | the transaction is rollback-only | `Faulted` |
 | the commit or the rollback itself failed (its outcome is unknown), of your transaction or of the implicit one of a multiple call | `Faulted` | `Faulted` | not applicable |
 | you roll the transaction back | not applicable | **`Open`** | not applicable |
 
@@ -622,8 +622,9 @@ them again. A failed write itself leaves the version alone; only an unset tenant
 statement, stays filled, and a failed read leaves the instance untouched.
 
 A session over your own connection and transaction follows the same table: Torpor never commits,
-rolls back, closes or disposes what it was given, and any failed database call (write or read) faults
-the session, so that the application rolls back ([multi-tenancy](multi-tenancy.md#a-session-over-your-own-connection-and-transaction)).
+rolls back, closes or disposes what it was given, and a failed driver call (write or read), a write
+that finds no row or one whose outcome is unknown faults the session, so that the application rolls
+back ([multi-tenancy](multi-tenancy.md#a-session-over-your-own-connection-and-transaction)).
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/Stateless/StatelessTransactionScenarios.cs

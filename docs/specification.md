@@ -213,6 +213,14 @@ Implemented (ADR-0004; measured in
   read-only from its load or `Add` on and never becomes writable; its generated snapshot is empty.
   The entry table allocates its snapshot array only once an entry needs one, so a type read only
   read-only never allocates it.
+- Stateless sessions (ADR-0033). `IStatelessSession` is opened from `SessionFactory` (including
+  tenant overloads) or `SessionBuilder` and registered as scoped next to `ISession` in
+  `Torpor.Hosting`: no identity map, no snapshots, no dirty check, no cascade, no flush.
+  `Insert`, `Update` (every updatable column checked by version and tenant), `Delete` and their
+  single-type `*Multiple` forms execute immediately; `Get`, `Refresh`, `Query<T>()`, and
+  `CreateSQLQuery` hydrate fresh untracked instances, support `LockMode.Upgrade` / `UpgradeNoWait` /
+  `UpgradeNoKey` inside transactions, load many-to-one references lazily-absent or via batched
+  `Fetch`, and attach detached collection bags throwing `LazyInitializationException`.
 - Provider ports beyond the dialect and the binder: `WriteBatching` and a failure classifier
   (`IFailureClassifier`, by default the SQLSTATE of a `DbException`) that decides whether a failed
   write outside a transaction stays pending or discards the session.
@@ -750,6 +758,7 @@ corresponding feature is implemented.
      support `LockMode.Upgrade` / `UpgradeNoWait` / `UpgradeNoKey` inside transactions, load
      many-to-one references lazily-absent or via batched `Query<T>().Fetch(...)`, and attach
      detached collection bags that throw `LazyInitializationException` on read or `Add`.
+     `SetReadOnly` on queries is accepted as a no-op.
 6. **Isolation level (NHibernate parity); pessimistic locking is built.** Torpor's transactions
    are implicit by default and explicit for control (ADR-0006, Decision 9).
    - **Built ([ADR-0020](adr/0020-pessimistic-locking.md), §4.3):** row locking through
@@ -763,7 +772,7 @@ corresponding feature is implemented.
    - **Still planned:** `ISession.BeginTransaction(IsolationLevel)`, with NHibernate's name.
    - **Later, each when a model needs it** (ADR-0020, Open question 1): `FOR SHARE`,
      `FOR KEY SHARE`, `SKIP LOCKED` and a no-wait form of the no-key lock, each a new lock node;
-     `Refresh(entity, LockMode)`; a `LockAcquisitionException` over the driver's `55P03`.
+     `ISession.Refresh(entity, LockMode)`; a `LockAcquisitionException` over the driver's `55P03`.
 7. **Typed entity accessors (owner direction, 2026-12-05).** `ISession.Get<TEntity, TId>(id)`
    compiles with any `TId`. A type that is not the entity's key fails only at run time
    (`InvalidOperationException` from the session's tracker lookup). The owner wants typed access

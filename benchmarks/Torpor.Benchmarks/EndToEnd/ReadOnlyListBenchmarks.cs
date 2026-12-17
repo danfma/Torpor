@@ -16,10 +16,12 @@ namespace Torpor.Benchmarks.EndToEnd;
 /// <summary>
 /// A criteria listing of N orders four ways, each in a fresh session (ADR-0032, Decision 10): tracked
 /// (the baseline), read-only (<c>SetReadOnly(true)</c>: identity and lazy loading, no snapshot), a DTO
-/// projection of the same rows (no identity, nothing tracked) and NHibernate's read-only criteria.
-/// Each reads the 1,000 childless orders from <see cref="SeedOrders.FirstChildlessRow"/> on, so the
-/// rows are the same. Run with <c>--filter *ReadOnlyList*</c>; the controls are
-/// <c>*LoadManyById*</c>, <c>*SqlEntityQuery*</c> and <c>*ChildrenOfMany*</c>.
+/// projection (native SQL reading four columns with <c>ANY($1)</c>, whereas entity contenders read
+/// all nine mapped columns with <c>IN (...)</c>), and NHibernate's read-only criteria. Each reads
+/// the childless orders from <see cref="SeedOrders.FirstChildlessRow"/> on, so the rows match.
+/// Torpor contenders forward to <see cref="TorporOrderListings"/> without adding a second async
+/// state machine. Run with <c>--filter *ReadOnlyList*</c>; the controls are <c>*LoadManyById*</c>,
+/// <c>*SqlEntityQuery*</c> and <c>*ChildrenOfMany*</c>.
 /// </summary>
 [MemoryDiagnoser]
 public class ReadOnlyListBenchmarks : IDisposable
@@ -57,13 +59,13 @@ public class ReadOnlyListBenchmarks : IDisposable
     }
 
     [Benchmark(Baseline = true)]
-    public async Task<int> Tracked() => (await _listings.ListTrackedAsync(_ids)).Count;
+    public Task<int> Tracked() => _listings.CountTrackedAsync(_ids);
 
     [Benchmark]
-    public async Task<int> ReadOnly() => (await _listings.ListReadOnlyAsync(_ids)).Count;
+    public Task<int> ReadOnly() => _listings.CountReadOnlyAsync(_ids);
 
     [Benchmark]
-    public async Task<int> Dto() => (await _listings.ListDtoAsync(_keys)).Count;
+    public Task<int> Dto() => _listings.CountDtoAsync(_keys);
 
     [Benchmark]
     public async Task<int> NHibernate()

@@ -92,4 +92,16 @@ internal static class FlushMeter
 
         return GC.GetAllocatedBytesForCurrentThread() - before;
     }
+
+    /// <summary>Runs one step and returns both the bytes the calling thread allocated and its result.</summary>
+    /// <typeparam name="TResult">The result of <paramref name="step"/>.</typeparam>
+    /// <param name="step">The step.</param>
+    /// <returns>The bytes allocated and the result.</returns>
+    public static (long Bytes, TResult Result) Measure<TResult>(Func<TResult> step)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = step();
+
+        return (GC.GetAllocatedBytesForCurrentThread() - before, result);
+    }
 }

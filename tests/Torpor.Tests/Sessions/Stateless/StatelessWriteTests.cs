@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
+using Torpor.Sql.Providers;
 using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Testing.Sessions;
 using Torpor.Tests.Sessions.ReadOnly;
@@ -404,7 +405,7 @@ public sealed class StatelessWriteTests
     [Arguments(SessionApi.Async)]
     public async Task NoCallCapturesASnapshotComparesOneOrCreatesATracker(SessionApi api)
     {
-        var world = new StatelessWorld();
+        var world = new StatelessWorld(batching: WriteBatching.Atomic);
         await using var session = world.Open();
         var log = PersistenceLog.Start();
         var crate = new Crate(1, "title");
@@ -413,9 +414,31 @@ public sealed class StatelessWriteTests
         await session.Update(api, crate);
         await session.Delete(api, crate);
 
+        Crate[] batch = [new Crate(2, "second"), new Crate(3, "third")];
+
+        await session.InsertMultiple(api, batch);
+        await session.UpdateMultiple(api, batch);
+        await session.DeleteMultiple(api, batch);
+
+        world.ReturnsCrates((1, "loaded", 0, 10));
+        var loaded = (await session.Get<Crate, int>(api, 1))!;
+
+        world.ReturnsCrates((1, "refreshed", 0, 10));
+        await session.Refresh(api, loaded);
+
+        world.ReturnsCrates((1, "listed", 0, 10));
+        world.ReturnsDepots((10, "depot"));
+        _ = await session.Query<Crate>().Fetch(CrateAssociations.Depot).List(api);
+
+        world.ReturnsCrates((1, "native", 0, 10));
+        _ = await session
+            .CreateSQLQuery($"SELECT id, title, version, depot_id FROM crates")
+            .AddEntity<Crate>()
+            .List(api);
+
         var trackers = ReachableTrackers(session);
 
-        await Assert.That(log).IsEmpty();
+        await Assert.That(log.SequenceEqual(["Refresh 1"])).IsTrue();
         await Assert.That(trackers).IsEmpty();
     }
 

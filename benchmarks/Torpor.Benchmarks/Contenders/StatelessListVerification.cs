@@ -7,7 +7,6 @@ using NpgsqlTypes;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Orders.Reading;
 using Torpor.Benchmarks.Database;
-using Torpor.Benchmarks.EndToEnd;
 using Torpor.Benchmarks.Hydration;
 using Torpor.Sessions;
 
@@ -15,19 +14,16 @@ namespace Torpor.Benchmarks.Contenders;
 
 /// <summary>
 /// Checks once, before anything is measured, that every contender of
-/// <see cref="StatelessListBenchmarks"/> (<c>Tracked</c>, <c>ReadOnly</c>, <c>Stateless</c>, and
-/// <c>Dto</c>) reads the exact same 1,000 rows from PostgreSQL in order, and that a stateless
-/// order's detached collection still rejects enumeration. Run by the host only when the filter
-/// selects <see cref="StatelessListBenchmarks"/>.
+/// <c>StatelessListBenchmarks</c> (<c>Tracked</c>, <c>ReadOnly</c>, <c>Stateless</c>, and
+/// <c>Dto</c>) reads the exact same <c>rowCount</c> rows from PostgreSQL in order, and that a
+/// stateless order's detached collection still rejects enumeration. Run by the host only when the
+/// filter selects <c>StatelessListBenchmarks</c>.
 /// </summary>
 public static class StatelessListVerification
 {
-    public static async Task RunAsync(string connectionString)
+    public static async Task RunAsync(string connectionString, int rowCount)
     {
-        var ids = SeedOrders.IdsFrom(
-            SeedOrders.FirstChildlessRow,
-            StatelessListBenchmarks.RowCount
-        );
+        var ids = SeedOrders.IdsFrom(SeedOrders.FirstChildlessRow, rowCount);
         var keys = ids.Select(id => id.Value).ToArray();
 
         var expected = await ReadExpectedAsync(connectionString, keys);

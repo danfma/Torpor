@@ -14,11 +14,12 @@ namespace Torpor.Npgsql.Scenarios.Stateless;
 
 /// <summary>
 /// Pessimistic locking on stateless reads against a real PostgreSQL (ADR-0033, Decisions 3 and 5):
-/// <c>LockMode.Upgrade</c> and <c>LockMode.UpgradeNoWait</c> through <c>Get</c>, <c>Refresh</c> and
-/// <c>Query</c>, <c>NOWAIT</c> failing immediately with <c>55P03</c> and making the transaction
-/// rollback-only while keeping the session open after rollback, and refusal of locks without a
-/// transaction or with <c>LockMode.Force</c>. A suite inherits these scenarios with
-/// <c>[InheritsTests]</c> and supplies the database, so they run under JIT and Native AOT.
+/// <c>LockMode.Upgrade</c>, <c>LockMode.UpgradeNoWait</c>, and <c>LockMode.UpgradeNoKey</c> through
+/// <c>Get</c>, <c>Refresh</c> and <c>Query</c>, <c>NOWAIT</c> failing immediately with <c>55P03</c>
+/// and making the transaction rollback-only while keeping the session open after rollback,
+/// <c>UpgradeNoKey</c> allowing a rival <c>FOR KEY SHARE</c> (movement insert) while blocking updates,
+/// and refusal of locks without a transaction or with <c>LockMode.Force</c>. A suite inherits these
+/// scenarios with <c>[InheritsTests]</c> and supplies the database, so they run under JIT and Native AOT.
 /// </summary>
 public abstract class StatelessReadLockScenarios(ScenarioDatabase database)
 {
@@ -202,6 +203,10 @@ public abstract class StatelessReadLockScenarios(ScenarioDatabase database)
             .Throws<InvalidOperationException>()
             .WithMessageContaining("begin a transaction");
 
+        await Assert
+            .That(() => session.Query<Account>().SetLockMode(LockMode.Force))
+            .Throws<ArgumentOutOfRangeException>();
+
         await Assert.That(await rival.RenameAsync(id, "rival")).IsEqualTo(1);
 
         await using (var transaction = await session.Begin(api))
@@ -216,10 +221,64 @@ public abstract class StatelessReadLockScenarios(ScenarioDatabase database)
                 .Throws<InvalidOperationException>()
                 .WithMessageContaining("LockMode.Force");
 
+            await Assert
+                .That(() => session.Query<Account>().SetLockMode(LockMode.Force))
+                .Throws<ArgumentOutOfRangeException>();
+
             await Rollback(transaction, api);
         }
 
         await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GetRefreshAndQueryWithUpgradeNoKeyBlockRivalUpdatesWhileAllowingKeyShareInserts(
+        SessionApi api
+    )
+    {
+        var first = await SeedAccountAsync("nokey-1");
+        var second = await SeedAccountAsync("nokey-2");
+        var third = await SeedAccountAsync("nokey-3");
+
+        await using var rival = LockRival.Open(database);
+        await using var session = Factory(database.DataSource).OpenStatelessSession();
+
+        await using (var transaction = await session.Begin(api))
+        {
+            var loaded = await session.Get<Account, Guid>(api, first, LockMode.UpgradeNoKey);
+
+            await Assert.That(loaded!.Holder).IsEqualTo("nokey-1");
+            await AssertLockNotAvailable(() => rival.RenameAsync(first, "rival"));
+            await Assert.That(await rival.InsertMovementAsync(first)).IsEqualTo(1);
+
+            var refreshed = new Account(second, "stale holder", UniqueText("code"));
+
+            await session.Refresh(api, refreshed, LockMode.UpgradeNoKey);
+
+            await Assert.That(refreshed.Holder).IsEqualTo("nokey-2");
+            await AssertLockNotAvailable(() => rival.RenameAsync(second, "rival"));
+            await Assert.That(await rival.InsertMovementAsync(second)).IsEqualTo(1);
+
+            var page = await List(
+                session
+                    .Query<Account>()
+                    .Where(AccountColumns.Id.Eq(third))
+                    .SetLockMode(LockMode.UpgradeNoKey),
+                api
+            );
+
+            await Assert.That(page.Select(account => account.Id).SequenceEqual([third])).IsTrue();
+            await AssertLockNotAvailable(() => rival.RenameAsync(third, "rival"));
+            await Assert.That(await rival.InsertMovementAsync(third)).IsEqualTo(1);
+
+            await Commit(transaction, api);
+        }
+
+        await Assert.That(await rival.RenameAsync(first, "after commit 1")).IsEqualTo(1);
+        await Assert.That(await rival.RenameAsync(second, "after commit 2")).IsEqualTo(1);
+        await Assert.That(await rival.RenameAsync(third, "after commit 3")).IsEqualTo(1);
     }
 
     private static SessionFactory Factory(NpgsqlDataSource dataSource) =>

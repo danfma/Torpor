@@ -18,11 +18,12 @@ namespace Torpor.Npgsql.Scenarios.Stateless;
 
 /// <summary>
 /// Stateless reads against a real PostgreSQL (ADR-0033, Decisions 3 and 5): <c>Get</c> and
-/// <c>Refresh</c> (including <c>xmin</c> and counter versions, unloaded references, and detached
-/// collections), <c>Query</c> and <c>CreateSQLQuery</c> (entity hydration, scalars, DTO projections,
-/// and join duplicate rows in <c>List</c> vs <c>UniqueResult</c>), keyset-paged updates with
-/// <c>UpdateMultiple</c>, batched reference <c>Fetch</c> for one and several keys, and reads after a
-/// rollback. A suite inherits these scenarios with <c>[InheritsTests]</c> and supplies the
+/// <c>Refresh</c> (including <c>xmin</c> and counter versions, unloaded references, keeping or
+/// resetting loaded references by foreign-key change, and detached collections), <c>Query</c>
+/// (including <c>SetReadOnly</c> no-op) and <c>CreateSQLQuery</c> (entity hydration, scalars, DTO
+/// projections, and join duplicate rows in <c>List</c> vs <c>UniqueResult</c>), keyset-paged updates
+/// with <c>UpdateMultiple</c>, batched reference <c>Fetch</c> for one and several keys, and reads
+/// after a rollback. A suite inherits these scenarios with <c>[InheritsTests]</c> and supplies the
 /// database, so they run under JIT and Native AOT.
 /// </summary>
 public abstract class StatelessReadScenarios(ScenarioDatabase database)
@@ -282,29 +283,34 @@ public abstract class StatelessReadScenarios(ScenarioDatabase database)
         await using var session = scenario.Factory.OpenStatelessSession();
 
         // With no session cache, List() hydrates a fresh instance per row, while UniqueResult()
-        // checks identifiers and accepts repeated rows of the same entity.
+        // checks identifiers and returns the first row's instance. Projecting l.description AS notes
+        // distinguishes the three joined rows so assertions verify order and identity directly.
         var rows = await session
             .CreateSQLQuery(
-                $"SELECT o.* FROM orders o JOIN order_lines l ON l.order_id = o.id WHERE o.id = {first.Id.Value} ORDER BY l.description"
+                $"SELECT o.id, o.number, o.status, l.description AS notes, o.placed_at, o.version, o.total_amount, o.total_currency, o.customer_id FROM orders o JOIN order_lines l ON l.order_id = o.id WHERE o.id = {first.Id.Value} ORDER BY l.description"
             )
             .AddEntity<Order>()
             .List(api);
 
         await Assert.That(rows.Count).IsEqualTo(3);
         await Assert.That(rows.All(row => row.Id == first.Id)).IsTrue();
+        await Assert
+            .That(rows.Select(row => row.Notes).SequenceEqual(["line-a", "line-b", "line-c"]))
+            .IsTrue();
         await Assert.That(rows[0]).IsNotSameReferenceAs(rows[1]);
         await Assert.That(rows[1]).IsNotSameReferenceAs(rows[2]);
         await Assert.That(rows[0]).IsNotSameReferenceAs(rows[2]);
 
         var unique = await session
             .CreateSQLQuery(
-                $"SELECT o.* FROM orders o JOIN order_lines l ON l.order_id = o.id WHERE o.id = {first.Id.Value} ORDER BY l.description"
+                $"SELECT o.id, o.number, o.status, l.description AS notes, o.placed_at, o.version, o.total_amount, o.total_currency, o.customer_id FROM orders o JOIN order_lines l ON l.order_id = o.id WHERE o.id = {first.Id.Value} ORDER BY l.description"
             )
             .AddEntity<Order>()
             .UniqueResult(api);
 
         await Assert.That(unique).IsNotNull();
         await Assert.That(unique!.Id).IsEqualTo(first.Id);
+        await Assert.That(unique.Notes).IsEqualTo("line-a");
 
         await Assert
             .That(async () =>
@@ -346,7 +352,7 @@ public abstract class StatelessReadScenarios(ScenarioDatabase database)
         const int pageSize = 3;
         var pageSizes = new List<int>();
         var visited = new List<OrderId>();
-        OrderNumber? cursor = null;
+        var cursor = default(OrderNumber?);
 
         await using var scenario = NpgsqlScenario.Open(database);
 
@@ -354,14 +360,10 @@ public abstract class StatelessReadScenarios(ScenarioDatabase database)
         {
             while (true)
             {
-                var query = session.Query<Order>().Where(OrderColumns.Id.In(ids));
-
-                if (cursor is { } after)
-                {
-                    query = query.Where(OrderColumns.Number.Gt(after));
-                }
-
-                var page = await List(query.OrderBy(OrderColumns.Number).Take(pageSize), api);
+                var page = await List(
+                    NextPageQuery(session, ids, cursor).OrderBy(OrderColumns.Number).Take(pageSize),
+                    api
+                );
 
                 if (page.Count == 0)
                 {
@@ -434,43 +436,13 @@ public abstract class StatelessReadScenarios(ScenarioDatabase database)
         }
 
         // One distinct customer key shared across two orders plus a null reference.
-        Customer loadedFromFirstCall;
-
-        await using (var oneKeyScenario = NpgsqlScenario.Open(database))
-        await using (var session = oneKeyScenario.Factory.OpenStatelessSession())
-        {
-            var subset = await List(
-                session
-                    .Query<Order>()
-                    .Where(OrderColumns.Id.In(o0.Id, o1.Id, o2.Id))
-                    .OrderBy(OrderColumns.Number)
-                    .Fetch(OrderAssociations.Customer),
-                api
-            );
-
-            await Assert
-                .That(subset.Select(order => order.Id).SequenceEqual([o0.Id, o1.Id, o2.Id]))
-                .IsTrue();
-            await Assert.That(subset[0].Customer.IsLoaded).IsTrue();
-            await Assert.That(subset[1].Customer.IsLoaded).IsTrue();
-            await Assert.That(subset[0].Customer.Target.Id).IsEqualTo(c1.Id);
-            await Assert.That(subset[0].Customer.Target.Name).IsEqualTo("Customer One");
-            await Assert
-                .That(subset[0].Customer.Target)
-                .IsSameReferenceAs(subset[1].Customer.Target);
-            await Assert.That(subset[2].Customer.HasValue).IsFalse();
-
-            loadedFromFirstCall = subset[0].Customer.Target;
-
-            var statements = oneKeyScenario.Statements.Split(
-                '\n',
-                StringSplitOptions.RemoveEmptyEntries
-            );
-
-            await Assert.That(statements.Length).IsEqualTo(2);
-            await Assert.That(statements[0]).Contains("FROM \"orders\"");
-            await Assert.That(statements[1]).Contains("FROM \"customers\"");
-        }
+        var loadedFromFirstCall = await FetchSharedCustomerFromSubsetAsync(
+            o0.Id,
+            o1.Id,
+            o2.Id,
+            c1.Id,
+            api
+        );
 
         // Several distinct customer keys fetched together in one batched round trip.
         await using var manyKeysScenario = NpgsqlScenario.Open(database);
@@ -609,6 +581,214 @@ public abstract class StatelessReadScenarios(ScenarioDatabase database)
 
         await Assert.That(reloaded!.Notes).IsEqualTo("after rollback");
         await Assert.That(reloaded.Version).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task RefreshKeepsLoadedReferenceWhenKeyMatchesAndResetsItWhenKeyChanges(
+        SessionApi api
+    )
+    {
+        var customer1 = new Customer(CustomerId.From(Guid.NewGuid()), "Customer One");
+        var customer2 = new Customer(CustomerId.From(Guid.NewGuid()), "Customer Two");
+        var order = NewOrder($"STATELESS-REF-REFRESH-{Guid.NewGuid():N}", 45m, "initial");
+
+        order.PlaceFor(customer1);
+
+        await using (var seeder = NpgsqlScenario.Open(database))
+        await using (var seed = seeder.Factory.OpenSession())
+        {
+            seed.Add(customer1);
+            seed.Add(customer2);
+            seed.Add(order);
+            await seed.Flush(api);
+        }
+
+        await using var scenario = NpgsqlScenario.Open(database);
+        await using var session = scenario.Factory.OpenStatelessSession();
+
+        var loaded = (
+            await UniqueResult(
+                session
+                    .Query<Order>()
+                    .Where(OrderColumns.Id.Eq(order.Id))
+                    .Fetch(OrderAssociations.Customer),
+                api
+            )
+        )!;
+
+        await Assert.That(loaded.Customer.IsLoaded).IsTrue();
+
+        var originalTarget = loaded.Customer.Target;
+
+        await Assert.That(originalTarget.Id).IsEqualTo(customer1.Id);
+
+        // Same foreign key: Refresh overwrites scalars and preserves the loaded target instance.
+        await ExecuteAsync(
+            "UPDATE orders SET notes = $1, version = version + 1 WHERE id = $2",
+            "same customer",
+            order.Id.Value
+        );
+
+        await session.Refresh(api, loaded);
+
+        await Assert.That(loaded.Notes).IsEqualTo("same customer");
+        await Assert.That(loaded.Version).IsEqualTo(1);
+        await Assert.That(loaded.Customer.IsLoaded).IsTrue();
+        await Assert.That(loaded.Customer.Target).IsSameReferenceAs(originalTarget);
+
+        // Foreign key changed: Refresh replaces the reference with Unloaded(newKey).
+        await ExecuteAsync(
+            "UPDATE orders SET customer_id = $1, version = version + 1 WHERE id = $2",
+            customer2.Id.Value,
+            order.Id.Value
+        );
+
+        await session.Refresh(api, loaded);
+
+        await Assert.That(loaded.Version).IsEqualTo(2);
+        await Assert.That(loaded.Customer.IsLoaded).IsFalse();
+        await Assert.That(loaded.Customer.HasValue).IsTrue();
+        await Assert.That(loaded.Customer.Key).IsEqualTo(customer2.Id);
+
+        // Fetch customer2 so the reference is loaded again, then clear customer_id to NULL.
+        var reFetched = (
+            await UniqueResult(
+                session
+                    .Query<Order>()
+                    .Where(OrderColumns.Id.Eq(order.Id))
+                    .Fetch(OrderAssociations.Customer),
+                api
+            )
+        )!;
+
+        await Assert.That(reFetched.Customer.IsLoaded).IsTrue();
+        await Assert.That(reFetched.Customer.Target.Id).IsEqualTo(customer2.Id);
+
+        await ExecuteAsync(
+            "UPDATE orders SET customer_id = NULL, version = version + 1 WHERE id = $1",
+            order.Id.Value
+        );
+
+        await session.Refresh(api, reFetched);
+
+        await Assert.That(reFetched.Version).IsEqualTo(3);
+        await Assert.That(reFetched.Customer.IsLoaded).IsFalse();
+        await Assert.That(reFetched.Customer.HasValue).IsFalse();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task SetReadOnlyIsANoOpOnCriteriaAndNativeSqlAndReturnedEntitiesCanBeUpdated(
+        SessionApi api
+    )
+    {
+        var order = NewOrder($"STATELESS-RO-{Guid.NewGuid():N}", 25m, "initial");
+
+        await using (var seeder = NpgsqlScenario.Open(database))
+        await using (var seed = seeder.Factory.OpenSession())
+        {
+            seed.Add(order);
+            await seed.Flush(api);
+        }
+
+        await using var scenario = NpgsqlScenario.Open(database);
+        await using var session = scenario.Factory.OpenStatelessSession();
+
+        var fromCriteriaReadOnly = (
+            await List(
+                session.Query<Order>().Where(OrderColumns.Id.Eq(order.Id)).SetReadOnly(true),
+                api
+            )
+        )[0];
+
+        var fromCriteriaWritable = (
+            await List(
+                session.Query<Order>().Where(OrderColumns.Id.Eq(order.Id)).SetReadOnly(false),
+                api
+            )
+        )[0];
+
+        var fromNativeReadOnly = (
+            await session
+                .CreateSQLQuery($"SELECT * FROM orders WHERE id = {order.Id.Value}")
+                .SetReadOnly(true)
+                .AddEntity<Order>()
+                .List(api)
+        )[0];
+
+        var fromNativeWritable = (
+            await session
+                .CreateSQLQuery($"SELECT * FROM orders WHERE id = {order.Id.Value}")
+                .SetReadOnly(false)
+                .AddEntity<Order>()
+                .List(api)
+        )[0];
+
+        await Assert.That(fromCriteriaReadOnly).IsNotSameReferenceAs(fromCriteriaWritable);
+        await Assert.That(fromNativeReadOnly).IsNotSameReferenceAs(fromCriteriaWritable);
+        await Assert.That(fromNativeReadOnly).IsNotSameReferenceAs(fromNativeWritable);
+
+        fromCriteriaReadOnly.Annotate("updated after SetReadOnly");
+        await session.Update(api, fromCriteriaReadOnly);
+
+        var reloaded = (await session.Get<Order, OrderId>(api, order.Id))!;
+
+        await Assert.That(reloaded.Notes).IsEqualTo("updated after SetReadOnly");
+        await Assert.That(reloaded.Version).IsEqualTo(1);
+    }
+
+    private async Task<Customer> FetchSharedCustomerFromSubsetAsync(
+        OrderId o0,
+        OrderId o1,
+        OrderId o2,
+        CustomerId customerId,
+        SessionApi api
+    )
+    {
+        await using var oneKeyScenario = NpgsqlScenario.Open(database);
+        await using var session = oneKeyScenario.Factory.OpenStatelessSession();
+
+        var subset = await List(
+            session
+                .Query<Order>()
+                .Where(OrderColumns.Id.In(o0, o1, o2))
+                .OrderBy(OrderColumns.Number)
+                .Fetch(OrderAssociations.Customer),
+            api
+        );
+
+        await Assert.That(subset.Select(order => order.Id).SequenceEqual([o0, o1, o2])).IsTrue();
+        await Assert.That(subset[0].Customer.IsLoaded).IsTrue();
+        await Assert.That(subset[1].Customer.IsLoaded).IsTrue();
+        await Assert.That(subset[0].Customer.Target.Id).IsEqualTo(customerId);
+        await Assert.That(subset[0].Customer.Target.Name).IsEqualTo("Customer One");
+        await Assert.That(subset[0].Customer.Target).IsSameReferenceAs(subset[1].Customer.Target);
+        await Assert.That(subset[2].Customer.HasValue).IsFalse();
+
+        var statements = oneKeyScenario.Statements.Split(
+            '\n',
+            StringSplitOptions.RemoveEmptyEntries
+        );
+
+        await Assert.That(statements.Length).IsEqualTo(2);
+        await Assert.That(statements[0]).Contains("FROM \"orders\"");
+        await Assert.That(statements[1]).Contains("FROM \"customers\"");
+
+        return subset[0].Customer.Target;
+    }
+
+    private static ICriteria<Order> NextPageQuery(
+        IStatelessSession session,
+        OrderId[] ids,
+        OrderNumber? after
+    )
+    {
+        var query = session.Query<Order>().Where(OrderColumns.Id.In(ids));
+
+        return after is { } cursor ? query.Where(OrderColumns.Number.Gt(cursor)) : query;
     }
 
     private static Order NewOrder(string number, decimal amount, string? notes)

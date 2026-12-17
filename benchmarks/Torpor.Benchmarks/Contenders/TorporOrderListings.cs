@@ -18,6 +18,9 @@ namespace Torpor.Benchmarks.Contenders;
 /// The Torpor list contenders shared by <c>ReadOnlyListBenchmarks</c>,
 /// <c>StatelessListBenchmarks</c>, and <see cref="StatelessListVerification"/> (ADR-0032 and
 /// ADR-0033): tracked, read-only, stateless, and DTO projection over one slim array-enabled pool.
+/// The entity contenders read all nine mapped columns through <c>ICriteria</c> (<c>WHERE id IN (...)</c>),
+/// whereas <c>Dto</c> reads only the four summary columns (<c>number</c>, <c>status</c>,
+/// <c>notes</c>, <c>total_amount</c>) through native SQL (<c>WHERE id = ANY($1)</c>).
 /// </summary>
 public sealed class TorporOrderListings : IDisposable
 {
@@ -32,6 +35,47 @@ public sealed class TorporOrderListings : IDisposable
     {
         _source = new NpgsqlSlimDataSourceBuilder(connectionString).EnableArrays().Build();
         _sessions = SessionFactory.Create(NpgsqlProvider.Create(_source), OrderingMappings.AddTo);
+    }
+
+    public async Task<int> CountTrackedAsync(OrderId[] ids)
+    {
+        await using var session = _sessions.OpenSession();
+
+        return (await Listing(session, ids).ListAsync()).Count;
+    }
+
+    public async Task<int> CountReadOnlyAsync(OrderId[] ids)
+    {
+        await using var session = _sessions.OpenSession();
+
+        return (await Listing(session, ids).SetReadOnly(true).ListAsync()).Count;
+    }
+
+    public async Task<int> CountStatelessAsync(OrderId[] ids)
+    {
+        await using var session = _sessions.OpenStatelessSession();
+
+        return (
+            await session
+                .Query<Order>()
+                .Where(OrderColumns.Id.In(ids))
+                .OrderBy(OrderColumns.Id)
+                .ListAsync()
+        ).Count;
+    }
+
+    public async Task<int> CountDtoAsync(Guid[] keys)
+    {
+        await using var session = _sessions.OpenSession();
+
+        return (
+            await session
+                .CreateSQLQuery(
+                    $"SELECT number, status, notes, total_amount FROM orders WHERE id = ANY({keys}) ORDER BY id"
+                )
+                .SetResultTransformer(Summaries)
+                .ListAsync()
+        ).Count;
     }
 
     public async Task<IList<Order>> ListTrackedAsync(OrderId[] ids)
