@@ -12,8 +12,9 @@ namespace Torpor.Benchmarks;
 public static class Program
 {
     /// <summary>
-    /// Prepares the database and verifies every library once, then hands the arguments to
-    /// BenchmarkDotNet (for example <c>--filter *GetById* --launchCount 3</c>). Exits with
+    /// Prepares the database and verifies every library once, and the stateless write contenders too
+    /// when the run selects those benchmarks, then hands the arguments to BenchmarkDotNet (for
+    /// example <c>--filter *GetById* --launchCount 3</c>). Exits with
     /// <see cref="RunOutcome.Failed"/> when a benchmark has no measurements or nothing ran.
     /// </summary>
     public static async Task<int> Main(string[] args)
@@ -24,6 +25,17 @@ public static class Program
 
         await BenchmarkDatabase.PrepareAsync(connectionString);
         await StoreVerification.RunAsync(connectionString);
+
+        if (
+            BenchmarkSelection.Includes(
+                args,
+                StatelessWriteBenchmarks.ClassesOf(typeof(Program).Assembly)
+            )
+        )
+        {
+            await StatelessWriteVerification.RunAsync(connectionString);
+        }
+
         await LoadingVerification.RunAsync(connectionString);
 
         var summaries = BenchmarkSwitcher

@@ -5,7 +5,7 @@
 #   scripts/run-benchmarks-cloud.sh -- --filter '*' --launchCount 3            # the published run
 #   scripts/run-benchmarks-cloud.sh --size large -- --filter '*GetById*' --job short
 #   scripts/run-benchmarks-cloud.sh -- --filter '*EndToEnd*.Torpor' '*EndToEnd*.DapperAot' \
-#     --runtimes nativeaot10.0                                      # end-to-end under Native AOT
+#     '*.TorporStateless*' --runtimes nativeaot10.0                 # end-to-end under Native AOT
 #   scripts/run-benchmarks-cloud.sh --compare main -- --filter '*Hydration*' # a gate against main
 #
 # Options:

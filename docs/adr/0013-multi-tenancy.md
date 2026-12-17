@@ -751,7 +751,8 @@ after AddTorpor (an integration-test host: `WebApplicationFactory.ConfigureTestS
 the application's own AddTorpor). Decided:
 
 - **Called once per scope** with the scope's provider, when the scope first resolves `ISession`
-  (the same moment as the registered path); the resolver it returns is asked for the tenant once.
+  or `IStatelessSession` (the two share one tenant holder per scope, ADR-0033, Decision 6; the same
+  moment as the registered path); the resolver it returns is asked for the tenant once.
   Not called for the root provider (refused first), for `TenantScope.Global` sessions, or by a
   catalog that does not require a tenant. Routing (`TenantIsolation.Database`) receives its tenant
   exactly like the registered path. The returned resolver is not registered in the container.
