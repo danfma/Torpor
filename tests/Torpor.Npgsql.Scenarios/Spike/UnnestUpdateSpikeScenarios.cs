@@ -1303,8 +1303,6 @@ public abstract class UnnestUpdateSpikeScenarios(ScenarioDatabase database)
             if (matchedCount < count)
             {
                 var firstMissed = Array.IndexOf(matched, (byte)0, 0, count);
-                await transaction.RollbackAsync();
-
                 throw new StaleObjectStateException(typeof(CounterRow), rows[firstMissed].Id);
             }
 
@@ -1385,8 +1383,6 @@ public abstract class UnnestUpdateSpikeScenarios(ScenarioDatabase database)
             if (matchedCount < count)
             {
                 var firstMissed = Array.IndexOf(matched, (byte)0, 0, count);
-                await transaction.RollbackAsync();
-
                 throw new StaleObjectStateException(typeof(XminRow), rows[firstMissed].Id);
             }
 
@@ -1462,8 +1458,6 @@ public abstract class UnnestUpdateSpikeScenarios(ScenarioDatabase database)
             if (matchedCount < count)
             {
                 var missed = Array.IndexOf(matched, false);
-                await transaction.RollbackAsync();
-
                 throw new StaleObjectStateException(
                     typeof(object),
                     $"{regions[missed]}:{seqs[missed].ToString(CultureInfo.InvariantCulture)}"
