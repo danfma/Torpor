@@ -24,6 +24,7 @@ public static class Program
 
         await BenchmarkDatabase.PrepareAsync(connectionString);
         await StoreVerification.RunAsync(connectionString);
+        await StatelessVerification.RunAsync(connectionString);
         await LoadingVerification.RunAsync(connectionString);
 
         var summaries = BenchmarkSwitcher
