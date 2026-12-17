@@ -8,14 +8,14 @@
 # removed on exit, also on failure. It is not started with --rm, so a container that dies during
 # start-up keeps its logs for the error message. The torpor-aot-test label finds leftovers after a
 # SIGKILL: docker rm -f $(docker ps -aq --filter label=torpor-aot-test)
-# Pinned for reproducibility; see CONTRIBUTING.md ("Pinned sandbox and test dependencies") and
-# scripts/check-postgres-image.sh for renewal (update PostgresContainer.Image and ReferenceDatabase.Image too).
+# Image pinned for reproducibility; see CONTRIBUTING.md ("Pinned sandbox and test dependencies")
+# and scripts/check-postgres-image.sh for renewal.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 scenarios_project="$root/tests/Torpor.Npgsql.AotTests"
 app_project="$root/samples/Ordering/Ordering.App"
-image="postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5" # verified against PostgresContainer.Image and ReferenceDatabase.Image by scripts/check-postgres-image.sh
+image="postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
 ready_timeout_seconds=60
 work="$(mktemp -d "${TMPDIR:-/tmp}/torpor-npgsql-aot.XXXXXX")"
 container=""

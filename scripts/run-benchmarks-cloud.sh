@@ -35,12 +35,11 @@
 # step. Each AOT benchmark is compiled natively for minutes, so the default --ttl rises to 6h.
 # --artifacts (-a) is rejected: results always come back from the default folder.
 #
-# Requires a signed-in sbx (run "sbx login" once in a terminal). The sandbox runs the image of the
-# "shell" kit, pinned by digest in scripts/lib/sbx-cloud.sh (alongside the verified dotnet-install.sh
-# SHA-256; see CONTRIBUTING.md for renewals), on linux/amd64, receives the committed HEAD
-# (git archive, so uncommitted changes are not benchmarked; with --compare also REF), installs the
-# SDK of HEAD's global.json plus the runtime of HEAD's benchmark project, and runs the suite with
-# PostgreSQL in Docker inside the sandbox.
+# Requires a signed-in sbx (run "sbx login" once in a terminal). The sandbox runs the pinned "shell"
+# kit image and verified dotnet-install.sh checksum from scripts/lib/sbx-cloud.sh (see
+# CONTRIBUTING.md, "Pinned sandbox and test dependencies", for renewals), on linux/amd64, receives
+# committed HEAD (and REF with --compare) via git archive, installs HEAD's global.json SDK plus the
+# benchmark project's runtime, and runs the suite with PostgreSQL in Docker inside the sandbox.
 # Results land in BenchmarkDotNet.Artifacts/cloud/<sandbox name>/ (git-ignored). The sandbox is
 # removed on exit, on failure, on Ctrl+C and on a closed terminal; only SIGKILL skips that, and then
 # the TTL deletes it.
@@ -74,15 +73,15 @@ runtimes=0
 runtime_channel_of() {
   local content matches
   content="$(git -C "$SBX_ROOT" show "$1:benchmarks/Torpor.Benchmarks/Torpor.Benchmarks.csproj")" \
-    || fail "could not read Torpor.Benchmarks.csproj from $1."
+    || sbx_fail "could not read Torpor.Benchmarks.csproj from $1."
   matches="$(sed -n 's/.*<TargetFramework>net\([0-9.]*\)<.*/\1/p' <<< "$content")"
-  checked_version "the TargetFramework of Torpor.Benchmarks" "$1" "${matches%%$'\n'*}"
+  sbx_checked_version "the TargetFramework of Torpor.Benchmarks" "$1" "${matches%%$'\n'*}"
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --size | --ttl | --compare | --rounds)
-      [ $# -ge 2 ] || usage
+      [ $# -ge 2 ] || sbx_usage
 
       case "$1" in
         --size) size="$2" ;;
@@ -107,31 +106,31 @@ while [ $# -gt 0 ]; do
       break
       ;;
     *)
-      usage
+      sbx_usage
       ;;
   esac
 done
 
 sbx_size_shape "$size"
 
-[ $# -gt 0 ] || fail "pass the BenchmarkDotNet arguments after --." 2
+[ $# -gt 0 ] || sbx_fail "pass the BenchmarkDotNet arguments after --." 2
 
 # An empty --compare (an unset variable) must not fall back to a single run.
 if [ "$compare_given" = 1 ] && [ -z "$compare" ]; then
-  fail "--compare takes a commit, branch or tag." 2
+  sbx_fail "--compare takes a commit, branch or tag." 2
 elif [ -z "$compare" ]; then
-  [ "$rounds_given" = 0 ] || fail "--rounds needs --compare." 2
+  [ "$rounds_given" = 0 ] || sbx_fail "--rounds needs --compare." 2
 elif [[ ! "$rounds" =~ ^[1-9][0-9]{0,1}$ ]]; then
-  fail "--rounds takes a number of rounds from 1 to 99." 2
+  sbx_fail "--rounds takes a number of rounds from 1 to 99." 2
 fi
 
 # Native AOT only from the values of --runtimes (-r): a filter naming a NativeAot benchmark is not one.
 # Long options take --name=VALUE, short ones -xVALUE (CommandLineParser 2.9.1, case-insensitive here).
 for argument in "$@"; do
-  value="$(lowercase "$argument")"
+  value="$(sbx_lowercase "$argument")"
 
   case "$value" in
-    --artifacts* | -a*) fail "--artifacts (-a) is not supported: results come back from the default folder." 2 ;;
+    --artifacts* | -a*) sbx_fail "--artifacts (-a) is not supported: results come back from the default folder." 2 ;;
     --runtimes | -r)
       runtimes=1
       continue
@@ -164,14 +163,14 @@ if [ "$ttl_given" = 0 ]; then
   SBX_TTL="${ttl_hours}h"
 fi
 
-SBX_TTL_TOTAL="$(ttl_seconds "$SBX_TTL")" || exit 2
+SBX_TTL_TOTAL="$(sbx_ttl_seconds "$SBX_TTL")" || exit 2
 
 if [ -n "$(git -C "$SBX_ROOT" status --porcelain)" ]; then
   echo "run-benchmarks-cloud: uncommitted changes are not benchmarked; the sandbox gets HEAD." >&2
 fi
 
-head_commit="$(git -C "$SBX_ROOT" rev-parse --verify HEAD)" || fail "could not resolve HEAD."
-sdk_version="$(sdk_version_of "$head_commit")"
+head_commit="$(git -C "$SBX_ROOT" rev-parse --verify HEAD)" || sbx_fail "could not resolve HEAD."
+sdk_version="$(sbx_sdk_version_of "$head_commit")"
 runtime_channel="$(runtime_channel_of "$head_commit")"
 
 # The source trees the sandbox receives, each from one commit, and the runs over them, in order: the
@@ -182,15 +181,15 @@ if [ -z "$compare" ]; then
   plan="torpor ."
 else
   # Not an option of git: a ref starting with a dash would be parsed as one.
-  [[ "$compare" != -* ]] || fail "--compare takes a commit, branch or tag." 2
+  [[ "$compare" != -* ]] || sbx_fail "--compare takes a commit, branch or tag." 2
   base_commit="$(git -C "$SBX_ROOT" rev-parse --verify --quiet "$compare^{commit}")" \
-    || fail "--compare: '$compare' is not a commit here (fetch it first?)." 2
+    || sbx_fail "--compare: '$compare' is not a commit here (fetch it first?)." 2
 
-  base_sdk="$(sdk_version_of "$base_commit")"
+  base_sdk="$(sbx_sdk_version_of "$base_commit")"
   base_runtime="$(runtime_channel_of "$base_commit")"
 
   if [ "$base_sdk" != "$sdk_version" ] || [ "$base_runtime" != "$runtime_channel" ]; then
-    fail "--compare: $compare pins SDK $base_sdk and runtime $base_runtime, HEAD pins SDK $sdk_version and runtime $runtime_channel; one sandbox cannot run both alike. Compare refs that pin the same versions." 2
+    sbx_fail "--compare: $compare pins SDK $base_sdk and runtime $base_runtime, HEAD pins SDK $sdk_version and runtime $runtime_channel; one sandbox cannot run both alike. Compare refs that pin the same versions." 2
   fi
 
   trees=(torpor-base torpor-head)
@@ -214,6 +213,7 @@ fi
 # Unique per invocation: cleanup may remove by name, so two runs must never share one.
 SBX_NAME="torpor-bench-$(date -u +%Y%m%d-%H%M%S)-$$-$RANDOM"
 sbx_install_traps
+sbx_preflight
 
 if [ -n "$compare" ]; then
   echo "run-benchmarks-cloud: comparing $compare (${base_commit:0:12}) with HEAD (${head_commit:0:12}), $rounds rounds" >&2
@@ -223,12 +223,8 @@ echo "run-benchmarks-cloud: creating $SBX_NAME ($size, linux/amd64, ttl $SBX_TTL
 
 sbx_create "$aot"
 
-unpack=""
-
 for index in "${!trees[@]}"; do
-  tree="${trees[$index]}"
-  sbx_upload_tree "${commits[$index]}" "$tree"
-  unpack+="mkdir -p ~/$tree && tar xzf ~/$tree.tar.gz -C ~/$tree && rm -f ~/$tree.tar.gz"$'\n'
+  sbx_upload_tree "${commits[$index]}" "${trees[$index]}"
 done
 
 extra_aot_setup=""
@@ -254,7 +250,7 @@ if [ "$aot" = 1 ]; then
 NUGET"
 fi
 
-sbx_setup_sandbox "$sdk_version" "$runtime_channel" "$aot" "$unpack" "$extra_aot_setup"
+sbx_setup_sandbox "$sdk_version" "$runtime_channel" "$aot" "$extra_aot_setup"
 
 # The run script, written here and uploaded: its values are quoted with %q, its body is literal. Each
 # run of the plan writes its log and moves its BenchmarkDotNet.Artifacts into ~/results/<folder>, so
@@ -296,9 +292,9 @@ while read -r tree folder label; do
       ;;
   esac
 done <<< "$plan"
-
-echo "TORPOR_EXIT=$outcome" > ~/bench.exit.tmp && mv ~/bench.exit.tmp ~/bench.exit
 SCRIPT
+# shellcheck disable=SC2016 # $HOME expands inside the sandbox
+  sbx_emit_exit_line "outcome" '$HOME/bench.exit'
 } > "$SBX_STAGING/run.sh"
 
 sbx_start_detached "$SBX_STAGING/run.sh"
@@ -315,24 +311,14 @@ logs="$destination/bench.log"
 [ -z "$compare" ] || logs="the bench.log of each run under $destination"
 
 # A run that stopped midway left its BenchmarkDotNet.Artifacts in its tree: copied next to its log.
-package_cmd="
-  mkdir -p ~/results
+prepare_cmd="
   log=\"\$(cat ~/current 2> /dev/null || echo ~/results/bench.log)\"
   for tree in ${trees[*]}; do
     if [ -d ~/\$tree/BenchmarkDotNet.Artifacts ]; then cp -r ~/\$tree/BenchmarkDotNet.Artifacts \"\$(dirname \"\$log\")/\"; fi
   done
-  tar czf ~/results.tar.gz -C ~/results .
 "
 
-if [ "$SBX_TIMED_OUT" = 1 ]; then
-  if sbx_download_results "$destination" "$package_cmd"; then
-    fail "the --ttl of $SBX_TTL elapsed before the run ended (logs copied to $destination); rerun with a longer --ttl."
-  fi
-
-  fail "the --ttl of $SBX_TTL elapsed before the run ended; rerun with a longer --ttl."
-fi
-
-sbx_download_results "$destination" "$package_cmd" || exit 1
+sbx_collect_results "$destination" "$prepare_cmd"
 
 # The summary is a report, not a verdict: its failure (no P50 to read) does not change the status.
 if [ -n "$compare" ]; then

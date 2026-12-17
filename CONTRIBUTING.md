@@ -46,20 +46,32 @@ pg_image="$(sed -n 's/^image="\([^"]*\)".*/\1/p' scripts/test-npgsql-aot.sh)"
 docker run --rm -d --name torpor-sample --publish 127.0.0.1::5432 -e POSTGRES_USER=torpor \
   -e POSTGRES_PASSWORD=torpor -e POSTGRES_DB=torpor "$pg_image"
 until docker exec torpor-sample pg_isready --host 127.0.0.1 --username torpor; do sleep 1; done
-port="$(docker port torpor-sample 5432/tcp | head -n 1 | sed 's/.*://')"
+port="$(docker port torpor-sample 5432/tcp | sed -n '1s/.*://p')"
 TORPOR_ORDERING_PG="Host=127.0.0.1;Port=$port;Username=torpor;Password=torpor;Database=torpor" \
   dotnet run --project samples/Ordering/Ordering.App -c Release
 docker rm -f torpor-sample
 ```
 
+`scripts/test-npgsql-aot.sh` publishes and runs it as a native binary, as CI does.
+
 ## Run the tests in a cloud sandbox
 
-`scripts/test-cloud.sh` runs the full Release solution suite (`dotnet build` and `dotnet test --solution Torpor.slnx -c Release`, including `Torpor.Allocations.Tests` on `net10.0` and `net11.0` and the PostgreSQL Testcontainers suites), `scripts/test-npgsql-aot.sh`, and `scripts/test-aot-spikes.sh` on a throwaway Docker cloud sandbox (`sbx`, signed in via `sbx login`), which avoids running Docker and full test suites locally.
+`scripts/test-cloud.sh` runs the Release solution suite (`dotnet build` and
+`dotnet test --solution Torpor.slnx -c Release`, including `Torpor.Allocations.Tests` on `net10.0`
+and `net11.0` and the PostgreSQL Testcontainers suites), `scripts/test-npgsql-aot.sh`, and
+`scripts/test-aot-spikes.sh` on a throwaway Docker cloud sandbox (`sbx`, signed in via `sbx login`),
+avoiding local Docker and full suite runs.
 
-- **Tests committed `HEAD` only:** the sandbox receives a `git archive` of `HEAD` (pass `--repo PATH` for another worktree); uncommitted working-tree edits are ignored.
-- **Spends sandbox credits:** each run bills cloud compute for the `--size` shape (default `large`: 8 vCPU / 16 GiB) until the sandbox is deleted on exit, Ctrl+C/TERM/HUP, or `--ttl` (default `1h`).
-- **Results location:** logs (`test.log`) and `TestResults` land in `TestResults/cloud/<sandbox name>/` under the target repository (git-ignored).
-- **Selected runs:** `--no-aot` skips the Native AOT scripts, `--aot-only` runs only `scripts/test-npgsql-aot.sh` and `scripts/test-aot-spikes.sh`, and `--project PATH [-- <dotnet test args>]` runs a single project instead of `Torpor.slnx`.
+- **Tests committed `HEAD` only:** the sandbox receives a `git archive` of `HEAD` (pass
+  `--repo PATH` for another worktree); uncommitted working-tree edits are ignored.
+- **Spends sandbox credits:** each run bills cloud compute for the `--size` shape (default
+  `large`: 8 vCPU / 16 GiB) until the sandbox is deleted on exit, Ctrl+C/TERM/HUP, or `--ttl`
+  (default `1h`).
+- **Results location:** logs (`test.log`) and `TestResults` land in
+  `TestResults/cloud/<sandbox name>/` under the target repository (git-ignored).
+- **Selected runs:** `--no-aot` skips the Native AOT scripts, `--aot-only` runs only
+  `scripts/test-npgsql-aot.sh` and `scripts/test-aot-spikes.sh`, and
+  `--project PATH [-- <dotnet test args>]` runs a single project instead of `Torpor.slnx`.
 
 ```sh
 scripts/test-cloud.sh
@@ -69,13 +81,14 @@ scripts/test-cloud.sh --aot-only --size medium
 
 ### Cloud sandbox exit codes
 
-`scripts/test-cloud.sh` and `scripts/run-benchmarks-cloud.sh` share the `scripts/lib/sbx-cloud.sh` sandbox runner and exit codes:
+`scripts/test-cloud.sh` and `scripts/run-benchmarks-cloud.sh` share the `scripts/lib/sbx-cloud.sh`
+sandbox runner and exit codes:
 
 | Code | Meaning |
 | --- | --- |
 | 0 | All selected tests passed, or `run-benchmarks.sh` exited with 0 in the sandbox. |
 | 1 | A local or sandbox runner failure: reading `HEAD`'s SDK/runtime config, `sbx` preflight (`command -v sbx` or `sbx --cloud ls`), `git archive`, creating the sandbox or reading its ID, uploading sources, setup (packages, `dotnet-install.sh` SHA-256 check, .NET, Docker), starting or polling the run (five failed polls), `--ttl` deadline reached (after attempting to pull partial logs), packaging, downloading, or safely unpacking the archive, or an unreadable exit file. |
-| 2 | A bad argument (plus `--no-aot`/`--aot-only`/`--project` conflicts in `test-cloud.sh`, and invalid `--compare`/`--rounds`/`--artifacts` or mismatched SDK/runtime refs in `run-benchmarks-cloud.sh`). |
+| 2 | A bad argument (plus `--no-aot`/`--aot-only`/`--project` conflicts or missing AOT scripts on `HEAD` in `test-cloud.sh`, and invalid `--compare`/`--rounds`/`--artifacts` or mismatched SDK/runtime refs in `run-benchmarks-cloud.sh`). |
 | 3 | Benchmark runner only: `run-benchmarks.sh` exited with 3 (NA, failed benchmark, or nothing ran on either side). |
 | 4 | The sandbox's removal could not be confirmed (`sbx --cloud rm` or `sbx --cloud ls` failed or still listed it); overrides any other code, and `--ttl` deletes it at the latest. |
 | 5 | The test or benchmark run failed inside the sandbox, or stopped without writing an exit status (killed, e.g., out of memory). Results and logs are downloaded before exiting when reachable. |
@@ -83,13 +96,27 @@ scripts/test-cloud.sh --aot-only --size medium
 
 ### Pinned sandbox and test dependencies
 
-These pins ensure test and benchmark runs are reproducible across CI, local hooks, and throwaway sandboxes, and fail closed if an upstream installer changes unexpectedly:
+These pins ensure test and benchmark runs are reproducible across CI, local hooks, and throwaway
+sandboxes, and fail closed if an upstream installer changes unexpectedly:
 
-- **`dotnet-install.sh` SHA-256 (`SBX_DOTNET_INSTALL_SHA256` in `scripts/lib/sbx-cloud.sh`):** verified with `sha256sum` inside every cloud sandbox before executing the downloaded script; a mismatch aborts setup and prints renewal instructions. To renew: download `https://builds.dotnet.microsoft.com/dotnet/scripts/v1/dotnet-install.sh`, inspect the diff, compute `sha256sum`, and update `SBX_DOTNET_INSTALL_SHA256` in `scripts/lib/sbx-cloud.sh`.
-- **`sbx` "shell" kit image (`SBX_CLOUD_IMAGE` in `scripts/lib/sbx-cloud.sh`):** pinned by OCI digest so base distro/runtime drift does not break sandbox setup. To renew: inspect the updated `docker.io/sbx/shell` manifest digest, update `SBX_CLOUD_IMAGE` in `scripts/lib/sbx-cloud.sh`, and validate with `scripts/test-cloud.sh`.
-- **`postgres:18-alpine` image (`@sha256:` digest):** pinned by multi-arch OCI digest (x86_64 and arm64) so local dev containers, CI, and Testcontainers test identically. To renew: run `docker buildx imagetools inspect postgres:18-alpine`, update the digest identically in `scripts/test-npgsql-aot.sh`, `tests/Torpor.Npgsql.IntegrationTests/PostgresContainer.cs` (`Image`), and `tests/Torpor.Reference.NHibernate/Database/ReferenceDatabase.cs` (`Image`), and run `scripts/check-postgres-image.sh` (which CI enforces).
-
-`scripts/test-npgsql-aot.sh` publishes and runs it as a native binary, as CI does.
+- **`dotnet-install.sh` SHA-256 (`SBX_DOTNET_INSTALL_SHA256` in `scripts/lib/sbx-cloud.sh`):**
+  verified with `sha256sum` inside every cloud sandbox before executing the downloaded script; a
+  mismatch aborts setup and prints renewal instructions. To renew: download
+  `https://builds.dotnet.microsoft.com/dotnet/scripts/v1/dotnet-install.sh`, inspect the diff,
+  compute `sha256sum`, and update `SBX_DOTNET_INSTALL_SHA256` in `scripts/lib/sbx-cloud.sh`.
+- **`sbx` "shell" kit image (`SBX_CLOUD_IMAGE` in `scripts/lib/sbx-cloud.sh`):** pinned by OCI
+  digest so base distro/runtime drift does not break sandbox setup. To renew: inspect the new
+  manifest with `docker buildx imagetools inspect docker.io/sbx/shell:latest`, update
+  `SBX_CLOUD_IMAGE` in `scripts/lib/sbx-cloud.sh`, and validate with both
+  `scripts/test-cloud.sh` and
+  `scripts/run-benchmarks-cloud.sh -- --filter '*IdentityMapHitBenchmarks.TorporGet' --job short`.
+- **`postgres:18-alpine` image (`@sha256:` digest):** pinned by multi-arch OCI digest (`x86_64` and
+  `arm64`) so local containers, CI, and Testcontainers test identically. To renew: run
+  `docker buildx imagetools inspect postgres:18-alpine`, update the digest identically in every
+  test/AOT file that carries it (`scripts/test-npgsql-aot.sh`,
+  `tests/Torpor.Npgsql.IntegrationTests/PostgresContainer.cs`, and
+  `tests/Torpor.Reference.NHibernate/Database/ReferenceDatabase.cs`), and run
+  `scripts/check-postgres-image.sh` (which CI enforces across the whole repository).
 
 ## Run the benchmarks
 

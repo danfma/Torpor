@@ -1,24 +1,47 @@
 #!/usr/bin/env bash
-# Shared cloud sandbox lifecycle, upload, setup, polling and result extraction for
-# scripts/test-cloud.sh and scripts/run-benchmarks-cloud.sh (sourced, never executed directly).
+# Shared cloud sandbox runner sourced by scripts/test-cloud.sh and scripts/run-benchmarks-cloud.sh.
+# Never executed directly.
 #
-# Pinned dependencies (pinned for reproducibility and fail-closed verification):
-#   - SBX_CLOUD_IMAGE: "shell" kit OCI digest (avoids surprise image drift and CLI descriptor breaks).
-#     Renew with: docker buildx imagetools inspect docker.io/sbx/shell:latest (or sbx docs/registry)
-#     and update SBX_CLOUD_IMAGE below.
+# Contract:
+#   Caller sets before calling into this library:
+#     SBX_SCRIPT_NAME  - short caller name used as the stderr/log prefix (e.g. "test-cloud").
+#     SBX_ROOT         - absolute path to the git worktree whose commits are archived and tested.
+#     SBX_TTL          - positive sandbox duration string (e.g. "1h"), validated by sbx_ttl_seconds.
+#     SBX_TTL_TOTAL    - positive integer seconds computed via sbx_ttl_seconds "$SBX_TTL".
+#     SBX_NAME         - unique sandbox name assigned by the caller before sbx_install_traps/sbx_create.
+#
+#   Required call order:
+#     1. sbx_ttl_seconds / sbx_size_shape   (validate TTL and shape arguments)
+#     2. sbx_install_traps                  (allocate temp staging and register cleanup traps)
+#     3. sbx_preflight                      (verify sbx CLI + login BEFORE printing "creating ...")
+#     4. sbx_create <aot>                   (create sandbox, compute deadline, set SBX_CREATING=1)
+#     5. sbx_upload_tree <commit> <tree>    (archive and upload one or more trees)
+#     6. sbx_setup_sandbox <sdk> <rt> <aot> [extra_setup]
+#                                           (untar uploaded trees, install apt/dotnet/AOT tools)
+#     7. sbx_start_detached <run.sh>        (run script MUST end by calling sbx_emit_exit_line)
+#     8. sbx_poll_until_done <poll_s> <exit_file> <progress_cmd>
+#     9. sbx_collect_results <dest> [prepare_cmd]
+#
+#   Outputs written by library functions:
+#     sbx_size_shape:       SBX_SHAPE
+#     sbx_install_traps:    SBX_STAGING
+#     sbx_preflight:        SBX_PREFLIGHT_DONE
+#     sbx_create:           SBX_DEADLINE, SBX_CREATING, SBX_SANDBOX
+#     sbx_upload_tree:      SBX_UPLOADED_TREES
+#     sbx_poll_until_done:  SBX_RUN_STATUS, SBX_RUN_ENDED, SBX_TIMED_OUT
+#     sbx_read_exit_file:   SBX_RUN_STATUS
+#
+# Pinned dependencies (pinned for reproducibility; see CONTRIBUTING.md, "Pinned sandbox and test
+# dependencies", for how to inspect and renew these values):
+#   - SBX_CLOUD_IMAGE: OCI digest of sbx's "shell" kit image.
 #   - SBX_DOTNET_INSTALL_SHA256: SHA-256 checksum of Microsoft's dotnet-install.sh, verified inside
-#     the sandbox before executing it; a mismatch fails closed before running any downloaded code.
-#     Renew by downloading SBX_DOTNET_INSTALL_URL, reviewing the diff, computing `sha256sum`, and
-#     updating SBX_DOTNET_INSTALL_SHA256 below (see CONTRIBUTING.md, "Pinned sandbox and test
-#     dependencies").
-#   - postgres:18-alpine is pinned by multi-arch OCI digest in scripts/test-npgsql-aot.sh (validated
-#     across all test fixtures by scripts/check-postgres-image.sh); run-benchmarks.sh keeps
-#     postgres:17-alpine for historical comparability with earlier benchmark notes.
+#     the sandbox before execution (fails closed on mismatch).
 
-# shellcheck disable=SC2034 # shared constants and state used by callers that source this library
+# shellcheck disable=SC2034 # shared constants and state read/written across callers sourcing this lib
 SBX_CLOUD_IMAGE="docker.io/sbx/shell@sha256:7eec7a4de30a52cb51661b30d29392fa793bd56c048d0db28144219972d1f4bb"
 SBX_DOTNET_INSTALL_URL="https://builds.dotnet.microsoft.com/dotnet/scripts/v1/dotnet-install.sh"
 SBX_DOTNET_INSTALL_SHA256="082f7685e156738a1b2e2ed8381a621870d4ce8e8c59278034556f05c186eb2e"
+SBX_EXIT_MARKER="TORPOR_EXIT"
 
 SBX_SCRIPT_NAME="${SBX_SCRIPT_NAME:-sbx-cloud}"
 SBX_ROOT="${SBX_ROOT:-}"
@@ -27,40 +50,42 @@ SBX_TTL_TOTAL="${SBX_TTL_TOTAL:-0}"
 SBX_NAME="${SBX_NAME:-}"
 SBX_SANDBOX="${SBX_SANDBOX:-}"
 SBX_CREATING="${SBX_CREATING:-0}"
+SBX_PREFLIGHT_DONE="${SBX_PREFLIGHT_DONE:-0}"
 SBX_STAGING="${SBX_STAGING:-}"
 SBX_DEADLINE="${SBX_DEADLINE:-0}"
 SBX_SHAPE=()
+SBX_UPLOADED_TREES=()
 SBX_RUN_STATUS=""
 SBX_RUN_ENDED=0
 SBX_TIMED_OUT=0
 
-fail() {
+sbx_fail() {
   echo "$SBX_SCRIPT_NAME: $1" >&2
   exit "${2:-1}"
 }
 
-usage() {
+sbx_usage() {
   sed -n '2,/^set -euo/p' "$0" | grep '^#' | sed 's/^# \{0,1\}//' >&2
   exit "${1:-2}"
 }
 
-lowercase() {
+sbx_lowercase() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]' # bash 3.2 (macOS) has no ${1,,}
 }
 
-ttl_seconds() {
+sbx_ttl_seconds() {
   local value seconds
-  value="$(lowercase "$1")"
+  value="$(sbx_lowercase "$1")"
 
   if [ -z "$value" ] || [[ ! "$value" =~ ^(([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?$ ]]; then
-    fail "--ttl takes a duration such as 1h, 45m or 1h30m." 2
+    sbx_fail "--ttl takes a duration such as 1h, 45m or 1h30m." 2
   fi
 
   # 10#: a leading zero (08m) is decimal, not octal.
   seconds=$((10#${BASH_REMATCH[2]:-0} * 3600 + 10#${BASH_REMATCH[4]:-0} * 60 + 10#${BASH_REMATCH[6]:-0}))
 
   if [ "$seconds" -le 0 ]; then
-    fail "--ttl must be longer than zero." 2
+    sbx_fail "--ttl must be longer than zero." 2
   fi
 
   echo "$seconds"
@@ -73,15 +98,15 @@ sbx_size_shape() {
     medium) SBX_SHAPE=(--cpus 4 --memory 8g) ;;
     large) SBX_SHAPE=(--cpus 8 --memory 16g) ;;
     xl) SBX_SHAPE=(--cpus 16 --memory 32g) ;;
-    *) usage 2 ;;
+    *) sbx_usage 2 ;;
   esac
 }
 
 # A value read from a commit that is interpolated into the sandbox's shell: digits, letters, dots
 # and dashes only.
-checked_version() {
+sbx_checked_version() {
   if [[ ! "$3" =~ ^[0-9][0-9A-Za-z.-]*$ ]]; then
-    fail "could not read $1 from $2 (got '$3')."
+    sbx_fail "could not read $1 from $2 (got '$3')."
   fi
 
   echo "$3"
@@ -89,45 +114,23 @@ checked_version() {
 
 # From the commit the sandbox receives, not from the working tree. Extracted without `| head` to
 # avoid SIGPIPE under `set -o pipefail` when `head` closes the pipe early.
-sdk_version_of() {
+sbx_sdk_version_of() {
   local content matches
-  content="$(git -C "$SBX_ROOT" show "$1:global.json")" || fail "could not read global.json from $1."
+  content="$(git -C "$SBX_ROOT" show "$1:global.json")" \
+    || sbx_fail "could not read global.json from $1."
   matches="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' <<< "$content")"
-  checked_version "the SDK version of global.json" "$1" "${matches%%$'\n'*}"
-}
-
-# Derives the secondary .NET runtime channel from the same explicit source CI uses
-# (.github/workflows/ci.yml's SECONDARY_DOTNET_VERSION, falling back to dotnet-version on older refs).
-ci_runtime_channel_of() {
-  local content matches=""
-  content="$(git -C "$SBX_ROOT" show "$1:.github/workflows/ci.yml")" \
-    || fail "could not read .github/workflows/ci.yml from $1."
-  matches="$(
-    sed -n \
-      "s/^[[:space:]]*SECONDARY_DOTNET_VERSION:[[:space:]]*['\"]*\([0-9][0-9]*\.[0-9][0-9]*\)\(\.x\)\{0,1\}['\"]*.*/\1/p" \
-      <<< "$content"
-  )"
-
-  if [ -z "$matches" ]; then
-    matches="$(
-      sed -n \
-        "s/^[[:space:]]*dotnet-version:[[:space:]]*['\"]*\([0-9][0-9]*\.[0-9][0-9]*\)\(\.x\)\{0,1\}['\"]*.*/\1/p" \
-        <<< "$content"
-    )"
-  fi
-
-  checked_version "SECONDARY_DOTNET_VERSION in .github/workflows/ci.yml" "$1" "${matches%%$'\n'*}"
+  sbx_checked_version "the SDK version of global.json" "$1" "${matches%%$'\n'*}"
 }
 
 # Interruptible: a signal ends the wait at once instead of after the sleep.
-pause() {
+sbx_pause() {
   sleep "$1" &
   wait $!
 }
 
 # Retries a step whose loss would throw away a finished run (results, exit status) or leak the
 # sandbox.
-patiently() {
+sbx_patiently() {
   local attempt
 
   for attempt in 1 2 3; do
@@ -135,21 +138,21 @@ patiently() {
       return 0
     fi
 
-    [ "$attempt" -eq 3 ] || pause 10
+    [ "$attempt" -eq 3 ] || sbx_pause 10
   done
 
   return 1
 }
 
-# shellcheck disable=SC2329 # called through patiently
-remove_sandbox() {
+# shellcheck disable=SC2329 # called through sbx_patiently
+sbx_remove_sandbox() {
   sbx --cloud rm --force "$1" > /dev/null 2>&1 < /dev/null
 }
 
 # Removal is confirmed only by a listing that succeeds and shows neither the name nor the ID: sbx 0.55
 # reports success when removing an unknown ID, so a successful rm proves nothing.
-# shellcheck disable=SC2329 # called through patiently
-sandbox_absent() {
+# shellcheck disable=SC2329 # called through sbx_patiently
+sbx_sandbox_absent() {
   local listing json_array='^[[:space:]]*\['
 
   listing="$(sbx --cloud ls --format json 2> /dev/null < /dev/null)" || return 1
@@ -177,13 +180,13 @@ sbx_cleanup() {
   # A sandbox left behind bills until its TTL: exit 4 over any other status, so it is never missed.
   # Removal by name fails when create never registered it; the listing then decides.
   if [ -n "$target" ]; then
-    patiently remove_sandbox "$target" || true
+    sbx_patiently sbx_remove_sandbox "$target" || true
 
-    if [ "$target" != "$SBX_NAME" ] && ! sandbox_absent; then
-      patiently remove_sandbox "$SBX_NAME" || true
+    if [ "$target" != "$SBX_NAME" ] && ! sbx_sandbox_absent; then
+      sbx_patiently sbx_remove_sandbox "$SBX_NAME" || true
     fi
 
-    if ! patiently sandbox_absent; then
+    if ! sbx_patiently sbx_sandbox_absent; then
       echo "$SBX_SCRIPT_NAME: could not confirm the removal of the sandbox $SBX_NAME (${SBX_SANDBOX:-no ID reported}); its --ttl of $SBX_TTL deletes it at the latest. Remove it now: sbx --cloud rm --force ${SBX_SANDBOX:-$SBX_NAME}" >&2
       status=4
     fi
@@ -202,14 +205,15 @@ sbx_install_traps() {
   trap 'exit 129' HUP
 }
 
-remote() {
+sbx_remote() {
   sbx --cloud exec "$SBX_SANDBOX" bash -c "$1" < /dev/null
 }
 
 sbx_preflight() {
-  command -v sbx > /dev/null 2>&1 || fail "sbx is not installed or not on PATH."
+  command -v sbx > /dev/null 2>&1 || sbx_fail "sbx is not installed or not on PATH."
   sbx --cloud ls --format json > /dev/null 2>&1 < /dev/null \
-    || fail "could not list cloud sandboxes (check 'sbx login')."
+    || sbx_fail "could not list cloud sandboxes (check 'sbx login')."
+  SBX_PREFLIGHT_DONE=1
 }
 
 sbx_create() {
@@ -223,7 +227,13 @@ sbx_create() {
   )
   local network=()
 
-  sbx_preflight
+  [ -n "$SBX_NAME" ] || sbx_fail "SBX_NAME must be set before sbx_create."
+  if [[ ! "$SBX_TTL_TOTAL" =~ ^[0-9]+$ ]] || [ "$SBX_TTL_TOTAL" -le 0 ]; then
+    sbx_fail "SBX_TTL_TOTAL must be greater than zero before sbx_create."
+  fi
+  [ "${#SBX_SHAPE[@]}" -gt 0 ] || sbx_fail "SBX_SHAPE must be set via sbx_size_shape before sbx_create."
+
+  [ "$SBX_PREFLIGHT_DONE" = 1 ] || sbx_preflight
 
   # The image's base libraries (libc6, zlib1g, gcc-14-base, libcrypt1...) are Docker Hardened Images
   # rebuilds (versions ending in +dhiN), and Debian's -dev packages depend on the exact Debian builds,
@@ -250,28 +260,37 @@ sbx_create() {
     sbx --cloud create --name "$SBX_NAME" --image-ref "$SBX_CLOUD_IMAGE" "${SBX_SHAPE[@]}" \
       --platform linux/amd64 --ttl "$SBX_TTL" --on-timeout delete --no-progress --no-input \
       "${network[@]}" < /dev/null
-  )" || fail "sbx could not create the sandbox."
+  )" || sbx_fail "sbx could not create the sandbox."
 
   sandbox_matches="$(grep -oE 'sbx_[a-z0-9]+' <<< "$created" || true)"
   SBX_SANDBOX="${sandbox_matches%%$'\n'*}"
-  [ -n "$SBX_SANDBOX" ] || fail "sbx did not report a sandbox ID."
+  [ -n "$SBX_SANDBOX" ] || sbx_fail "sbx did not report a sandbox ID."
 }
 
 sbx_upload_tree() {
   local commit="$1" tree="$2"
 
+  [[ "$tree" =~ ^[A-Za-z0-9._-]+$ ]] || sbx_fail "invalid tree name '$tree'."
   git -C "$SBX_ROOT" archive --format=tar.gz -o "$SBX_STAGING/$tree.tar.gz" "$commit" \
-    || fail "could not archive $commit."
+    || sbx_fail "could not archive $commit."
   sbx --cloud cp "$SBX_STAGING/$tree.tar.gz" "$SBX_SANDBOX:/home/agent/$tree.tar.gz" > /dev/null < /dev/null \
-    || fail "could not upload the source to $SBX_SANDBOX."
+    || sbx_fail "could not upload the source to $SBX_SANDBOX."
+  SBX_UPLOADED_TREES+=("$tree")
 }
 
 sbx_setup_sandbox() {
-  local sdk_version="$1" runtime_channel="$2" aot="$3" unpack_commands="$4" extra_setup="${5:-}"
+  local sdk_version="$1" runtime_channel="$2" aot="$3" extra_setup="${4:-}"
+  local unpack_commands="" tree=""
+
+  if [ "${#SBX_UPLOADED_TREES[@]}" -gt 0 ]; then
+    for tree in "${SBX_UPLOADED_TREES[@]}"; do
+      unpack_commands+="mkdir -p ~/$tree && tar xzf ~/$tree.tar.gz -C ~/$tree && rm -f ~/$tree.tar.gz"$'\n'
+    done
+  fi
 
   # The image (Docker Hardened Images, Debian) lacks hostname and logger, which some dpkg
   # post-install scripts call; install them first. On any setup failure the EXIT trap dumps the log.
-  remote "
+  sbx_remote "
     set -e
     setup_log=/tmp/torpor-setup.log
     trap 'code=\$?; if [ \$code -ne 0 ] && [ -f \"\$setup_log\" ]; then cat \"\$setup_log\" >&2; fi' EXIT
@@ -293,7 +312,7 @@ sbx_setup_sandbox() {
           echo '$SBX_SCRIPT_NAME: $SBX_DOTNET_INSTALL_URL SHA-256 mismatch (failing closed).'
           echo 'Expected: $SBX_DOTNET_INSTALL_SHA256'
           echo \"Actual:   \$actual_sha256\"
-          echo 'Inspect the upstream script, verify the change, update SBX_DOTNET_INSTALL_SHA256 in scripts/lib/sbx-cloud.sh, and see CONTRIBUTING.md.'
+          echo 'Inspect the upstream script, update SBX_DOTNET_INSTALL_SHA256 in scripts/lib/sbx-cloud.sh, and see CONTRIBUTING.md.'
         } >&2
         rm -f /tmp/dotnet-install.sh
         exit 1
@@ -310,7 +329,15 @@ sbx_setup_sandbox() {
       docker info
     } > \"\$setup_log\" 2>&1
     rm -f \"\$setup_log\"
-  " || fail "could not set up $SBX_SANDBOX (packages, .NET or Docker)."
+  " || sbx_fail "could not set up $SBX_SANDBOX (packages, .NET or Docker)."
+}
+
+# Emits the remote atomic exit-file write using SBX_EXIT_MARKER into the generated run.sh.
+sbx_emit_exit_line() {
+  local var_name="$1" exit_file="$2"
+
+  printf 'echo "%s=$%s" > "%s.tmp" && mv "%s.tmp" "%s"\n' \
+    "$SBX_EXIT_MARKER" "$var_name" "$exit_file" "$exit_file" "$exit_file"
 }
 
 # Detached inside the sandbox: an exec session may drop during a run of an hour or more. `disown`
@@ -319,14 +346,14 @@ sbx_start_detached() {
   local local_run_script="$1"
 
   sbx --cloud cp "$local_run_script" "$SBX_SANDBOX:/home/agent/run.sh" > /dev/null < /dev/null \
-    || fail "could not upload the run script to $SBX_SANDBOX."
-  remote "
+    || sbx_fail "could not upload the run script to $SBX_SANDBOX."
+  sbx_remote "
     chmod +x ~/run.sh
     nohup ~/run.sh > /dev/null 2>&1 < /dev/null &
     pid=\$!
     echo \"\$pid\" > ~/run.pid
     disown \"\$pid\" 2> /dev/null || disown || true
-  " || fail "could not start the run on $SBX_SANDBOX."
+  " || sbx_fail "could not start the run on $SBX_SANDBOX."
 }
 
 sbx_read_exit_file() {
@@ -334,8 +361,8 @@ sbx_read_exit_file() {
 
   # shellcheck disable=SC2016 # $exit_file expands inside the remote shell
   raw="$(
-    patiently remote "if [ -f $exit_file ]; then cat $exit_file; fi" 2> /dev/null \
-      | sed -n 's/^TORPOR_EXIT=\([0-9]\{1,3\}\)$/\1/p'
+    sbx_patiently sbx_remote "if [ -f $exit_file ]; then cat $exit_file; fi" 2> /dev/null \
+      | sed -n "s/^${SBX_EXIT_MARKER}=\\([0-9]\\{1,3\\}\\)\$/\\1/p"
   )" || true
   raw="${raw%%$'\n'*}"
 
@@ -356,10 +383,10 @@ sbx_poll_until_done() {
   SBX_TIMED_OUT=0
 
   while [ -z "$SBX_RUN_STATUS" ]; do
-    pause "$poll_seconds"
+    sbx_pause "$poll_seconds"
 
     state="$(
-      remote "if [ -f $exit_file ]; then echo TORPOR_STATE=done;
+      sbx_remote "if [ -f $exit_file ]; then echo TORPOR_STATE=done;
         elif [ -f ~/run.pid ] && kill -0 \"\$(cat ~/run.pid 2> /dev/null)\" 2> /dev/null; then echo TORPOR_STATE=running;
         else echo TORPOR_STATE=stopped; fi" 2> /dev/null | sed -n 's/^TORPOR_STATE=//p' || true
     )"
@@ -376,7 +403,7 @@ sbx_poll_until_done() {
         ;;
       running)
         failed_polls=0
-        remote "$progress_cmd" 2> /dev/null | cut -c1-160 >&2 || true
+        sbx_remote "$progress_cmd" 2> /dev/null | cut -c1-160 >&2 || true
         ;;
       stopped)
         # Re-check the exit file in case the process exited between the first check and kill -0.
@@ -389,13 +416,18 @@ sbx_poll_until_done() {
         ;;
       *)
         failed_polls=$((failed_polls + 1))
-        [ "$failed_polls" -lt 5 ] || fail "lost contact with $SBX_SANDBOX (deleted by its TTL?)."
+        [ "$failed_polls" -lt 5 ] || sbx_fail "lost contact with $SBX_SANDBOX (deleted by its TTL?)."
         ;;
     esac
 
     if [ -z "$SBX_RUN_STATUS" ] && [ "$(date +%s)" -ge "$SBX_DEADLINE" ]; then
-      SBX_TIMED_OUT=1
-      break
+      # Re-check once right at deadline before declaring timeout.
+      if sbx_read_exit_file "$exit_file"; then
+        SBX_RUN_ENDED=1
+      else
+        SBX_TIMED_OUT=1
+        break
+      fi
     fi
   done
 }
@@ -453,6 +485,7 @@ sbx_unpack_tarball() {
     return 1
   fi
 
+  chmod 755 "$unpack_dir"
   mkdir -p "$(dirname "$destination")"
   if ! mv "$unpack_dir" "$destination"; then
     rm -rf "$unpack_dir"
@@ -462,18 +495,37 @@ sbx_unpack_tarball() {
 }
 
 sbx_download_results() {
-  local destination="$1" package_cmd="$2"
+  local destination="$1" prepare_cmd="${2:-}"
+  local package_cmd="
+    mkdir -p ~/results
+    $prepare_cmd
+    tar czf ~/results.tar.gz -C ~/results .
+  "
 
-  if ! patiently remote "$package_cmd"; then
+  if ! sbx_patiently sbx_remote "$package_cmd"; then
     echo "$SBX_SCRIPT_NAME: could not package the results in the sandbox." >&2
     return 1
   fi
 
-  if ! patiently sbx --cloud cp "$SBX_SANDBOX:/home/agent/results.tar.gz" "$SBX_STAGING/results.tar.gz" \
+  if ! sbx_patiently sbx --cloud cp "$SBX_SANDBOX:/home/agent/results.tar.gz" "$SBX_STAGING/results.tar.gz" \
     > /dev/null < /dev/null; then
     echo "$SBX_SCRIPT_NAME: could not download the results." >&2
     return 1
   fi
 
   sbx_unpack_tarball "$SBX_STAGING/results.tar.gz" "$destination"
+}
+
+sbx_collect_results() {
+  local destination="$1" prepare_cmd="${2:-}"
+
+  if [ "$SBX_TIMED_OUT" = 1 ]; then
+    if sbx_download_results "$destination" "$prepare_cmd"; then
+      sbx_fail "the --ttl of $SBX_TTL elapsed before the run ended (logs copied to $destination); rerun with a longer --ttl."
+    fi
+
+    sbx_fail "the --ttl of $SBX_TTL elapsed before the run ended; rerun with a longer --ttl."
+  fi
+
+  sbx_download_results "$destination" "$prepare_cmd" || exit 1
 }

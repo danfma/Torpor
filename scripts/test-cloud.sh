@@ -19,25 +19,19 @@
 #                                       forwarded to `dotnet test`.
 #   -h, --help                          print this help and exit.
 #
-# Pinned dependencies (pinned for reproducibility; see scripts/lib/sbx-cloud.sh and CONTRIBUTING.md
-# for renewal steps):
-#   - sbx "shell" kit image by OCI digest (scripts/lib/sbx-cloud.sh);
-#   - dotnet-install.sh by SHA-256 checksum verified before execution (scripts/lib/sbx-cloud.sh);
-#   - .NET SDK version from HEAD's global.json;
-#   - postgres:18-alpine by multi-arch OCI digest in scripts/test-npgsql-aot.sh,
-#     PostgresContainer.Image, and ReferenceDatabase.Image (checked by scripts/check-postgres-image.sh).
-# Floating on purpose:
-#   - Debian/dhi.io apt packages (hostname, bsdutils, curl, ca-certificates, libicu*, and for AOT
-#     clang and zlib1g-dev) so container CA/distro updates apply across image rebuilds;
-#   - secondary .NET runtime via --channel from HEAD's .github/workflows/ci.yml
-#     (SECONDARY_DOTNET_VERSION);
-#   - NuGet restore versions resolved from Directory.Packages.props (no packages.lock.json).
+# Pinned vs. floating dependencies (see CONTRIBUTING.md, "Pinned sandbox and test dependencies",
+# for rationale and renewal instructions):
+#   Pinned:   sbx "shell" kit digest and verified dotnet-install.sh SHA-256 (scripts/lib/sbx-cloud.sh),
+#             .NET SDK version (HEAD's global.json), and the PostgreSQL test container image
+#             (checked by scripts/check-postgres-image.sh).
+#   Floating: Debian/dhi.io apt packages (so CA/distro updates apply across image rebuilds),
+#             secondary .NET runtime via --channel (HEAD's .github/workflows/ci.yml
+#             SECONDARY_DOTNET_VERSION), and NuGet packages from Directory.Packages.props.
 #
-# Requires a signed-in sbx ("sbx login"). The sandbox runs the pinned "shell" kit image on
-# linux/amd64, receives committed HEAD via `git archive`, installs the SDK pinned in HEAD's
-# global.json plus the CI secondary runtime channel, runs Docker for PostgreSQL inside the sandbox,
-# copies logs and TestResults back into TestResults/cloud/<sandbox name>/ (git-ignored), and
-# removes the sandbox on exit, failure, Ctrl+C or hang-up.
+# Requires a signed-in sbx ("sbx login"). The sandbox runs on linux/amd64, receives committed HEAD
+# via `git archive`, installs HEAD's SDK and CI secondary runtime, runs Docker for PostgreSQL
+# inside the sandbox, copies logs and TestResults back into TestResults/cloud/<sandbox name>/
+# (git-ignored), and removes the sandbox on exit, failure, Ctrl+C or hang-up.
 #
 # Exit status: 0 all selected suites passed, 1 local or sandbox failure, 2 bad argument,
 # 4 sandbox not removed (overrides any other status), 5 suite failed inside the sandbox,
@@ -52,6 +46,29 @@ SBX_TTL="1h"
 # shellcheck source=scripts/lib/sbx-cloud.sh
 source "$script_dir/lib/sbx-cloud.sh"
 
+# Derives the secondary .NET runtime channel from the same explicit source CI uses
+# (.github/workflows/ci.yml's SECONDARY_DOTNET_VERSION, falling back to dotnet-version on older refs).
+ci_runtime_channel_of() {
+  local content matches=""
+  content="$(git -C "$SBX_ROOT" show "$1:.github/workflows/ci.yml")" \
+    || sbx_fail "could not read .github/workflows/ci.yml from $1."
+  matches="$(
+    sed -n \
+      "s/^[[:space:]]*SECONDARY_DOTNET_VERSION:[[:space:]]*['\"]*\([0-9][0-9]*\.[0-9][0-9]*\)\(\.x\)\{0,1\}['\"]*.*/\1/p" \
+      <<< "$content"
+  )"
+
+  if [ -z "$matches" ]; then
+    matches="$(
+      sed -n \
+        "s/^[[:space:]]*dotnet-version:[[:space:]]*['\"]*\([0-9][0-9]*\.[0-9][0-9]*\)\(\.x\)\{0,1\}['\"]*.*/\1/p" \
+        <<< "$content"
+    )"
+  fi
+
+  sbx_checked_version "SECONDARY_DOTNET_VERSION in .github/workflows/ci.yml" "$1" "${matches%%$'\n'*}"
+}
+
 repo=""
 size="large"
 aot=1
@@ -63,7 +80,7 @@ poll_seconds=15
 while [ $# -gt 0 ]; do
   case "$1" in
     --size | --ttl | --repo | --project)
-      [ $# -ge 2 ] || usage 2
+      [ $# -ge 2 ] || sbx_usage 2
 
       case "$1" in
         --size) size="$2" ;;
@@ -83,7 +100,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h | --help)
-      usage 0
+      sbx_usage 0
       ;;
     --)
       shift
@@ -91,52 +108,80 @@ while [ $# -gt 0 ]; do
       break
       ;;
     *)
-      usage 2
+      sbx_usage 2
       ;;
   esac
 done
 
 if [ -n "$repo" ]; then
-  [[ "$repo" != -* ]] || fail "--repo takes a path to a git worktree." 2
-  [ -d "$repo" ] || fail "--repo: '$repo' is not a directory." 2
+  [[ "$repo" != -* ]] || sbx_fail "--repo takes a path to a git worktree." 2
+  [ -d "$repo" ] || sbx_fail "--repo: '$repo' is not a directory." 2
   SBX_ROOT="$(cd "$repo" && pwd)"
 fi
 
 git -C "$SBX_ROOT" rev-parse --is-inside-work-tree > /dev/null 2>&1 \
-  || fail "--repo: '$SBX_ROOT' is not inside a git worktree." 2
+  || sbx_fail "--repo: '$SBX_ROOT' is not inside a git worktree." 2
 
 sbx_size_shape "$size"
 
 if [ "$aot_only" = 1 ]; then
-  [ "$aot" = 1 ] || fail "--no-aot and --aot-only cannot be combined." 2
-  [ -z "$project" ] || fail "--project and --aot-only cannot be combined." 2
-  [ "${#extra_args[@]}" -eq 0 ] || fail "extra dotnet test arguments cannot be combined with --aot-only." 2
+  [ "$aot" = 1 ] || sbx_fail "--no-aot and --aot-only cannot be combined." 2
+  [ -z "$project" ] || sbx_fail "--project and --aot-only cannot be combined." 2
+  [ "${#extra_args[@]}" -eq 0 ] || sbx_fail "extra dotnet test arguments cannot be combined with --aot-only." 2
 fi
 
 if [ -n "$project" ]; then
-  [[ "$project" != -* ]] || fail "--project takes a relative path inside the repository." 2
-  [ -e "$SBX_ROOT/$project" ] || fail "--project: '$project' does not exist in $SBX_ROOT." 2
+  [[ "$project" != -* ]] || sbx_fail "--project takes a relative path inside the repository." 2
+  [ -e "$SBX_ROOT/$project" ] || sbx_fail "--project: '$project' does not exist in $SBX_ROOT." 2
 fi
 
-SBX_TTL_TOTAL="$(ttl_seconds "$SBX_TTL")" || exit 2
+SBX_TTL_TOTAL="$(sbx_ttl_seconds "$SBX_TTL")" || exit 2
 
 if [ -n "$(git -C "$SBX_ROOT" status --porcelain)" ]; then
   echo "test-cloud: uncommitted changes are not tested; the sandbox gets HEAD." >&2
 fi
 
-head_commit="$(git -C "$SBX_ROOT" rev-parse --verify HEAD)" || fail "could not resolve HEAD."
-sdk_version="$(sdk_version_of "$head_commit")"
+head_commit="$(git -C "$SBX_ROOT" rev-parse --verify HEAD)" || sbx_fail "could not resolve HEAD."
+
+if [ "$aot" = 1 ]; then
+  for required_script in scripts/test-npgsql-aot.sh scripts/test-aot-spikes.sh; do
+    if ! git -C "$SBX_ROOT" cat-file -e "$head_commit:$required_script" 2> /dev/null; then
+      sbx_fail "$head_commit does not contain $required_script; update that branch or rerun with --no-aot." 2
+    fi
+  done
+fi
+
+sdk_version="$(sbx_sdk_version_of "$head_commit")"
 runtime_channel="$(ci_runtime_channel_of "$head_commit")"
 
 SBX_NAME="torpor-test-$(date -u +%Y%m%d-%H%M%S)-$$-$RANDOM"
 sbx_install_traps
+sbx_preflight
 
 echo "test-cloud: creating $SBX_NAME ($size, linux/amd64, ttl $SBX_TTL) for HEAD ${head_commit:0:12}" >&2
 
 sbx_create "$aot"
 sbx_upload_tree "$head_commit" "torpor"
-sbx_setup_sandbox "$sdk_version" "$runtime_channel" "$aot" \
-  "mkdir -p ~/torpor && tar xzf ~/torpor.tar.gz -C ~/torpor && rm -f ~/torpor.tar.gz"
+sbx_setup_sandbox "$sdk_version" "$runtime_channel" "$aot"
+
+# shellcheck disable=SC2016 # runs inside the sandbox
+copy_results_helper='
+copy_test_results() {
+  mkdir -p "$HOME/results/TestResults"
+  if [ -d "$HOME/torpor/TestResults" ]; then
+    cp -r "$HOME/torpor/TestResults"/. "$HOME/results/TestResults/"
+  fi
+  for dir in "$HOME"/torpor/tests/*/bin/Release/*/TestResults "$HOME"/torpor/samples/*/bin/Release/*/TestResults; do
+    [ -d "$dir" ] || continue
+    tfm_dir="${dir%/TestResults}"
+    tfm="${tfm_dir##*/}"
+    proj_dir="${tfm_dir%/bin/Release/*}"
+    proj="${proj_dir##*/}"
+    mkdir -p "$HOME/results/TestResults/$proj/$tfm"
+    cp -r "$dir"/. "$HOME/results/TestResults/$proj/$tfm/"
+  done
+}
+'
 
 {
   echo '#!/usr/bin/env bash'
@@ -147,6 +192,7 @@ sbx_setup_sandbox "$sdk_version" "$runtime_channel" "$aot" \
     printf '%q ' "${extra_args[@]}"
   fi
   printf ')\n'
+  printf '%s\n' "$copy_results_helper"
   cat << 'SCRIPT'
 set -uo pipefail
 export PATH=$HOME/.dotnet:$PATH
@@ -194,12 +240,10 @@ status=0
   run_all
 } > "$results/test.log" 2>&1 < /dev/null || status=$?
 
-if [ -d ~/torpor/TestResults ]; then
-  cp -r ~/torpor/TestResults "$results/TestResults"
-fi
-
-echo "TORPOR_EXIT=$status" > ~/test.exit.tmp && mv ~/test.exit.tmp ~/test.exit
+copy_test_results
 SCRIPT
+# shellcheck disable=SC2016 # $HOME expands inside the sandbox
+  sbx_emit_exit_line "status" '$HOME/test.exit'
 } > "$SBX_STAGING/run.sh"
 
 sbx_start_detached "$SBX_STAGING/run.sh"
@@ -211,23 +255,14 @@ sbx_poll_until_done "$poll_seconds" '$HOME/test.exit' 'tail -n 1 ~/results/test.
 
 destination="$SBX_ROOT/TestResults/cloud/$SBX_NAME"
 logs="$destination/test.log"
-package_cmd="
-  mkdir -p ~/results
-  if [ -d ~/torpor/TestResults ] && [ ! -d ~/results/TestResults ]; then
-    cp -r ~/torpor/TestResults ~/results/TestResults
+prepare_cmd="
+  if [ ! -d ~/results/TestResults ]; then
+    $copy_results_helper
+    copy_test_results
   fi
-  tar czf ~/results.tar.gz -C ~/results .
 "
 
-if [ "$SBX_TIMED_OUT" = 1 ]; then
-  if sbx_download_results "$destination" "$package_cmd"; then
-    fail "the --ttl of $SBX_TTL elapsed before the run ended (logs copied to $destination); rerun with a longer --ttl."
-  fi
-
-  fail "the --ttl of $SBX_TTL elapsed before the run ended; rerun with a longer --ttl."
-fi
-
-sbx_download_results "$destination" "$package_cmd" || exit 1
+sbx_collect_results "$destination" "$prepare_cmd"
 
 status="$SBX_RUN_STATUS"
 
