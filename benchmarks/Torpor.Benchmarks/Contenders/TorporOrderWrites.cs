@@ -11,8 +11,8 @@ namespace Torpor.Benchmarks.Contenders;
 /// The write operations of the stateless benchmarks through Torpor's public session API (ADR-0033):
 /// what writes N orders the application already holds, once by the unit of work (<c>Add</c> or a
 /// change of loaded orders, and one flush) and twice by a stateless session. Each takes the orders
-/// ready, so the measured work is the write; each writes the same columns, checks the same version
-/// and commits once.
+/// ready, so the measured work is the write; each sends one statement per row and commits once. The
+/// unit of work sends the columns that changed, a stateless session every updatable one.
 /// </summary>
 public sealed class TorporOrderWrites(SessionFactory sessions)
 {

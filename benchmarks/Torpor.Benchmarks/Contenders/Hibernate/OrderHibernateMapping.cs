@@ -73,7 +73,9 @@ public static class OrderHibernateMapping
     /// <summary>
     /// Builds the session factory of the stateless write benchmarks: a version check on every update,
     /// every column mapped, and, when <paramref name="batchSize"/> is given, <c>adonet.batch_size</c>
-    /// set to it (a stateless session batches only then).
+    /// set to it and <c>adonet.batch_versioned_data</c> on. A stateless session batches only with the
+    /// first, and NHibernate batches the writes of a versioned entity (every update here) only with the
+    /// second.
     /// </summary>
     /// <param name="connectionString">The database; NHibernate opens its own Npgsql connections.</param>
     /// <param name="batchSize">The batch size, or <see langword="null"/> to leave NHibernate unbatched.</param>
@@ -97,6 +99,11 @@ public static class OrderHibernateMapping
                 database.BatchSize = size;
             }
         });
+
+        if (batchSize is not null)
+        {
+            configuration.SetProperty(Environment.BatchVersionedData, "true");
+        }
 
         configuration.AddXmlString(mapping);
 

@@ -1,15 +1,15 @@
-using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Npgsql;
-using NpgsqlTypes;
 using Ordering.Domain.Orders;
+using Torpor.Benchmarks.Hydration;
 
 namespace Torpor.Benchmarks.Database;
 
 /// <summary>
-/// Stores orders the application built, as they stand, with binary COPY, outside any measurement:
-/// the rows the stateless update benchmarks change, each at the version its instance holds.
+/// Stores orders the application built, as they stand and in every column, outside any measurement:
+/// the rows the stateless update benchmarks change, each at the version its instance holds. It is
+/// the COPY of <see cref="SeedOrders"/>, with the status as the text the sample stores.
 /// </summary>
 public static class StoredOrders
 {
@@ -17,36 +17,24 @@ public static class StoredOrders
     {
         await using var dataSource = NpgsqlDataSource.Create(connectionString);
         await using var connection = await dataSource.OpenConnectionAsync();
-
-        await using var writer = await connection.BeginBinaryImportAsync(
-            "COPY orders (id, number, status, notes, placed_at, version, total_amount, total_currency) FROM STDIN (FORMAT BINARY)"
-        );
+        await using var writer = await connection.BeginBinaryImportAsync(SeedOrders.CopyStatement);
 
         foreach (var order in orders)
         {
-            await writer.StartRowAsync();
-            await writer.WriteAsync(order.Id.Value, NpgsqlDbType.Uuid);
-            await writer.WriteAsync(order.Number.Value, NpgsqlDbType.Text);
-            await writer.WriteAsync(StatusOf(order), NpgsqlDbType.Text);
-            await writer.WriteAsync(order.Notes, NpgsqlDbType.Text);
-            await writer.WriteAsync(order.PlacedAt, NpgsqlDbType.TimestampTz);
-            await writer.WriteAsync(order.Version, NpgsqlDbType.Integer);
-            await writer.WriteAsync(order.Total.Amount, NpgsqlDbType.Numeric);
-            await writer.WriteAsync(order.Total.Currency.Value, NpgsqlDbType.Text);
+            await SeedOrders.WriteRowAsync(
+                writer,
+                order.Id.Value,
+                order.Number.Value,
+                OrderStatusConverter.ToProvider(order.Status),
+                order.Notes,
+                order.PlacedAt,
+                order.Version,
+                order.Total.Amount,
+                order.Total.Currency.Value,
+                order.CustomerId?.Value
+            );
         }
 
         await writer.CompleteAsync();
     }
-
-    private static string StatusOf(Order order) =>
-        order.Status switch
-        {
-            OrderStatus.Draft => "draft",
-            OrderStatus.Placed => "placed",
-            _ => throw new ArgumentOutOfRangeException(
-                nameof(order),
-                order.Status,
-                "Unknown status."
-            ),
-        };
 }

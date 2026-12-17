@@ -8,13 +8,16 @@ namespace Torpor.Benchmarks.EndToEnd;
 
 /// <summary>
 /// What the stateless write benchmarks share (ADR-0033). The orders are built, and for an update
-/// stored, before each invocation and the rows are deleted after it, outside the measurement, so
-/// every contender starts every invocation from the same table and the same instances. The measured
-/// work is the write of N orders the application holds: the unit of work (the baseline), a stateless
-/// session writing one statement per order in one transaction, a stateless session in one multiple
-/// call, and NHibernate's stateless session in one transaction with and without a batch size. The
-/// host's <see cref="Contenders.StatelessVerification"/> proved that every contender writes the same
-/// columns, checks the same version and commits once.
+/// stored, before each invocation; the rows are deleted and the table vacuumed after it, outside the
+/// measurement, so every contender starts every invocation from the same table (no dead rows left by
+/// the one before) and the same instances. The measured work is the write of N orders the application
+/// holds: the unit of work (the baseline), a stateless session writing one statement per order in one
+/// transaction, a stateless session in one multiple call, and NHibernate's stateless session in one
+/// transaction with and without a batch size. Every contender sends one statement per row and
+/// commits once, and checks the version of an update; the host's
+/// <see cref="Contenders.StatelessWriteVerification"/> proved it. What they write per row is not
+/// identical, because the APIs differ: a stateless session and NHibernate write every updatable
+/// column, the tracked <c>ISession</c> only the columns that changed.
 /// </summary>
 /// <remarks>
 /// One invocation per iteration: the prepared state is spent by the write (an inserted row exists, an
@@ -32,8 +35,12 @@ public abstract class StatelessWriteBenchmarks : EndToEndBenchmarks
     [GlobalSetup(Targets = ["TorporStatelessSingle", "TorporStatelessMultiple"])]
     public void OpenTorporStateless() => Open(stores => stores.OpenTorpor());
 
-    [GlobalSetup(Targets = ["NHibernateStateless", "NHibernateStatelessBatched"])]
-    public void OpenNHibernateStateless() => Open(stores => stores.OpenNHibernateWrites());
+    [GlobalSetup(Target = "NHibernateStateless")]
+    public void OpenNHibernateStateless() => Open(stores => stores.OpenNHibernateStateless());
+
+    [GlobalSetup(Target = "NHibernateStatelessBatched")]
+    public void OpenNHibernateStatelessBatched() =>
+        Open(stores => stores.OpenNHibernateStatelessBatched());
 
     [IterationCleanup]
     [SuppressMessage(
@@ -41,8 +48,11 @@ public abstract class StatelessWriteBenchmarks : EndToEndBenchmarks
         "CA1822:Mark members as static",
         Justification = "BenchmarkDotNet calls its iteration hooks on the benchmark instance."
     )]
-    public void DeleteBenchmarkOrders() =>
+    public void DeleteBenchmarkOrders()
+    {
         BenchmarkDatabase.DeleteInsertedOrders(BenchmarkDatabase.ConnectionString);
+        BenchmarkDatabase.VacuumOrders(BenchmarkDatabase.ConnectionString);
+    }
 
     /// <summary>Builds the orders of one invocation, with new identifiers and the version of a new order.</summary>
     protected static Order[] NewOrdersOf(int count) => Ordering.Benchmarks.NewOrders.Create(count);

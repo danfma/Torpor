@@ -66,8 +66,11 @@ public sealed class OrderStores : IDisposable
 
     public NHibernateOrderStore NHibernate { get; private set; } = null!;
 
-    /// <summary>Gets NHibernate's stateless writes, over session factories of their own (see <see cref="NHibernateOrderWrites"/>).</summary>
-    public NHibernateOrderWrites NHibernateWrites { get; private set; } = null!;
+    /// <summary>Gets NHibernate's stateless writes without a batch size, over a session factory of their own.</summary>
+    public NHibernateOrderWrites NHibernateStateless { get; private set; } = null!;
+
+    /// <summary>Gets NHibernate's stateless writes with a batch size, over a session factory of their own.</summary>
+    public NHibernateOrderWrites NHibernateStatelessBatched { get; private set; } = null!;
 
     public void OpenTorpor() =>
         Torpor = Own(
@@ -157,19 +160,19 @@ public sealed class OrderStores : IDisposable
             factory => new NHibernateOrderStore(factory)
         );
 
-    public void OpenNHibernateWrites() =>
-        NHibernateWrites = Own(
+    public void OpenNHibernateStateless() =>
+        NHibernateStateless = Own(
             OrderHibernateMapping.BuildStatelessWriteFactory(_connectionString, null),
-            unbatched => new NHibernateOrderWrites(
-                unbatched,
-                Own(
-                    OrderHibernateMapping.BuildStatelessWriteFactory(
-                        _connectionString,
-                        NHibernateOrderWrites.BatchSize
-                    ),
-                    batched => batched
-                )
-            )
+            factory => new NHibernateOrderWrites(factory, null)
+        );
+
+    public void OpenNHibernateStatelessBatched() =>
+        NHibernateStatelessBatched = Own(
+            OrderHibernateMapping.BuildStatelessWriteFactory(
+                _connectionString,
+                NHibernateOrderWrites.BatchSize
+            ),
+            factory => new NHibernateOrderWrites(factory, NHibernateOrderWrites.BatchSize)
         );
 
     /// <summary>Disposes every pool and session factory opened, the last one first.</summary>
@@ -210,7 +213,6 @@ public sealed class OrderStores : IDisposable
             stores.OpenDapper();
             stores.OpenDapperAot();
             stores.OpenNHibernate();
-            stores.OpenNHibernateWrites();
 
             return stores;
         }

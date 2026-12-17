@@ -12,33 +12,56 @@ namespace Torpor.Benchmarks.Contenders;
 
 /// <summary>
 /// Checks once, before anything is measured, that the contenders of the stateless write benchmarks
-/// (ADR-0033) do the same work on the same rows. PostgreSQL is the judge. Each contender, over the
-/// same new orders: writes exactly the row the others write, every column of it (read back whole and
-/// compared with the row the domain implies); sends one <c>UPDATE</c> per order (counted by
-/// <see cref="UpdateAudit"/>); and commits once, which a failing last statement shows by leaving
-/// nothing of the earlier ones. A version check shows the same way: the same update after another
-/// writer changed one row fails and changes none. The count crosses NHibernate's batch size, so a
-/// batched contender sends a full batch and a partial one.
+/// (ADR-0033) do the work each says it does, on the same rows. PostgreSQL is the judge, and the host
+/// runs this only when the run selects these benchmarks. For every contender, over the same orders
+/// (each pointing to a customer): an insert stores the same row in every column, read back whole; a
+/// failing last statement leaves nothing of the earlier ones and fails with a unique violation
+/// (<c>23505</c>), so the call commits once; an update sends one <c>UPDATE</c> per order (counted by
+/// <see cref="UpdateAudit"/>) after the stored row was changed by SQL in every column but the
+/// version, and the row read back shows what the call sent: the contenders with no snapshot restore
+/// every column, the tracked session leaves the ones it did not change; and an update after another
+/// writer moved one row's version on fails with the library's stale exception and changes none. The
+/// count crosses NHibernate's batch size, so a batched contender sends a full batch and a partial
+/// one. It leaves the table vacuumed, since it writes tens of thousands of rows the other benchmarks
+/// read past.
 /// </summary>
-public static class StatelessVerification
+public static class StatelessWriteVerification
 {
-    private const int Count = NHibernateBatchSize + 200;
     private const int NHibernateBatchSize = Hibernate.NHibernateOrderWrites.BatchSize;
+    private const int Count = NHibernateBatchSize + 200;
 
     private const string Nothing = "∅";
+    private const string UniqueViolation = "23505";
 
-    // The row of a new order. Only its version differs, by contender: Torpor inserts the version the
-    // instance holds (0), NHibernate seeds a version it manages itself (1). It is the same column
-    // written once; the update below starts from the version the stored row holds.
-    private static string Inserted(int version) =>
-        $"{NewOrders.Number}|draft|{Nothing}|{Nothing}|{version}|99.9|BRL|{Nothing}";
+    // The columns the row is read back in, as text: number, status, notes, placed_at, version,
+    // total_amount, total_currency, customer_id.
+    private const string Fingerprint = """
+        concat_ws('|', number, status, coalesce(notes, '∅'),
+                  coalesce(to_char(placed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS'), '∅'),
+                  version::text, total_amount::text, total_currency, coalesce(customer_id::text, '∅'))
+        """;
 
-    private const string Updated =
-        $"{NewOrders.Number}|draft|{OrderNotes.First}|{Nothing}|1|99.9|BRL|{Nothing}";
+    // What the SQL does to a stored row before an update: every column but the key, the number and
+    // the version.
+    private const string TamperedPlacedAt = "2026-01-02T03:04:05";
+
+    private static readonly string Customer = SeedChildren.CustomerIdAt(1).Value.ToString();
+
+    // The row of an update that sent every updatable column, and of one that sent only the notes and
+    // the version, over a row the SQL changed.
+    private static readonly string Updated =
+        $"{NewOrders.Number}|draft|{OrderNotes.First}|{Nothing}|1|99.9|BRL|{Customer}";
+
+    private static readonly string UpdatedOverTheTamperedRow =
+        $"{NewOrders.Number}|placed|{OrderNotes.First}|{TamperedPlacedAt}|1|1.5|USD|{Nothing}";
 
     public static async Task RunAsync(string connectionString)
     {
-        using var stores = OrderStores.OpenAll(connectionString);
+        using var stores = new OrderStores(connectionString);
+
+        stores.OpenTorpor();
+        stores.OpenNHibernateStateless();
+        stores.OpenNHibernateStatelessBatched();
 
         var contenders = ContendersOf(stores);
 
@@ -52,17 +75,23 @@ public static class StatelessVerification
                 await VerifyInsertIsAllOrNothingAsync(contender, dataSource, connectionString);
             }
 
-            await using var audit = await UpdateAudit.StartAsync(connectionString);
-
-            foreach (var contender in contenders)
+            await using (var audit = await UpdateAudit.StartAsync(connectionString))
             {
-                await VerifyUpdateAsync(contender, dataSource, connectionString, audit);
-                await VerifyUpdateChecksTheVersionAsync(contender, dataSource, connectionString);
+                foreach (var contender in contenders)
+                {
+                    await VerifyUpdateAsync(contender, dataSource, connectionString, audit);
+                    await VerifyUpdateChecksTheVersionAsync(
+                        contender,
+                        dataSource,
+                        connectionString
+                    );
+                }
             }
         }
         finally
         {
             BenchmarkDatabase.DeleteInsertedOrders(connectionString);
+            BenchmarkDatabase.VacuumOrders(connectionString);
         }
     }
 
@@ -74,7 +103,7 @@ public static class StatelessVerification
     {
         BenchmarkDatabase.DeleteInsertedOrders(connectionString);
 
-        var orders = NewOrders.Create(Count);
+        var orders = OrdersWithACustomer(Count);
 
         await contender.Insert(orders);
 
@@ -82,7 +111,7 @@ public static class StatelessVerification
             contender,
             dataSource,
             orders,
-            Inserted(contender.InsertedVersion),
+            $"{NewOrders.Number}|draft|{Nothing}|{Nothing}|{contender.InsertedVersion}|99.9|BRL|{Customer}",
             "an insert"
         );
 
@@ -99,14 +128,19 @@ public static class StatelessVerification
     {
         BenchmarkDatabase.DeleteInsertedOrders(connectionString);
 
-        var existing = NewOrders.Create(1);
+        var existing = OrdersWithACustomer(1);
 
         await StoredOrders.InsertAsync(connectionString, existing);
 
         // The last order has the identifier of the stored one: its statement is the one that fails.
-        var orders = NewOrders.Create(Count - 1).Append(Duplicate(existing[0])).ToArray();
+        var orders = OrdersWithACustomer(Count - 1).Append(Duplicate(existing[0])).ToArray();
 
-        await ExpectFailureAsync(contender, "insert", () => contender.Insert(orders));
+        await ExpectFailureAsync(
+            contender,
+            "an insert whose last statement repeats a key",
+            () => contender.Insert(orders),
+            IsUniqueViolation
+        );
 
         var rows = await CountAsync(dataSource, "number = $1", NewOrders.Number);
 
@@ -131,9 +165,10 @@ public static class StatelessVerification
     {
         BenchmarkDatabase.DeleteInsertedOrders(connectionString);
 
-        var orders = NewOrders.Create(Count);
+        var orders = OrdersWithACustomer(Count);
 
         await StoredOrders.InsertAsync(connectionString, orders);
+        await TamperAsync(dataSource);
 
         var run = await contender.PrepareUpdate(orders);
         var updates = await audit.CountAsync(run);
@@ -145,10 +180,16 @@ public static class StatelessVerification
             );
         }
 
-        await ExpectRowsAsync(contender, dataSource, orders, Updated, "an update");
+        await ExpectRowsAsync(
+            contender,
+            dataSource,
+            orders,
+            contender.SendsEveryColumn ? Updated : UpdatedOverTheTamperedRow,
+            "an update"
+        );
 
         Console.WriteLine(
-            $"// Verified: {contender.Library} sends {Count} UPDATEs that write the same row and advance its version"
+            $"// Verified: {contender.Library} sends {Count} UPDATEs that write {(contender.SendsEveryColumn ? "every updatable column" : "the changed columns")} and advance the version"
         );
     }
 
@@ -160,7 +201,7 @@ public static class StatelessVerification
     {
         BenchmarkDatabase.DeleteInsertedOrders(connectionString);
 
-        var orders = NewOrders.Create(Count);
+        var orders = OrdersWithACustomer(Count);
 
         await StoredOrders.InsertAsync(connectionString, orders);
 
@@ -178,7 +219,7 @@ public static class StatelessVerification
             await command.ExecuteNonQueryAsync();
         }
 
-        await ExpectFailureAsync(contender, "update", run);
+        await ExpectFailureAsync(contender, "an update of a stale row", run, contender.IsStale);
 
         var changed = await CountAsync(
             dataSource,
@@ -198,6 +239,19 @@ public static class StatelessVerification
         );
     }
 
+    /// <summary>Changes, by SQL, every column of the stored orders an update can send but the version.</summary>
+    private static async Task TamperAsync(NpgsqlDataSource dataSource)
+    {
+        await using var command = dataSource.CreateCommand(
+            $"UPDATE orders SET status = 'placed', placed_at = '{TamperedPlacedAt}Z', "
+                + "total_amount = 1.5, total_currency = 'USD', customer_id = NULL WHERE number = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = NewOrders.Number });
+
+        await command.ExecuteNonQueryAsync();
+    }
+
     private static async Task ExpectRowsAsync(
         Contender contender,
         NpgsqlDataSource dataSource,
@@ -209,12 +263,7 @@ public static class StatelessVerification
         var ids = orders.Select(order => order.Id.Value).ToArray();
 
         await using var command = dataSource.CreateCommand(
-            """
-            SELECT concat_ws('|', number, status, coalesce(notes, '∅'), coalesce(placed_at::text, '∅'),
-                             version::text, total_amount::text, total_currency, coalesce(customer_id::text, '∅')),
-                   count(*)
-            FROM orders WHERE id = ANY($1) GROUP BY 1
-            """
+            $"SELECT {Fingerprint}, count(*) FROM orders WHERE id = ANY($1) GROUP BY 1"
         );
 
         command.Parameters.Add(new NpgsqlParameter<Guid[]> { TypedValue = ids });
@@ -237,25 +286,37 @@ public static class StatelessVerification
         }
     }
 
+    // The exact failure: a different one (a refused statement, a null reference) would also stop the
+    // write, and say nothing of what the check is for.
     private static async Task ExpectFailureAsync(
         Contender contender,
         string operation,
-        Func<Task> run
+        Func<Task> run,
+        Func<Exception, bool> isExpected
     )
     {
         try
         {
             await run();
         }
-        catch (Exception)
+        catch (Exception failure) when (isExpected(failure))
         {
             return;
         }
+        catch (Exception failure)
+        {
+            throw new InvalidOperationException(
+                $"{contender.Library} failed {operation} with {failure.GetType().FullName}: {failure.Message}",
+                failure
+            );
+        }
 
-        throw new InvalidOperationException(
-            $"{contender.Library} did not fail an {operation} that must fail."
-        );
+        throw new InvalidOperationException($"{contender.Library} did not fail {operation}.");
     }
+
+    private static bool IsUniqueViolation(Exception failure) =>
+        failure is PostgresException { SqlState: UniqueViolation }
+        || (failure.InnerException is { } inner && IsUniqueViolation(inner));
 
     private static async Task<long> CountAsync(
         NpgsqlDataSource dataSource,
@@ -272,13 +333,35 @@ public static class StatelessVerification
         return (long)(await command.ExecuteScalarAsync())!;
     }
 
-    private static Order Duplicate(Order order) =>
-        new(order.Id, order.Number, Money.From(99.9m, CurrencyCode.From("BRL")));
+    /// <summary>New orders that point to a seeded customer, so a write that leaves out the customer's column shows.</summary>
+    private static Order[] OrdersWithACustomer(int count)
+    {
+        var orders = NewOrders.Create(count);
+
+        foreach (var order in orders)
+        {
+            order.PlaceFor(SeedChildren.CustomerIdAt(1));
+        }
+
+        return orders;
+    }
+
+    private static Order Duplicate(Order order)
+    {
+        var duplicate = new Order(
+            order.Id,
+            order.Number,
+            Money.From(99.9m, CurrencyCode.From("BRL"))
+        );
+
+        duplicate.PlaceFor(SeedChildren.CustomerIdAt(1));
+
+        return duplicate;
+    }
 
     private static IReadOnlyList<Contender> ContendersOf(OrderStores stores)
     {
         var torpor = stores.TorporWrites;
-        var nhibernate = stores.NHibernateWrites;
 
         return
         [
@@ -286,29 +369,45 @@ public static class StatelessVerification
                 "Torpor, Add and Flush (baseline)",
                 torpor.AddAndFlushAsync,
                 torpor.LoadAndChangeAsync,
-                0
+                InsertedVersion: 0,
+                SendsEveryColumn: false,
+                IsStale: IsTorporStale
             ),
             new(
                 "Torpor stateless, one statement per order",
                 torpor.InsertEachAsync,
                 Changed(torpor.UpdateEachAsync),
-                0
+                InsertedVersion: 0,
+                SendsEveryColumn: true,
+                IsStale: IsTorporStale
             ),
             new(
                 "Torpor stateless, multiple",
                 torpor.InsertManyAsync,
                 Changed(torpor.UpdateManyAsync),
-                0
+                InsertedVersion: 0,
+                SendsEveryColumn: true,
+                IsStale: IsTorporStale
             ),
-            new("NHibernate stateless", nhibernate.InsertAsync, Changed(nhibernate.UpdateAsync), 1),
-            new(
-                "NHibernate stateless, batched",
-                nhibernate.InsertBatchedAsync,
-                Changed(nhibernate.UpdateBatchedAsync),
-                1
-            ),
+            NHibernate("NHibernate stateless", stores.NHibernateStateless),
+            NHibernate("NHibernate stateless, batched", stores.NHibernateStatelessBatched),
         ];
     }
+
+    // NHibernate seeds a version it manages itself (1) where Torpor inserts the one the instance
+    // holds (0): the same column, written once.
+    private static Contender NHibernate(string library, Hibernate.NHibernateOrderWrites writes) =>
+        new(
+            library,
+            writes.InsertAsync,
+            Changed(writes.UpdateAsync),
+            InsertedVersion: 1,
+            SendsEveryColumn: true,
+            IsStale: failure => failure is NHibernate.StaleStateException
+        );
+
+    private static bool IsTorporStale(Exception failure) =>
+        failure is Torpor.Sessions.StaleObjectStateException;
 
     /// <summary>The preparation of a stateless update: the orders change in memory, and the write is what runs.</summary>
     private static Func<IReadOnlyList<Order>, Task<Func<Task>>> Changed(
@@ -328,6 +427,8 @@ public static class StatelessVerification
         string Library,
         Func<IReadOnlyList<Order>, Task> Insert,
         Func<IReadOnlyList<Order>, Task<Func<Task>>> PrepareUpdate,
-        int InsertedVersion
+        int InsertedVersion,
+        bool SendsEveryColumn,
+        Func<Exception, bool> IsStale
     );
 }

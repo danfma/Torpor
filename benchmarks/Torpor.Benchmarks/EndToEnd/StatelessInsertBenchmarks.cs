@@ -22,10 +22,11 @@ public class StatelessInsertBenchmarks : StatelessWriteBenchmarks
     public Task TorporStatelessMultiple() => Stores.TorporWrites.InsertManyAsync(Orders);
 
     [Benchmark]
-    public Task NHibernateStateless() => Stores.NHibernateWrites.InsertAsync(Orders);
+    public Task NHibernateStateless() => Stores.NHibernateStateless.InsertAsync(Orders);
 
     [Benchmark]
-    public Task NHibernateStatelessBatched() => Stores.NHibernateWrites.InsertBatchedAsync(Orders);
+    public Task NHibernateStatelessBatched() =>
+        Stores.NHibernateStatelessBatched.InsertAsync(Orders);
 
     [IterationSetup]
     public void BuildOrders() => Orders = NewOrdersOf(Count);
