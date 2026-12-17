@@ -36,6 +36,11 @@ public static class Program
             await StatelessWriteVerification.RunAsync(connectionString);
         }
 
+        if (BenchmarkSelection.Includes(args, [typeof(StatelessListBenchmarks)]))
+        {
+            await StatelessListVerification.RunAsync(connectionString);
+        }
+
         await LoadingVerification.RunAsync(connectionString);
 
         var summaries = BenchmarkSwitcher

@@ -25,8 +25,8 @@ namespace Torpor.Benchmarks.EndToEnd;
 /// changed, before the clock starts, as the instances of the others are built before it. So the
 /// memory of tracking, the identity map and the snapshots, is not in its <c>Allocated</c> column, and
 /// the <c>Alloc Ratio</c> of this class must not be read as a comparison of the unit of work with
-/// a stateless session. Measuring the whole of load, change and write, for every contender, needs
-/// the reads of a stateless session, which are not on main yet.
+/// a stateless session. Measuring the whole of load, change and write for every contender is in
+/// <see cref="StatelessUpdateLoadedBenchmarks"/>.
 /// </para>
 /// See <see cref="StatelessWriteBenchmarks"/>.
 /// </remarks>

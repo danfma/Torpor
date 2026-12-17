@@ -83,6 +83,7 @@ public static class StatelessWriteVerification
                 foreach (var contender in contenders)
                 {
                     await VerifyUpdateAsync(contender, dataSource, connectionString, audit);
+                    await VerifyLoadAndUpdateAsync(contender, dataSource, connectionString, audit);
                     await VerifyUpdateChecksTheVersionAsync(
                         contender,
                         dataSource,
@@ -207,6 +208,43 @@ public static class StatelessWriteVerification
 
         Console.WriteLine(
             $"// Verified: {contender.Library} sends {Count} UPDATEs that write {(contender.SendsEveryColumn ? "every updatable column" : "the changed columns")} and advance the version"
+        );
+    }
+
+    private static async Task VerifyLoadAndUpdateAsync(
+        Contender contender,
+        NpgsqlDataSource dataSource,
+        string connectionString,
+        UpdateAudit audit
+    )
+    {
+        BenchmarkDatabase.DeleteInsertedOrders(connectionString);
+
+        var orders = OrdersWithACustomer(Count);
+
+        await StoredOrders.InsertAsync(connectionString, orders);
+
+        var number = OrderNumber.From(NewOrders.Number);
+        var prepared = contender.Prepared();
+        var updates = await audit.CountAsync(() => contender.LoadAndUpdate(number));
+
+        ExpectBatching(
+            contender,
+            contender.Prepared() - prepared - 1,
+            "a load, change, and update"
+        );
+
+        if (updates != Count)
+        {
+            throw new InvalidOperationException(
+                $"{contender.Library} sent {updates} UPDATE statement(s) for {Count} loaded orders (expected {Count})."
+            );
+        }
+
+        await ExpectRowsAsync(contender, dataSource, orders, Updated, "a load, change, and update");
+
+        Console.WriteLine(
+            $"// Verified: {contender.Library} loads {Count} orders, changes them, and sends {Count} UPDATEs"
         );
     }
 
@@ -406,6 +444,7 @@ public static class StatelessWriteVerification
                 "Torpor, Add and Flush (baseline)",
                 torpor.AddAndFlushAsync,
                 torpor.LoadAndChangeAsync,
+                torpor.LoadChangeAndFlushAsync,
                 InsertedVersion: 0,
                 SendsEveryColumn: false,
                 IsStale: IsTorporStale
@@ -414,6 +453,7 @@ public static class StatelessWriteVerification
                 "Torpor stateless, one statement per order",
                 torpor.InsertEachAsync,
                 Changed(torpor.UpdateEachAsync),
+                torpor.LoadChangeAndUpdateEachAsync,
                 InsertedVersion: 0,
                 SendsEveryColumn: true,
                 IsStale: IsTorporStale
@@ -422,6 +462,7 @@ public static class StatelessWriteVerification
                 "Torpor stateless, multiple",
                 torpor.InsertManyAsync,
                 Changed(torpor.UpdateManyAsync),
+                torpor.LoadChangeAndUpdateManyAsync,
                 InsertedVersion: 0,
                 SendsEveryColumn: true,
                 IsStale: IsTorporStale
@@ -446,6 +487,7 @@ public static class StatelessWriteVerification
             library,
             writes.InsertAsync,
             Changed(writes.UpdateAsync),
+            writes.LoadChangeAndUpdateAsync,
             InsertedVersion: 1,
             SendsEveryColumn: true,
             IsStale: failure => failure is NHibernate.StaleStateException,
@@ -474,6 +516,7 @@ public static class StatelessWriteVerification
         string Library,
         Func<IReadOnlyList<Order>, Task> Insert,
         Func<IReadOnlyList<Order>, Task<Func<Task>>> PrepareUpdate,
+        Func<OrderNumber, Task> LoadAndUpdate,
         int InsertedVersion,
         bool SendsEveryColumn,
         Func<Exception, bool> IsStale,

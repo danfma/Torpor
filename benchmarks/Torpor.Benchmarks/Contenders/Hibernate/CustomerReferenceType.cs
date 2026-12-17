@@ -7,8 +7,7 @@ namespace Torpor.Benchmarks.Contenders.Hibernate;
 
 /// <summary>
 /// Stores the customer reference of an order as its nullable <c>customer_id</c> column, so the
-/// stateless writes of NHibernate send every column Torpor's do. It only writes: the benchmarks
-/// never read an order through it.
+/// stateless write and load-change-write benchmarks of NHibernate send every column Torpor's do.
 /// </summary>
 public sealed class CustomerReferenceType()
     : ConvertedType<Reference<Customer, CustomerId>, Guid>(DbType.Guid)
