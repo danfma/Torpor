@@ -66,11 +66,11 @@ public sealed class AssociationLoaders : ICollectionLoaders
     public CollectionLoader<TChild> Collection<TChild>(int index)
         where TChild : class =>
         _session is null && _support is { } support
-            ? StatelessCollection<TChild>(support.OwnerKey, index)
+            ? StatelessCollection<TChild>(support, index)
             : CollectionOf<TChild>(index);
 
     private StatelessCollectionLoader<TChild> StatelessCollection<TChild>(
-        ICollectionOwnerKey ownerKey,
+        CollectionSupport support,
         int index
     )
         where TChild : class
@@ -82,7 +82,7 @@ public sealed class AssociationLoaders : ICollectionLoaders
 
         return _collections[index] switch
         {
-            null => CreateStatelessCollection<TChild>(ownerKey, index),
+            null => CreateStatelessCollection<TChild>(support, index),
             StatelessCollectionLoader<TChild> loader => loader,
             var other => throw WrongCollectionType<TChild>(index, other),
         };
@@ -112,35 +112,10 @@ public sealed class AssociationLoaders : ICollectionLoaders
     internal FetchedAssociation Fetch<TChild>(int index, ReadMode mode)
         where TChild : class => CollectionOf<TChild>(index).Fetch(mode);
 
-    /// <summary>Returns the stateless loader, edge metadata, and selects needed to fetch the collection at <paramref name="index"/> read-only (ADR-0033, Decision 5).</summary>
-    internal (
-        CollectionLoader<TChild> Loader,
-        OneToManyEdge Edge,
-        FetchSelects Selects
-    ) StatelessFetch<TChild>(int index)
-        where TChild : class
-    {
-        if (
-            _session is not null
-            || _support is not { } support
-            || (uint)index >= (uint)_collections.Length
-        )
-        {
-            throw NoCollection(index);
-        }
-
-        var edge = EdgeFor<TChild>(index);
-        var loader = StatelessCollection<TChild>(support.OwnerKey, index);
-
-        var selects = new FetchSelects(
-            support.Selects[index],
-            support.ArraySelects[index],
-            edge.ForeignKey,
-            support.OwnerKey
-        );
-
-        return (loader, edge, selects);
-    }
+    /// <summary>Gets the stateless loader of the collection at <paramref name="index"/> (ADR-0033, Decision 5).</summary>
+    internal StatelessCollectionLoader<TChild> StatelessCollection<TChild>(int index)
+        where TChild : class =>
+        Collection<TChild>(index) as StatelessCollectionLoader<TChild> ?? throw NoCollection(index);
 
     /// <summary>Moves the batch marks of the collection loaders after the owners' entry table compacted (ADR-0031, Decision 6).</summary>
     /// <param name="map">For each former entry index, the new one, or <c>-1</c> for a forgotten entry.</param>
@@ -172,16 +147,14 @@ public sealed class AssociationLoaders : ICollectionLoaders
         (uint)index < (uint)_collections.Length && ReferenceEquals(_collections[index], loader);
 
     private StatelessCollectionLoader<TChild> CreateStatelessCollection<TChild>(
-        ICollectionOwnerKey ownerKey,
+        CollectionSupport support,
         int index
     )
         where TChild : class
     {
-        var loader = new StatelessCollectionLoader<TChild>(
-            _owner,
-            EdgeFor<TChild>(index),
-            ownerKey
-        );
+        _ = EdgeFor<TChild>(index);
+
+        var loader = new StatelessCollectionLoader<TChild>(_owner, _associations, support, index);
 
         _collections[index] = loader;
 

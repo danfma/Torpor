@@ -7,7 +7,7 @@ using Torpor.Sessions.Tracking;
 namespace Torpor.Sessions.Loading;
 
 /// <summary>What a lazy collection needs of its session: to know it is disposed, and to read the children of an owner.</summary>
-internal interface ICollectionSource
+internal interface ICollectionSource : ICollectionFetchSource
 {
     /// <summary>Gets whether the session was disposed.</summary>
     bool IsDisposed { get; }
@@ -47,33 +47,6 @@ internal interface ICollectionSource
     /// <summary>Selects the children of several owners asynchronously; see <see cref="ReadChildrenBatch{TChild}"/>.</summary>
     ValueTask<List<TChild>[]> ReadChildrenBatchAsync<TChild>(
         CollectionBatchRequest request,
-        CancellationToken cancellationToken
-    )
-        where TChild : class;
-
-    /// <summary>
-    /// Selects the children of the collections a query fetches (ADR-0017, Decision 5), inside that
-    /// query's call: the request's touched owner and candidates are the fetched owners, the scalar
-    /// select when there is one owner. The rows stage into the call's staging, or are tracked as read
-    /// inside an explicit transaction; nothing is published here.
-    /// </summary>
-    /// <typeparam name="TChild">The member entity.</typeparam>
-    /// <param name="request">The owners and the select.</param>
-    /// <param name="staging">The call's staging; <see langword="null"/> inside an explicit transaction.</param>
-    /// <param name="mode">How the fetch tracks the children (ADR-0032, Decision 3).</param>
-    /// <returns>The children of each owner in the order of the request's owners.</returns>
-    List<TChild>[] FetchChildren<TChild>(
-        CollectionBatchRequest request,
-        CallStaging? staging,
-        ReadMode mode
-    )
-        where TChild : class;
-
-    /// <summary>Selects the fetched children asynchronously; see <see cref="FetchChildren{TChild}"/>.</summary>
-    ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
-        CollectionBatchRequest request,
-        CallStaging? staging,
-        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TChild : class;

@@ -35,7 +35,7 @@ namespace Torpor.Sessions;
 /// <see cref="ICriteria{TEntity}.Fetch"/>, where fetched collections come back initialized and
 /// read-only (reads, <c>Count</c>, and enumeration work, while <c>Add</c>, <c>Insert</c>,
 /// <c>Remove</c>, <c>RemoveAt</c>, <c>Clear</c>, and the indexer setter throw
-/// <see cref="InvalidOperationException"/>).
+/// <see cref="NotSupportedException"/>).
 /// </para>
 /// <para>
 /// Without a transaction of its own every write commits on its own and reads execute directly. A
@@ -93,8 +93,9 @@ namespace Torpor.Sessions;
 /// <para>
 /// The sequence is enumerated once and checked whole before anything is sent: a null element, or an
 /// entity of another tenant, anywhere in it refuses the call, with nothing sent and the tenant of
-/// no element filled; each call lists what its entity type refuses. An empty sequence does nothing
-/// and opens no connection. The same instance twice is not detected: the database refuses the second
+/// no element filled; each call checks what its entity type refuses before enumerating, so a
+/// type-level refusal throws even on an empty sequence, while an empty sequence of an allowed
+/// entity type does nothing and opens no connection. The same instance twice is not detected: the
 /// insert on its key, and finds no row for the second delete, or the second update of a versioned
 /// entity; the call is undone.
 /// </para>

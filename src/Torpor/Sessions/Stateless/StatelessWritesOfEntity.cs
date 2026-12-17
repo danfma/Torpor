@@ -83,8 +83,8 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
         try
         {
             var count = TryCount(entities, out var reported)
-                ? _elements.Hold(entities, reported)
-                : _elements.Hold(entities);
+                ? _elements.HoldCounted(entities, reported)
+                : _elements.HoldEnumerated(entities);
 
             if (count == 0)
             {

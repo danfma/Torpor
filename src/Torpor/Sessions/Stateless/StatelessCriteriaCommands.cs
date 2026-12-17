@@ -25,6 +25,7 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
     ISqlDialect dialect,
     IParameterBinder binder,
     StatelessReferenceTargets targets,
+    StatelessCollectionSource collections,
     StatelessReaders readers,
     TenantIdentifier? tenant
 )
@@ -56,10 +57,9 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
                 .Fetches[i]
                 .Accept(
                     new StatelessAssociationFetch<TEntity>(
-                        origin,
                         reader,
-                        binder,
                         targets,
+                        collections,
                         readers,
                         tenant
                     )

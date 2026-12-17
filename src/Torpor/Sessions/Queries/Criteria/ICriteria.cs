@@ -39,7 +39,7 @@ public interface ICriteria<TEntity>
     /// On an <see cref="IStatelessSession"/>, a fetched collection is returned initialized and
     /// read-only: reads, <c>Count</c>, and enumeration work, and every mutating member
     /// (<c>Add</c>, <c>Insert</c>, <c>Remove</c>, <c>RemoveAt</c>, <c>Clear</c>, and the indexer
-    /// setter) throws <see cref="System.InvalidOperationException"/> (ADR-0033, Decision 5).
+    /// setter) throws <see cref="System.NotSupportedException"/> (ADR-0033, Decision 5).
     /// </remarks>
     /// <param name="association">A generated descriptor of the entity, from <c>&lt;Stem&gt;Associations</c>.</param>
     /// <returns>A new criteria with the fetch.</returns>

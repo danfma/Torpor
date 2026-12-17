@@ -41,6 +41,7 @@ internal sealed class StatelessSession
 
     private StatelessReaders? _readers;
     private StatelessReferenceTargets? _targets;
+    private StatelessCollectionSource? _collections;
     private SessionLifecycle _lifecycle;
 
     public StatelessSession(
@@ -83,6 +84,9 @@ internal sealed class StatelessSession
 
     private StatelessReferenceTargets Targets =>
         _targets ??= new StatelessReferenceTargets(this, Readers, _binder);
+
+    private StatelessCollectionSource Collections =>
+        _collections ??= new StatelessCollectionSource(this, Readers, _binder);
 
     private StatelessRowReader ReadsById
     {
@@ -180,7 +184,7 @@ internal sealed class StatelessSession
         var reader = Readers.For<TEntity>();
 
         return new StatelessCriteria<TEntity>(
-            new(this, reader, _dialect, _binder, Targets, Readers, TenantIdentifier),
+            new(this, reader, _dialect, _binder, Targets, Collections, Readers, TenantIdentifier),
             new(_catalog.ShapeOf<TEntity>())
         );
     }

@@ -643,8 +643,7 @@ public sealed class StatelessMultipleElementsTests
         [Matrix(
             LazyFailure.NullElement,
             LazyFailure.ForeignTenant,
-            LazyFailure.EnumeratorBeforeGrow,
-            LazyFailure.EnumeratorAfterGrow
+            LazyFailure.EnumeratorBeforeGrow
         )]
             LazyFailure kind,
         [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
@@ -682,41 +681,56 @@ public sealed class StatelessMultipleElementsTests
         LazySequence<Crate> lazy;
         Type expected;
 
-        switch (kind)
+        if (kind == LazyFailure.NullElement)
         {
-            case LazyFailure.NullElement:
-                var nullList =
-                    length == 1
-                        ? new List<Crate> { null! }
-                        : [new Crate(1, "a"), null!, new Crate(3, "c")];
-                lazy = new LazySequence<Crate>(nullList);
-                expected = typeof(ArgumentException);
-
-                break;
-            case LazyFailure.EnumeratorBeforeGrow:
-                lazy = new LazySequence<Crate>(
-                    StatelessInventory.Crates(4),
-                    faultAfter: length == 1 ? 0 : 2,
-                    new FormatException("Broke before grow.")
-                );
-                expected = typeof(FormatException);
-
-                break;
-            default:
-                lazy = new LazySequence<Crate>(
-                    StatelessInventory.Crates(20),
-                    faultAfter: 18,
-                    new FormatException("Broke after grow.")
-                );
-                expected = typeof(FormatException);
-
-                break;
+            var nullList =
+                length == 1
+                    ? new List<Crate> { null! }
+                    : [new Crate(1, "a"), null!, new Crate(3, "c")];
+            lazy = new LazySequence<Crate>(nullList);
+            expected = typeof(ArgumentException);
+        }
+        else
+        {
+            lazy = new LazySequence<Crate>(
+                StatelessInventory.Crates(4),
+                faultAfter: length == 1 ? 0 : 2,
+                new FormatException("Broke before grow.")
+            );
+            expected = typeof(FormatException);
         }
 
         var callFailure = ThrownByTheCall(() => StartOf(session, api, ManyWrites.Update, lazy));
 
         await Assert.That(callFailure).IsNotNull();
         await Assert.That(callFailure!.GetType()).IsEqualTo(expected);
+        await Assert.That(lazy.Enumerations).IsEqualTo(1);
+        await Assert.That(lazy.Disposals).IsEqualTo(1);
+        await Assert.That(world.Driver.Events).IsEqualTo("");
+        await Assert.That(cratesSource.IsIdle).IsTrue();
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task LazySequenceFailureAfterGrowthAtAdmissionThrowsFromCallAndLeavesSourceIdle(
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld();
+        await using var session = world.Open();
+
+        var cratesSource = ((StatelessSession)session).WritesOf<Crate>();
+        var lazy = new LazySequence<Crate>(
+            StatelessInventory.Crates(20),
+            faultAfter: 18,
+            new FormatException("Broke after grow.")
+        );
+
+        var failure = ThrownByTheCall(() => StartOf(session, api, ManyWrites.Update, lazy));
+
+        await Assert.That(failure).IsTypeOf<FormatException>();
         await Assert.That(lazy.Enumerations).IsEqualTo(1);
         await Assert.That(lazy.Disposals).IsEqualTo(1);
         await Assert.That(world.Driver.Events).IsEqualTo("");
@@ -895,7 +909,6 @@ public sealed class StatelessMultipleElementsTests
         NullElement,
         ForeignTenant,
         EnumeratorBeforeGrow,
-        EnumeratorAfterGrow,
     }
 
     public enum Outcome

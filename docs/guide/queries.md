@@ -484,7 +484,7 @@ throws `ObjectNotFoundException`. Batched and fetched loads bind their keys as o
 source needs `EnableArrays()` ([getting started](getting-started.md#the-data-source)). On an
 `IStatelessSession`, `Query<T>().Fetch(...)` loads both many-to-one references (sharing loaded
 targets within that call) and one-to-many collections (returned initialized and read-only, where
-mutating members throw `InvalidOperationException`); there is no `Initialize`, and unfetched
+mutating members throw `NotSupportedException`); there is no `Initialize`, and unfetched
 collection fields hold detached bags that throw `LazyInitializationException` on read or mutation
 ([stateless reading](sessions.md#reading)).
 

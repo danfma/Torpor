@@ -62,6 +62,7 @@ public abstract class CollectionLoader<TChild>
     internal virtual void LinkLoaded(IList<TChild> members, object owner) { }
 
     /// <summary>Gets whether a loaded collection keeps a snapshot of its members, to find orphans.</summary>
+    // Read-only bags refuse mutations, so they never produce orphans to diff against a snapshot.
     internal bool KeepsSnapshot => !IsReadOnly && (Cascade & Cascade.DeleteOrphans) != 0;
 
     /// <summary>Tells whether the loader reads through a session: a collection belongs to one only.</summary>
@@ -69,13 +70,12 @@ public abstract class CollectionLoader<TChild>
     /// <returns><see langword="true"/> for the session that created the loader.</returns>
     internal abstract bool IsLoadedBy(object session);
 
-    /// <summary>Throws when the bag refuses mutations once loaded.</summary>
+    /// <summary>
+    /// Throws <see cref="NotSupportedException"/> when the bag refuses mutations once loaded; does
+    /// nothing for writable collections.
+    /// </summary>
     /// <param name="owner">The entity that owns the collection.</param>
-    /// <returns>The exception refusing the mutation.</returns>
-    internal virtual InvalidOperationException ReadOnly(object owner) =>
-        new(
-            $"Cannot modify the {typeof(TChild).Name} collection '{Collection}' of {OwnerType.Name} '{owner}': it is read-only."
-        );
+    internal virtual void ThrowIfReadOnly(object owner) { }
 
     /// <summary>
     /// Throws <see cref="LazyInitializationException"/> when the session is disposed, so a queued

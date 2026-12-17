@@ -234,7 +234,7 @@ public abstract class StatelessTenantReadScenarios(ScenarioDatabase database)
                 .IsTrue();
             await Assert
                 .That(() => docs.Add(new TenantDocument(Guid.NewGuid(), "extra", world.Mine)))
-                .Throws<InvalidOperationException>()
+                .Throws<NotSupportedException>()
                 .WithMessageContaining("stateless session, which never writes collection changes");
         }
 

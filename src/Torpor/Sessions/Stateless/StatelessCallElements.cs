@@ -17,6 +17,8 @@ namespace Torpor.Sessions.Stateless;
 internal struct StatelessCallElements<TEntity>
     where TEntity : class
 {
+    private const int InitialRentedCapacity = 16;
+
     private TEntity? _single;
     private TEntity[]? _rented;
     private int _count;
@@ -48,7 +50,7 @@ internal struct StatelessCallElements<TEntity>
     /// The collection reported a negative number of elements, or enumerated another number than it
     /// reported.
     /// </exception>
-    public int Hold(IEnumerable<TEntity> entities, int count)
+    public int HoldCounted(IEnumerable<TEntity> entities, int count)
     {
         if (count < 0)
         {
@@ -73,7 +75,7 @@ internal struct StatelessCallElements<TEntity>
     /// </summary>
     /// <param name="entities">The caller's sequence.</param>
     /// <returns>The number of elements enumerated.</returns>
-    public int Hold(IEnumerable<TEntity> entities)
+    public int HoldEnumerated(IEnumerable<TEntity> entities)
     {
         using var enumerator = entities.GetEnumerator();
 
@@ -92,7 +94,7 @@ internal struct StatelessCallElements<TEntity>
             return 1;
         }
 
-        var rented = ArrayPool<TEntity>.Shared.Rent(16);
+        var rented = ArrayPool<TEntity>.Shared.Rent(InitialRentedCapacity);
         var count = 2;
 
         try

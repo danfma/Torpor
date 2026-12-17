@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
@@ -743,7 +745,57 @@ public sealed class StatelessCollectionAndReferenceTests
                     )
                 )
                 .IsEqualTo(2);
+
+            // Removing a member after Add+Flush produces the orphan DELETE.
+            var beforeRemoveTexts = world.Texts.Count;
+
+            forAdd.Slats.Remove(addedSlat);
+            await trackedAdd.Flush(api);
+
+            var removedTexts = world.Texts.Skip(beforeRemoveTexts).ToArray();
+
+            await Assert.That(removedTexts).Contains("DELETE FROM \"slats\" WHERE \"id\" = $1");
         }
+
+        // Direct Adopt (with DeleteOrphans) on a fetched read-only bag snapshots its fetched members
+        // so removing a child later does not lose orphan tracking.
+        world.ReturnsDocks((5, "North Dock"));
+        world.ReturnsCargo((100, "pallet-a"), (101, "pallet-b"));
+
+        Dock adoptedDock;
+        await using (var statelessDock = world.Open())
+        {
+            adoptedDock = (
+                await statelessDock.Query<Dock>().Fetch(DockAssociations.Cargo).UniqueResult(api)
+            )!;
+        }
+
+        var statelessBag = (PersistentBag<Cargo>)adoptedDock.Cargo;
+
+        await Assert.That(statelessBag.IsInitialized).IsTrue();
+        await Assert.That(statelessBag.IsReadOnly).IsTrue();
+        await Assert.That(statelessBag.Snapshot().IsEmpty).IsTrue();
+
+        var field = adoptedDock.Cargo;
+        var adopted = PersistentBag<Cargo>.Adopt(
+            ref field,
+            adoptedDock,
+            new AdoptDeleteOrphansLoader()
+        );
+
+        await Assert.That(adopted.IsInitialized).IsTrue();
+        await Assert.That(adopted.IsReadOnly).IsFalse();
+        await Assert.That(adopted.Modified).IsFalse();
+        await Assert
+            .That(adopted.Snapshot().ToArray().Select(cargo => cargo.Id).SequenceEqual([100, 101]))
+            .IsTrue();
+
+        adopted.Remove(adopted[0]);
+
+        await Assert.That(adopted.Modified).IsTrue();
+        await Assert
+            .That(adopted.Snapshot().ToArray().Select(cargo => cargo.Id).SequenceEqual([100, 101]))
+            .IsTrue();
 
         // Rejected tenant Add leaves a stateless-fetched read-only bag untouched and still read-only.
         var tenantedWorld = new StatelessWorld(tenanted: true);
@@ -774,7 +826,7 @@ public sealed class StatelessCollectionAndReferenceTests
         await Assert.That(itemList.IsReadOnly).IsTrue();
         await Assert
             .That(() => itemList.Add(TenantItem.Create(99, StatelessWorld.Tenant)))
-            .Throws<InvalidOperationException>()
+            .Throws<NotSupportedException>()
             .WithMessageContaining("stateless session, which never writes collection changes");
     }
 
@@ -831,7 +883,7 @@ public sealed class StatelessCollectionAndReferenceTests
 
         foreach (var mutate in mutations)
         {
-            var refusal = await Assert.That(mutate).Throws<InvalidOperationException>();
+            var refusal = await Assert.That(mutate).Throws<NotSupportedException>();
 
             await Assert.That(refusal!.Message).Contains(childType);
             await Assert.That(refusal.Message).Contains(fieldName);
@@ -841,5 +893,25 @@ public sealed class StatelessCollectionAndReferenceTests
                 .That(refusal.Message)
                 .Contains("stateless session, which never writes collection changes");
         }
+    }
+
+    private sealed class AdoptDeleteOrphansLoader()
+        : CollectionLoader<Cargo>(
+            typeof(Dock),
+            "_cargo",
+            Cascade.All | Cascade.DeleteOrphans,
+            optimisticLock: false
+        )
+    {
+        internal override bool IsLoadedBy(object session) => true;
+
+        internal override void ThrowIfDisconnected(object owner) { }
+
+        internal override List<Cargo> Load(object owner) => [];
+
+        internal override ValueTask<List<Cargo>> LoadAsync(
+            object owner,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<List<Cargo>>([]);
     }
 }

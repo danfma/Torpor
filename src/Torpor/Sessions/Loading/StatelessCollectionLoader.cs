@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Loading;
 
@@ -13,29 +14,75 @@ namespace Torpor.Sessions.Loading;
 /// <see langword="false"/> so an <see cref="ISession"/> rebinds the bag if the owner is later
 /// attached; an unfetched bag throws <see cref="LazyInitializationException"/> on any read or
 /// mutation, while a bag fetched through <see cref="Queries.Criteria.ICriteria{TEntity}.Fetch"/>
-/// is initialized read-only and refuses every mutating member with
-/// <see cref="InvalidOperationException"/>.
+/// receives its inverse owner back-references via <see cref="LinkLoaded"/>, is initialized
+/// read-only, and refuses every mutating member with <see cref="NotSupportedException"/>.
 /// </summary>
 /// <typeparam name="TChild">The member entity.</typeparam>
-internal sealed class StatelessCollectionLoader<TChild>(
-    Type ownerType,
-    OneToManyEdge edge,
-    ICollectionOwnerKey ownerKey
-)
-    : CollectionLoader<TChild>(
-        ownerType,
-        edge.Collection,
-        edge.Cascade,
-        edge.OptimisticLock,
-        readOnly: true
-    )
+internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
     where TChild : class
 {
+    private readonly EntityAssociations _associations;
+    private readonly CollectionSupport _support;
+    private readonly int _index;
+
+    public StatelessCollectionLoader(
+        Type ownerType,
+        EntityAssociations associations,
+        CollectionSupport support,
+        int index
+    )
+        : base(
+            ownerType,
+            associations.OneToMany[index].Collection,
+            associations.OneToMany[index].Cascade,
+            associations.OneToMany[index].OptimisticLock,
+            readOnly: true
+        )
+    {
+        _associations = associations;
+        _support = support;
+        _index = index;
+    }
+
     internal override bool IsLoadedBy(object session) => false;
 
-    internal override InvalidOperationException ReadOnly(object owner) =>
-        new(
-            $"Cannot modify the {typeof(TChild).Name} collection '{Collection}' of {OwnerType.Name} '{ownerKey.Identify(owner)}': it was fetched by a stateless session, which never writes collection changes."
+    internal override void LinkLoaded(IList<TChild> members, object owner)
+    {
+        var edge = _associations.OneToMany[_index];
+
+        if (edge.OwnsKey || edge.OwnerReference is not { } ownerReference)
+        {
+            return;
+        }
+
+        foreach (var member in members)
+        {
+            ownerReference.Write(member, owner);
+        }
+    }
+
+    /// <summary>Creates the stateless fetch of this edge for one criteria query call (ADR-0033, Decision 5).</summary>
+    internal FetchedAssociation Fetch(ICollectionFetchSource source)
+    {
+        var edge = _associations.OneToMany[_index];
+
+        return new CollectionFetch<TChild>(
+            source,
+            this,
+            edge.Field,
+            new FetchSelects(
+                _support.Selects[_index],
+                _support.ArraySelects[_index],
+                edge.ForeignKey,
+                _support.OwnerKey
+            ),
+            ReadMode.NoPromotion
+        );
+    }
+
+    internal override void ThrowIfReadOnly(object owner) =>
+        throw new NotSupportedException(
+            $"Cannot modify the {typeof(TChild).Name} collection '{Collection}' of {OwnerType.Name} '{_support.OwnerKey.Identify(owner)}': it was fetched by a stateless session, which never writes collection changes."
         );
 
     internal override void ThrowIfDisconnected(object owner) => throw Stateless(owner);
@@ -51,7 +98,7 @@ internal sealed class StatelessCollectionLoader<TChild>(
         LazyInitializationException.Stateless(
             typeof(TChild),
             Collection,
-            ownerKey.Identify(owner),
+            _support.OwnerKey.Identify(owner),
             OwnerType
         );
 }

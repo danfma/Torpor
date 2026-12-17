@@ -759,7 +759,7 @@ corresponding feature is implemented.
      many-to-one references lazily-absent or via batched `Query<T>().Fetch(...)`, attach detached
      unfetched collection bags that throw `LazyInitializationException` on read or mutation, and
      return initialized **read-only** collection bags when fetched via `Query<T>().Fetch(...)`
-     (`InvalidOperationException` on mutating members). `SetReadOnly` on queries is accepted as a
+     (`NotSupportedException` on mutating members). `SetReadOnly` on queries is accepted as a
      no-op.
 6. **Isolation level (NHibernate parity); pessimistic locking is built.** Torpor's transactions
    are implicit by default and explicit for control (ADR-0006, Decision 9).

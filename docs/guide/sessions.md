@@ -465,7 +465,8 @@ version), none is written, and no instance takes a new version. Inside a transac
 joins it and the transaction decides. A `StaleObjectStateException` names the identifier of the
 row that was stale.
 
-- An empty sequence does nothing and opens no connection. A `null` element throws
+- An empty sequence of an allowed entity type does nothing and opens no connection (type-level
+  refusals throw before enumerating even on an empty sequence). A `null` element throws
   `ArgumentException` before anything is sent.
 - The same instance twice is not detected: two inserts fail on the key, two updates of a versioned
   entity fail stale, and the call is undone.
@@ -524,7 +525,7 @@ no unit of work is pending.
   initialized (`LazyCollections.IsInitialized` is `true`, `IList<T>.IsReadOnly` is `true`) and
   **read-only** (with inverse owner references linked), so reads, `Count` and enumeration work,
   while `Add`, `Insert`, `Remove`, `RemoveAt`, `Clear` and the indexer setter throw
-  `InvalidOperationException`. If you pass such an instance to an `ISession` later,
+  `NotSupportedException`. If you pass such an instance to an `ISession` later,
   `ISession.Initialize` refuses it (`ArgumentException`), `Add` rebinds it into a writable collection
   of that `ISession`, and `Delete` replaces it with an uninitialized bag so flush deletes reload
   the children from the database by the owner's key.
@@ -574,7 +575,7 @@ There is no unit of work to carry anything beyond the row you hand it:
 - **Collections are ignored on writes, and read-only or detached on reads.** `Insert` and `Update`
   do not cascade or synchronise the members of a collection and leave the instance's list
   untouched; reads attach a detached bag that throws `LazyInitializationException` when unfetched
-  and is read-only (`InvalidOperationException` on mutating members) when fetched via
+  and is read-only (`NotSupportedException` on mutating members) when fetched via
   `Query<T>().Fetch(...)`.
 - **References are written, not cascaded.** The foreign key column receives the target's key,
   whether the reference holds only the key or the loaded target. A target without a row fails at

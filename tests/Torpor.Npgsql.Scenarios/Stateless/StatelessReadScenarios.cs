@@ -977,7 +977,7 @@ public abstract class StatelessReadScenarios(ScenarioDatabase database)
 
         foreach (var mutate in mutations)
         {
-            var refusal = await Assert.That(mutate).Throws<InvalidOperationException>();
+            var refusal = await Assert.That(mutate).Throws<NotSupportedException>();
 
             await Assert.That(refusal!.Message).Contains(nameof(OrderLine));
             await Assert.That(refusal.Message).Contains("_lines");
