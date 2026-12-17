@@ -278,6 +278,56 @@ public abstract class StatelessTenantReadScenarios(ScenarioDatabase database)
                 )
             )
             .IsTrue();
+
+        // UpdateMultiple accepts the fetched read-only collection directly without any cast.
+        foreach (var doc in folders[0].Documents)
+        {
+            doc.Retitle($"updated-{doc.Title}");
+        }
+
+        await batchSession.UpdateMultiple(api, folders[0].Documents);
+
+        await using var verifySource = ObservedDataSource.Open(database, "stateless-tenant-col");
+        await using var verifySession = Factory(verifySource.DataSource)
+            .OpenStatelessSession(TenantIdentifier.From(world.Mine));
+
+        var reloaded = (
+            await UniqueResult(
+                verifySession
+                    .Query<TenantFolder>()
+                    .Where(TenantFolderColumns.Id.Eq(world.SharedFolders[0]))
+                    .Fetch(TenantFolderAssociations.Documents),
+                api
+            )
+        )!;
+
+        await Assert
+            .That(
+                reloaded.Documents.All(doc =>
+                    doc.Title.StartsWith("updated-", StringComparison.Ordinal)
+                )
+            )
+            .IsTrue();
+
+        await using var foreignVerify = Factory(verifySource.DataSource)
+            .OpenStatelessSession(TenantIdentifier.From(world.Theirs));
+        var foreignFolder = (
+            await UniqueResult(
+                foreignVerify
+                    .Query<TenantFolder>()
+                    .Where(TenantFolderColumns.Id.Eq(world.SharedFolders[0]))
+                    .Fetch(TenantFolderAssociations.Documents),
+                api
+            )
+        )!;
+
+        await Assert
+            .That(
+                foreignFolder.Documents.All(doc =>
+                    !doc.Title.StartsWith("updated-", StringComparison.Ordinal)
+                )
+            )
+            .IsTrue();
     }
 
     [Test]

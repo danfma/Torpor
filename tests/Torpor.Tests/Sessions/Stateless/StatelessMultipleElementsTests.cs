@@ -507,6 +507,324 @@ public sealed class StatelessMultipleElementsTests
 
     [Test]
     [MatrixDataSource]
+    public async Task StartAndRunAcceptPureIListAndFetchedCollectionsWithoutCast(
+        [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
+        [Matrix(WriteBatching.None, WriteBatching.InTransaction)] WriteBatching batching,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld(batching: batching);
+        await using var session = world.Open();
+        var crates = new PureList<Crate>(StatelessInventory.Crates(3));
+        IList<Crate> listRef = crates;
+
+        await session.Run(api, many, listRef);
+
+        await Assert.That(world.Texts).Count().IsEqualTo(3);
+        await Assert.That(crates.Enumerations).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task UpdateMultipleAcceptsFetchedReadOnlyCollectionAndPersistsChildEdits(
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld(batching: WriteBatching.Atomic);
+
+        world.ReturnsCrates((1, "c1", 1, null));
+        world.ReturnsSlats((10, "a", 1), (11, "b", 1));
+
+        await using var session = world.Open();
+        var crate = (
+            await session.Query<Crate>().Fetch(CrateAssociations.Slats).UniqueResult(api)
+        )!;
+
+        foreach (var slat in crate.Slats)
+        {
+            slat.Label = $"{slat.Label}-updated";
+        }
+
+        await session.UpdateMultiple(api, crate.Slats);
+
+        await Assert.That(world.Texts).Count().IsEqualTo(4);
+        await Assert.That(world.Texts[2]).StartsWith("UPDATE \"slats\"");
+        await Assert.That(world.Texts[3]).StartsWith("UPDATE \"slats\"");
+        await Assert.That(world.Binder.Calls).Contains("Add<String>(a-updated)");
+        await Assert.That(world.Binder.Calls).Contains("Add<String>(b-updated)");
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task APureIListThatMisreportsItsCountIsRefusedBeforeAnythingIsSent(
+        [Matrix(-1, 2, 4)] int reported,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld();
+        await using var session = world.Open();
+        var source = ((StatelessSession)session).WritesOf<Crate>();
+        IList<Crate> crates = new PureList<Crate>(StatelessInventory.Crates(3), reported);
+
+        await Assert
+            .That(async () => await session.UpdateMultiple(api, crates))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("reported");
+
+        await Assert.That(world.Driver.Events).IsEqualTo("");
+        await Assert.That(source.IsIdle).IsTrue();
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task LazyEmptySequenceEnumeratesOnceDisposesAndOpensNoConnection(
+        [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
+        [Matrix(WriteBatching.None, WriteBatching.Atomic)] WriteBatching batching,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld(batching: batching);
+        await using var session = world.Open();
+        var source = ((StatelessSession)session).WritesOf<Crate>();
+        var sequence = new LazySequence<Crate>([]);
+
+        await session.Run(api, many, sequence);
+
+        await Assert.That(sequence.Enumerations).IsEqualTo(1);
+        await Assert.That(sequence.Disposals).IsEqualTo(1);
+        await Assert.That(world.Driver.Events).IsEqualTo("");
+        await Assert.That(world.Texts).IsEmpty();
+        await Assert.That(source.IsIdle).IsTrue();
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task LazySequencesWithOneThreeAndTwentyElementsEnumerateOnceAndWriteAll(
+        [Matrix(1, 3, 20)] int count,
+        [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
+        [Matrix(WriteBatching.None, WriteBatching.InTransaction, WriteBatching.Atomic)]
+            WriteBatching batching,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld(batching: batching);
+        await using var session = world.Open();
+        var source = ((StatelessSession)session).WritesOf<Crate>();
+        var items = StatelessInventory.Crates(count);
+        var sequence = new LazySequence<Crate>(items);
+
+        await session.Run(api, many, sequence);
+
+        await Assert.That(sequence.Enumerations).IsEqualTo(1);
+        await Assert.That(sequence.Disposals).IsEqualTo(1);
+        await Assert.That(world.Texts).Count().IsEqualTo(count);
+        await Assert.That(source.IsIdle).IsTrue();
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+        if (many == ManyWrites.Update)
+        {
+            await Assert.That(items[0].Version).IsEqualTo(6);
+            await Assert.That(items[^1].Version).IsEqualTo((count * 2) + 4);
+        }
+
+        if (count == 1 && batching != WriteBatching.None)
+        {
+            await Assert.That(world.Driver.Commits).IsEqualTo(0);
+        }
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task LazySequenceFailuresAtAdmissionThrowFromTheAsyncCallAndLeaveSourceIdle(
+        [Matrix(1, 3)] int length,
+        [Matrix(
+            LazyFailure.NullElement,
+            LazyFailure.ForeignTenant,
+            LazyFailure.EnumeratorBeforeGrow,
+            LazyFailure.EnumeratorAfterGrow
+        )]
+            LazyFailure kind,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var world = new StatelessWorld(tenanted: kind == LazyFailure.ForeignTenant);
+        await using var session = world.Open();
+
+        if (kind == LazyFailure.ForeignTenant)
+        {
+            var baskets =
+                length == 1
+                    ? [TenantBasket.Create(1, StatelessWorld.Foreign)]
+                    : new List<TenantBasket>
+                    {
+                        TenantBasket.Create(1),
+                        TenantBasket.Create(2),
+                        TenantBasket.Create(3, StatelessWorld.Foreign),
+                    };
+            var seq = new LazySequence<TenantBasket>(baskets);
+            var source = ((StatelessSession)session).WritesOf<TenantBasket>();
+            var failure = ThrownByTheCall(() => StartOf(session, api, ManyWrites.Insert, seq));
+
+            await Assert.That(failure).IsTypeOf<TenantMismatchException>();
+            await Assert.That(seq.Enumerations).IsEqualTo(1);
+            await Assert.That(seq.Disposals).IsEqualTo(1);
+            await Assert.That(baskets.Take(length - 1).All(NoTenant)).IsTrue();
+            await Assert.That(world.Driver.Events).IsEqualTo("");
+            await Assert.That(source.IsIdle).IsTrue();
+
+            return;
+        }
+
+        var cratesSource = ((StatelessSession)session).WritesOf<Crate>();
+        LazySequence<Crate> lazy;
+        Type expected;
+
+        switch (kind)
+        {
+            case LazyFailure.NullElement:
+                var nullList =
+                    length == 1
+                        ? new List<Crate> { null! }
+                        : [new Crate(1, "a"), null!, new Crate(3, "c")];
+                lazy = new LazySequence<Crate>(nullList);
+                expected = typeof(ArgumentException);
+
+                break;
+            case LazyFailure.EnumeratorBeforeGrow:
+                lazy = new LazySequence<Crate>(
+                    StatelessInventory.Crates(4),
+                    faultAfter: length == 1 ? 0 : 2,
+                    new FormatException("Broke before grow.")
+                );
+                expected = typeof(FormatException);
+
+                break;
+            default:
+                lazy = new LazySequence<Crate>(
+                    StatelessInventory.Crates(20),
+                    faultAfter: 18,
+                    new FormatException("Broke after grow.")
+                );
+                expected = typeof(FormatException);
+
+                break;
+        }
+
+        var callFailure = ThrownByTheCall(() => StartOf(session, api, ManyWrites.Update, lazy));
+
+        await Assert.That(callFailure).IsNotNull();
+        await Assert.That(callFailure!.GetType()).IsEqualTo(expected);
+        await Assert.That(lazy.Enumerations).IsEqualTo(1);
+        await Assert.That(lazy.Disposals).IsEqualTo(1);
+        await Assert.That(world.Driver.Events).IsEqualTo("");
+        await Assert.That(cratesSource.IsIdle).IsTrue();
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task LazySequenceReentrancyCancellationAndTypeRefusalAreGuardedWithoutExtraEnumeration(
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld();
+        await using var session = world.Open();
+
+        // Re-entrant call during lazy enumeration is refused while enumerating once.
+        InvalidOperationException? reentrant = null;
+        var reentering = new LazySequence<Crate>(StatelessInventory.Crates(3))
+        {
+            OnItem = index =>
+            {
+                if (index == 1)
+                {
+                    try
+                    {
+                        session.Insert(new Marker(9));
+                    }
+                    catch (InvalidOperationException failure)
+                    {
+                        reentrant = failure;
+                    }
+                }
+            },
+        };
+
+        await session.UpdateMultiple(api, reentering);
+
+        await Assert.That(reentrant?.Message).Contains("still executing");
+        await Assert.That(reentering.Enumerations).IsEqualTo(1);
+        await Assert.That(world.Texts).Count().IsEqualTo(3);
+
+        // Cancelled token does not call GetEnumerator().
+        using var cts = new CancellationTokenSource();
+
+        cts.Cancel();
+
+        var cancelled = new LazySequence<Crate>(StatelessInventory.Crates(3));
+
+        await Assert
+            .That(async () => await session.InsertMultipleAsync(cancelled, cts.Token))
+            .Throws<OperationCanceledException>();
+        await Assert.That(cancelled.Enumerations).IsEqualTo(0);
+
+        // Refused entity type fails without calling GetEnumerator(), for both empty and non-empty sequences.
+        var emptyCargo = new LazySequence<Cargo>([]);
+        var oneCargo = new LazySequence<Cargo>([new Cargo(1, "c")]);
+        var emptyNotice = new LazySequence<Notice>([]);
+        var oneNotice = new LazySequence<Notice>([new Notice(1, "n")]);
+
+        await Assert
+            .That(async () => await session.InsertMultiple(api, emptyCargo))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("key-owning collection");
+        await Assert
+            .That(async () => await session.InsertMultiple(api, oneCargo))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("key-owning collection");
+        await Assert
+            .That(async () => await session.UpdateMultiple(api, emptyNotice))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Mutable(false)");
+        await Assert
+            .That(async () => await session.UpdateMultiple(api, oneNotice))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Mutable(false)");
+
+        await Assert.That(emptyCargo.Enumerations).IsEqualTo(0);
+        await Assert.That(oneCargo.Enumerations).IsEqualTo(0);
+        await Assert.That(emptyNotice.Enumerations).IsEqualTo(0);
+        await Assert.That(oneNotice.Enumerations).IsEqualTo(0);
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task EverythingRentedByALazySequenceIsReturnedAndClearedIncludingAcrossGrowth(
+        [Matrix(3, 20)] int count,
+        [Matrix(false, true)] bool failsDuringEnumerate,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+    )
+    {
+        var observed = await Task.Factory.StartNew(
+            () => RunLazyAndRent(count, failsDuringEnumerate, api),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default
+        );
+
+        await Assert.That(observed.Idle).IsTrue();
+        await Assert.That(observed.InitialBucketReturned).IsTrue();
+        await Assert.That(observed.InitialBucketCleared).IsTrue();
+        await Assert.That(observed.GrownBucketReturned).IsTrue();
+        await Assert.That(observed.GrownBucketCleared).IsTrue();
+    }
+
+    [Test]
+    [MatrixDataSource]
     public async Task EverythingRentedIsReturnedAndClearedAfterSuccessFailureAndSendingNothing(
         [Matrix(
             Outcome.Succeeds,
@@ -551,6 +869,14 @@ public sealed class StatelessMultipleElementsTests
         Shrink,
         Replace,
         Clear,
+    }
+
+    public enum LazyFailure
+    {
+        NullElement,
+        ForeignTenant,
+        EnumeratorBeforeGrow,
+        EnumeratorAfterGrow,
     }
 
     public enum Outcome
@@ -638,11 +964,57 @@ public sealed class StatelessMultipleElementsTests
         );
     }
 
+    private static (
+        bool Idle,
+        bool InitialBucketReturned,
+        bool InitialBucketCleared,
+        bool GrownBucketReturned,
+        bool GrownBucketCleared
+    ) RunLazyAndRent(int count, bool failsDuringEnumerate, SessionApi api)
+    {
+        var world = new StatelessWorld(batching: WriteBatching.InTransaction);
+
+        using var session = world.Open();
+
+        var source = ((StatelessSession)session).WritesOf<Tote>();
+        var items = StatelessInventory.Totes(count);
+        var sequence = failsDuringEnumerate
+            ? new LazySequence<Tote>(items, count == 3 ? 2 : 18)
+            : new LazySequence<Tote>(items);
+
+        var seededSmall = ArrayPool<Tote>.Shared.Rent(16);
+        var seededLarge = ArrayPool<Tote>.Shared.Rent(32);
+
+        ArrayPool<Tote>.Shared.Return(seededSmall, clearArray: true);
+        ArrayPool<Tote>.Shared.Return(seededLarge, clearArray: true);
+        world.Driver.Returned.AddRange(Enumerable.Range(100, count).Select(i => (uint?)i));
+
+        try
+        {
+            session.Run(api, ManyWrites.Update, sequence).AsTask().GetAwaiter().GetResult();
+        }
+        catch (FormatException) when (failsDuringEnumerate)
+        {
+            // Expected in the enumerator failure matrix.
+        }
+
+        var returnedSmall = ArrayPool<Tote>.Shared.Rent(16);
+        var returnedLarge = ArrayPool<Tote>.Shared.Rent(32);
+
+        return (
+            source.IsIdle,
+            ReferenceEquals(returnedSmall, seededSmall),
+            returnedSmall.All(element => element is null),
+            ReferenceEquals(returnedLarge, seededLarge),
+            returnedLarge.All(element => element is null)
+        );
+    }
+
     private static ValueTask StartOf<TEntity>(
         IStatelessSession session,
         SessionApi api,
         ManyWrites many,
-        IReadOnlyCollection<TEntity> entities
+        IEnumerable<TEntity> entities
     )
         where TEntity : class =>
         (api, many) switch

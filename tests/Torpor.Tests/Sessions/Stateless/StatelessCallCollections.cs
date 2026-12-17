@@ -82,3 +82,106 @@ internal sealed class Faulting<T>(List<T> items, int after, Exception failure)
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
+
+/// <summary>A pure <see cref="IList{T}"/> that does not implement <see cref="IReadOnlyCollection{T}"/>: enumerates once and can misreport its count.</summary>
+internal sealed class PureList<T>(List<T> items, int? reported = null) : IList<T>
+{
+    public int Enumerations { get; private set; }
+
+    public int Count => reported ?? items.Count;
+
+    public bool IsReadOnly => false;
+
+    public T this[int index]
+    {
+        get =>
+            throw new InvalidOperationException("A list is enumerated once, never read by index.");
+        set => throw new NotSupportedException();
+    }
+
+    public int IndexOf(T item) => items.IndexOf(item);
+
+    public void Insert(int index, T item) => throw new NotSupportedException();
+
+    public void RemoveAt(int index) => throw new NotSupportedException();
+
+    public void Add(T item) => throw new NotSupportedException();
+
+    public void Clear() => throw new NotSupportedException();
+
+    public bool Contains(T item) => items.Contains(item);
+
+    public void CopyTo(T[] array, int arrayIndex) => items.CopyTo(array, arrayIndex);
+
+    public bool Remove(T item) => throw new NotSupportedException();
+
+    public IEnumerator<T> GetEnumerator()
+    {
+        Enumerations++;
+
+        return items.GetEnumerator();
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+/// <summary>A lazy uncounted sequence implementing only <see cref="IEnumerable{T}"/>, tracking enumerations and disposals.</summary>
+internal sealed class LazySequence<T>(
+    List<T> items,
+    int? faultAfter = null,
+    Exception? failure = null
+) : IEnumerable<T>
+{
+    public int Enumerations { get; private set; }
+
+    public int Disposals { get; private set; }
+
+    public Action<int>? OnItem { get; init; }
+
+    public IEnumerator<T> GetEnumerator()
+    {
+        Enumerations++;
+
+        return new Enumerator(this, items, faultAfter, failure);
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    private sealed class Enumerator(
+        LazySequence<T> owner,
+        List<T> items,
+        int? faultAfter,
+        Exception? failure
+    ) : IEnumerator<T>
+    {
+        private int _index = -1;
+
+        public T Current => items[_index];
+
+        object IEnumerator.Current => Current!;
+
+        public bool MoveNext()
+        {
+            var next = _index + 1;
+
+            if (faultAfter is { } limit && next == limit)
+            {
+                throw failure ?? new FormatException("The lazy enumerator broke.");
+            }
+
+            if (next >= items.Count)
+            {
+                return false;
+            }
+
+            _index = next;
+            owner.OnItem?.Invoke(next);
+
+            return true;
+        }
+
+        public void Reset() => throw new NotSupportedException();
+
+        public void Dispose() => owner.Disposals++;
+    }
+}

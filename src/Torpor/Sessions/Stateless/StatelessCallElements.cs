@@ -25,7 +25,7 @@ internal struct StatelessCallElements<TEntity>
     public readonly int Count => _count;
 
     /// <summary>Gets whether nothing is held: no entity and no rented array.</summary>
-    public readonly bool IsEmpty => _single is null && _rented is null;
+    public readonly bool IsEmpty => _single is null && _rented is null && _count == 0;
 
     /// <summary>Holds the one entity of a single write.</summary>
     /// <param name="entity">The entity.</param>
@@ -36,7 +36,7 @@ internal struct StatelessCallElements<TEntity>
     }
 
     /// <summary>
-    /// Holds the entities of a multiple call: their references are copied once, through the
+    /// Holds the entities of a counted collection: their references are copied once, through the
     /// collection's enumerator and whatever the collection is (a list is never read by index, because
     /// an indexer may build another instance on every read). The enumerator is user code: when it
     /// throws, what was rented is given back and its exception goes through.
@@ -47,7 +47,7 @@ internal struct StatelessCallElements<TEntity>
     /// The collection reported a negative number of elements, or enumerated another number than it
     /// reported.
     /// </exception>
-    public void Hold(IReadOnlyCollection<TEntity> entities, int count)
+    public void Hold(IEnumerable<TEntity> entities, int count)
     {
         if (count < 0)
         {
@@ -56,6 +56,63 @@ internal struct StatelessCallElements<TEntity>
 
         _rented = Copy(entities, count);
         _count = count;
+    }
+
+    /// <summary>
+    /// Holds the entities of an uncounted sequence, enumerating it once: an empty sequence rents
+    /// nothing, a single element uses the single-entity field, and two or more elements grow through
+    /// <see cref="ArrayPool{T}.Shared"/>.
+    /// </summary>
+    /// <param name="entities">The caller's sequence.</param>
+    /// <returns>The number of elements enumerated.</returns>
+    public int Hold(IEnumerable<TEntity> entities)
+    {
+        using var enumerator = entities.GetEnumerator();
+
+        if (!enumerator.MoveNext())
+        {
+            return 0;
+        }
+
+        var first = enumerator.Current;
+
+        if (!enumerator.MoveNext())
+        {
+            _single = first;
+            _count = 1;
+
+            return 1;
+        }
+
+        var rented = ArrayPool<TEntity>.Shared.Rent(16);
+        var count = 2;
+
+        rented[0] = first;
+        rented[1] = enumerator.Current;
+
+        try
+        {
+            while (enumerator.MoveNext())
+            {
+                if (count == rented.Length)
+                {
+                    rented = Grow(rented, count);
+                }
+
+                rented[count++] = enumerator.Current;
+            }
+        }
+        catch
+        {
+            ArrayPool<TEntity>.Shared.Return(rented, clearArray: true);
+
+            throw;
+        }
+
+        _rented = rented;
+        _count = count;
+
+        return count;
     }
 
     /// <summary>Gets an element of the call.</summary>
@@ -88,7 +145,17 @@ internal struct StatelessCallElements<TEntity>
         }
     }
 
-    private static TEntity[] Copy(IReadOnlyCollection<TEntity> entities, int count)
+    private static TEntity[] Grow(TEntity[] current, int count)
+    {
+        var grown = ArrayPool<TEntity>.Shared.Rent(checked(current.Length * 2));
+
+        Array.Copy(current, grown, count);
+        ArrayPool<TEntity>.Shared.Return(current, clearArray: true);
+
+        return grown;
+    }
+
+    private static TEntity[] Copy(IEnumerable<TEntity> entities, int count)
     {
         var rented = ArrayPool<TEntity>.Shared.Rent(count);
 

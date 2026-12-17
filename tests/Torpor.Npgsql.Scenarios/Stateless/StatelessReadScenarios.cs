@@ -374,7 +374,7 @@ public abstract class StatelessReadScenarios(ScenarioDatabase database)
                     order.Annotate($"processed-{order.Number.Value}");
                 }
 
-                await session.UpdateMultiple(api, (IReadOnlyCollection<Order>)page);
+                await session.UpdateMultiple(api, page);
 
                 cursor = page[^1].Number;
             }
@@ -894,6 +894,67 @@ public abstract class StatelessReadScenarios(ScenarioDatabase database)
         var remaining = (long)(await remainingCmd.ExecuteScalarAsync())!;
 
         await Assert.That(remaining).IsEqualTo(0L);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task UpdateMultipleAcceptsLazySequenceEnumeratedOnce(SessionApi api)
+    {
+        var prefix = $"LAZY-MANY-{Guid.NewGuid():N}";
+        var orders = Enumerable
+            .Range(0, 3)
+            .Select(index => NewOrder($"{prefix}-{index}", (index + 1) * 10m, "before"))
+            .ToArray();
+
+        await using (var seeder = NpgsqlScenario.Open(database))
+        await using (var seed = seeder.Factory.OpenSession())
+        {
+            foreach (var order in orders)
+            {
+                seed.Add(order);
+            }
+
+            await seed.Flush(api);
+        }
+
+        await using var scenario = NpgsqlScenario.Open(database);
+        await using var session = scenario.Factory.OpenStatelessSession();
+
+        var loaded = await List(
+            session
+                .Query<Order>()
+                .Where(OrderColumns.Id.In(orders.Select(order => order.Id).ToArray()))
+                .OrderBy(OrderColumns.Number),
+            api
+        );
+
+        var enumerations = 0;
+
+        IEnumerable<Order> LazyUpdated()
+        {
+            enumerations++;
+
+            foreach (var order in loaded)
+            {
+                order.Annotate($"after-{order.Number.Value}");
+
+                yield return order;
+            }
+        }
+
+        await session.UpdateMultiple(api, LazyUpdated());
+
+        await Assert.That(enumerations).IsEqualTo(1);
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+        foreach (var order in orders)
+        {
+            var stored = (await scenario.Orders.FindAsync(order.Id.Value))!;
+
+            await Assert.That(stored.Notes).IsEqualTo($"after-{order.Number.Value}");
+            await Assert.That(stored.Version).IsEqualTo(1);
+        }
     }
 
     private static async ValueTask AssertOrderLinesReadOnly(
