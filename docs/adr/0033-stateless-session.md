@@ -712,10 +712,10 @@ the text above left open:
 the reads (`StatelessReadScenarios`, `StatelessReadLockScenarios`, `StatelessTenantReadScenarios`),
 the allocation tests (`StatelessAllocationTests`: `InsertMultipleAllocatesNoEntry`,
 `SingleInsertIsFlat`, the returned-version pin, and `ListAllocatesNoEntryPerRow` in
-`StatelessAllocationTests.Reads.cs`), the benchmarks (`StatelessInsertBenchmarks`,
-`StatelessUpdateBenchmarks`, `StatelessUpdateLoadedBenchmarks`, and `StatelessListBenchmarks`
-reusing `TorporOrderListings` shared with `ReadOnlyListBenchmarks` and checked by
-`StatelessListVerification`), and the guide and specification updates (`sessions.md`, `queries.md`,
+`StatelessAllocationTests.Reads.cs`), the benchmarks (`StatelessInsertBenchmarks`, `StatelessUpdateBenchmarks`,
+`StatelessUpdateLoadedBenchmarks`, and `StatelessListBenchmarks` reusing `TorporOrderListings`
+shared with `ReadOnlyListBenchmarks` and checked by `StatelessListVerification`; measured in
+[benchmark note 0019](../benchmarks/0019-stateless-session.md)), and the guide and specification updates (`sessions.md`, `queries.md`,
 `diagnostics-reference.md`, `specification.md` §8 item 5) are built. Two deviations from the test
 plan:
 
@@ -1306,5 +1306,6 @@ This ADR landed after #87 (the internal messages of `LazyInitializationException
    too; hosting tests including `ISession` and `IStatelessSession` in the same scope in both orders
    with one tenant and a single `ResolveTenant` call.
 6. **Proof and documentation.** **Implemented** (see *Built in slice 6* in Decision 4). The
-   PostgreSQL scenarios (JIT and AOT), the allocation tests, the benchmark classes (measured later
-   by the coordinator), the guide pages, and specification §8 item 5 marked as implemented here.
+   PostgreSQL scenarios (JIT and AOT), the allocation tests, the benchmark classes (measured in
+   [benchmark note 0019](../benchmarks/0019-stateless-session.md)), the guide pages, and
+   specification §8 item 5 marked as implemented here.
