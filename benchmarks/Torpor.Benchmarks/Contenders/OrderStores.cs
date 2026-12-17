@@ -33,6 +33,9 @@ public sealed class OrderStores : IDisposable
 
     public TorporOrderStore Torpor { get; private set; } = null!;
 
+    /// <summary>Gets the stateless-write operations over the same session factory as <see cref="Torpor"/>.</summary>
+    public TorporOrderWrites TorporWrites { get; private set; } = null!;
+
     /// <summary>Gets the unversioned write operations over the same session factory as <see cref="Torpor"/>.</summary>
     public TorporTagStore TorporTags { get; private set; } = null!;
 
@@ -63,6 +66,12 @@ public sealed class OrderStores : IDisposable
 
     public NHibernateOrderStore NHibernate { get; private set; } = null!;
 
+    /// <summary>Gets NHibernate's stateless writes without a batch size, over a session factory of their own.</summary>
+    public NHibernateOrderWrites NHibernateStateless { get; private set; } = null!;
+
+    /// <summary>Gets NHibernate's stateless writes with a batch size, over a session factory of their own.</summary>
+    public NHibernateOrderWrites NHibernateStatelessBatched { get; private set; } = null!;
+
     public void OpenTorpor() =>
         Torpor = Own(
             new NpgsqlSlimDataSourceBuilder(_connectionString).EnableArrays().Build(),
@@ -74,6 +83,7 @@ public sealed class OrderStores : IDisposable
                 );
 
                 TorporLoading = new TorporLoading(sessions);
+                TorporWrites = new TorporOrderWrites(sessions);
 
                 // Its own factory: a catalog with one more entity would add a tracker slot to every
                 // session of the order rows, which earlier notes measured without it.
@@ -148,6 +158,26 @@ public sealed class OrderStores : IDisposable
         NHibernate = Own(
             OrderHibernateMapping.BuildSessionFactory(_connectionString),
             factory => new NHibernateOrderStore(factory)
+        );
+
+    public void OpenNHibernateStateless(bool generateStatistics = false) =>
+        NHibernateStateless = Own(
+            OrderHibernateMapping.BuildStatelessWriteFactory(
+                _connectionString,
+                null,
+                generateStatistics
+            ),
+            factory => new NHibernateOrderWrites(factory, null)
+        );
+
+    public void OpenNHibernateStatelessBatched(bool generateStatistics = false) =>
+        NHibernateStatelessBatched = Own(
+            OrderHibernateMapping.BuildStatelessWriteFactory(
+                _connectionString,
+                NHibernateOrderWrites.BatchSize,
+                generateStatistics
+            ),
+            factory => new NHibernateOrderWrites(factory, NHibernateOrderWrites.BatchSize)
         );
 
     /// <summary>Disposes every pool and session factory opened, the last one first.</summary>

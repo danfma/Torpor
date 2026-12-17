@@ -405,7 +405,7 @@ callback before commit is empty.
 
 | Failure | Outside a transaction | Inside the session's transaction | Inside a supplied transaction |
 | --- | --- | --- | --- |
-| A usage error (unmapped type, disposed, guard, null argument, a refusal of Decision 2) | session `Open` | `Open`, transaction committable | `Open` |
+| A usage error (unmapped type, guard, null argument, a refusal of Decision 2); a disposed session is `Closed` and throws `ObjectDisposedException` | session `Open` | `Open`, transaction committable | `Open` |
 | A client-side failure before the statement is sent (binding, a converter) | `Open`, nothing sent | `Open`, transaction committable | `Open` |
 | The server rejected the statement and the connection is open (`IFailureClassifier`), a write | `Open`: nothing applied, the instance unchanged | transaction rollback-only | session `Faulted` (ADR-0018, Decision 5) |
 | `StaleObjectStateException` (0 rows) | `Open`, instance unchanged | transaction rollback-only | session `Faulted` |
@@ -413,7 +413,7 @@ callback before commit is empty.
 | A generated-version converter throws after execution (`VerifyGeneratedVersion`, ADR-0030) | session `Faulted`, the cause wrapped in an `InvalidOperationException` (`AutocommitOutcome.FailAppliedVersion`; `OutOfMemoryException` unwrapped) | transaction rollback-only, the converter's own exception | session `Faulted`, the converter's own exception |
 | Accepting written versions fails after the write succeeded (`AcceptInsertedVersion`, `AdvanceVersion` or `AcceptGeneratedVersion`); the exception is an `InvalidOperationException` wrapping the cause, saying whether the write is committed or inside the active transaction (`AcceptanceFailure`, one factory per session: `ISession`'s message says to discard it; the stateless one says so only when committed, and inside a transaction says to roll back and read the entity again; `OutOfMemoryException` unwrapped) | session `Faulted` | transaction rollback-only, session `Open`: nothing is tracked, so the rollback undoes the write and the instance is the job's to re-read | session `Faulted` |
 | A failed driver call of a read | `Open` | transaction rollback-only | session `Faulted` |
-| A failed commit (unknown outcome) or a failed rollback | not applicable | session `Faulted` | not applicable |
+| A failed commit (unknown outcome) or a failed rollback, also of the implicit transaction of a multiple call | session `Faulted` | session `Faulted` | not applicable |
 | An explicit rollback, or disposing the transaction without a commit | not applicable | **session `Open`** | not applicable |
 
 - **A multiple call (Decision 4) counts as one write** for this table, with one refinement: sent
@@ -702,6 +702,29 @@ the text above left open:
   the call (outside a transaction, when it began its own) and leaves every instance as it was, and a
   null counter seeded by `InsertMultiple` is not stale for the `UpdateMultiple` that follows it, in the
   same session or in another (pinned by `StatelessConvertedVersionMultipleTests`).
+
+*Built in slice 6 (writes).* The PostgreSQL scenarios of the writes (`StatelessConvertedVersionScenarios`,
+`StatelessTenantScenarios`, `StatelessTransactionScenarios`, beside the two of slices 2 and 4), the
+write allocation tests (`StatelessAllocationTests`: `InsertMultipleAllocatesNoEntry`,
+`SingleInsertIsFlat`, and one for the returned versions) and the write benchmarks
+(`StatelessInsertBenchmarks`, `StatelessUpdateBenchmarks`) are built; the reads and their tests, the
+list benchmark and the status of this ADR wait for slice 3. Two deviations from the test plan:
+
+- **The NHibernate contender is `NHibernateOrderWrites`, not `NHibernateOrderStore`.** The store's
+  mapping keeps the version as a plain property and omits `customer_id`, so its stateless writes would
+  neither check the version nor send every column Torpor's do. The contender has a mapping of its own
+  (a `<version>`, every column), one instance per variant (without a batch size, and with
+  `adonet.batch_size` and `adonet.batch_versioned_data`, which NHibernate needs to batch the updates of
+  a versioned entity), and the host's `StatelessWriteVerification` proves, before anything is measured
+  and only when a run selects these benchmarks, that every contender commits once and checks the
+  version, writes the same row for an insert, and sends one statement per row for an update (the
+  columns of an update differ by API: a stateless session and NHibernate send every updatable one,
+  the tracked session the ones that changed).
+- **The update baseline measures the flush only.** The `ISession` opens its session and loads and
+  changes its orders before the clock starts, as the stateless contenders' instances are built before
+  it, because a stateless `Get` is not on main yet; the memory of tracking is therefore not in its
+  allocation column. A variant that measures load, change and write for every contender needs the
+  reads and belongs to slice 3.
 
 The session and `Session` share their lifecycle in the `SessionLifecycle` struct (begin, dispose, once
 and idempotent, the end of a transaction, the user's transaction, the disposed and discarded flags and

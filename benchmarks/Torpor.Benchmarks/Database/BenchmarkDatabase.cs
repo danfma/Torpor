@@ -40,6 +40,18 @@ public static class BenchmarkDatabase
     }
 
     /// <summary>
+    /// Vacuums (and analyzes) <c>orders</c>, so rows a benchmark deleted or updated are not dead rows
+    /// the next one reads past. Synchronous, for BenchmarkDotNet's cleanup hooks.
+    /// </summary>
+    public static void VacuumOrders(string connectionString)
+    {
+        using var dataSource = NpgsqlDataSource.Create(connectionString);
+        using var command = dataSource.CreateCommand("VACUUM ANALYZE orders");
+
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>
     /// Creates the table and replaces its rows with the seed, once per benchmark run. It first removes
     /// any <see cref="UpdateAudit"/> trigger a killed run left behind.
     /// </summary>

@@ -49,6 +49,7 @@ the method the helper stands for:
 | `session.Initialize(api, owners, association)` | `session.InitializeAsync(owners, association)` |
 | `session.Flush(api)` | `session.FlushAsync()` |
 | `session.Begin(api)`, `transaction.Commit(api)` | `session.BeginTransactionAsync()`, `transaction.CommitAsync()` |
+| `session.Insert(api, entity)`, `session.Update(api, entity)`, `session.Delete(api, entity)`, `session.InsertMultiple(api, entities)`, `session.UpdateMultiple(api, entities)`, `session.DeleteMultiple(api, entities)` on an `IStatelessSession` | `session.InsertAsync(entity)`, `UpdateAsync(entity)`, `DeleteAsync(entity)`, `InsertMultipleAsync(entities)`, `UpdateMultipleAsync(entities)`, `DeleteMultipleAsync(entities)` |
 | `query.UniqueResult(api)`, `query.UniqueResult<T>(api)`, `query.List(api)`, `query.ExecuteUpdate(api)` | `UniqueResultAsync()`, `UniqueResultAsync<T>()`, `ListAsync()`, `ExecuteUpdateAsync()` |
 
 Every asynchronous method takes an optional `CancellationToken` and has a synchronous twin

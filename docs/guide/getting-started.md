@@ -194,8 +194,8 @@ the tenant isolation ([multi-tenancy](multi-tenancy.md)) and the diagnostics opt
 
 ## With the generic host
 
-`Torpor.Hosting` registers the factory as a singleton and `ISession` as scoped
-([ADR-0012](../adr/0012-hosting.md)):
+`Torpor.Hosting` registers the factory as a singleton, and `ISession` and `IStatelessSession` as
+scoped ([ADR-0012](../adr/0012-hosting.md), [ADR-0033](../adr/0033-stateless-session.md)):
 
 ```csharp
 // samples/Ordering/Ordering.App/Program.cs
@@ -234,7 +234,9 @@ The sample registers an `ITenantResolver` because one of its mappings is tenant-
 ([multi-tenancy](multi-tenancy.md)); an application without tenants leaves it out. The registration
 is explicit, with no assembly scanning, so it stays AOT-safe.
 
-A scoped service receives the scope's session and uses it. (`Expect` and `Report` are the
+A scoped service receives the scope's session and uses it. A scope that resolves both session
+types gets two sessions on two connections, with no shared transaction and no shared instances,
+and the same tenant; a job uses one or the other ([stateless sessions](sessions.md#stateless-sessions)). (`Expect` and `Report` are the
 sample's own helpers: `Expect.Found` returns a value or fails when it is null, `Expect.That`
 fails when a condition is false, `Report.Write` prints a step.)
 
@@ -264,8 +266,8 @@ The options are the third argument of `AddTorpor` (`TorporOptions`):
 |---|---|---|
 | `ValidateMappingsOnStart` | `true` | compiles and verifies the mappings when the host starts |
 | `ValidateSchemaOnStart` | `false` | compares the mappings with the database when the host starts ([migrations](migrations.md#schema-validation)) |
-| `ValidateScopes` | `true` | refuses to resolve `ISession` from the root provider |
-| `DefaultFlushMode` | `FlushMode.Auto` | the flush mode of each scoped session ([sessions](sessions.md#flush-modes)) |
+| `ValidateScopes` | `true` | refuses to resolve `ISession` or `IStatelessSession` from the root provider |
+| `DefaultFlushMode` | `FlushMode.Auto` | the flush mode of each scoped `ISession` ([sessions](sessions.md#flush-modes)); a stateless session has none |
 | `LogParameterValues`, `TraceStatementText` | `false` | [observability](observability.md) opt-ins |
 | `TenantIsolation`, `TenantConnectionProvider`, `TenantResolver` | none | [multi-tenancy](multi-tenancy.md) |
 
