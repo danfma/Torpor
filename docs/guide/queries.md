@@ -12,8 +12,11 @@ needs:
 | Any SQL, written inline | [native SQL](#native-sql): `session.CreateSQLQuery($"...")` | with `AddEntity`, yes |
 | A read model (DTO) | a [projection](#projections) | no |
 | Entities to show, not to change | any entity query above with [`SetReadOnly(true)`](#read-only-queries) | read-only: identity, lazy loading, no snapshot, no writes |
+| Bulk read with no unit of work | `Get`, `Query`, `CreateSQLQuery` on an [`IStatelessSession`](sessions.md#reading) | stateless: untracked, no lazy collections |
 
-Every query runs in the session: tracked results share its identity map, and under
+On `IStatelessSession`, queries never flush and return fresh untracked instances with no identity
+map ([stateless reading](sessions.md#reading)). On `ISession`, every query runs in the session:
+tracked results share its identity map, and under
 `FlushMode.Auto` pending changes are flushed first ([sessions](sessions.md#flush-modes)). The
 compiled LINQ of [ADR-0014](../adr/0014-compiled-linq.md) and the `[Query]` methods of
 [ADR-0023](../adr/0023-session-context-and-repositories.md) are designed but not built.
@@ -478,7 +481,11 @@ var loaded = (await ordering.Orders.GetAsync(order.Id, OrderAssociations.Lines))
 `<Entity>Associations` holds one descriptor per reference and collection; a key-only member has
 none. A target the session already tracks costs no statement. A reference whose key has no row
 throws `ObjectNotFoundException`. Batched and fetched loads bind their keys as one array, so the data
-source needs `EnableArrays()` ([getting started](getting-started.md#the-data-source)).
+source needs `EnableArrays()` ([getting started](getting-started.md#the-data-source)). On an
+`IStatelessSession`, `Query<T>().Fetch(...)` supports many-to-one references only (sharing loaded
+targets within that call, and throwing `InvalidOperationException` for collections); there is no
+`Initialize`, and collection fields hold detached bags that throw `LazyInitializationException` on
+read or `Add` ([stateless reading](sessions.md#reading)).
 
 (Snippets from tests use the suite's `api` helpers; see the
 [guide's conventions](README.md#about-the-snippets).)

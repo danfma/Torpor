@@ -210,32 +210,73 @@ public sealed class StatelessReadTenancyAndFailureTests
     }
 
     [Test]
-    [Arguments(SessionApi.Sync)]
-    [Arguments(SessionApi.Async)]
-    public async Task NonDriverReadErrorsLeaveOwnTransactionCommittableAndSessionOpen(
-        SessionApi api
+    [MatrixDataSource]
+    public async Task NonDriverReadErrorsLeaveSessionOpenAndOwnTransactionCommittable(
+        [Matrix(StatelessPlace.Outside, StatelessPlace.OwnTransaction, StatelessPlace.Supplied)]
+            StatelessPlace place,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
     )
     {
         var world = new StatelessWorld();
-        await using var session = world.Open();
-        await using var tx = await session.Begin(api);
+        await using var scene = await StatelessScene.Open(world, place, api);
 
         world.ReturnsNoRows("id", "title", "version", "depot_id");
 
         await Assert
-            .That(async () => await session.Refresh(api, new Crate(1, "missing")))
+            .That(async () => await scene.Session.Refresh(api, new Crate(1, "missing")))
             .Throws<ObjectNotFoundException>();
 
         world.ReturnsCrates((1, "c", 1, 999));
         world.ReturnsNoRows("id", "name");
 
         await Assert
-            .That(async () => await session.Query<Crate>().Fetch(CrateAssociations.Depot).List(api))
+            .That(async () =>
+                await scene.Session.Query<Crate>().Fetch(CrateAssociations.Depot).List(api)
+            )
             .Throws<ObjectNotFoundException>();
 
-        await tx.Commit(api);
-        await Assert.That(world.Driver.Commits).IsEqualTo(1);
-        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+        world.ReturnsTallies((1, "bad", "BAD", 1, null));
+
+        await Assert
+            .That(async () => await scene.Session.Query<Tally>().List(api))
+            .Throws<FormatException>();
+
+        world.ReturnsCrates((1, "first", 1, null), (2, "second", 1, null));
+
+        await Assert
+            .That(async () =>
+                await scene
+                    .Session.CreateSQLQuery($"SELECT id, title, version, depot_id FROM crates")
+                    .AddEntity<Crate>()
+                    .UniqueResult(api)
+            )
+            .Throws<NonUniqueResultException>();
+
+        await Assert.That(world.Driver.Rollbacks).IsEqualTo(0);
+        await scene.AssertSettled(SessionState.Open, rollbackOnly: false, api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task NativeSqlForeignTenantRowLeavesSuppliedTransactionSessionOpen(SessionApi api)
+    {
+        var world = new StatelessWorld(tenanted: true);
+        await using var scene = await StatelessScene.Open(world, StatelessPlace.Supplied, api);
+
+        world.ReturnsPallets((1, Foreign, "foreign", 1));
+
+        await Assert
+            .That(async () =>
+                await scene
+                    .Session.CreateSQLQuery($"SELECT id, tenant_id, title, version FROM pallets")
+                    .AddEntity<Pallet>()
+                    .List(api)
+            )
+            .Throws<TenantMismatchException>();
+
+        await Assert.That(scene.Session.State).IsEqualTo(SessionState.Open);
+        await Assert.That(world.Driver.Rollbacks).IsEqualTo(0);
     }
 
     [Test]

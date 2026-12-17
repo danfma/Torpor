@@ -1,7 +1,11 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using NHibernate;
+using Ordering.Benchmarks;
 using Ordering.Domain.Orders;
+using HibernateOrder = NHibernate.Criterion.Order;
+using HibernateRestrictions = NHibernate.Criterion.Restrictions;
+using Order = Ordering.Domain.Orders.Order;
 
 namespace Torpor.Benchmarks.Contenders.Hibernate;
 
@@ -17,6 +21,9 @@ public sealed class NHibernateOrderWrites(ISessionFactory factory, short? batchS
 {
     /// <summary>Gets the statements the factory has prepared, when it was built to count them; else zero.</summary>
     public long PreparedStatements => factory.Statistics.PrepareStatementCount;
+
+    /// <summary>Gets the queries the factory has executed, when it was built to count them; else zero.</summary>
+    public long ExecutedQueries => factory.Statistics.QueryExecutionCount;
 
     /// <summary>The batch size of the batched contender, as <c>adonet.batch_size</c> and <c>SetBatchSize</c>.</summary>
     public const short BatchSize = 1_000;
@@ -41,6 +48,28 @@ public sealed class NHibernateOrderWrites(ISessionFactory factory, short? batchS
 
         foreach (var order in orders)
         {
+            await session.UpdateAsync(order);
+        }
+
+        await transaction.CommitAsync();
+    }
+
+    /// <summary>Whole cycle: loads by number, annotates every order, and updates within one transaction.</summary>
+    public async Task LoadChangeAndUpdateAsync(OrderNumber number)
+    {
+        using var session = OpenSession();
+        using var transaction = session.BeginTransaction();
+
+        var loaded = await session
+            .CreateCriteria<Order>()
+            .Add(HibernateRestrictions.Eq("Number", number))
+            .AddOrder(HibernateOrder.Asc("_id"))
+            .ListAsync<Order>();
+
+        foreach (var order in loaded)
+        {
+            order.Annotate(OrderNotes.Next(order.Notes));
+
             await session.UpdateAsync(order);
         }
 

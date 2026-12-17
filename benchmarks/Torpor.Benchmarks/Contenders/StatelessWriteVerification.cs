@@ -7,6 +7,7 @@ using Ordering.Benchmarks;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
 using Torpor.Benchmarks.Database;
+using Torpor.Benchmarks.Loading;
 
 namespace Torpor.Benchmarks.Contenders;
 
@@ -19,12 +20,16 @@ namespace Torpor.Benchmarks.Contenders;
 /// (<c>23505</c>), so the call commits once; an update sends one <c>UPDATE</c> per order (counted by
 /// <see cref="UpdateAudit"/>) after the stored rows were changed by SQL in every column but the key
 /// and the version, and the row read back shows what the call sent: the contenders with no snapshot
-/// restore every column, the tracked session leaves the ones it did not change; and an update after
-/// another writer moved one row's version on fails with the library's stale exception and changes
-/// none. The count crosses NHibernate's batch size. For the updates, NHibernate's own count of the
-/// statements it prepared shows that its batched contender sends them in batches and its other one
-/// one by one. Nothing here shows that NHibernate batches its inserts (it prepares one statement
-/// either way), or how Torpor groups its writes (its unit tests do).
+/// restore every column, the tracked session leaves the ones it did not change; in the
+/// load-change-and-update cycle every contender sends 1 statement besides the <c>UPDATE</c>s
+/// (non-<c>UPDATE</c> count via <see cref="StatementCounter"/> for Torpor and
+/// <c>QueryExecutionCount</c> for NHibernate) and writes every updated row in one PostgreSQL
+/// transaction (one distinct <c>xmin</c>); and an update
+/// after another writer moved one row's version on fails with the library's stale exception and
+/// changes none. The count crosses NHibernate's batch size. For the updates, NHibernate's own count
+/// of the statements it prepared shows that its batched contender sends them in batches and its other
+/// one one by one. Nothing here shows that NHibernate batches its inserts (it prepares one
+/// statement either way), or how Torpor groups its writes (its unit tests do).
 /// It leaves the table vacuumed, since it writes tens of thousands of rows the other benchmarks
 /// read past.
 /// </summary>
@@ -60,13 +65,14 @@ public static class StatelessWriteVerification
 
     public static async Task RunAsync(string connectionString)
     {
+        var statements = new StatementCounter();
         using var stores = new OrderStores(connectionString);
 
-        stores.OpenTorpor();
+        stores.OpenTorpor(statements);
         stores.OpenNHibernateStateless(generateStatistics: true);
         stores.OpenNHibernateStatelessBatched(generateStatistics: true);
 
-        var contenders = ContendersOf(stores);
+        var contenders = ContendersOf(stores, statements);
 
         await using var dataSource = NpgsqlDataSource.Create(connectionString);
 
@@ -83,6 +89,7 @@ public static class StatelessWriteVerification
                 foreach (var contender in contenders)
                 {
                     await VerifyUpdateAsync(contender, dataSource, connectionString, audit);
+                    await VerifyLoadAndUpdateAsync(contender, dataSource, connectionString, audit);
                     await VerifyUpdateChecksTheVersionAsync(
                         contender,
                         dataSource,
@@ -210,6 +217,58 @@ public static class StatelessWriteVerification
         );
     }
 
+    private static async Task VerifyLoadAndUpdateAsync(
+        Contender contender,
+        NpgsqlDataSource dataSource,
+        string connectionString,
+        UpdateAudit audit
+    )
+    {
+        BenchmarkDatabase.DeleteInsertedOrders(connectionString);
+
+        var orders = OrdersWithACustomer(Count);
+
+        await StoredOrders.InsertAsync(connectionString, orders);
+
+        var number = OrderNumber.From(NewOrders.Number);
+        var prepared = contender.Prepared();
+        var nonUpdatesBefore = contender.ReadSelectsTotal();
+        var updates = await audit.CountAsync(() => contender.LoadAndUpdate(number));
+        var nonUpdates = contender.SelectsFrom(nonUpdatesBefore, updates);
+
+        ExpectBatching(
+            contender,
+            contender.Prepared() - prepared - 1,
+            "a load, change, and update"
+        );
+
+        if (nonUpdates != 1)
+        {
+            throw new InvalidOperationException(
+                $"{contender.Library} sent {nonUpdates} statement(s) besides the UPDATEs for a load, change, and update (expected 1)."
+            );
+        }
+
+        if (updates != Count)
+        {
+            throw new InvalidOperationException(
+                $"{contender.Library} sent {updates} UPDATE statement(s) for {Count} loaded orders (expected {Count})."
+            );
+        }
+
+        await ExpectRowsAsync(contender, dataSource, orders, Updated, "a load, change, and update");
+        await ExpectSingleTransactionAsync(
+            contender,
+            dataSource,
+            orders,
+            "a load, change, and update"
+        );
+
+        Console.WriteLine(
+            $"// Verified: {contender.Library} loads {Count} orders in 1 statement besides the UPDATEs, changes them, and sends {Count} UPDATEs in 1 transaction"
+        );
+    }
+
     private static async Task VerifyUpdateChecksTheVersionAsync(
         Contender contender,
         NpgsqlDataSource dataSource,
@@ -323,6 +382,31 @@ public static class StatelessWriteVerification
         }
     }
 
+    private static async Task ExpectSingleTransactionAsync(
+        Contender contender,
+        NpgsqlDataSource dataSource,
+        Order[] orders,
+        string operation
+    )
+    {
+        var ids = orders.Select(order => order.Id.Value).ToArray();
+
+        await using var command = dataSource.CreateCommand(
+            "SELECT count(DISTINCT xmin::text) FROM orders WHERE id = ANY($1)"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<Guid[]> { TypedValue = ids });
+
+        var transactions = (long)(await command.ExecuteScalarAsync())!;
+
+        if (transactions != 1)
+        {
+            throw new InvalidOperationException(
+                $"{contender.Library} updated {orders.Length} orders by {operation} across {transactions} PostgreSQL transaction(s) (expected 1)."
+            );
+        }
+    }
+
     // The exact failure: a different one (a refused statement, a null reference) would also stop the
     // write, and say nothing of what the check is for.
     private static async Task ExpectFailureAsync(
@@ -396,7 +480,10 @@ public static class StatelessWriteVerification
         return duplicate;
     }
 
-    private static IReadOnlyList<Contender> ContendersOf(OrderStores stores)
+    private static IReadOnlyList<Contender> ContendersOf(
+        OrderStores stores,
+        StatementCounter statements
+    )
     {
         var torpor = stores.TorporWrites;
 
@@ -406,25 +493,34 @@ public static class StatelessWriteVerification
                 "Torpor, Add and Flush (baseline)",
                 torpor.AddAndFlushAsync,
                 torpor.LoadAndChangeAsync,
+                torpor.LoadChangeAndFlushAsync,
                 InsertedVersion: 0,
                 SendsEveryColumn: false,
-                IsStale: IsTorporStale
+                IsStale: IsTorporStale,
+                SelectsTotal: () => statements.Statements,
+                SelectsDeltaIncludesUpdates: true
             ),
             new(
                 "Torpor stateless, one statement per order",
                 torpor.InsertEachAsync,
                 Changed(torpor.UpdateEachAsync),
+                torpor.LoadChangeAndUpdateEachAsync,
                 InsertedVersion: 0,
                 SendsEveryColumn: true,
-                IsStale: IsTorporStale
+                IsStale: IsTorporStale,
+                SelectsTotal: () => statements.Statements,
+                SelectsDeltaIncludesUpdates: true
             ),
             new(
                 "Torpor stateless, multiple",
                 torpor.InsertManyAsync,
                 Changed(torpor.UpdateManyAsync),
+                torpor.LoadChangeAndUpdateManyAsync,
                 InsertedVersion: 0,
                 SendsEveryColumn: true,
-                IsStale: IsTorporStale
+                IsStale: IsTorporStale,
+                SelectsTotal: () => statements.Statements,
+                SelectsDeltaIncludesUpdates: true
             ),
             NHibernate("NHibernate stateless", stores.NHibernateStateless, Batching.OneByOne),
             NHibernate(
@@ -446,11 +542,14 @@ public static class StatelessWriteVerification
             library,
             writes.InsertAsync,
             Changed(writes.UpdateAsync),
+            writes.LoadChangeAndUpdateAsync,
             InsertedVersion: 1,
             SendsEveryColumn: true,
             IsStale: failure => failure is NHibernate.StaleStateException,
             Batches: batches,
-            PreparedStatements: () => writes.PreparedStatements
+            PreparedStatements: () => writes.PreparedStatements,
+            SelectsTotal: () => writes.ExecutedQueries,
+            SelectsDeltaIncludesUpdates: false
         );
 
     private static bool IsTorporStale(Exception failure) =>
@@ -474,14 +573,26 @@ public static class StatelessWriteVerification
         string Library,
         Func<IReadOnlyList<Order>, Task> Insert,
         Func<IReadOnlyList<Order>, Task<Func<Task>>> PrepareUpdate,
+        Func<OrderNumber, Task> LoadAndUpdate,
         int InsertedVersion,
         bool SendsEveryColumn,
         Func<Exception, bool> IsStale,
         Batching Batches = Batching.Unchecked,
-        Func<long>? PreparedStatements = null
+        Func<long>? PreparedStatements = null,
+        Func<long>? SelectsTotal = null,
+        bool SelectsDeltaIncludesUpdates = false
     )
     {
         public long Prepared() => PreparedStatements?.Invoke() ?? 0;
+
+        public long ReadSelectsTotal() => SelectsTotal?.Invoke() ?? 0;
+
+        public long SelectsFrom(long before, long updates)
+        {
+            var delta = ReadSelectsTotal() - before;
+
+            return SelectsDeltaIncludesUpdates ? delta - updates : delta;
+        }
     }
 
     private enum Batching

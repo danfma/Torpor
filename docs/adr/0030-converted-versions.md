@@ -1,7 +1,7 @@
 # ADR-0030: Converted and nullable versions, and `uint` as a provider type
 
 - **Status:** Implemented. Decisions 1 and 2 (#91, #92) merged on `main` in #114 (`fefaae7`);
-  Decisions 3 to 7 (#90) implemented on branch `feat/converted-versions`.
+  Decisions 3 to 7 (#90) merged on `main` in #123 (`fb91fa4`).
 - **Date:** 2026-12-11 (updated 2026-12-16)
 - **Issues:** #90 (a value-object row version), #91 (`uint` and `uint?` as provider scalars). #92
   (`EntityRefresh.Version` and a same-member native write) is decided in

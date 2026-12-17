@@ -13,13 +13,15 @@ namespace Torpor.Benchmarks.EndToEnd;
 /// What the stateless write benchmarks share (ADR-0033). The orders are built, and for an update
 /// stored, before each invocation; the rows are deleted and the table vacuumed after it, outside the
 /// measurement, so every contender starts every invocation from the same table (no dead rows left by
-/// the one before) and the same instances. The measured work is the write of N orders the application
-/// holds: the unit of work (the baseline), a stateless session writing one statement per order in one
-/// transaction, a stateless session in one multiple call, and NHibernate's stateless session in one
-/// transaction with and without a batch size. Every contender sends one statement per row and
-/// commits once, and checks the version of an update; the host's
-/// <see cref="Contenders.StatelessWriteVerification"/> proved it. What they write per row is not
-/// identical, because the APIs differ: a stateless session and NHibernate write every updatable
+/// the one before) and the same instances. The measured work is either writing N orders the
+/// application holds (<see cref="StatelessInsertBenchmarks"/>,
+/// <see cref="StatelessUpdateBenchmarks"/>) or loading, changing, and updating them whole
+/// (<see cref="StatelessUpdateLoadedBenchmarks"/>): the unit of work (the baseline), a stateless
+/// session writing one statement per order in one transaction, a stateless session in one multiple
+/// call, and NHibernate's stateless session in one transaction with and without a batch size. Every
+/// contender sends one statement per row and commits once, and checks the version of an update; the
+/// host's <see cref="Contenders.StatelessWriteVerification"/> proved it. What they write per row is
+/// not identical, because the APIs differ: a stateless session and NHibernate write every updatable
 /// column, the tracked <c>ISession</c> only the columns that changed.
 /// </summary>
 /// <remarks>

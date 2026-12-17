@@ -154,7 +154,7 @@ public sealed class StatelessGetAndRefreshTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task RefreshOverwritesMembersResetsLoadedReferencesAndLeavesCollectionsUntouched(
+    public async Task RefreshOverwritesMembersResetsLoadedReferencesWhenKeyChangesAndLeavesCollectionsUntouched(
         SessionApi api
     )
     {

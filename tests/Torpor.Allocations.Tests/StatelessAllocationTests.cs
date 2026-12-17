@@ -23,11 +23,13 @@ namespace Torpor.Allocations.Tests;
 /// <see cref="OwnTolerance"/>; that is under the 8 bytes of one reference per order, so a copy of the
 /// orders in an array that is not the pool's shows, and so does one of the versions of the call (in the
 /// test of the generated versions). The comparison
-/// with <c>Add</c> and <c>Flush</c> is a lower bound, the size of a snapshot. The reads of a
-/// stateless session are measured with the reads, in a later change.
+/// with <c>Add</c> and <c>Flush</c> is a lower bound, the size of a snapshot. Stateless reads are
+/// pinned beside them in <c>ListAllocatesNoEntryPerRow</c> (in
+/// <c>StatelessAllocationTests.Reads.cs</c>), confirming that neither entry slots nor snapshots grow
+/// with the rows read.
 /// </remarks>
 [NotInParallel]
-public sealed class StatelessAllocationTests
+public sealed partial class StatelessAllocationTests
 {
     private const int Warmups = 4;
     private const int Repeats = 3;

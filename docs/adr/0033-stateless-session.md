@@ -1,12 +1,13 @@
 # ADR-0033: A stateless session for bulk work
 
-- **Status:** Proposed (design decided). Slice 1, the write seam (#125), slice 2, the session and its
-  single writes (#129), slice 3, reads (#134), slice 4, the multiple writes (#135), and slice 5,
-  hosting (#133), are on main; slice 6 is not implemented. Every decision below is the
-  designer's recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
-  with the recommended default of each (see *Open questions for the owner*), and confirmed two
-  defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
-  (Decision 2) and `Update` of an entity mapped `Mutable(false)` is refused (Decision 2, item 8).
+- **Status:** Accepted and implemented (slices 1–6: slice 1 `#125`, slice 2 `#129`, slice 3 `#134`,
+  slice 4 `#135`, slice 5 `#133`, slice 6 writes `#136`, and slice 6 reads `#137`). Every decision
+  below is implemented as decided, except Question 13's internal write-seam shape (class-level
+  `WriteExecution<TWrites>` instead of a per-method cursor, reported to the owner on 2026-12-16;
+  see Decision 4): on 2026-12-11 the owner decided every open question, 1 to 15, with the
+  recommended default of each (see *Open questions for the owner*), and confirmed two defaults that
+  had no question of their own: `Insert` admits the tenant with `AcceptUnset` only (Decision 2) and
+  `Update` of an entity mapped `Mutable(false)` is refused (Decision 2, item 8).
 - **Date:** 2026-12-11
 - **Issue:** [#89](https://github.com/danfma/torpor/issues/89) (milestone MVP 2, "Session
   usability").
@@ -16,7 +17,7 @@
   [#88](https://github.com/danfma/torpor/issues/88) (ADR-0032, read-only entities: the
   `ICriteria.SetReadOnly` and `ISQLQuery.SetReadOnly` members this session accepts as no-ops).
   ADR-0032 no longer gives this session a tracker mode: untracked reads come through the rows seam
-  of Decision 5. This ADR is implemented after both land.
+  of Decision 5. This ADR landed after both (#112, #118).
 - **Diagnostics:** TORP0140 to TORP0144 are reserved for this ADR (Decision 9); none is used by
   its first version.
 - **Builds on:** ADR-0006 (query runtime, transactions, the statement guard), ADR-0009 and
@@ -46,14 +47,16 @@
   `src/Torpor/Sql/Syntax/EntityStatementSyntax.cs`,
   `src/Torpor.Hosting/TorporServiceCollectionExtensions.cs`, `src/Torpor/Diagnostics/*`; ADR-0031 as
   committed on `origin/feat/session-evict` (`41aba5a`) and its implementation there (`6c0c0f0`); `docs/specification.md` §8 item 5.
-  NHibernate and Hibernate behaviour quoted below is from their documentation and from memory of
-  their source unless it is marked **pinned**: a pinned item was observed on NHibernate 5.7.1 by a
+  NHibernate and Hibernate behaviour quoted below is from their documentation and assembly source
+  unless it is marked **pinned**: a pinned item was observed on NHibernate 5.7.1 by a
   reference test of slice 1 (`tests/Torpor.Reference.NHibernate/Stateless/`, 39 tests), and the
-  text says what was seen. Each item marked **to verify** is checked against the named source before
-  the ADR is accepted. The phrases
-  quoted as "documented" (no cascade, collections ignored, data aliasing) are from the
-  stateless-session section of NHibernate's batch-processing chapter, which repeats Hibernate's;
-  their exact wording is **to verify**.
+  text says what was seen. Unpinned NHibernate items noted below as "from the 5.7.1 source" were
+  checked in the NHibernate 5.7.1 assembly and XML documentation rather than executed in a test
+  (and Hibernate 6's `fetch` note in Question 10 stays unverified and rejected). The phrases quoted
+  as "documented" match `NHibernate.IStatelessSession`'s XML documentation ("does not implement
+  transactional write-behind or automatic dirty checking, nor do operations cascade to associated
+  instances. Collections are ignored by a stateless session... vulnerable to data aliasing
+  effects").
 
 ## Context
 
@@ -192,23 +195,24 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
   `TenantMismatchException` of the verification at binding (Decision 2); a cancelled token returns a
   cancelled task and sends nothing.
 - **`Refresh`** re-reads the entity's row into the instance (NHibernate has `Refresh(object)` and
-  `Refresh(object, LockMode)`, **to verify**): `SelectById` (or `SelectByIdLocked`) by
+  `Refresh(object, LockMode)`, from the 5.7.1 source): `SelectById` (or `SelectByIdLocked`) by
   `IdOf(entity)`, then the generated `IEntityPersistence.Refresh`, which overwrites every member
-  but the key and makes a loaded reference forget its target (`EntityRefresh.Full`'s contract,
-  ADR-0023 Amendment 2). Collections are not touched. A missing or invisible row throws
-  `ObjectNotFoundException` (Decision 9). It is how a job re-reads an instance after a
-  `StaleObjectStateException` without a second instance.
+  but the key and keeps a loaded reference's target when the foreign key is unchanged, replacing it
+  with the new unloaded key (or clearing it) only when the foreign key changed (matching
+  `EntityRefresh.Full`'s contract, ADR-0023 Amendment 2). Collections are not touched. A missing or
+  invisible row throws `ObjectNotFoundException` (Decision 9). It is how a job re-reads an instance
+  after a `StaleObjectStateException` without a second instance.
 - **Reads** are `Get` (with an optional `LockMode`), `Query<TEntity>()` returning the same
   `ICriteria<TEntity>`, and native SQL through the same `CreateSQLQuery` and hidden
   `PrepareSQLQuery` seam, so a decorator forwards both exactly as for `ISession`. The interpolated
-  handler gains a second public constructor, `SqlQueryHandler(int, int, IStatelessSession)`: the
+  handler added a second public constructor, `SqlQueryHandler(int, int, IStatelessSession)`: the
   compiler passes the receiver of `[InterpolatedStringHandlerArgument("")]` and picks the
-  constructor by its type (today the only one takes `ISession`, `SqlQueryHandler.cs:73`). Two
-  internal members are typed on `ISession` too: `SqlQueryHandler.Complete(ISession)`
-  (`SqlQueryHandler.cs:185`) and `SqlQuery.IsPreparedBy(ISession)` (`SqlQuery.cs:86`). Both only
-  compare the preparing session by reference with the consuming one, so both take the internal
-  `IQueryOrigin` instead, which `Session` and `StatelessSession` implement (recommended), rather
-  than gaining a stateless overload each.
+  constructor by its type (before slice 3 the only one took `ISession`, `SqlQueryHandler.cs:73`).
+  Two internal members had been typed on `ISession` too: `SqlQueryHandler.Complete(ISession)`
+  (`SqlQueryHandler.cs:185` before slice 3) and `SqlQuery.IsPreparedBy(ISession)` (`SqlQuery.cs:86`
+  before slice 3). Both only compare the preparing session by reference with the consuming one, so
+  slice 3 changed both to take the internal `IQueryOrigin` instead, which `Session` and
+  `StatelessSession` implement, rather than adding a stateless overload to each.
 - **Transactions** are the same `ISessionTransaction`, with the same "one at a time" and
   "refused over a supplied transaction" rules (Decision 3). No `BeginTransaction(IsolationLevel)`,
   which `ISession` does not have either (specification §8 item 6).
@@ -261,8 +265,8 @@ writes, the stateless one writes now and checks the row now; a criteria of one s
 before it runs (`FlushMode.Auto`), the other never does. A method that takes the base type cannot
 rely on any of it, and a base type invites passing a stateless session where a unit of work was
 meant, which compiles and then loses every change made to the instances it returns. NHibernate
-keeps the two interfaces unrelated, apart from `IDisposable` (**to verify**). The query seam the
-two share is internal (`IQueryOrigin`), which is where the sharing belongs.
+keeps the two interfaces unrelated, apart from `IDisposable` (from the 5.7.1 source). The query seam
+the two share is internal (`IQueryOrigin`), which is where the sharing belongs.
 
 ## Decision 2: writes run at once, with no snapshot and no cascade
 
@@ -382,8 +386,8 @@ decided).
 **Rejected: an `Update` of the changed columns only**, from a snapshot the stateless session would
 capture at `Get`. It is exactly the state this session exists not to keep, and an instance the job
 built itself (the common ETL case) has no snapshot anyway. Writing every column is what NHibernate
-does (**to verify**: `StatelessSessionImpl.Update` passes no dirty fields) and what specification
-§8 item 5 states.
+does (from the 5.7.1 source: `StatelessSessionImpl.Update` passes `null` for `dirtyFields`) and
+what specification §8 item 5 states.
 
 **Rejected: cascading inserts and deletes along `Cascade.All`.** A cascade needs to know which
 members are new and which rows exist, which is the unit of work's knowledge. NHibernate's stateless
@@ -459,10 +463,10 @@ callback before commit is empty.
   and PostgreSQL has not aborted the transaction, so leaving it committable is defensible; it is
   not recommended, because a multiple call's stale write comes after writes that did apply, and two
   rules for one exception are a trap.
-- **Implementation:** `ITransactionOwner.TransactionEnded(transaction, committed)` cannot tell an
-  explicit rollback from a failed commit or rollback (both report `committed: false`,
-  `SessionTransaction.End`); it gains a three-valued outcome (committed, rolled back, unknown), and
-  `Session` keeps discarding on the last two.
+- **Implementation:** `ITransactionOwner.TransactionEnded(transaction, committed)` could not tell
+  an explicit rollback from a failed commit or rollback (both reported `committed: false` in
+  `SessionTransaction.End`); it gained a three-valued outcome (committed, rolled back, unknown), and
+  `Session` still discards on the last two.
 
 ## Decision 4: batching, explicit and immediate
 
@@ -528,7 +532,7 @@ this session does not have. Slice 1 built:
 2. **An internal abstract `WriteSource`** in `Torpor.Sessions.Writes`, declaring the four members the
    executions call, all abstract: a source says itself that it checks nothing or returns no version.
    `EntityTracker` derives from it (it derived from nothing but its interfaces before), and its
-   defaults for those three members belong to the tracker, not to the contract. So will
+   defaults for those three members belong to the tracker, not to the contract. So does
    `StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>`, the stateless source, one per
    entity type per stateless session, created from the `EntityModel` (Decision 1) in slice 2.
    `PendingWrite.Tracker` became `PendingWrite.Source`, typed `WriteSource`. `PendingWrite`,
@@ -703,12 +707,17 @@ the text above left open:
   null counter seeded by `InsertMultiple` is not stale for the `UpdateMultiple` that follows it, in the
   same session or in another (pinned by `StatelessConvertedVersionMultipleTests`).
 
-*Built in slice 6 (writes).* The PostgreSQL scenarios of the writes (`StatelessConvertedVersionScenarios`,
-`StatelessTenantScenarios`, `StatelessTransactionScenarios`, beside the two of slices 2 and 4), the
-write allocation tests (`StatelessAllocationTests`: `InsertMultipleAllocatesNoEntry`,
-`SingleInsertIsFlat`, and one for the returned versions) and the write benchmarks
-(`StatelessInsertBenchmarks`, `StatelessUpdateBenchmarks`) are built; the reads and their tests, the
-list benchmark and the status of this ADR wait for slice 3. Two deviations from the test plan:
+*Built in slice 6.* The PostgreSQL scenarios of the writes (`StatelessConvertedVersionScenarios`,
+`StatelessTenantScenarios`, `StatelessTransactionScenarios`, beside the two of slices 2 and 4) and
+the reads (`StatelessReadScenarios`, `StatelessReadLockScenarios`, `StatelessTenantReadScenarios`),
+the allocation tests (`StatelessAllocationTests`: `InsertMultipleAllocatesNoEntry`,
+`SingleInsertIsFlat`, the returned-version pin, and `ListAllocatesNoEntryPerRow` in
+`StatelessAllocationTests.Reads.cs`), the benchmarks (`StatelessInsertBenchmarks`,
+`StatelessUpdateBenchmarks`, `StatelessUpdateLoadedBenchmarks`, and `StatelessListBenchmarks`
+reusing `TorporOrderListings` shared with `ReadOnlyListBenchmarks` and checked by
+`StatelessListVerification`), and the guide and specification updates (`sessions.md`, `queries.md`,
+`diagnostics-reference.md`, `specification.md` §8 item 5) are built. Two deviations from the test
+plan:
 
 - **The NHibernate contender is `NHibernateOrderWrites`, not `NHibernateOrderStore`.** The store's
   mapping keeps the version as a plain property and omits `customer_id`, so its stateless writes would
@@ -717,14 +726,15 @@ list benchmark and the status of this ADR wait for slice 3. Two deviations from 
   `adonet.batch_size` and `adonet.batch_versioned_data`, which NHibernate needs to batch the updates of
   a versioned entity), and the host's `StatelessWriteVerification` proves, before anything is measured
   and only when a run selects these benchmarks, that every contender commits once and checks the
-  version, writes the same row for an insert, and sends one statement per row for an update (the
-  columns of an update differ by API: a stateless session and NHibernate send every updatable one,
-  the tracked session the ones that changed).
-- **The update baseline measures the flush only.** The `ISession` opens its session and loads and
-  changes its orders before the clock starts, as the stateless contenders' instances are built before
-  it, because a stateless `Get` is not on main yet; the memory of tracking is therefore not in its
-  allocation column. A variant that measures load, change and write for every contender needs the
-  reads and belongs to slice 3.
+  version, writes the same row for an insert, and sends one statement per row for an update and for
+  load, change, and update (the columns of an update differ by API: a stateless session and
+  NHibernate send every updatable one, the tracked session the ones that changed).
+- **The update benchmarks are split across two classes.** Instead of measuring load, change, and
+  write inside `StatelessUpdateBenchmarks`, that class isolates only the flush/write phase
+  (`ISession` opens, loads, and changes its orders before the clock starts, as the stateless
+  contenders' instances are pre-loaded), whereas `StatelessUpdateLoadedBenchmarks`
+  (`*StatelessUpdateLoaded*`) opens the session, loads by number, annotates every order, and writes
+  or flushes whole inside the measured call for every contender.
 
 The session and `Session` share their lifecycle in the `SessionLifecycle` struct (begin, dispose, once
 and idempotent, the end of a transaction, the user's transaction, the disposed and discarded flags and
@@ -772,17 +782,17 @@ no identity map, no staging. Where each read path picks it:
   `EntityRows<TEntity, TColumns>`) do not change.
 - **Native SQL: `IEntityRowsSource.EntityRowsOf<TEntity>`** (`IEntityRowsSource.cs:19` before slice 3)
   was where a session said how `AddEntity`'s rows became entities; it returned the concrete tracked
-  `EntityRows<TEntity>` (`Session.cs:694`), which `SqlEntityQuery<TEntity>` stored
-  (`SqlEntityQuery.cs:32`). Recommended: the seam creates the typed entity query instead
-  (`ISQLQuery<TEntity> EntityQueryOf<TEntity>(...)`, called by `SqlQuery.AddEntity`), and the
-  query class takes its rows type as a parameter (`SqlEntityQuery<TEntity, TRows>`), so `Session`
-  returns it over `EntityRows<TEntity>` and `StatelessSession` over `UntrackedRows`.
-- **Criteria and `Get`** reach the tracker directly today, not through that seam:
-  `SessionCriteria` builds `EntityRows<TEntity, OrderedColumns>` over `commands.Tracker`
-  (`SessionCriteria.cs:56-60`), and `EntityById` calls `_tracker.Load` (`EntityById.cs:37`). The
+  `EntityRows<TEntity>` (`Session.cs:694` before slice 3), which `SqlEntityQuery<TEntity>` stored
+  (`SqlEntityQuery.cs:32` before slice 3). Slice 3 changed the seam to create the typed entity query
+  instead (`ISQLQuery<TEntity> EntityQueryOf<TEntity>(...)`, called by `SqlQuery.AddEntity`), and
+  made the query class take its rows type as a parameter (`SqlEntityQuery<TEntity, TRows>`), so
+  `Session` returns it over `EntityRows<TEntity>` and `StatelessSession` over `UntrackedRows`.
+- **Criteria and `Get`** reached the tracker directly before slice 3:
+  `SessionCriteria` built `EntityRows<TEntity, OrderedColumns>` over `commands.Tracker`, and
+  `EntityById` called `_tracker.Load`. Now the
   stateless session reuses the criteria's definition, statements and `FetchingQueryRun`, with its
-  own commands object that supplies the untracked rows, and its own by-identifier materializer over
-  the reader.
+  own commands object (`StatelessCriteriaCommands`) that supplies untracked rows, and its own
+  by-identifier reader (`StatelessRowReader`).
 
 ADR-0032 keeps its tracker mode at `Writable` and `ReadOnly`. Consequences:
 
@@ -1042,7 +1052,7 @@ where there is one):
 | `Fetch` of a collection on its criteria | `InvalidOperationException` | "A stateless session does not fetch collections: '{Owner}.{collection}'. Fetch references only, and read the children with a query of their own." |
 | `Get` or `Refresh` with `LockMode.Force` | `InvalidOperationException` | "LockMode.Force increments the version of an entity a session tracks; a stateless session tracks none. Update the entity instead." |
 | A lock without a transaction of the session | `InvalidOperationException` | `LockTransactionRule`'s existing message |
-| `Refresh` of a missing or invisible row | `ObjectNotFoundException` | a new internal message: "No '{Entity}' with identifier '{id}' exists, or it is not visible to this session: it cannot be refreshed." (today's text speaks of a dangling reference) |
+| `Refresh` of a missing or invisible row | `ObjectNotFoundException` | a dedicated internal message: "No '{Entity}' with identifier '{id}' exists, or it is not visible to this session: it cannot be refreshed." (distinct from the dangling-reference message) |
 | 0 rows on `Update` or `Delete` | `StaleObjectStateException` | the existing message |
 | A tenant set to another tenant | `TenantMismatchException` | the existing messages, with the operations `insert` and `update` added to `TenantOperations` (`delete` exists); the verification when a write is bound names the operation `write binding` (`TenantOperations.WriteBinding`, which the flush uses) |
 | Any call on a faulted session | `InvalidOperationException` | "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, a database call failed inside its supplied transaction, or its transaction ended with an unknown outcome. Dispose it and open a new one." |
@@ -1078,7 +1088,7 @@ where there is one):
    subclass `ObjectNotFoundException`, for a row deleted after the read and for an instance that
    never had one).
 10. **A supplied connection needs its transaction** (ADR-0018): NHibernate's
-    `OpenStatelessSession(DbConnection)` takes a connection alone (**to verify**).
+    `OpenStatelessSession(DbConnection)` takes a connection alone (from the 5.7.1 source).
 11. **Only criteria and native SQL**; no HQL, `QueryOver` or LINQ, as for `ISession`.
 12. **A scoped registration in hosting** (Decision 6); NHibernate has no container integration.
 13. **After a rejected statement, `Commit()` throws.** Inside a transaction, a statement the server
@@ -1152,7 +1162,7 @@ where there is one):
    **Decided** by the owner on 2026-12-11: the recommended default.
 10. **A stateless fetch of one association**: none in the first version (recommended: `Get` of the
     key, or a criteria with `Fetch`), or Hibernate 6's `StatelessSession.fetch(association)`
-    (**to verify**) as `Initialize(owner, association)` on `IStatelessSession`, for references only?
+    (unverified against Hibernate 6; option rejected) as `Initialize(owner, association)` on `IStatelessSession`, for references only?
     **Decided** by the owner on 2026-12-11: the recommended default.
 11. **Streaming reads**: paging only in the first version (recommended: `Take` with keyset or
     `Skip`), or an `IAsyncEnumerable<TEntity>` result on a stateless criteria and native query,
@@ -1254,7 +1264,9 @@ where there is one):
   with and without `SetBatchSize`) through `Contenders/Hibernate/NHibernateOrderStore`. An
   `EndToEnd/StatelessListBenchmarks` reads N = 1000 orders: tracked, read-only (ADR-0032),
   stateless, DTO projection. Filters to run: `*StatelessInsert*`, `*StatelessUpdate*`,
-  `*StatelessList*`; controls `*InsertMany*`, `*UpdateMany*`, `*LoadManyById*`.
+  `*StatelessList*`; controls `*InsertMany*`, `*UpdateMany*`, `*LoadManyById*`. (See Decision 4 for
+  the two deviations built in slice 6, including `NHibernateOrderWrites`, `StatelessUpdateLoadedBenchmarks`,
+  and `*StatelessUpdateLoaded*`.)
 - **Guide**: `sessions.md` (a section "Stateless sessions": when to use one, immediate writes,
   aliasing, with reference equality not guaranteed even within one call, rollback and re-read),
   `queries.md` (the table of query styles gains "stateless: untracked, no lazy collections"), the
@@ -1262,8 +1274,8 @@ where there is one):
 
 ## Slices
 
-This ADR lands after #87 (the internal messages of `LazyInitializationException`) and #88 (the
-`SetReadOnly` members it accepts as no-ops). It no longer waits for a tracker mode of ADR-0032.
+This ADR landed after #87 (the internal messages of `LazyInitializationException`) and #88 (the
+`SetReadOnly` members it accepts as no-ops), without adding a tracker mode to ADR-0032.
 
 1. **Reference tests and the write seam.** The NHibernate reference tests of the test plan;
    `EntityWriter` extracted from the tracker and composed by it, the `WriteSource` base,
@@ -1288,11 +1300,11 @@ This ADR lands after #87 (the internal messages of `LazyInitializationException`
    `UpdateMultiple`, `DeleteMultiple` and their async forms over the seam of slice 1; unit tests per
    `WriteBatching`; two PostgreSQL scenarios (an import of parents then children, and an update with a
    stale row in the middle).
-5. **Hosting.** **Implemented** (see *Built in slice 5* in Decision 6). The regression tests of today's scoped `ISession` tenant resolution first; then the
-   scoped registration and the per-scope tenant holder (caching the resolved tenant, never a
-   failure), which `ISession` now reads too; hosting tests including `ISession` and
-   `IStatelessSession` in the same scope in both orders with one tenant and a single
-   `ResolveTenant` call.
-6. **Proof and documentation.** The PostgreSQL scenarios (JIT and AOT), the allocation tests, the
-   benchmark classes (measured later by the coordinator), the guide pages, and specification §8
-   item 5 marked as designed here.
+5. **Hosting.** **Implemented** (see *Built in slice 5* in Decision 6). The regression tests of
+   pre-holder scoped `ISession` tenant resolution, followed by the scoped registration and the
+   per-scope tenant holder (caching the resolved tenant, never a failure), which `ISession` now reads
+   too; hosting tests including `ISession` and `IStatelessSession` in the same scope in both orders
+   with one tenant and a single `ResolveTenant` call.
+6. **Proof and documentation.** **Implemented** (see *Built in slice 6* in Decision 4). The
+   PostgreSQL scenarios (JIT and AOT), the allocation tests, the benchmark classes (measured later
+   by the coordinator), the guide pages, and specification §8 item 5 marked as implemented here.

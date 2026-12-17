@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Ordering.Benchmarks;
 using Ordering.Domain.Orders;
+using Ordering.Persistence.Orders;
 using Torpor.Sessions;
 
 namespace Torpor.Benchmarks.Contenders;
@@ -107,5 +108,65 @@ public sealed class TorporOrderWrites(SessionFactory sessions)
         await using var session = sessions.OpenStatelessSession();
 
         await session.UpdateMultipleAsync(orders);
+    }
+
+    /// <summary>The unit of work whole cycle: loads by number, annotates every order, and flushes once.</summary>
+    public async Task LoadChangeAndFlushAsync(OrderNumber number)
+    {
+        await using var session = sessions.OpenSession();
+
+        var loaded = await session
+            .Query<Order>()
+            .Where(OrderColumns.Number.Eq(number))
+            .OrderBy(OrderColumns.Id)
+            .ListAsync();
+
+        foreach (var order in loaded)
+        {
+            order.Annotate(OrderNotes.Next(order.Notes));
+        }
+
+        await session.FlushAsync();
+    }
+
+    /// <summary>Stateless whole cycle: loads by number, annotates, and updates one statement per order in one transaction.</summary>
+    public async Task LoadChangeAndUpdateEachAsync(OrderNumber number)
+    {
+        await using var session = sessions.OpenStatelessSession();
+        await using var transaction = await session.BeginTransactionAsync();
+
+        var loaded = await session
+            .Query<Order>()
+            .Where(OrderColumns.Number.Eq(number))
+            .OrderBy(OrderColumns.Id)
+            .ListAsync();
+
+        foreach (var order in loaded)
+        {
+            order.Annotate(OrderNotes.Next(order.Notes));
+
+            await session.UpdateAsync(order);
+        }
+
+        await transaction.CommitAsync();
+    }
+
+    /// <summary>Stateless whole cycle: loads by number, annotates, and sends every update in one multiple call.</summary>
+    public async Task LoadChangeAndUpdateManyAsync(OrderNumber number)
+    {
+        await using var session = sessions.OpenStatelessSession();
+
+        var loaded = await session
+            .Query<Order>()
+            .Where(OrderColumns.Number.Eq(number))
+            .OrderBy(OrderColumns.Id)
+            .ListAsync();
+
+        foreach (var order in loaded)
+        {
+            order.Annotate(OrderNotes.Next(order.Notes));
+        }
+
+        await session.UpdateMultipleAsync((IReadOnlyCollection<Order>)loaded);
     }
 }
