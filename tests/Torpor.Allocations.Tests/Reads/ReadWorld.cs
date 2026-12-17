@@ -51,6 +51,18 @@ internal sealed class ReadWorld
         return _factory.OpenSession();
     }
 
+    /// <summary>Opens a stateless session over a database holding <paramref name="owners"/> orders of <paramref name="children"/> lines each.</summary>
+    /// <param name="owners">The orders the owners' select returns.</param>
+    /// <param name="children">The lines of every order.</param>
+    /// <returns>The stateless session.</returns>
+    public IStatelessSession OpenStatelessSession(int owners, int children)
+    {
+        _owners = owners;
+        _children = children;
+
+        return _factory.OpenStatelessSession();
+    }
+
     private RowSetReader Answer(DbCommand command)
     {
         var text = command.CommandText;

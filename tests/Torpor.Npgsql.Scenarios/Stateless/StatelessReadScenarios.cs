@@ -1,0 +1,671 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Npgsql;
+using Ordering.Domain.Customers;
+using Ordering.Domain.Orders;
+using Ordering.Domain.Pricing;
+using Ordering.Persistence.Orders;
+using Torpor.Npgsql.Scenarios.Database;
+using Torpor.Npgsql.Scenarios.NativeSql.Projections;
+using Torpor.Sessions;
+using Torpor.Sessions.Queries;
+using Torpor.Sessions.Queries.Criteria;
+using Torpor.Testing.Sessions;
+
+namespace Torpor.Npgsql.Scenarios.Stateless;
+
+/// <summary>
+/// Stateless reads against a real PostgreSQL (ADR-0033, Decisions 3 and 5): <c>Get</c> and
+/// <c>Refresh</c> (including <c>xmin</c> and counter versions, unloaded references, and detached
+/// collections), <c>Query</c> and <c>CreateSQLQuery</c> (entity hydration, scalars, DTO projections,
+/// and join duplicate rows in <c>List</c> vs <c>UniqueResult</c>), keyset-paged updates with
+/// <c>UpdateMultiple</c>, batched reference <c>Fetch</c> for one and several keys, and reads after a
+/// rollback. A suite inherits these scenarios with <c>[InheritsTests]</c> and supplies the
+/// database, so they run under JIT and Native AOT.
+/// </summary>
+public abstract class StatelessReadScenarios(ScenarioDatabase database)
+{
+    private static readonly ResultTransformer<OrderSummary> Summaries =
+        Transformers.AliasToBean<OrderSummary>();
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GetAndRefreshHydrateFreshUntrackedInstancesAndReloadDatabaseChanges(
+        SessionApi api
+    )
+    {
+        var customer = new Customer(CustomerId.From(Guid.NewGuid()), "Ana Initial");
+        var order = NewOrder($"STATELESS-GET-{Guid.NewGuid():N}", 99.9m, "initial notes");
+
+        order.PlaceFor(customer);
+        order.AddLine(new OrderLine(Guid.NewGuid(), "widget", 2));
+
+        await using (var seeder = NpgsqlScenario.Open(database))
+        await using (var seed = seeder.Factory.OpenSession())
+        {
+            seed.Add(customer);
+            seed.Add(order);
+            await seed.Flush(api);
+        }
+
+        await using var scenario = NpgsqlScenario.Open(database);
+        await using var session = scenario.Factory.OpenStatelessSession();
+
+        var first = await session.Get<Order, OrderId>(api, order.Id);
+        var second = await session.Get<Order, OrderId>(api, order.Id);
+
+        await Assert.That(first).IsNotNull();
+        await Assert.That(second).IsNotNull();
+        await Assert.That(first).IsNotSameReferenceAs(second);
+        await Assert.That(first!.Id).IsEqualTo(order.Id);
+        await Assert.That(first.Number).IsEqualTo(order.Number);
+        await Assert.That(first.Status).IsEqualTo(OrderStatus.Draft);
+        await Assert.That(first.Notes).IsEqualTo("initial notes");
+        await Assert.That(first.Total).IsEqualTo(Money.From(99.9m, CurrencyCode.From("BRL")));
+        await Assert.That(first.Version).IsEqualTo(0);
+
+        // Many-to-one reference stays unloaded with only its key; zero customer query was sent.
+        await Assert.That(first.Customer.HasValue).IsTrue();
+        await Assert.That(first.Customer.IsLoaded).IsFalse();
+        await Assert.That(first.Customer.Key).IsEqualTo(customer.Id);
+
+        // Collection field holds a detached bag whose read or Add throws LazyInitializationException.
+        var lazyRead = await Assert
+            .That(() => first.Lines.Count())
+            .Throws<LazyInitializationException>();
+
+        await Assert.That(lazyRead!.Message).Contains("stateless session");
+        await Assert.That(scenario.Statements).DoesNotContain("customers");
+        await Assert
+            .That(await session.Get<Order, OrderId>(api, OrderId.From(Guid.NewGuid())))
+            .IsNull();
+
+        var loadedCustomer = await session.Get<Customer, CustomerId>(api, customer.Id);
+
+        await Assert.That(loadedCustomer).IsNotNull();
+        await Assert.That(loadedCustomer!.Name).IsEqualTo("Ana Initial");
+
+        var initialXmin = loadedCustomer.RowVersion;
+
+        await Assert.That(initialXmin).IsNotEqualTo(0u);
+
+        // External updates happen behind the stateless session's back.
+        await ExecuteAsync(
+            "UPDATE orders SET notes = $1, version = version + 1 WHERE id = $2",
+            "updated notes",
+            order.Id.Value
+        );
+
+        await ExecuteAsync(
+            "UPDATE customers SET name = $1 WHERE id = $2",
+            "Ana Updated",
+            customer.Id.Value
+        );
+
+        await session.Refresh(api, first);
+
+        await Assert.That(first.Notes).IsEqualTo("updated notes");
+        await Assert.That(first.Version).IsEqualTo(1);
+        await Assert.That(second!.Notes).IsEqualTo("initial notes");
+        await Assert.That(second.Version).IsEqualTo(0);
+
+        await session.Refresh(api, loadedCustomer);
+
+        await Assert.That(loadedCustomer.Name).IsEqualTo("Ana Updated");
+        await Assert.That(loadedCustomer.RowVersion).IsNotEqualTo(initialXmin);
+
+        // Refresh of a deleted row fails without corrupting the instance or faulting the session.
+        await ExecuteAsync("DELETE FROM order_lines WHERE order_id = $1", order.Id.Value);
+        await scenario.Orders.DeleteAsync(order.Id.Value);
+
+        await Assert
+            .That(async () => await session.Refresh(api, first))
+            .Throws<ObjectNotFoundException>()
+            .WithMessageContaining("cannot be refreshed");
+
+        await Assert.That(first.Notes).IsEqualTo("updated notes");
+        await Assert.That(first.Version).IsEqualTo(1);
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task QueryAndCreateSqlQueryFilterOrderCountAndProjectUntrackedRows(SessionApi api)
+    {
+        var prefix = $"SQL-QUERY-{Guid.NewGuid():N}";
+        var seeded = new[]
+        {
+            NewOrder($"{prefix}-1", 10m, "alpha"),
+            NewOrder($"{prefix}-2", 20m, "beta"),
+            NewOrder($"{prefix}-3", 30m, null),
+        };
+        var ids = seeded.Select(order => order.Id).ToArray();
+
+        await using (var seeder = NpgsqlScenario.Open(database))
+        await using (var seed = seeder.Factory.OpenSession())
+        {
+            foreach (var order in seeded)
+            {
+                seed.Add(order);
+            }
+
+            await seed.Flush(api);
+        }
+
+        await using var scenario = NpgsqlScenario.Open(database);
+        await using var session = scenario.Factory.OpenStatelessSession();
+
+        var ordered = session
+            .Query<Order>()
+            .Where(OrderColumns.Id.In(ids))
+            .OrderBy(OrderColumns.TotalAmount);
+
+        var listed = await List(ordered, api);
+
+        await Assert.That(listed.Select(order => order.Id).SequenceEqual(ids)).IsTrue();
+        await Assert.That(listed[0].Notes).IsEqualTo("alpha");
+        await Assert.That(listed[1].Notes).IsEqualTo("beta");
+        await Assert.That(listed[2].Notes).IsNull();
+
+        await Assert.That(await Count(ordered, api)).IsEqualTo(3L);
+
+        var page = await List(ordered.Skip(1).Take(2), api);
+
+        await Assert.That(page.Select(order => order.Id).SequenceEqual(ids.Skip(1))).IsTrue();
+
+        var readOnlyAlias = await List(ordered.SetReadOnly(true), api);
+
+        await Assert.That(readOnlyAlias.Select(order => order.Id).SequenceEqual(ids)).IsTrue();
+
+        var single = await UniqueResult(
+            session.Query<Order>().Where(OrderColumns.Id.Eq(ids[1])),
+            api
+        );
+
+        await Assert.That(single).IsNotNull();
+        await Assert.That(single!.Id).IsEqualTo(ids[1]);
+        await Assert.That(single).IsNotSameReferenceAs(listed[1]);
+
+        await Assert
+            .That(
+                await UniqueResult(
+                    session.Query<Order>().Where(OrderColumns.Id.Eq(OrderId.From(Guid.NewGuid()))),
+                    api
+                )
+            )
+            .IsNull();
+
+        await Assert
+            .That(async () => await UniqueResult(ordered, api))
+            .Throws<NonUniqueResultException>();
+
+        await Assert
+            .That(() => session.Query<Order>().Fetch(OrderAssociations.Lines))
+            .Throws<InvalidOperationException>();
+
+        // Native SQL entity list returns fresh instances in SQL order.
+        var (id0, id1, id2) = (ids[0].Value, ids[1].Value, ids[2].Value);
+
+        var nativeList = await session
+            .CreateSQLQuery(
+                $"SELECT * FROM orders WHERE id IN ({id0}, {id1}, {id2}) ORDER BY total_amount"
+            )
+            .AddEntity<Order>()
+            .List(api);
+
+        await Assert.That(nativeList.Select(order => order.Id).SequenceEqual(ids)).IsTrue();
+        await Assert.That(nativeList[0]).IsNotSameReferenceAs(listed[0]);
+
+        var nativeSingle = await session
+            .CreateSQLQuery($"SELECT * FROM orders WHERE id = {id1}")
+            .AddEntity<Order>()
+            .UniqueResult(api);
+
+        await Assert.That(nativeSingle!.Id).IsEqualTo(ids[1]);
+
+        var nativeMissing = await session
+            .CreateSQLQuery($"SELECT * FROM orders WHERE id = {Guid.NewGuid()}")
+            .AddEntity<Order>()
+            .UniqueResult(api);
+
+        await Assert.That(nativeMissing).IsNull();
+
+        var scalarCount = await session
+            .CreateSQLQuery($"SELECT count(*) FROM orders WHERE id IN ({id0}, {id1}, {id2})")
+            .UniqueResult<long>(api);
+
+        await Assert.That(scalarCount).IsEqualTo(3L);
+
+        var summaries = await session
+            .CreateSQLQuery(
+                $"SELECT id, number, status, notes, placed_at, total_amount FROM orders WHERE id IN ({id0}, {id1}, {id2}) ORDER BY total_amount"
+            )
+            .SetResultTransformer(Summaries)
+            .List(api);
+
+        await Assert
+            .That(summaries.Select(summary => summary.Id).SequenceEqual([id0, id1, id2]))
+            .IsTrue();
+        await Assert.That(summaries[0].Notes).IsEqualTo("alpha");
+        await Assert.That(summaries[2].TotalAmount).IsEqualTo(30m);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task UniqueResultOverAJoinThatRepeatsTheEntityReturnsTheFirstInstanceWhileListReturnsDistinctOnes(
+        SessionApi api
+    )
+    {
+        var prefix = $"JOIN-{Guid.NewGuid():N}";
+        var first = NewOrder($"{prefix}-1", 10m, "with three lines");
+        var second = NewOrder($"{prefix}-2", 20m, "with one line");
+
+        first.AddLine(new OrderLine(Guid.NewGuid(), "line-a", 1));
+        first.AddLine(new OrderLine(Guid.NewGuid(), "line-b", 2));
+        first.AddLine(new OrderLine(Guid.NewGuid(), "line-c", 3));
+        second.AddLine(new OrderLine(Guid.NewGuid(), "other-line", 1));
+
+        await using (var seeder = NpgsqlScenario.Open(database))
+        await using (var seed = seeder.Factory.OpenSession())
+        {
+            seed.Add(first);
+            seed.Add(second);
+            await seed.Flush(api);
+        }
+
+        await using var scenario = NpgsqlScenario.Open(database);
+        await using var session = scenario.Factory.OpenStatelessSession();
+
+        // With no session cache, List() hydrates a fresh instance per row, while UniqueResult()
+        // checks identifiers and accepts repeated rows of the same entity.
+        var rows = await session
+            .CreateSQLQuery(
+                $"SELECT o.* FROM orders o JOIN order_lines l ON l.order_id = o.id WHERE o.id = {first.Id.Value} ORDER BY l.description"
+            )
+            .AddEntity<Order>()
+            .List(api);
+
+        await Assert.That(rows.Count).IsEqualTo(3);
+        await Assert.That(rows.All(row => row.Id == first.Id)).IsTrue();
+        await Assert.That(rows[0]).IsNotSameReferenceAs(rows[1]);
+        await Assert.That(rows[1]).IsNotSameReferenceAs(rows[2]);
+        await Assert.That(rows[0]).IsNotSameReferenceAs(rows[2]);
+
+        var unique = await session
+            .CreateSQLQuery(
+                $"SELECT o.* FROM orders o JOIN order_lines l ON l.order_id = o.id WHERE o.id = {first.Id.Value} ORDER BY l.description"
+            )
+            .AddEntity<Order>()
+            .UniqueResult(api);
+
+        await Assert.That(unique).IsNotNull();
+        await Assert.That(unique!.Id).IsEqualTo(first.Id);
+
+        await Assert
+            .That(async () =>
+                await session
+                    .CreateSQLQuery(
+                        $"SELECT o.* FROM orders o JOIN order_lines l ON l.order_id = o.id WHERE o.id IN ({first.Id.Value}, {second.Id.Value}) ORDER BY o.total_amount, l.description"
+                    )
+                    .AddEntity<Order>()
+                    .UniqueResult(api)
+            )
+            .Throws<NonUniqueResultException>();
+
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task KeysetPagedReadAndUpdateMultipleUpdatesEveryRowAcrossPages(SessionApi api)
+    {
+        var prefix = $"KEYSET-{Guid.NewGuid():N}";
+        var orders = Enumerable
+            .Range(0, 7)
+            .Select(index => NewOrder($"{prefix}-{index:D2}", (index + 1) * 10m, "pending"))
+            .ToArray();
+        var ids = orders.Select(order => order.Id).ToArray();
+
+        await using (var seeder = NpgsqlScenario.Open(database))
+        await using (var seed = seeder.Factory.OpenSession())
+        {
+            foreach (var order in orders)
+            {
+                seed.Add(order);
+            }
+
+            await seed.Flush(api);
+        }
+
+        const int pageSize = 3;
+        var pageSizes = new List<int>();
+        var visited = new List<OrderId>();
+        OrderNumber? cursor = null;
+
+        await using var scenario = NpgsqlScenario.Open(database);
+
+        await using (var session = scenario.Factory.OpenStatelessSession())
+        {
+            while (true)
+            {
+                var query = session.Query<Order>().Where(OrderColumns.Id.In(ids));
+
+                if (cursor is { } after)
+                {
+                    query = query.Where(OrderColumns.Number.Gt(after));
+                }
+
+                var page = await List(query.OrderBy(OrderColumns.Number).Take(pageSize), api);
+
+                if (page.Count == 0)
+                {
+                    break;
+                }
+
+                pageSizes.Add(page.Count);
+                visited.AddRange(page.Select(order => order.Id));
+
+                foreach (var order in page)
+                {
+                    order.Annotate($"processed-{order.Number.Value}");
+                }
+
+                await session.UpdateMultiple(api, (IReadOnlyCollection<Order>)page);
+
+                cursor = page[^1].Number;
+            }
+
+            await Assert.That(session.State).IsEqualTo(SessionState.Open);
+        }
+
+        await Assert.That(pageSizes.SequenceEqual([3, 3, 1])).IsTrue();
+        await Assert.That(visited.SequenceEqual(ids)).IsTrue();
+
+        foreach (var order in orders)
+        {
+            var stored = (await scenario.Orders.FindAsync(order.Id.Value))!;
+
+            await Assert.That(stored.Notes).IsEqualTo($"processed-{order.Number.Value}");
+            await Assert.That(stored.Version).IsEqualTo(1);
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task FetchLoadsOneReferenceKeyAndSeveralReferenceKeysWithoutNPlusOne(
+        SessionApi api
+    )
+    {
+        var prefix = $"FETCH-{Guid.NewGuid():N}";
+        var c1 = new Customer(CustomerId.From(Guid.NewGuid()), "Customer One");
+        var c2 = new Customer(CustomerId.From(Guid.NewGuid()), "Customer Two");
+        var c3 = new Customer(CustomerId.From(Guid.NewGuid()), "Customer Three");
+
+        var o0 = NewOrder($"{prefix}-0", 10m, "c1-a");
+        var o1 = NewOrder($"{prefix}-1", 20m, "c1-b");
+        var o2 = NewOrder($"{prefix}-2", 30m, "no-customer");
+        var o3 = NewOrder($"{prefix}-3", 40m, "c2");
+        var o4 = NewOrder($"{prefix}-4", 50m, "c3");
+
+        o0.PlaceFor(c1);
+        o1.PlaceFor(c1);
+        o3.PlaceFor(c2);
+        o4.PlaceFor(c3);
+
+        await using (var seeder = NpgsqlScenario.Open(database))
+        await using (var seed = seeder.Factory.OpenSession())
+        {
+            seed.Add(c1);
+            seed.Add(c2);
+            seed.Add(c3);
+            seed.Add(o0);
+            seed.Add(o1);
+            seed.Add(o2);
+            seed.Add(o3);
+            seed.Add(o4);
+            await seed.Flush(api);
+        }
+
+        // One distinct customer key shared across two orders plus a null reference.
+        Customer loadedFromFirstCall;
+
+        await using (var oneKeyScenario = NpgsqlScenario.Open(database))
+        await using (var session = oneKeyScenario.Factory.OpenStatelessSession())
+        {
+            var subset = await List(
+                session
+                    .Query<Order>()
+                    .Where(OrderColumns.Id.In(o0.Id, o1.Id, o2.Id))
+                    .OrderBy(OrderColumns.Number)
+                    .Fetch(OrderAssociations.Customer),
+                api
+            );
+
+            await Assert
+                .That(subset.Select(order => order.Id).SequenceEqual([o0.Id, o1.Id, o2.Id]))
+                .IsTrue();
+            await Assert.That(subset[0].Customer.IsLoaded).IsTrue();
+            await Assert.That(subset[1].Customer.IsLoaded).IsTrue();
+            await Assert.That(subset[0].Customer.Target.Id).IsEqualTo(c1.Id);
+            await Assert.That(subset[0].Customer.Target.Name).IsEqualTo("Customer One");
+            await Assert
+                .That(subset[0].Customer.Target)
+                .IsSameReferenceAs(subset[1].Customer.Target);
+            await Assert.That(subset[2].Customer.HasValue).IsFalse();
+
+            loadedFromFirstCall = subset[0].Customer.Target;
+
+            var statements = oneKeyScenario.Statements.Split(
+                '\n',
+                StringSplitOptions.RemoveEmptyEntries
+            );
+
+            await Assert.That(statements.Length).IsEqualTo(2);
+            await Assert.That(statements[0]).Contains("FROM \"orders\"");
+            await Assert.That(statements[1]).Contains("FROM \"customers\"");
+        }
+
+        // Several distinct customer keys fetched together in one batched round trip.
+        await using var manyKeysScenario = NpgsqlScenario.Open(database);
+        await using var session2 = manyKeysScenario.Factory.OpenStatelessSession();
+
+        var all = await List(
+            session2
+                .Query<Order>()
+                .Where(OrderColumns.Id.In(o0.Id, o1.Id, o3.Id, o4.Id))
+                .OrderBy(OrderColumns.Number)
+                .Fetch(OrderAssociations.Customer),
+            api
+        );
+
+        await Assert
+            .That(all.Select(order => order.Id).SequenceEqual([o0.Id, o1.Id, o3.Id, o4.Id]))
+            .IsTrue();
+        await Assert.That(all.All(order => order.Customer.IsLoaded)).IsTrue();
+        await Assert.That(all[0].Customer.Target.Name).IsEqualTo("Customer One");
+        await Assert.That(all[2].Customer.Target.Name).IsEqualTo("Customer Two");
+        await Assert.That(all[3].Customer.Target.Name).IsEqualTo("Customer Three");
+        await Assert.That(all[0].Customer.Target).IsSameReferenceAs(all[1].Customer.Target);
+        await Assert.That(all[0].Customer.Target).IsNotSameReferenceAs(loadedFromFirstCall);
+
+        var batchStatements = manyKeysScenario.Statements.Split(
+            '\n',
+            StringSplitOptions.RemoveEmptyEntries
+        );
+
+        await Assert.That(batchStatements.Length).IsEqualTo(2);
+        await Assert.That(batchStatements[0]).Contains("FROM \"orders\"");
+        await Assert.That(batchStatements[1]).Contains("FROM \"customers\"");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AReadAfterARollbackSeesOnlyCommittedStateAndRestoresStaleInstances(
+        SessionApi api
+    )
+    {
+        var orderId = OrderId.From(Guid.NewGuid());
+        var customerId = CustomerId.From(Guid.NewGuid());
+        var order = new Order(
+            orderId,
+            OrderNumber.From($"ROLLBACK-{Guid.NewGuid():N}"),
+            Money.From(50m, CurrencyCode.From("BRL"))
+        );
+        var customer = new Customer(customerId, "original customer");
+
+        order.Annotate("original notes");
+
+        await using (var seeder = NpgsqlScenario.Open(database))
+        await using (var seed = seeder.Factory.OpenSession())
+        {
+            seed.Add(customer);
+            seed.Add(order);
+            await seed.Flush(api);
+        }
+
+        await using var scenario = NpgsqlScenario.Open(database);
+        await using var session = scenario.Factory.OpenStatelessSession();
+
+        var trackedOrder = (await session.Get<Order, OrderId>(api, orderId))!;
+        var trackedCustomer = (await session.Get<Customer, CustomerId>(api, customerId))!;
+        var committedXmin = trackedCustomer.RowVersion;
+
+        var ephemeral = NewOrder($"EPHEMERAL-{Guid.NewGuid():N}", 75m, "never committed");
+
+        var transaction = await session.Begin(api);
+
+        await session.Insert(api, ephemeral);
+
+        trackedOrder.Annotate("uncommitted notes");
+        await session.Update(api, trackedOrder);
+
+        trackedCustomer.Rename("uncommitted customer");
+        await session.Update(api, trackedCustomer);
+
+        // Inside the transaction, reads see the uncommitted writes.
+        var insideOrder = await session.Get<Order, OrderId>(api, orderId);
+        var insideCustomer = await session.Get<Customer, CustomerId>(api, customerId);
+        var insideEphemeral = await session.Get<Order, OrderId>(api, ephemeral.Id);
+
+        await Assert.That(insideOrder!.Notes).IsEqualTo("uncommitted notes");
+        await Assert.That(insideCustomer!.Name).IsEqualTo("uncommitted customer");
+        await Assert.That(insideEphemeral).IsNotNull();
+
+        await Rollback(transaction, api);
+
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+
+        // After rollback, the database holds only committed rows, while the instances written in the
+        // rolled-back transaction still carry the uncommitted versions and must be refreshed.
+        await Assert.That(await session.Get<Order, OrderId>(api, ephemeral.Id)).IsNull();
+        await Assert
+            .That(await Count(session.Query<Order>().Where(OrderColumns.Id.Eq(ephemeral.Id)), api))
+            .IsEqualTo(0L);
+        await Assert
+            .That(async () => await session.Refresh(api, ephemeral))
+            .Throws<ObjectNotFoundException>();
+
+        await Assert.That(trackedOrder.Version).IsEqualTo(1);
+        await Assert.That(trackedCustomer.RowVersion).IsNotEqualTo(committedXmin);
+
+        await Assert
+            .That(async () => await session.Update(api, trackedOrder))
+            .Throws<StaleObjectStateException>();
+        await Assert
+            .That(async () => await session.Update(api, trackedCustomer))
+            .Throws<StaleObjectStateException>();
+
+        var committedOrder = await session.Get<Order, OrderId>(api, orderId);
+        var committedCustomer = await session.Get<Customer, CustomerId>(api, customerId);
+
+        await Assert.That(committedOrder!.Notes).IsEqualTo("original notes");
+        await Assert.That(committedOrder.Version).IsEqualTo(0);
+        await Assert.That(committedCustomer!.Name).IsEqualTo("original customer");
+        await Assert.That(committedCustomer.RowVersion).IsEqualTo(committedXmin);
+
+        await session.Refresh(api, trackedOrder);
+        await session.Refresh(api, trackedCustomer);
+
+        await Assert.That(trackedOrder.Notes).IsEqualTo("original notes");
+        await Assert.That(trackedOrder.Version).IsEqualTo(0);
+        await Assert.That(trackedCustomer.Name).IsEqualTo("original customer");
+        await Assert.That(trackedCustomer.RowVersion).IsEqualTo(committedXmin);
+
+        trackedOrder.Annotate("after rollback");
+        trackedCustomer.Rename("after rollback customer");
+
+        await session.Update(api, trackedOrder);
+        await session.Update(api, trackedCustomer);
+
+        var reloaded = await session.Get<Order, OrderId>(api, orderId);
+
+        await Assert.That(reloaded!.Notes).IsEqualTo("after rollback");
+        await Assert.That(reloaded.Version).IsEqualTo(1);
+    }
+
+    private static Order NewOrder(string number, decimal amount, string? notes)
+    {
+        var order = new Order(
+            OrderId.From(Guid.NewGuid()),
+            OrderNumber.From(number),
+            Money.From(amount, CurrencyCode.From("BRL"))
+        );
+
+        if (notes is not null)
+        {
+            order.Annotate(notes);
+        }
+
+        return order;
+    }
+
+    private static async ValueTask<IList<TEntity>> List<TEntity>(
+        ICriteria<TEntity> criteria,
+        SessionApi api
+    )
+        where TEntity : class =>
+        api == SessionApi.Sync ? criteria.List() : await criteria.ListAsync();
+
+    private static async ValueTask<TEntity?> UniqueResult<TEntity>(
+        ICriteria<TEntity> criteria,
+        SessionApi api
+    )
+        where TEntity : class =>
+        api == SessionApi.Sync ? criteria.UniqueResult() : await criteria.UniqueResultAsync();
+
+    private static async ValueTask<long> Count<TEntity>(ICriteria<TEntity> criteria, SessionApi api)
+        where TEntity : class =>
+        api == SessionApi.Sync ? criteria.Count() : await criteria.CountAsync();
+
+    private static async ValueTask Rollback(ISessionTransaction transaction, SessionApi api)
+    {
+        if (api == SessionApi.Sync)
+        {
+            transaction.Rollback();
+        }
+        else
+        {
+            await transaction.RollbackAsync();
+        }
+    }
+
+    private async Task ExecuteAsync(string sql, params object[] parameters)
+    {
+        await using var command = database.DataSource.CreateCommand(sql);
+
+        foreach (var parameter in parameters)
+        {
+            command.Parameters.Add(new NpgsqlParameter { Value = parameter });
+        }
+
+        await command.ExecuteNonQueryAsync();
+    }
+}
