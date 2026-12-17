@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Npgsql;
 using Ordering.Benchmarks;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
@@ -15,7 +16,7 @@ namespace Torpor.Benchmarks.Contenders;
 /// ready, so the measured work is the write; each sends one statement per row and commits once. The
 /// unit of work sends the columns that changed, a stateless session every updatable one.
 /// </summary>
-public sealed class TorporOrderWrites(SessionFactory sessions)
+public sealed class TorporOrderWrites(SessionFactory sessions, NpgsqlDataSource dataSource)
 {
     /// <summary>The unit of work: tracks every order with <c>Add</c> and writes them with one flush.</summary>
     public async Task AddAndFlushAsync(IReadOnlyList<Order> orders)
@@ -110,6 +111,10 @@ public sealed class TorporOrderWrites(SessionFactory sessions)
         await session.UpdateMultipleAsync(orders);
     }
 
+    /// <summary>Spike contender: every order in one <c>UPDATE ... FROM unnest(...)</c> statement.</summary>
+    public Task UpdateUnnestAsync(IReadOnlyList<Order> orders) =>
+        UnnestOrderUpdate.UpdateAsync(dataSource, orders);
+
     /// <summary>The unit of work whole cycle: loads by number, annotates every order, and flushes once.</summary>
     public async Task LoadChangeAndFlushAsync(OrderNumber number)
     {
@@ -168,5 +173,41 @@ public sealed class TorporOrderWrites(SessionFactory sessions)
         }
 
         await session.UpdateMultipleAsync((IReadOnlyCollection<Order>)loaded);
+    }
+
+    /// <summary>Spike whole cycle: loads by number through a stateless session on one connection and transaction, annotates, and updates via <c>unnest</c>.</summary>
+    public async Task LoadChangeAndUpdateUnnestAsync(OrderNumber number)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        List<Order> loaded;
+
+        await using (
+            var session = sessions
+                .WithOptions()
+                .Connection(connection)
+                .Transaction(transaction)
+                .OpenStatelessSession()
+        )
+        {
+            loaded =
+                (List<Order>)
+                    await session
+                        .Query<Order>()
+                        .Where(OrderColumns.Number.Eq(number))
+                        .OrderBy(OrderColumns.Id)
+                        .ListAsync();
+        }
+
+        foreach (var order in loaded)
+        {
+            order.Annotate(OrderNotes.Next(order.Notes));
+        }
+
+        await UnnestOrderUpdate.ExecuteInTransactionAsync(connection, transaction, loaded);
+        await transaction.CommitAsync();
+
+        UnnestOrderUpdate.AdvanceVersions(loaded);
     }
 }

@@ -82,7 +82,7 @@ public sealed class OrderStores : IDisposable
             );
 
             TorporLoading = new TorporLoading(sessions);
-            TorporWrites = new TorporOrderWrites(sessions);
+            TorporWrites = new TorporOrderWrites(sessions, source);
 
             // Its own factory: a catalog with one more entity would add a tracker slot to every
             // session of the order rows, which earlier notes measured without it.

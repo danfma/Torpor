@@ -80,6 +80,11 @@ public static class StatelessWriteVerification
         {
             foreach (var contender in contenders)
             {
+                if (contender.Insert is null)
+                {
+                    continue;
+                }
+
                 await VerifyInsertAsync(contender, dataSource, connectionString);
                 await VerifyInsertIsAllOrNothingAsync(contender, dataSource, connectionString);
             }
@@ -126,7 +131,7 @@ public static class StatelessWriteVerification
 
         var orders = OrdersWithACustomer(Count);
 
-        await contender.Insert(orders);
+        await contender.Insert!(orders);
 
         await ExpectRowsAsync(
             contender,
@@ -159,7 +164,7 @@ public static class StatelessWriteVerification
         await ExpectFailureAsync(
             contender,
             "an insert whose last statement repeats a key",
-            () => contender.Insert(orders),
+            () => contender.Insert!(orders),
             IsUniqueViolation
         );
 
@@ -197,10 +202,12 @@ public static class StatelessWriteVerification
 
         ExpectBatching(contender, contender.Prepared() - prepared, "an update");
 
-        if (updates != Count)
+        var expectedUpdates = contender.ExpectedUpdates ?? Count;
+
+        if (updates != expectedUpdates)
         {
             throw new InvalidOperationException(
-                $"{contender.Library} sent {updates} UPDATE statement(s) for {Count} changed orders (expected {Count})."
+                $"{contender.Library} sent {updates} UPDATE statement(s) for {Count} changed orders (expected {expectedUpdates})."
             );
         }
 
@@ -213,7 +220,7 @@ public static class StatelessWriteVerification
         );
 
         Console.WriteLine(
-            $"// Verified: {contender.Library} sends {Count} UPDATEs that write {(contender.SendsEveryColumn ? "every updatable column" : "the changed columns")} and advance the version"
+            $"// Verified: {contender.Library} sends {updates} UPDATE(s) that write {(contender.SendsEveryColumn ? "every updatable column" : "the changed columns")} and advance the version"
         );
     }
 
@@ -249,10 +256,12 @@ public static class StatelessWriteVerification
             );
         }
 
-        if (updates != Count)
+        var expectedUpdates = contender.ExpectedUpdates ?? Count;
+
+        if (updates != expectedUpdates)
         {
             throw new InvalidOperationException(
-                $"{contender.Library} sent {updates} UPDATE statement(s) for {Count} loaded orders (expected {Count})."
+                $"{contender.Library} sent {updates} UPDATE statement(s) for {Count} loaded orders (expected {expectedUpdates})."
             );
         }
 
@@ -265,7 +274,7 @@ public static class StatelessWriteVerification
         );
 
         Console.WriteLine(
-            $"// Verified: {contender.Library} loads {Count} orders in 1 statement besides the UPDATEs, changes them, and sends {Count} UPDATEs in 1 transaction"
+            $"// Verified: {contender.Library} loads {Count} orders in 1 statement besides the UPDATEs, changes them, and sends {updates} UPDATE(s) in 1 transaction"
         );
     }
 
@@ -295,7 +304,9 @@ public static class StatelessWriteVerification
             await command.ExecuteNonQueryAsync();
         }
 
-        await ExpectFailureAsync(contender, "an update of a stale row", run, contender.IsStale);
+        await ExpectFailureAsync(contender, "an update of a stale row", run, failure =>
+            contender.IsStaleForOrder(failure, orders[Count / 2].Id)
+        );
 
         var changed = await CountAsync(
             dataSource,
@@ -522,6 +533,21 @@ public static class StatelessWriteVerification
                 SelectsTotal: () => statements.Statements,
                 SelectsDeltaIncludesUpdates: true
             ),
+            new(
+                "Torpor stateless, unnest (spike)",
+                null,
+                Changed(torpor.UpdateUnnestAsync),
+                torpor.LoadChangeAndUpdateUnnestAsync,
+                InsertedVersion: 0,
+                SendsEveryColumn: true,
+                IsStale: (failure, expectedId) =>
+                    failure is Torpor.Sessions.StaleObjectStateException stale
+                    && stale.EntityType == typeof(Order)
+                    && stale.Identifier.Equals(expectedId),
+                ExpectedUpdates: 1,
+                SelectsTotal: () => statements.Statements,
+                SelectsDeltaIncludesUpdates: true
+            ),
             NHibernate("NHibernate stateless", stores.NHibernateStateless, Batching.OneByOne),
             NHibernate(
                 "NHibernate stateless, batched",
@@ -545,14 +571,14 @@ public static class StatelessWriteVerification
             writes.LoadChangeAndUpdateAsync,
             InsertedVersion: 1,
             SendsEveryColumn: true,
-            IsStale: failure => failure is NHibernate.StaleStateException,
+            IsStale: (failure, _) => failure is NHibernate.StaleStateException,
             Batches: batches,
             PreparedStatements: () => writes.PreparedStatements,
             SelectsTotal: () => writes.ExecutedQueries,
             SelectsDeltaIncludesUpdates: false
         );
 
-    private static bool IsTorporStale(Exception failure) =>
+    private static bool IsTorporStale(Exception failure, OrderId _) =>
         failure is Torpor.Sessions.StaleObjectStateException;
 
     /// <summary>The preparation of a stateless update: the orders change in memory, and the write is what runs.</summary>
@@ -571,18 +597,22 @@ public static class StatelessWriteVerification
 
     private sealed record Contender(
         string Library,
-        Func<IReadOnlyList<Order>, Task> Insert,
+        Func<IReadOnlyList<Order>, Task>? Insert,
         Func<IReadOnlyList<Order>, Task<Func<Task>>> PrepareUpdate,
         Func<OrderNumber, Task> LoadAndUpdate,
         int InsertedVersion,
         bool SendsEveryColumn,
-        Func<Exception, bool> IsStale,
+        Func<Exception, OrderId, bool> IsStale,
+        int? ExpectedUpdates = null,
         Batching Batches = Batching.Unchecked,
         Func<long>? PreparedStatements = null,
         Func<long>? SelectsTotal = null,
         bool SelectsDeltaIncludesUpdates = false
     )
     {
+        public bool IsStaleForOrder(Exception failure, OrderId expectedId) =>
+            IsStale(failure, expectedId);
+
         public long Prepared() => PreparedStatements?.Invoke() ?? 0;
 
         public long ReadSelectsTotal() => SelectsTotal?.Invoke() ?? 0;

@@ -12,6 +12,9 @@ namespace Torpor.Benchmarks.EndToEnd;
 /// </summary>
 public class StatelessInsertBenchmarks : StatelessWriteBenchmarks
 {
+    [Params(1_000, 10_000)]
+    public override int Count { get; set; }
+
     [Benchmark(Baseline = true)]
     public Task Torpor() => Stores.TorporWrites.AddAndFlushAsync(Orders);
 

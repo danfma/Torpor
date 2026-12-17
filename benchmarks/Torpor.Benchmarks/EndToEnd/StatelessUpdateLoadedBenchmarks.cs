@@ -29,6 +29,9 @@ public class StatelessUpdateLoadedBenchmarks : StatelessWriteBenchmarks
 {
     private static readonly OrderNumber BatchNumber = OrderNumber.From(NewOrders.Number);
 
+    [Params(100, 1_000, 10_000)]
+    public override int Count { get; set; }
+
     [Benchmark(Baseline = true)]
     public Task Torpor() => Stores.TorporWrites.LoadChangeAndFlushAsync(BatchNumber);
 
@@ -39,6 +42,10 @@ public class StatelessUpdateLoadedBenchmarks : StatelessWriteBenchmarks
     [Benchmark]
     public Task TorporStatelessMultiple() =>
         Stores.TorporWrites.LoadChangeAndUpdateManyAsync(BatchNumber);
+
+    [Benchmark]
+    public Task TorporStatelessUnnest() =>
+        Stores.TorporWrites.LoadChangeAndUpdateUnnestAsync(BatchNumber);
 
     [Benchmark]
     public Task NHibernateStateless() =>

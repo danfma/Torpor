@@ -32,12 +32,13 @@ namespace Torpor.Benchmarks.EndToEnd;
 [InvocationCount(1, 1)]
 public abstract class StatelessWriteBenchmarks : EndToEndBenchmarks
 {
-    [Params(1_000, 10_000)]
-    public int Count { get; set; }
+    public virtual int Count { get; set; }
 
     protected IReadOnlyList<Order> Orders { get; set; } = [];
 
-    [GlobalSetup(Targets = ["TorporStatelessSingle", "TorporStatelessMultiple"])]
+    [GlobalSetup(
+        Targets = ["TorporStatelessSingle", "TorporStatelessMultiple", "TorporStatelessUnnest"]
+    )]
     public void OpenTorporStateless() => Open(stores => stores.OpenTorpor());
 
     [GlobalSetup(Target = "NHibernateStateless")]

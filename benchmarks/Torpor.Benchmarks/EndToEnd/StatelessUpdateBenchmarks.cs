@@ -34,6 +34,9 @@ public class StatelessUpdateBenchmarks : StatelessWriteBenchmarks
 {
     private Func<Task> _flush = () => Task.CompletedTask;
 
+    [Params(100, 1_000, 10_000)]
+    public override int Count { get; set; }
+
     [Benchmark(Baseline = true)]
     public Task Torpor() => _flush();
 
@@ -42,6 +45,9 @@ public class StatelessUpdateBenchmarks : StatelessWriteBenchmarks
 
     [Benchmark]
     public Task TorporStatelessMultiple() => Stores.TorporWrites.UpdateManyAsync(Orders);
+
+    [Benchmark]
+    public Task TorporStatelessUnnest() => Stores.TorporWrites.UpdateUnnestAsync(Orders);
 
     [Benchmark]
     public Task NHibernateStateless() => Stores.NHibernateStateless.UpdateAsync(Orders);
@@ -62,6 +68,7 @@ public class StatelessUpdateBenchmarks : StatelessWriteBenchmarks
         Targets = [
             nameof(TorporStatelessSingle),
             nameof(TorporStatelessMultiple),
+            nameof(TorporStatelessUnnest),
             nameof(NHibernateStateless),
             nameof(NHibernateStatelessBatched),
         ]
