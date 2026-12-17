@@ -441,9 +441,10 @@ await session.Update(api, note);
 
 `InsertMultiple`, `UpdateMultiple` and `DeleteMultiple` (and their async forms) take an
 `IReadOnlyCollection<TEntity>` of **one** type and send its rows together, in the collection's
-order, as one `DbBatch` where the provider has one. Outside a transaction an insert goes in one
-atomic batch or an implicit transaction, and an update or a delete always runs in a transaction of
-the call's own, because a row that affects nothing must undo the others. A mixed import calls once per type, parents
+order, as one `DbBatch` where the provider has one. Outside a transaction, a call of two rows or
+more sends an insert in one atomic batch or an implicit transaction, and an update or a delete in a
+transaction of the call's own, because a row that affects nothing must undo the others; a call of
+one row is a single write, one autocommit statement. A mixed import calls once per type, parents
 first, because the foreign keys decide the order:
 
 ```csharp
@@ -532,7 +533,7 @@ a failure would make wrong. `session.State` says which:
 | a failure on your side before the statement was sent (binding, a converter) | `Open`, nothing sent | `Open`, the transaction can still commit | `Open` |
 | the server rejected the statement, or no row matched (`StaleObjectStateException`) | `Open`, nothing applied | the transaction is rollback-only | the session is `Faulted` |
 | the outcome is unknown (a lost connection, a timeout after sending), or a write applied and its version could not be accepted | `Faulted` | the transaction is rollback-only | `Faulted` |
-| the commit or the rollback itself failed (its outcome is unknown) | not applicable | `Faulted` | not applicable |
+| the commit or the rollback itself failed (its outcome is unknown), of your transaction or of the implicit one of a multiple call | `Faulted` | `Faulted` | not applicable |
 | you roll the transaction back | not applicable | **`Open`** | not applicable |
 
 A `Faulted` session must be disposed: open a new one. A disposed session is `Closed`, and every call

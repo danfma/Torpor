@@ -1172,7 +1172,7 @@ stay reserved for a stateless context or such a call-site check.
 | `Insert`, `InsertMultiple` | `InvalidOperationException` | the entity is the child of a key-owning collection ([ADR-0019](../adr/0019-unidirectional-one-to-many.md)): its owner's key is not part of it, so it can only be inserted through its owner in an `ISession` |
 | `Update`, `UpdateMultiple` | `InvalidOperationException` | the entity is mapped `Mutable(false)` ([ADR-0032](../adr/0032-read-only-entities.md)), or has no column to set (only its key and tenant, and no version) |
 | `Update`, `UpdateMultiple`, `Delete`, `DeleteMultiple` | `StaleObjectStateException` | no row matched the key, the version and the tenant: the row changed, was deleted, never existed or belongs to another tenant |
-| any write | `TenantMismatchException` | the entity, or a loaded reference target it holds, belongs to another tenant or has none (a target with none is refused in every write: nothing would verify it), at admission, and again when it is bound |
+| any write | `TenantMismatchException` | the entity belongs to another tenant, or a loaded reference target it holds belongs to another tenant or has none (an entity with no tenant is filled, not refused; a target with none is refused in every write, since nothing would verify it), at admission, and again when it is bound |
 | `InsertMultiple`, `UpdateMultiple`, `DeleteMultiple` | `ArgumentException` | an element is `null`; the message names its position |
 | any call | `InvalidOperationException` | the session is faulted ("The stateless session must be discarded..."), disposed, or a statement of the session is still reading |
 
