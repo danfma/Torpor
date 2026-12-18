@@ -21,13 +21,15 @@ public abstract class CollectionLoader<TChild>
         Type ownerType,
         string collection,
         Cascade cascade,
-        bool optimisticLock
+        bool optimisticLock,
+        bool readOnly = false
     )
     {
         OwnerType = ownerType;
         Collection = collection;
         Cascade = cascade;
         OptimisticLock = optimisticLock;
+        IsReadOnly = readOnly;
     }
 
     /// <summary>Gets the type of the entity that owns the collection.</summary>
@@ -38,6 +40,9 @@ public abstract class CollectionLoader<TChild>
 
     /// <summary>Gets what the collection cascades at the flush.</summary>
     internal Cascade Cascade { get; }
+
+    /// <summary>Gets whether bags using this loader refuse mutating members.</summary>
+    internal bool IsReadOnly { get; }
 
     /// <summary>Gets whether a change of the collection's membership increments and checks its owner's version (ADR-0024).</summary>
     internal bool OptimisticLock { get; }
@@ -57,12 +62,31 @@ public abstract class CollectionLoader<TChild>
     internal virtual void LinkLoaded(IList<TChild> members, object owner) { }
 
     /// <summary>Gets whether a loaded collection keeps a snapshot of its members, to find orphans.</summary>
-    internal bool KeepsSnapshot => (Cascade & Cascade.DeleteOrphans) != 0;
+    // Read-only bags refuse mutations, so they never produce orphans to diff against a snapshot.
+    internal bool KeepsSnapshot => !IsReadOnly && (Cascade & Cascade.DeleteOrphans) != 0;
 
     /// <summary>Tells whether the loader reads through a session: a collection belongs to one only.</summary>
     /// <param name="session">The session.</param>
     /// <returns><see langword="true"/> for the session that created the loader.</returns>
     internal abstract bool IsLoadedBy(object session);
+
+    /// <summary>
+    /// Throws <see cref="NotSupportedException"/> whenever <see cref="IsReadOnly"/> is
+    /// <see langword="true"/>; does nothing for writable collections.
+    /// </summary>
+    /// <param name="owner">The entity that owns the collection.</param>
+    internal void ThrowIfReadOnly(object owner)
+    {
+        if (IsReadOnly)
+        {
+            throw new NotSupportedException(ReadOnlyMessage(owner));
+        }
+    }
+
+    /// <summary>Creates the message when a read-only bag built on this loader refuses a mutation.</summary>
+    /// <param name="owner">The entity that owns the collection.</param>
+    private protected virtual string ReadOnlyMessage(object owner) =>
+        $"Cannot modify the {typeof(TChild).Name} collection '{Collection}' of {OwnerType.Name}: the collection is read-only.";
 
     /// <summary>
     /// Throws <see cref="LazyInitializationException"/> when the session is disposed, so a queued

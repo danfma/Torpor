@@ -487,29 +487,29 @@ public sealed class StatelessCriteriaAndNativeSqlTests
         )
             where TEntity : class => inner.DeleteAsync(entity, cancellationToken);
 
-        public void InsertMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+        public void InsertMultiple<TEntity>(IEnumerable<TEntity> entities)
             where TEntity : class => inner.InsertMultiple(entities);
 
         public ValueTask InsertMultipleAsync<TEntity>(
-            IReadOnlyCollection<TEntity> entities,
+            IEnumerable<TEntity> entities,
             System.Threading.CancellationToken cancellationToken = default
         )
             where TEntity : class => inner.InsertMultipleAsync(entities, cancellationToken);
 
-        public void UpdateMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+        public void UpdateMultiple<TEntity>(IEnumerable<TEntity> entities)
             where TEntity : class => inner.UpdateMultiple(entities);
 
         public ValueTask UpdateMultipleAsync<TEntity>(
-            IReadOnlyCollection<TEntity> entities,
+            IEnumerable<TEntity> entities,
             System.Threading.CancellationToken cancellationToken = default
         )
             where TEntity : class => inner.UpdateMultipleAsync(entities, cancellationToken);
 
-        public void DeleteMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+        public void DeleteMultiple<TEntity>(IEnumerable<TEntity> entities)
             where TEntity : class => inner.DeleteMultiple(entities);
 
         public ValueTask DeleteMultipleAsync<TEntity>(
-            IReadOnlyCollection<TEntity> entities,
+            IEnumerable<TEntity> entities,
             System.Threading.CancellationToken cancellationToken = default
         )
             where TEntity : class => inner.DeleteMultipleAsync(entities, cancellationToken);

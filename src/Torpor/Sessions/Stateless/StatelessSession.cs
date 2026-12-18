@@ -41,6 +41,7 @@ internal sealed class StatelessSession
 
     private StatelessReaders? _readers;
     private StatelessReferenceTargets? _targets;
+    private StatelessCollectionSource? _collections;
     private SessionLifecycle _lifecycle;
 
     public StatelessSession(
@@ -83,6 +84,9 @@ internal sealed class StatelessSession
 
     private StatelessReferenceTargets Targets =>
         _targets ??= new StatelessReferenceTargets(this, Readers, _binder);
+
+    private StatelessCollectionSource Collections =>
+        _collections ??= new StatelessCollectionSource(_connection, this, Readers, _binder);
 
     private StatelessRowReader ReadsById
     {
@@ -180,7 +184,7 @@ internal sealed class StatelessSession
         var reader = Readers.For<TEntity>();
 
         return new StatelessCriteria<TEntity>(
-            new(this, reader, _dialect, _binder, Targets, Readers, TenantIdentifier),
+            new(this, reader, _dialect, _binder, Targets, Collections, Readers, TenantIdentifier),
             new(_catalog.ShapeOf<TEntity>())
         );
     }
@@ -236,29 +240,29 @@ internal sealed class StatelessSession
     )
         where TEntity : class => WriteAsync(WriteKind.Delete, entity, cancellationToken);
 
-    public void InsertMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+    public void InsertMultiple<TEntity>(IEnumerable<TEntity> entities)
         where TEntity : class => WriteMany(WriteKind.Insert, entities);
 
     public ValueTask InsertMultipleAsync<TEntity>(
-        IReadOnlyCollection<TEntity> entities,
+        IEnumerable<TEntity> entities,
         CancellationToken cancellationToken = default
     )
         where TEntity : class => WriteManyAsync(WriteKind.Insert, entities, cancellationToken);
 
-    public void UpdateMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+    public void UpdateMultiple<TEntity>(IEnumerable<TEntity> entities)
         where TEntity : class => WriteMany(WriteKind.Update, entities);
 
     public ValueTask UpdateMultipleAsync<TEntity>(
-        IReadOnlyCollection<TEntity> entities,
+        IEnumerable<TEntity> entities,
         CancellationToken cancellationToken = default
     )
         where TEntity : class => WriteManyAsync(WriteKind.Update, entities, cancellationToken);
 
-    public void DeleteMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+    public void DeleteMultiple<TEntity>(IEnumerable<TEntity> entities)
         where TEntity : class => WriteMany(WriteKind.Delete, entities);
 
     public ValueTask DeleteMultipleAsync<TEntity>(
-        IReadOnlyCollection<TEntity> entities,
+        IEnumerable<TEntity> entities,
         CancellationToken cancellationToken = default
     )
         where TEntity : class => WriteManyAsync(WriteKind.Delete, entities, cancellationToken);
@@ -333,23 +337,20 @@ internal sealed class StatelessSession
         return _sender.SendAsync(source, _sender.Admit(source, kind, entity), cancellationToken);
     }
 
-    private void WriteMany<TEntity>(WriteKind kind, IReadOnlyCollection<TEntity> entities)
+    private void WriteMany<TEntity>(WriteKind kind, IEnumerable<TEntity> entities)
         where TEntity : class
     {
         var source = SourceOf<TEntity>(entities, nameof(entities));
-        var count = entities.Count;
 
-        if (count == 0)
+        if (_sender.TryAdmit(source, kind, entities, out var first))
         {
-            return;
+            _sender.Send(source, first);
         }
-
-        _sender.Send(source, _sender.Admit(source, kind, entities, count));
     }
 
     private ValueTask WriteManyAsync<TEntity>(
         WriteKind kind,
-        IReadOnlyCollection<TEntity> entities,
+        IEnumerable<TEntity> entities,
         CancellationToken cancellationToken
     )
         where TEntity : class
@@ -361,18 +362,9 @@ internal sealed class StatelessSession
             return ValueTask.FromCanceled(cancellationToken);
         }
 
-        var count = entities.Count;
-
-        if (count == 0)
-        {
-            return ValueTask.CompletedTask;
-        }
-
-        return _sender.SendAsync(
-            source,
-            _sender.Admit(source, kind, entities, count),
-            cancellationToken
-        );
+        return _sender.TryAdmit(source, kind, entities, out var first)
+            ? _sender.SendAsync(source, first, cancellationToken)
+            : ValueTask.CompletedTask;
     }
 
     /// <summary>

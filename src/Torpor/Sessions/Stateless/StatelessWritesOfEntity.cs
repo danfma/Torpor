@@ -72,17 +72,27 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     }
 
     /// <inheritdoc />
-    public override PendingWrite BeginMany(
+    public override bool TryBeginMany(
         WriteKind kind,
-        IReadOnlyCollection<TEntity> entities,
-        int count
+        IEnumerable<TEntity> entities,
+        out PendingWrite first
     )
     {
         var operation = Refuse(kind);
 
         try
         {
-            _elements.Hold(entities, count);
+            var count = TryCount(entities, out var reported)
+                ? _elements.HoldCounted(entities, reported)
+                : _elements.HoldEnumerated(entities);
+
+            if (count == 0)
+            {
+                first = default;
+
+                return false;
+            }
+
             Start(kind);
 
             // Every element is checked before any is filled, so a refusal anywhere leaves them all as
@@ -107,13 +117,34 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
                 _writer.Fill(_elements.At(index));
             }
 
-            return WriteAt(0);
+            first = WriteAt(0);
+
+            return true;
         }
         catch
         {
             Release();
 
             throw;
+        }
+    }
+
+    private static bool TryCount(IEnumerable<TEntity> entities, out int count)
+    {
+        switch (entities)
+        {
+            case ICollection<TEntity> collection:
+                count = collection.Count;
+
+                return true;
+            case IReadOnlyCollection<TEntity> readOnly:
+                count = readOnly.Count;
+
+                return true;
+            default:
+                count = 0;
+
+                return false;
         }
     }
 

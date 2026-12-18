@@ -1,6 +1,4 @@
-using System;
 using System.Collections.Generic;
-using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -55,19 +53,27 @@ internal sealed class CollectionChildrenReader
         _origin.ThrowIfUnusable();
         _origin.Connection.Guard.ThrowIfReading();
 
-        var command = SelectOf<TChild>(select, ownerKey, owner);
+        var tracker = _trackers.For<TChild>();
+        var command = CollectionBatchQuery.PrepareSingle(
+            _origin.Connection,
+            _binder,
+            select,
+            ownerKey,
+            owner,
+            tracker
+        );
         var staged = EntityQueryRun.Stages(_origin);
 
         var children = EntityQueryRun.Run<List<TChild>, EntityRowList<TChild, EntityRows<TChild>>>(
             _origin,
             command,
             new EntityRowList<TChild, EntityRows<TChild>>(
-                RowsOf<TChild>(select, ImplicitMode).Staged(staged)
+                RowsOf(tracker, select, ImplicitMode).Staged(staged)
             ),
             staged
         );
 
-        return WithoutRemoved(children);
+        return WithoutRemoved(tracker, children);
     }
 
     /// <summary>Selects the children of one collection asynchronously; see <see cref="ReadChildren{TChild}"/>.</summary>
@@ -83,7 +89,15 @@ internal sealed class CollectionChildrenReader
         _origin.Connection.Guard.ThrowIfReading();
         cancellationToken.ThrowIfCancellationRequested();
 
-        var command = SelectOf<TChild>(select, ownerKey, owner);
+        var tracker = _trackers.For<TChild>();
+        var command = CollectionBatchQuery.PrepareSingle(
+            _origin.Connection,
+            _binder,
+            select,
+            ownerKey,
+            owner,
+            tracker
+        );
         var staged = EntityQueryRun.Stages(_origin);
 
         var children = await EntityQueryRun
@@ -91,14 +105,14 @@ internal sealed class CollectionChildrenReader
                 _origin,
                 command,
                 new EntityRowList<TChild, EntityRows<TChild>>(
-                    RowsOf<TChild>(select, ImplicitMode).Staged(staged)
+                    RowsOf(tracker, select, ImplicitMode).Staged(staged)
                 ),
                 staged,
                 cancellationToken
             )
             .ConfigureAwait(false);
 
-        return WithoutRemoved(children);
+        return WithoutRemoved(tracker, children);
     }
 
     /// <summary>Throws what any load throws first: an unusable session, or a statement that is reading.</summary>
@@ -117,21 +131,23 @@ internal sealed class CollectionChildrenReader
     {
         ThrowIfCannotLoad();
 
+        var tracker = _trackers.For<TChild>();
         var staged = EntityQueryRun.Stages(_origin);
 
-        var pending = ReadGroups<TChild>(request, staged, ImplicitMode, (command, materializer) =>
-            ValueTask.FromResult(
-                EntityQueryRun.Run<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
-                    _origin,
-                    command,
-                    materializer,
-                    staged
-                )
-            )
+        var groups = CollectionBatchQuery.ExecuteGroups<
+            TChild,
+            EntityRows<TChild>,
+            BatchGroupExecutor<TChild>
+        >(
+            _origin.Connection,
+            _binder,
+            request,
+            tracker,
+            RowsOf(tracker, request.CommandText, ImplicitMode).Staged(staged),
+            new BatchGroupExecutor<TChild>(_origin, staged)
         );
 
-        // The executor above is synchronous: the shared pipeline has already completed, even on failure.
-        return Completed(pending);
+        return WithoutRemoved(tracker, groups);
     }
 
     /// <summary>Selects the children of several owners asynchronously; see <see cref="ReadChildrenBatch{TChild}"/>.</summary>
@@ -144,15 +160,22 @@ internal sealed class CollectionChildrenReader
         ThrowIfCannotLoad();
         cancellationToken.ThrowIfCancellationRequested();
 
+        var tracker = _trackers.For<TChild>();
         var staged = EntityQueryRun.Stages(_origin);
 
-        return await ReadGroups<TChild>(request, staged, ImplicitMode, (command, materializer) =>
-                EntityQueryRun.RunAsync<
-                    List<TChild>[],
-                    GroupedEntityList<TChild, EntityRows<TChild>>
-                >(_origin, command, materializer, staged, cancellationToken)
+        var groups = await CollectionBatchQuery
+            .ExecuteGroupsAsync<TChild, EntityRows<TChild>, BatchGroupExecutor<TChild>>(
+                _origin.Connection,
+                _binder,
+                request,
+                tracker,
+                RowsOf(tracker, request.CommandText, ImplicitMode).Staged(staged),
+                new BatchGroupExecutor<TChild>(_origin, staged),
+                cancellationToken
             )
             .ConfigureAwait(false);
+
+        return WithoutRemoved(tracker, groups);
     }
 
     /// <summary>
@@ -173,33 +196,24 @@ internal sealed class CollectionChildrenReader
     )
         where TChild : class
     {
-        var staged = Open<TChild>(staging);
+        var tracker = _trackers.For<TChild>();
+        var staged = Open(staging, tracker);
 
-        if (!request.UsesArray)
-        {
-            var children = QueryOf(
-                    SelectOf<TChild>(request.CommandText, request.OwnerKey, request.Touched)
-                )
-                .Read<List<TChild>, EntityRowList<TChild, EntityRows<TChild>>>(
-                    new(RowsOf<TChild>(request.CommandText, mode).Staged(staged)),
-                    CommandBehavior.Default
-                );
-
-            return [WithoutRemoved(children)];
-        }
-
-        var pending = ReadGroups<TChild>(request, staged, mode, (command, materializer) =>
-            ValueTask.FromResult(
-                QueryOf(command)
-                    .Read<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
-                        materializer,
-                        CommandBehavior.Default
-                    )
+        return WithoutRemoved(
+            tracker,
+            CollectionBatchQuery.Fetch<
+                TChild,
+                EntityRows<TChild>,
+                CollectionBatchQuery.UncheckedPrepare
+            >(
+                _origin.Connection,
+                _origin.Transactions,
+                _binder,
+                request,
+                tracker,
+                RowsOf(tracker, request.CommandText, mode).Staged(staged)
             )
         );
-
-        // This executor cannot suspend; no asynchronous I/O is synchronously waited here.
-        return Completed(pending);
     }
 
     /// <summary>Selects the fetched children asynchronously; see <see cref="FetchChildren{TChild}"/>.</summary>
@@ -211,107 +225,26 @@ internal sealed class CollectionChildrenReader
     )
         where TChild : class
     {
-        var staged = Open<TChild>(staging);
+        var tracker = _trackers.For<TChild>();
+        var staged = Open(staging, tracker);
 
-        if (!request.UsesArray)
-        {
-            var children = await QueryOf(
-                    SelectOf<TChild>(request.CommandText, request.OwnerKey, request.Touched)
-                )
-                .ReadAsync<List<TChild>, EntityRowList<TChild, EntityRows<TChild>>>(
-                    new(RowsOf<TChild>(request.CommandText, mode).Staged(staged)),
-                    CommandBehavior.Default,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-
-            return [WithoutRemoved(children)];
-        }
-
-        return await ReadGroups<TChild>(request, staged, mode, (command, materializer) =>
-                QueryOf(command)
-                    .ReadAsync<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
-                        materializer,
-                        CommandBehavior.Default,
-                        cancellationToken
-                    )
+        var groups = await CollectionBatchQuery
+            .FetchAsync<TChild, EntityRows<TChild>, CollectionBatchQuery.UncheckedPrepare>(
+                _origin.Connection,
+                _origin.Transactions,
+                _binder,
+                request,
+                tracker,
+                RowsOf(tracker, request.CommandText, mode).Staged(staged),
+                cancellationToken
             )
             .ConfigureAwait(false);
-    }
 
-    /// <summary>Executes grouped rows once for lazy and fetch calls; only execution failures translate array errors.</summary>
-    private async ValueTask<List<TChild>[]> ReadGroups<TChild>(
-        CollectionBatchRequest request,
-        bool staged,
-        ReadMode mode,
-        Func<
-            DbCommand,
-            GroupedEntityList<TChild, EntityRows<TChild>>,
-            ValueTask<List<TChild>[]>
-        > execute
-    )
-        where TChild : class
-    {
-        var progress = new ExecutionProgress();
-        var (command, keys) = BatchSelectOf<TChild>(request);
-
-        try
-        {
-            var groups = await execute(
-                    command,
-                    new(
-                        RowsOf<TChild>(request.CommandText, mode).Staged(staged),
-                        keys,
-                        request.ForeignKey,
-                        progress
-                    )
-                )
-                .ConfigureAwait(false);
-
-            return WithoutRemoved(groups);
-        }
-        catch (Exception failure) when (IsArrayBinding(failure, progress))
-        {
-            throw ArrayNotBound(failure);
-        }
-    }
-
-    /// <summary>
-    /// Prepares the select by the owners' keys, CPU only: the touched owner's key throws its tenant
-    /// check as a single load does, then the candidates', then one array parameter and the tenant.
-    /// </summary>
-    private (DbCommand Command, KeyBatch Keys) BatchSelectOf<TChild>(CollectionBatchRequest request)
-        where TChild : class
-    {
-        var collector = new KeyCollector(_binder, request.ForeignKey.Count);
-        var command = _origin.Connection.CreateCommand();
-
-        try
-        {
-            command.CommandText = request.CommandText;
-
-            Collect(collector, request.OwnerKey, request.Touched);
-
-            foreach (var candidate in request.Candidates)
-            {
-                Collect(collector, request.OwnerKey, candidate);
-            }
-
-            collector.BindArray(command.Parameters);
-            _trackers.For<TChild>().BindTenant(new ParameterSink(command.Parameters, _binder));
-
-            return (command, collector.Keys);
-        }
-        catch
-        {
-            command.Dispose();
-
-            throw;
-        }
+        return WithoutRemoved(tracker, groups);
     }
 
     /// <summary>Opens the child tracker's set in the call's staging; inside an explicit transaction nothing stages.</summary>
-    private bool Open<TChild>(CallStaging? staging)
+    private static bool Open<TChild>(CallStaging? staging, EntityTracker<TChild> tracker)
         where TChild : class
     {
         if (staging is null)
@@ -319,66 +252,46 @@ internal sealed class CollectionChildrenReader
             return false;
         }
 
-        staging.Open(_trackers.For<TChild>());
+        staging.Open(tracker);
 
         return true;
     }
 
-    private QueryCommand QueryOf(DbCommand command) =>
-        new(_origin.Connection, command, _origin.Transactions);
-
-    private List<TChild>[] WithoutRemoved<TChild>(List<TChild>[] groups)
+    private static List<TChild>[] WithoutRemoved<TChild>(
+        EntityTracker<TChild> tracker,
+        List<TChild>[] groups
+    )
         where TChild : class
     {
         for (var i = 0; i < groups.Length; i++)
         {
-            groups[i] = WithoutRemoved<TChild>(groups[i]);
+            groups[i] = WithoutRemoved(tracker, groups[i]);
         }
 
         return groups;
     }
 
-    /// <summary>Prepares the select of a collection's children, CPU only; a failure to prepare disposes the command.</summary>
-    private DbCommand SelectOf<TChild>(string select, ICollectionOwnerKey ownerKey, object owner)
-        where TChild : class
-    {
-        var command = _origin.Connection.CreateCommand();
-
-        try
-        {
-            command.CommandText = select;
-            var sink = new ParameterSink(command.Parameters, _binder);
-
-            ownerKey.Bind(owner, sink);
-            _trackers.For<TChild>().BindTenant(sink);
-        }
-        catch
-        {
-            command.Dispose();
-
-            throw;
-        }
-
-        return command;
-    }
-
     /// <summary>Gets the mode of a lazy or batched load: the session's default, promoting nothing (ADR-0032, Decision 5).</summary>
     private ReadMode ImplicitMode => _origin.ImplicitReadMode;
 
-    private EntityRows<TChild> RowsOf<TChild>(string select, ReadMode mode)
-        where TChild : class =>
-        new(_trackers.For<TChild>(), _trackers.ColumnMapsOf<TChild>(), select, mode);
+    private EntityRows<TChild> RowsOf<TChild>(
+        EntityTracker<TChild> tracker,
+        string select,
+        ReadMode mode
+    )
+        where TChild : class => new(tracker, _trackers.ColumnMapsOf<TChild>(), select, mode);
 
     /// <summary>
     /// A collection of loaded children never holds one the session deleted (ADR-0009, Decision 3).
     /// The list read is the caller's to own and is returned as it is when none was deleted, which is
     /// nearly always, so no second list is built per owner; otherwise a copy without the deleted ones.
     /// </summary>
-    private List<TChild> WithoutRemoved<TChild>(List<TChild> children)
+    private static List<TChild> WithoutRemoved<TChild>(
+        EntityTracker<TChild> tracker,
+        List<TChild> children
+    )
         where TChild : class
     {
-        var tracker = _trackers.For<TChild>();
-
         for (var i = 0; i < children.Count; i++)
         {
             if (tracker.StandingOf(children[i]) == EntityStanding.Removed)
@@ -406,35 +319,33 @@ internal sealed class CollectionChildrenReader
         return kept;
     }
 
-    private static void Collect(KeyCollector collector, ICollectionOwnerKey ownerKey, object owner)
+    private readonly struct BatchGroupExecutor<TChild>(UnflushedOrigin origin, bool staged)
+        : ICollectionGroupExecutor<TChild, EntityRows<TChild>>,
+            IAsyncCollectionGroupExecutor<TChild, EntityRows<TChild>>
+        where TChild : class
     {
-        ownerKey.Bind(owner, collector.Sink());
-        collector.EndKey();
-    }
-
-    /// <summary>An <see cref="InvalidCastException"/> or <see cref="NotSupportedException"/> before the first row: the driver could not write the array.</summary>
-    private static bool IsArrayBinding(Exception failure, ExecutionProgress progress) =>
-        !progress.Reading && failure is InvalidCastException or NotSupportedException;
-
-    private static InvalidOperationException ArrayNotBound(Exception failure) =>
-        new(
-            "Binding the keys of a batch or fetch load as one array parameter failed: the data source must bind array parameters; see the database provider's documentation.",
-            failure
-        );
-
-    /// <summary>
-    /// The result of the shared read when its executor was synchronous. A read that suspended would be
-    /// blocked on here, so it is refused in every build, not only in debug ones.
-    /// </summary>
-    private static TResult Completed<TResult>(ValueTask<TResult> pending)
-    {
-        if (!pending.IsCompleted)
-        {
-            throw new InvalidOperationException(
-                "The synchronous read of a collection's children suspended."
+        public List<TChild>[] Execute(
+            DbCommand command,
+            GroupedEntityList<TChild, EntityRows<TChild>> materializer
+        ) =>
+            EntityQueryRun.Run<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
+                origin,
+                command,
+                materializer,
+                staged
             );
-        }
 
-        return pending.GetAwaiter().GetResult();
+        public ValueTask<List<TChild>[]> ExecuteAsync(
+            DbCommand command,
+            GroupedEntityList<TChild, EntityRows<TChild>> materializer,
+            CancellationToken cancellationToken
+        ) =>
+            EntityQueryRun.RunAsync<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
+                origin,
+                command,
+                materializer,
+                staged,
+                cancellationToken
+            );
     }
 }

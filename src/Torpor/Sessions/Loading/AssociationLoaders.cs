@@ -50,6 +50,8 @@ public sealed class AssociationLoaders : ICollectionLoaders
     /// <summary>Gets whether the entity type has collection edges that its collection visitor must walk.</summary>
     internal bool HasCollections => _collections.Length > 0;
 
+    private bool IsStateless => _session is null && !ReferenceEquals(this, None);
+
     /// <summary>Gets the edges these loaders serve, against which a fetch descriptor is validated.</summary>
     internal EntityAssociations Associations => _associations;
 
@@ -65,24 +67,19 @@ public sealed class AssociationLoaders : ICollectionLoaders
     /// </exception>
     public CollectionLoader<TChild> Collection<TChild>(int index)
         where TChild : class =>
-        _session is null && _support is { } support
-            ? StatelessCollection<TChild>(support.OwnerKey, index)
-            : CollectionOf<TChild>(index);
+        IsStateless ? StatelessCollectionIn<TChild>(index) : CollectionOf<TChild>(index);
 
-    private StatelessCollectionLoader<TChild> StatelessCollection<TChild>(
-        ICollectionOwnerKey ownerKey,
-        int index
-    )
+    private StatelessCollectionLoader<TChild> StatelessCollectionIn<TChild>(int index)
         where TChild : class
     {
-        if ((uint)index >= (uint)_collections.Length)
+        if ((uint)index >= (uint)_collections.Length || _support is not { } support)
         {
-            throw NoCollection(index);
+            throw NoStatelessCollection(index);
         }
 
         return _collections[index] switch
         {
-            null => CreateStatelessCollection<TChild>(ownerKey, index),
+            null => CreateStatelessCollection<TChild>(support, index),
             StatelessCollectionLoader<TChild> loader => loader,
             var other => throw WrongCollectionType<TChild>(index, other),
         };
@@ -111,6 +108,22 @@ public sealed class AssociationLoaders : ICollectionLoaders
     /// <summary>Creates the fetch of the collection at <paramref name="index"/> for one query call (ADR-0017), tracking in <paramref name="mode"/>.</summary>
     internal FetchedAssociation Fetch<TChild>(int index, ReadMode mode)
         where TChild : class => CollectionOf<TChild>(index).Fetch(mode);
+
+    /// <summary>Gets the stateless loader of the collection at <paramref name="index"/> (ADR-0033, Decision 5).</summary>
+    internal StatelessCollectionLoader<TChild> StatelessCollection<TChild>(int index)
+        where TChild : class
+    {
+        if (!IsStateless)
+        {
+            throw _session is not null
+                ? new InvalidOperationException(
+                    $"The association loaders of entity '{_owner.FullName}' belong to a tracked session, not a stateless session."
+                )
+                : NoCollection(index);
+        }
+
+        return StatelessCollectionIn<TChild>(index);
+    }
 
     /// <summary>Moves the batch marks of the collection loaders after the owners' entry table compacted (ADR-0031, Decision 6).</summary>
     /// <param name="map">For each former entry index, the new one, or <c>-1</c> for a forgotten entry.</param>
@@ -142,16 +155,14 @@ public sealed class AssociationLoaders : ICollectionLoaders
         (uint)index < (uint)_collections.Length && ReferenceEquals(_collections[index], loader);
 
     private StatelessCollectionLoader<TChild> CreateStatelessCollection<TChild>(
-        ICollectionOwnerKey ownerKey,
+        CollectionSupport support,
         int index
     )
         where TChild : class
     {
-        var loader = new StatelessCollectionLoader<TChild>(
-            _owner,
-            EdgeFor<TChild>(index),
-            ownerKey
-        );
+        EnsureEdgeFor<TChild>(index);
+
+        var loader = new StatelessCollectionLoader<TChild>(_owner, _associations, support, index);
 
         _collections[index] = loader;
 
@@ -182,15 +193,28 @@ public sealed class AssociationLoaders : ICollectionLoaders
     private OneToManyEdge EdgeFor<TChild>(int index)
         where TChild : class
     {
+        EnsureEdgeFor<TChild>(index);
+
+        return _associations.OneToMany[index];
+    }
+
+    private void EnsureEdgeFor<TChild>(int index)
+        where TChild : class
+    {
         var edge = _associations.OneToMany[index];
 
         if (edge.Child != typeof(TChild))
         {
             throw WrongCollectionType<TChild>(index, edge.Child);
         }
-
-        return edge;
     }
+
+    private InvalidOperationException NoStatelessCollection(int index) =>
+        new(
+            _support is null
+                ? $"The association loaders of entity '{_owner.FullName}' belong to a stateless session without collection support for index {index}."
+                : $"Entity '{_owner.FullName}' has no collection at index {index}: it declares {_collections.Length}."
+        );
 
     private InvalidOperationException NoCollection(int index) =>
         new(
@@ -225,19 +249,14 @@ public sealed class AssociationLoaders : ICollectionLoaders
     /// <summary>Creates the stateless loaders of an entity type (ADR-0033, Decision 5).</summary>
     /// <param name="owner">The entity type that owns the associations, for messages.</param>
     /// <param name="associations">The associations of the entity type.</param>
-    /// <param name="ownerKey">How the owner's key is extracted for error messages; required when the entity has collection edges.</param>
+    /// <param name="support">What collection loaders and stateless collection fetches need; required when the entity has collection edges.</param>
     /// <returns>The loaders; <see cref="None"/> when the entity has no association.</returns>
     internal static AssociationLoaders Stateless(
         Type owner,
         EntityAssociations associations,
-        ICollectionOwnerKey? ownerKey
+        CollectionSupport? support
     ) =>
         associations.IsEmpty
             ? None
-            : new AssociationLoaders(
-                session: null,
-                owner,
-                associations,
-                ownerKey is null ? null : new CollectionSupport([], [], ownerKey)
-            );
+            : new AssociationLoaders(session: null, owner, associations, support);
 }

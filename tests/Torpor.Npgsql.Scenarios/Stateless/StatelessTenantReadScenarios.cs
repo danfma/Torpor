@@ -196,6 +196,143 @@ public abstract class StatelessTenantReadScenarios(ScenarioDatabase database)
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task CollectionFetchReturnsOnlyTheOpeningTenantsDocumentsForOneAndSeveralFolders(
+        SessionApi api
+    )
+    {
+        var world = await SeedWorldAsync();
+
+        // Single folder uses scalar select and filters out the foreign tenant sharing the same folder id.
+        await using (var singleSource = ObservedDataSource.Open(database, "stateless-tenant-col"))
+        await using (
+            var session = Factory(singleSource.DataSource)
+                .OpenStatelessSession(TenantIdentifier.From(world.Mine))
+        )
+        {
+            var single = (
+                await UniqueResult(
+                    session
+                        .Query<TenantFolder>()
+                        .Where(TenantFolderColumns.Id.Eq(world.SharedFolders[0]))
+                        .Fetch(TenantFolderAssociations.Documents),
+                    api
+                )
+            )!;
+
+            var docs = (IList<TenantDocument>)single.Documents;
+
+            await Assert.That(LazyCollections.IsInitialized(single.Documents)).IsTrue();
+            await Assert.That(docs.IsReadOnly).IsTrue();
+            await Assert.That(docs.Count).IsEqualTo(2);
+            await Assert.That(docs.All(doc => doc.Tenant == world.Mine)).IsTrue();
+            await Assert
+                .That(
+                    docs.All(doc =>
+                        doc.Folder.IsLoaded && ReferenceEquals(doc.Folder.Target, single)
+                    )
+                )
+                .IsTrue();
+            await Assert
+                .That(() => docs.Add(new TenantDocument(Guid.NewGuid(), "extra", world.Mine)))
+                .Throws<NotSupportedException>()
+                .WithMessageContaining("stateless session, which never writes collection changes");
+        }
+
+        // Several folders use ANY($1) and return only Mine's documents across shared folder ids.
+        await using var batchSource = ObservedDataSource.Open(database, "stateless-tenant-col");
+        await using var batchSession = Factory(batchSource.DataSource)
+            .OpenStatelessSession(TenantIdentifier.From(world.Mine));
+
+        var folders = await List(
+            batchSession
+                .Query<TenantFolder>()
+                .Where(
+                    TenantFolderColumns.Id.In(
+                        world.SharedFolders[0],
+                        world.SharedFolders[1],
+                        world.SharedFolders[2],
+                        world.ForeignOnlyFolder
+                    )
+                )
+                .OrderBy(TenantFolderColumns.Title)
+                .Fetch(TenantFolderAssociations.Documents),
+            api
+        );
+
+        await Assert
+            .That(folders.Select(folder => folder.Id).SequenceEqual(world.SharedFolders))
+            .IsTrue();
+        await Assert.That(folders[0].Documents.Count()).IsEqualTo(2);
+        await Assert.That(folders[1].Documents.Count()).IsEqualTo(1);
+        await Assert.That(folders[2].Documents.Count()).IsEqualTo(1);
+        await Assert
+            .That(
+                folders.All(folder =>
+                    LazyCollections.IsInitialized(folder.Documents)
+                    && ((IList<TenantDocument>)folder.Documents).IsReadOnly
+                    && folder.Documents.All(doc =>
+                        doc.Tenant == world.Mine
+                        && doc.Folder.IsLoaded
+                        && ReferenceEquals(doc.Folder.Target, folder)
+                    )
+                )
+            )
+            .IsTrue();
+
+        // UpdateMultiple accepts the fetched read-only collection directly without any cast.
+        foreach (var doc in folders[0].Documents)
+        {
+            doc.Retitle($"updated-{doc.Title}");
+        }
+
+        await batchSession.UpdateMultiple(api, folders[0].Documents);
+
+        await using var verifySource = ObservedDataSource.Open(database, "stateless-tenant-col");
+        await using var verifySession = Factory(verifySource.DataSource)
+            .OpenStatelessSession(TenantIdentifier.From(world.Mine));
+
+        var reloaded = (
+            await UniqueResult(
+                verifySession
+                    .Query<TenantFolder>()
+                    .Where(TenantFolderColumns.Id.Eq(world.SharedFolders[0]))
+                    .Fetch(TenantFolderAssociations.Documents),
+                api
+            )
+        )!;
+
+        await Assert
+            .That(
+                reloaded.Documents.All(doc =>
+                    doc.Title.StartsWith("updated-", StringComparison.Ordinal)
+                )
+            )
+            .IsTrue();
+
+        await using var foreignVerify = Factory(verifySource.DataSource)
+            .OpenStatelessSession(TenantIdentifier.From(world.Theirs));
+        var foreignFolder = (
+            await UniqueResult(
+                foreignVerify
+                    .Query<TenantFolder>()
+                    .Where(TenantFolderColumns.Id.Eq(world.SharedFolders[0]))
+                    .Fetch(TenantFolderAssociations.Documents),
+                api
+            )
+        )!;
+
+        await Assert
+            .That(
+                foreignFolder.Documents.All(doc =>
+                    !doc.Title.StartsWith("updated-", StringComparison.Ordinal)
+                )
+            )
+            .IsTrue();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task CreateSqlQueryReadsTheOpeningTenantsRowsAndRefusesAForeignRow(SessionApi api)
     {
         var world = await SeedWorldAsync();

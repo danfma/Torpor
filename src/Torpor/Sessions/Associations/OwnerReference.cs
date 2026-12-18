@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 
 namespace Torpor.Sessions.Associations;
@@ -37,6 +38,19 @@ public abstract class OwnerReference
 
     /// <summary>Gives the child the owner it was read through.</summary>
     internal abstract void Write(object child, object owner);
+
+    /// <summary>
+    /// Writes <paramref name="owner"/> into each inverse member's reference when that reference holds
+    /// only the owner's key (ADR-0022, Decision 4).
+    /// </summary>
+    internal void WriteAll<TChild>(IList<TChild> members, object owner)
+        where TChild : class
+    {
+        foreach (var member in members)
+        {
+            Write(member, owner);
+        }
+    }
 
     private sealed class Typed<TOwner, TChild>(Action<TChild, TOwner> write) : OwnerReference
         where TOwner : class

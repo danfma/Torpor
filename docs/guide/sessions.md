@@ -438,12 +438,13 @@ await session.Update(api, note);
 ### Several rows in one call
 
 `InsertMultiple`, `UpdateMultiple` and `DeleteMultiple` (and their async forms) take an
-`IReadOnlyCollection<TEntity>` of **one** type and send its rows together, in the collection's
-order, as one `DbBatch` where the provider has one. Outside a transaction, a call of two rows or
-more sends an insert in one atomic batch or an implicit transaction, and an update or a delete in a
-transaction of the call's own, because a row that affects nothing must undo the others; a call of
-one row is a single write, one autocommit statement. A mixed import calls once per type, parents
-first, because the foreign keys decide the order:
+`IEnumerable<TEntity>` of **one** type (so `IList<T>` properties such as `parent.Children` and
+lazy sequences work directly without casting), enumerate it once, and send its rows together, in
+the sequence's order, as one `DbBatch` where the provider has one. Outside a transaction, a call of
+two rows or more sends an insert in one atomic batch or an implicit transaction, and an update or a
+delete in a transaction of the call's own, because a row that affects nothing must undo the others; a
+call of one row is a single write, one autocommit statement. A mixed import calls once per type,
+parents first, because the foreign keys decide the order:
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/Stateless/StatelessTenantScenarios.cs
@@ -464,7 +465,8 @@ version), none is written, and no instance takes a new version. Inside a transac
 joins it and the transaction decides. A `StaleObjectStateException` names the identifier of the
 row that was stale.
 
-- An empty collection does nothing and opens no connection. A `null` element throws
+- An empty sequence of an allowed entity type does nothing and opens no connection (type-level
+  refusals throw before enumerating even on an empty sequence). A `null` element throws
   `ArgumentException` before anything is sent.
 - The same instance twice is not detected: two inserts fail on the key, two updates of a versioned
   entity fail stale, and the call is undone.
@@ -515,11 +517,18 @@ no unit of work is pending.
   lazy query. To load them eagerly, call `Query<T>().Fetch(association)`: it fetches one or several
   distinct reference keys in one extra statement (`ObjectNotFoundException` if a key has no visible
   row), sharing each loaded target instance by key *within that call* (not across separate reads or
-  across two associations to the same target type). Asking `Fetch` for a collection throws
-  `InvalidOperationException`.
-- **Collections.** Entities read by a stateless session receive a detached uninitialized bag in
-  their collection fields; enumerating or calling `Add` on it throws `LazyInitializationException`
-  naming the stateless session. Query the children directly instead.
+  across two associations to the same target type).
+- **Collections.** Entities read by a stateless session receive a detached bag in their collection
+  fields. Unfetched collections stay uninitialized (`LazyCollections.IsInitialized` is `false`),
+  and enumerating or mutating them throws `LazyInitializationException` naming the stateless
+  session. To load a collection eagerly, call `Query<T>().Fetch(association)`: the collection returns
+  initialized (`LazyCollections.IsInitialized` is `true`, `IList<T>.IsReadOnly` is `true`) and
+  **read-only** (with inverse owner references linked), so reads, `Count` and enumeration work,
+  while `Add`, `Insert`, `Remove`, `RemoveAt`, `Clear` and the indexer setter throw
+  `NotSupportedException`. If you pass such an instance to an `ISession` later,
+  `ISession.Initialize` refuses it (`ArgumentException`), `Add` rebinds it into a writable collection
+  of that `ISession`, and `Delete` replaces it with an uninitialized bag so flush deletes reload
+  the children from the database by the owner's key.
 - **Keyset paging with `UpdateMultiple`.** Read one page with `Query<T>()`, mutate its instances,
   and send the page with `UpdateMultiple` so memory holds one page at a time:
 
@@ -544,7 +553,7 @@ while (true)
         order.Annotate($"processed-{order.Number.Value}");
     }
 
-    await session.UpdateMultiple(api, (IReadOnlyCollection<Order>)page);
+    await session.UpdateMultiple(api, page);
 
     cursor = page[^1].Number;
 }
@@ -563,9 +572,11 @@ while (true)
 
 There is no unit of work to carry anything beyond the row you hand it:
 
-- **Collections are ignored on writes and detached on reads.** `Insert` and `Update` do not write
-  the members of a collection and leave the instance's list untouched; reads attach a detached bag
-  whose read or `Add` throws `LazyInitializationException`.
+- **Collections are ignored on writes, and read-only or detached on reads.** `Insert` and `Update`
+  do not cascade or synchronise the members of a collection and leave the instance's list
+  untouched; reads attach a detached bag that throws `LazyInitializationException` when unfetched
+  and is read-only (`NotSupportedException` on mutating members) when fetched via
+  `Query<T>().Fetch(...)`.
 - **References are written, not cascaded.** The foreign key column receives the target's key,
   whether the reference holds only the key or the loaded target. A target without a row fails at
   the database, so insert parents before children yourself.
@@ -588,7 +599,7 @@ throws `TenantMismatchException` before any statement is sent, and a multiple ca
 sends nothing and fills nothing. Every `UPDATE` and `DELETE` is qualified by the session's tenant, so
 an instance that names another tenant's row by identifier finds no row.
 
-Reads follow the same isolation: `Get`, `Refresh`, `Query` and reference `Fetch` are qualified by
+Reads follow the same isolation: `Get`, `Refresh`, `Query` and reference or collection `Fetch` are qualified by
 the session's tenant, so another tenant's row is never returned (`Get` returns `null` and `Refresh`
 throws `ObjectNotFoundException`). `CreateSQLQuery(...).AddEntity<T>()` verifies the tenant of every
 hydrated row and throws `TenantMismatchException` if the SQL returned a row from another tenant. An

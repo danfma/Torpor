@@ -12,9 +12,9 @@ namespace Torpor.Sessions.Stateless;
 
 /// <summary>
 /// The criteria of a stateless session (ADR-0033, Decision 5): reuses <see cref="CriteriaDefinition{TEntity}"/>
-/// and <see cref="FetchingQueryRun"/>, reads rows untracked, refuses collection fetches in
-/// <see cref="Fetch"/>, accepts <see cref="SetReadOnly"/> as a no-op, and requires a user
-/// transaction when a row lock is selected.
+/// and <see cref="FetchingQueryRun"/>, reads rows untracked, fetches references and read-only
+/// collections, accepts <see cref="SetReadOnly"/> as a no-op, and requires a user transaction when
+/// a row lock is selected.
 /// </summary>
 /// <typeparam name="TEntity">The mapped entity.</typeparam>
 internal sealed class StatelessCriteria<TEntity>(

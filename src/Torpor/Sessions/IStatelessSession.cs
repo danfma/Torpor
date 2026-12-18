@@ -29,9 +29,13 @@ namespace Torpor.Sessions;
 /// <para>
 /// <b>Reads and data aliasing.</b> Every read queries the database without consulting any cache
 /// and returns new untracked instances, so two reads of one row yield two distinct objects and code
-/// must compare identifiers rather than references. Collections receive detached uninitialized bags
-/// whose first read or <c>Add</c> throws <see cref="LazyInitializationException"/>, and many-to-one
-/// references stay unloaded unless eagerly loaded with <see cref="ICriteria{TEntity}.Fetch"/>.
+/// must compare identifiers rather than references. Unfetched collections receive detached
+/// uninitialized bags whose first read or mutation throws <see cref="LazyInitializationException"/>;
+/// collections and many-to-one references can be eagerly loaded via
+/// <see cref="ICriteria{TEntity}.Fetch"/>, where fetched collections come back initialized and
+/// read-only (reads, <c>Count</c>, and enumeration work, while <c>Add</c>, <c>Insert</c>,
+/// <c>Remove</c>, <c>RemoveAt</c>, <c>Clear</c>, and the indexer setter throw
+/// <see cref="NotSupportedException"/>).
 /// </para>
 /// <para>
 /// Without a transaction of its own every write commits on its own and reads execute directly. A
@@ -70,9 +74,9 @@ namespace Torpor.Sessions;
 /// refusal faults the task, unlike the refusal at admission, which throws from the call.
 /// </para>
 /// <para>
-/// <see cref="InsertMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>,
-/// <see cref="UpdateMultiple{TEntity}(IReadOnlyCollection{TEntity})"/> and
-/// <see cref="DeleteMultiple{TEntity}(IReadOnlyCollection{TEntity})"/> send the rows of one type at
+/// <see cref="InsertMultiple{TEntity}(IEnumerable{TEntity})"/>,
+/// <see cref="UpdateMultiple{TEntity}(IEnumerable{TEntity})"/> and
+/// <see cref="DeleteMultiple{TEntity}(IEnumerable{TEntity})"/> send the rows of one type at
 /// once, and count as one write for everything above. Outside a transaction a call that writes more
 /// than one row is all or nothing: an insert goes in one batch the provider applies atomically, or in
 /// a transaction of the call's own; an update or a delete always runs in a transaction of the call's
@@ -82,25 +86,28 @@ namespace Torpor.Sessions;
 /// </para>
 /// <para>
 /// A multiple call is one batch, built in memory: its statements, its parameters and a copy of the
-/// references of its collection all exist at once, and nothing is sent in chunks. For a very large
-/// import, split the collection into calls of a size the process and the server take, inside a
+/// references of the sequence all exist at once, and nothing is sent in chunks. For a very large
+/// import, split the sequence into calls of a size the process and the server take, inside a
 /// transaction so that the whole import is still all or nothing.
 /// </para>
 /// <para>
-/// The collection is checked whole before anything is sent: a null element, or an entity of another
-/// tenant, anywhere in it refuses the call, with nothing sent and the tenant of no element filled;
-/// each call lists what its entity type refuses. An empty collection does nothing and opens no
-/// connection. The same instance twice is not detected: the database refuses the second insert on its
-/// key, and finds no row for the second delete, or the second update of a versioned entity; the call is
-/// undone.
+/// The sequence is enumerated once and checked whole before anything is sent: a null element, or an
+/// entity of another tenant, anywhere in it refuses the call, with nothing sent and the tenant of
+/// no element filled; each call enters the statement guard and checks what its entity type refuses
+/// before enumerating, so calling it while another statement of the session is executing or on a
+/// refused entity type throws even when the sequence is empty, while an empty sequence of an
+/// allowed entity type does nothing and opens no connection. The same instance twice is not
+/// detected: the database refuses the second insert on its key, and finds no row for the second
+/// delete, or the second update of a versioned entity; the call is undone.
 /// </para>
 /// <para>
-/// The references of the collection are copied once, through its enumerator, when the call begins,
-/// and the call verifies, binds and accepts only that copy: elements added, removed or replaced
+/// The references of the sequence are copied once, through its enumerator, when the call begins, and
+/// the call verifies, binds and accepts only that copy: elements added, removed or replaced
 /// afterwards have no effect on it, whether the change comes from another thread or from a
-/// converter. The entities themselves are not copied (see above). A collection whose enumeration
-/// gives another number of elements than its <c>Count</c> reports, or that reports a negative count,
-/// is refused with <see cref="InvalidOperationException"/> before anything is sent. An exception its
+/// converter. The entities themselves are not copied (see above). A collection implementing
+/// <see cref="ICollection{T}"/> or <see cref="IReadOnlyCollection{T}"/> whose enumeration gives
+/// another number of elements than its <c>Count</c> reports, or that reports a negative count, is
+/// refused with <see cref="InvalidOperationException"/> before anything is sent. An exception the
 /// enumerator throws is thrown by the call itself, in the async forms too. The copy costs one
 /// reference per row, in memory rented from a pool and given back when the call ends.
 /// </para>
@@ -371,15 +378,15 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>
-    /// Inserts many rows of one type now, in the collection's order, as the statements of
+    /// Inserts many rows of one type now, in the sequence's order, as the statements of
     /// <see cref="Insert{TEntity}(TEntity)"/>. Outside a transaction the whole call is all or nothing;
     /// inside one, its statements join it. Versions the statements return are stored on the entities
     /// only once the whole call succeeded. A mixed import calls it once per type, parents first.
     /// </summary>
     /// <remarks>
-    /// An entity that is the child of a key-owning collection, anywhere in the collection, refuses the
-    /// call, since its owner's key is not part of it. See <see cref="IStatelessSession"/> for the
-    /// collection and for what a call costs.
+    /// The sequence is enumerated once. An entity that is the child of a key-owning collection,
+    /// anywhere in the sequence, refuses the call, since its owner's key is not part of it. See
+    /// <see cref="IStatelessSession"/> for what a call costs and checks.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entities">The entities; none may be null.</param>
@@ -387,31 +394,31 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentException">An element is null; the message names its position.</exception>
     /// <exception cref="InvalidOperationException">
     /// The entity type is not mapped or is the child of a key-owning collection, a statement of the
-    /// session is executing, the collection enumerates another number of elements than it reports, or
-    /// the session must be discarded.
+    /// session is executing, a counted collection enumerates another number of elements than it
+    /// reports, or the session must be discarded.
     /// </exception>
     /// <exception cref="TenantMismatchException">The tenant of an entity is not the session's.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
-    void InsertMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+    void InsertMultiple<TEntity>(IEnumerable<TEntity> entities)
         where TEntity : class;
 
-    /// <summary>Inserts many rows now, asynchronously; see <see cref="InsertMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>.</summary>
+    /// <summary>Inserts many rows now, asynchronously; see <see cref="InsertMultiple{TEntity}(IEnumerable{TEntity})"/>.</summary>
     /// <remarks>
     /// What admission refuses throws from the call, every later failure faults the task: see
     /// <see cref="IStatelessSession"/>.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entities">The entities.</param>
-    /// <param name="cancellationToken">Cancels the statements.</param>
+    /// <param name="cancellationToken">Cancels the statements; a cancelled token does not enumerate <paramref name="entities"/>.</param>
     /// <returns>A task that completes when the rows are written.</returns>
     ValueTask InsertMultipleAsync<TEntity>(
-        IReadOnlyCollection<TEntity> entities,
+        IEnumerable<TEntity> entities,
         CancellationToken cancellationToken = default
     )
         where TEntity : class;
 
     /// <summary>
-    /// Updates many rows of one type now, in the collection's order, as the statements of
+    /// Updates many rows of one type now, in the sequence's order, as the statements of
     /// <see cref="Update{TEntity}(TEntity)"/>: every updatable column, checked against the version each
     /// entity carries. Outside a transaction the statements run in a transaction of the call's own, so a
     /// row that affects nothing undoes the others; the call then throws
@@ -419,8 +426,9 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// generated ones are stored, only once the whole call succeeded.
     /// </summary>
     /// <remarks>
-    /// An entity mapped <c>Mutable(false)</c>, or with no column an update can set, refuses the call. See
-    /// <see cref="IStatelessSession"/> for the collection and for what a call costs.
+    /// The sequence is enumerated once. An entity mapped <c>Mutable(false)</c>, or with no column an
+    /// update can set, refuses the call. See <see cref="IStatelessSession"/> for what a call costs
+    /// and checks.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entities">The entities; none may be null.</param>
@@ -429,37 +437,37 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// <exception cref="StaleObjectStateException">A statement affected no row.</exception>
     /// <exception cref="InvalidOperationException">
     /// The entity type is not mapped, is mapped <c>Mutable(false)</c>, has no column an update can set,
-    /// a statement of the session is executing, the collection enumerates another number of elements
-    /// than it reports, or the session must be discarded.
+    /// a statement of the session is executing, a counted collection enumerates another number of
+    /// elements than it reports, or the session must be discarded.
     /// </exception>
     /// <exception cref="TenantMismatchException">The tenant of an entity is not the session's.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
-    void UpdateMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+    void UpdateMultiple<TEntity>(IEnumerable<TEntity> entities)
         where TEntity : class;
 
-    /// <summary>Updates many rows now, asynchronously; see <see cref="UpdateMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>.</summary>
+    /// <summary>Updates many rows now, asynchronously; see <see cref="UpdateMultiple{TEntity}(IEnumerable{TEntity})"/>.</summary>
     /// <remarks>
     /// What admission refuses throws from the call, every later failure faults the task: see
     /// <see cref="IStatelessSession"/>.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entities">The entities.</param>
-    /// <param name="cancellationToken">Cancels the statements.</param>
+    /// <param name="cancellationToken">Cancels the statements; a cancelled token does not enumerate <paramref name="entities"/>.</param>
     /// <returns>A task that completes when the rows are written.</returns>
     ValueTask UpdateMultipleAsync<TEntity>(
-        IReadOnlyCollection<TEntity> entities,
+        IEnumerable<TEntity> entities,
         CancellationToken cancellationToken = default
     )
         where TEntity : class;
 
     /// <summary>
-    /// Deletes many rows of one type now, by identifier and version, in the collection's order, as
+    /// Deletes many rows of one type now, by identifier and version, in the sequence's order, as
     /// <see cref="Delete{TEntity}(TEntity)"/>; nothing cascades. Outside a transaction the statements
     /// run in a transaction of the call's own, so a row that affects nothing undoes the others.
     /// </summary>
     /// <remarks>
-    /// No mapped type refuses a delete. See <see cref="IStatelessSession"/> for the collection and for
-    /// what a call costs.
+    /// The sequence is enumerated once. No mapped type refuses a delete. See
+    /// <see cref="IStatelessSession"/> for what a call costs and checks.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entities">The entities; none may be null.</param>
@@ -467,32 +475,33 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentException">An element is null; the message names its position.</exception>
     /// <exception cref="StaleObjectStateException">A statement affected no row.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The entity type is not mapped, a statement of the session is executing, the collection
+    /// The entity type is not mapped, a statement of the session is executing, a counted collection
     /// enumerates another number of elements than it reports, or the session must be discarded.
     /// </exception>
     /// <exception cref="TenantMismatchException">The tenant of an entity is not the session's.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
-    void DeleteMultiple<TEntity>(IReadOnlyCollection<TEntity> entities)
+    void DeleteMultiple<TEntity>(IEnumerable<TEntity> entities)
         where TEntity : class;
 
-    /// <summary>Deletes many rows now, asynchronously; see <see cref="DeleteMultiple{TEntity}(IReadOnlyCollection{TEntity})"/>.</summary>
+    /// <summary>Deletes many rows now, asynchronously; see <see cref="DeleteMultiple{TEntity}(IEnumerable{TEntity})"/>.</summary>
     /// <remarks>
     /// What admission refuses throws from the call, every later failure faults the task: see
     /// <see cref="IStatelessSession"/>.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entities">The entities.</param>
-    /// <param name="cancellationToken">Cancels the statements.</param>
+    /// <param name="cancellationToken">Cancels the statements; a cancelled token does not enumerate <paramref name="entities"/>.</param>
     /// <returns>A task that completes when the rows are deleted.</returns>
     ValueTask DeleteMultipleAsync<TEntity>(
-        IReadOnlyCollection<TEntity> entities,
+        IEnumerable<TEntity> entities,
         CancellationToken cancellationToken = default
     )
         where TEntity : class;
 
     /// <summary>
-    /// Creates an immutable criteria query that reads untracked entities; references may be
-    /// fetched, while collections are refused by <see cref="ICriteria{TEntity}.Fetch"/> (ADR-0033, Decision 5).
+    /// Creates an immutable criteria query that reads untracked entities; both many-to-one
+    /// references and one-to-many collections may be eagerly loaded with
+    /// <see cref="ICriteria{TEntity}.Fetch"/> (collections return read-only; ADR-0033, Decision 5).
     /// </summary>
     ICriteria<TEntity> Query<TEntity>()
         where TEntity : class;

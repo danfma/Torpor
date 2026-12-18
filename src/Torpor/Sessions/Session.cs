@@ -1258,13 +1258,13 @@ internal sealed class Session
         CancellationToken cancellationToken
     ) => Children.ReadChildrenBatchAsync<TChild>(request, cancellationToken);
 
-    List<TChild>[] ICollectionSource.FetchChildren<TChild>(
+    List<TChild>[] ICollectionFetchSource.FetchChildren<TChild>(
         CollectionBatchRequest request,
         CallStaging? staging,
         ReadMode mode
     ) => Children.FetchChildren<TChild>(request, staging, mode);
 
-    ValueTask<List<TChild>[]> ICollectionSource.FetchChildrenAsync<TChild>(
+    ValueTask<List<TChild>[]> ICollectionFetchSource.FetchChildrenAsync<TChild>(
         CollectionBatchRequest request,
         CallStaging? staging,
         ReadMode mode,

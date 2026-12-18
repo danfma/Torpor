@@ -337,7 +337,7 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
             AssociationLoaders.Stateless(
                 typeof(TEntity),
                 Associations,
-                Associations.HasCollections ? OwnerKeyOf(ownership) : null
+                CollectionSupportOf(statements, ownership)
             ),
             ownership
         );

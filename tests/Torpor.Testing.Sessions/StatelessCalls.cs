@@ -128,7 +128,7 @@ public static class StatelessCalls
     public static async ValueTask InsertMultiple<TEntity>(
         this IStatelessSession session,
         SessionApi api,
-        IReadOnlyCollection<TEntity> entities
+        IEnumerable<TEntity> entities
     )
         where TEntity : class
     {
@@ -145,7 +145,7 @@ public static class StatelessCalls
     public static async ValueTask UpdateMultiple<TEntity>(
         this IStatelessSession session,
         SessionApi api,
-        IReadOnlyCollection<TEntity> entities
+        IEnumerable<TEntity> entities
     )
         where TEntity : class
     {
@@ -162,7 +162,7 @@ public static class StatelessCalls
     public static async ValueTask DeleteMultiple<TEntity>(
         this IStatelessSession session,
         SessionApi api,
-        IReadOnlyCollection<TEntity> entities
+        IEnumerable<TEntity> entities
     )
         where TEntity : class
     {
@@ -180,7 +180,7 @@ public static class StatelessCalls
         this IStatelessSession session,
         SessionApi api,
         ManyWrites many,
-        IReadOnlyCollection<TEntity> entities
+        IEnumerable<TEntity> entities
     )
         where TEntity : class =>
         many switch

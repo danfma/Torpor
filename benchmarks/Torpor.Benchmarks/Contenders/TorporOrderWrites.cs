@@ -167,6 +167,6 @@ public sealed class TorporOrderWrites(SessionFactory sessions)
             order.Annotate(OrderNotes.Next(order.Notes));
         }
 
-        await session.UpdateMultipleAsync((IReadOnlyCollection<Order>)loaded);
+        await session.UpdateMultipleAsync(loaded);
     }
 }

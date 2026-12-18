@@ -12,7 +12,7 @@ namespace Torpor.Sessions.Loading;
 internal sealed class CollectionFetch<TChild> : FetchedAssociation
     where TChild : class
 {
-    private readonly ICollectionSource _source;
+    private readonly ICollectionFetchSource _source;
     private readonly CollectionLoader<TChild> _loader;
     private readonly CollectionFieldReader _field;
     private readonly FetchSelects _selects;
@@ -27,7 +27,7 @@ internal sealed class CollectionFetch<TChild> : FetchedAssociation
     /// <param name="selects">The edge's selects and the owner's key.</param>
     /// <param name="mode">How the call tracks the children (ADR-0032, Decision 3).</param>
     public CollectionFetch(
-        ICollectionSource source,
+        ICollectionFetchSource source,
         CollectionLoader<TChild> loader,
         CollectionFieldReader field,
         FetchSelects selects,
@@ -82,28 +82,47 @@ internal sealed class CollectionFetch<TChild> : FetchedAssociation
     /// <returns>Whether any parent was kept.</returns>
     private bool SelectOwners(IReadOnlyList<object> parents)
     {
-        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
-
         // One fetch serves one call; a second execution starts over rather than adding owners twice.
         _owners.Clear();
 
+        if (parents.Count == 0)
+        {
+            return false;
+        }
+
+        if (parents.Count == 1)
+        {
+            TryAddOwner(parents[0]);
+
+            return _owners.Count > 0;
+        }
+
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+
         foreach (var parent in parents)
         {
-            if (
-                !seen.Add(parent)
-                || _field.Read(parent) is not PersistentBag<TChild> { IsInitialized: false } bag
-                || !ReferenceEquals(bag.Loader, _loader)
-                || !ReferenceEquals(bag.Owner, parent)
-            )
+            if (seen.Add(parent))
             {
-                continue;
+                TryAddOwner(parent);
             }
-
-            bag.EnsureQueuedPending();
-            _owners.Add(parent);
         }
 
         return _owners.Count > 0;
+    }
+
+    private void TryAddOwner(object parent)
+    {
+        if (
+            _field.Read(parent) is not PersistentBag<TChild> { IsInitialized: false } bag
+            || !ReferenceEquals(bag.Loader, _loader)
+            || !ReferenceEquals(bag.Owner, parent)
+        )
+        {
+            return;
+        }
+
+        bag.EnsureQueuedPending();
+        _owners.Add(parent);
     }
 
     /// <summary>One owner reads with the scalar select, more with the array select; the first owner leads.</summary>

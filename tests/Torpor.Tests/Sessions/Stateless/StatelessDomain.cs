@@ -76,6 +76,8 @@ internal sealed class Slat
 
     public string Label { get; set; } = "";
 
+    public Reference<Crate, int> Crate => _crate;
+
     public void PlaceIn(Crate crate) => _crate = crate;
 }
 

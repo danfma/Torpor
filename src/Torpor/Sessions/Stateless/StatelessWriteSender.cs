@@ -97,22 +97,22 @@ internal sealed class StatelessWriteSender : IWriteTarget
     }
 
     /// <summary>
-    /// Admits the collection of a multiple call with the statement guard held, which the call keeps
-    /// until it ends: the collection's own enumerator is user code, and a call it makes into the
-    /// session is refused, so it cannot start another call on the source being filled. A refusal gives
-    /// the guard back.
+    /// Admits the entities of a multiple call with the statement guard held, which a non-empty call
+    /// keeps until it ends: the sequence's own enumerator is user code, and a call it makes into the
+    /// session is refused, so it cannot start another call on the source being filled. An empty
+    /// sequence or a refusal gives the guard back.
     /// </summary>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="source">The write source of the entity type.</param>
     /// <param name="kind">An insert, an update or a delete.</param>
-    /// <param name="entities">The entities, at least one.</param>
-    /// <param name="count">The number of entities, as the collection reported it.</param>
-    /// <returns>The first write of the call.</returns>
-    public PendingWrite Admit<TEntity>(
+    /// <param name="entities">The entities.</param>
+    /// <param name="first">The first write of the call when non-empty.</param>
+    /// <returns><see langword="true"/> if at least one entity was admitted; <see langword="false"/> if the sequence was empty.</returns>
+    public bool TryAdmit<TEntity>(
         StatelessWrites<TEntity> source,
         WriteKind kind,
-        IReadOnlyCollection<TEntity> entities,
-        int count
+        IEnumerable<TEntity> entities,
+        out PendingWrite first
     )
         where TEntity : class
     {
@@ -120,7 +120,14 @@ internal sealed class StatelessWriteSender : IWriteTarget
 
         try
         {
-            return source.BeginMany(kind, entities, count);
+            if (source.TryBeginMany(kind, entities, out first))
+            {
+                return true;
+            }
+
+            _connection.Guard.Exit();
+
+            return false;
         }
         catch
         {
