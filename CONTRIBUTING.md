@@ -8,10 +8,13 @@
   `ReadOnlyAllocationTests.ReadOnlyFetchSavesTheSnapshotOfEachChild` and the statement-log pins)
   fail in Debug. Run it with `dotnet test --project tests/Torpor.Allocations.Tests -c Release`.
   CI runs `dotnet test --solution Torpor.slnx -c Release`, which is the command to use to match it.
-- `scripts/test-npgsql-aot.sh` publishes the PostgreSQL scenarios and `samples/Ordering/Ordering.App`
-  as Native AOT, fails on any IL diagnostic and runs both against `TORPOR_TEST_PG`, or against a
-  throwaway `postgres:18-alpine` container when that variable is unset. CI's `npgsql-aot` job runs
-  the same script.
+- CI's `npgsql-aot` job (required on `main`) and `aot-spikes` job cover Native AOT compilation
+  routinely. `scripts/test-npgsql-aot.sh` remains available for optional runs: it publishes the
+  PostgreSQL scenarios and `samples/Ordering/Ordering.App` as Native AOT, fails on any IL
+  diagnostic and runs both against `TORPOR_TEST_PG`, or against a throwaway container using the
+  digest-pinned `postgres:18-alpine` image defined in that script (kept in step with
+  `PostgresContainer.Image` and `ReferenceDatabase.Image`, verified by
+  `scripts/check-postgres-image.sh`).
 - PostgreSQL scenarios run in parallel against one shared database: filter queries by the
   scenario's own identifiers or keys, and when an assertion compares whole-table queries, read
   them in a single `REPEATABLE READ` snapshot.
@@ -20,13 +23,9 @@
   `samples/Ordering/Ordering.App/Ordering.App.csproj` does:
   `<InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>`.
   Without it, an `AliasToBean<T>()` call fails with `CS9137`.
-- The Husky.Net hooks install on the first local build:
-  - `commit-msg` checks Conventional Commits;
-  - `pre-commit` runs `scripts/test-npgsql-aot.sh` when the staged files touch `src/`, `samples/`,
-    `tests/Torpor.Npgsql*`, `tests/Torpor.Testing.*`, the script, the hook itself or the build files
-    (`Directory.Build.props`, `Directory.Packages.props`, `global.json`, `Torpor.slnx`). It builds
-    the working tree, not the staged snapshot. It fails if neither Docker nor `TORPOR_TEST_PG` is
-    available; `git commit --no-verify` is the explicit way to skip it.
+- The Husky.Net `commit-msg` hook installs on the first local build and checks Conventional Commits
+  via `scripts/check-commit-message.sh`. Native AOT compilation is covered by CI (`npgsql-aot` and
+  `aot-spikes`) rather than a pre-commit hook.
 
 ## Run the sample
 
@@ -41,16 +40,94 @@ them and drops them again. The role therefore needs `CREATEDB` and `CREATE` on t
 container below has both); without them the app ends with exit code 3 after the first walkthrough.
 
 ```sh
+pg_image="$(sed -n 's/^image="\([^"]*\)".*/\1/p' scripts/test-npgsql-aot.sh)"
 docker run --rm -d --name torpor-sample --publish 127.0.0.1::5432 -e POSTGRES_USER=torpor \
-  -e POSTGRES_PASSWORD=torpor -e POSTGRES_DB=torpor postgres:18-alpine
+  -e POSTGRES_PASSWORD=torpor -e POSTGRES_DB=torpor "$pg_image"
 until docker exec torpor-sample pg_isready --host 127.0.0.1 --username torpor; do sleep 1; done
-port="$(docker port torpor-sample 5432/tcp | head -n 1 | sed 's/.*://')"
+port="$(docker port torpor-sample 5432/tcp | sed -n '1s/.*://p')"
 TORPOR_ORDERING_PG="Host=127.0.0.1;Port=$port;Username=torpor;Password=torpor;Database=torpor" \
   dotnet run --project samples/Ordering/Ordering.App -c Release
 docker rm -f torpor-sample
 ```
 
 `scripts/test-npgsql-aot.sh` publishes and runs it as a native binary, as CI does.
+
+## Run the tests in a cloud sandbox
+
+`scripts/test-cloud.sh` runs the Release solution suite (`dotnet build` and
+`dotnet test --solution Torpor.slnx -c Release`, including `Torpor.Allocations.Tests` on `net10.0`
+and `net11.0` and the PostgreSQL Testcontainers suites) and optional Native AOT suites
+(`scripts/test-npgsql-aot.sh` and `scripts/test-aot-spikes.sh`) on a throwaway Docker cloud sandbox
+(`sbx`, signed in via `sbx login`), avoiding local Docker and full suite runs. Native AOT
+compilation is covered routinely by CI's `npgsql-aot` and `aot-spikes` jobs, so `--no-aot` is the
+normal option for verification runs and running the AOT steps in the script is optional.
+
+- **Tests committed `HEAD` only:** the sandbox receives a `git archive` of `HEAD` (pass
+  `--repo PATH` for another worktree); uncommitted working-tree edits are ignored.
+- **Spends sandbox credits:** each run bills cloud compute for the `--size` shape (default
+  `large`: 8 vCPU / 16 GiB) until the sandbox is deleted on exit, Ctrl+C/TERM/HUP, or `--ttl`
+  (default `1h`).
+- **Results location:** logs (`test.log`) and `TestResults` land in
+  `TestResults/cloud/<sandbox name>/` under the target repository (git-ignored).
+- **Selected runs:** `--no-aot` skips the Native AOT scripts (recommended for routine verification,
+  leaving AOT to CI), `--aot-only` runs only `scripts/test-npgsql-aot.sh` and
+  `scripts/test-aot-spikes.sh`, and `--project PATH [-- <dotnet test args>]` runs a single project
+  instead of `Torpor.slnx`.
+
+```sh
+scripts/test-cloud.sh --no-aot
+scripts/test-cloud.sh --no-aot --project tests/Torpor.Tests
+scripts/test-cloud.sh --aot-only --size medium
+```
+
+### Cloud sandbox exit codes
+
+`scripts/test-cloud.sh` and `scripts/run-benchmarks-cloud.sh` share the `scripts/lib/sbx-cloud.sh`
+sandbox runner and exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | All selected tests passed, or `run-benchmarks.sh` exited with 0 in the sandbox. |
+| 1 | A local or sandbox runner failure (see the causes below). |
+| 2 | A bad argument (plus `--no-aot`/`--aot-only`/`--project` conflicts or missing AOT scripts on `HEAD` in `test-cloud.sh`, and invalid `--compare`/`--rounds`/`--artifacts` or mismatched SDK/runtime refs in `run-benchmarks-cloud.sh`). |
+| 3 | Benchmark runner only: `run-benchmarks.sh` exited with 3 in the sandbox (NA, failed benchmark, or nothing ran); with `--compare`, in any run of either side, and the remaining runs still ran. |
+| 4 | The sandbox's removal could not be confirmed: removing it failed, or listing the sandboxes failed or still shows it. It overrides any other code; the message names the sandbox and the command that removes it, and `--ttl` deletes it at the latest. |
+| 5 | The test or benchmark run failed inside the sandbox, or stopped without writing an exit status (killed, e.g., out of memory). With `--compare`, the first such run stops the remaining ones. Results and logs are downloaded before exiting when reachable. |
+| 129, 130, 143 | Hang-up (`HUP`), Ctrl+C (`INT`), or `TERM` stopped the script. |
+
+Causes of exit code `1`:
+
+- reading `HEAD`'s SDK or runtime config (or the `--compare` ref);
+- `sbx` preflight (`command -v sbx` or `sbx --cloud ls --format json`);
+- `git archive`, creating the sandbox or reading its ID, uploading sources, or sandbox setup
+  (packages, `dotnet-install.sh` SHA-256 check, .NET, Docker);
+- starting or polling the run (five failed polls in a row), `--ttl` deadline reached (after
+  attempting to pull partial logs), packaging, downloading, or safely unpacking the archive, or
+  an unreadable exit file.
+
+### Pinned sandbox and test dependencies
+
+These pins ensure test and benchmark runs are reproducible across CI, local runs, and throwaway
+sandboxes, and fail closed if an upstream installer changes unexpectedly:
+
+- **`dotnet-install.sh` SHA-256 (`SBX_DOTNET_INSTALL_SHA256` in `scripts/lib/sbx-cloud.sh`):**
+  verified with `sha256sum` inside every cloud sandbox before executing the downloaded script; a
+  mismatch aborts setup and prints renewal instructions. To renew: download
+  `https://builds.dotnet.microsoft.com/dotnet/scripts/v1/dotnet-install.sh`, inspect the diff,
+  compute `sha256sum`, and update `SBX_DOTNET_INSTALL_SHA256` in `scripts/lib/sbx-cloud.sh`.
+- **`sbx` "shell" kit image (`SBX_CLOUD_IMAGE` in `scripts/lib/sbx-cloud.sh`):** pinned by OCI
+  digest so base distro/runtime drift does not break sandbox setup. To renew: inspect the new
+  manifest with `docker buildx imagetools inspect docker.io/sbx/shell:latest`, update
+  `SBX_CLOUD_IMAGE` in `scripts/lib/sbx-cloud.sh`, and validate with both
+  `scripts/test-cloud.sh` and
+  `scripts/run-benchmarks-cloud.sh -- --filter '*IdentityMapHitBenchmarks.TorporGet' --job short`.
+- **`postgres:18-alpine` image (`@sha256:` digest):** pinned by multi-arch OCI digest (`x86_64` and
+  `arm64`) so local containers, CI, and Testcontainers test identically. To renew: run
+  `docker buildx imagetools inspect postgres:18-alpine`, update the digest identically in every
+  test/AOT file that carries it (`scripts/test-npgsql-aot.sh`,
+  `tests/Torpor.Npgsql.IntegrationTests/PostgresContainer.cs`, and
+  `tests/Torpor.Reference.NHibernate/Database/ReferenceDatabase.cs`), and run
+  `scripts/check-postgres-image.sh` (which CI enforces across the whole repository).
 
 ## Run the benchmarks
 
@@ -63,7 +140,8 @@ scripts/measure-startup.sh                               # start-up and footprin
 ```
 
 To keep a run independent of how busy your machine is, `scripts/run-benchmarks-cloud.sh` runs the
-same `run-benchmarks.sh` on a throwaway Docker cloud sandbox (`sbx`, sign in once with `sbx login`).
+same `run-benchmarks.sh` on a throwaway Docker cloud sandbox (`sbx`, sign in once with `sbx login`),
+which spends sandbox credits for the selected shape.
 It benchmarks the committed `HEAD`, uses a medium sandbox (4 vCPU / 8 GiB, linux/amd64) by default,
 copies the results to `BenchmarkDotNet.Artifacts/cloud/<sandbox name>/`, and removes the sandbox on
 exit, also on failure or Ctrl+C. A `--ttl` deadline (default 4h) deletes the sandbox if the script
@@ -108,17 +186,9 @@ Exit codes of `scripts/run-benchmarks.sh`:
 | 130, 143 | Ctrl+C or TERM stopped it. |
 | Any other | The benchmark host crashed before BenchmarkDotNet reported, for example a store verification failed. |
 
-Exit codes of `scripts/run-benchmarks-cloud.sh` (the results are copied back for 0, 3 and 5):
-
-| Code | Meaning |
-| --- | --- |
-| 0 | `run-benchmarks.sh` exited with 0 in the sandbox. |
-| 1 | A local or sandbox step failed: reading the SDK version or the benchmark TargetFramework from `HEAD` (or the `--compare` ref), `git archive`, creating the sandbox or reading its ID, uploading the source, the setup (packages, .NET, Docker), starting the run, packaging, downloading or unpacking the results; contact with the sandbox was lost (five failed polls in a row); the `--ttl` elapsed before the run ended; or the run's exit status could not be read. |
-| 2 | A bad argument: an unknown option, an invalid `--size`, `--ttl` or `--rounds`, `--rounds` without `--compare`, a `--compare` ref that is not a commit, refs that pin different SDK or runtime versions, nothing after `--`, or `--artifacts` (`-a`). |
-| 3 | `run-benchmarks.sh` exited with 3 in the sandbox (see above); with `--compare`, in any run of either side (an NA on either side), and the remaining runs still ran. |
-| 4 | The sandbox's removal could not be confirmed: removing it failed, or listing the sandboxes failed or still shows it. It overrides any other code; the message names the sandbox and the command that removes it, and its TTL deletes it at the latest. |
-| 5 | The run failed inside the sandbox: `run-benchmarks.sh` exited with a code other than 0 or 3 (PostgreSQL did not start, the build failed, the host crashed), or the run stopped without an exit status (killed, for example out of memory). With `--compare`, the first such run stops the remaining ones. |
-| 129, 130, 143 | A hang-up, Ctrl+C or TERM stopped the script. |
+The exit codes of `scripts/run-benchmarks-cloud.sh` follow the shared table in
+[Cloud sandbox exit codes](#cloud-sandbox-exit-codes) above (results are copied back for 0, 3,
+and 5, as well as partial logs on `--ttl` deadline).
 
 The EF Core baseline (`benchmarks/Baselines/Ordering.EntityFrameworkCore`) commits its compiled
 model. After changing `OrderEntityConfiguration`, regenerate it from that folder with dotnet-ef,

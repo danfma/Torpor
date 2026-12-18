@@ -43,7 +43,7 @@ When all three report:
 Write it to the scratchpad and send it to the same implementer agent (SendMessage), numbered, blocking items first:
 
 - each item: the problem with file:line, the reviewer(s) who found it, the fix to apply, and the test that must fail before the fix (red first) and pass after;
-- the standing rules: new commits on top (no history rewrite), through the pre-commit AOT hook, `dotnet csharpier check .`, Release build with 0 warnings, `dotnet test --solution` green, `trail check --base <base>`, never `git add -A` at the root, the trail rule above;
+- the standing rules: new commits on top (no history rewrite), `dotnet csharpier check .`, Release build with 0 warnings, `dotnet test --solution` green, `trail check --base <base>`, never `git add -A` at the root, the trail rule above;
 - benchmarks only if the round touches a hot path: delegate to the `bench-ab` agent (local interleaved A/B, never the cloud script);
 - the report: rename `REPORT.md` to `REPORT-r<N>.md` and write a new `REPORT.md` item by item with the verification lines.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PostToolUse hook (Edit|Write|MultiEdit): formats an edited C# file with the repository's own
-# CSharpier (dotnet-tools.json, the version the pre-commit hook and CI check), never the global
+# CSharpier (dotnet-tools.json, the version CI checks), never the global
 # `csharpier`, whose different version reformats unrelated code. It runs from the edited file's
 # own checkout, so a file in another worktree uses that worktree's tool manifest.
 # A failure (a syntax error while an edit is half done, a missing tool restore) never blocks: it is

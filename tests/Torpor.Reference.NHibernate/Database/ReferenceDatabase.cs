@@ -23,10 +23,12 @@ namespace Torpor.NHibernateReference.Database;
 public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
 {
     /// <summary>
-    /// The image. A copy of <c>PostgresContainer.Image</c> (tests/Torpor.Npgsql.IntegrationTests),
-    /// which ci.yml mirrors: this project references no Torpor test project, so keep the three in step.
+    /// The digest-pinned PostgreSQL image for reproducibility, kept in step with
+    /// <c>scripts/test-npgsql-aot.sh</c> and <c>PostgresContainer.Image</c>
+    /// (<c>scripts/check-postgres-image.sh</c>).
     /// </summary>
-    public const string Image = "postgres:18-alpine";
+    public const string Image =
+        "postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5";
 
     /// <summary>The <c>adonet.batch_size</c> of <see cref="BatchingStatelessSessions"/>.</summary>
     public const int StatelessBatchSize = 5;
