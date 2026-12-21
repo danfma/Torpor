@@ -720,8 +720,13 @@ public sealed class ElementCollectionSessionTests
     private sealed class HookedTicketPersistence
         : IEntityPersistence<HookedTicket, int, TicketSnapshot>
     {
-        [ThreadStatic]
-        public static Action? OnBindElement;
+        private static readonly System.Threading.AsyncLocal<Action?> OnBindElementLocal = new();
+
+        public static Action? OnBindElement
+        {
+            get => OnBindElementLocal.Value;
+            set => OnBindElementLocal.Value = value;
+        }
 
         private static readonly EntityShape CachedShape = EntityShape.Create(
             TableName.From("ec_unit_hooked"),

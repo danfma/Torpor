@@ -142,29 +142,31 @@ public sealed class PersistentElementBagTests
     }
 
     [Test]
-    public async Task AcceptUpdatesStoredRowsOnlyForNonRemovedInitializedOwner()
+    public async Task AcceptUpdatesStoredRowsForInitializedOwner()
     {
         var owner = new object();
         var loader = new FakeLoader(typeof(object), "_tags", optimisticLock: true);
         IList<string> field = ["a"];
         var bag = PersistentElementBag<string>.AdoptAdded(ref field, owner, loader);
 
-        bag.Accept(ownerRemoved: false);
+        bag.Accept();
 
         await Assert.That(bag.Modified).IsFalse();
         await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.NonEmpty);
 
         bag.Clear();
-        bag.Accept(ownerRemoved: false);
+        bag.Accept();
 
         await Assert.That(bag.Modified).IsFalse();
         await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.Empty);
 
-        bag.Add("b");
-        bag.Accept(ownerRemoved: true);
+        var unloadedLoader = new FakeLoader(typeof(object), "_tags", optimisticLock: true);
+        var unloaded = PersistentElementBag<string>.Hydrated(owner, unloadedLoader);
 
-        await Assert.That(bag.Modified).IsFalse();
-        await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.Empty);
+        unloaded.Accept();
+
+        await Assert.That(unloaded.Modified).IsFalse();
+        await Assert.That(unloaded.StoredRows).IsEqualTo(StoredRowsState.Unknown);
     }
 
     [Test]
