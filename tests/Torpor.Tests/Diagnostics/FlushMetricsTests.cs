@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Diagnostics;
 using Torpor.Sessions;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Diagnostics;
 
@@ -33,10 +34,10 @@ public sealed class FlushMetricsTests
 
         await Assert
             .That(meter.Of(TorporDiagnostics.FlushStatementsInstrument))
-            .IsEquivalentTo(new long[] { 2 });
+            .IsEquivalentTo(new long[] { 2 }, CollectionOrdering.Matching);
         await Assert
             .That(meter.Of(TorporDiagnostics.FlushTrackedEntitiesInstrument))
-            .IsEquivalentTo(new long[] { 3 });
+            .IsEquivalentTo(new long[] { 3 }, CollectionOrdering.Matching);
     }
 
     [Test]
@@ -99,7 +100,7 @@ public sealed class FlushMetricsTests
         await Assert.That(stale[0].EntityType).IsEqualTo(typeof(Note).FullName);
         await Assert
             .That(meter.Of(TorporDiagnostics.FlushStatementsInstrument))
-            .IsEquivalentTo(new long[] { 1 });
+            .IsEquivalentTo(new long[] { 1 }, CollectionOrdering.Matching);
     }
 
     [Test]

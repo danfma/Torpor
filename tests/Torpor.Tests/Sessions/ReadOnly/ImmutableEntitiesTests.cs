@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Tracking;
 using Torpor.Testing.Sessions;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.ReadOnly;
 
@@ -81,7 +82,9 @@ public sealed class ImmutableEntitiesTests
         // A writable explicit read of each, which would promote a read-only instance, keeps them.
         var listed = await session.Query<Notice>().SetReadOnly(false).List(api);
 
-        await Assert.That(listed).IsEquivalentTo(new[] { byGet!, byCriteria!, byNative! });
+        await Assert
+            .That(listed)
+            .IsEquivalentTo(new[] { byGet!, byCriteria!, byNative! }, CollectionOrdering.Matching);
         await Assert.That(listed.All(session.IsReadOnly)).IsTrue();
         await Assert.That(await session.Get<Notice, int>(api, 1)).IsSameReferenceAs(byGet);
         await Assert.That(session.IsReadOnly(byGet!)).IsTrue();

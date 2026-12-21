@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Testing.Sessions;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.ReadOnly;
 
@@ -525,11 +526,10 @@ public sealed class ReadOnlyCollectionsTests
         await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
         await Assert
             .That(world.Binder.Calls.TakeLast(3))
-            .IsEquivalentTo([
-                "Add<Int32>(20)",
-                "Add<String>(added while read-only)",
-                "Add<Int32>(1)",
-            ]);
+            .IsEquivalentTo(
+                ["Add<Int32>(20)", "Add<String>(added while read-only)", "Add<Int32>(1)"],
+                CollectionOrdering.Matching
+            );
 
         // The row exists and holds the owner's key now, so removing the member is a change of the
         // membership the database holds: the owner's version and the orphan's row.

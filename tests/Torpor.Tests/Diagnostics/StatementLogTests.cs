@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Torpor.Diagnostics;
 using Torpor.Sessions;
 using Torpor.Sql;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Diagnostics;
 
@@ -170,16 +171,16 @@ public sealed class StatementLogTests
         await Assert.That(log.Entries.Count).IsEqualTo(2);
         await Assert
             .That(entries.Select(entry => (int)entry.Fields["Position"]!))
-            .IsEquivalentTo([1, 2]);
+            .IsEquivalentTo([1, 2], CollectionOrdering.Matching);
         await Assert
             .That(entries.Select(entry => (int)entry.Fields["BatchSize"]!))
-            .IsEquivalentTo([2, 2]);
+            .IsEquivalentTo([2, 2], CollectionOrdering.Matching);
         await Assert
             .That(entries.Select(entry => entry.Fields["Statement"]).Distinct().Single())
             .IsEqualTo(InsertNote);
         await Assert
             .That(entries.Select(entry => (int)entry.Fields["Rows"]!))
-            .IsEquivalentTo([1, 1]);
+            .IsEquivalentTo([1, 1], CollectionOrdering.Matching);
         await Assert.That((long)entries[0].Fields["TransactionId"]!).IsGreaterThan(0L);
     }
 

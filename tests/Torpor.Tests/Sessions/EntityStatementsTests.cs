@@ -7,6 +7,7 @@ using Torpor.Sessions;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Syntax;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions;
 
@@ -224,7 +225,7 @@ public sealed class EntityStatementsTests
             ordinals.Add(ordinal);
         }
 
-        await Assert.That(ordinals).IsEquivalentTo([1, 3]);
+        await Assert.That(ordinals).IsEquivalentTo([1, 3], CollectionOrdering.Matching);
 
         await Assert
             .That(statements.FullUpdate)

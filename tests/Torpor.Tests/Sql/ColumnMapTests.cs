@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using Torpor.Sql;
 using Torpor.Tests.Sql.Syntax;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sql;
 
@@ -123,10 +124,13 @@ public sealed class ColumnMapTests
 
         await Assert
             .That(members)
-            .IsEquivalentTo([
-                "IColumnMap.abstract Int32 Item { get; }",
-                "OrderedColumns.Int32 Item { get; }",
-                "ColumnMap.Int32 Item { get; }",
-            ]);
+            .IsEquivalentTo(
+                [
+                    "IColumnMap.abstract Int32 Item { get; }",
+                    "OrderedColumns.Int32 Item { get; }",
+                    "ColumnMap.Int32 Item { get; }",
+                ],
+                CollectionOrdering.Matching
+            );
     }
 }

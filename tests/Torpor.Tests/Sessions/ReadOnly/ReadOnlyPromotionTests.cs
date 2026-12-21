@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Testing.Sessions;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.ReadOnly;
 
@@ -510,7 +511,7 @@ public sealed class ReadOnlyPromotionTests
             .AddEntity<Folio>()
             .List(api);
 
-        await Assert.That(native).IsEquivalentTo(listed);
+        await Assert.That(native).IsEquivalentTo(listed, CollectionOrdering.Matching);
         await Assert.That(listed.All(session.IsReadOnly)).IsTrue();
         await Assert.That(session.IsReadOnly(listed[0].Leaves.Single())).IsTrue();
         await Assert.That(session.IsReadOnly(listed[0].Binder.Target!)).IsTrue();

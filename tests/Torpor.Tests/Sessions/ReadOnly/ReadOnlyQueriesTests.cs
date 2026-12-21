@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Testing.Sessions;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.ReadOnly;
 
@@ -266,7 +267,9 @@ public sealed class ReadOnlyQueriesTests
             .Fetch(FolioAssociations.Binder)
             .List(api);
 
-        await Assert.That(listed).IsEquivalentTo(new[] { writable!, readOnly! });
+        await Assert
+            .That(listed)
+            .IsEquivalentTo(new[] { writable!, readOnly! }, CollectionOrdering.Matching);
         await Assert.That(writable!.Leaves.Single()).IsSameReferenceAs(writableLeaf);
         await Assert.That(readOnly!.Binder.Target).IsSameReferenceAs(readOnlyBinder);
         await Assert.That(session.IsReadOnly(writable)).IsFalse();
@@ -298,7 +301,9 @@ public sealed class ReadOnlyQueriesTests
             .AddEntity<Folio>()
             .List(api);
 
-        await Assert.That(listed).IsEquivalentTo(new[] { writable!, readOnly! });
+        await Assert
+            .That(listed)
+            .IsEquivalentTo(new[] { writable!, readOnly! }, CollectionOrdering.Matching);
         await Assert.That(session.IsReadOnly(writable!)).IsFalse();
         await Assert.That(session.IsReadOnly(readOnly!)).IsTrue();
     }
@@ -347,10 +352,10 @@ public sealed class ReadOnlyQueriesTests
         await Assert.That(listed).Count().IsEqualTo(2);
         await Assert.That(listed.All(session.IsReadOnly)).IsTrue();
 
-        // The writable criteria made from the read-only one promotes what it read.
+        // The writable criteria made from the read-only one keeps no OrderBy, so compare as a set.
         var promoted = await writable.List(api);
 
-        await Assert.That(promoted).IsEquivalentTo(listed);
+        await Assert.That(promoted).IsEquivalentTo(listed, CollectionOrdering.Any);
         await Assert.That(promoted.Any(session.IsReadOnly)).IsFalse();
     }
 
@@ -459,7 +464,7 @@ public sealed class ReadOnlyQueriesTests
             .List<int>(api);
 
         await Assert.That(count).IsEqualTo(2L);
-        await Assert.That(ids).IsEquivalentTo([1, 2]);
+        await Assert.That(ids).IsEquivalentTo([1, 2], CollectionOrdering.Matching);
 
         // Nothing was tracked: a writable read loads the row and owns it.
         var folio = await session.Get<Folio, int>(api, 1);

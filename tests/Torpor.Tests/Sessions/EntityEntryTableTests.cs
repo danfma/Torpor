@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Tracking;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions;
 
@@ -382,7 +383,9 @@ public sealed class EntityEntryTableTests
 
         var map = table.Compact();
 
-        await Assert.That(map).IsEquivalentTo(new[] { -1, 0, -1, 1, 2, 3 });
+        await Assert
+            .That(map)
+            .IsEquivalentTo(new[] { -1, 0, -1, 1, 2, 3 }, CollectionOrdering.Matching);
         await Assert.That(table.Count).IsEqualTo(4);
         await Assert.That(table.TrackedCount).IsEqualTo(4);
 
