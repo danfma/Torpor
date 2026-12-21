@@ -9,7 +9,9 @@
   `WriteKind.ElementDelete` is excluded from affected-row checks; `ElementInsert` stays checked);
   pre-1.0 breaking surface changes on `ISession.Initialize<TElement>` / `InitializeAsync<TElement>`,
   `EntityAssociations.Create`, `IEntityPersistence`, and `AssociationLoaders` (commits marked `!`;
-  see Decision 5 and `tests/Torpor.Tests/Sessions/PublicAssociationContractTests.cs:L14-L38`).
+  see Decision 5; `tests/Torpor.Tests/Sessions/PublicAssociationContractTests.cs:L14-L38` currently
+  pins only the existing edge types, not `EntityAssociations`, `IEntityPersistence`, or
+  `AssociationLoaders`).
 - **Builds on:** [ADR-0002](0002-mapping-dsl.md) (mapping DSL and `ComponentMapping<T>`),
   [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (dialect binding, `WriteBatching`,
   runtime contract), [ADR-0006](0006-query-runtime-contract.md) (query runtime and value
@@ -102,8 +104,8 @@ collections fit or diverge from entity collections:
   `EntityWriter.ReturnsVersion` (`src/Torpor/Sessions/Tracking/EntityWriter.cs:L74-L75`) is
   currently `kind != WriteKind.Delete`. `EntityTracker.MayNeed`
   (`src/Torpor/Sessions/Tracking/EntityTracker.cs:L2009-L2016`) defaults `_ => true`.
-- **`EntityAssociations`** (`src/Torpor/Sessions/Associations/EntityAssociations.cs:L15-L55`) and
-  **`AssociationLoaders`** (`src/Torpor/Sessions/Loading/AssociationLoaders.cs:L25-L55`): expose
+- **`EntityAssociations`** (`src/Torpor/Sessions/Associations/EntityAssociations.cs:L15-L91`) and
+  **`AssociationLoaders`** (`src/Torpor/Sessions/Loading/AssociationLoaders.cs:L25-L262`): expose
   `HasCollections` (lines `42` and `51`), which `FlushOrder.Place` (`FlushOrder.cs:L83`) uses to
   register collection-owning trackers.
 - **`QueuedRowRegistry`** (`src/Torpor/Sessions/Collections/QueuedRowRegistry.cs:L13-L268`):
@@ -114,9 +116,9 @@ collections fit or diverge from entity collections:
   (`src/Torpor/Sessions/Collections/EntityEviction.cs:L16-L117`): detach owned bags on eviction or
   clear when `_hasCollections` is true.
 - **`CollectionBatchQuery`** (`src/Torpor/Sessions/Queries/CollectionBatchQuery.cs:L42-L408`):
-  static helper whose generic methods and executor interfaces (`lines 18-35, 81-162`) constrain
-  `where TChild : class` and `IEntityRows<TChild>`. It calls
-  `new KeyCollector(binder, request.ForeignKey.Count)` (line `262`) without enabling
+  static helper whose executor interfaces (`lines 18-35`) and generic methods/executor
+  (`lines 79-212, 299-364, 382-408`) constrain `where TChild : class` and `IEntityRows<TChild>`. It
+  calls `new KeyCollector(binder, request.ForeignKey.Count)` (line `262`) without enabling
   `allowDatabaseTypes` on `KeyCollector` (`src/Torpor/Sessions/Loading/KeyCollector.cs:L32-L42`,
   which also throws if `width == 1 && allowDatabaseTypes`). `CollectionBatchRequest`
   (`src/Torpor/Sessions/Loading/CollectionBatchRequest.cs:L22-L29`) carries no
@@ -140,14 +142,15 @@ collections fit or diverge from entity collections:
   (`src/Torpor/Sessions/ISession.cs:L657-L678`) and **`Session.Initialize` / `PersistentOf`**
   (`src/Torpor/Sessions/Session.cs:L616-L643,L1401-L1419`): constrained to `where TElement : class`.
 - **`CompiledCatalog`** (`src/Torpor/Sessions/CompiledCatalog.cs:L86-L205`) and **`SchemaComparer`**
-  (`src/Torpor/Sql/Schema/SchemaComparer.cs:L35-L95`): `NamedSchemas()` collects explicit table
+  (`src/Torpor/Sql/Schema/SchemaComparer.cs:L35-L115`): `NamedSchemas()` collects explicit table
   and native enum schemas; `ExpectedTables()` builds `ExpectedTable`
   (`src/Torpor/Sql/Schema/ExpectedTable.cs:L11-L39`) and `ExpectedColumn`
   (`src/Torpor/Sql/Schema/ExpectedColumn.cs:L6-L11`) entries (setting
   `ComparesNullability: false` on key-owning `OneToMany` FK columns at
-  `CompiledCatalog.cs:L196`). `SchemaComparer.Compare` (lines `45-49, 86`) compares native enums
-  only for tables already in `_expected`. `MappingCatalog.AddEnumColumn`
-  (`src/Torpor/Sessions/MappingCatalog.cs:L112-L117`) already exists for enum DDL/validation.
+  `CompiledCatalog.cs:L196`). `SchemaComparer.Compare` (`lines 49-53, 57-75`) calls
+  `CompareNativeEnum` (`lines 90-93`), which skips any table absent from `_expected`.
+  `MappingCatalog.AddEnumColumn` (`src/Torpor/Sessions/MappingCatalog.cs:L112-L117`) already exists
+  for enum DDL/validation.
 - **`JsonbConversion`** (`src/Torpor.Generators/Mapping/Documents/JsonbConversion.cs:L14-L74`):
   source-generator conversion record backing ADR-0027 (with runtime helpers `JsonbDocuments`,
   `JsonbSnapshot`, `JsonbClassConversion`, `JsonbStructConversion`, and
@@ -403,11 +406,13 @@ internal enum StoredRowsState : byte
   edge, and matches NHibernate's documented non-inverse `<bag>` recreate behavior.
 - **Batching and implicit transactions:** because `ElementInsert` is row-checked, `ElementDelete`
   + `ElementInsert` execute in **`BatchInTransaction`** (`BEGIN`, batch, `COMMIT`, verifying
-  affected rows after execution) — **not** `AtomicBatch` (which serves unchecked insert-only
-  batches outside a transaction). Under autocommit, `several == true` and
-  `HasCheckedWrite == true` (`Session.cs:L1172-L1194`) guarantee `ElementDelete` and
-  `ElementInsert` (or `ElementDelete` and owner `Delete`) always share **one implicit
-  transaction**, so a failed `INSERT` or stale owner delete never leaves orphaned empty rows.
+  affected rows after execution) — or `StatementsInTransaction` when `WriteBatching.None` /
+  `!CanCreateBatch` (`src/Torpor/Sessions/Writes/WriteExecutionFactory.cs:L109-L125`) — **not**
+  `AtomicBatch` (which serves unchecked insert-only batches outside a transaction). Under
+  autocommit, `several == true` and `HasCheckedWrite == true` (`Session.cs:L1172-L1194`) guarantee
+  `ElementDelete` and `ElementInsert` (or `ElementDelete` and owner `Delete`) always share **one
+  implicit transaction**, so a failed `INSERT` or stale owner delete never leaves orphaned empty
+  rows.
 - **Honest trade-off:** changing 1 element in a 50-element bag sends `1 DELETE + 50 INSERT`s and
   fires `DELETE`/`INSERT` row triggers for unchanged rows. If an application needs frequent
   single-element edits on large lists without child-row rewrite triggers, `AsJsonb` `IList<T>`
@@ -446,10 +451,18 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
   `ElementDelete` and `ElementInsert`.
 - `PendingWrite.Index` indexes directly into that flat list, so `_nextEntry = write.Index + 1`
   works unchanged.
+- `PrepareWrite` (or `HasWrite`/`NextWrite`) checks `ReadOnlyAt(item.EntryIndex)` so a re-entrant
+  `SetReadOnly(owner, true)` during step 1 or step 3 cannot emit element writes for an owner that
+  became read-only mid-flush.
 - `ElementCollectionWriteSource.ReturnsVersion(WriteKind)` always returns `false`.
-- `ElementCollectionWriteSource.AcceptWrites()` clears its work lists and updates every touched
-  bag (`_modified = false`, `_storedRows = items.Count > 0 ? NonEmpty : Empty` for non-removed
-  initialized owners).
+- `ElementCollectionWriteSource.AcceptWrites()` and `RejectWrites()` run outside
+  `EntityTracker.AcceptWrites`'s `_pendingWrites > 0` guard
+  (`src/Torpor/Sessions/Tracking/EntityTracker.cs:L1818`), so a flush carrying only
+  element-collection writes still settles them. `AcceptWrites()` clears the work lists and updates
+  every touched bag (`_modified = false`, `_storedRows = items.Count > 0 ? NonEmpty : Empty` for
+  non-removed initialized owners). `CollectionCascadePass.Accepted()` (via `_touched`, matching
+  `PersistentBag`) settles every touched bag — including empty bags on `EntityOrigin.Added` owners
+  that emitted `0` commands.
 - `ElementCollectionWriteSource.RejectWrites()` clears its work lists only, preserving every bag's
   `_modified` and `_storedRows`.
 
@@ -465,8 +478,11 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
   - `_ => throw new ArgumentOutOfRangeException(nameof(kind))`.
 - Switch `EntityWriter.ReturnsVersion` (`EntityWriter.cs:L74-L75`) to an explicit allow-list
   (`WriteKind.Insert or WriteKind.Update or WriteKind.VersionOnly`).
-- Make `EntityTracker.MayNeed` (`EntityTracker.cs:L2009-L2016`) explicit (`WriteKind.Update =>
-  true`, `_ => false`) so element write kinds never fall into the default update scan.
+- Make `EntityTracker.MayNeed` (`EntityTracker.cs:L2009-L2016`) explicit — preserving the existing
+  arms (`WriteKind.Insert => _entries.NewCount > 0`,
+  `WriteKind.Delete => _entries.RemovedCount > 0`, `WriteKind.VersionOnly => _guards.AnyDue`) and
+  replacing `_ => true` with `WriteKind.Update => true, _ => false` — so element write kinds never
+  fall into the update scan.
 
 **`Session.Delete(owner)` safety and FK policy:**
 
@@ -537,9 +553,11 @@ eager-load API accepts them uniformly:
   `tests/Torpor.Tests/Contexts/RecordingSession.cs:L148,L151`, and
   `tests/Torpor.Testing.Sessions/SessionCalls.cs:L70`.
 - **Other declared pre-1.0 binary breaks** (commits marked `!`):
-  `EntityAssociations.Create` (`EntityAssociations.cs:L52-L55`), `IEntityPersistence`, and
-  `AssociationLoaders` (`AssociationLoaders.cs:L25-L55`). Pin updates in
-  `tests/Torpor.Tests/Sessions/PublicAssociationContractTests.cs:L14-L38`.
+  `EntityAssociations.Create` (`EntityAssociations.cs:L52-L90`), `IEntityPersistence`, and
+  `AssociationLoaders` (`AssociationLoaders.cs:L25-L262`). Add new contract pins for these changed
+  surfaces alongside `tests/Torpor.Tests/Sessions/PublicAssociationContractTests.cs:L14-L38`
+  (which currently pins only `KeyColumns`, `ManyToOneEdge`, `OneToManyEdge`, and
+  `IdentifierCriteria`).
 - **Value-element fetch plumbing:** add `ElementCollectionFetch<TElement>` and
   `IElementCollectionFetchSource` (siblings of `CollectionFetch<TChild>` and
   `ICollectionFetchSource`), with `SessionElementCollectionSource` and
@@ -596,8 +614,8 @@ collections; Slice 4 reuses or completes that shared plumbing for element collec
 
 - `CompiledCatalog.ExpectedTables()` (`CompiledCatalog.cs:L118-L205`) emits an `ExpectedTable`
   (`ExpectedTable.cs:L11-L39`) for each non-entity element collection table **before**
-  `SchemaComparer.Compare` runs its `enumColumns` loop (`SchemaComparer.cs:L45-L49,L86`, which
-  skips any table absent from `_expected`), containing:
+  `SchemaComparer.Compare` runs its `enumColumns` loop (`SchemaComparer.cs:L49-L53,L57-L75,L90-L93`,
+  which skips any table absent from `_expected`), containing:
   - each owner FK column (`key.For(column, isNullable: false)`, `ComparesNullability: true`);
   - the tenant column, if `TenantIsolation.Column` adds one (`isNullable: false`,
     `ComparesNullability: true`);
@@ -690,8 +708,9 @@ as-is: `TORP0026` (case-only duplicate), `TORP0044` (multiple `Schema`), `TORP00
    reader/validation (`TORP0190`–`TORP0202`), `ElementTable`, `ElementCollectionEdge`, typed
    element reader/binder emission, `EntityAssociations.Create` break (`!`), `AddEnumColumn` reuse,
    and `CompiledCatalog.ExpectedTables()` ordering before `SchemaComparer`'s enum pass. *Gate:*
-   generator unit tests for every diagnostic and valid shape, `PublicAssociationContractTests`
-   update, and `ValidateSchemaAsync` PostgreSQL tests (missing table, nullable FK, native enum).
+   generator unit tests for every diagnostic and valid shape, new contract pins in
+   `PublicAssociationContractTests`, and `ValidateSchemaAsync` PostgreSQL tests (missing table,
+   nullable FK, native enum).
 2. **Slice 2 — Runtime bag, lazy load, and whole-collection writes.**
    Add `PersistentElementBag<TElement>`, `StoredRowsState`, `ElementCollectionLoader<TElement>`,
    `SessionElementCollectionLoader<TElement>`, `ElementCollectionWriteSource`, exhaustive
