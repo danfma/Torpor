@@ -164,7 +164,6 @@ internal static class ElementCollectionCatalog
     {
         catalog.Add<TicketPersistence, Ticket, Guid, TicketSnapshot>();
         catalog.Add<XminTicketPersistence, XminTicket, Guid, XminTicketSnapshot>();
-        catalog.Add<TenantTicketPersistence, TenantTicket, Guid, TenantTicketSnapshot>();
         catalog.Add<
             CompositeEnumTicketPersistence,
             CompositeEnumTicket,
@@ -184,6 +183,10 @@ internal static class ElementCollectionCatalog
             )
         );
     }
+
+    /// <summary>Registers the tenant-scoped ticket entity used under <c>TenantIsolation.Column</c>.</summary>
+    public static void AddTenantTo(MappingCatalog catalog) =>
+        catalog.Add<TenantTicketPersistence, TenantTicket, Guid, TenantTicketSnapshot>();
 
     /// <summary>
     /// Registers the same entities with an unqualified native enum type name so isolated

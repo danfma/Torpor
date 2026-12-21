@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Npgsql;
 using Torpor.Npgsql.Scenarios.Database;
@@ -369,7 +371,7 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
         await using var source = ObservedDataSource.Open(database, "ec-tenancy", null, null, log);
         var factory = SessionFactory.Create(
             NpgsqlProvider.Create(source.DataSource),
-            ElementCollectionCatalog.AddTo,
+            ElementCollectionCatalog.AddTenantTo,
             TenantIsolation.Column
         );
 
@@ -683,7 +685,41 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
     private static SessionFactory CreateFactory(NpgsqlDataSource dataSource) =>
         SessionFactory.Create(NpgsqlProvider.Create(dataSource), ElementCollectionCatalog.AddTo);
 
-    private Task EnsureSchemaAsync() => ExecuteAsync(SchemaDdl);
+    private static readonly ConditionalWeakTable<ScenarioDatabase, SchemaGate> SchemaGates = new();
+
+    private async Task EnsureSchemaAsync()
+    {
+        var gate = SchemaGates.GetOrCreateValue(database);
+
+        if (gate.Ready)
+        {
+            return;
+        }
+
+        await gate.Lock.WaitAsync();
+
+        try
+        {
+            if (gate.Ready)
+            {
+                return;
+            }
+
+            await ExecuteAsync(SchemaDdl);
+            gate.Ready = true;
+        }
+        finally
+        {
+            gate.Lock.Release();
+        }
+    }
+
+    private sealed class SchemaGate
+    {
+        public SemaphoreSlim Lock { get; } = new(1, 1);
+
+        public volatile bool Ready;
+    }
 
     private Task CreateIsolatedTenantSchemaAsync(string schema) =>
         ExecuteAsync(
