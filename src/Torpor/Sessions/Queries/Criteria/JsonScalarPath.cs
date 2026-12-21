@@ -24,24 +24,21 @@ public class JsonScalarPath<TEntity, TValue>
         int ordinal,
         string[] path,
         JsonScalarType? scalarType,
-        Action<TValue, ParameterSink> bind
+        Action<TValue, ParameterSink> bind,
+        bool copy = true
     )
     {
         JsonPathGuard.ValidateDescriptor(shape, ordinal);
         ArgumentNullException.ThrowIfNull(bind);
 
-        if (scalarType is { } scalar && !Enum.IsDefined(scalar))
+        if (scalarType is { } scalar)
         {
-            throw new ArgumentOutOfRangeException(
-                nameof(scalarType),
-                scalar,
-                "The JSON scalar type is not defined."
-            );
+            JsonPathGuard.ValidateScalarType(scalar, nameof(scalarType));
         }
 
         Shape = shape;
         Ordinal = ordinal;
-        _path = JsonPathGuard.CopyPath(path);
+        _path = copy ? JsonPathGuard.CopyPath(path) : JsonPathGuard.TakeOwnedPath(path);
         _scalarType = scalarType;
         _bind = bind;
     }
@@ -77,25 +74,34 @@ public class JsonScalarPath<TEntity, TValue>
         new JsonInCriterion<TEntity, TValue>(Shape, Ordinal, _path, _scalarType, _bind, values);
 
     /// <summary>Tests whether the path is SQL NULL, missing, or JSON <c>null</c>.</summary>
-    public Criterion<TEntity> IsNull() =>
-        new JsonNullCriterion<TEntity>(Shape, Ordinal, _path, asText: true, notNull: false);
+    public Criterion<TEntity> IsNull() => JsonPathGuard.IsNull<TEntity>(Shape, Ordinal, _path);
 
     /// <summary>Tests whether the path is present and not JSON <c>null</c>.</summary>
     public Criterion<TEntity> IsNotNull() =>
-        new JsonNullCriterion<TEntity>(Shape, Ordinal, _path, asText: true, notNull: true);
+        JsonPathGuard.IsNotNull<TEntity>(Shape, Ordinal, _path);
 
     /// <summary>Creates an ascending sort key over the extracted value.</summary>
-    public Order<TEntity> Asc() => new(Shape, Ordinal, _path, _scalarType, descending: false);
+    public Order<TEntity> Asc() =>
+        Order<TEntity>.OwnedJson(Shape, Ordinal, _path, _scalarType, false);
 
     /// <summary>Creates a descending sort key over the extracted value.</summary>
-    public Order<TEntity> Desc() => new(Shape, Ordinal, _path, _scalarType, descending: true);
+    public Order<TEntity> Desc() =>
+        Order<TEntity>.OwnedJson(Shape, Ordinal, _path, _scalarType, true);
+
+    internal static JsonScalarPath<TEntity, TValue> Owned(
+        EntityShape shape,
+        int ordinal,
+        string[] ownedPath,
+        JsonScalarType scalarType,
+        Action<TValue, ParameterSink> bind
+    ) => new(shape, ordinal, ownedPath, scalarType, bind, copy: false);
 
     private Criterion<TEntity> Compare(
         TValue value,
         Func<SqlExpression, SqlExpression, SqlExpression> comparison
     )
     {
-        ArgumentNullException.ThrowIfNull(value);
+        JsonPathGuard.ThrowIfReferenceNull(value, nameof(value));
 
         return new JsonValueCriterion<TEntity, TValue>(
             Shape,
@@ -121,5 +127,5 @@ public class JsonScalarPath<TEntity, TValue>
         string[] path,
         JsonScalarType scalarType,
         Action<TValue, ParameterSink> bind
-    ) => new(shape, ordinal, path, scalarType, bind);
+    ) => new(shape, ordinal, path, scalarType, bind, copy: true);
 }

@@ -7,7 +7,6 @@ using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Torpor.Conversion;
 using Torpor.Sessions;
-using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -61,7 +60,7 @@ public sealed partial class JsonbCriteriaTests
         Shape,
         1,
         static () => TestJsonContext.Default.DictionaryStringString,
-        static (shape, ordinal, path) => JsonTextPath<object>.Generated(shape, ordinal, path)
+        static (shape, ordinal, path) => JsonTextPath<object>.Owned(shape, ordinal, path)
     );
 
     private static readonly JsonStringArrayColumn<object, string[]> RootArray =
@@ -110,7 +109,7 @@ public sealed partial class JsonbCriteriaTests
             Shape,
             1,
             ["labels"],
-            static (shape, ordinal, path) => JsonTextPath<object>.Generated(shape, ordinal, path)
+            static (shape, ordinal, path) => JsonTextPath<object>.Owned(shape, ordinal, path)
         );
 
     [Test]
@@ -159,6 +158,38 @@ public sealed partial class JsonbCriteriaTests
     }
 
     [Test]
+    public async Task RootColumnRejectsNullMetadataAndDoesNotCacheFactoryFailures()
+    {
+        var nullMetadata = JsonColumn<object, TestPayload>.Generated(Shape, 1, static () => null!);
+
+        await Assert
+            .That(() => nullMetadata.Contains(new TestPayload { Tier = "gold" }))
+            .Throws<InvalidOperationException>();
+
+        var attempts = 0;
+
+        var flakyMetadata = JsonColumn<object, TestPayload>.Generated(Shape, 1, () =>
+        {
+            attempts++;
+
+            if (attempts == 1)
+            {
+                throw new InvalidOperationException("transient metadata failure");
+            }
+
+            return TestJsonContext.Default.TestPayload;
+        });
+
+        await Assert
+            .That(() => flakyMetadata.Contains(new TestPayload { Tier = "gold" }))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(flakyMetadata.Contains(new TestPayload { Tier = "gold" })).IsNotNull();
+
+        await Assert.That(attempts).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task ContainmentAndExistenceOperatorsRenderAndBindCorrectly()
     {
         var predicates = (Criterion<object>[])
@@ -189,7 +220,19 @@ public sealed partial class JsonbCriteriaTests
                 RootArray.HasAnyElement("vip", "beta"),
                 RootArray.HasAllElements(),
                 RootDict.HasKey("k"),
+                RootDict.HasAnyKey("k1", "k2"),
+                RootDict.HasAllKeys("k1", "k2"),
+                RootDict.HasAllKeys(),
+                RootDict.ContainsJson("{\"k\":\"v\"}"),
+                RootDict.IsNull(),
+                RootDict.IsNotNull(),
                 RootDict.Entry("o'brien").Eq("v"),
+                Labels.HasAnyKey("a", "b"),
+                Labels.HasAllKeys("a", "b"),
+                Labels.HasAllKeys(),
+                Labels.ContainsJson("{\"a\":\"b\"}"),
+                Labels.IsNull(),
+                Labels.IsNotNull(),
             ];
 
         var expectedWhere = (string[])
@@ -220,7 +263,19 @@ public sealed partial class JsonbCriteriaTests
                 "\"payload\" ?| ARRAY[$1, $2]::text[]",
                 "\"payload\" ?& ARRAY[]::text[]",
                 "\"payload\" ? $1",
+                "\"payload\" ?| ARRAY[$1, $2]::text[]",
+                "\"payload\" ?& ARRAY[$1, $2]::text[]",
+                "\"payload\" ?& ARRAY[]::text[]",
+                "\"payload\" @> $1",
+                "\"payload\" IS NULL",
+                "\"payload\" IS NOT NULL",
                 "(\"payload\"->>'o''brien') = $1",
+                "(\"payload\"->'labels') ?| ARRAY[$1, $2]::text[]",
+                "(\"payload\"->'labels') ?& ARRAY[$1, $2]::text[]",
+                "(\"payload\"->'labels') ?& ARRAY[]::text[]",
+                "(\"payload\"->'labels') @> $1",
+                "(\"payload\"->>'labels') IS NULL",
+                "(\"payload\"->>'labels') IS NOT NULL",
             ];
 
         var expectedBindings = (string[])
@@ -251,7 +306,19 @@ public sealed partial class JsonbCriteriaTests
                 "Add<String>(vip),Add<String>(beta)",
                 "",
                 "Add<String>(k)",
+                "Add<String>(k1),Add<String>(k2)",
+                "Add<String>(k1),Add<String>(k2)",
+                "",
+                "AddWithDatabaseType({\"k\":\"v\"},jsonb)",
+                "",
+                "",
                 "Add<String>(v)",
+                "Add<String>(a),Add<String>(b)",
+                "Add<String>(a),Add<String>(b)",
+                "",
+                "AddWithDatabaseType({\"a\":\"b\"},jsonb)",
+                "",
+                "",
             ];
 
         for (var i = 0; i < predicates.Length; i++)
@@ -263,6 +330,7 @@ public sealed partial class JsonbCriteriaTests
             await Assert
                 .That(query.RenderSelect())
                 .IsEqualTo("SELECT \"id\", \"payload\" FROM \"orders\" WHERE " + expectedWhere[i]);
+
             await Assert.That(string.Join(",", binder.Calls)).IsEqualTo(expectedBindings[i]);
         }
     }
@@ -283,6 +351,7 @@ public sealed partial class JsonbCriteriaTests
             .OrderBy(Tier.Asc());
 
         var positional = query.RenderSelect();
+
         var named = query.Render(
             new(PostgreSqlDialect.Instance, PlaceholderStyle.Named),
             query.Select
@@ -342,6 +411,7 @@ public sealed partial class JsonbCriteriaTests
             JsonScalarType.Int16,
             static (value, sink) => sink.Add<short>(value)
         );
+
         var sbytePath = JsonScalarPath<object, sbyte>.Generated(
             Shape,
             1,
@@ -349,6 +419,7 @@ public sealed partial class JsonbCriteriaTests
             JsonScalarType.Int16,
             static (value, sink) => sink.Add<short>(value)
         );
+
         var ushortPath = JsonScalarPath<object, ushort>.Generated(
             Shape,
             1,
@@ -356,6 +427,7 @@ public sealed partial class JsonbCriteriaTests
             JsonScalarType.Int32,
             static (value, sink) => sink.Add<int>(value)
         );
+
         var uintPath = JsonScalarPath<object, uint>.Generated(
             Shape,
             1,
@@ -379,6 +451,7 @@ public sealed partial class JsonbCriteriaTests
                 ["Add<Int16>(7)", "Add<Int16>(-3)", "Add<Int32>(500)", "Add<Int64>(4294967295)"],
                 CollectionOrdering.Matching
             );
+
         await Assert
             .That(query.RenderSelect())
             .Contains("::smallint")
@@ -390,6 +463,7 @@ public sealed partial class JsonbCriteriaTests
     public async Task StringEnumPathValidatesUndefinedValuesAndOmitsOrderingAndRangeMethods()
     {
         var binder = new RecordingBinder();
+
         var query = new CriteriaDefinition<object>(Shape)
             .Where(TierEnum.Eq(TestTier.Gold))
             .Where(TierEnum.Ne(TestTier.Standard))
@@ -414,11 +488,23 @@ public sealed partial class JsonbCriteriaTests
                 CollectionOrdering.Matching
             );
 
-        await Assert.That(() => TierEnum.Eq((TestTier)999)).Throws<ArgumentOutOfRangeException>();
-        await Assert.That(() => TierEnum.Ne((TestTier)999)).Throws<ArgumentOutOfRangeException>();
-        await Assert
+        var eqError = await Assert
+            .That(() => TierEnum.Eq((TestTier)999))
+            .Throws<ArgumentOutOfRangeException>();
+
+        await Assert.That(eqError!.ParamName).IsEqualTo("value");
+
+        var neError = await Assert
+            .That(() => TierEnum.Ne((TestTier)999))
+            .Throws<ArgumentOutOfRangeException>();
+
+        await Assert.That(neError!.ParamName).IsEqualTo("value");
+
+        var inError = await Assert
             .That(() => TierEnum.In(TestTier.Gold, (TestTier)999))
             .Throws<ArgumentOutOfRangeException>();
+
+        await Assert.That(inError!.ParamName).IsEqualTo("values");
 
         var methodNames = typeof(JsonStringEnumPath<object, TestTier>)
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
@@ -431,6 +517,98 @@ public sealed partial class JsonbCriteriaTests
         await Assert.That(methodNames).DoesNotContain("Ge");
         await Assert.That(methodNames).DoesNotContain("Asc");
         await Assert.That(methodNames).DoesNotContain("Desc");
+    }
+
+    [Test]
+    public async Task RejectsInvalidDescriptorArgumentsAndNullOperators()
+    {
+        var bindInt = static (int value, ParameterSink sink) => sink.Add(value);
+        var typeInfo = static () => TestJsonContext.Default.TestPayload;
+
+        var entryFactory = static (EntityShape shape, int ordinal, string[] path) =>
+            JsonTextPath<object>.Owned(shape, ordinal, path);
+
+        await Assert
+            .That(() => JsonColumn<object, TestPayload>.Generated(null!, 0, typeInfo))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => JsonColumn<object, TestPayload>.Generated(Shape, -1, typeInfo))
+            .Throws<ArgumentOutOfRangeException>();
+
+        await Assert
+            .That(() => JsonColumn<object, TestPayload>.Generated(Shape, 2, typeInfo))
+            .Throws<ArgumentOutOfRangeException>();
+
+        await Assert
+            .That(() => JsonColumn<object, TestPayload>.Generated(Shape, 1, null!))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() =>
+                JsonScalarPath<object, int>.Generated(Shape, 1, ["a"], (JsonScalarType)999, bindInt)
+            )
+            .Throws<ArgumentOutOfRangeException>();
+
+        await Assert
+            .That(() =>
+                JsonScalarPath<object, int>.Generated(Shape, 1, [], JsonScalarType.Int32, bindInt)
+            )
+            .Throws<ArgumentException>();
+
+        await Assert
+            .That(() =>
+                JsonScalarPath<object, int>.Generated(Shape, 1, ["a"], JsonScalarType.Int32, null!)
+            )
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() =>
+                JsonDictionaryPath<object, JsonTextPath<object>>.Generated(Shape, 1, ["d"], null!)
+            )
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() =>
+                JsonDictionaryColumn<
+                    object,
+                    Dictionary<string, string>,
+                    JsonTextPath<object>
+                >.Generated(
+                    Shape,
+                    1,
+                    static () => TestJsonContext.Default.DictionaryStringString,
+                    null!
+                )
+            )
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => JsonObjectPath<object>.Generated(Shape, 1, ["bad\0"]))
+            .Throws<ArgumentException>();
+
+        await Assert
+            .That(() => JsonStringArrayPath<object>.Generated(Shape, 1, [null!]))
+            .Throws<ArgumentException>();
+
+        await Assert
+            .That(() => JsonStringEnumPath<object, TestTier>.Generated(Shape, 1, ["e"], null!))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => new Order<object>(Shape, 1, null!, JsonScalarType.Int32, descending: false))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => new Order<object>(Shape, 1, ["a"], (JsonScalarType)999, descending: true))
+            .Throws<ArgumentOutOfRangeException>();
+
+        await Assert.That(() => Customer.ContainsJson(null!)).Throws<ArgumentNullException>();
+        await Assert.That(() => Tags.ContainsJson(null!)).Throws<ArgumentNullException>();
+        await Assert.That(() => Labels.ContainsJson(null!)).Throws<ArgumentNullException>();
+        await Assert.That(() => Tier.Like(null!)).Throws<ArgumentNullException>();
+        await Assert.That(() => TierEnum.Like(null!)).Throws<ArgumentNullException>();
+        await Assert.That(entryFactory(Shape, 1, ["ok"])).IsNotNull();
     }
 
     [Test]
@@ -473,23 +651,73 @@ public sealed partial class JsonbCriteriaTests
         var path = new[] { "a" };
         var copied = JsonTextPath<object>.Generated(Shape, 1, path);
         path[0] = "mutated";
+
         await Assert
             .That(new CriteriaDefinition<object>(Shape).Where(copied.Eq("v")).RenderSelect())
             .Contains("\"payload\"->>'a'");
 
+        var owned = JsonObjectPath<object>.Owned(Shape, 1, ["owned"]);
+        var ownedScalar = JsonScalarPath<object, int>.Owned(
+            Shape,
+            1,
+            ["n"],
+            JsonScalarType.Int32,
+            static (value, sink) => sink.Add(value)
+        );
+        var ownedEnum = JsonStringEnumPath<object, TestTier>.Owned(
+            Shape,
+            1,
+            ["e"],
+            static (value, sink) => sink.Add(value.ToString())
+        );
+        var ownedArray = JsonStringArrayPath<object>.Owned(Shape, 1, ["arr"]);
+        var ownedDict = JsonDictionaryPath<object, JsonTextPath<object>>.Owned(
+            Shape,
+            1,
+            ["dict"],
+            static (s, o, p) => JsonTextPath<object>.Owned(s, o, p)
+        );
+
+        await Assert.That(owned.HasKey("k")).IsNotNull();
+        await Assert.That(ownedScalar.Eq(1)).IsNotNull();
+        await Assert.That(ownedEnum.Eq(TestTier.Gold)).IsNotNull();
+        await Assert.That(ownedArray.HasElement("x")).IsNotNull();
+        await Assert.That(ownedDict.Entry("k").Eq("v")).IsNotNull();
+
         var root = new CriteriaDefinition<object>(Shape).Where(Id.Eq(1));
         var branch = root.Where(Attempts.Gt(2)).OrderBy(Attempts.Desc()).Skip(5).Take(10);
+        var selectBinder = new RecordingBinder();
+        branch.BindForTest(selectBinder.Sink(), branch.Select);
+
         var countBinder = new RecordingBinder();
         branch.BindForTest(countBinder.Sink(), branch.Count);
 
         await Assert
             .That(root.RenderSelect())
             .IsEqualTo("SELECT \"id\", \"payload\" FROM \"orders\" WHERE \"id\" = $1");
+
+        await Assert
+            .That(branch.RenderSelect())
+            .IsEqualTo(
+                "SELECT \"id\", \"payload\" FROM \"orders\" "
+                    + "WHERE \"id\" = $1 AND ((\"payload\"->>'attempts')::integer) > $2 "
+                    + "ORDER BY ((\"payload\"->>'attempts')::integer) DESC "
+                    + "LIMIT $3 OFFSET $4"
+            );
+
+        await Assert
+            .That(selectBinder.Calls)
+            .IsEquivalentTo(
+                ["Add<Int32>(1)", "Add<Int32>(2)", "Add<Int32>(10)", "Add<Int32>(5)"],
+                CollectionOrdering.Matching
+            );
+
         await Assert
             .That(branch.RenderCount())
             .IsEqualTo(
                 "SELECT COUNT(*) FROM \"orders\" WHERE \"id\" = $1 AND ((\"payload\"->>'attempts')::integer) > $2"
             );
+
         await Assert
             .That(countBinder.Calls)
             .IsEquivalentTo(["Add<Int32>(1)", "Add<Int32>(2)"], CollectionOrdering.Matching);
@@ -500,6 +728,7 @@ public sealed partial class JsonbCriteriaTests
     {
         var widgetShape = WidgetPersistence.Shape;
         var widgetTier = JsonTextPath<Widget>.Generated(widgetShape, 1, ["tier"]);
+
         var widgetAttempts = JsonScalarPath<Widget, int>.Generated(
             widgetShape,
             1,
@@ -510,14 +739,18 @@ public sealed partial class JsonbCriteriaTests
 
         var sessionTexts = new List<string>();
         var sessionBinder = new RecordingBinder();
+
         var driver = new ScriptedDriver
         {
             ReaderFor = command =>
             {
                 sessionTexts.Add(command.CommandText);
+
                 var table = new DataTable();
-                table.Columns.Add("count", typeof(long));
-                table.Rows.Add(4L);
+                table.Columns.Add("id", typeof(string));
+                table.Columns.Add("name", typeof(string));
+                table.Rows.Add("w-1", "{\"tier\":\"gold\",\"attempts\":3}");
+
                 return table.CreateDataReader();
             },
         };
@@ -535,22 +768,32 @@ public sealed partial class JsonbCriteriaTests
         {
             session.FlushMode = FlushMode.Manual;
 
-            var count = session
+            var rows = session
                 .Query<Widget>()
                 .Where(widgetTier.Eq("gold"))
                 .Where(widgetAttempts.Ge(2))
                 .OrderBy(widgetAttempts.Desc())
-                .Count();
+                .List();
 
-            await Assert.That(count).IsEqualTo(4L);
+            await Assert.That(rows.Count).IsEqualTo(1);
+
             await Assert
                 .That(sessionTexts[0])
-                .Contains("(\"name\"->>'tier') = $1 AND ((\"name\"->>'attempts')::integer) >= $2");
+                .Contains("(\"name\"->>'tier') = $1 AND ((\"name\"->>'attempts')::integer) >= $2")
+                .And.Contains("ORDER BY ((\"name\"->>'attempts')::integer) DESC");
+
+            await Assert
+                .That(sessionBinder.Calls)
+                .IsEquivalentTo(
+                    ["Add<String>(gold)", "Add<Int32>(2)"],
+                    CollectionOrdering.Matching
+                );
         }
 
         var statelessWorld = new StatelessWorld();
-        statelessWorld.ReturnsCount(2L);
+        statelessWorld.ReturnsCrates((1, "{\"tier\":\"vip\"}", 2, null));
         var crateTier = JsonTextPath<Crate>.Generated(CrateColumns.Title.Shape, 1, ["tier"]);
+
         var crateAttempts = JsonScalarPath<Crate, int>.Generated(
             CrateColumns.Title.Shape,
             2,
@@ -561,14 +804,22 @@ public sealed partial class JsonbCriteriaTests
 
         await using (var stateless = statelessWorld.Open())
         {
-            var count = await stateless
+            var rows = await stateless
                 .Query<Crate>()
                 .Where(crateTier.Eq("vip"))
                 .OrderBy(crateAttempts.Asc())
-                .CountAsync();
+                .ListAsync();
 
-            await Assert.That(count).IsEqualTo(2L);
-            await Assert.That(statelessWorld.Texts[0]).Contains("(\"title\"->>'tier') = $1");
+            await Assert.That(rows.Count).IsEqualTo(1);
+
+            await Assert
+                .That(statelessWorld.Texts[0])
+                .Contains("(\"title\"->>'tier') = $1")
+                .And.Contains("ORDER BY ((\"version\"->>'attempts')::integer) ASC");
+
+            await Assert
+                .That(statelessWorld.Binder.Calls)
+                .IsEquivalentTo(["Add<String>(vip)"], CollectionOrdering.Matching);
         }
 
         var tenantPayload = JsonObjectColumn<object, TestPayload>.Generated(
@@ -576,6 +827,7 @@ public sealed partial class JsonbCriteriaTests
             2,
             static () => TestJsonContext.Default.TestPayload
         );
+
         var tenantTier = JsonTextPath<object>.Generated(TenantShape, 2, ["customer", "tier"]);
 
         var tenantQuery = new CriteriaDefinition<object>(TenantShape).Where(
@@ -594,6 +846,26 @@ public sealed partial class JsonbCriteriaTests
                     + "WHERE ((\"payload\"->'customer'->>'tier') = $1 "
                     + "OR \"payload\" ?| ARRAY[$2, $3]::text[]) "
                     + "AND \"tenant_id\" = $4"
+            );
+
+        var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var tenantBinder = new RecordingBinder();
+        var tenantSink = tenantBinder.Sink();
+
+        tenantQuery.BindPredicate(tenantSink);
+        tenantSink.Add(tenantId);
+        tenantQuery.Select.Bind(tenantSink);
+
+        await Assert
+            .That(tenantBinder.Calls)
+            .IsEquivalentTo(
+                [
+                    "Add<String>(gold)",
+                    "Add<String>(priority)",
+                    "Add<String>(vip)",
+                    $"Add<Guid>({tenantId})",
+                ],
+                CollectionOrdering.Matching
             );
     }
 

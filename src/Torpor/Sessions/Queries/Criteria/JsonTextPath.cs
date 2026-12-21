@@ -10,8 +10,8 @@ namespace Torpor.Sessions.Queries.Criteria;
 public sealed class JsonTextPath<TEntity> : JsonScalarPath<TEntity, string>
     where TEntity : class
 {
-    private JsonTextPath(EntityShape shape, int ordinal, string[] path)
-        : base(shape, ordinal, path, null, static (value, sink) => sink.Add(value)) { }
+    private JsonTextPath(EntityShape shape, int ordinal, string[] path, bool copy)
+        : base(shape, ordinal, path, null, static (value, sink) => sink.Add(value), copy) { }
 
     /// <summary>Matches a raw provider pattern against the extracted text.</summary>
     public Criterion<TEntity> Like(string pattern)
@@ -29,6 +29,12 @@ public sealed class JsonTextPath<TEntity> : JsonScalarPath<TEntity, string>
         );
     }
 
+    internal static JsonTextPath<TEntity> Owned(
+        EntityShape shape,
+        int ordinal,
+        string[] ownedPath
+    ) => new(shape, ordinal, ownedPath, copy: false);
+
     /// <summary>Creates text-path metadata for generated mappings only.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     [SuppressMessage(
@@ -37,5 +43,5 @@ public sealed class JsonTextPath<TEntity> : JsonScalarPath<TEntity, string>
         Justification = "Generated code must name the closed descriptor without reflection."
     )]
     public static JsonTextPath<TEntity> Generated(EntityShape shape, int ordinal, string[] path) =>
-        new(shape, ordinal, path);
+        new(shape, ordinal, path, copy: true);
 }

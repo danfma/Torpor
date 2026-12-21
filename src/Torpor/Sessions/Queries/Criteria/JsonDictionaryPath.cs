@@ -18,7 +18,8 @@ public sealed class JsonDictionaryPath<TEntity, TEntry>
         EntityShape shape,
         int ordinal,
         string[] path,
-        Func<EntityShape, int, string[], TEntry> entryFactory
+        Func<EntityShape, int, string[], TEntry> entryFactory,
+        bool copy
     )
     {
         JsonPathGuard.ValidateDescriptor(shape, ordinal);
@@ -26,7 +27,7 @@ public sealed class JsonDictionaryPath<TEntity, TEntry>
 
         Shape = shape;
         Ordinal = ordinal;
-        _path = JsonPathGuard.CopyPath(path);
+        _path = copy ? JsonPathGuard.CopyPath(path) : JsonPathGuard.TakeOwnedPath(path);
         _entryFactory = entryFactory;
     }
 
@@ -36,33 +37,37 @@ public sealed class JsonDictionaryPath<TEntity, TEntry>
     /// <summary>Gets the physical shape ordinal.</summary>
     public int Ordinal { get; }
 
-    /// <summary>Tests whether the dictionary contains <paramref name="key"/> (PostgreSQL: <c>?</c>).</summary>
-    public Criterion<TEntity> HasKey(string key)
-    {
-        JsonPathGuard.ValidateScalarKey(key, nameof(key));
-
-        return new JsonHasKeyCriterion<TEntity>(Shape, Ordinal, _path, key);
-    }
+    /// <summary>
+    /// Tests whether the dictionary contains <paramref name="key"/> (PostgreSQL: <c>?</c>). Throws
+    /// <see cref="ArgumentNullException"/> for <see langword="null"/> and
+    /// <see cref="ArgumentException"/> when <paramref name="key"/> contains <c>'\0'</c>.
+    /// </summary>
+    public Criterion<TEntity> HasKey(string key) =>
+        JsonPathGuard.HasKey<TEntity>(Shape, Ordinal, _path, key, nameof(key));
 
     /// <summary>Tests whether the dictionary contains any listed key (PostgreSQL: <c>?|</c>).</summary>
+    /// <remarks>
+    /// A <see langword="null"/> element inside <paramref name="keys"/> or a key containing
+    /// <c>'\0'</c> throws <see cref="ArgumentException"/> (unlike scalar
+    /// <see cref="HasKey(string)"/>, which throws <see cref="ArgumentNullException"/> for a
+    /// direct <see langword="null"/> parameter). Passing <c>(string[]?)null</c> to a
+    /// <c>params ReadOnlySpan&lt;string&gt;</c> parameter converts to an empty span and renders
+    /// <c>ARRAY[]::text[]</c>.
+    /// </remarks>
     public Criterion<TEntity> HasAnyKey(params ReadOnlySpan<string> keys) =>
-        new JsonHasKeysCriterion<TEntity>(
-            Shape,
-            Ordinal,
-            _path,
-            JsonPathGuard.CopyKeys(keys, nameof(keys)),
-            all: false
-        );
+        JsonPathGuard.HasAnyKey<TEntity>(Shape, Ordinal, _path, keys, nameof(keys));
 
     /// <summary>Tests whether the dictionary contains all listed keys (PostgreSQL: <c>?&amp;</c>).</summary>
+    /// <remarks>
+    /// A <see langword="null"/> element inside <paramref name="keys"/> or a key containing
+    /// <c>'\0'</c> throws <see cref="ArgumentException"/> (unlike scalar
+    /// <see cref="HasKey(string)"/>, which throws <see cref="ArgumentNullException"/> for a
+    /// direct <see langword="null"/> parameter). Passing <c>(string[]?)null</c> to a
+    /// <c>params ReadOnlySpan&lt;string&gt;</c> parameter converts to an empty span and renders
+    /// <c>ARRAY[]::text[]</c>.
+    /// </remarks>
     public Criterion<TEntity> HasAllKeys(params ReadOnlySpan<string> keys) =>
-        new JsonHasKeysCriterion<TEntity>(
-            Shape,
-            Ordinal,
-            _path,
-            JsonPathGuard.CopyKeys(keys, nameof(keys)),
-            all: true
-        );
+        JsonPathGuard.HasAllKeys<TEntity>(Shape, Ordinal, _path, keys, nameof(keys));
 
     /// <summary>
     /// Returns a child descriptor targeting the raw wire dictionary key <paramref name="key"/>.
@@ -78,20 +83,22 @@ public sealed class JsonDictionaryPath<TEntity, TEntry>
     /// Matches rows whose dictionary contains raw JSON text <paramref name="rawJson"/>
     /// (PostgreSQL: <c>@&gt;</c>), bound as <c>jsonb</c>.
     /// </summary>
-    public Criterion<TEntity> ContainsJson(string rawJson)
-    {
-        ArgumentNullException.ThrowIfNull(rawJson);
-
-        return new JsonContainsCriterion<TEntity>(Shape, Ordinal, _path, rawJson);
-    }
+    public Criterion<TEntity> ContainsJson(string rawJson) =>
+        JsonPathGuard.ContainsJson<TEntity>(Shape, Ordinal, _path, rawJson);
 
     /// <summary>Tests whether the path is SQL NULL, missing, or JSON <c>null</c>.</summary>
-    public Criterion<TEntity> IsNull() =>
-        new JsonNullCriterion<TEntity>(Shape, Ordinal, _path, asText: true, notNull: false);
+    public Criterion<TEntity> IsNull() => JsonPathGuard.IsNull<TEntity>(Shape, Ordinal, _path);
 
     /// <summary>Tests whether the path is present and not JSON <c>null</c>.</summary>
     public Criterion<TEntity> IsNotNull() =>
-        new JsonNullCriterion<TEntity>(Shape, Ordinal, _path, asText: true, notNull: true);
+        JsonPathGuard.IsNotNull<TEntity>(Shape, Ordinal, _path);
+
+    internal static JsonDictionaryPath<TEntity, TEntry> Owned(
+        EntityShape shape,
+        int ordinal,
+        string[] ownedPath,
+        Func<EntityShape, int, string[], TEntry> entryFactory
+    ) => new(shape, ordinal, ownedPath, entryFactory, copy: false);
 
     /// <summary>Creates dictionary-path metadata for generated mappings only.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -105,5 +112,5 @@ public sealed class JsonDictionaryPath<TEntity, TEntry>
         int ordinal,
         string[] path,
         Func<EntityShape, int, string[], TEntry> entryFactory
-    ) => new(shape, ordinal, path, entryFactory);
+    ) => new(shape, ordinal, path, entryFactory, copy: true);
 }

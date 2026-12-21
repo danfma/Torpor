@@ -18,7 +18,11 @@ public class JsonColumn<TEntity, TDocument>
     private readonly Func<JsonTypeInfo<TDocument>> _typeInfoFactory;
     private JsonTypeInfo<TDocument>? _typeInfo;
 
-    /// <summary>Initializes generated metadata against the persistence's cached shape.</summary>
+    /// <summary>
+    /// Initializes generated metadata against the persistence's cached shape. The
+    /// <paramref name="typeInfo"/> factory must be idempotent because concurrent first calls to
+    /// <see cref="Contains"/> may invoke it before the resolved metadata is cached.
+    /// </summary>
     private protected JsonColumn(
         EntityShape shape,
         int ordinal,
@@ -53,7 +57,7 @@ public class JsonColumn<TEntity, TDocument>
     /// </summary>
     public Criterion<TEntity> Contains(TDocument document)
     {
-        ArgumentNullException.ThrowIfNull(document);
+        JsonPathGuard.ThrowIfReferenceNull(document, nameof(document));
 
         var json = JsonbDocuments.Serialize(document, ResolveTypeInfo());
 
@@ -64,12 +68,8 @@ public class JsonColumn<TEntity, TDocument>
     /// Matches rows whose document contains raw JSON text <paramref name="rawJson"/> (PostgreSQL:
     /// <c>@&gt;</c>), bound as <c>jsonb</c>.
     /// </summary>
-    public Criterion<TEntity> ContainsJson(string rawJson)
-    {
-        ArgumentNullException.ThrowIfNull(rawJson);
-
-        return new JsonContainsCriterion<TEntity>(Shape, Ordinal, null, rawJson);
-    }
+    public Criterion<TEntity> ContainsJson(string rawJson) =>
+        JsonPathGuard.ContainsJson<TEntity>(Shape, Ordinal, null, rawJson);
 
     /// <summary>Tests SQL NULL on the document column.</summary>
     public Criterion<TEntity> IsNull() => new NullCriterion<TEntity>(Shape, Ordinal, false);
@@ -79,21 +79,30 @@ public class JsonColumn<TEntity, TDocument>
 
     private JsonTypeInfo<TDocument> ResolveTypeInfo()
     {
-        var typeInfo = Volatile.Read(ref _typeInfo);
+        var cached = Volatile.Read(ref _typeInfo);
 
-        if (typeInfo is not null)
+        if (cached is not null)
         {
-            return typeInfo;
+            return cached;
         }
 
-        typeInfo = _typeInfoFactory();
-        ArgumentNullException.ThrowIfNull(typeInfo);
-        Volatile.Write(ref _typeInfo, typeInfo);
+        var resolved = _typeInfoFactory();
 
-        return typeInfo;
+        if (resolved is null)
+        {
+            throw new InvalidOperationException("The JSON metadata factory returned null.");
+        }
+
+        Volatile.Write(ref _typeInfo, resolved);
+
+        return resolved;
     }
 
-    /// <summary>Creates metadata for generated mappings only.</summary>
+    /// <summary>
+    /// Creates metadata for generated mappings only. <paramref name="typeInfo"/> must be
+    /// idempotent because concurrent first calls to <see cref="Contains"/> may invoke it before
+    /// the resolved instance is cached.
+    /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     [SuppressMessage(
         "Design",

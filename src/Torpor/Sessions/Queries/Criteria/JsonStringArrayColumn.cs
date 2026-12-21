@@ -20,33 +20,41 @@ public sealed class JsonStringArrayColumn<TEntity, TDocument> : JsonColumn<TEnti
     )
         : base(shape, ordinal, typeInfo) { }
 
-    /// <summary>Tests whether the array contains <paramref name="value"/> (PostgreSQL: <c>?</c>).</summary>
-    public Criterion<TEntity> HasElement(string value)
-    {
-        JsonPathGuard.ValidateScalarKey(value, nameof(value));
+    /// <summary>
+    /// Tests whether the array contains <paramref name="value"/> (PostgreSQL: <c>?</c>). Throws
+    /// <see cref="ArgumentNullException"/> for <see langword="null"/> and
+    /// <see cref="ArgumentException"/> when <paramref name="value"/> contains <c>'\0'</c>.
+    /// </summary>
+    public Criterion<TEntity> HasElement(string value) =>
+        JsonPathGuard.HasKey<TEntity>(Shape, Ordinal, null, value, nameof(value));
 
-        return new JsonHasKeyCriterion<TEntity>(Shape, Ordinal, null, value);
-    }
-
-    /// <summary>Tests whether the array contains any listed element (PostgreSQL: <c>?|</c>).</summary>
+    /// <summary>
+    /// Tests whether the array contains any listed element (PostgreSQL: <c>?|</c>).
+    /// </summary>
+    /// <remarks>
+    /// A <see langword="null"/> element inside <paramref name="values"/> or a value containing
+    /// <c>'\0'</c> throws <see cref="ArgumentException"/> (unlike scalar
+    /// <see cref="HasElement(string)"/>, which throws <see cref="ArgumentNullException"/> for a
+    /// direct <see langword="null"/> parameter). Passing <c>(string[]?)null</c> to a
+    /// <c>params ReadOnlySpan&lt;string&gt;</c> parameter converts to an empty span and renders
+    /// <c>ARRAY[]::text[]</c>.
+    /// </remarks>
     public Criterion<TEntity> HasAnyElement(params ReadOnlySpan<string> values) =>
-        new JsonHasKeysCriterion<TEntity>(
-            Shape,
-            Ordinal,
-            null,
-            JsonPathGuard.CopyKeys(values, nameof(values)),
-            all: false
-        );
+        JsonPathGuard.HasAnyKey<TEntity>(Shape, Ordinal, null, values, nameof(values));
 
-    /// <summary>Tests whether the array contains all listed elements (PostgreSQL: <c>?&amp;</c>).</summary>
+    /// <summary>
+    /// Tests whether the array contains all listed elements (PostgreSQL: <c>?&amp;</c>).
+    /// </summary>
+    /// <remarks>
+    /// A <see langword="null"/> element inside <paramref name="values"/> or a value containing
+    /// <c>'\0'</c> throws <see cref="ArgumentException"/> (unlike scalar
+    /// <see cref="HasElement(string)"/>, which throws <see cref="ArgumentNullException"/> for a
+    /// direct <see langword="null"/> parameter). Passing <c>(string[]?)null</c> to a
+    /// <c>params ReadOnlySpan&lt;string&gt;</c> parameter converts to an empty span and renders
+    /// <c>ARRAY[]::text[]</c>.
+    /// </remarks>
     public Criterion<TEntity> HasAllElements(params ReadOnlySpan<string> values) =>
-        new JsonHasKeysCriterion<TEntity>(
-            Shape,
-            Ordinal,
-            null,
-            JsonPathGuard.CopyKeys(values, nameof(values)),
-            all: true
-        );
+        JsonPathGuard.HasAllKeys<TEntity>(Shape, Ordinal, null, values, nameof(values));
 
     /// <summary>Creates string-collection-root metadata for generated mappings only.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]

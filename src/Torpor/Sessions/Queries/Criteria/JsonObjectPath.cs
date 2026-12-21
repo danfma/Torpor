@@ -12,13 +12,13 @@ public sealed class JsonObjectPath<TEntity>
 {
     private readonly string[] _path;
 
-    private JsonObjectPath(EntityShape shape, int ordinal, string[] path)
+    private JsonObjectPath(EntityShape shape, int ordinal, string[] path, bool copy)
     {
         JsonPathGuard.ValidateDescriptor(shape, ordinal);
 
         Shape = shape;
         Ordinal = ordinal;
-        _path = JsonPathGuard.CopyPath(path);
+        _path = copy ? JsonPathGuard.CopyPath(path) : JsonPathGuard.TakeOwnedPath(path);
     }
 
     /// <summary>Gets the owning persistence shape.</summary>
@@ -27,52 +27,57 @@ public sealed class JsonObjectPath<TEntity>
     /// <summary>Gets the physical shape ordinal.</summary>
     public int Ordinal { get; }
 
-    /// <summary>Tests whether the nested object contains <paramref name="key"/> (PostgreSQL: <c>?</c>).</summary>
-    public Criterion<TEntity> HasKey(string key)
-    {
-        JsonPathGuard.ValidateScalarKey(key, nameof(key));
-
-        return new JsonHasKeyCriterion<TEntity>(Shape, Ordinal, _path, key);
-    }
+    /// <summary>
+    /// Tests whether the nested object contains <paramref name="key"/> (PostgreSQL: <c>?</c>).
+    /// Throws <see cref="ArgumentNullException"/> for <see langword="null"/> and
+    /// <see cref="ArgumentException"/> when <paramref name="key"/> contains <c>'\0'</c>.
+    /// </summary>
+    public Criterion<TEntity> HasKey(string key) =>
+        JsonPathGuard.HasKey<TEntity>(Shape, Ordinal, _path, key, nameof(key));
 
     /// <summary>Tests whether the nested object contains any listed key (PostgreSQL: <c>?|</c>).</summary>
+    /// <remarks>
+    /// A <see langword="null"/> element inside <paramref name="keys"/> or a key containing
+    /// <c>'\0'</c> throws <see cref="ArgumentException"/> (unlike scalar
+    /// <see cref="HasKey(string)"/>, which throws <see cref="ArgumentNullException"/> for a
+    /// direct <see langword="null"/> parameter). Passing <c>(string[]?)null</c> to a
+    /// <c>params ReadOnlySpan&lt;string&gt;</c> parameter converts to an empty span and renders
+    /// <c>ARRAY[]::text[]</c>.
+    /// </remarks>
     public Criterion<TEntity> HasAnyKey(params ReadOnlySpan<string> keys) =>
-        new JsonHasKeysCriterion<TEntity>(
-            Shape,
-            Ordinal,
-            _path,
-            JsonPathGuard.CopyKeys(keys, nameof(keys)),
-            all: false
-        );
+        JsonPathGuard.HasAnyKey<TEntity>(Shape, Ordinal, _path, keys, nameof(keys));
 
     /// <summary>Tests whether the nested object contains all listed keys (PostgreSQL: <c>?&amp;</c>).</summary>
+    /// <remarks>
+    /// A <see langword="null"/> element inside <paramref name="keys"/> or a key containing
+    /// <c>'\0'</c> throws <see cref="ArgumentException"/> (unlike scalar
+    /// <see cref="HasKey(string)"/>, which throws <see cref="ArgumentNullException"/> for a
+    /// direct <see langword="null"/> parameter). Passing <c>(string[]?)null</c> to a
+    /// <c>params ReadOnlySpan&lt;string&gt;</c> parameter converts to an empty span and renders
+    /// <c>ARRAY[]::text[]</c>.
+    /// </remarks>
     public Criterion<TEntity> HasAllKeys(params ReadOnlySpan<string> keys) =>
-        new JsonHasKeysCriterion<TEntity>(
-            Shape,
-            Ordinal,
-            _path,
-            JsonPathGuard.CopyKeys(keys, nameof(keys)),
-            all: true
-        );
+        JsonPathGuard.HasAllKeys<TEntity>(Shape, Ordinal, _path, keys, nameof(keys));
 
     /// <summary>
     /// Matches rows whose nested object contains raw JSON text <paramref name="rawJson"/>
     /// (PostgreSQL: <c>@&gt;</c>), bound as <c>jsonb</c>.
     /// </summary>
-    public Criterion<TEntity> ContainsJson(string rawJson)
-    {
-        ArgumentNullException.ThrowIfNull(rawJson);
-
-        return new JsonContainsCriterion<TEntity>(Shape, Ordinal, _path, rawJson);
-    }
+    public Criterion<TEntity> ContainsJson(string rawJson) =>
+        JsonPathGuard.ContainsJson<TEntity>(Shape, Ordinal, _path, rawJson);
 
     /// <summary>Tests whether the path is SQL NULL, missing, or JSON <c>null</c>.</summary>
-    public Criterion<TEntity> IsNull() =>
-        new JsonNullCriterion<TEntity>(Shape, Ordinal, _path, asText: true, notNull: false);
+    public Criterion<TEntity> IsNull() => JsonPathGuard.IsNull<TEntity>(Shape, Ordinal, _path);
 
     /// <summary>Tests whether the path is present and not JSON <c>null</c>.</summary>
     public Criterion<TEntity> IsNotNull() =>
-        new JsonNullCriterion<TEntity>(Shape, Ordinal, _path, asText: true, notNull: true);
+        JsonPathGuard.IsNotNull<TEntity>(Shape, Ordinal, _path);
+
+    internal static JsonObjectPath<TEntity> Owned(
+        EntityShape shape,
+        int ordinal,
+        string[] ownedPath
+    ) => new(shape, ordinal, ownedPath, copy: false);
 
     /// <summary>Creates nested object-path metadata for generated mappings only.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -85,5 +90,5 @@ public sealed class JsonObjectPath<TEntity>
         EntityShape shape,
         int ordinal,
         string[] path
-    ) => new(shape, ordinal, path);
+    ) => new(shape, ordinal, path, copy: true);
 }

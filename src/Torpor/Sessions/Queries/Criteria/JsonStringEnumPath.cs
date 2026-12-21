@@ -25,7 +25,8 @@ public sealed class JsonStringEnumPath<TEntity, TEnum>
         EntityShape shape,
         int ordinal,
         string[] path,
-        Action<TEnum, ParameterSink> bind
+        Action<TEnum, ParameterSink> bind,
+        bool copy
     )
     {
         JsonPathGuard.ValidateDescriptor(shape, ordinal);
@@ -33,7 +34,7 @@ public sealed class JsonStringEnumPath<TEntity, TEnum>
 
         Shape = shape;
         Ordinal = ordinal;
-        _path = JsonPathGuard.CopyPath(path);
+        _path = copy ? JsonPathGuard.CopyPath(path) : JsonPathGuard.TakeOwnedPath(path);
         _bind = bind;
     }
 
@@ -78,19 +79,25 @@ public sealed class JsonStringEnumPath<TEntity, TEnum>
     }
 
     /// <summary>Tests whether the path is SQL NULL, missing, or JSON <c>null</c>.</summary>
-    public Criterion<TEntity> IsNull() =>
-        new JsonNullCriterion<TEntity>(Shape, Ordinal, _path, asText: true, notNull: false);
+    public Criterion<TEntity> IsNull() => JsonPathGuard.IsNull<TEntity>(Shape, Ordinal, _path);
 
     /// <summary>Tests whether the path is present and not JSON <c>null</c>.</summary>
     public Criterion<TEntity> IsNotNull() =>
-        new JsonNullCriterion<TEntity>(Shape, Ordinal, _path, asText: true, notNull: true);
+        JsonPathGuard.IsNotNull<TEntity>(Shape, Ordinal, _path);
+
+    internal static JsonStringEnumPath<TEntity, TEnum> Owned(
+        EntityShape shape,
+        int ordinal,
+        string[] ownedPath,
+        Action<TEnum, ParameterSink> bind
+    ) => new(shape, ordinal, ownedPath, bind, copy: false);
 
     private Criterion<TEntity> Compare(
         TEnum value,
         Func<SqlExpression, SqlExpression, SqlExpression> comparison
     )
     {
-        JsonPathGuard.ValidateEnumDefined(value);
+        JsonPathGuard.ValidateEnumDefined(value, nameof(value));
 
         return new JsonValueCriterion<TEntity, TEnum>(
             Shape,
@@ -115,5 +122,5 @@ public sealed class JsonStringEnumPath<TEntity, TEnum>
         int ordinal,
         string[] path,
         Action<TEnum, ParameterSink> bind
-    ) => new(shape, ordinal, path, bind);
+    ) => new(shape, ordinal, path, bind, copy: true);
 }
