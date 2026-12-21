@@ -472,4 +472,114 @@ public sealed class SyntaxFactoryTests
             await Assert.That(() => expression.Accept(null!)).Throws<ArgumentNullException>();
         }
     }
+
+    [Test]
+    public async Task RejectsColumnArrayUpdateWithNextVersionAndReturnsVersion()
+    {
+        var id = ColumnReference.Named("id");
+        var version = ColumnReference.Named("version");
+        var name = ColumnReference.Named("name");
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(name)],
+                    [ColumnArrayUpdateColumn.Of(id)],
+                    nextVersionColumn: version,
+                    versionColumn: version,
+                    returnsVersion: true
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("returnsVersion");
+    }
+
+    [Test]
+    public async Task RejectsColumnArrayUpdateAssignmentOverlappingKeyVersionOrTenant()
+    {
+        var id = ColumnReference.Named("id");
+        var version = ColumnReference.Named("version");
+        var tenant = ColumnReference.Named("tenant_id");
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(id)],
+                    [ColumnArrayUpdateColumn.Of(id)]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("assignments");
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(version)],
+                    [ColumnArrayUpdateColumn.Of(id)],
+                    versionColumn: version
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("assignments");
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(tenant)],
+                    [ColumnArrayUpdateColumn.Of(id)],
+                    tenantColumn: tenant
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("assignments");
+    }
+
+    [Test]
+    public async Task RejectsColumnArrayUpdateWithOverlappingKeyVersionOrTenantColumns()
+    {
+        var id = ColumnReference.Named("id");
+        var name = ColumnReference.Named("name");
+        var version = ColumnReference.Named("version");
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(name)],
+                    [ColumnArrayUpdateColumn.Of(id)],
+                    versionColumn: id
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("versionColumn");
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(name)],
+                    [ColumnArrayUpdateColumn.Of(id)],
+                    tenantColumn: id
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("tenantColumn");
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(name)],
+                    [ColumnArrayUpdateColumn.Of(id)],
+                    versionColumn: version,
+                    tenantColumn: version
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("tenantColumn");
+    }
 }

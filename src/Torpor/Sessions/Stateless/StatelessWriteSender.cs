@@ -160,8 +160,13 @@ internal sealed class StatelessWriteSender : IWriteTarget
         try
         {
             if (
-                !TryColumnArrayUpdate(source, out var arrayBinder)
-                || !ColumnArrayUpdateExecution.TryExecute(this, _dataSource, arrayBinder, source)
+                !TryColumnArrayUpdate(source, out var arrayBinder, out var arraySource)
+                || !ColumnArrayUpdateExecution.TryExecute(
+                    this,
+                    _dataSource,
+                    arrayBinder,
+                    arraySource
+                )
             )
             {
                 var writes = new StatelessWriteCursor(source);
@@ -211,9 +216,9 @@ internal sealed class StatelessWriteSender : IWriteTarget
         try
         {
             if (
-                !TryColumnArrayUpdate(source, out var arrayBinder)
+                !TryColumnArrayUpdate(source, out var arrayBinder, out var arraySource)
                 || !await ColumnArrayUpdateExecution
-                    .TryExecuteAsync(this, _dataSource, arrayBinder, source, cancellationToken)
+                    .TryExecuteAsync(this, _dataSource, arrayBinder, arraySource, cancellationToken)
                     .ConfigureAwait(false)
             )
             {
@@ -264,22 +269,29 @@ internal sealed class StatelessWriteSender : IWriteTarget
         }
     }
 
-    private bool TryColumnArrayUpdate(StatelessWrites source, out IColumnArrayBinder arrayBinder)
+    private bool TryColumnArrayUpdate(
+        StatelessWrites source,
+        out IColumnArrayBinder arrayBinder,
+        out IColumnArrayUpdateSource arraySource
+    )
     {
         if (
             _batchesEnabled
             && source.Kind == WriteKind.Update
             && source.Count >= 2
             && _binder is IColumnArrayBinder supported
-            && source.CanExecuteColumnArrayUpdate(_dataSource)
+            && source is IColumnArrayUpdateSource candidate
+            && candidate.CanExecuteColumnArrayUpdate(_dataSource)
         )
         {
             arrayBinder = supported;
+            arraySource = candidate;
 
             return true;
         }
 
         arrayBinder = null!;
+        arraySource = null!;
 
         return false;
     }

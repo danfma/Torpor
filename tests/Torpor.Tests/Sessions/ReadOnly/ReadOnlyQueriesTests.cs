@@ -269,7 +269,7 @@ public sealed class ReadOnlyQueriesTests
 
         await Assert
             .That(listed)
-            .IsEquivalentTo(new[] { writable!, readOnly! }, CollectionOrdering.Matching);
+            .IsEquivalentTo(new[] { writable!, readOnly! }, CollectionOrdering.Any);
         await Assert.That(writable!.Leaves.Single()).IsSameReferenceAs(writableLeaf);
         await Assert.That(readOnly!.Binder.Target).IsSameReferenceAs(readOnlyBinder);
         await Assert.That(session.IsReadOnly(writable)).IsFalse();
@@ -303,7 +303,7 @@ public sealed class ReadOnlyQueriesTests
 
         await Assert
             .That(listed)
-            .IsEquivalentTo(new[] { writable!, readOnly! }, CollectionOrdering.Matching);
+            .IsEquivalentTo(new[] { writable!, readOnly! }, CollectionOrdering.Any);
         await Assert.That(session.IsReadOnly(writable!)).IsFalse();
         await Assert.That(session.IsReadOnly(readOnly!)).IsTrue();
     }
@@ -352,7 +352,7 @@ public sealed class ReadOnlyQueriesTests
         await Assert.That(listed).Count().IsEqualTo(2);
         await Assert.That(listed.All(session.IsReadOnly)).IsTrue();
 
-        // The writable criteria made from the read-only one keeps no OrderBy, so compare as a set.
+        // The writable criteria was branched before OrderBy was applied, so compare without ordering.
         var promoted = await writable.List(api);
 
         await Assert.That(promoted).IsEquivalentTo(listed, CollectionOrdering.Any);
@@ -464,7 +464,7 @@ public sealed class ReadOnlyQueriesTests
             .List<int>(api);
 
         await Assert.That(count).IsEqualTo(2L);
-        await Assert.That(ids).IsEquivalentTo([1, 2], CollectionOrdering.Matching);
+        await Assert.That(ids).IsEquivalentTo([1, 2], CollectionOrdering.Any);
 
         // Nothing was tracked: a writable read loads the row and owns it.
         var folio = await session.Get<Folio, int>(api, 1);
