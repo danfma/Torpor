@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
 using BenchmarkDotNet.Attributes;
 using Npgsql;
@@ -94,7 +95,12 @@ public class JsonbCriteriaBenchmarks
 
     /// <summary>Navigates generated static <c>jsonb</c> criteria descriptors (expected 0 B).</summary>
     [Benchmark(Baseline = true)]
-    public static int NavigateStaticDescriptors()
+    [SuppressMessage(
+        "Performance",
+        "CA1822",
+        Justification = "BenchmarkDotNet requires instance benchmark methods."
+    )]
+    public int NavigateStaticDescriptors()
     {
         var tier = JsonbCriteriaBenchRowColumns.Payload.Customer.Tier;
         var attempts = JsonbCriteriaBenchRowColumns.Payload.Attempts;
