@@ -183,9 +183,9 @@ A read-only entry is a tracked entry with no snapshot:
 1. **No snapshot is captured.** `Capture` is not called when the row is materialized, published
    from a staging set, refreshed (`EntityRefresh.Full`) or accepted after a write. Its slot in
    `_snapshots` holds `default`, when the type has a snapshot array at all (see *Storage*).
-2. **It is never dirty-checked.** `NeedsWrite(WriteKind.Update, …)` skips it, so do `HasWrite`
-   (`IsDirty`, ADR-0025) and the owner guard (ADR-0024): a read-only owner is never given a
-   version-only update.
+2. **It is never dirty-checked.** `FindUpdate` (via `NextWrite` for `WriteKind.Update`) skips it,
+   so do `HasWrite` (`IsDirty`, ADR-0025) and the owner guard (ADR-0024): a read-only owner is never
+   given a version-only update.
 3. **It is never updated.** A change made in memory to a read-only instance is **ignored without
    notice**: there is no snapshot to notice it with. This is the price of the feature and
    NHibernate's behaviour (`ReadOnlyQueries.AChangeToAnEntityOfAReadOnlyCriteriaIsNotWritten`, and

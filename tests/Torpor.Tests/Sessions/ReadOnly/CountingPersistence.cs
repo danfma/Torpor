@@ -86,6 +86,7 @@ internal sealed class CountingPersistence<TInner, TEntity, TId, TSnapshot>
     public static ColumnSet Changes(TEntity entity, in TSnapshot snapshot)
     {
         PersistenceLog.Record($"Changes {TInner.IdOf(entity)}");
+        PersistenceLog.NotifyChanges(entity);
 
         return TInner.Changes(entity, snapshot);
     }
@@ -138,8 +139,11 @@ internal sealed class CountingPersistence<TInner, TEntity, TId, TSnapshot>
         EntityOrigin origin
     ) => TInner.AttachLoaders(entity, loaders, origin);
 
-    public static void CascadeCollections(TEntity entity, CollectionCascade cascade) =>
+    public static void CascadeCollections(TEntity entity, CollectionCascade cascade)
+    {
+        PersistenceLog.NotifyCascade(entity);
         TInner.CascadeCollections(entity, cascade);
+    }
 
     public static void Verify() => TInner.Verify();
 }
@@ -149,6 +153,8 @@ internal static class PersistenceLog
 {
     private static readonly AsyncLocal<List<string>?> Calls = new();
     private static readonly AsyncLocal<List<object>?> Hydrated = new();
+    private static readonly AsyncLocal<Action<object>?> ChangesHook = new();
+    private static readonly AsyncLocal<Action<object>?> CascadeHook = new();
 
     /// <summary>Starts a new log for the calling test and returns it.</summary>
     public static List<string> Start() => Calls.Value = [];
@@ -156,7 +162,17 @@ internal static class PersistenceLog
     /// <summary>Starts capturing hydrated instances for the calling test and returns the list.</summary>
     public static List<object> CaptureHydrated() => Hydrated.Value = [];
 
+    /// <summary>Installs a callback invoked on each <c>Changes</c> call for the calling test.</summary>
+    public static void OnChanges(Action<object>? callback) => ChangesHook.Value = callback;
+
+    /// <summary>Installs a callback invoked on each <c>CascadeCollections</c> call for the calling test.</summary>
+    public static void OnCascade(Action<object>? callback) => CascadeHook.Value = callback;
+
     public static void Record(string call) => Calls.Value?.Add(call);
 
     public static void RecordHydrated(object entity) => Hydrated.Value?.Add(entity);
+
+    public static void NotifyChanges(object entity) => ChangesHook.Value?.Invoke(entity);
+
+    public static void NotifyCascade(object entity) => CascadeHook.Value?.Invoke(entity);
 }

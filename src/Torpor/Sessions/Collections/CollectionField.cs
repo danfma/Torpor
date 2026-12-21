@@ -20,6 +20,14 @@ internal static class CollectionField
                 return CollectionFieldState.Refused;
             }
 
+            if (visit.Mode == CascadeMode.Loaded)
+            {
+                return
+                    !bag.Modified && bag.Members is null && visit.Loaders.Holds(index, bag.Loader)
+                    ? CollectionFieldState.Untouched
+                    : CollectionFieldState.Changed;
+            }
+
             // A read-only owner's own bag that nothing changed is left alone, initialized or not:
             // the owner writes nothing, so its members are never cascaded to (ADR-0032, Decision 4).
             if (visit.Mode == CascadeMode.ReadOnly)
@@ -27,13 +35,7 @@ internal static class CollectionField
                 return bag.Modified ? CollectionFieldState.Changed : CollectionFieldState.Untouched;
             }
 
-            return
-                visit.Mode == CascadeMode.Loaded
-                && !bag.Modified
-                && bag.Members is null
-                && visit.Loaders.Holds(index, bag.Loader)
-                ? CollectionFieldState.Untouched
-                : CollectionFieldState.Changed;
+            return CollectionFieldState.Changed;
         }
 
         return

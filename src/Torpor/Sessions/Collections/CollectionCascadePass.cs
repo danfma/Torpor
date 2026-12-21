@@ -133,13 +133,18 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <typeparam name="TEntity">The entity.</typeparam>
     /// <param name="members">The entity's tracker.</param>
     /// <param name="entity">The entity.</param>
-    public void Delete<TEntity>(ICascadeMembers<TEntity> members, TEntity entity)
+    /// <returns><see langword="true"/> when a pending add was forgotten from the entry table.</returns>
+    public bool Delete<TEntity>(ICascadeMembers<TEntity> members, TEntity entity)
         where TEntity : class
     {
-        if (members.Delete(entity))
+        var forgotten = members.Delete(entity);
+
+        if (forgotten)
         {
             members.CascadeForgotten(entity, this);
         }
+
+        return forgotten;
     }
 
     /// <summary>Applies one collection's cascade to its owner; see <c>CollectionCascade.Visit</c>.</summary>
@@ -157,7 +162,15 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         if (fieldState == CollectionFieldState.Untouched)
         {
-            SettlePendingOfReadOnlyOwner(visit.Mode, field);
+            // Settle the unwritten or queued members of a read-only owner's unchanged bag once the
+            // flush is over (ADR-0032, Decision 5); nothing is cascaded, linked or refused.
+            if (
+                visit.Mode == CascadeMode.ReadOnly
+                && field is PersistentBag<TChild> { NeedsSettling: true } bag
+            )
+            {
+                Touch(bag);
+            }
 
             return;
         }
@@ -200,21 +213,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                 );
 
                 break;
-        }
-    }
-
-    /// <summary>
-    /// Settles the unwritten or queued members of the unchanged bag of a read-only owner once the
-    /// flush is over (ADR-0032, Decision 5), as for a writable owner: the session may have written
-    /// them since. Nothing is cascaded, linked or refused, because a read-only owner writes
-    /// nothing, and a bag with neither pays only these checks.
-    /// </summary>
-    private void SettlePendingOfReadOnlyOwner<TChild>(CascadeMode mode, IList<TChild> field)
-        where TChild : class
-    {
-        if (mode == CascadeMode.ReadOnly && field is PersistentBag<TChild> bag && bag.NeedsSettling)
-        {
-            Touch(bag);
         }
     }
 
@@ -402,6 +400,13 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// </summary>
     private void VerifyThenMakeGuardsDue()
     {
+        if (!_recordedOwners)
+        {
+            _trackers.VerifyOwnerLinks();
+
+            return;
+        }
+
         try
         {
             _trackers.VerifyOwnerLinks();
@@ -413,10 +418,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             throw;
         }
 
-        if (_recordedOwners)
-        {
-            MakeGuardsDue();
-        }
+        MakeGuardsDue();
     }
 
     /// <summary>

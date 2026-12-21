@@ -507,15 +507,14 @@ internal sealed class Session
         ArgumentNullException.ThrowIfNull(entity);
 
         var tracker = _trackers.For<TEntity>();
+        var forgotten = tracker.HasCollections
+            ? CascadePass.Delete(tracker, entity)
+            : tracker.Delete(entity);
 
-        if (tracker.HasCollections)
+        if (forgotten && _walkingEntries == 0 && !_connection.Guard.IsExecuting)
         {
-            CascadePass.Delete(tracker, entity);
-
-            return;
+            _trackers.CompactSparse();
         }
-
-        tracker.Delete(entity);
     }
 
     public bool Contains<TEntity>(TEntity entity)
@@ -590,9 +589,12 @@ internal sealed class Session
     {
         ThrowIfUnusable();
         _connection.Guard.ThrowIfReading();
-        WriteAll(intoImplicitTransaction: false);
-        _implicitTransaction.Commit();
-        AcceptWrites();
+
+        if (WriteAll(intoImplicitTransaction: false))
+        {
+            _implicitTransaction.Commit();
+            AcceptWrites();
+        }
     }
 
     public async ValueTask FlushAsync(CancellationToken cancellationToken = default)
@@ -601,11 +603,14 @@ internal sealed class Session
         _connection.Guard.ThrowIfReading();
         cancellationToken.ThrowIfCancellationRequested();
 
-        await WriteAllAsync(intoImplicitTransaction: false, cancellationToken)
-            .ConfigureAwait(false);
-
-        await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        AcceptWrites();
+        if (
+            await WriteAllAsync(intoImplicitTransaction: false, cancellationToken)
+                .ConfigureAwait(false)
+        )
+        {
+            await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            AcceptWrites();
+        }
     }
 
     public void Initialize<TElement>(IEnumerable<TElement> collection)

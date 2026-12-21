@@ -264,6 +264,9 @@ OneToMany<AuditEntry>("_audit")
 - **The root's row lock is held from the guard to the end of the transaction:** concurrent writers of the same aggregate are serialized. That is the purpose.
 - **CPU:** an owner is recorded only when its membership changed (one predicate on the field, nothing per owner otherwise), and a flush whose pass recorded no owner skips the guard phase altogether (`PendingWriteCursor.WithoutGuards`), so a clean flush pays two field reads for the feature; `MayNeed(VersionOnly)` reads one counter per tracker only when the phase is walked.
 - **Measurement:** the ADR's filters (`*UnversionedLoadModifyFlush*`, `*InsertMany*`, `*CascadePass*`) plus `InitializedBagFlushBenchmarks` and a flush with one guard, three launches each, interleaved with the base. The cloud sandbox (`scripts/run-benchmarks-cloud.sh --compare`) costs credits, so the implementation ran them locally, A/B against `7fbec32` in a temporary worktree, and says so in `docs/benchmarks/0017-owner-guard.md`. A regression is reported, not blocking.
+- **Follow-up (#98, 2026-12-21):** re-measured in cloud sandboxes against `7fbec32` (3 interleaved
+  rounds each); commit `c1ebd19` eliminated the full-flush regression (-1.12% to -37.22% P50 across
+  all `Flush` rows). See `docs/benchmarks/0017-owner-guard.md`.
 
 ## Decision 8: diagnostics
 

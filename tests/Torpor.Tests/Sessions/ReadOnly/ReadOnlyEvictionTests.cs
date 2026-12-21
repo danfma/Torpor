@@ -186,4 +186,159 @@ public sealed class ReadOnlyEvictionTests
         await Assert.That(session.Contains(folio!)).IsFalse();
         await Assert.That(session.IsReadOnly(folio!)).IsTrue();
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync, false)]
+    [Arguments(SessionApi.Async, false)]
+    [Arguments(SessionApi.Sync, true)]
+    [Arguments(SessionApi.Async, true)]
+    public async Task AReentrantSetReadOnlyOfAnotherEntryDuringFindUpdateSkipsThatEntry(
+        SessionApi api,
+        bool firstDirty
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithFolio(2, "two");
+        var log = PersistenceLog.Start();
+        await using var session = world.Factory.OpenSession();
+
+        var first = (await session.Get<Folio, int>(api, 1))!;
+        var second = (await session.Get<Folio, int>(api, 2))!;
+
+        if (firstDirty)
+        {
+            first.Title = "one-changed";
+        }
+
+        second.Title = "two-changed";
+
+        PersistenceLog.OnChanges(entity =>
+        {
+            if (ReferenceEquals(entity, first))
+            {
+                session.SetReadOnly(second, true);
+            }
+        });
+
+        try
+        {
+            await session.Flush(api);
+        }
+        finally
+        {
+            PersistenceLog.OnChanges(null);
+        }
+
+        await Assert.That(session.IsReadOnly(second)).IsTrue();
+        await Assert.That(log).DoesNotContain("Changes 2");
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(firstDirty ? 1 : 0);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AReentrantSetReadOnlyOfTheCurrentEntryDuringFindUpdateSkipsThatEntry(
+        SessionApi api
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one");
+        await using var session = world.Factory.OpenSession();
+
+        var first = (await session.Get<Folio, int>(api, 1))!;
+
+        first.Title = "one-changed";
+
+        PersistenceLog.OnChanges(entity =>
+        {
+            if (ReferenceEquals(entity, first))
+            {
+                session.SetReadOnly(first, true);
+            }
+        });
+
+        try
+        {
+            await session.Flush(api);
+        }
+        finally
+        {
+            PersistenceLog.OnChanges(null);
+        }
+
+        await Assert.That(session.IsReadOnly(first)).IsTrue();
+        await Assert.That(world.Writes).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AReentrantSetReadOnlyDuringCascadeCollectionsVisitsTheOwnerAsReadOnly(
+        SessionApi api
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithFolio(2, "two");
+        await using var session = world.Factory.OpenSession();
+
+        var first = (await session.Get<Folio, int>(api, 1))!;
+        var second = (await session.Get<Folio, int>(api, 2))!;
+
+        second.Add(new Leaf(20, "queued"));
+
+        PersistenceLog.OnCascade(entity =>
+        {
+            if (ReferenceEquals(entity, first))
+            {
+                session.SetReadOnly(second, true);
+            }
+        });
+
+        try
+        {
+            await Assert
+                .That(async () => await session.Flush(api))
+                .Throws<InvalidOperationException>()
+                .WithMessageContaining("of the read-only 'Torpor.Tests.Sessions.ReadOnly.Folio'");
+        }
+        finally
+        {
+            PersistenceLog.OnCascade(null);
+        }
+
+        await Assert.That(session.IsReadOnly(second)).IsTrue();
+        await Assert.That(world.Writes).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task CancellingPendingAddsCompactsSparseEntriesWithoutAWriteFlush(SessionApi api)
+    {
+        var world = new ReadOnlyWorld();
+        await using var session = world.Factory.OpenSession();
+
+        // 20 sequential Add+Delete cycles: the 16th forget leaves 16/16 forgotten and compacts to 0,
+        // so after 20 cycles only 4 slots remain (below the 16-slot compaction threshold).
+        for (var id = 1; id <= 20; id++)
+        {
+            var folio = new Folio(id, $"folio {id}");
+
+            session.Add(folio);
+            session.Delete(folio);
+
+            var leaf = new Leaf(id, $"leaf {id}");
+
+            session.Add(leaf);
+            session.Delete(leaf);
+        }
+
+        var concrete = (Session)session;
+
+        await Assert.That(concrete.FootprintOf<Folio>().EntrySlots).IsEqualTo(4);
+        await Assert.That(concrete.FootprintOf<Leaf>().EntrySlots).IsEqualTo(4);
+
+        await session.Flush(api);
+
+        await Assert.That(concrete.FootprintOf<Folio>().EntrySlots).IsEqualTo(4);
+        await Assert.That(concrete.FootprintOf<Leaf>().EntrySlots).IsEqualTo(4);
+        await Assert.That(world.Writes).IsEmpty();
+    }
 }
