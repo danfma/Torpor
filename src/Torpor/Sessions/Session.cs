@@ -507,15 +507,14 @@ internal sealed class Session
         ArgumentNullException.ThrowIfNull(entity);
 
         var tracker = _trackers.For<TEntity>();
+        var forgotten = tracker.HasCollections
+            ? CascadePass.Delete(tracker, entity)
+            : tracker.Delete(entity);
 
-        if (tracker.HasCollections)
+        if (forgotten && _walkingEntries == 0 && !_connection.Guard.IsExecuting)
         {
-            CascadePass.Delete(tracker, entity);
-
-            return;
+            _trackers.CompactSparse();
         }
-
-        tracker.Delete(entity);
     }
 
     public bool Contains<TEntity>(TEntity entity)

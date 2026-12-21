@@ -98,7 +98,8 @@ base launch of +50% to +150% above the other two (a busy machine), which is why 
 
 ## Cloud re-measurement and fix (Issue #98, 2026-12-21)
 
-After `c2fba4b` (v0.1.0-alpha.4, which added ADR-0024 plus ADR-0026 through ADR-0033), the clean
+After `c2fba4b` (v0.1.0-alpha.4, which implemented ADR-0024 and added/implemented ADR-0022 and
+ADR-0026 through ADR-0033, plus ADR-0020 Amendment 4, ADR-0021, and ADR-0023 slice 2B), the clean
 flush filter was re-measured against `7fbec32` using `scripts/run-benchmarks-cloud.sh --compare`
 with three interleaved rounds per run (`base, head, head, base, base, head`) on `large` Linux x64
 sandboxes (`8 vCPUs, 15 GiB`, AMD EPYC, Debian 13 trixie, .NET SDK `11.0.100`, runtime `10.0.16`,
@@ -111,8 +112,11 @@ Filter:
 '*CascadePassBenchmarks.Flush' '*CascadePassBenchmarks.CascadePass' '*InitializedBagFlushBenchmarks*'
 ```
 
-`global.json`, `Torpor.Benchmarks.csproj` (`net10.0`), `CascadePassBenchmarks.cs`, and
-`InitializedBagFlushBenchmarks.cs` are unchanged between `7fbec32` and `c2fba4b`/`c1ebd19`.
+`global.json`, `CascadePassBenchmarks.cs`, and `InitializedBagFlushBenchmarks.cs` are unchanged
+between `7fbec32` and `c2fba4b`/`c1ebd19`, and `Torpor.Benchmarks.csproj` keeps
+`<TargetFramework>net10.0</TargetFramework>` (its only change since `7fbec32` adds
+`<InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>` for
+`ReadOnlyListBenchmarks`'s DTO projection).
 
 ### Table 3: before fix (`7fbec32` vs `c2fba4b`)
 
@@ -161,7 +165,7 @@ pass, and update scan loops:
    compacts on `Evict` and on a flush that accepted writes).
 2. `EntityTracker.NextWrite` and `HasWrite` route `WriteKind.Update` directly to `FindUpdate` /
    `NextUpdate`, which hoist `_entries.ReadOnlyCount == 0` into a dedicated loop without per-entry
-   `switch (kind)`, `ReadOnlyCount` reloads, or `write = default` copies on clean entries.
+   `switch (kind)`, `ReadOnlyCount` reloads, or `out write` assignments on clean loaded entries.
 3. `EntityTracker.CascadeCollections(CollectionCascadePass)` hoists `hasReadOnly` outside the loop.
 4. `CollectionField.Classify` checks `CascadeMode.Loaded` before `CascadeMode.ReadOnly`,
    `CollectionCascadePass.Visit` guards `SettlePendingOfReadOnlyOwner` with
@@ -188,8 +192,10 @@ measurement rules as Table 3 (`0 B` allocated in every row in both JSON and CSV)
 | InitializedBagFlushBenchmarks.Flush | Count=1000, M=10 | 150677.94 (154608.46, 150676.76, 150677.94) | 122041.94 (120816.18, 125370.63, 122041.94) | -28636.01 (-19.00%) | 151911.90 +/- 2131.53 | 122468.56 +/- 2566.40 | -29443.34 (-19.38%) |
 | InitializedBagFlushBenchmarks.Flush | Count=1000, M=100 | 1381697.86 (1123428.16, 1410061.16, 1381697.86) | 1036600.41 (1036600.41, 1013659.47, 1128127.41) | -345097.45 (-24.98%) | 1309290.10 +/- 159707.73 | 1072156.85 +/- 75477.76 | -237133.24 (-18.11%) |
 
-Note: `scripts/compare-benchmarks.sh` rounds P50 columns to 4 significant digits before computing
-percentages (for example, `Flush/1` prints `-1.11%` there versus `-1.12%` from raw JSON above).
+Note: `scripts/compare-benchmarks.sh` parses BenchmarkDotNet's already-rounded
+`*-report-github.md` P50 values before computing percentages (for example, `71.82` and `71.02 ns`
+for `Flush/1` print `-1.11%` there versus `-1.12%` from raw JSON above) and formats displayed P50
+columns to 4 significant digits (`%.4g`).
 
 ### Cost decomposition (P50 medians)
 
@@ -207,9 +213,10 @@ percentages (for example, `Flush/1` prints `-1.11%` there versus `-1.12%` from r
 - Every `Flush` row is now faster than `7fbec32` (by -1.12% to -37.22% P50, and -2.39% to -36.61%
   Mean). The `OrderLine` dirty-check loop dropped from 8.71 to 4.93 ns per member (-3.78 ns/member),
   driving the -12.97% to -37.22% gains across `InitializedBagFlushBenchmarks`.
-- Across the two separate sandboxes (indicative only, though `7fbec32` bases agreed within ~1%),
-  `c1ebd19` vs `c2fba4b` reduced `Flush/1` from 84.13 to 71.02 ns (-15.59%) and
-  `InitializedBagFlushBenchmarks.Flush/1/100` from 1073.47 to 617.49 ns (-42.48%).
+- Across the two separate sandboxes (indicative only; `7fbec32` bases agreed within ~1% on these
+  two rows, and within 4.94% across all 12), `c1ebd19` vs `c2fba4b` reduced `Flush/1` from 84.13 to
+  71.02 ns (-15.59%) and `InitializedBagFlushBenchmarks.Flush/1/100` from 1073.47 to 617.49 ns
+  (-42.48%).
 - `CascadePass` alone retains +1.67 ns at `Count=1` (+10.53%) and +48.17 ns at `Count=100`
   (+9.20%, down from +81.98 ns at `c2fba4b`; +0.55% at `Count=1000`), reflecting the remaining
   per-flush `_recordedOwners` checks and read-only support; the savings outside the pass more than
@@ -220,3 +227,6 @@ percentages (for example, `Flush/1` prints `-1.11%` there versus `-1.12%` from r
   `Torpor.Samples.Tests` 1,659/1,659, `Torpor.Generators.Tests` 1,324/1,324,
   `Torpor.Reference.NHibernate` 146/146, `Torpor.Hosting.Tests` 124/124 on net10/net11,
   `Torpor.Spikes.AotAccess` 21/21, `Torpor.Npgsql.AotTests` 8 passed / 750 skipped without AOT).
+- A follow-up commit after `c1ebd19` restored re-entrant `SetReadOnly` safety during `FindUpdate`
+  and `CascadeCollections` (zero-cost unless `ReadOnlyCount` transitions `0 -> >0`) and moved
+  sparse compaction for cancelled adds into `Session.Delete`.

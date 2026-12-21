@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
@@ -1617,6 +1618,13 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
             var entity = _entries.EntityAt(index);
 
+            // Re-entrant SetReadOnly during CascadeCollections or ownership verification (ADR-0032)
+            // may flip ReadOnlyCount from 0 to >0 before subsequent entries are visited.
+            if (!hasReadOnly && _entries.ReadOnlyCount != 0)
+            {
+                hasReadOnly = true;
+            }
+
             var mode = state switch
             {
                 EntryState.Removed => CascadeMode.Removed,
@@ -2025,6 +2033,13 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         return write;
     }
 
+    /// <summary>
+    /// Finds the next dirty loaded entry without dispatching on write kind or re-reading
+    /// <see cref="EntityEntryTable{TEntity, TId, TSnapshot}.ReadOnlyCount"/> per entry in the
+    /// writable-only case. The two-loop split is intentional to avoid a per-entry read-only branch
+    /// on the clean-flush hot path while switching to the checked loop if user code calls
+    /// <c>SetReadOnly</c> re-entrantly from <c>Changes</c> (ADR-0032).
+    /// </summary>
     private bool FindUpdate(int start, out PendingWrite write)
     {
         var count = _entries.Count;
@@ -2043,6 +2058,22 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                     in _entries.SnapshotAt(index)
                 );
 
+                // A mapped getter may call SetReadOnly re-entrantly (ADR-0032): re-check this
+                // entry and continue subsequent entries on the read-only-checked loop.
+                if (_entries.ReadOnlyCount != 0)
+                {
+                    if (!_entries.IsReadOnly(index) && !changes.IsEmpty)
+                    {
+                        write = new PendingWrite(this, index, WriteKind.Update, changes);
+
+                        return true;
+                    }
+
+                    start = index + 1;
+
+                    break;
+                }
+
                 if (!changes.IsEmpty)
                 {
                     write = new PendingWrite(this, index, WriteKind.Update, changes);
@@ -2051,9 +2082,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 }
             }
 
-            write = default;
+            if (_entries.ReadOnlyCount == 0)
+            {
+                write = default;
 
-            return false;
+                return false;
+            }
         }
 
         for (var index = start; index < count; index++)
@@ -2088,6 +2122,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     /// </summary>
     private bool NeedsWrite(WriteKind kind, int index, out PendingWrite write)
     {
+        Debug.Assert(kind != WriteKind.Update);
+
         var state = _entries.StateAt(index);
 
         switch (kind)

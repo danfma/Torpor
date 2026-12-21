@@ -201,9 +201,10 @@ pending change is discarded, a `Get` reads the current row, and the next flush w
   or the next `Begin()`.
 - **The entry table compacts.** An index used to be valid for the whole session; it is now valid
   until the table compacts, which happens only outside a flush and outside a statement: at the end
-  of an `Evict`, and at the end of a flush that accepted its writes (a flushed delete leaves an
-  empty slot too). It compacts when the empty slots are at least 16 and at least half of the
-  entries. Compaction keeps the order of the entries (the order of inserts within a type stays the
+  of an `Evict`, when `Delete` cancels a pending add (outside an entry walk or statement), and at
+  the end of a flush that accepted its writes (a flushed delete leaves an empty slot too). It
+  compacts when the empty slots are at least 16 and at least half of the entries. Compaction keeps
+  the order of the entries (the order of inserts within a type stays the
   order of `Add`), rewrites the identity map's indices, and remaps the parallel owner links and
   every batch mark of the type's collection loaders to the same entries. Its cost is O(entries),
   amortized O(1) per removed entry; a flush pays one O(1) test per tracker and nothing per entry.
