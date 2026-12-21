@@ -161,7 +161,9 @@ Twelve runtime pieces in `72d3fbb` assume a foreign key resides on the child ent
 
 ### NHibernate names first, Torpor symmetry second
 
-In NHibernate mapping-by-code (pinned in `CourseTagMapping.cs`), a many-to-many bag reads:
+In NHibernate mapping-by-code, an illustrative many-to-many bag reads (`CourseTagMapping.cs`
+omits `Schema`/`BatchSize` and splits `Inverse(false)` + `Cascade`/`OptimisticLock` on
+`CourseMap` from `Inverse(true)` on `TagMap`):
 
 ```csharp
 Bag(x => x.Tags, c =>
@@ -180,11 +182,10 @@ Fluent NHibernate spells the entry point `HasManyToMany` (and `HasMany` for one-
 Torpor's `ClassMapping<T>` (`src/Torpor/Mapping/ClassMapping.cs:L195-L196`), the existing
 collection method is `OneToMany<TChild>(string field)`. ADR-0009 Decision 1 chose the relation
 name over `Bag` so `Bag` remains reserved — both for `Bag<TElement>` element collections
-(proposed ADR-0036, not yet on this branch) and for any future `Set`/`List` collection-kind
-split.
+(ADR-0036) and for any future `Set`/`List` collection-kind split.
 
-Following that convention, this ADR proposes **`ManyToMany<TTarget>(string field)`** returning
-`ManyToManyMapping<TTarget>` (see Open question 1 if the owner prefers `Bag` or `HasMany`):
+Following that convention, this ADR specifies **`ManyToMany<TTarget>(string field)`** returning
+`ManyToManyMapping<TTarget>` (owner approved Question 1 default):
 
 ```csharp
 public sealed class CourseMapping : ClassMapping<Course>
@@ -484,7 +485,7 @@ many-to-many bag:
 ### Flush phases (coexisting with element collections)
 
 `FlushOrder` (`src/Torpor/Sessions/Tracking/FlushOrder.cs:L34-L40`) expands to include join
-phases between `Update` and `Delete` (leaving room for proposed ADR-0036's `ElementDelete` /
+phases between `Update` and `Delete` (leaving room for ADR-0036's `ElementDelete` /
 `ElementInsert` phases right alongside them):
 
 ```text
@@ -494,7 +495,7 @@ phases between `Update` and `Delete` (leaving room for proposed ADR-0036's `Elem
 4. JoinDeleteByOwner  (unchecked bulk DELETE WHERE owner_fk = ... for deleted owners)
 5. JoinDelete         (checked pairwise DELETE WHERE owner_fk = ... AND target_fk = ...)
 6. JoinInsert         (unchecked pairwise INSERT INTO join (...))
-   [ElementDelete / ElementInsert from proposed ADR-0036 slot cleanly here before Delete]
+   [ElementDelete / ElementInsert from ADR-0036 slot cleanly here before Delete]
 7. Delete             (all entity DELETEs, descending FlushRank)
 ```
 
@@ -935,7 +936,7 @@ runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
 **Explicitly not built in this ADR:**
 
 - Ordered / indexed / set join tables (`Set`, `List` with index column, `OrderBy`).
-- Element collections (`Bag<TElement>` — covered by proposed ADR-0036).
+- Element collections (`Bag<TElement>` — covered by ADR-0036).
 - Payload columns on join tables (use an explicit join entity + `ComponentAsId` + `#96`).
 - Single-column native-enum primary keys in array batching (`KeyValueTypes` / `KeyCollector`).
 - `extra-lazy` operations (`Contains` / `Count` SQL without loading the bag).
@@ -944,6 +945,8 @@ runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
 - Automatic cascade deletion of linked target rows on owner delete.
 
 ## Open questions for the owner
+
+> Owner approved all recommended defaults below on `2026-12-21` (kept as the decision record).
 
 1. **DSL entry name:** keep `ManyToMany<TTarget>(string field)` to match `ManyToOne` /
    `OneToMany` and keep `Bag` reserved for `Bag<TElement>` (ADR-0036) and `Set`/`List`

@@ -7,11 +7,10 @@
   TORP0203 to TORP0209 held for future element-collection shapes)
 - **Amends:** [ADR-0019](0019-unidirectional-one-to-many.md) (Decision 6: set-based
   `WriteKind.ElementDelete` is excluded from affected-row checks; `ElementInsert` stays checked);
-  pre-1.0 breaking surface changes on `ISession.Initialize<TElement>` / `InitializeAsync<TElement>`,
-  `EntityAssociations.Create`, `IEntityPersistence`, and `AssociationLoaders` (commits marked `!`;
-  see Decision 5; `tests/Torpor.Tests/Sessions/PublicAssociationContractTests.cs:L14-L38` currently
-  pins only the existing edge types, not `EntityAssociations`, `IEntityPersistence`, or
-  `AssociationLoaders`).
+  pre-1.0 breaking surface change on `ISession.Initialize<TElement>` /
+  `InitializeAsync<TElement>` (drops `where TElement : class`). `EntityAssociations.Create`
+  preserves its 2-arg overload and adds a 3-arg overload; `AssociationLoaders` unseals internally
+  and adds `ElementCollection<TElement>`; `IEntityPersistence` is unchanged in this slice.
 - **Builds on:** [ADR-0002](0002-mapping-dsl.md) (mapping DSL and `ComponentMapping<T>`),
   [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (dialect binding, `WriteBatching`,
   runtime contract), [ADR-0006](0006-query-runtime-contract.md) (query runtime and value
@@ -98,13 +97,13 @@ collections fit or diverge from entity collections:
   `StepAfterGuards = 1` at `FlushOrder.cs:L64`), `Insert`, `Update`, and `Delete`.
   `PendingWrite` holds only `(Source, Index, Kind, Changes)`, and `PendingWriteCursor.Next`
   (line `66`) advances `_nextEntry = write.Index + 1`. `WriteKindExtensions.ChecksRows` is
-  currently `kind != WriteKind.Insert` (read by `PendingWriteCursor.cs:L105`, `Session.cs:L1194`,
+  currently `kind != WriteKind.Insert` (read by `PendingWriteCursor.cs:L105`, `Session.cs:L1226`,
   `BatchWriteChecks.cs:L44`, `EntityWriter.cs:L167`, and `StatelessWriteSender.cs:L303`).
   `EntityWriter.ReturnsVersion` (`src/Torpor/Sessions/Tracking/EntityWriter.cs:L74-L75`) is
   currently `kind != WriteKind.Delete`. `EntityTracker.MayNeed`
   (`src/Torpor/Sessions/Tracking/EntityTracker.cs:L2009-L2016`) defaults `_ => true`.
 - **`EntityAssociations`** (`src/Torpor/Sessions/Associations/EntityAssociations.cs:L15-L91`) and
-  **`AssociationLoaders`** (`src/Torpor/Sessions/Loading/AssociationLoaders.cs:L25-L262`): expose
+  **`AssociationLoaders`** (`src/Torpor/Sessions/Loading/AssociationLoaders.cs:L25-L468`): expose
   `HasCollections` (lines `42` and `51`), which `FlushOrder.Place` (`FlushOrder.cs:L83`) uses to
   register collection-owning trackers.
 - **`QueuedRowRegistry`** (`src/Torpor/Sessions/Collections/QueuedRowRegistry.cs:L13-L268`):
@@ -120,8 +119,8 @@ collections fit or diverge from entity collections:
   calls `new KeyCollector(binder, request.ForeignKey.Count)` (line `262`) without enabling
   `allowDatabaseTypes` on `KeyCollector` (`src/Torpor/Sessions/Loading/KeyCollector.cs:L32-L42`,
   which also throws if `width == 1 && allowDatabaseTypes`). `CollectionBatchRequest`
-  (`src/Torpor/Sessions/Loading/CollectionBatchRequest.cs:L22-L29`) carries no
-  `HasDatabaseTypedKeys` flag yet.
+  (`src/Torpor/Sessions/Loading/CollectionBatchRequest.cs:L23-L36`) carries
+  `bool AllowDatabaseTypes = false` (`L30`).
 - **`EntityStatements`** (`src/Torpor/Sessions/EntityStatements.cs:L47-L293`) and
   **`EntityStatementSyntax`** (`src/Torpor/Sql/Syntax/EntityStatementSyntax.cs:L95-L144`):
   `SelectByKeys(IReadOnlyList<ColumnDefinition>?)` (lines `128-144`) passes
@@ -200,7 +199,7 @@ Bag<OrderAllocation>("_allocations")
     .OptimisticLock(true);
 ```
 
-Proposed public surface in `Torpor.Mapping`:
+Public surface in `Torpor.Mapping`:
 
 - `ClassMapping<TEntity>.Bag<TElement>(string field)` returning `BagMapping<TElement>` (no
   `where TElement : class` constraint; field must be declared `IList<TElement>`).
@@ -410,7 +409,7 @@ internal enum StoredRowsState : byte
   affected rows after execution) — or `StatementsInTransaction` when `WriteBatching.None` /
   `!CanCreateBatch` (`src/Torpor/Sessions/Writes/WriteExecutionFactory.cs:L109-L125`) — **not**
   `AtomicBatch` (which serves unchecked insert-only batches outside a transaction). Under
-  autocommit, `several == true` and `HasCheckedWrite == true` (`Session.cs:L1172-L1194`) guarantee
+  autocommit, `several == true` and `HasCheckedWrite == true` (`Session.cs:L1172-L1226`) guarantee
   `ElementDelete` and `ElementInsert` (or `ElementDelete` and owner `Delete`) always share **one
   implicit transaction**, so a failed `INSERT` or stale owner delete never leaves orphaned empty
   rows.
@@ -470,7 +469,7 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
 **`ChecksRows`, `ReturnsVersion`, and `MayNeed` (amends ADR-0019 Decision 6):**
 
 - Switch `WriteKindExtensions.ChecksRows` (`WriteKindExtensions.cs:L9`, read by
-  `PendingWriteCursor.cs:L105`, `Session.cs:L1194`, `BatchWriteChecks.cs:L44`,
+  `PendingWriteCursor.cs:L105`, `Session.cs:L1226`, `BatchWriteChecks.cs:L44`,
   `EntityWriter.cs:L167`, and `StatelessWriteSender.cs:L303`) to an **exhaustive `switch`**:
   - `WriteKind.Insert` or `WriteKind.ElementDelete` => `false` (set-based delete affects `0..K`
     rows and must not throw `StaleObjectStateException` on `0` rows).
@@ -553,16 +552,18 @@ eager-load API accepts them uniformly:
   `tests/Torpor.Npgsql.Scenarios/NativeSql/RoutingSession.cs:L119,L122`,
   `tests/Torpor.Tests/Contexts/RecordingSession.cs:L148,L151`, and
   `tests/Torpor.Testing.Sessions/SessionCalls.cs:L70`.
-- **Other declared pre-1.0 binary breaks** (commits marked `!`):
-  `EntityAssociations.Create` (`EntityAssociations.cs:L52-L90`), `IEntityPersistence`, and
-  `AssociationLoaders` (`AssociationLoaders.cs:L25-L262`). Add new contract pins for these changed
-  surfaces alongside `tests/Torpor.Tests/Sessions/PublicAssociationContractTests.cs:L14-L38`
-  (which currently pins only `KeyColumns`, `ManyToOneEdge`, `OneToManyEdge`, and
-  `IdentifierCriteria`).
+- **Additive surface alongside the `Initialize` break:** `EntityAssociations.Create` preserves
+  its 2-arg overload and adds a 3-arg overload (`EntityAssociations.cs:L52-L90`);
+  `AssociationLoaders` (`AssociationLoaders.cs:L25-L468`) unseals internally and adds
+  `ElementCollection<TElement>`; `IEntityPersistence` is unchanged. Generated code emits
+  `ElementCollectionAssociation<TEntity, TElement>.Generated(shape, index, name)`,
+  `CollectionAttachment.EnsureElementAdoptable` / `AttachElement`,
+  `CollectionCascade.VisitElement`, and `ElementCollectionLoader<TElement>`.
 - **Value-element fetch plumbing:** add `ElementCollectionFetch<TElement>` and
   `IElementCollectionFetchSource` (siblings of `CollectionFetch<TChild>` and
-  `ICollectionFetchSource`), with `SessionElementCollectionSource` and
-  `StatelessElementCollectionSource`. Deduplicate duplicate owner instances **by key** before
+  `ICollectionFetchSource`), with `IElementCollectionSource` (implemented directly by `Session`
+  via `ElementCollectionReader`) and `StatelessElementCollectionSource`. Deduplicate duplicate
+  owner instances **by key** before
   calling `KeyCollector` in stateless `Fetch` (`CompositeKeyBatch.EndKey` / `KeyBatch` throw on
   duplicate keys when a query returns the same owner row more than once).
 - **`IStatelessSession.Query().Fetch(association)`** (ADR-0033 `#140`,
@@ -584,9 +585,10 @@ At `72d3fbb`, `EntityStatementSyntax.SelectByKeys(IReadOnlyList<ColumnDefinition
 and `CollectionBatchQuery.PrepareBatch` (`CollectionBatchQuery.cs:L262`) constructs `KeyCollector`
 without `allowDatabaseTypes`.
 
-Add `bool HasDatabaseTypedKeys` to `CollectionBatchRequest` (`CollectionBatchRequest.cs:L22-L29`),
-sourced from `ownerStatements.HasDatabaseTypedKeys` (`EntityStatements.cs:L62`, which is always
-`false` when `width == 1` — preserving `KeyCollector`'s guard at `KeyCollector.cs:L37-L42`).
+Reuse `bool AllowDatabaseTypes = false` on `CollectionBatchRequest`
+(`CollectionBatchRequest.cs:L30`), sourced from `ownerStatements.HasDatabaseTypedKeys`
+(`EntityStatements.cs:L94`, always `false` when `width == 1` — preserving `KeyCollector`'s guard
+at `KeyCollector.cs:L37-L42`).
 Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch. A parallel follow-up
 branch is fixing the composite `AsNativeEnum` gap in `CollectionBatchQuery` for entity
 collections; Slice 4 reuses or completes that shared plumbing for element collections.
@@ -670,7 +672,7 @@ collections; Slice 4 reuses or completes that shared plumbing for element collec
 | Element column default | Defaults to `elt` / `element` (documented) | Explicit `.Column("...")` required (`TORP0198`) | Matches ADR-0019 requiring explicit `.Key(...)` |
 | Component elements | Class or struct, mutable allowed (class observed in `WorkOrderModels.cs`) | `readonly struct` + `IEquatable<T>` (`TORP0194`) | Prevents silent in-place mutation bugs; reuses ADR-0002 |
 | All-null component row | Allowed (documented) | At least one non-nullable leaf (`TORP0195`) | Avoids phantom all-NULL rows in value structs |
-| Write strategy | Non-inverse `<bag>`: `DELETE` + `INSERT` on scalar/enum/component edits, duplicate removal, and remove+re-add; empty new bag emits owner `INSERT` only; `Clear()` on empty and `Remove(absent)` emit zero SQL (`ElementCollectionsReference.WholeCollectionDeleteAndInsertOnScalarEnumAndComponentMutation`, `EmptyBagFlushAndNoOpMutations`) | Whole-collection `DELETE` + `INSERT`; skip `DELETE` on new or confirmed `Empty` | Parity with NH strategy and empty/no-op behavior |
+| Write strategy | Non-inverse `<bag>`: `DELETE` + `INSERT` on scalar/enum/component edits, duplicate removal, and remove+re-add; empty new bag emits owner `INSERT` only; `Clear()` on empty and `Remove(absent)` emit zero SQL (`ElementCollectionsReference.WholeCollectionDeleteAndInsertOnScalarEnumAndComponentMutation`, `EmptyBagFlushAndNoOpMutations`, `OwnerVersionBumpUnloadedAddAndDelete`) | Whole-collection `DELETE` + `INSERT`; skip `DELETE` on new or confirmed `Empty` | Parity with NH strategy and empty/no-op behavior |
 | Owner version bump | Counter version `UPDATE` runs **before** child `DELETE`+`INSERT` (`OptimisticLock(false)` skips it; `ElementCollectionsReference.OwnerVersionBumpUnloadedAddAndDelete`) | Counter **and** `xmin`; leading guard phase (ADR-0024) | Deadlock prevention and parity with ADR-0024 |
 | Delete owner | Direct `DELETE FROM child WHERE work_order_id = ?` with **zero `SELECT`s** even without `on-delete="cascade"`, then deletes owner (`ElementCollectionsReference.OwnerVersionBumpUnloadedAddAndDelete`) | Unconditional set-based `DELETE` by FK without loading | Parity; eliminates wasted `SELECT` on delete |
 | `Add` on unloaded bag | Loads immediately via `SELECT` during `Add`, then recreates on commit (`ElementCollectionsReference.OwnerVersionBumpUnloadedAddAndDelete`) | Loads first before appending | Matches non-inverse semantics; accurate `_storedRows` |
@@ -707,7 +709,8 @@ as-is: `TORP0026` (case-only duplicate), `TORP0044` (multiple `Schema`), `TORP00
 1. **Slice 1 — DSL, generator, diagnostics, and schema validation.**
    Add `Bag<TElement>`, `BagMapping<TElement>`, `BagMappingExtensions.Component`, generator
    reader/validation (`TORP0190`–`TORP0202`), `ElementTable`, `ElementCollectionEdge`, typed
-   element reader/binder emission, `EntityAssociations.Create` break (`!`), `AddEnumColumn` reuse,
+   element reader/binder emission, `EntityAssociations.Create` 3-arg overload (preserving the
+   2-arg overload), `AddEnumColumn` reuse,
    and `CompiledCatalog.ExpectedTables()` ordering before `SchemaComparer`'s enum pass. *Gate:*
    generator unit tests for every diagnostic and valid shape, new contract pins in
    `PublicAssociationContractTests`, and `ValidateSchemaAsync` PostgreSQL tests (missing table,
@@ -773,6 +776,8 @@ as-is: `TORP0026` (case-only duplicate), `TORP0044` (multiple `Schema`), `TORP00
 - **Stateless writes of element collections** (consistent with ADR-0033).
 
 ## Open questions for the owner
+
+> Owner approved all recommended defaults below on `2026-12-21` (kept as the decision record).
 
 1. **DSL entry method name:** `Bag<TElement>(string field)` (**recommended** — matches NHibernate
    mapping-by-code and avoids collision with `OneToMany<TChild>`) vs
