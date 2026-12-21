@@ -148,13 +148,10 @@ internal abstract class EntityTracker : WriteSource, ICollectionOwnership
     /// <returns><see langword="true"/> if this tracker tracks the owner as a loaded entity with a version.</returns>
     public virtual bool MarkVersionDue(object owner) => false;
 
-    /// <summary>Tells whether this tracker currently holds <paramref name="owner"/>.</summary>
-    public virtual bool TracksInstance(object owner) => false;
-
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public abstract void AcceptWrites();
 
-    /// <summary>Re-captures the snapshot of every entry the flush wrote, untracking deleted owners' queued bags.</summary>
+    /// <summary>Re-captures the snapshot of every entry the flush wrote, removing deleted entities from live unloaded queues.</summary>
     public virtual void AcceptWrites(IQueuedRowRegistry? queuedRows) => AcceptWrites();
 
     /// <summary>
@@ -1174,10 +1171,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         (TryFindTracked(entity, out var index) || _entries.TryFindInstance(entity, out index))
         && StandingAt(index) != EntityStanding.Removed;
 
-    public override bool TracksInstance(object owner) =>
-        owner is TEntity entity
-        && (TryFindTracked(entity, out _) || _entries.TryFindInstance(entity, out _));
-
     public override void Evict(TEntity entity, EntityEviction eviction)
     {
         if (!TryFindTracked(entity, out var index) && !_entries.TryFindInstance(entity, out index))
@@ -1834,11 +1827,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
                     break;
                 case EntryState.Deleting:
-                    if (_hasCollections && queuedRows is not null)
-                    {
-                        queuedRows.UntrackOwnedBy(_entries.EntityAt(index));
-                    }
-
+                    queuedRows?.RemoveEvicted(_entries.EntityAt(index));
                     _entries.Forget(index);
                     _links.Clear(index);
                     _pendingWrites--;

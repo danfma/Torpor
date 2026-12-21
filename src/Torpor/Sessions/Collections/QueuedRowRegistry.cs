@@ -1,126 +1,240 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace Torpor.Sessions.Collections;
 
 /// <summary>
-/// Indexes unloaded collections whose queues hold at least one member with a database row by child
-/// type and by owner so eviction, owner detachment, and clear stay bounded (ADR-0031, Decision 6).
+/// Weakly indexes unloaded collections whose queues hold at least one member with a database row
+/// by child type and by owner so eviction, owner detachment, and clear stay bounded without
+/// rooting owners or replaced bags (ADR-0031, Decision 6).
 /// </summary>
 internal sealed class QueuedRowRegistry : IQueuedRowRegistry
 {
-    private readonly Dictionary<Type, HashSet<IQueuedRowBag>> _byChildType = new();
+    private const int InitialSweepThreshold = 64;
+    private const int OwnerPruneThreshold = 8;
 
-    private readonly Dictionary<object, HashSet<IQueuedRowBag>> _byOwner = new(
-        ReferenceEqualityComparer.Instance
-    );
+    private readonly ConditionalWeakTable<IQueuedRowBag, WeakReference<IQueuedRowBag>> _handles =
+        new();
 
-    private int _count;
+    private readonly Dictionary<Type, HashSet<WeakReference<IQueuedRowBag>>> _byChildType = new();
 
-    /// <summary>Gets the number of registered bags.</summary>
-    public int Count => _count;
+    private readonly ConditionalWeakTable<object, HashSet<WeakReference<IQueuedRowBag>>> _byOwner =
+        new();
+
+    private int _trackedSlots;
+    private int _sweepThreshold = InitialSweepThreshold;
+
+    /// <summary>Gets the number of currently live registered bags.</summary>
+    public int Count
+    {
+        get
+        {
+            var live = 0;
+
+            foreach (var bucket in _byChildType.Values)
+            {
+                foreach (var handle in bucket)
+                {
+                    if (handle.TryGetTarget(out _))
+                    {
+                        live++;
+                    }
+                }
+            }
+
+            return live;
+        }
+    }
 
     public void Track<TChild>(IQueuedRowBag<TChild> bag)
         where TChild : class
     {
-        var byChild = BucketFor(_byChildType, typeof(TChild));
+        var handle = _handles.GetValue(bag, static target => new WeakReference<IQueuedRowBag>(
+            target
+        ));
 
-        if (!byChild.Add(bag))
+        if (!BucketForChild(typeof(TChild)).Add(handle))
         {
             return;
         }
 
-        BucketFor(_byOwner, bag.Owner).Add(bag);
-        _count++;
+        var owned = _byOwner.GetValue(bag.Owner, static _ => new HashSet<
+            WeakReference<IQueuedRowBag>
+        >());
+
+        if (owned.Count >= OwnerPruneThreshold)
+        {
+            owned.RemoveWhere(static candidate => !candidate.TryGetTarget(out _));
+        }
+
+        owned.Add(handle);
+
+        if (++_trackedSlots >= _sweepThreshold)
+        {
+            SweepDead();
+        }
     }
 
     public void Untrack<TChild>(IQueuedRowBag<TChild> bag)
         where TChild : class
     {
-        if (!RemoveFromChildBucket(typeof(TChild), bag))
+        if (!_handles.TryGetValue(bag, out var handle))
         {
             return;
         }
 
-        RemoveFromOwnerBucket(bag.Owner, bag);
-        _count--;
+        _handles.Remove(bag);
+
+        if (RemoveFromChildBucket(typeof(TChild), handle))
+        {
+            _trackedSlots--;
+        }
+
+        if (_byOwner.TryGetValue(bag.Owner, out var owned))
+        {
+            owned.Remove(handle);
+
+            if (owned.Count == 0)
+            {
+                _byOwner.Remove(bag.Owner);
+            }
+        }
     }
 
-    /// <summary>Removes an evicted entity from every registered unloaded bag of its type.</summary>
+    /// <summary>Removes an evicted or flush-deleted entity from every live registered unloaded bag of its type.</summary>
     public void RemoveEvicted<TEntity>(TEntity entity)
         where TEntity : class
     {
-        if (!_byChildType.TryGetValue(typeof(TEntity), out var bags) || bags.Count == 0)
+        if (!_byChildType.TryGetValue(typeof(TEntity), out var bucket) || bucket.Count == 0)
         {
             return;
         }
 
-        var snapshot = new IQueuedRowBag[bags.Count];
+        var snapshot = new WeakReference<IQueuedRowBag>[bucket.Count];
 
-        bags.CopyTo(snapshot);
+        bucket.CopyTo(snapshot);
 
         for (var index = 0; index < snapshot.Length; index++)
         {
-            ((IQueuedRowBag<TEntity>)snapshot[index]).RemoveEvictedWithRow(entity);
+            var handle = snapshot[index];
+
+            if (!handle.TryGetTarget(out var bag))
+            {
+                if (bucket.Remove(handle))
+                {
+                    _trackedSlots--;
+                }
+
+                continue;
+            }
+
+            ((IQueuedRowBag<TEntity>)bag).RemoveEvictedWithRow(entity);
+        }
+
+        if (bucket.Count == 0)
+        {
+            _byChildType.Remove(typeof(TEntity));
         }
     }
 
     /// <summary>
-    /// Removes every registered bag owned by <paramref name="owner"/> (including any replaced
+    /// Removes every live registered bag owned by <paramref name="owner"/> (including any replaced
     /// field no longer referenced by <paramref name="owner"/>) and marks each detached.
     /// </summary>
-    public void DetachOwnedBy(object owner) => RemoveOwnedBy(owner, detach: true);
-
-    /// <summary>
-    /// Removes every registered bag owned by <paramref name="owner"/> (including any replaced
-    /// field no longer referenced by <paramref name="owner"/>) without setting detached, for
-    /// accepted owner deletes and forgotten new owners.
-    /// </summary>
-    public void UntrackOwnedBy(object owner) => RemoveOwnedBy(owner, detach: false);
-
-    // The registry itself holds no entity table; Session answers from its trackers.
-    bool IQueuedRowRegistry.IsTrackedOwner(object owner) => true;
-
-    private void RemoveOwnedBy(object owner, bool detach)
+    public void DetachOwnedBy(object owner)
     {
-        if (!_byOwner.Remove(owner, out var owned))
+        if (!_byOwner.TryGetValue(owner, out var owned))
         {
             return;
         }
 
-        foreach (var bag in owned)
+        _byOwner.Remove(owner);
+
+        foreach (var handle in owned)
         {
-            if (RemoveFromChildBucket(bag.ChildType, bag))
+            if (!handle.TryGetTarget(out var bag))
             {
-                _count--;
+                continue;
             }
 
-            if (detach)
+            _handles.Remove(bag);
+
+            if (RemoveFromChildBucket(bag.ChildType, handle))
             {
-                bag.DetachFromRegistry();
+                _trackedSlots--;
             }
+
+            bag.DetachFromRegistry();
         }
     }
 
-    /// <summary>Detaches every registered bag and empties every bucket in O(entries).</summary>
+    /// <summary>Detaches every live registered bag and empties every bucket.</summary>
     public void Clear()
     {
-        foreach (var bucket in _byOwner.Values)
+        foreach (var bucket in _byChildType.Values)
         {
-            foreach (var bag in bucket)
+            foreach (var handle in bucket)
             {
-                bag.DetachFromRegistry();
+                if (handle.TryGetTarget(out var bag))
+                {
+                    _handles.Remove(bag);
+                    bag.DetachFromRegistry();
+                }
             }
         }
 
         _byChildType.Clear();
         _byOwner.Clear();
-        _count = 0;
+        _trackedSlots = 0;
+        _sweepThreshold = InitialSweepThreshold;
     }
 
-    private bool RemoveFromChildBucket(Type childType, IQueuedRowBag bag)
+    private void SweepDead()
     {
-        if (!_byChildType.TryGetValue(childType, out var bucket) || !bucket.Remove(bag))
+        var live = 0;
+        List<Type>? emptyTypes = null;
+
+        foreach (var (childType, bucket) in _byChildType)
+        {
+            bucket.RemoveWhere(static candidate => !candidate.TryGetTarget(out _));
+
+            if (bucket.Count == 0)
+            {
+                (emptyTypes ??= []).Add(childType);
+            }
+            else
+            {
+                live += bucket.Count;
+            }
+        }
+
+        if (emptyTypes is not null)
+        {
+            for (var index = 0; index < emptyTypes.Count; index++)
+            {
+                _byChildType.Remove(emptyTypes[index]);
+            }
+        }
+
+        _trackedSlots = live;
+        _sweepThreshold = Math.Max(InitialSweepThreshold, live * 2);
+    }
+
+    private HashSet<WeakReference<IQueuedRowBag>> BucketForChild(Type childType)
+    {
+        if (!_byChildType.TryGetValue(childType, out var bucket))
+        {
+            bucket = new HashSet<WeakReference<IQueuedRowBag>>();
+            _byChildType.Add(childType, bucket);
+        }
+
+        return bucket;
+    }
+
+    private bool RemoveFromChildBucket(Type childType, WeakReference<IQueuedRowBag> handle)
+    {
+        if (!_byChildType.TryGetValue(childType, out var bucket) || !bucket.Remove(handle))
         {
             return false;
         }
@@ -131,35 +245,5 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
         }
 
         return true;
-    }
-
-    private void RemoveFromOwnerBucket(object owner, IQueuedRowBag bag)
-    {
-        if (!_byOwner.TryGetValue(owner, out var bucket))
-        {
-            return;
-        }
-
-        bucket.Remove(bag);
-
-        if (bucket.Count == 0)
-        {
-            _byOwner.Remove(owner);
-        }
-    }
-
-    private static HashSet<IQueuedRowBag> BucketFor<TKey>(
-        Dictionary<TKey, HashSet<IQueuedRowBag>> map,
-        TKey key
-    )
-        where TKey : notnull
-    {
-        if (!map.TryGetValue(key, out var bucket))
-        {
-            bucket = new HashSet<IQueuedRowBag>(ReferenceEqualityComparer.Instance);
-            map.Add(key, bucket);
-        }
-
-        return bucket;
     }
 }

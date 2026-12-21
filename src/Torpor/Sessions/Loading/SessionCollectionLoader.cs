@@ -154,9 +154,6 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     internal override void UntrackQueuedWithRow(IQueuedRowBag<TChild> bag) =>
         (_source as IQueuedRowRegistry)?.Untrack(bag);
 
-    internal override bool IsOwnerTracked(object owner) =>
-        (_source as IQueuedRowRegistry)?.IsTrackedOwner(owner) ?? true;
-
     internal override EntityStanding StandingOf(TChild member) => _source.StandingOf(member);
 
     internal override ValueTask<List<TChild>> LoadAsync(

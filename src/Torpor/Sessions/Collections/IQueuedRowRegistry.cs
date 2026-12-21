@@ -9,9 +9,8 @@ internal interface IQueuedRowRegistry
     void Untrack<TChild>(IQueuedRowBag<TChild> bag)
         where TChild : class;
 
+    void RemoveEvicted<TEntity>(TEntity entity)
+        where TEntity : class;
+
     void DetachOwnedBy(object owner);
-
-    void UntrackOwnedBy(object owner);
-
-    bool IsTrackedOwner(object owner);
 }

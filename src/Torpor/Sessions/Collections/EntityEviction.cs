@@ -18,7 +18,7 @@ internal sealed class EntityEviction : ICollectionVisitor
     private const Cascade EvictCascade = Cascade.Persist | Cascade.Remove;
 
     private readonly EntityTrackers _trackers;
-    private readonly QueuedRowRegistry? _queuedRows;
+    private readonly IQueuedRowRegistry? _queuedRows;
     private readonly bool _cascadesMembers;
 
     /// <param name="trackers">The session's trackers, where the members are found.</param>
@@ -32,7 +32,7 @@ internal sealed class EntityEviction : ICollectionVisitor
     public EntityEviction(
         EntityTrackers trackers,
         bool cascadesMembers,
-        QueuedRowRegistry? queuedRows = null
+        IQueuedRowRegistry? queuedRows = null
     )
     {
         _trackers = trackers;

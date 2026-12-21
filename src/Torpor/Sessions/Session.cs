@@ -1288,11 +1288,10 @@ internal sealed class Session
 
     void IQueuedRowRegistry.Untrack<TChild>(IQueuedRowBag<TChild> bag) => _queuedRows?.Untrack(bag);
 
+    void IQueuedRowRegistry.RemoveEvicted<TEntity>(TEntity entity) =>
+        _queuedRows?.RemoveEvicted(entity);
+
     void IQueuedRowRegistry.DetachOwnedBy(object owner) => _queuedRows?.DetachOwnedBy(owner);
-
-    void IQueuedRowRegistry.UntrackOwnedBy(object owner) => _queuedRows?.UntrackOwnedBy(owner);
-
-    bool IQueuedRowRegistry.IsTrackedOwner(object owner) => _trackers.TracksOwner(owner);
 
     ValueTask<List<TChild>> ICollectionSource.ReadChildrenAsync<TChild>(
         string select,

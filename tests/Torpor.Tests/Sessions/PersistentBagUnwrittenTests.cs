@@ -777,4 +777,20 @@ public sealed class PersistentBagUnwrittenTests
         await Assert.That(rebound.Count).IsEqualTo(1);
         await Assert.That(rebound[0]).IsSameReferenceAs(fresh);
     }
+
+    [Test]
+    public async Task QueueingNullOnAnUnloadedBagWithoutCascadePersistDropsNullOnAccepted()
+    {
+        var loader = new StandingLoader(Cascade.None);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        bag.Add(null!);
+
+        ((IPersistentCollection)bag).Accepted();
+        bag.FillLoaded([]);
+
+        await Assert.That(bag).IsEmpty();
+        await Assert.That(bag.Modified).IsFalse();
+        await Assert.That(loader.TrackedBagCount).IsEqualTo(0);
+    }
 }
