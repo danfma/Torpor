@@ -154,4 +154,61 @@ public static class EnumColumnMapping
         Action<EnumNames<TEnum>> names
     )
         where TEnum : struct, Enum => throw MappingIsCompiled.Error();
+
+    /// <summary>Stores an enum discriminator as its integer value (the default, ADR-0034).</summary>
+    /// <typeparam name="TEnum">The enum discriminator type.</typeparam>
+    /// <param name="discriminator">The discriminator column.</param>
+    /// <returns>The same discriminator, for further modifiers.</returns>
+    public static DiscriminatorMapping<TEnum> AsInteger<TEnum>(
+        this DiscriminatorMapping<TEnum> discriminator
+    )
+        where TEnum : struct, Enum => throw MappingIsCompiled.Error();
+
+    /// <summary>Stores an enum discriminator as text using a naming policy (ADR-0021, ADR-0034).</summary>
+    /// <typeparam name="TEnum">The enum; not a <c>[Flags]</c> enum, and no two members share a value.</typeparam>
+    /// <param name="discriminator">The discriminator column.</param>
+    /// <param name="naming">The naming policy, a constant; <see cref="EnumNaming.PascalCase"/> by default.</param>
+    /// <returns>The same discriminator, for further modifiers.</returns>
+    public static DiscriminatorMapping<TEnum> AsString<TEnum>(
+        this DiscriminatorMapping<TEnum> discriminator,
+        EnumNaming naming = EnumNaming.PascalCase
+    )
+        where TEnum : struct, Enum => throw MappingIsCompiled.Error();
+
+    /// <summary>Stores an enum discriminator as text with the name given to each member (ADR-0021, ADR-0034).</summary>
+    /// <typeparam name="TEnum">The enum; not a <c>[Flags]</c> enum, and no two members share a value.</typeparam>
+    /// <param name="discriminator">The discriminator column.</param>
+    /// <param name="names">A lambda whose body is a chain of <c>names.Name(member, "text")</c> calls, naming every member once.</param>
+    /// <returns>The same discriminator, for further modifiers.</returns>
+    public static DiscriminatorMapping<TEnum> AsString<TEnum>(
+        this DiscriminatorMapping<TEnum> discriminator,
+        Action<EnumNames<TEnum>> names
+    )
+        where TEnum : struct, Enum => throw MappingIsCompiled.Error();
+
+    /// <summary>Stores an enum discriminator as a native PostgreSQL enum type using a naming policy (ADR-0021, ADR-0034).</summary>
+    /// <typeparam name="TEnum">The enum; not a <c>[Flags]</c> enum, and no two members share a value.</typeparam>
+    /// <param name="discriminator">The discriminator column.</param>
+    /// <param name="typeName">The unquoted type name, optionally schema-qualified.</param>
+    /// <param name="naming">The naming policy of the labels, a constant; <see cref="EnumNaming.PascalCase"/> by default.</param>
+    /// <returns>The same discriminator, for further modifiers.</returns>
+    public static DiscriminatorMapping<TEnum> AsNativeEnum<TEnum>(
+        this DiscriminatorMapping<TEnum> discriminator,
+        string typeName,
+        EnumNaming naming = EnumNaming.PascalCase
+    )
+        where TEnum : struct, Enum => throw MappingIsCompiled.Error();
+
+    /// <summary>Stores an enum discriminator as a native PostgreSQL enum type with the label given to each member (ADR-0021, ADR-0034).</summary>
+    /// <typeparam name="TEnum">The enum; not a <c>[Flags]</c> enum, and no two members share a value.</typeparam>
+    /// <param name="discriminator">The discriminator column.</param>
+    /// <param name="typeName">The unquoted type name, optionally schema-qualified.</param>
+    /// <param name="names">A lambda whose body is a chain of <c>names.Name(member, "label")</c> calls, naming every member once.</param>
+    /// <returns>The same discriminator, for further modifiers.</returns>
+    public static DiscriminatorMapping<TEnum> AsNativeEnum<TEnum>(
+        this DiscriminatorMapping<TEnum> discriminator,
+        string typeName,
+        Action<EnumNames<TEnum>> names
+    )
+        where TEnum : struct, Enum => throw MappingIsCompiled.Error();
 }
