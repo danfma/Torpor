@@ -190,21 +190,8 @@ public sealed class ObservabilityAllocationTests
 
         var statements = new List<int>();
 
-        using (var listener = new MeterListener())
+        using (var listener = ListenToFlushStatements(statements))
         {
-            listener.InstrumentPublished = (instrument, meter) =>
-            {
-                if (
-                    instrument.Meter.Name == TorporDiagnostics.MeterName
-                    && instrument.Name == TorporDiagnostics.FlushStatementsInstrument
-                )
-                {
-                    meter.EnableMeasurementEvents(instrument);
-                }
-            };
-            listener.SetMeasurementEventCallback<int>((_, value, _, _) => statements.Add(value));
-            listener.Start();
-
             var factory = Factory(
                 new ScriptedDriver { SupportsBatches = true },
                 SessionDiagnostics.None
@@ -228,21 +215,8 @@ public sealed class ObservabilityAllocationTests
 
         var statements = new List<int>();
 
-        using (var listener = new MeterListener())
+        using (var listener = ListenToFlushStatements(statements))
         {
-            listener.InstrumentPublished = (instrument, meter) =>
-            {
-                if (
-                    instrument.Meter.Name == TorporDiagnostics.MeterName
-                    && instrument.Name == TorporDiagnostics.FlushStatementsInstrument
-                )
-                {
-                    meter.EnableMeasurementEvents(instrument);
-                }
-            };
-            listener.SetMeasurementEventCallback<int>((_, value, _, _) => statements.Add(value));
-            listener.Start();
-
             await NoListenerIsAttached();
 
             var observation = new SessionObservation(StatementObserver.Off);
@@ -277,21 +251,8 @@ public sealed class ObservabilityAllocationTests
 
         var statements = new List<int>();
 
-        using (var listener = new MeterListener())
+        using (var listener = ListenToFlushStatements(statements))
         {
-            listener.InstrumentPublished = (instrument, meter) =>
-            {
-                if (
-                    instrument.Meter.Name == TorporDiagnostics.MeterName
-                    && instrument.Name == TorporDiagnostics.FlushStatementsInstrument
-                )
-                {
-                    meter.EnableMeasurementEvents(instrument);
-                }
-            };
-            listener.SetMeasurementEventCallback<int>((_, value, _, _) => statements.Add(value));
-            listener.Start();
-
             await NoListenerIsAttached();
 
             var observation = new SessionObservation(StatementObserver.Off);
@@ -340,6 +301,28 @@ public sealed class ObservabilityAllocationTests
 
         await NoListenerIsAttached();
         await Assert.That(statements).IsEquivalentTo([4], CollectionOrdering.Matching);
+    }
+
+    private static MeterListener ListenToFlushStatements(List<int> statements)
+    {
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meter) =>
+            {
+                if (
+                    instrument.Meter.Name == TorporDiagnostics.MeterName
+                    && instrument.Name == TorporDiagnostics.FlushStatementsInstrument
+                )
+                {
+                    meter.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+
+        listener.SetMeasurementEventCallback<int>((_, value, _, _) => statements.Add(value));
+        listener.Start();
+
+        return listener;
     }
 
     private static async Task NoListenerIsAttached() =>

@@ -267,10 +267,28 @@ public sealed class CompositeKeyCollectorTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("more than one provider type");
 
+        var plainFirst = new KeyCollector(
+            new RecordingBinder(),
+            width: 2,
+            allowDatabaseTypes: true
+        );
+
+        var plainSink = plainFirst.Sink();
+
+        plainSink.Add("Calm");
+        plainSink.Add(1);
+        plainFirst.EndKey();
+
+        await Assert
+            .That(() => plainFirst.Sink().AddWithDatabaseType("Focused", "mood"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("more than one provider type");
+
         using var reader = new GetStringOnlyReader(("Focused", 2), ("Calm", 1));
 
         collector.Keys.ReadKeysFrom(reader, KeyColumns.Of("mood", "seq"));
 
+        reader.Read();
         await Assert.That(collector.Keys.SlotOf(reader)).IsEqualTo(1);
         reader.Read();
         await Assert.That(collector.Keys.SlotOf(reader)).IsEqualTo(0);
@@ -395,12 +413,12 @@ public sealed class CompositeKeyCollectorTests
     /// <summary>
     /// Simulates an unmapped native-enum column: <see cref="GetFieldValue{T}(int)"/> throws
     /// <see cref="InvalidCastException"/> for <see cref="string"/> while <see cref="GetString(int)"/>
-    /// returns the label (ADR-0021, Decision 4).
+    /// returns the label (ADR-0021, Decision 2).
     /// </summary>
     private sealed class GetStringOnlyReader(params (string Mood, int Seq)[] rows)
         : System.Data.Common.DbDataReader
     {
-        private int _index;
+        private int _index = -1;
 
         public override int FieldCount => 2;
 

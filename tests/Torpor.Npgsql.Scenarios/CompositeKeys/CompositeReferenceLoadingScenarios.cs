@@ -1244,9 +1244,12 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                 .Fetch(CompRefEnumParentAssociations.Items);
 
             var parents = api == SessionApi.Async ? await query.ListAsync() : query.List();
+            var selects = statements.ExecutedCommands("SELECT");
+
+            await Assert.That(selects).Count().IsEqualTo(2);
 
             await Assert
-                .That(statements.ExecutedCommands("SELECT")[1])
+                .That(selects[1])
                 .Contains("SELECT \"v\".\"c0\"::\"comp_ref_enum_schema\".\"OrderStatus\"");
 
             await Assert
@@ -1269,9 +1272,12 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                 .Fetch(CompRefEnumParentAssociations.Items);
 
             var parents = api == SessionApi.Async ? await query.ListAsync() : query.List();
+            var selects = statements.ExecutedCommands("SELECT");
+
+            await Assert.That(selects).Count().IsEqualTo(2);
 
             await Assert
-                .That(statements.ExecutedCommands("SELECT")[1])
+                .That(selects[1])
                 .Contains("SELECT \"v\".\"c0\"::\"comp_ref_enum_schema\".\"OrderStatus\"");
 
             await Assert

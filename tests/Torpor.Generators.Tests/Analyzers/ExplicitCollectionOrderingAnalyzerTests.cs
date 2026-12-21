@@ -192,7 +192,7 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
     }
 
     [Test]
-    public async Task UserDefinedConversionFromZeroToCollectionOrderingAnyReportsNoDiagnostic()
+    public async Task UserDefinedConversionToCollectionOrderingAnyReportsNoDiagnostic()
     {
         const string source = """
             using System.Threading.Tasks;
@@ -202,6 +202,8 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
 
             public readonly struct ImplicitAny
             {
+                public static implicit operator ImplicitAny(int _) => default;
+
                 public static implicit operator CollectionOrdering(ImplicitAny _) =>
                     CollectionOrdering.Any;
             }
@@ -217,6 +219,9 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
                 public static async Task Run()
                 {
                     await Assert.That(new[] { 1, 2 }).IsEquivalentTo([1, 2], new ImplicitAny());
+                    await Assert
+                        .That(new[] { 1, 2 })
+                        .IsEquivalentTo([1, 2], (CollectionOrdering)(ImplicitAny)0);
                     await Assert
                         .That(new[] { 1, 2 })
                         .IsEquivalentTo([1, 2], (CollectionOrdering)new ExplicitAny());
