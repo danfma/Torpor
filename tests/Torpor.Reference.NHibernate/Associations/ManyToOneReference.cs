@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using NHibernate;
 using Torpor.NHibernateReference.Database;
 using Torpor.NHibernateReference.Shipments;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.NHibernateReference.Associations;
 
@@ -20,7 +21,7 @@ public sealed class ManyToOneReference(ReferenceDatabase database)
     {
         var columns = await database.ColumnsOfAsync(ShipmentMapping.ShipmentTable);
 
-        await Assert.That(columns).IsEquivalentTo(["id", "_carrier"]);
+        await Assert.That(columns).IsEquivalentTo(["id", "_carrier"], CollectionOrdering.Matching);
     }
 
     [Test]

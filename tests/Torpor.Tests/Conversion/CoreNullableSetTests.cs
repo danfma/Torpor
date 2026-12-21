@@ -6,6 +6,7 @@ using Torpor.Conversion;
 using Torpor.Sessions;
 using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Conversion.Parcels;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Conversion;
 
@@ -44,7 +45,7 @@ public sealed class CoreNullableSetTests
 
         await Assert
             .That(CoreNullableConversions.Types.OrderBy(Name).Select(Name))
-            .IsEquivalentTo(expected.OrderBy(Name).Select(Name));
+            .IsEquivalentTo(expected.OrderBy(Name).Select(Name), CollectionOrdering.Matching);
     }
 
     [Test]

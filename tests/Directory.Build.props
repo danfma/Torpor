@@ -1,0 +1,11 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Torpor.Testing.Analyzers'">
+    <ProjectReference
+      Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'Torpor.Testing.Analyzers', 'Torpor.Testing.Analyzers.csproj'))"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
+  </ItemGroup>
+</Project>

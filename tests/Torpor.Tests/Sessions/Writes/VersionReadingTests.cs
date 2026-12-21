@@ -13,6 +13,7 @@ using Torpor.Sql.Binding;
 using Torpor.Sql.Failures;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;
+using TUnit.Assertions.Enums;
 using AtomicBatch = Torpor.Sessions.Writes.AtomicBatch<Torpor.Sessions.Tracking.PendingWriteCursor>;
 using AutocommitStatement = Torpor.Sessions.Writes.AutocommitStatement<Torpor.Sessions.Tracking.PendingWriteCursor>;
 using BatchInTransaction = Torpor.Sessions.Writes.BatchInTransaction<Torpor.Sessions.Tracking.PendingWriteCursor>;
@@ -41,7 +42,9 @@ public sealed class VersionReadingTests
 
         await scene.Run(AutocommitStatement.Instance.ReadingVersions, asynchronous);
 
-        await Assert.That(scene.Tracker.Stored).IsEquivalentTo([(0, FirstVersion)]);
+        await Assert
+            .That(scene.Tracker.Stored)
+            .IsEquivalentTo([(0, FirstVersion)], CollectionOrdering.Matching);
         await Assert.That(scene.Driver.ReaderCalls).IsEqualTo(1);
         await Assert.That(scene.Driver.NonQueryCalls).IsEqualTo(0);
         await Assert.That(scene.Discarded).IsFalse();
@@ -172,7 +175,9 @@ public sealed class VersionReadingTests
 
         await scene.Run(StatementsInTransaction.Instance.ReadingVersions, asynchronous);
 
-        await Assert.That(scene.Tracker.Stored).IsEquivalentTo([(0, 7u), (1, 8u)]);
+        await Assert
+            .That(scene.Tracker.Stored)
+            .IsEquivalentTo([(0, 7u), (1, 8u)], CollectionOrdering.Matching);
         await Assert.That(scene.Driver.ReaderCalls).IsEqualTo(2);
         await Assert.That(scene.Driver.NonQueryCalls).IsEqualTo(1);
     }
@@ -199,7 +204,9 @@ public sealed class VersionReadingTests
 
         await scene.Run(BatchInTransaction.Instance.ReadingVersions, asynchronous);
 
-        await Assert.That(generated.Stored).IsEquivalentTo([(0, 11u), (1, 22u)]);
+        await Assert
+            .That(generated.Stored)
+            .IsEquivalentTo([(0, 11u), (1, 22u)], CollectionOrdering.Matching);
         await Assert.That(counter.Stored).IsEmpty();
         await Assert.That(scene.Driver.ReaderCalls).IsEqualTo(1);
         await Assert.That(scene.Driver.NonQueryCalls).IsEqualTo(0);
@@ -283,7 +290,9 @@ public sealed class VersionReadingTests
 
         await scene.Run(AtomicBatch.Instance.ReadingVersions, asynchronous);
 
-        await Assert.That(scene.Tracker.Stored).IsEquivalentTo([(0, 1u), (1, 2u)]);
+        await Assert
+            .That(scene.Tracker.Stored)
+            .IsEquivalentTo([(0, 1u), (1, 2u)], CollectionOrdering.Matching);
         await Assert.That(scene.Driver.Events).IsEqualTo("open,execute");
         await Assert.That(scene.Discarded).IsFalse();
     }

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -555,7 +556,7 @@ public sealed class ConvertedVersionMappingTests
     {
         var (run, output) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0122"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0122"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
     }
 
@@ -572,7 +573,7 @@ public sealed class ConvertedVersionMappingTests
     {
         var (run, output) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0123"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0123"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
     }
 
@@ -593,7 +594,7 @@ public sealed class ConvertedVersionMappingTests
     {
         var (run, output) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0056"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0056"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
     }
 
@@ -609,7 +610,7 @@ public sealed class ConvertedVersionMappingTests
     {
         var (run, output) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0038"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0038"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
     }
 
@@ -624,7 +625,7 @@ public sealed class ConvertedVersionMappingTests
     {
         var (run, output) = Run(ValidConverters, NullableTypeConverters, With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0021"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0021"], CollectionOrdering.Matching);
         await Assert
             .That(
                 Problems(output)
@@ -646,7 +647,7 @@ public sealed class ConvertedVersionMappingTests
             )
         );
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0025"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0025"], CollectionOrdering.Matching);
         await Assert
             .That(
                 Problems(output)
@@ -666,7 +667,7 @@ public sealed class ConvertedVersionMappingTests
             )
         );
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0013"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0013"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
     }
 
@@ -703,7 +704,7 @@ public sealed class ConvertedVersionMappingTests
     {
         var (run, output) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo([expectedId]);
+        await Assert.That(Ids(run)).IsEquivalentTo([expectedId], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
     }
 

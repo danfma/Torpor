@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -183,7 +184,7 @@ public sealed class AssociationDescriptorTests
 
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
-            .IsEquivalentTo(["TORP0012"]);
+            .IsEquivalentTo(["TORP0012"], CollectionOrdering.Matching);
     }
 
     [Test]

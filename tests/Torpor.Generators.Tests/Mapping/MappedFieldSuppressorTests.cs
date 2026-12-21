@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -315,7 +316,7 @@ public sealed class MappedFieldSuppressorTests
 
         await Assert
             .That(Unsuppressed(diagnostics).Select(FieldName))
-            .IsEquivalentTo(["_unmapped", "_unmapped"]);
+            .IsEquivalentTo(["_unmapped", "_unmapped"], CollectionOrdering.Matching);
 
         await Assert.That(On(diagnostics, "CS0649", "_version").IsSuppressed).IsTrue();
         await Assert.That(On(diagnostics, "IDE0044", "_tenant").IsSuppressed).IsTrue();

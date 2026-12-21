@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Torpor.Generators.Mapping;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -206,7 +207,7 @@ public sealed class KeyOwningCollectionMappingTests
 
         var (run, _) = Run(neither, QuoteMapping, LineMapping);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0034"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0034"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -286,7 +287,7 @@ public sealed class KeyOwningCollectionMappingTests
 
         var (run, _) = Run(both, QuoteMapping, LineMapping);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0061"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0061"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -299,7 +300,7 @@ public sealed class KeyOwningCollectionMappingTests
 
         var (run, _) = Run(without, QuoteMapping, LineMapping);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0062"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0062"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -309,7 +310,7 @@ public sealed class KeyOwningCollectionMappingTests
 
         var (run, _) = Run(other, QuoteMapping, LineMapping);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0062"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0062"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -340,7 +341,9 @@ public sealed class KeyOwningCollectionMappingTests
 
         var (run, _) = Run(InvoiceMapping, quote, LineMapping);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0063", "TORP0063"]);
+        await Assert
+            .That(Ids(run))
+            .IsEquivalentTo(["TORP0063", "TORP0063"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -353,7 +356,7 @@ public sealed class KeyOwningCollectionMappingTests
 
         var (run, _) = Run(InvoiceMapping, QuoteMapping, withReference);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0063"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0063"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -363,7 +366,7 @@ public sealed class KeyOwningCollectionMappingTests
 
         var (run, _) = Run(clash, QuoteMapping, ChildWithKeyField());
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0006"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0006"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -373,7 +376,7 @@ public sealed class KeyOwningCollectionMappingTests
 
         var (run, _) = Run(clash, QuoteMapping, ChildWithKeyField());
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0026"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0026"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -386,7 +389,7 @@ public sealed class KeyOwningCollectionMappingTests
 
         var (run, _) = Run(itself, QuoteMapping, LineMapping);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0031"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0031"], CollectionOrdering.Matching);
     }
 
     [Test]

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -416,7 +417,7 @@ public sealed class JsonbMappingTests
     {
         var (run, _) = Run(With(declaration, withConverter: true));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0120"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0120"], CollectionOrdering.Matching);
         await Assert
             .That(Message(run))
             .IsEqualTo("'_preferences' cannot be stored as jsonb: " + JsonbWithConverter);
@@ -517,7 +518,7 @@ public sealed class JsonbMappingTests
     {
         var (run, _) = Run(GeneratedContext, With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0120"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0120"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -551,7 +552,7 @@ public sealed class JsonbMappingTests
             )
         );
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0120"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0120"], CollectionOrdering.Matching);
         await Assert.That(Message(run)).Contains(JsonbWithConverter);
     }
 

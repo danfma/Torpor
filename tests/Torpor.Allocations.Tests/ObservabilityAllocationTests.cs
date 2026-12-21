@@ -13,6 +13,7 @@ using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Allocations.Tests;
 
@@ -214,7 +215,7 @@ public sealed class ObservabilityAllocationTests
         }
 
         await Assert.That(TorporTelemetry.Source.HasListeners()).IsFalse();
-        await Assert.That(statements).IsEquivalentTo([2]);
+        await Assert.That(statements).IsEquivalentTo([2], CollectionOrdering.Matching);
     }
 
     private static async Task NoListenerIsAttached() =>

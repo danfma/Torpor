@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Torpor.Generators.Mapping;
+using TUnit.Assertions.Enums;
 using RuntimeCascade = global::Torpor.Mapping.Cascade;
 
 namespace Torpor.Generators.Tests.Mapping;
@@ -311,7 +312,7 @@ public sealed class OneToManyMappingTests
 
         var (run, _) = Run(withoutInverse, OtherMappings);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0034"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0034"], CollectionOrdering.Matching);
     }
 
     [Test]
