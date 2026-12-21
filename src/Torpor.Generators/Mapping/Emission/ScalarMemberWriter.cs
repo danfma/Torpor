@@ -30,6 +30,11 @@ internal sealed class ScalarMemberWriter(MemberMap member) : IMemberWriter
     public string SnapshotValue() =>
         member.Columns[0].SnapshotValue($"{AccessorsClass}.{member.AccessorName}(entity)");
 
+    public string? SnapshotChanged(string snapshot) =>
+        member
+            .Columns[0]
+            .SnapshotChanged($"{AccessorsClass}.{member.AccessorName}(entity)", snapshot);
+
     public void WriteVerification(CodeWriter code)
     {
         var description = GeneratedSyntax.Literal(member.Description);

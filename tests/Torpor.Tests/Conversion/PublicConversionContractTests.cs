@@ -23,7 +23,7 @@ public sealed class PublicConversionContractTests
 
         await Assert
             .That(string.Join(",", exported))
-            .IsEqualTo("IValueConverter`2,JsonbDocuments,ValueConversions");
+            .IsEqualTo("IValueConverter`2,JsonbDocuments,JsonbSnapshot,ValueConversions");
     }
 
     [Test]

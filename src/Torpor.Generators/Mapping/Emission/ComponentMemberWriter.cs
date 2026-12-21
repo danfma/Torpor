@@ -50,6 +50,8 @@ internal sealed class ComponentMemberWriter(MemberMap member) : IMemberWriter
     /// <summary>The whole struct: its leaves are never JSON documents (TORP0120), so the snapshot keeps the value.</summary>
     public string SnapshotValue() => $"{AccessorsClass}.{member.AccessorName}(entity)";
 
+    public string? SnapshotChanged(string snapshot) => null;
+
     public void WriteVerification(CodeWriter code)
     {
         _owner.WriteVerification(code);
