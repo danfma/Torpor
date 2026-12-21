@@ -10,7 +10,8 @@ namespace Torpor.Testing.Analyzers;
 /// <summary>
 /// Requires every TUnit <c>IsEquivalentTo</c> or <c>IsNotEquivalentTo</c> call with a
 /// <c>CollectionOrdering</c> parameter to pass <c>CollectionOrdering.Matching</c> or
-/// <c>CollectionOrdering.Any</c> explicitly (and rejects <c>default</c>).
+/// <c>CollectionOrdering.Any</c> explicitly (and rejects omitted, <c>default</c>,
+/// <c>new CollectionOrdering()</c>, or literal <c>0</c> arguments).
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
@@ -63,7 +64,7 @@ public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
 
         if (
             invocation.TargetMethod.Name is not ("IsEquivalentTo" or "IsNotEquivalentTo")
-            || !IsInTUnitAssertions(invocation.TargetMethod.ContainingNamespace)
+            || !IsInTUnitAssertions(invocation.TargetMethod, collectionOrderingType)
         )
         {
             return;
@@ -81,7 +82,7 @@ public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
-            if (IsDefaultOrderingArgument(argument))
+            if (IsDefaultOrderingArgument(argument, collectionOrderingType))
             {
                 context.ReportDiagnostic(
                     Diagnostic.Create(
@@ -96,7 +97,10 @@ public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static bool IsDefaultOrderingArgument(IArgumentOperation argument)
+    private static bool IsDefaultOrderingArgument(
+        IArgumentOperation argument,
+        INamedTypeSymbol collectionOrderingType
+    )
     {
         if (argument.ArgumentKind == ArgumentKind.DefaultValue)
         {
@@ -105,14 +109,36 @@ public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
 
         var value = argument.Value;
 
-        while (value is IConversionOperation { IsImplicit: true } conversion)
+        while (
+            value is IConversionOperation conversion
+            && (
+                conversion.IsImplicit
+                || SymbolEqualityComparer.Default.Equals(conversion.Type, collectionOrderingType)
+            )
+        )
         {
             value = conversion.Operand;
         }
 
         return value is IDefaultValueOperation
-            || value.Syntax.IsKind(SyntaxKind.DefaultLiteralExpression);
+            || value.Syntax.IsKind(SyntaxKind.DefaultLiteralExpression)
+            || (
+                value is IObjectCreationOperation { Arguments.IsEmpty: true } creation
+                && SymbolEqualityComparer.Default.Equals(creation.Type, collectionOrderingType)
+            )
+            || IsZeroLiteral(value);
     }
+
+    private static bool IsZeroLiteral(IOperation operation) =>
+        operation
+            is ILiteralOperation
+            {
+                ConstantValue:
+                {
+                    HasValue: true,
+                    Value: 0 or 0u or 0L or 0UL or (byte)0 or (sbyte)0 or (short)0 or (ushort)0,
+                },
+            };
 
     private static Location DiagnosticLocation(IInvocationOperation invocation) =>
         invocation.Syntax switch
@@ -126,10 +152,23 @@ public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
             _ => invocation.Syntax.GetLocation(),
         };
 
-    private static bool IsInTUnitAssertions(INamespaceSymbol? containingNamespace)
+    private static bool IsInTUnitAssertions(
+        IMethodSymbol method,
+        INamedTypeSymbol collectionOrderingType
+    )
     {
+        if (
+            !SymbolEqualityComparer.Default.Equals(
+                method.ContainingAssembly,
+                collectionOrderingType.ContainingAssembly
+            )
+        )
+        {
+            return false;
+        }
+
         for (
-            var current = containingNamespace;
+            var current = method.ContainingNamespace;
             current is not null && !current.IsGlobalNamespace;
             current = current.ContainingNamespace
         )
