@@ -151,7 +151,7 @@ public sealed class TphHierarchyTests
             .Single(item => item.Subclass is { EntityName: "CreditCardPayment" })
             .Subclass!;
 
-        await Assert.That(credit.RootEntityIdentity).IsEqualTo(root.EntityIdentity);
+        await Assert.That(credit.Root!.EntityIdentity).IsEqualTo(root.EntityIdentity);
         await Assert.That(credit.ParentEntityIdentity).EndsWith("CardPayment");
         await Assert
             .That(credit.DiscriminatorValue!.Display)
@@ -664,7 +664,7 @@ public sealed class TphHierarchyTests
 
         var (rootRun, rootOutput) = Run(PaymentDomain, abstractRoot);
 
-        await Assert.That(runHasNoException(rootRun)).IsTrue();
+        await Assert.That(RunHasNoException(rootRun)).IsTrue();
         await Assert.That(Ids(rootRun)).IsEqualTo("TORP0155");
         await Assert.That(WarningsAndErrors(rootOutput)).IsEmpty();
 
@@ -675,7 +675,7 @@ public sealed class TphHierarchyTests
 
         var (subRun, subOutput) = Run(PaymentDomain, abstractSub);
 
-        await Assert.That(runHasNoException(subRun)).IsTrue();
+        await Assert.That(RunHasNoException(subRun)).IsTrue();
         await Assert.That(Ids(subRun)).IsEqualTo("TORP0155");
         await Assert.That(WarningsAndErrors(subOutput)).IsEmpty();
     }
@@ -1482,9 +1482,11 @@ public sealed class TphHierarchyTests
         var wireReason = outputs
             .Single(item => item.Result.MappingName == "WirePaymentMapping")
             .Reason;
+
         var cardReason = outputs
             .Single(item => item.Result.MappingName == "CardPaymentMapping")
             .Reason;
+
         var rootReason = outputs.Single(item => item.Result.MappingName == "PaymentMapping").Reason;
 
         await Assert.That(wireReason).IsEqualTo(IncrementalStepRunReason.Modified);
@@ -1500,7 +1502,710 @@ public sealed class TphHierarchyTests
             .IsTrue();
     }
 
-    private static bool runHasNoException(GeneratorDriverRunResult run) =>
+    [Test]
+    public async Task ReportsTorp0160WhenDiscriminatorValuePrecedesMismatchedDiscriminatorOnRoot()
+    {
+        const string domain = """
+            using System;
+            namespace Shop;
+            public enum Kind { A, B }
+            public class Notice { private Guid _id; }
+            """;
+
+        const string mapping = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class NoticeMapping : ClassMapping<Notice>
+            {
+                public NoticeMapping()
+                {
+                    Table("notices");
+                    Id<Guid>("_id");
+                    DiscriminatorValue("wrong");
+                    Discriminator<Kind>("kind");
+                }
+            }
+            """;
+
+        var (run, output) = Run(domain, mapping);
+
+        await Assert.That(RunHasNoException(run)).IsTrue();
+        await Assert.That(Ids(run)).IsEqualTo("TORP0160");
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task ReportsTorp0057WhenDiscriminatorMapsASystemColumn()
+    {
+        const string domain = """
+            using System;
+            namespace Shop;
+            public class Notice { private Guid _id; }
+            """;
+
+        const string mapping = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class NoticeMapping : ClassMapping<Notice>
+            {
+                public NoticeMapping()
+                {
+                    Table("notices");
+                    Id<Guid>("_id");
+                    Discriminator<string>("xmin");
+                    DiscriminatorValue("generic");
+                }
+            }
+            """;
+
+        var (run, output) = Run(domain, mapping);
+
+        await Assert.That(RunHasNoException(run)).IsTrue();
+        await Assert.That(Ids(run)).IsEqualTo("TORP0057");
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("this.")]
+    [Arguments("base.")]
+    public async Task ReportsTorp0165WhenQualifiedDiscriminatorCombinesConvertedBy(string qualifier)
+    {
+        const string domain = """
+            using System;
+            namespace Shop;
+            public enum GoodKind { A, B }
+            public abstract class Entry { private Guid _id; }
+            public sealed class SubEntry : Entry { }
+            """;
+
+        var mappings = $$"""
+            using System;
+            using Shop;
+            using Torpor.Conversion;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class GoodKindConverter : IValueConverter<GoodKind, string>
+            {
+                public static string ToProvider(GoodKind value) => value.ToString();
+                public static GoodKind FromProvider(string value) => Enum.Parse<GoodKind>(value);
+            }
+            public sealed class EntryMapping : ClassMapping<Entry>
+            {
+                public EntryMapping()
+                {
+                    Table("entries");
+                    Id<Guid>("_id");
+                    {{qualifier}}Discriminator<GoodKind>("kind").AsString().ConvertedBy<GoodKindConverter, string>();
+                }
+            }
+            public sealed class SubEntryMapping : SubclassMapping<SubEntry>
+            {
+                public SubEntryMapping()
+                {
+                    DiscriminatorValue(GoodKind.A);
+                }
+            }
+            """;
+
+        var (run, _) = Run(domain, mappings);
+
+        await Assert.That(RunHasNoException(run)).IsTrue();
+        await Assert.That(run.Diagnostics.Select(d => d.Id)).Contains("TORP0165");
+    }
+
+    [Test]
+    public async Task ReportsTorp0023ForDuplicateTphRootMappings()
+    {
+        const string domain = """
+            using System;
+            namespace Shop;
+            public abstract class Payment { private Guid _id; }
+            public sealed class CardPayment : Payment { }
+            """;
+
+        const string mappings = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                    Discriminator<string>("kind");
+                }
+            }
+            public sealed class PaymentCopyMapping : ClassMapping<Payment>
+            {
+                public PaymentCopyMapping()
+                {
+                    Table("payments_copy");
+                    Id<Guid>("_id");
+                    Discriminator<string>("kind");
+                }
+            }
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                }
+            }
+            """;
+
+        var (run, output) = Run(domain, mappings);
+
+        await Assert.That(RunHasNoException(run)).IsTrue();
+        await Assert.That(Ids(run)).IsEqualTo("TORP0023,TORP0023");
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+        await Assert.That(run.GeneratedTrees).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("payment_kind", "TORP0006")]
+    [Arguments("last_four", "TORP0006")]
+    [Arguments("LAST_FOUR", "TORP0026")]
+    public async Task KeyOwningCollectionOnRootChecksDiscriminatorAndSubclassColumns(
+        string keyColumn,
+        string expectedDiagnostic
+    )
+    {
+        const string domain = """
+            using System;
+            using System.Collections.Generic;
+            namespace Shop;
+            public abstract class Payment { private Guid _id; }
+            public sealed class CardPayment : Payment { private string _lastFour = ""; }
+            public sealed class Customer
+            {
+                private Guid _id;
+                private IList<Payment> _payments = new List<Payment>();
+            }
+            """;
+
+        var mappings = $$"""
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                    Discriminator<string>("payment_kind");
+                }
+            }
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                    Field<string>("_lastFour").Column("last_four");
+                }
+            }
+            public sealed class CustomerMapping : ClassMapping<Customer>
+            {
+                public CustomerMapping()
+                {
+                    Table("customers");
+                    Id<Guid>("_id");
+                    OneToMany<Payment>("_payments").Key("{{keyColumn}}").Cascade(Cascade.All | Cascade.DeleteOrphans);
+                }
+            }
+            """;
+
+        var (run, output) = Run(domain, mappings);
+
+        await Assert.That(RunHasNoException(run)).IsTrue();
+        await Assert.That(Ids(run)).IsEqualTo(expectedDiagnostic);
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task ReportsTorp0012OnlyForCriteriaAndAssociationsOnSubclassMapping()
+    {
+        const string domain = """
+            using System;
+            namespace Shop;
+            public abstract class Payment { private Guid _id; }
+            public sealed class CardPayment : Payment { private string _lastFour = ""; }
+            """;
+
+        const string conflictColumns = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class CardPaymentColumns { }
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                    Discriminator<string>("payment_kind");
+                }
+            }
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                    Field<string>("_lastFour");
+                }
+            }
+            """;
+
+        var (colRun, colOutput) = Run(domain, conflictColumns);
+
+        await Assert.That(RunHasNoException(colRun)).IsTrue();
+        await Assert.That(Ids(colRun)).IsEqualTo("TORP0012");
+        await Assert.That(WarningsAndErrors(colOutput)).IsEmpty();
+
+        const string noSnapshotOrPersistenceConflict = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class CardPaymentSnapshot { }
+            public sealed class CardPaymentPersistence { }
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                    Discriminator<string>("payment_kind");
+                }
+            }
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                    Field<string>("_lastFour");
+                }
+            }
+            """;
+
+        var (okRun, okOutput) = Run(domain, noSnapshotOrPersistenceConflict);
+
+        await Assert.That(RunHasNoException(okRun)).IsTrue();
+        await Assert.That(okRun.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(okOutput)).IsEmpty();
+    }
+
+    [Test]
+    public async Task WarnsTorp0136OnImmutableRootWithOrphanDeletingSubclassCollection()
+    {
+        const string domain = """
+            using System;
+            using System.Collections.Generic;
+            namespace Shop;
+            public abstract class Payment { private Guid _id; }
+            public sealed class CardPayment : Payment
+            {
+                private IList<Charge> _charges = new List<Charge>();
+            }
+            public sealed class Charge
+            {
+                private Guid _id;
+            }
+            """;
+
+        const string mappings = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Mutable(false);
+                    Id<Guid>("_id");
+                    Discriminator<string>("payment_kind");
+                }
+            }
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                    OneToMany<Charge>("_charges").Key("payment_id").Cascade(Cascade.All | Cascade.DeleteOrphans);
+                }
+            }
+            public sealed class ChargeMapping : ClassMapping<Charge>
+            {
+                public ChargeMapping()
+                {
+                    Table("charges");
+                    Id<Guid>("_id");
+                }
+            }
+            """;
+
+        var (run, output) = Run(domain, mappings);
+
+        await Assert.That(RunHasNoException(run)).IsTrue();
+        await Assert.That(Ids(run)).IsEqualTo("TORP0136");
+        await Assert.That(run.Diagnostics.Single().Severity).IsEqualTo(DiagnosticSeverity.Warning);
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task ReportsTorp0153WhenRootMappingAssemblyStartsWithSystemWithoutDot()
+    {
+        const string domain = """
+            using System;
+            namespace Shop;
+            public abstract class Payment { private Guid _id; }
+            public sealed class CardPayment : Payment { private string _lastFour = ""; }
+            """;
+
+        const string rootMapping = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Systems.Billing;
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                    Discriminator<string>("payment_kind");
+                }
+            }
+            """;
+
+        const string subMapping = """
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.SubPersistence;
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                    Field<string>("_lastFour");
+                }
+            }
+            """;
+
+        var domainRef = GeneratorHarness.CompileReferenceAssembly(domain);
+        var rootCompilation = CSharpCompilation.Create(
+            "Systems.Billing",
+            [
+                CSharpSyntaxTree.ParseText(
+                    rootMapping,
+                    new CSharpParseOptions(LanguageVersion.Latest),
+                    "Root.cs"
+                ),
+            ],
+            [.. FrameworkReferences(), TorporReference(), domainRef],
+            new CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                nullableContextOptions: NullableContextOptions.Enable
+            )
+        );
+        var rootRef = MetadataReference.CreateFromImage(
+            GeneratorHarness.Emit(rootCompilation, new Microsoft.CodeAnalysis.Emit.EmitOptions())
+        );
+
+        var subCompilation = CSharpCompilation.Create(
+            "Shop.SubPersistence",
+            [
+                CSharpSyntaxTree.ParseText(
+                    subMapping,
+                    new CSharpParseOptions(LanguageVersion.Latest),
+                    "Sub.cs"
+                ),
+            ],
+            [.. FrameworkReferences(), TorporReference(), domainRef, rootRef],
+            new CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                nullableContextOptions: NullableContextOptions.Enable
+            )
+        );
+
+        var driver = GeneratorHarness
+            .Driver()
+            .RunGeneratorsAndUpdateCompilation(subCompilation, out var output, out _);
+
+        var run = driver.GetRunResult();
+
+        await Assert.That(RunHasNoException(run)).IsTrue();
+        await Assert.That(Ids(run)).IsEqualTo("TORP0153");
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task InvalidIntermediateAncestorSuppressesCascadingDiagnosticsInAnyFileOrder()
+    {
+        const string root = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                    Discriminator<PaymentKind>("payment_kind");
+                }
+            }
+            """;
+
+        // Abstract intermediate illegally calls DiscriminatorValue -> TORP0155.
+        const string electronic = """
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class ElectronicPaymentMapping : SubclassMapping<ElectronicPayment>
+            {
+                public ElectronicPaymentMapping()
+                {
+                    DiscriminatorValue(PaymentKind.Electronic);
+                    Field<string>("_provider");
+                }
+            }
+            """;
+
+        const string card = """
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue(PaymentKind.Card);
+                    Field<string>("_lastFour");
+                }
+            }
+            """;
+
+        const string credit = """
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class CreditCardPaymentMapping : SubclassMapping<CreditCardPayment>
+            {
+                public CreditCardPaymentMapping()
+                {
+                    DiscriminatorValue(PaymentKind.CreditCard);
+                    Field<int>("_installments");
+                }
+            }
+            """;
+
+        var (forwardRun, forwardOutput) = Run(PaymentDomain, root, electronic, card, credit);
+        var (reverseRun, reverseOutput) = Run(PaymentDomain, credit, card, electronic, root);
+
+        await Assert.That(Ids(forwardRun)).IsEqualTo("TORP0155");
+        await Assert.That(Ids(reverseRun)).IsEqualTo("TORP0155");
+        await Assert.That(WarningsAndErrors(forwardOutput)).IsEmpty();
+        await Assert.That(WarningsAndErrors(reverseOutput)).IsEmpty();
+    }
+
+    [Test]
+    public async Task PostResolveReferenceFailureRejectsEntireHierarchyAndSuppressesNoFields()
+    {
+        const string domain = """
+            public abstract class Payment
+            {
+                private System.Guid _id;
+            }
+            public sealed class CardPayment : Payment
+            {
+                private System.Guid _missingId;
+            }
+            public sealed class WirePayment : Payment
+            {
+                private string _iban = "";
+            }
+            public sealed class Missing { }
+            """;
+
+        const string mappings = """
+            using System;
+            using Torpor.Mapping;
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                    Discriminator<string>("kind");
+                }
+            }
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                    ManyToOne<Missing, Guid>("_missingId").KeyOnly();
+                }
+            }
+            public sealed class WirePaymentMapping : SubclassMapping<WirePayment>
+            {
+                public WirePaymentMapping()
+                {
+                    DiscriminatorValue("wire");
+                    Field<string>("_iban");
+                }
+            }
+            """;
+
+        var diagnostics = await Analyze(domain, mappings);
+
+        await Assert.That(diagnostics.Any(d => d.Id == "AD0001")).IsFalse();
+        await Assert.That(On(diagnostics, "CS0169", "_id").IsSuppressed).IsFalse();
+        await Assert.That(On(diagnostics, "CS0169", "_missingId").IsSuppressed).IsFalse();
+        await Assert.That(On(diagnostics, "CS0414", "_iban").IsSuppressed).IsFalse();
+
+        var (run, _) = Run(domain, mappings);
+
+        var resolved = run
+            .Results.Single()
+            .TrackedSteps[MappingPipeline.ResolveStep]
+            .SelectMany(step => step.Outputs)
+            .Select(output => output.Value)
+            .OfType<MappingResult>()
+            .ToList();
+
+        await Assert.That(resolved.All(item => item.Map is null && item.Subclass is null)).IsTrue();
+    }
+
+    [Test]
+    public async Task ReportsSharedOwnerTorp0063WhenChildReferencesRootAndCustomerOwnsRootOrSubtype()
+    {
+        const string domain = """
+            using System;
+            using System.Collections.Generic;
+            namespace Shop;
+            public abstract class Payment { private Guid _id; }
+            public sealed class CardPayment : Payment { private Guid _customerId; }
+            public sealed class Customer
+            {
+                private Guid _id;
+                private IList<Payment> _payments = new List<Payment>();
+            }
+            """;
+
+        const string mappings = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                    Discriminator<string>("kind");
+                }
+            }
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                    ManyToOne<Customer, Guid>("_customerId").KeyOnly();
+                }
+            }
+            public sealed class CustomerMapping : ClassMapping<Customer>
+            {
+                public CustomerMapping()
+                {
+                    Table("customers");
+                    Id<Guid>("_id");
+                    OneToMany<Payment>("_payments").Key("owner_customer_id").Cascade(Cascade.All | Cascade.DeleteOrphans);
+                }
+            }
+            """;
+
+        var (run, output) = Run(domain, mappings);
+
+        await Assert.That(RunHasNoException(run)).IsTrue();
+        await Assert.That(Ids(run)).IsEqualTo("TORP0063");
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task ReportsTorp0040ForCriteriaAndCompositeNameConflictsOnSubclass()
+    {
+        const string domain = """
+            using System;
+            namespace Shop;
+            public readonly record struct TargetKey(Guid PartA, Guid PartB);
+            public sealed class Target { private TargetKey _id; }
+            public abstract class Payment { private Guid _id; }
+            public sealed class CardPayment : Payment
+            {
+                private TargetKey _target;
+                private string _targetPartA = "";
+            }
+            """;
+
+        const string mappings = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class TargetMapping : ClassMapping<Target>
+            {
+                public TargetMapping()
+                {
+                    Table("targets");
+                    ComponentAsId<TargetKey>("_id", key =>
+                    {
+                        key.Field<Guid>("<PartA>k__BackingField").Column("part_a");
+                        key.Field<Guid>("<PartB>k__BackingField").Column("part_b");
+                    });
+                }
+            }
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                    Discriminator<string>("kind");
+                }
+            }
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                    ManyToOne<Target, TargetKey>("_target").Columns("t_a", "t_b").KeyOnly();
+                    Field<string>("_targetPartA").Column("other_a");
+                }
+            }
+            """;
+
+        var (run, output) = Run(domain, mappings);
+
+        await Assert.That(RunHasNoException(run)).IsTrue();
+        await Assert.That(run.Diagnostics.Select(d => d.Id)).Contains("TORP0040");
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+    }
+
+    private static bool RunHasNoException(GeneratorDriverRunResult run) =>
         run.Results.Single().Exception is null;
 
     private static string Ids(GeneratorDriverRunResult run) =>

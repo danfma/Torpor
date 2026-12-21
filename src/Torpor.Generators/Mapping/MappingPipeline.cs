@@ -86,29 +86,9 @@ internal static class MappingPipeline
         // A reference needs the identifier column of its target and the graph of references, which
         // no single mapping sees: every mapped entity is collected, and each mapping is completed
         // against them (ADR-0008, Decision 1). A mapping without references passes through unchanged.
-        var targets = hierarchies
-            .Select(
-                static (result, _) =>
-                    result.Map is { } map ? map.AsTarget
-                    : result.Subclass is { } sub ? sub.AsTarget
-                    : null
-            )
-            .Where(static target => target is not null)
-            .Select(static (target, _) => target!)
+        var entities = hierarchies
             .Collect()
-            .Select(static (targets, _) => EquatableArray.From(targets));
-
-        // A mapping rejected for a diagnostic of its own is still a mapped entity: the mappings that
-        // reference it must not report it as missing on top of that diagnostic.
-        var rejected = hierarchies
-            .Where(static result => result.Map is null && result.Subclass is null)
-            .Select(static (result, _) => result.EntityIdentity)
-            .Collect()
-            .Select(static (identities, _) => EquatableArray.From(identities));
-
-        var entities = targets
-            .Combine(rejected)
-            .Select(static (input, _) => new MappedEntities(input.Left, input.Right));
+            .Select(static (all, _) => HierarchyResolver.EntitiesOf(all));
 
         // The reference type is the assembly's, read from the compilation apart from the mappings, so an
         // edit of its declaration alone re-runs the resolution of the mappings that use it (ADR-0022).
@@ -127,6 +107,10 @@ internal static class MappingPipeline
             .Select(
                 static (input, _) =>
                     ReferenceResolver.Resolve(input.Left.Left, input.Left.Right, input.Right)
+            )
+            .Collect()
+            .SelectMany(
+                static (all, _) => HierarchyResolver.PropagateRejections(all).ToImmutableArray()
             )
             .WithTrackingName(ResolveStep);
 
@@ -160,9 +144,10 @@ internal static class MappingPipeline
         );
 
         // The registry needs only the type names of each registration, so a field edit in a
-        // mapping does not regenerate it. Slice 1 gates TPH hierarchies until Slices 2/3.
+        // mapping does not regenerate it. Include TPH roots so TORP0023 catches duplicate roots;
+        // MappingRegistry.Of omits TPH roots from emitted registry entries until Slices 2/3.
         var registry = results
-            .Where(static result => result.Map is { IsTph: false })
+            .Where(static result => result.Map is not null)
             .Select(static (result, _) => result.Map!.RegistryEntry)
             .WithTrackingName(RegistryEntryStep)
             .Collect()

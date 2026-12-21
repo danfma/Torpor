@@ -13,17 +13,28 @@ namespace Torpor.Generators.Mapping;
 internal static class GeneratedNameConflicts
 {
     /// <summary>Each descriptor name that is reserved or taken by an earlier column, in physical order.</summary>
-    public static IEnumerable<CriteriaConflict> Criteria(EntityMap map)
+    public static IEnumerable<CriteriaConflict> Criteria(EntityMap map) =>
+        Criteria(
+            map.TypeStem,
+            map.Identity.Kind == MemberKind.ComponentId,
+            map.CriteriaType,
+            map.CriteriaColumns
+        );
+
+    /// <summary>Each descriptor name of a subclass (or chain) that is reserved or taken by an earlier column.</summary>
+    public static IEnumerable<CriteriaConflict> Criteria(
+        string typeStem,
+        bool hasComponentId,
+        string criteriaType,
+        IEnumerable<CriteriaColumn> criteriaColumns
+    )
     {
         var names = new Dictionary<string, (string Source, MemberMap Member)>(
             StringComparer.Ordinal
         );
-        var reserved = GeneratedCodeNames.ReservedCriteriaNames(
-            map.TypeStem,
-            map.Identity.Kind == MemberKind.ComponentId
-        );
+        var reserved = GeneratedCodeNames.ReservedCriteriaNames(typeStem, hasComponentId);
 
-        foreach (var criteria in map.CriteriaColumns)
+        foreach (var criteria in criteriaColumns)
         {
             var name = criteria.Name;
             var member = criteria.Member;
@@ -52,7 +63,7 @@ internal static class GeneratedNameConflicts
                     member,
                     source,
                     null,
-                    $"the generated member '{name}' of {map.CriteriaType}; rename the member (or its mapping field) so its name is not '{name}'"
+                    $"the generated member '{name}' of {criteriaType}; rename the member (or its mapping field) so its name is not '{name}'"
                 );
             }
             else

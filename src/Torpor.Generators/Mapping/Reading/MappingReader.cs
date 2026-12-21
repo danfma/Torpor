@@ -204,7 +204,10 @@ internal sealed class MappingReader
 
         if (_isSubclass)
         {
-            return Result(null, declaration, mapping, SubclassOf(mapping, typeStem));
+            var subclass = SubclassOf(mapping, typeStem);
+            ReportCriteriaNameConflicts(declaration, subclass);
+
+            return Result(null, declaration, mapping, HasBlockingDiagnostics ? null : subclass);
         }
 
         var map = MapOf(mapping, typeStem);
@@ -256,7 +259,13 @@ internal sealed class MappingReader
             EquatableArray.From(_members),
             EquatableArray.From(_collections),
             PublicType(_entity),
-            PublicType(mapping)
+            PublicType(mapping),
+            EquatableArray.From(
+                _orphanDeletingCollections.Select(entry => new OrphanDeletingCollection(
+                    entry.Field,
+                    SourceSpan.Of(entry.Call)
+                ))
+            )
         );
 
     /// <summary>
@@ -504,65 +513,10 @@ internal sealed class MappingReader
         }
 
         var type = rawType.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-        EnumStorage? enumStorage = null;
-        string providerType;
-        TypedGetter getter;
 
-        if (kind == DiscriminatorKind.Enum)
+        if (ReadDiscriminatorStorage(root.Call, kind, type, modifiers, column) is not { } storage)
         {
-            var enumType = (INamedTypeSymbol)type;
-            var conversion = ReadDiscriminatorEnumStorage(root.Call, modifiers, enumType, column);
-
-            if (conversion is null)
-            {
-                return;
-            }
-
-            enumStorage = conversion.Storage;
-            providerType = enumStorage.ProviderType;
-            getter = providerType switch
-            {
-                "short" => TypedGetter.Int16,
-                "int" => TypedGetter.Int32,
-                "long" => TypedGetter.Int64,
-                _ => TypedGetter.String,
-            };
-        }
-        else
-        {
-            if (modifiers.Count > 0)
-            {
-                foreach (var modifier in modifiers)
-                {
-                    if (
-                        modifier.Method.Name
-                        is EnumStorageReader.AsInteger
-                            or EnumStorageReader.AsString
-                            or EnumStorageReader.AsNativeEnum
-                    )
-                    {
-                        Report(
-                            MappingDiagnostics.InvalidDiscriminatorEnumStorage,
-                            modifier.Call,
-                            column ?? "discriminator",
-                            $"'{modifier.Method.Name}' applies only to enum discriminators"
-                        );
-                    }
-                    else
-                    {
-                        Report(
-                            MappingDiagnostics.UnsupportedStatement,
-                            modifier.Call,
-                            modifier.Call.ToString()
-                        );
-                    }
-                }
-
-                return;
-            }
-
-            providerType = TypeDisplay.Qualified(type);
-            getter = TypedGetters.Of(type);
+            return;
         }
 
         if (column is null)
@@ -576,10 +530,83 @@ internal sealed class MappingReader
             ClrIdentity.KeyOf(type),
             TypeDisplay.Qualified(type),
             TypeDisplay.Readable(type),
-            providerType,
-            getter,
-            enumStorage
+            storage.ProviderType,
+            storage.Getter,
+            storage.EnumStorage
         );
+    }
+
+    private (
+        EnumStorage? EnumStorage,
+        string ProviderType,
+        TypedGetter Getter
+    )? ReadDiscriminatorStorage(
+        InvocationExpressionSyntax rootCall,
+        DiscriminatorKind kind,
+        ITypeSymbol type,
+        IReadOnlyList<DslCall> modifiers,
+        string? column
+    )
+    {
+        if (kind == DiscriminatorKind.Enum)
+        {
+            var conversion = ReadDiscriminatorEnumStorage(
+                rootCall,
+                modifiers,
+                (INamedTypeSymbol)type,
+                column
+            );
+
+            if (conversion is null)
+            {
+                return null;
+            }
+
+            var enumStorage = conversion.Storage;
+            var providerType = enumStorage.ProviderType;
+            var getter = providerType switch
+            {
+                "short" => TypedGetter.Int16,
+                "int" => TypedGetter.Int32,
+                "long" => TypedGetter.Int64,
+                _ => TypedGetter.String,
+            };
+
+            return (enumStorage, providerType, getter);
+        }
+
+        if (modifiers.Count > 0)
+        {
+            foreach (var modifier in modifiers)
+            {
+                if (
+                    modifier.Method.Name
+                    is EnumStorageReader.AsInteger
+                        or EnumStorageReader.AsString
+                        or EnumStorageReader.AsNativeEnum
+                )
+                {
+                    Report(
+                        MappingDiagnostics.InvalidDiscriminatorEnumStorage,
+                        modifier.Call,
+                        column ?? "discriminator",
+                        $"'{modifier.Method.Name}' applies only to enum discriminators"
+                    );
+                }
+                else
+                {
+                    Report(
+                        MappingDiagnostics.UnsupportedStatement,
+                        modifier.Call,
+                        modifier.Call.ToString()
+                    );
+                }
+            }
+
+            return null;
+        }
+
+        return (null, TypeDisplay.Qualified(type), TypedGetters.Of(type));
     }
 
     private EnumConversion? ReadDiscriminatorEnumStorage(
@@ -746,6 +773,18 @@ internal sealed class MappingReader
             );
         }
         else if (
+            _discriminator is not null
+            && _discriminatorValue is not null
+            && _discriminatorValue.ValueTypeIdentity != _discriminator.TypeIdentity
+        )
+        {
+            Add(
+                MappingDiagnostics.InvalidDiscriminatorValue,
+                _discriminatorValue.Call ?? SourceSpan.Of(declaration.Identifier),
+                [_entity.Name, _discriminator.TypeDisplay]
+            );
+        }
+        else if (
             !_discriminatorDeclared
             && _discriminatorValueDeclared
             && !_entity.IsAbstract
@@ -774,6 +813,11 @@ internal sealed class MappingReader
                 } invocation
         )
         {
+            if (access.Expression is ThisExpressionSyntax or BaseExpressionSyntax)
+            {
+                break;
+            }
+
             if (access.Name.Identifier.ValueText == TorporNames.ConvertedBy)
             {
                 convertedBy = invocation;
@@ -2909,6 +2953,16 @@ internal sealed class MappingReader
     /// </summary>
     private void ReportSystemColumns(ClassDeclarationSyntax declaration)
     {
+        if (_discriminator is { } discriminator && SystemColumns.Contains(discriminator.ColumnName))
+        {
+            Report(
+                MappingDiagnostics.SystemColumnMapped,
+                declaration.Identifier,
+                discriminator.ColumnName,
+                _entity.Name
+            );
+        }
+
         var written = _members.Where(member =>
             !member.IsGeneratedVersion && !_diagnosedVersions.Contains(member.FieldName)
         );
@@ -3463,9 +3517,29 @@ internal sealed class MappingReader
     // Every query-nameable column, comparable or not: a query names a non-comparable column (the
     // generated version) to get its refusal, so its name must be unique too. A composite reference's
     // leaves are named only by the resolution, which checks the conflicts that involve them.
-    private void ReportCriteriaNameConflicts(ClassDeclarationSyntax declaration, EntityMap map)
+    private void ReportCriteriaNameConflicts(ClassDeclarationSyntax declaration, EntityMap map) =>
+        ReportCriteriaConflicts(declaration, GeneratedNameConflicts.Criteria(map));
+
+    private void ReportCriteriaNameConflicts(
+        ClassDeclarationSyntax declaration,
+        SubclassMap subclass
+    ) =>
+        ReportCriteriaConflicts(
+            declaration,
+            GeneratedNameConflicts.Criteria(
+                subclass.TypeStem,
+                hasComponentId: false,
+                subclass.CriteriaType,
+                subclass.CriteriaColumns
+            )
+        );
+
+    private void ReportCriteriaConflicts(
+        ClassDeclarationSyntax declaration,
+        IEnumerable<CriteriaConflict> conflicts
+    )
     {
-        foreach (var conflict in GeneratedNameConflicts.Criteria(map))
+        foreach (var conflict in conflicts)
         {
             if (
                 GeneratedNameConflicts.IsComposite(conflict.Member)

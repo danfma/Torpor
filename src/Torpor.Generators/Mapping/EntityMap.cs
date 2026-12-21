@@ -37,14 +37,17 @@ internal sealed record EntityMap(
     bool IsMutable = true,
     DiscriminatorSpec? Discriminator = null,
     DiscriminatorValueSpec? DiscriminatorValue = null,
-    EquatableArray<string> SubclassIdentities = default
+    EquatableArray<string> SubclassIdentities = default,
+    EquatableArray<string> HierarchyColumnNames = default,
+    EquatableArray<string> HierarchyUnlentColumns = default,
+    EquatableArray<string> HierarchyReferences = default
 )
 {
-    /// <summary>Whether this mapping is the root of a table-per-hierarchy inheritance tree.</summary>
-    public bool IsTph => Discriminator is not null;
-
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
     public const string MappingSuffix = "Mapping";
+
+    /// <summary>Whether this mapping is the root of a table-per-hierarchy inheritance tree.</summary>
+    public bool IsTph => Discriminator is not null;
 
     public string SnapshotType => GeneratedCodeNames.SnapshotTypeOf(TypeStem);
 
@@ -124,7 +127,11 @@ internal sealed record EntityMap(
             Identity.Columns[0],
             Identity.Columns,
             new TargetIdAccessor(Identity.DeclaringType, Identity.FieldName, Identity.FieldType),
-            EquatableArray.From(References.Select(member => member.Reference!.TargetIdentity)),
+            IsTph && HierarchyReferences.Count > 0
+                ? HierarchyReferences
+                : EquatableArray.From(
+                    References.Select(member => member.Reference!.TargetIdentity)
+                ),
             EquatableArray.From(
                 References.Select(member => new BackReferenceTarget(
                     member.FieldName,
@@ -143,7 +150,9 @@ internal sealed record EntityMap(
             ),
             Tenant is not null,
             Tenant,
-            EquatableArray.From(Columns.Select(column => column.ColumnName)),
+            IsTph && HierarchyColumnNames.Count > 0
+                ? HierarchyColumnNames
+                : EquatableArray.From(Columns.Select(column => column.ColumnName)),
             EquatableArray.From(
                 Collections
                     .Where(collection => collection.IsKeyOwning)
@@ -151,7 +160,7 @@ internal sealed record EntityMap(
             ),
             QualifiedPersistenceType,
             LentColumns,
-            UnlentColumns,
+            IsTph && HierarchyUnlentColumns.Count > 0 ? HierarchyUnlentColumns : UnlentColumns,
             Identity.FieldTypeDisplay,
             IsTph ? EntityIdentity : null,
             IsTph ? EntityDisplayName : null
@@ -187,7 +196,8 @@ internal sealed record EntityMap(
             QualifiedSnapshotType,
             EquatableArray.From(ValueConversions),
             EquatableArray.From(ComponentTypes),
-            EquatableArray.From(RegistrationStatements)
+            EquatableArray.From(RegistrationStatements),
+            IsTph
         );
 
     /// <summary>The mapping with its namespace, unique per compilation.</summary>
@@ -852,7 +862,8 @@ internal sealed record RegistryEntry(
     string Snapshot,
     EquatableArray<ValueConversionEntry> ValueConversions,
     EquatableArray<string> ComponentTypes,
-    EquatableArray<string> RegistrationStatements
+    EquatableArray<string> RegistrationStatements,
+    bool IsTph = false
 );
 
 /// <summary>
@@ -872,7 +883,8 @@ internal sealed record MappingResult(
     string? EntityDisplayName = null,
     SourceSpan? DeclarationSpan = null,
     EquatableArray<string> AncestorIdentities = default,
-    EquatableArray<string> OrphanAncestors = default
+    EquatableArray<string> OrphanAncestors = default,
+    string? HierarchyRootIdentity = null
 );
 
 /// <summary>

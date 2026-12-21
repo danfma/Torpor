@@ -22,594 +22,86 @@ internal static class HierarchyResolver
     /// <summary>Resolves all hierarchy relationships and hierarchy-level diagnostics.</summary>
     public static EquatableArray<MappingResult> ResolveAll(ImmutableArray<MappingResult> read)
     {
-        var results = read.ToArray();
-        var added = results.Select(_ => new List<PipelineDiagnostic>()).ToArray();
-        var rejected = new bool[results.Length];
-        var orphans = new EquatableArray<string>[results.Length];
+        var state = new ResolutionState([.. read]);
 
-        var classesByEntity = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-        var subclassesByEntity = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-        var rejectedRoots = new HashSet<string>(StringComparer.Ordinal);
-        var rejectedSubclasses = new HashSet<string>(StringComparer.Ordinal);
+        IndexMappings(state);
+        RejectDuplicateHierarchyMappings(state);
+        AttachSubclasses(state);
+        RecordRejectedSubclassAncestors(state);
+        ValidateHierarchies(state);
 
-        for (var i = 0; i < results.Length; i++)
+        return BuildOutput(state);
+    }
+
+    /// <summary>
+    /// Collects the <see cref="MappedEntities"/> view consumed by <see cref="ReferenceResolver"/>,
+    /// shared by both <see cref="MappingPipeline"/> and <see cref="MappedFields"/>.
+    /// </summary>
+    public static MappedEntities EntitiesOf(IEnumerable<MappingResult> hierarchies)
+    {
+        var targets = new List<ReferenceTarget>();
+        var rejected = new List<string>();
+
+        foreach (var result in hierarchies)
         {
-            var item = results[i];
-
-            if (item.IsSubclass)
+            if (result.Map is { } map)
             {
-                AddIndex(subclassesByEntity, item.EntityIdentity, i);
-
-                if (item.Subclass is null)
-                {
-                    rejected[i] = true;
-                    rejectedSubclasses.Add(item.EntityIdentity);
-                }
+                targets.Add(map.AsTarget);
+            }
+            else if (result.Subclass is { } sub)
+            {
+                targets.Add(sub.AsTarget);
             }
             else
             {
-                AddIndex(classesByEntity, item.EntityIdentity, i);
-
-                if (item.Map is null)
-                {
-                    rejected[i] = true;
-                    rejectedRoots.Add(item.EntityIdentity);
-                }
+                rejected.Add(result.EntityIdentity);
             }
         }
 
-        // TORP0156: entity has both ClassMapping and SubclassMapping, or multiple SubclassMappings.
-        foreach (var pair in subclassesByEntity)
+        return new MappedEntities(EquatableArray.From(targets), EquatableArray.From(rejected));
+    }
+
+    /// <summary>
+    /// Propagates any post-<see cref="ReferenceResolver"/> rejection of a TPH root or subclass to
+    /// the entire hierarchy so a half-valid hierarchy never reaches emission or field suppression.
+    /// </summary>
+    public static EquatableArray<MappingResult> PropagateRejections(
+        ImmutableArray<MappingResult> resolved
+    )
+    {
+        var invalidatedRoots = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var result in resolved)
         {
-            var entityId = pair.Key;
-            var subIndices = pair.Value;
-            var hasClass = classesByEntity.TryGetValue(entityId, out var classIndices);
-
-            if (subIndices.Count <= 1 && !hasClass)
-            {
-                continue;
-            }
-
-            var involved = hasClass ? classIndices!.Concat(subIndices).ToList() : subIndices;
-
-            var names = string.Join(
-                ", ",
-                involved
-                    .Select(idx =>
-                        results[idx].MappingMetadataName ?? results[idx].MappingName ?? ""
-                    )
-                    .OrderBy(name => name, StringComparer.Ordinal)
-            );
-
-            var display = results[involved[0]].EntityDisplayName ?? entityId;
-
-            foreach (var idx in involved)
-            {
-                AddDiagnostic(
-                    added[idx],
-                    MappingDiagnostics.DuplicateHierarchyMapping,
-                    results[idx].DeclarationSpan,
-                    display,
-                    names
-                );
-
-                rejected[idx] = true;
-
-                if (results[idx].IsSubclass)
-                {
-                    rejectedSubclasses.Add(results[idx].EntityIdentity);
-                }
-                else
-                {
-                    rejectedRoots.Add(results[idx].EntityIdentity);
-                }
-            }
-        }
-
-        var attachedByRoot = new Dictionary<int, List<int>>();
-        var parentBySub = new Dictionary<int, string>();
-        var rootBySub = new Dictionary<int, int>();
-        var rootHasRejectedSubclass = new HashSet<string>(StringComparer.Ordinal);
-
-        // Attach every valid subclass to its nearest mapped ancestor and root.
-        for (var i = 0; i < results.Length; i++)
-        {
-            var item = results[i];
-
-            if (!item.IsSubclass || rejected[i] || item.Subclass is not { } sub)
-            {
-                continue;
-            }
-
-            var matchedRootIndex = -1;
-            var matchedRejectedRoot = false;
-            var matchedRejectedSub = false;
-            string? nearestParent = null;
-
-            foreach (var ancestor in sub.AncestorIdentities)
-            {
-                if (nearestParent is null)
-                {
-                    if (subclassesByEntity.TryGetValue(ancestor, out var ancestorSubs))
-                    {
-                        if (ancestorSubs.Any(idx => rejected[idx]))
-                        {
-                            matchedRejectedSub = true;
-                        }
-                        else
-                        {
-                            nearestParent = ancestor;
-                        }
-                    }
-                }
-
-                if (classesByEntity.TryGetValue(ancestor, out var rootIndices))
-                {
-                    if (rootIndices.Any(idx => rejectedRoots.Contains(results[idx].EntityIdentity)))
-                    {
-                        matchedRejectedRoot = true;
-                        rootHasRejectedSubclass.Add(ancestor);
-                    }
-                    else
-                    {
-                        matchedRootIndex = rootIndices[0];
-                        nearestParent ??= results[matchedRootIndex].EntityIdentity;
-                    }
-
-                    break;
-                }
-            }
-
-            if (matchedRejectedRoot)
-            {
-                // Suppress cascading TORP0150/TORP0151 when the root mapping already failed.
-                rejected[i] = true;
-                rejectedSubclasses.Add(sub.EntityIdentity);
-
-                continue;
-            }
-
-            if (matchedRootIndex < 0)
-            {
-                if (matchedRejectedSub)
-                {
-                    rejected[i] = true;
-                    rejectedSubclasses.Add(sub.EntityIdentity);
-
-                    continue;
-                }
-
-                orphans[i] = sub.AncestorIdentities;
-                rejected[i] = true;
-                rejectedSubclasses.Add(sub.EntityIdentity);
-
-                continue;
-            }
-
-            if (matchedRejectedSub)
-            {
-                rootHasRejectedSubclass.Add(results[matchedRootIndex].EntityIdentity);
-                rejected[i] = true;
-                rejectedSubclasses.Add(sub.EntityIdentity);
-
-                continue;
-            }
-
-            var rootMap = results[matchedRootIndex].Map!;
-
-            if (rootMap.Discriminator is null)
-            {
-                AddDiagnostic(
-                    added[i],
-                    MappingDiagnostics.SubclassRootHasNoDiscriminator,
-                    item.DeclarationSpan,
-                    sub.EntityDisplayName,
-                    rootMap.EntityDisplayName
-                );
-
-                rejected[i] = true;
-                rejectedSubclasses.Add(sub.EntityIdentity);
-
-                continue;
-            }
-
-            rootBySub[i] = matchedRootIndex;
-            parentBySub[i] = nearestParent!;
-
-            if (!attachedByRoot.TryGetValue(matchedRootIndex, out var list))
-            {
-                attachedByRoot[matchedRootIndex] = list = [];
-            }
-
-            list.Add(i);
-        }
-
-        // Also note rejected subclasses whose ancestor is a valid root so we don't emit false TORP0162.
-        for (var i = 0; i < results.Length; i++)
-        {
-            var item = results[i];
-
-            if (!item.IsSubclass || !rejected[i] || item.AncestorIdentities.Count == 0)
-            {
-                continue;
-            }
-
-            foreach (var ancestor in item.AncestorIdentities)
-            {
-                if (classesByEntity.ContainsKey(ancestor))
-                {
-                    rootHasRejectedSubclass.Add(ancestor);
-
-                    break;
-                }
-            }
-        }
-
-        // Validate every TPH root hierarchy.
-        for (var i = 0; i < results.Length; i++)
-        {
-            var item = results[i];
-
-            if (item.IsSubclass || rejected[i] || item.Map is not { IsTph: true } rootMap)
-            {
-                continue;
-            }
-
-            var subIndices = attachedByRoot.TryGetValue(i, out var found)
-                ? found
-                    .OrderBy(
-                        idx => results[idx].Subclass!.MappingMetadataName,
-                        StringComparer.Ordinal
-                    )
-                    .ToList()
-                : [];
-
-            var disc = rootMap.Discriminator!;
-            var concreteCount =
-                (!item.IsAbstract ? 1 : 0) + subIndices.Count(idx => !results[idx].IsAbstract);
-
-            if (concreteCount == 0)
-            {
-                if (!rootHasRejectedSubclass.Contains(rootMap.EntityIdentity))
-                {
-                    AddDiagnostic(
-                        added[i],
-                        MappingDiagnostics.HierarchyHasNoConcreteType,
-                        item.DeclarationSpan,
-                        rootMap.EntityDisplayName
-                    );
-                }
-
-                RejectHierarchy(i, subIndices, rejected);
-
-                continue;
-            }
-
-            if (concreteCount > MaxConcreteTypes)
-            {
-                AddDiagnostic(
-                    added[i],
-                    MappingDiagnostics.TooManyConcreteSubtypes,
-                    item.DeclarationSpan,
-                    rootMap.EntityDisplayName,
-                    concreteCount.ToString(CultureInfo.InvariantCulture)
-                );
-
-                RejectHierarchy(i, subIndices, rejected);
-
-                continue;
-            }
-
-            var hierarchyInvalid = false;
-
-            // TORP0154 (concrete subclass omits DiscriminatorValue) & TORP0160 (type mismatch).
-            foreach (var subIdx in subIndices)
-            {
-                var sub = results[subIdx].Subclass!;
-
-                if (sub.IsAbstract)
-                {
-                    continue;
-                }
-
-                if (sub.DiscriminatorValue is not { } value)
-                {
-                    AddDiagnostic(
-                        added[subIdx],
-                        MappingDiagnostics.MissingDiscriminatorValue,
-                        results[subIdx].DeclarationSpan,
-                        sub.EntityDisplayName
-                    );
-
-                    rejected[subIdx] = true;
-                    hierarchyInvalid = true;
-
-                    continue;
-                }
-
-                if (value.ValueTypeIdentity != disc.TypeIdentity)
-                {
-                    AddDiagnostic(
-                        added[subIdx],
-                        MappingDiagnostics.InvalidDiscriminatorValue,
-                        value.Call ?? results[subIdx].DeclarationSpan,
-                        sub.EntityDisplayName,
-                        disc.TypeDisplay
-                    );
-
-                    rejected[subIdx] = true;
-                    hierarchyInvalid = true;
-                }
-            }
-
-            // TORP0161: duplicate DiscriminatorValue across concrete types in the hierarchy.
-            var discValues =
-                new List<(int ResultIndex, string EntityDisplay, DiscriminatorValueSpec Value)>();
-
-            if (!item.IsAbstract && rootMap.DiscriminatorValue is { } rootValue)
-            {
-                discValues.Add((i, rootMap.EntityDisplayName, rootValue));
-            }
-
-            foreach (var subIdx in subIndices)
-            {
-                if (
-                    !rejected[subIdx]
-                    && results[subIdx].Subclass
-                        is { IsAbstract: false, DiscriminatorValue: { } subValue } sub
-                )
-                {
-                    discValues.Add((subIdx, sub.EntityDisplayName, subValue));
-                }
-            }
-
-            foreach (
-                var group in discValues
-                    .GroupBy(entry => entry.Value.ConstantKey, StringComparer.Ordinal)
-                    .Where(group => group.Count() > 1)
+            if (
+                result.HierarchyRootIdentity is { } rootId
+                && result.Map is null
+                && result.Subclass is null
             )
             {
-                var entities = string.Join(
-                    ", ",
-                    group
-                        .Select(entry => entry.EntityDisplay)
-                        .OrderBy(name => name, StringComparer.Ordinal)
-                );
-
-                foreach (var entry in group)
-                {
-                    AddDiagnostic(
-                        added[entry.ResultIndex],
-                        MappingDiagnostics.DuplicateDiscriminatorValue,
-                        entry.Value.Call ?? results[entry.ResultIndex].DeclarationSpan,
-                        entry.Value.Display,
-                        rootMap.EntityDisplayName,
-                        entities
-                    );
-
-                    rejected[entry.ResultIndex] = true;
-                }
-
-                hierarchyInvalid = true;
-            }
-
-            // TORP0158: duplicate column names across discriminator, root, and subclasses (case-insensitive).
-            var columnClaims =
-                new List<(int ResultIndex, string ColumnName, string OwnerDisplay)>();
-
-            columnClaims.Add(
-                (i, disc.ColumnName, $"discriminator on '{rootMap.EntityDisplayName}'")
-            );
-
-            foreach (var column in rootMap.Columns)
-            {
-                columnClaims.Add((i, column.ColumnName, rootMap.EntityDisplayName));
-            }
-
-            foreach (var subIdx in subIndices)
-            {
-                var sub = results[subIdx].Subclass!;
-
-                foreach (var column in sub.Members.SelectMany(member => member.Columns))
-                {
-                    columnClaims.Add((subIdx, column.ColumnName, sub.EntityDisplayName));
-                }
-            }
-
-            foreach (
-                var group in columnClaims
-                    .GroupBy(claim => claim.ColumnName, StringComparer.OrdinalIgnoreCase)
-                    .Where(group => group.Select(claim => claim.ResultIndex).Distinct().Count() > 1)
-            )
-            {
-                var owners = string.Join(
-                    ", ",
-                    group
-                        .Select(claim => claim.OwnerDisplay)
-                        .Distinct(StringComparer.Ordinal)
-                        .OrderBy(name => name, StringComparer.Ordinal)
-                );
-
-                foreach (
-                    var subIdx in group
-                        .Select(claim => claim.ResultIndex)
-                        .Distinct()
-                        .Where(idx => idx != i)
-                )
-                {
-                    AddDiagnostic(
-                        added[subIdx],
-                        MappingDiagnostics.DuplicateHierarchyColumn,
-                        results[subIdx].DeclarationSpan,
-                        group.First().ColumnName,
-                        rootMap.EntityDisplayName,
-                        owners
-                    );
-
-                    rejected[subIdx] = true;
-                }
-
-                hierarchyInvalid = true;
-            }
-
-            // Per-inheritance-chain TORP0008 (siblings may reuse private member names like _code).
-            var subByEntity = subIndices.ToDictionary(
-                idx => results[idx].EntityIdentity,
-                idx => results[idx].Subclass!,
-                StringComparer.Ordinal
-            );
-
-            var indexByEntity = subIndices.ToDictionary(
-                idx => results[idx].EntityIdentity,
-                idx => idx,
-                StringComparer.Ordinal
-            );
-
-            foreach (var subIdx in subIndices)
-            {
-                if (rejected[subIdx])
-                {
-                    continue;
-                }
-
-                var sub = results[subIdx].Subclass!;
-                var chain = BuildChain(sub, parentBySub, subIndices, results, subByEntity);
-                var taggedNames = new List<(int OwnerIndex, string Name)>();
-
-                foreach (
-                    var name in rootMap
-                        .Members.SelectMany(member => member.AccessorNames)
-                        .Concat(
-                            rootMap.Collections.SelectMany(collection => collection.AccessorNames)
-                        )
-                )
-                {
-                    taggedNames.Add((i, name));
-                }
-
-                foreach (var node in chain)
-                {
-                    var nodeIdx = indexByEntity[node.EntityIdentity];
-
-                    foreach (
-                        var name in node
-                            .Members.SelectMany(member => member.AccessorNames)
-                            .Concat(
-                                node.Collections.SelectMany(collection => collection.AccessorNames)
-                            )
-                    )
-                    {
-                        taggedNames.Add((nodeIdx, name));
-                    }
-                }
-
-                foreach (
-                    var group in taggedNames
-                        .GroupBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
-                        .Where(group =>
-                            group.Any(entry => entry.OwnerIndex == subIdx)
-                            && group.Any(entry => entry.OwnerIndex != subIdx)
-                        )
-                )
-                {
-                    AddDiagnostic(
-                        added[subIdx],
-                        MappingDiagnostics.DuplicateMember,
-                        results[subIdx].DeclarationSpan,
-                        string.Join(", ", group.Select(entry => $"'{entry.Name}'"))
-                    );
-
-                    rejected[subIdx] = true;
-                    hierarchyInvalid = true;
-                }
-            }
-
-            if (hierarchyInvalid)
-            {
-                RejectHierarchy(i, subIndices, rejected);
-
-                continue;
-            }
-
-            // Finalize root and subclass maps with resolved hierarchy metadata.
-            var allColumns = EquatableArray.From(
-                columnClaims.Select(claim => claim.ColumnName).Distinct(StringComparer.Ordinal)
-            );
-
-            var allUnlent = EquatableArray.From(
-                rootMap
-                    .Members.Where(member => member.RefusesToLend)
-                    .Concat(
-                        subIndices.SelectMany(idx =>
-                            results[idx].Subclass!.Members.Where(member => member.RefusesToLend)
-                        )
-                    )
-                    .SelectMany(member => member.Columns)
-                    .Select(column => column.ColumnName)
-                    .Distinct(StringComparer.Ordinal)
-            );
-
-            var rootTarget = rootMap.AsTarget;
-
-            results[i] = item with
-            {
-                Map = rootMap with
-                {
-                    SubclassIdentities = EquatableArray.From(
-                        subIndices.Select(idx => results[idx].EntityIdentity)
-                    ),
-                },
-            };
-
-            foreach (var subIdx in subIndices)
-            {
-                var sub = results[subIdx].Subclass!;
-
-                results[subIdx] = results[subIdx] with
-                {
-                    Subclass = sub with
-                    {
-                        RootEntityIdentity = rootMap.EntityIdentity,
-                        RootEntityDisplayName = rootMap.EntityDisplayName,
-                        ParentEntityIdentity = parentBySub[subIdx],
-                        RootIdIdentity = rootTarget.IdIdentity,
-                        RootIdColumn = rootTarget.IdColumn,
-                        RootIdColumns = rootTarget.IdColumns,
-                        RootIdAccessor = rootTarget.IdAccessor,
-                        IsTenantScoped = rootTarget.IsTenantScoped,
-                        RootTenant = rootTarget.Tenant,
-                        RootPersistence = rootTarget.Persistence,
-                        RootIdDisplay = rootTarget.IdDisplay,
-                        HierarchyColumnNames = allColumns,
-                        RootLentColumns = rootTarget.LentColumns,
-                        HierarchyUnlentColumns = allUnlent,
-                    },
-                };
+                invalidatedRoots.Add(rootId);
             }
         }
 
-        var output = new MappingResult[results.Length];
-
-        for (var i = 0; i < results.Length; i++)
+        if (invalidatedRoots.Count == 0)
         {
-            var item = results[i];
-            var diagnostics =
-                added[i].Count == 0
-                    ? item.Diagnostics
-                    : EquatableArray.From(item.Diagnostics.Concat(added[i]));
+            return EquatableArray.From(resolved);
+        }
 
-            output[i] = rejected[i]
-                ? item with
-                {
-                    Map = null,
-                    Subclass = null,
-                    Diagnostics = diagnostics,
-                    OrphanAncestors = orphans[i],
-                }
-                : item with
-                {
-                    Diagnostics = diagnostics,
-                };
+        var output = new MappingResult[resolved.Length];
+
+        for (var i = 0; i < resolved.Length; i++)
+        {
+            var result = resolved[i];
+
+            output[i] =
+                result.HierarchyRootIdentity is { } rootId && invalidatedRoots.Contains(rootId)
+                    ? result with
+                    {
+                        Map = null,
+                        Subclass = null,
+                    }
+                    : result;
         }
 
         return EquatableArray.From(output);
@@ -635,7 +127,8 @@ internal static class HierarchyResolver
         foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols)
         {
             if (
-                assembly.Name.StartsWith("System", StringComparison.Ordinal)
+                assembly.Name == "System"
+                || assembly.Name.StartsWith("System.", StringComparison.Ordinal)
                 || assembly.Name == "mscorlib"
                 || assembly.Name == "netstandard"
                 || assembly.Name == "Torpor"
@@ -651,6 +144,817 @@ internal static class HierarchyResolver
         }
 
         return null;
+    }
+
+    private static void IndexMappings(ResolutionState state)
+    {
+        for (var i = 0; i < state.Results.Length; i++)
+        {
+            var item = state.Results[i];
+
+            if (item.IsSubclass)
+            {
+                AddIndex(state.SubclassesByEntity, item.EntityIdentity, i);
+
+                if (item.Subclass is null)
+                {
+                    state.Rejected[i] = true;
+                    state.RejectedSubclasses.Add(item.EntityIdentity);
+                }
+            }
+            else
+            {
+                AddIndex(state.ClassesByEntity, item.EntityIdentity, i);
+
+                if (item.Map is null)
+                {
+                    state.Rejected[i] = true;
+                    state.RejectedRoots.Add(item.EntityIdentity);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// TORP0156: entity has both <c>ClassMapping</c> and <c>SubclassMapping</c>, or multiple
+    /// <c>SubclassMapping</c> classes.
+    /// </summary>
+    private static void RejectDuplicateHierarchyMappings(ResolutionState state)
+    {
+        foreach (var pair in state.SubclassesByEntity)
+        {
+            var entityId = pair.Key;
+            var subIndices = pair.Value;
+            var hasClass = state.ClassesByEntity.TryGetValue(entityId, out var classIndices);
+
+            if (subIndices.Count <= 1 && !hasClass)
+            {
+                continue;
+            }
+
+            var involved = hasClass ? classIndices!.Concat(subIndices).ToList() : subIndices;
+
+            var names = string.Join(
+                ", ",
+                involved
+                    .Select(idx =>
+                        state.Results[idx].MappingMetadataName
+                        ?? state.Results[idx].MappingName
+                        ?? ""
+                    )
+                    .OrderBy(name => name, StringComparer.Ordinal)
+            );
+
+            var display = state.Results[involved[0]].EntityDisplayName ?? entityId;
+
+            foreach (var idx in involved)
+            {
+                AddDiagnostic(
+                    state.Added[idx],
+                    MappingDiagnostics.DuplicateHierarchyMapping,
+                    state.Results[idx].DeclarationSpan,
+                    display,
+                    names
+                );
+
+                state.Rejected[idx] = true;
+
+                if (state.Results[idx].IsSubclass)
+                {
+                    state.RejectedSubclasses.Add(state.Results[idx].EntityIdentity);
+                }
+                else
+                {
+                    state.RejectedRoots.Add(state.Results[idx].EntityIdentity);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Pass 2 (order-independent): walks every ancestor up to the nearest <c>ClassMapping</c> root,
+    /// checking every intermediate ancestor for rejections regardless of syntax-tree order.
+    /// </summary>
+    private static void AttachSubclasses(ResolutionState state)
+    {
+        for (var i = 0; i < state.Results.Length; i++)
+        {
+            var item = state.Results[i];
+
+            if (!item.IsSubclass || state.Rejected[i] || item.Subclass is not { } sub)
+            {
+                continue;
+            }
+
+            var matchedRootIndex = -1;
+            var matchedRejectedRoot = false;
+            var hasRejectedSubAncestor = false;
+            string? nearestParent = null;
+
+            foreach (var ancestor in sub.AncestorIdentities)
+            {
+                if (state.SubclassesByEntity.TryGetValue(ancestor, out var ancestorSubs))
+                {
+                    nearestParent ??= ancestor;
+
+                    if (ancestorSubs.Any(idx => state.RejectedSubclasses.Contains(ancestor)))
+                    {
+                        hasRejectedSubAncestor = true;
+                    }
+                }
+
+                if (state.ClassesByEntity.TryGetValue(ancestor, out var rootIndices))
+                {
+                    var isDuplicateRoot = rootIndices.Count > 1;
+
+                    if (
+                        isDuplicateRoot
+                        || rootIndices.Any(idx =>
+                            state.RejectedRoots.Contains(state.Results[idx].EntityIdentity)
+                        )
+                    )
+                    {
+                        matchedRejectedRoot = true;
+                        state.RootHasRejectedSubclass.Add(ancestor);
+                    }
+                    else
+                    {
+                        matchedRootIndex = rootIndices[0];
+                        nearestParent ??= state.Results[matchedRootIndex].EntityIdentity;
+                    }
+
+                    break;
+                }
+            }
+
+            if (matchedRejectedRoot)
+            {
+                state.Rejected[i] = true;
+                state.RejectedSubclasses.Add(sub.EntityIdentity);
+
+                continue;
+            }
+
+            if (matchedRootIndex < 0)
+            {
+                if (!hasRejectedSubAncestor)
+                {
+                    state.Orphans[i] = sub.AncestorIdentities;
+                }
+
+                state.Rejected[i] = true;
+                state.RejectedSubclasses.Add(sub.EntityIdentity);
+
+                continue;
+            }
+
+            if (hasRejectedSubAncestor)
+            {
+                state.RootHasRejectedSubclass.Add(state.Results[matchedRootIndex].EntityIdentity);
+                state.Rejected[i] = true;
+                state.RejectedSubclasses.Add(sub.EntityIdentity);
+
+                continue;
+            }
+
+            var rootMap = state.Results[matchedRootIndex].Map!;
+
+            if (rootMap.Discriminator is null)
+            {
+                AddDiagnostic(
+                    state.Added[i],
+                    MappingDiagnostics.SubclassRootHasNoDiscriminator,
+                    item.DeclarationSpan,
+                    sub.EntityDisplayName,
+                    rootMap.EntityDisplayName
+                );
+
+                state.Rejected[i] = true;
+                state.RejectedSubclasses.Add(sub.EntityIdentity);
+
+                continue;
+            }
+
+            state.ParentBySub[i] = nearestParent!;
+            state.HierarchyRootByIndex[i] = rootMap.EntityIdentity;
+
+            if (!state.AttachedByRoot.TryGetValue(matchedRootIndex, out var list))
+            {
+                state.AttachedByRoot[matchedRootIndex] = list = [];
+            }
+
+            list.Add(i);
+        }
+    }
+
+    private static void RecordRejectedSubclassAncestors(ResolutionState state)
+    {
+        for (var i = 0; i < state.Results.Length; i++)
+        {
+            var item = state.Results[i];
+
+            if (!item.IsSubclass || !state.Rejected[i] || item.AncestorIdentities.Count == 0)
+            {
+                continue;
+            }
+
+            foreach (var ancestor in item.AncestorIdentities)
+            {
+                if (state.ClassesByEntity.ContainsKey(ancestor))
+                {
+                    state.RootHasRejectedSubclass.Add(ancestor);
+
+                    break;
+                }
+            }
+        }
+    }
+
+    private static void ValidateHierarchies(ResolutionState state)
+    {
+        for (var i = 0; i < state.Results.Length; i++)
+        {
+            var item = state.Results[i];
+
+            if (item.IsSubclass || state.Rejected[i] || item.Map is not { IsTph: true } rootMap)
+            {
+                continue;
+            }
+
+            state.HierarchyRootByIndex[i] = rootMap.EntityIdentity;
+
+            // Leave duplicate ClassMapping<TRoot> entries intact so TORP0023 still reports on both.
+            if (state.ClassesByEntity[rootMap.EntityIdentity].Count > 1)
+            {
+                continue;
+            }
+
+            ValidateHierarchy(state, i, item, rootMap);
+        }
+    }
+
+    private static void ValidateHierarchy(
+        ResolutionState state,
+        int rootIndex,
+        MappingResult rootItem,
+        EntityMap rootMap
+    )
+    {
+        var subIndices = state.AttachedByRoot.TryGetValue(rootIndex, out var found)
+            ? found
+                .OrderBy(
+                    idx => state.Results[idx].Subclass!.MappingMetadataName,
+                    StringComparer.Ordinal
+                )
+                .ToList()
+            : [];
+
+        var disc = rootMap.Discriminator!;
+
+        if (!ValidateConcreteCount(state, rootIndex, rootItem, rootMap, subIndices))
+        {
+            RejectHierarchy(rootIndex, subIndices, state.Rejected);
+
+            return;
+        }
+
+        var invalid = false;
+
+        if (!rootItem.IsAbstract && rootMap.DiscriminatorValue is { } rootValue)
+        {
+            if (rootValue.ValueTypeIdentity != disc.TypeIdentity)
+            {
+                AddDiagnostic(
+                    state.Added[rootIndex],
+                    MappingDiagnostics.InvalidDiscriminatorValue,
+                    rootValue.Call ?? rootItem.DeclarationSpan,
+                    rootMap.EntityDisplayName,
+                    disc.TypeDisplay
+                );
+
+                invalid = true;
+            }
+        }
+
+        invalid |= !ValidateSubclassDiscriminatorValues(state, disc, subIndices);
+        invalid |= !ValidateDuplicateDiscriminatorValues(
+            state,
+            rootIndex,
+            rootItem,
+            rootMap,
+            subIndices
+        );
+
+        var columnClaims = CollectColumnClaims(state, rootIndex, rootMap, disc, subIndices);
+        invalid |= !ValidateDuplicateColumns(state, rootIndex, rootMap, columnClaims);
+
+        var subByEntity = subIndices.ToDictionary(
+            idx => state.Results[idx].EntityIdentity,
+            idx => state.Results[idx].Subclass!,
+            StringComparer.Ordinal
+        );
+        var indexByEntity = subIndices.ToDictionary(
+            idx => state.Results[idx].EntityIdentity,
+            idx => idx,
+            StringComparer.Ordinal
+        );
+
+        invalid |= !ValidateChainMemberNames(
+            state,
+            rootIndex,
+            rootMap,
+            subIndices,
+            subByEntity,
+            indexByEntity
+        );
+
+        if (invalid)
+        {
+            RejectHierarchy(rootIndex, subIndices, state.Rejected);
+
+            return;
+        }
+
+        ReportImmutableOrphanDeletions(state, rootMap, subIndices);
+        FinalizeHierarchy(
+            state,
+            rootIndex,
+            rootItem,
+            rootMap,
+            subIndices,
+            columnClaims,
+            subByEntity,
+            indexByEntity
+        );
+    }
+
+    private static bool ValidateConcreteCount(
+        ResolutionState state,
+        int rootIndex,
+        MappingResult rootItem,
+        EntityMap rootMap,
+        List<int> subIndices
+    )
+    {
+        var concreteCount =
+            (!rootItem.IsAbstract ? 1 : 0)
+            + subIndices.Count(idx => !state.Results[idx].IsAbstract);
+
+        if (concreteCount == 0)
+        {
+            if (!state.RootHasRejectedSubclass.Contains(rootMap.EntityIdentity))
+            {
+                AddDiagnostic(
+                    state.Added[rootIndex],
+                    MappingDiagnostics.HierarchyHasNoConcreteType,
+                    rootItem.DeclarationSpan,
+                    rootMap.EntityDisplayName
+                );
+            }
+
+            return false;
+        }
+
+        if (concreteCount > MaxConcreteTypes)
+        {
+            AddDiagnostic(
+                state.Added[rootIndex],
+                MappingDiagnostics.TooManyConcreteSubtypes,
+                rootItem.DeclarationSpan,
+                rootMap.EntityDisplayName,
+                concreteCount.ToString(CultureInfo.InvariantCulture)
+            );
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool ValidateSubclassDiscriminatorValues(
+        ResolutionState state,
+        DiscriminatorSpec disc,
+        List<int> subIndices
+    )
+    {
+        var valid = true;
+
+        foreach (var subIdx in subIndices)
+        {
+            var sub = state.Results[subIdx].Subclass!;
+
+            if (sub.IsAbstract)
+            {
+                continue;
+            }
+
+            if (sub.DiscriminatorValue is not { } value)
+            {
+                AddDiagnostic(
+                    state.Added[subIdx],
+                    MappingDiagnostics.MissingDiscriminatorValue,
+                    state.Results[subIdx].DeclarationSpan,
+                    sub.EntityDisplayName
+                );
+
+                state.Rejected[subIdx] = true;
+                valid = false;
+
+                continue;
+            }
+
+            if (value.ValueTypeIdentity != disc.TypeIdentity)
+            {
+                AddDiagnostic(
+                    state.Added[subIdx],
+                    MappingDiagnostics.InvalidDiscriminatorValue,
+                    value.Call ?? state.Results[subIdx].DeclarationSpan,
+                    sub.EntityDisplayName,
+                    disc.TypeDisplay
+                );
+
+                state.Rejected[subIdx] = true;
+                valid = false;
+            }
+        }
+
+        return valid;
+    }
+
+    private static bool ValidateDuplicateDiscriminatorValues(
+        ResolutionState state,
+        int rootIndex,
+        MappingResult rootItem,
+        EntityMap rootMap,
+        List<int> subIndices
+    )
+    {
+        var values =
+            new List<(int ResultIndex, string EntityDisplay, DiscriminatorValueSpec Value)>();
+
+        if (!rootItem.IsAbstract && rootMap.DiscriminatorValue is { } rootValue)
+        {
+            values.Add((rootIndex, rootMap.EntityDisplayName, rootValue));
+        }
+
+        foreach (var subIdx in subIndices)
+        {
+            if (
+                !state.Rejected[subIdx]
+                && state.Results[subIdx].Subclass
+                    is { IsAbstract: false, DiscriminatorValue: { } subValue } sub
+            )
+            {
+                values.Add((subIdx, sub.EntityDisplayName, subValue));
+            }
+        }
+
+        var valid = true;
+
+        foreach (
+            var group in values
+                .GroupBy(entry => entry.Value.ConstantKey, StringComparer.Ordinal)
+                .Where(group => group.Count() > 1)
+        )
+        {
+            var entities = string.Join(
+                ", ",
+                group
+                    .Select(entry => entry.EntityDisplay)
+                    .OrderBy(name => name, StringComparer.Ordinal)
+            );
+
+            foreach (var entry in group)
+            {
+                AddDiagnostic(
+                    state.Added[entry.ResultIndex],
+                    MappingDiagnostics.DuplicateDiscriminatorValue,
+                    entry.Value.Call ?? state.Results[entry.ResultIndex].DeclarationSpan,
+                    entry.Value.Display,
+                    rootMap.EntityDisplayName,
+                    entities
+                );
+
+                state.Rejected[entry.ResultIndex] = true;
+            }
+
+            valid = false;
+        }
+
+        return valid;
+    }
+
+    private static List<(
+        int ResultIndex,
+        string ColumnName,
+        string OwnerDisplay
+    )> CollectColumnClaims(
+        ResolutionState state,
+        int rootIndex,
+        EntityMap rootMap,
+        DiscriminatorSpec disc,
+        List<int> subIndices
+    )
+    {
+        var claims = new List<(int ResultIndex, string ColumnName, string OwnerDisplay)>
+        {
+            (rootIndex, disc.ColumnName, $"discriminator on '{rootMap.EntityDisplayName}'"),
+        };
+
+        foreach (var column in rootMap.Columns)
+        {
+            claims.Add((rootIndex, column.ColumnName, rootMap.EntityDisplayName));
+        }
+
+        foreach (var subIdx in subIndices)
+        {
+            var sub = state.Results[subIdx].Subclass!;
+
+            foreach (var column in sub.Members.SelectMany(member => member.Columns))
+            {
+                claims.Add((subIdx, column.ColumnName, sub.EntityDisplayName));
+            }
+        }
+
+        return claims;
+    }
+
+    private static bool ValidateDuplicateColumns(
+        ResolutionState state,
+        int rootIndex,
+        EntityMap rootMap,
+        List<(int ResultIndex, string ColumnName, string OwnerDisplay)> columnClaims
+    )
+    {
+        var valid = true;
+
+        foreach (
+            var group in columnClaims
+                .GroupBy(claim => claim.ColumnName, StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Select(claim => claim.ResultIndex).Distinct().Count() > 1)
+        )
+        {
+            var owners = string.Join(
+                ", ",
+                group
+                    .Select(claim => claim.OwnerDisplay)
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderBy(name => name, StringComparer.Ordinal)
+            );
+
+            foreach (
+                var subIdx in group
+                    .Select(claim => claim.ResultIndex)
+                    .Distinct()
+                    .Where(idx => idx != rootIndex)
+            )
+            {
+                AddDiagnostic(
+                    state.Added[subIdx],
+                    MappingDiagnostics.DuplicateHierarchyColumn,
+                    state.Results[subIdx].DeclarationSpan,
+                    group.First().ColumnName,
+                    rootMap.EntityDisplayName,
+                    owners
+                );
+
+                state.Rejected[subIdx] = true;
+            }
+
+            valid = false;
+        }
+
+        return valid;
+    }
+
+    private static bool ValidateChainMemberNames(
+        ResolutionState state,
+        int rootIndex,
+        EntityMap rootMap,
+        List<int> subIndices,
+        Dictionary<string, SubclassMap> subByEntity,
+        Dictionary<string, int> indexByEntity
+    )
+    {
+        var valid = true;
+
+        foreach (var subIdx in subIndices)
+        {
+            if (state.Rejected[subIdx])
+            {
+                continue;
+            }
+
+            var sub = state.Results[subIdx].Subclass!;
+            var chain = BuildChain(sub, state.ParentBySub, subByEntity, indexByEntity);
+            var taggedNames = new List<(int OwnerIndex, string Name)>();
+
+            foreach (
+                var name in rootMap
+                    .Members.SelectMany(member => member.AccessorNames)
+                    .Concat(rootMap.Collections.SelectMany(collection => collection.AccessorNames))
+            )
+            {
+                taggedNames.Add((rootIndex, name));
+            }
+
+            foreach (var node in chain)
+            {
+                var nodeIdx = indexByEntity[node.EntityIdentity];
+
+                foreach (
+                    var name in node
+                        .Members.SelectMany(member => member.AccessorNames)
+                        .Concat(node.Collections.SelectMany(collection => collection.AccessorNames))
+                )
+                {
+                    taggedNames.Add((nodeIdx, name));
+                }
+            }
+
+            foreach (
+                var group in taggedNames
+                    .GroupBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
+                    .Where(group =>
+                        group.Any(entry => entry.OwnerIndex == subIdx)
+                        && group.Any(entry => entry.OwnerIndex != subIdx)
+                    )
+            )
+            {
+                AddDiagnostic(
+                    state.Added[subIdx],
+                    MappingDiagnostics.DuplicateMember,
+                    state.Results[subIdx].DeclarationSpan,
+                    string.Join(", ", group.Select(entry => $"'{entry.Name}'"))
+                );
+
+                state.Rejected[subIdx] = true;
+                valid = false;
+            }
+        }
+
+        return valid;
+    }
+
+    private static void ReportImmutableOrphanDeletions(
+        ResolutionState state,
+        EntityMap rootMap,
+        List<int> subIndices
+    )
+    {
+        if (rootMap.IsMutable)
+        {
+            return;
+        }
+
+        foreach (var subIdx in subIndices)
+        {
+            var sub = state.Results[subIdx].Subclass!;
+
+            foreach (var entry in sub.OrphanDeletingCollections)
+            {
+                AddDiagnostic(
+                    state.Added[subIdx],
+                    MappingDiagnostics.ImmutableOrphanDeletion,
+                    entry.Call ?? state.Results[subIdx].DeclarationSpan,
+                    sub.EntityName,
+                    entry.FieldName
+                );
+            }
+        }
+    }
+
+    private static void FinalizeHierarchy(
+        ResolutionState state,
+        int rootIndex,
+        MappingResult rootItem,
+        EntityMap rootMap,
+        List<int> subIndices,
+        List<(int ResultIndex, string ColumnName, string OwnerDisplay)> columnClaims,
+        Dictionary<string, SubclassMap> subByEntity,
+        Dictionary<string, int> indexByEntity
+    )
+    {
+        var allColumns = EquatableArray.From(
+            columnClaims.Select(claim => claim.ColumnName).Distinct(StringComparer.Ordinal)
+        );
+
+        var allUnlent = EquatableArray.From(
+            rootMap
+                .Members.Where(member => member.RefusesToLend)
+                .Concat(
+                    subIndices.SelectMany(idx =>
+                        state.Results[idx].Subclass!.Members.Where(member => member.RefusesToLend)
+                    )
+                )
+                .SelectMany(member => member.Columns)
+                .Select(column => column.ColumnName)
+                .Distinct(StringComparer.Ordinal)
+        );
+
+        var allReferences = EquatableArray.From(
+            rootMap
+                .References.Select(member => member.Reference!.TargetIdentity)
+                .Concat(
+                    subIndices.SelectMany(idx =>
+                        state
+                            .Results[idx]
+                            .Subclass!.References.Select(member => member.Reference!.TargetIdentity)
+                    )
+                )
+                .Distinct(StringComparer.Ordinal)
+        );
+
+        var finalizedRoot = rootMap with
+        {
+            SubclassIdentities = EquatableArray.From(
+                subIndices.Select(idx => state.Results[idx].EntityIdentity)
+            ),
+            HierarchyColumnNames = allColumns,
+            HierarchyUnlentColumns = allUnlent,
+            HierarchyReferences = allReferences,
+        };
+
+        var rootTarget = finalizedRoot.AsTarget;
+        var hasComponentId = finalizedRoot.Identity.Kind == MemberKind.ComponentId;
+
+        state.Results[rootIndex] = rootItem with { Map = finalizedRoot };
+
+        foreach (var subIdx in subIndices)
+        {
+            var sub = state.Results[subIdx].Subclass!;
+            var chain = BuildChain(sub, state.ParentBySub, subByEntity, indexByEntity);
+
+            var ancestorMembers = EquatableArray.From(
+                finalizedRoot.Members.Concat(chain.Take(chain.Count - 1).SelectMany(s => s.Members))
+            );
+            var ancestorCollections = EquatableArray.From(
+                finalizedRoot.Collections.Concat(
+                    chain.Take(chain.Count - 1).SelectMany(s => s.Collections)
+                )
+            );
+
+            var rootInfo = new HierarchyRoot(
+                finalizedRoot.EntityIdentity,
+                finalizedRoot.EntityDisplayName,
+                rootTarget.IdIdentity,
+                rootTarget.IdColumn,
+                rootTarget.IdColumns,
+                rootTarget.IdAccessor,
+                rootTarget.IsTenantScoped,
+                rootTarget.Tenant,
+                rootTarget.Persistence,
+                rootTarget.IdDisplay,
+                allColumns,
+                rootTarget.LentColumns,
+                allUnlent,
+                allReferences,
+                ancestorMembers,
+                ancestorCollections,
+                finalizedRoot.IsMutable,
+                hasComponentId
+            );
+
+            state.Results[subIdx] = state.Results[subIdx] with
+            {
+                Subclass = sub with
+                {
+                    ParentEntityIdentity = state.ParentBySub[subIdx],
+                    Root = rootInfo,
+                },
+            };
+        }
+    }
+
+    private static EquatableArray<MappingResult> BuildOutput(ResolutionState state)
+    {
+        var output = new MappingResult[state.Results.Length];
+
+        for (var i = 0; i < state.Results.Length; i++)
+        {
+            var item = state.Results[i];
+            var diagnostics =
+                state.Added[i].Count == 0
+                    ? item.Diagnostics
+                    : EquatableArray.From(item.Diagnostics.Concat(state.Added[i]));
+
+            output[i] = state.Rejected[i]
+                ? item with
+                {
+                    Map = null,
+                    Subclass = null,
+                    Diagnostics = diagnostics,
+                    OrphanAncestors = state.Orphans[i],
+                    HierarchyRootIdentity = state.HierarchyRootByIndex[i],
+                }
+                : item with
+                {
+                    Diagnostics = diagnostics,
+                    HierarchyRootIdentity = state.HierarchyRootByIndex[i],
+                };
+        }
+
+        return EquatableArray.From(output);
     }
 
     private static string? FindInNamespace(INamespaceSymbol @namespace, HashSet<string> ancestors)
@@ -685,17 +989,10 @@ internal static class HierarchyResolver
     private static List<SubclassMap> BuildChain(
         SubclassMap leaf,
         Dictionary<int, string> parentBySub,
-        List<int> subIndices,
-        MappingResult[] results,
-        Dictionary<string, SubclassMap> subByEntity
+        Dictionary<string, SubclassMap> subByEntity,
+        Dictionary<string, int> indexByEntity
     )
     {
-        var indexByEntity = subIndices.ToDictionary(
-            idx => results[idx].EntityIdentity,
-            idx => idx,
-            StringComparer.Ordinal
-        );
-
         var chain = new List<SubclassMap>();
         var current = leaf;
 
@@ -749,4 +1046,34 @@ internal static class HierarchyResolver
         diagnostics.Add(
             PipelineDiagnostic.OfSpan(descriptor, span, EquatableArray.From(arguments))
         );
+
+    private sealed class ResolutionState(MappingResult[] results)
+    {
+        public MappingResult[] Results { get; } = results;
+
+        public List<PipelineDiagnostic>[] Added { get; } =
+        [.. results.Select(_ => new List<PipelineDiagnostic>())];
+
+        public bool[] Rejected { get; } = new bool[results.Length];
+
+        public EquatableArray<string>[] Orphans { get; } =
+            new EquatableArray<string>[results.Length];
+
+        public string?[] HierarchyRootByIndex { get; } = new string?[results.Length];
+
+        public Dictionary<string, List<int>> ClassesByEntity { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, List<int>> SubclassesByEntity { get; } =
+            new(StringComparer.Ordinal);
+
+        public HashSet<string> RejectedRoots { get; } = new(StringComparer.Ordinal);
+
+        public HashSet<string> RejectedSubclasses { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<int, List<int>> AttachedByRoot { get; } = [];
+
+        public Dictionary<int, string> ParentBySub { get; } = [];
+
+        public HashSet<string> RootHasRejectedSubclass { get; } = new(StringComparer.Ordinal);
+    }
 }

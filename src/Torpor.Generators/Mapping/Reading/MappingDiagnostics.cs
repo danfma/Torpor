@@ -712,7 +712,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor SubclassRootNotMapped = new(
         "TORP0150",
         "Subclass mapping has no mapped root",
-        "The subclass mapping of '{0}' has no ClassMapping ancestor in this assembly; map its base class with ClassMapping<TRoot>",
+        "'{0}' has no ClassMapping ancestor in this assembly; map its base class",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -775,7 +775,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor RootOnlySettingOnSubclass = new(
         "TORP0157",
         "Subclass mapping calls a root-only setting",
-        "SubclassMapping<{0}> cannot call '{1}'; declare table, identity, version, tenant, mutability, and discriminator on the root ClassMapping",
+        "SubclassMapping<{0}> cannot call '{1}'; declare it on the root ClassMapping",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -784,7 +784,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor DuplicateHierarchyColumn = new(
         "TORP0158",
         "Duplicate column in TPH hierarchy",
-        "Column '{0}' is declared more than once in the TPH hierarchy rooted at '{1}' ({2}); names are compared ignoring letter case",
+        "Column '{0}' is duplicated in hierarchy '{1}' ({2}), ignoring letter case",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -793,7 +793,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor MultipleKeyOwningEdgesInHierarchy = new(
         "TORP0159",
         "Hierarchy has more than one key-owning collection",
-        "The key-owning collection '{0}' targets '{1}', whose TPH hierarchy rooted at '{2}' already has another key-owning OneToMany collection",
+        "Collection '{0}' targets '{1}'; hierarchy '{2}' already has a key-owning OneToMany",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -820,7 +820,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor HierarchyHasNoConcreteType = new(
         "TORP0162",
         "TPH hierarchy has no concrete mapped type",
-        "The TPH hierarchy rooted at '{0}' has no concrete mapped type; map at least one concrete subclass",
+        "Hierarchy rooted at '{0}' has no concrete mapped type; map a concrete subclass",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
