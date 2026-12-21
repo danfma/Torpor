@@ -303,6 +303,7 @@ public sealed class ElementCollectionsReference(ElementCollectionsDatabase datab
 
             await Assert.That(log.IndexOf("select", variant.TagsTable)).IsEqualTo(-1);
             await Assert.That(log.IndexOf("delete", variant.TagsTable)).IsGreaterThanOrEqualTo(0);
+
             await Assert
                 .That(log.IndexOf("delete", variant.OrderTable))
                 .IsGreaterThan(log.IndexOf("delete", variant.TagsTable));

@@ -651,9 +651,11 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
   - `AddEntity<TSub>()` requires the discriminator column in the result set, checks the
     discriminator **before** mutating tracker state, and throws `WrongClassException` if any
     returned row's discriminator is not in `TSub`'s concrete subtree (NHibernate 5.7.1 instead
-    hydrates the requested subtype with `null` sibling columns when cold — **pinned** in
-    `InheritanceReference.AddEntityWrongSubtypeRowHydratesRequestedSubtypeWhenCold`). It never
-    silently drops rows.
+    hydrates the requested subtype with `null` sibling columns when cold, and throws
+    `WrongClassException` when warm with a different subtype tracked for both `force=false` and
+    `force=true` — **pinned** in
+    `InheritanceReference.AddEntityWrongSubtypeRowHydratesRequestedSubtypeWhenCold` and
+    `AddEntityWrongSubtypeRowThrowsWrongClassWhenWarm`). It never silently drops rows.
   - `<RootStem>Columns.All()` / `All(alias)` and `<SubStem>Columns.All()` / `All(alias)` emit
     the full root shape column list in v1 (see Question 9).
 - **`IStatelessSession.Query<T>()` and `AddEntity<T>()`:** apply the exact same parameterized

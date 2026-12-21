@@ -909,8 +909,9 @@ runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
      remove+promote+re-add, RLS/tenancy, implicit transaction rollback), plus Native AOT publish
      (`aot-spikes` / scenarios, zero trim/AOT warnings).
 4. **Slice 4 — Schema validation (ADR-0029) and docs:**
-   - Join-table entries in `CompiledCatalog.NamedSchemas()` and `ExpectedTables()`; optional
-     `SchemaComparer` FK/PK/unique check if Open question 9 approves it.
+   - Join-table entries in `CompiledCatalog.NamedSchemas()` and `ExpectedTables()`. Per accepted
+     Question 9, PK/unique/FK reading (`contype IN ('p', 'u', 'f')`) is deferred to a separate
+     ADR-0029 amendment.
    - Update `docs/guide/mapping.md`, `docs/guide/diagnostics-reference.md`, and
      `docs/specification.md` (with `DiagnosticsReferenceTests` green).
 5. **Slice 5 (optional, benchmark-gated) — Coalesced `unnest` join writes:**

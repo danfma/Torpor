@@ -266,10 +266,23 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             tx.Commit();
 
             await Assert.That(course.Version).IsEqualTo(1);
+
             await Assert
                 .That(log.IndexOf("update", CourseTagVariant.NoOptLock.CourseTable))
                 .IsEqualTo(-1);
+
+            var nlDelete = log.IndexOf("delete", CourseTagVariant.NoOptLock.JoinTable);
+            var nlInsert = log.IndexOf("insert into", CourseTagVariant.NoOptLock.JoinTable);
+
+            await Assert.That(nlDelete).IsGreaterThanOrEqualTo(0);
+            await Assert.That(nlInsert).IsGreaterThan(nlDelete);
         }
+
+        await Assert
+            .That(
+                await database.JoinRowCountAsync(CourseTagVariant.NoOptLock.JoinTable, nlCourseId)
+            )
+            .IsEqualTo(3);
     }
 
     [Test]

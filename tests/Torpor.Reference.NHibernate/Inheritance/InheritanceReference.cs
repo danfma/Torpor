@@ -316,9 +316,11 @@ public sealed class InheritanceReference(InheritanceDatabase database)
                     ["CardPayment", "CreditCardPayment", "WirePayment"],
                     CollectionOrdering.Matching
                 );
+
             await Assert
                 .That(cardTypes)
                 .IsEquivalentTo(["CardPayment", "CreditCardPayment"], CollectionOrdering.Matching);
+
             await Assert.That(allWhere).Contains("in ('credit_card', 'card', 'wire')");
             await Assert.That(cardWhere).Contains("in ('card', 'credit_card')");
         }

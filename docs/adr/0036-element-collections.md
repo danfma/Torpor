@@ -115,10 +115,11 @@ collections fit or diverge from entity collections:
   clear when `_hasCollections` is true.
 - **`CollectionBatchQuery`** (`src/Torpor/Sessions/Queries/CollectionBatchQuery.cs:L42-L408`):
   static helper whose executor interfaces (`lines 18-35`) and generic methods/executor
-  (`lines 79-212, 299-364, 382-408`) constrain `where TChild : class` and `IEntityRows<TChild>`. It
-  calls `new KeyCollector(binder, request.ForeignKey.Count)` (line `262`) without enabling
-  `allowDatabaseTypes` on `KeyCollector` (`src/Torpor/Sessions/Loading/KeyCollector.cs:L32-L42`,
-  which also throws if `width == 1 && allowDatabaseTypes`). `CollectionBatchRequest`
+  (`lines 79-212, 299-364, 382-408`) constrain `where TChild : class` and `IEntityRows<TChild>`.
+  `PrepareBatch` already passes `request.AllowDatabaseTypes` to `new KeyCollector(binder,
+  request.ForeignKey.Count, request.AllowDatabaseTypes)` (`L262-L266`), while `KeyCollector`
+  (`src/Torpor/Sessions/Loading/KeyCollector.cs:L32-L42`) still throws if
+  `width == 1 && allowDatabaseTypes`. `CollectionBatchRequest`
   (`src/Torpor/Sessions/Loading/CollectionBatchRequest.cs:L23-L36`) carries
   `bool AllowDatabaseTypes = false` (`L30`).
 - **`EntityStatements`** (`src/Torpor/Sessions/EntityStatements.cs:L47-L293`) and
@@ -455,14 +456,12 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
   `SetReadOnly(owner, true)` during step 1 or step 3 cannot emit element writes for an owner that
   became read-only mid-flush.
 - `ElementCollectionWriteSource.ReturnsVersion(WriteKind)` always returns `false`.
-- `ElementCollectionWriteSource.AcceptWrites()` and `RejectWrites()` run outside
-  `EntityTracker.AcceptWrites`'s `_pendingWrites > 0` guard
-  (`src/Torpor/Sessions/Tracking/EntityTracker.cs:L1818`), so a flush carrying only
-  element-collection writes still settles them. `AcceptWrites()` clears the work lists and updates
-  every touched bag (`_modified = false`, `_storedRows = items.Count > 0 ? NonEmpty : Empty` for
-  non-removed initialized owners). `CollectionCascadePass.Accepted()` (via `_touched`, matching
-  `PersistentBag`) settles every touched bag — including empty bags on `EntityOrigin.Added` owners
-  that emitted `0` commands.
+- Settlement is centralized exclusively in `CollectionCascadePass` (`Accepted`, `Rejected`,
+  `Clear`, and catch paths calling `_trackers.AcceptElementWrites()` /
+  `_trackers.RejectElementWrites()`, backed by `ElementCollectionWriteSource._pendingBags`; no
+  redundant calls remain in `EntityTracker.AcceptWrites` / `RejectWrites`). That settles every
+  touched bag — including empty bags on `EntityOrigin.Added` owners that emitted `0` commands —
+  even when `_pendingWrites == 0`.
 - `ElementCollectionWriteSource.RejectWrites()` clears its work lists only, preserving every bag's
   `_modified` and `_storedRows`.
 
@@ -579,19 +578,17 @@ eager-load API accepts them uniformly:
 
 At `72d3fbb`, `EntityStatementSyntax.SelectByKeys(IReadOnlyList<ColumnDefinition>?)`
 (`EntityStatementSyntax.cs:L128-L144`) passes `KeyValueTypes(_shape, definitions)`
-(`EntityStatementSyntax.cs:L546-L570`) to `KeyPredicate.In` (`KeyPredicate.cs:L36-L60`), but
+(`EntityStatementSyntax.cs:L546-L570`) to `KeyPredicate.In` (`KeyPredicate.cs:L36-L60`), while
 `SelectByColumnsIn(KeyColumns)` (`EntityStatementSyntax.cs:L112-L117`) and
-`EntityStatements.RenderCollections` (`EntityStatements.cs:L226-L242`) do not pass `valueTypes`,
-and `CollectionBatchQuery.PrepareBatch` (`CollectionBatchQuery.cs:L262`) constructs `KeyCollector`
-without `allowDatabaseTypes`.
+`EntityStatements.RenderCollections` (`EntityStatements.cs:L226-L242`) did not pass `valueTypes`.
+`CollectionBatchQuery.PrepareBatch` already passes `request.AllowDatabaseTypes` to `KeyCollector`
+(`CollectionBatchQuery.cs:L262-L266`).
 
 Reuse `bool AllowDatabaseTypes = false` on `CollectionBatchRequest`
 (`CollectionBatchRequest.cs:L30`), sourced from `ownerStatements.HasDatabaseTypedKeys`
 (`EntityStatements.cs:L94`, always `false` when `width == 1` — preserving `KeyCollector`'s guard
 at `KeyCollector.cs:L37-L42`).
-Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch. A parallel follow-up
-branch is fixing the composite `AsNativeEnum` gap in `CollectionBatchQuery` for entity
-collections; Slice 4 reuses or completes that shared plumbing for element collections.
+Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch.
 
 ### 6. Multi-tenancy, schema validation, layers, and Native AOT
 
