@@ -21,18 +21,24 @@ internal sealed record MappingRegistry(
     /// <summary>Whether <c>AddTo</c> can be emitted: no entity is registered twice.</summary>
     public bool CanRegister => Duplicates.Count == 0;
 
-    /// <summary>Orders the entries by persistence type and finds the duplicates among them.</summary>
+    /// <summary>
+    /// Orders the entries by persistence type and finds duplicate entities across all entries
+    /// (including TPH roots for <c>TORP0023</c>), while excluding TPH roots from emitted registry
+    /// entries until Slices 2/3.
+    /// </summary>
     public static MappingRegistry Of(IEnumerable<RegistryEntry> entries)
     {
         var ordered = entries.OrderBy(entry => entry.Persistence, StringComparer.Ordinal).ToList();
+        var duplicates = DuplicateMapping.In(ordered);
+        var emittable = ordered.Where(entry => !entry.IsTph).ToList();
 
-        var conversions = ordered.SelectMany(entry => entry.ValueConversions).Distinct();
-        var components = ordered.SelectMany(entry => entry.ComponentTypes).Distinct();
-        var statements = ordered.SelectMany(entry => entry.RegistrationStatements).Distinct();
+        var conversions = emittable.SelectMany(entry => entry.ValueConversions).Distinct();
+        var components = emittable.SelectMany(entry => entry.ComponentTypes).Distinct();
+        var statements = emittable.SelectMany(entry => entry.RegistrationStatements).Distinct();
 
         return new MappingRegistry(
-            EquatableArray.From(ordered),
-            DuplicateMapping.In(ordered),
+            EquatableArray.From(emittable),
+            duplicates,
             EquatableArray.From(conversions),
             EquatableArray.From(components),
             EquatableArray.From(statements)

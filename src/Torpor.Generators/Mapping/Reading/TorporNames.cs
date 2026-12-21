@@ -13,6 +13,12 @@ internal static class TorporNames
 
     public const string Table = "Table";
 
+    public const string Discriminator = "Discriminator";
+
+    public const string DiscriminatorValue = "DiscriminatorValue";
+
+    public const string ValueParameter = "value";
+
     public const string Mutable = "Mutable";
 
     public const string Id = "Id";
@@ -98,6 +104,12 @@ internal static class TorporNames
     public static bool IsClassMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "ClassMapping`1");
 
+    public static bool IsSubclassMapping(INamedTypeSymbol type) =>
+        IsMappingType(type, "SubclassMapping`1");
+
+    public static bool IsDiscriminatorMapping(INamedTypeSymbol type) =>
+        IsMappingType(type, "DiscriminatorMapping`1");
+
     public static bool IsComponentMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "ComponentMapping`1");
 
@@ -126,9 +138,10 @@ internal static class TorporNames
     public static bool IsOneToManyMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "OneToManyMapping`1");
 
-    /// <summary>Whether a method is one the chain of a column, a reference or a collection can continue with.</summary>
+    /// <summary>Whether a method is one the chain of a column, a discriminator, a reference or a collection can continue with.</summary>
     public static bool IsColumnModifier(INamedTypeSymbol type) =>
         IsColumnMapping(type)
+        || IsDiscriminatorMapping(type)
         || IsVersionMapping(type)
         || IsNullableColumnConversion(type)
         || IsJsonbColumnMapping(type)

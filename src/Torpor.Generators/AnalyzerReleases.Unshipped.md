@@ -115,3 +115,19 @@ TORP0122 | Torpor.Mapping | Error | Invalid version converter provider type
 TORP0123 | Torpor.Mapping | Error | Converted version is not a struct
 TORP0135 | Torpor.Mapping | Error | The Mutable call cannot be read
 TORP0136 | Torpor.Mapping | Warning | An immutable entity's collection never deletes orphans
+TORP0150 | Torpor.Mapping | Error | Subclass mapping has no mapped root
+TORP0151 | Torpor.Mapping | Error | Hierarchy root has no discriminator
+TORP0152 | Torpor.Mapping | Error | Unsupported discriminator type
+TORP0153 | Torpor.Mapping | Error | Subclass mapping lives in another assembly
+TORP0154 | Torpor.Mapping | Error | Concrete hierarchy type omits DiscriminatorValue
+TORP0155 | Torpor.Mapping | Error | Abstract hierarchy type calls DiscriminatorValue
+TORP0156 | Torpor.Mapping | Error | Entity has conflicting hierarchy mappings
+TORP0157 | Torpor.Mapping | Error | Subclass mapping calls a root-only setting
+TORP0158 | Torpor.Mapping | Error | Duplicate column in TPH hierarchy
+TORP0159 | Torpor.Mapping | Error | Hierarchy has more than one key-owning collection
+TORP0160 | Torpor.Mapping | Error | Invalid discriminator value
+TORP0161 | Torpor.Mapping | Error | Duplicate discriminator value
+TORP0162 | Torpor.Mapping | Error | TPH hierarchy has no concrete mapped type
+TORP0163 | Torpor.Mapping | Error | TPH hierarchy exceeds 255 concrete types
+TORP0164 | Torpor.Mapping | Error | Repeated discriminator setting
+TORP0165 | Torpor.Mapping | Error | Invalid discriminator enum storage

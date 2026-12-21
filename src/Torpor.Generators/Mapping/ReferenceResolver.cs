@@ -29,11 +29,128 @@ internal static class ReferenceResolver
         ReferenceTypeModel referenceType
     )
     {
-        if (result.Map is not { } map || !(map.HasReferences || map.HasCollections))
+        if (result.Map is { } map && (map.HasReferences || map.HasCollections))
         {
-            return result;
+            return ResolveEntity(result, map, entities, referenceType);
         }
 
+        if (result.Subclass is { } sub && (sub.HasReferences || sub.HasCollections))
+        {
+            return ResolveSubclass(result, sub, entities, referenceType);
+        }
+
+        return result;
+    }
+
+    private static MappingResult ResolveEntity(
+        MappingResult result,
+        EntityMap map,
+        MappedEntities entities,
+        ReferenceTypeModel referenceType
+    )
+    {
+        var subject = new Subject(
+            map.EntityIdentity,
+            map.EntityDisplayName,
+            map.Tenant,
+            map.Identity.Columns,
+            [
+                .. map
+                    .Members.Where(other => other.LendsItsColumns)
+                    .SelectMany(other => other.Columns),
+            ]
+        );
+
+        var (members, collections, diagnostics) = ResolveMembers(
+            subject,
+            map.Members,
+            map.Collections,
+            entities,
+            referenceType
+        );
+
+        var resolved =
+            members is null || collections is null
+                ? null
+                : map with
+                {
+                    Members = members.Value,
+                    Collections = collections.Value,
+                };
+
+        if (resolved is not null && CompositeNameConflicts(resolved, diagnostics))
+        {
+            resolved = null;
+        }
+
+        var all = EquatableArray.From(result.Diagnostics.Concat(diagnostics));
+
+        return result with
+        {
+            Map = resolved,
+            Diagnostics = all,
+        };
+    }
+
+    private static MappingResult ResolveSubclass(
+        MappingResult result,
+        SubclassMap sub,
+        MappedEntities entities,
+        ReferenceTypeModel referenceType
+    )
+    {
+        var root = sub.Root!;
+        var subject = new Subject(
+            sub.EntityIdentity,
+            sub.EntityDisplayName,
+            root.Tenant,
+            root.IdColumns,
+            [.. root.LentColumns]
+        );
+
+        var (members, collections, diagnostics) = ResolveMembers(
+            subject,
+            sub.Members,
+            sub.Collections,
+            entities,
+            referenceType
+        );
+
+        var resolved =
+            members is null || collections is null
+                ? null
+                : sub with
+                {
+                    Members = members.Value,
+                    Collections = collections.Value,
+                };
+
+        if (resolved is not null && CompositeNameConflicts(resolved, diagnostics))
+        {
+            resolved = null;
+        }
+
+        var all = EquatableArray.From(result.Diagnostics.Concat(diagnostics));
+
+        return result with
+        {
+            Subclass = resolved,
+            Diagnostics = all,
+        };
+    }
+
+    private static (
+        EquatableArray<MemberMap>? Members,
+        EquatableArray<CollectionMap>? Collections,
+        List<PipelineDiagnostic> Diagnostics
+    ) ResolveMembers(
+        Subject subject,
+        EquatableArray<MemberMap> sourceMembers,
+        EquatableArray<CollectionMap> sourceCollections,
+        MappedEntities entities,
+        ReferenceTypeModel referenceType
+    )
+    {
         var diagnostics = new List<PipelineDiagnostic>();
         var known = new Dictionary<string, ReferenceTarget>();
 
@@ -49,19 +166,19 @@ internal static class ReferenceResolver
         var rejected = new HashSet<string>(entities.Rejected);
         var owners = KeyOwners(known);
 
-        var members = map
-            .Members.Select(member =>
+        var members = sourceMembers
+            .Select(member =>
                 member.IsReference
-                    ? Resolved(member, map, known, owners, rejected, referenceType, diagnostics)
+                    ? Resolved(member, subject, known, owners, rejected, referenceType, diagnostics)
                     : member
             )
             .ToList();
 
-        var collections = map
-            .Collections.Select(collection =>
+        var collections = sourceCollections
+            .Select(collection =>
                 ResolvedCollection(
                     collection,
-                    map,
+                    subject,
                     known,
                     owners,
                     rejected,
@@ -71,24 +188,22 @@ internal static class ReferenceResolver
             )
             .ToList();
 
-        var resolved =
-            members.Contains(null) || collections.Contains(null)
-                ? null
-                : map with
-                {
-                    Members = EquatableArray.From(members.OfType<MemberMap>()),
-                    Collections = EquatableArray.From(collections.OfType<CollectionMap>()),
-                };
-
-        if (resolved is not null && CompositeNameConflicts(resolved, diagnostics))
-        {
-            resolved = null;
-        }
-
-        var all = EquatableArray.From(result.Diagnostics.Concat(diagnostics));
-
-        return new MappingResult(resolved, all, result.EntityIdentity);
+        return members.Contains(null) || collections.Contains(null)
+            ? (null, null, diagnostics)
+            : (
+                EquatableArray.From(members.OfType<MemberMap>()),
+                EquatableArray.From(collections.OfType<CollectionMap>()),
+                diagnostics
+            );
     }
+
+    private sealed record Subject(
+        string EntityIdentity,
+        string EntityDisplayName,
+        MemberMap? Tenant,
+        EquatableArray<MappedColumn> IdentityColumns,
+        IReadOnlyList<MappedColumn> LentColumns
+    );
 
     /// <summary>
     /// The generated names of composite references' leaves (ADR-0026), which only the resolution
@@ -96,16 +211,67 @@ internal static class ReferenceResolver
     /// accessor (TORP0008) must not collide with another. Reported on the reference.
     /// </summary>
     /// <returns><see langword="true"/> when one is reported.</returns>
-    private static bool CompositeNameConflicts(EntityMap map, List<PipelineDiagnostic> diagnostics)
+    private static bool CompositeNameConflicts(
+        EntityMap map,
+        List<PipelineDiagnostic> diagnostics
+    ) =>
+        CompositeNameConflicts(
+            map.TypeStem,
+            map.Identity.Kind == MemberKind.ComponentId,
+            map.CriteriaType,
+            map.Members,
+            map.Collections,
+            map.CriteriaColumns,
+            diagnostics
+        );
+
+    private static bool CompositeNameConflicts(
+        SubclassMap sub,
+        List<PipelineDiagnostic> diagnostics
+    )
     {
-        if (!map.Members.Any(GeneratedNameConflicts.IsComposite))
+        var root = sub.Root!;
+        var chainMembers = EquatableArray.From(root.AncestorMembers.Concat(sub.Members));
+        var chainCollections = EquatableArray.From(
+            root.AncestorCollections.Concat(sub.Collections)
+        );
+
+        return CompositeNameConflicts(
+            sub.TypeStem,
+            root.HasComponentId,
+            sub.CriteriaType,
+            chainMembers,
+            chainCollections,
+            SubclassMap.CriteriaColumnsOf(chainMembers),
+            diagnostics
+        );
+    }
+
+    private static bool CompositeNameConflicts(
+        string typeStem,
+        bool hasComponentId,
+        string criteriaType,
+        EquatableArray<MemberMap> members,
+        EquatableArray<CollectionMap> collections,
+        EquatableArray<CriteriaColumn> criteriaColumns,
+        List<PipelineDiagnostic> diagnostics
+    )
+    {
+        if (!members.Any(GeneratedNameConflicts.IsComposite))
         {
             return false;
         }
 
         var reported = false;
 
-        foreach (var conflict in GeneratedNameConflicts.Criteria(map))
+        foreach (
+            var conflict in GeneratedNameConflicts.Criteria(
+                typeStem,
+                hasComponentId,
+                criteriaType,
+                criteriaColumns
+            )
+        )
         {
             var composite =
                 GeneratedNameConflicts.IsComposite(conflict.Member) ? conflict.Member
@@ -128,7 +294,7 @@ internal static class ReferenceResolver
             reported = true;
         }
 
-        foreach (var conflict in GeneratedNameConflicts.Accessors(map.Members, map.Collections))
+        foreach (var conflict in GeneratedNameConflicts.Accessors(members, collections))
         {
             var composite = conflict.Members.FirstOrDefault(member =>
                 member.CompositeAccessorNames.Any(name =>
@@ -156,7 +322,7 @@ internal static class ReferenceResolver
     /// <summary>The member completed, or <see langword="null"/> when its reference rejects the mapping.</summary>
     private static MemberMap? Resolved(
         MemberMap member,
-        EntityMap map,
+        Subject map,
         Dictionary<string, ReferenceTarget> known,
         Dictionary<string, List<string>> owners,
         HashSet<string> rejected,
@@ -278,18 +444,14 @@ internal static class ReferenceResolver
     /// </summary>
     private static MemberMap? CompositeResolved(
         MemberMap member,
-        EntityMap map,
+        Subject map,
         ReferenceTarget target,
         ReferenceStates? states,
         List<PipelineDiagnostic> diagnostics
     )
     {
         var reference = member.Reference!;
-
-        var mapped = map
-            .Members.Where(other => other.LendsItsColumns)
-            .SelectMany(other => other.Columns)
-            .ToList();
+        var mapped = map.LentColumns;
 
         var leaves = new List<ReferenceLeaf>();
 
@@ -415,7 +577,7 @@ internal static class ReferenceResolver
     /// </summary>
     private static CollectionMap? ResolvedCollection(
         CollectionMap collection,
-        EntityMap map,
+        Subject map,
         Dictionary<string, ReferenceTarget> known,
         Dictionary<string, List<string>> owners,
         HashSet<string> rejected,
@@ -514,14 +676,14 @@ internal static class ReferenceResolver
     /// </summary>
     private static CollectionMap? KeyOwningCollection(
         CollectionMap collection,
-        EntityMap map,
+        Subject map,
         ReferenceTarget child,
         Dictionary<string, ReferenceTarget> known,
         Dictionary<string, List<string>> owners,
         List<PipelineDiagnostic> diagnostics
     )
     {
-        if (collection.KeyColumns.Count != map.Identity.Columns.Count)
+        if (collection.KeyColumns.Count != map.IdentityColumns.Count)
         {
             diagnostics.Add(
                 PipelineDiagnostic.OfSpan(
@@ -531,7 +693,7 @@ internal static class ReferenceResolver
                         collection.FieldName,
                         collection.KeyColumns.Count.ToString(CultureInfo.InvariantCulture),
                         map.EntityDisplayName,
-                        map.Identity.Columns.Count.ToString(CultureInfo.InvariantCulture),
+                        map.IdentityColumns.Count.ToString(CultureInfo.InvariantCulture),
                     ])
                 )
             );
@@ -546,15 +708,9 @@ internal static class ReferenceResolver
             return null;
         }
 
-        if (SharedOwner(collection, map, child, known) is { } reason)
+        if (SharedOwner(collection, map, child, known) is { } diagnostic)
         {
-            diagnostics.Add(
-                PipelineDiagnostic.OfSpan(
-                    MappingDiagnostics.CollectionKeyChildShared,
-                    collection.Call,
-                    EquatableArray.From([collection.FieldName, collection.ChildDisplay, reason])
-                )
-            );
+            diagnostics.Add(diagnostic);
 
             return null;
         }
@@ -592,7 +748,7 @@ internal static class ReferenceResolver
     /// </summary>
     private static PipelineDiagnostic? KeyClash(
         CollectionMap collection,
-        EntityMap map,
+        Subject map,
         ReferenceTarget child
     )
     {
@@ -635,7 +791,7 @@ internal static class ReferenceResolver
                 return Refusal(MappingDiagnostics.DuplicateColumn, key);
             }
 
-            var leaf = map.Identity.Columns[position];
+            var leaf = map.IdentityColumns[position];
 
             if (lent.ProviderType != leaf.ProviderType)
             {
@@ -661,27 +817,70 @@ internal static class ReferenceResolver
         ) => PipelineDiagnostic.OfSpan(descriptor, collection.Call, EquatableArray.From(arguments));
     }
 
-    /// <summary>What makes a second member name the owner of the child's key, or <see langword="null"/>: a reference of the child to this entity, or another key-owning collection.</summary>
-    private static string? SharedOwner(
+    /// <summary>What makes a second member name the owner of the child's key, or <see langword="null"/>: a reference of the child to this entity (or its hierarchy root), another key-owning collection, or multiple key-owning collections in one TPH hierarchy (TORP0159).</summary>
+    private static PipelineDiagnostic? SharedOwner(
         CollectionMap collection,
-        EntityMap map,
+        Subject map,
         ReferenceTarget child,
         Dictionary<string, ReferenceTarget> known
     )
     {
-        if (child.References.Contains(map.EntityIdentity))
+        var mapCanonical = CanonicalIdentity(map.EntityIdentity, known);
+
+        if (child.References.Any(reference => CanonicalIdentity(reference, known) == mapCanonical))
         {
-            return $"a many-to-one reference to '{map.EntityDisplayName}'";
+            return PipelineDiagnostic.OfSpan(
+                MappingDiagnostics.CollectionKeyChildShared,
+                collection.Call,
+                EquatableArray.From([
+                    collection.FieldName,
+                    collection.ChildDisplay,
+                    $"a many-to-one reference to '{map.EntityDisplayName}'",
+                ])
+            );
+        }
+
+        if (child.HierarchyRootIdentity is { } rootIdentity)
+        {
+            var hierarchyOwners = known.Values.Sum(target =>
+                target.KeyedChildren.Count(identity =>
+                    known.TryGetValue(identity, out var keyed)
+                    && keyed.HierarchyRootIdentity == rootIdentity
+                )
+            );
+
+            if (hierarchyOwners > 1)
+            {
+                return PipelineDiagnostic.OfSpan(
+                    MappingDiagnostics.MultipleKeyOwningEdgesInHierarchy,
+                    collection.Call,
+                    EquatableArray.From([
+                        collection.FieldName,
+                        collection.ChildDisplay,
+                        child.HierarchyRootDisplay ?? rootIdentity,
+                    ])
+                );
+            }
         }
 
         var collections = known.Values.Sum(target =>
             target.KeyedChildren.Count(identity => identity == collection.ChildIdentity)
         );
 
-        return collections > 1 ? "the child of another key-owning collection" : null;
+        return collections > 1
+            ? PipelineDiagnostic.OfSpan(
+                MappingDiagnostics.CollectionKeyChildShared,
+                collection.Call,
+                EquatableArray.From([
+                    collection.FieldName,
+                    collection.ChildDisplay,
+                    "the child of another key-owning collection",
+                ])
+            )
+            : null;
     }
 
-    /// <summary>For each entity, the entities that own the key of a collection holding it, which it ranks above.</summary>
+    /// <summary>For each entity (canonicalized to its TPH root when applicable), the entities that own the key of a collection holding it, which it ranks above.</summary>
     private static Dictionary<string, List<string>> KeyOwners(
         Dictionary<string, ReferenceTarget> known
     )
@@ -690,19 +889,31 @@ internal static class ReferenceResolver
 
         foreach (var target in known.Values)
         {
+            var ownerCanonical = CanonicalIdentity(target.Identity, known);
+
             foreach (var child in target.KeyedChildren)
             {
-                if (!owners.TryGetValue(child, out var list))
+                var childCanonical = CanonicalIdentity(child, known);
+
+                if (!owners.TryGetValue(childCanonical, out var list))
                 {
-                    owners[child] = list = [];
+                    owners[childCanonical] = list = [];
                 }
 
-                list.Add(target.Identity);
+                list.Add(ownerCanonical);
             }
         }
 
         return owners;
     }
+
+    private static string CanonicalIdentity(
+        string identity,
+        Dictionary<string, ReferenceTarget> known
+    ) =>
+        known.TryGetValue(identity, out var target) && target.HierarchyRootIdentity is { } root
+            ? root
+            : identity;
 
     /// <summary>
     /// The foreign key column: the target's identifier column, read and written the same way, with
@@ -732,16 +943,17 @@ internal static class ReferenceResolver
         Dictionary<string, List<string>> owners
     )
     {
+        var canonicalGoal = CanonicalIdentity(goal, known);
         var visited = new HashSet<string>();
         var pending = new Stack<string>();
 
-        pending.Push(from);
+        pending.Push(CanonicalIdentity(from, known));
 
         while (pending.Count > 0)
         {
-            var current = pending.Pop();
+            var current = CanonicalIdentity(pending.Pop(), known);
 
-            if (current == goal)
+            if (current == canonicalGoal)
             {
                 return true;
             }

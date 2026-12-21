@@ -708,4 +708,148 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true,
         customTags: [PipelineDiagnostic.NonBlockingTag]
     );
+
+    public static readonly DiagnosticDescriptor SubclassRootNotMapped = new(
+        "TORP0150",
+        "Subclass mapping has no mapped root",
+        "'{0}' has no ClassMapping ancestor in this assembly; map its base class",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor SubclassRootHasNoDiscriminator = new(
+        "TORP0151",
+        "Hierarchy root has no discriminator",
+        "The subclass mapping of '{0}' inherits from '{1}', whose ClassMapping declares no Discriminator",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidDiscriminatorType = new(
+        "TORP0152",
+        "Unsupported discriminator type",
+        "Discriminator '{0}' uses unsupported type '{1}'; use string, int, char, or an enum",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor CrossAssemblySubclass = new(
+        "TORP0153",
+        "Subclass mapping lives in another assembly",
+        "The subclass mapping of '{0}' must live in the same assembly as its root mapping '{1}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor MissingDiscriminatorValue = new(
+        "TORP0154",
+        "Concrete hierarchy type omits DiscriminatorValue",
+        "Concrete entity '{0}' in a TPH hierarchy must call DiscriminatorValue(value)",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor AbstractDiscriminatorValue = new(
+        "TORP0155",
+        "Abstract hierarchy type calls DiscriminatorValue",
+        "Abstract entity '{0}' must not call DiscriminatorValue; only concrete types have rows",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor DuplicateHierarchyMapping = new(
+        "TORP0156",
+        "Entity has conflicting hierarchy mappings",
+        "Entity '{0}' cannot have multiple mappings across ClassMapping and SubclassMapping ({1})",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor RootOnlySettingOnSubclass = new(
+        "TORP0157",
+        "Subclass mapping calls a root-only setting",
+        "SubclassMapping<{0}> cannot call '{1}'; declare it on the root ClassMapping",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor DuplicateHierarchyColumn = new(
+        "TORP0158",
+        "Duplicate column in TPH hierarchy",
+        "Column '{0}' is duplicated in hierarchy '{1}' ({2}), ignoring letter case",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor MultipleKeyOwningEdgesInHierarchy = new(
+        "TORP0159",
+        "Hierarchy has more than one key-owning collection",
+        "Collection '{0}' targets '{1}'; hierarchy '{2}' already has a key-owning OneToMany",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidDiscriminatorValue = new(
+        "TORP0160",
+        "Invalid discriminator value",
+        "The DiscriminatorValue of '{0}' must be a non-null compile-time constant assignable to '{1}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor DuplicateDiscriminatorValue = new(
+        "TORP0161",
+        "Duplicate discriminator value",
+        "Discriminator value '{0}' is already used in the TPH hierarchy rooted at '{1}' ({2})",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor HierarchyHasNoConcreteType = new(
+        "TORP0162",
+        "TPH hierarchy has no concrete mapped type",
+        "Hierarchy rooted at '{0}' has no concrete mapped type; map a concrete subclass",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor TooManyConcreteSubtypes = new(
+        "TORP0163",
+        "TPH hierarchy exceeds 255 concrete types",
+        "The TPH hierarchy rooted at '{0}' has {1} concrete mapped types, exceeding the maximum of 255",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor RepeatedDiscriminatorSetting = new(
+        "TORP0164",
+        "Repeated discriminator setting",
+        "'{0}' can be called at most once on '{1}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidDiscriminatorEnumStorage = new(
+        "TORP0165",
+        "Invalid discriminator enum storage",
+        "The discriminator '{0}' has invalid enum storage: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }
