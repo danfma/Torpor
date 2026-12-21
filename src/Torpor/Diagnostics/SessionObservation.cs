@@ -89,13 +89,16 @@ internal sealed class SessionObservation
                 _command = command;
                 _batch = null;
             }
+            else if (started)
+            {
+                _command = command;
+            }
 
             if (!started)
             {
                 return;
             }
 
-            _command = command;
             _activity = StartStatementActivity(command, batch: null, inTransaction);
             _started = Stopwatch.GetTimestamp();
         }
@@ -123,13 +126,16 @@ internal sealed class SessionObservation
                 _batch = batch;
                 _command = null;
             }
+            else if (started)
+            {
+                _batch = batch;
+            }
 
             if (!started)
             {
                 return;
             }
 
-            _batch = batch;
             _activity = StartStatementActivity(command: null, batch, inTransaction);
             _started = Stopwatch.GetTimestamp();
         }
@@ -239,7 +245,7 @@ internal sealed class SessionObservation
     {
         try
         {
-            if (!ReferenceEquals(_batch, batch))
+            if (batch is null || !ReferenceEquals(_batch, batch))
             {
                 return;
             }

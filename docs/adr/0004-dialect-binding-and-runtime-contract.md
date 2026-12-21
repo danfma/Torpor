@@ -38,8 +38,10 @@
   `DatabaseTypeName`), `ColumnArrayUpdateStatement` (`Accept` throws `ArgumentNullException` for a
   null writer and `NotSupportedException` when the dialect does not implement
   `IColumnArrayUpdateDialect`; `Of` throws `ArgumentException` for default tables, empty keys,
-  default/duplicate/conflicting columns, any overlap among `assignments`, `keys`, `versionColumn`,
-  and `tenantColumn`, `nextVersionColumn` combined with `returnsVersion`, or no `SET` target),
+  default/duplicate/conflicting columns, default `DatabaseTypeName` casts, any pairwise overlap
+  (by `StringComparison.Ordinal`, matching `SyntaxList`) among `assignments`, `keys`,
+  `versionColumn`, and `tenantColumn`, `nextVersionColumn` combined with `returnsVersion`,
+  `returnsVersion` without `versionColumn`, or no `SET` target),
   `IColumnArrayBinder`,
   `ColumnSliceLease`, and `ColumnSliceRentals` (`Torpor.Sql.Binding`; `ColumnSliceLease` and
   `ColumnSliceRentals` carry `[EditorBrowsable(EditorBrowsableState.Never)]` and are regular structs

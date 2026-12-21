@@ -538,8 +538,10 @@ pending afterwards.
   ordinals and duplicate ordinals on version-returning updates (when the version column is present)
   fail immediately with `InvalidOperationException` (`FailStatement` without draining).
   Otherwise all remaining rows are drained before `EndStatement(matchedCount)` (deduplicating
-  distinct ordinals harmlessly for non-version-returning updates when `FieldCount >= 1`, or
-  counting rows when `FieldCount == 0`). If
+  distinct ordinals when ordinals are present—for non-version-returning updates or
+  version-returning updates with `FieldCount == 1`—or counting rows for version-returning
+  updates when `FieldCount == 0`; a non-version-returning update with `FieldCount == 0` fails on
+  `GetInt64(0)` via `FailStatement`). If
   `missingVersion` occurred with zero ordinals (`!hasAnyIndex`), `NoReturnedVersionException` is
   thrown with the received row count instead of blaming row `0`; otherwise stale or duplicate-key
   gaps (`matchedCount < count`) throw `StaleObjectStateException` before missing version columns

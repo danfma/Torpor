@@ -92,6 +92,8 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
     [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0f")]
     [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0d")]
     [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0m")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)(nint)0")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)(nuint)0")]
     [Arguments("0")]
     public async Task DefaultCollectionOrderingReportsTorpt0001(string ordering)
     {

@@ -5,6 +5,7 @@ using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -402,146 +403,125 @@ public sealed class StatelessUnnestUpdateTests
     [Test]
     public async Task ColumnSliceLeaseReturnsRemainingSlotsAndSlotArrayWhenReturnerThrows()
     {
-        var sameSlotsReused = false;
-        var allCleared = false;
-        var returnedCounts = Array.Empty<int>();
-        Exception? thrown = null;
-        Exception? expected = null;
+        var boom = new InvalidOperationException("returner failed");
+        var outcome = RunThrowingLeaseDispose((0, boom));
 
-        var thread = new Thread(() =>
-        {
-            var slots = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
-            var returned = new int[3];
-            var boom = new InvalidOperationException("returner failed");
-
-            expected = boom;
-
-            slots[0] = (new int[1], (_, _) =>
-            {
-                returned[0]++;
-                throw boom;
-            });
-
-            slots[1] = (new int[1], (_, _) => returned[1]++);
-            slots[2] = (new int[1], (_, _) => returned[2]++);
-
-            var lease = new ColumnSliceLease(slots, slotCount: 3, rowCount: 1);
-
-            try
-            {
-                lease.Dispose();
-            }
-            catch (Exception failure)
-            {
-                thrown = failure;
-            }
-
-            var reacquired = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
-
-            try
-            {
-                sameSlotsReused = ReferenceEquals(reacquired, slots);
-                allCleared =
-                    reacquired[0].Buffer is null
-                    && reacquired[1].Buffer is null
-                    && reacquired[2].Buffer is null;
-                returnedCounts = returned;
-            }
-            finally
-            {
-                ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Return(
-                    reacquired,
-                    clearArray: false
-                );
-            }
-        });
-
-        thread.Start();
-        thread.Join();
-
-        await Assert.That(thrown).IsSameReferenceAs(expected);
-        await Assert.That(returnedCounts).IsEquivalentTo([1, 1, 1], CollectionOrdering.Matching);
-        await Assert.That(sameSlotsReused).IsTrue();
-        await Assert.That(allCleared).IsTrue();
+        await Assert.That(outcome.Thrown).IsSameReferenceAs(boom);
+        await Assert
+            .That(outcome.ReturnedCounts)
+            .IsEquivalentTo([1, 1, 1], CollectionOrdering.Matching);
+        await Assert.That(outcome.SameSlotsReused).IsTrue();
+        await Assert.That(outcome.AllCleared).IsTrue();
     }
 
     [Test]
     public async Task ColumnSliceLeaseAggregatesMultipleReturnerFailuresAndReturnsAllSlots()
     {
+        var first = new InvalidOperationException("first returner failed");
+        var second = new InvalidOperationException("second returner failed");
+        var outcome = RunThrowingLeaseDispose((0, first), (2, second));
+        var aggregate = await Assert.That(outcome.Thrown).IsTypeOf<AggregateException>();
+
+        await Assert
+            .That(aggregate!.InnerExceptions)
+            .IsEquivalentTo(new Exception[] { first, second }, CollectionOrdering.Matching);
+        await Assert
+            .That(outcome.ReturnedCounts)
+            .IsEquivalentTo([1, 1, 1], CollectionOrdering.Matching);
+        await Assert.That(outcome.SameSlotsReused).IsTrue();
+        await Assert.That(outcome.AllCleared).IsTrue();
+    }
+
+    private static LeaseDisposeOutcome RunThrowingLeaseDispose(
+        params (int Index, Exception Failure)[] failures
+    )
+    {
         var sameSlotsReused = false;
         var allCleared = false;
         var returnedCounts = Array.Empty<int>();
-        Exception? thrown = null;
-        Exception? first = null;
-        Exception? second = null;
+        var thrown = (Exception?)null;
+        var unexpectedFailure = (Exception?)null;
 
         var thread = new Thread(() =>
         {
-            var slots = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
-            var returned = new int[3];
-            var firstFailure = new InvalidOperationException("first returner failed");
-            var secondFailure = new InvalidOperationException("second returner failed");
-
-            first = firstFailure;
-            second = secondFailure;
-
-            slots[0] = (new int[1], (_, _) =>
-            {
-                returned[0]++;
-                throw firstFailure;
-            });
-
-            slots[1] = (new int[1], (_, _) => returned[1]++);
-
-            slots[2] = (new int[1], (_, _) =>
-            {
-                returned[2]++;
-                throw secondFailure;
-            });
-
-            var lease = new ColumnSliceLease(slots, slotCount: 3, rowCount: 1);
-
             try
             {
-                lease.Dispose();
+                var slots = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
+                var returned = new int[3];
+
+                for (var index = 0; index < 3; index++)
+                {
+                    var slotIndex = index;
+                    var failure = failures
+                        .FirstOrDefault(entry => entry.Index == slotIndex)
+                        .Failure;
+
+                    slots[index] = (new int[1], (_, _) =>
+                    {
+                        returned[slotIndex]++;
+
+                        if (failure is not null)
+                        {
+                            throw failure;
+                        }
+                    });
+                }
+
+                var lease = new ColumnSliceLease(slots, slotCount: 3, rowCount: 1);
+
+                try
+                {
+                    lease.Dispose();
+                }
+                catch (Exception failure)
+                {
+                    thrown = failure;
+                }
+
+                var reacquired = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(
+                    3
+                );
+
+                try
+                {
+                    sameSlotsReused = ReferenceEquals(reacquired, slots);
+                    allCleared =
+                        reacquired[0] == default
+                        && reacquired[1] == default
+                        && reacquired[2] == default;
+                    returnedCounts = returned;
+                }
+                finally
+                {
+                    ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Return(
+                        reacquired,
+                        clearArray: false
+                    );
+                }
             }
             catch (Exception failure)
             {
-                thrown = failure;
-            }
-
-            var reacquired = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
-
-            try
-            {
-                sameSlotsReused = ReferenceEquals(reacquired, slots);
-                allCleared =
-                    reacquired[0].Buffer is null
-                    && reacquired[1].Buffer is null
-                    && reacquired[2].Buffer is null;
-                returnedCounts = returned;
-            }
-            finally
-            {
-                ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Return(
-                    reacquired,
-                    clearArray: false
-                );
+                unexpectedFailure = failure;
             }
         });
 
         thread.Start();
         thread.Join();
 
-        var aggregate = await Assert.That(thrown).IsTypeOf<AggregateException>();
+        if (unexpectedFailure is not null)
+        {
+            ExceptionDispatchInfo.Capture(unexpectedFailure).Throw();
+        }
 
-        await Assert
-            .That(aggregate!.InnerExceptions)
-            .IsEquivalentTo([first!, second!], CollectionOrdering.Matching);
-        await Assert.That(returnedCounts).IsEquivalentTo([1, 1, 1], CollectionOrdering.Matching);
-        await Assert.That(sameSlotsReused).IsTrue();
-        await Assert.That(allCleared).IsTrue();
+        return new LeaseDisposeOutcome(thrown, returnedCounts, sameSlotsReused, allCleared);
     }
+
+    private readonly record struct LeaseDisposeOutcome(
+        Exception? Thrown,
+        int[] ReturnedCounts,
+        bool SameSlotsReused,
+        bool AllCleared
+    );
 
     [Test]
     [Arguments(SessionApi.Sync)]
