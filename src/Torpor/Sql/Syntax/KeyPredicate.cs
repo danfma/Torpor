@@ -1,3 +1,5 @@
+using System;
+
 namespace Torpor.Sql.Syntax;
 
 /// <summary>
@@ -41,6 +43,14 @@ internal static class KeyPredicate
     {
         if (columns.Count == 1)
         {
+            if (valueTypes is not null)
+            {
+                throw new ArgumentException(
+                    "Database type casts are only supported for composite keys (at least two columns).",
+                    nameof(valueTypes)
+                );
+            }
+
             return InArrayPredicate.Of(
                 ColumnReference.Named(columns[0]),
                 ParameterReference.At(firstParameter)

@@ -233,6 +233,14 @@ internal sealed class EntityStatements
 
             var key = collections[index].ForeignKey;
 
+            if (array && _keyValueTypes is not null && key.Count != _keyValueTypes.Length)
+            {
+                throw new ArgumentException(
+                    $"Collection foreign key has {key.Count} column(s), but the owner key has {_keyValueTypes.Length}.",
+                    nameof(collections)
+                );
+            }
+
             selects[index] = _renderer.Render(
                 array ? child.SelectByColumnsIn(key, _keyValueTypes) : child.SelectByColumns(key)
             );

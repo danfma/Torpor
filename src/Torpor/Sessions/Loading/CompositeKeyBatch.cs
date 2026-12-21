@@ -28,15 +28,7 @@ internal sealed class CompositeKeyBatch(int width, bool allowDatabaseTypes = fal
 
     public override void Add<T>(T value)
     {
-        if (_leaf >= _parts.Length)
-        {
-            throw DropKey("A key binds more values than the key columns the batch loads by.");
-        }
-
-        if ((_parts[_leaf] ??= new KeyPart<T>()) is not KeyPart<T> part)
-        {
-            throw DropKey("The keys bind more than one provider type.");
-        }
+        var part = NextPart(static () => new KeyPart<T>());
 
         part.Add(value);
         _leaf++;
@@ -44,18 +36,32 @@ internal sealed class CompositeKeyBatch(int width, bool allowDatabaseTypes = fal
 
     public void AddDatabaseTyped(string value)
     {
+        if (value is null)
+        {
+            Abandon();
+            ArgumentNullException.ThrowIfNull(value);
+        }
+
+        var part = NextPart(static () => new DatabaseTypedKeyPart());
+
+        part.Add(value);
+        _leaf++;
+    }
+
+    private TPart NextPart<TPart>(Func<TPart> create)
+        where TPart : KeyPart
+    {
         if (_leaf >= _parts.Length)
         {
             throw DropKey("A key binds more values than the key columns the batch loads by.");
         }
 
-        if ((_parts[_leaf] ??= new DatabaseTypedKeyPart()) is not DatabaseTypedKeyPart part)
+        if ((_parts[_leaf] ??= create()) is not TPart part)
         {
             throw DropKey("The keys bind more than one provider type.");
         }
 
-        part.Add(value);
-        _leaf++;
+        return part;
     }
 
     public override void EndKey()

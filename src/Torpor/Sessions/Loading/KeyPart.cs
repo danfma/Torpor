@@ -63,7 +63,7 @@ internal sealed class KeyPart<T> : KeyPart
 /// <summary>
 /// The values of one database-typed text leaf (such as an unmapped native enum) of a composite key:
 /// binds as <c>string[]</c> and reads back via <see cref="DbDataReader.GetString(int)"/> rather than
-/// <see cref="DbDataReader.GetFieldValue{T}(int)"/> (ADR-0021, Decision 4).
+/// <see cref="DbDataReader.GetFieldValue{T}(int)"/> (ADR-0021, Decision 2).
 /// </summary>
 internal sealed class DatabaseTypedKeyPart : KeyPart
 {

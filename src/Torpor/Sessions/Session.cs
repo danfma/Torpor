@@ -510,20 +510,14 @@ internal sealed class Session
 
         if (!tracker.HasCollections)
         {
-            if (
-                tracker.Delete(entity)
-                && _walkingEntries == 0
-                && !_connection.Guard.IsExecuting
-                && !_trackers.IsWriting
-            )
-            {
-                _trackers.CompactSparse();
-            }
+            CompactIfAllowed(tracker.Delete(entity));
 
             return;
         }
 
         var forgotten = false;
+
+        _walkingEntries++;
 
         try
         {
@@ -531,15 +525,21 @@ internal sealed class Session
         }
         finally
         {
-            if (
-                forgotten
-                && _walkingEntries == 0
-                && !_connection.Guard.IsExecuting
-                && !_trackers.IsWriting
-            )
-            {
-                _trackers.CompactSparse();
-            }
+            _walkingEntries--;
+            CompactIfAllowed(forgotten);
+        }
+    }
+
+    private void CompactIfAllowed(bool forgotten)
+    {
+        if (
+            forgotten
+            && _walkingEntries == 0
+            && !_connection.Guard.IsExecuting
+            && !_trackers.IsWriting
+        )
+        {
+            _trackers.CompactSparse();
         }
     }
 
