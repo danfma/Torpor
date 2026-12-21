@@ -141,6 +141,79 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         }
     }
 
+    public void VisitElement<TElement, TOwnerId>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TElement> field,
+        TOwnerId ownerId
+    )
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        if (HasWrites)
+        {
+            return;
+        }
+
+        if (
+            field is PersistentElementBag<TElement> shared
+            && PersistentElementBag<TElement>.IsShared(shared, visit.Owner)
+        )
+        {
+            HasWrites = true;
+
+            return;
+        }
+
+        if (visit.Loaders is not IElementCollectionLoaders elementLoaders)
+        {
+            throw new InvalidOperationException(
+                $"The association loaders for '{visit.Owner.GetType().FullName}' do not support element collections."
+            );
+        }
+
+        var isOwnCleanBag =
+            field is PersistentElementBag<TElement> { Modified: false, IsDetached: false } clean
+            && elementLoaders.HoldsElement(index, clean.Loader);
+
+        if (visit.Mode == CascadeMode.ReadOnly)
+        {
+            if (!isOwnCleanBag)
+            {
+                HasWrites = true;
+            }
+
+            return;
+        }
+
+        if (isOwnCleanBag)
+        {
+            return;
+        }
+
+        var loader = elementLoaders.ElementCollection<TElement>(index);
+
+        _membershipChanged |= OwnerVersionChange.IsElementDue(visit.Mode, loader, field);
+
+        if (
+            field is not PersistentElementBag<TElement> bag
+            || bag.IsDetached
+            || !elementLoaders.HoldsElement(index, bag.Loader)
+        )
+        {
+            HasWrites = true;
+
+            return;
+        }
+
+        if (
+            (visit.Mode == CascadeMode.Loaded && bag.StoredRows != StoredRowsState.Empty)
+            || bag.LoadedCount > 0
+        )
+        {
+            HasWrites = true;
+        }
+    }
+
     private bool RefusesMember<TChild, TOwnerId>(
         in CollectionCascade visit,
         bool modified,

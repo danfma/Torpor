@@ -22,7 +22,7 @@ namespace Torpor.Sessions.Loading;
 /// <see cref="MappingCatalog"/> documents.
 /// </para>
 /// </remarks>
-public sealed class AssociationLoaders : ICollectionLoaders
+public class AssociationLoaders : ICollectionLoaders, IElementCollectionLoaders
 {
     private readonly ILoaderSession? _session;
     private readonly Type _owner;
@@ -48,7 +48,13 @@ public sealed class AssociationLoaders : ICollectionLoaders
     }
 
     /// <summary>Gets whether the entity type has collection edges that its collection visitor must walk.</summary>
-    internal bool HasCollections => _collections.Length > 0;
+    internal virtual bool HasCollections => _collections.Length > 0;
+
+    internal virtual ElementCollectionWriteSource? ElementWrites => null;
+
+    internal virtual ICollectionOwnerKey? ElementOwnerKey => null;
+
+    internal virtual void AttachElementWrites(ElementCollectionWriteSource source) { }
 
     private bool IsStateless => _session is null && !ReferenceEquals(this, None);
 
@@ -125,10 +131,35 @@ public sealed class AssociationLoaders : ICollectionLoaders
         return StatelessCollectionIn<TChild>(index);
     }
 
+    /// <summary>Gets the loader of one element collection of the entity, creating it on first use (ADR-0036).</summary>
+    /// <typeparam name="TElement">The scalar, converted, enum, or component element type.</typeparam>
+    /// <param name="index">The position of the edge among the entity's element collections, in declaration order.</param>
+    /// <returns>The loader, the same instance for the whole session.</returns>
+    public virtual ElementCollectionLoader<TElement> ElementCollection<TElement>(int index) =>
+        throw NoElementCollection(index);
+
+    internal virtual FetchedAssociation FetchElement<TElement>(int index) =>
+        throw NoElementCollection(index);
+
+    internal virtual StatelessElementCollectionLoader<TElement> StatelessElementCollection<TElement>(
+        int index
+    ) => throw NoElementCollection(index);
+
+    internal virtual bool HoldsElement(int index, object loader) => false;
+
+    bool IElementCollectionLoaders.HoldsElement(int index, object loader) =>
+        HoldsElement(index, loader);
+
+    private protected InvalidOperationException NoElementCollection(int index) =>
+        new(
+            $"Entity '{_owner.FullName}' has no element collection at index {index}: "
+                + $"it declares {_associations.ElementCollections.Length}, or these loaders belong to no element-collection session."
+        );
+
     /// <summary>Moves the batch marks of the collection loaders after the owners' entry table compacted (ADR-0031, Decision 6).</summary>
     /// <param name="map">For each former entry index, the new one, or <c>-1</c> for a forgotten entry.</param>
     /// <param name="count">The number of entries after the compaction.</param>
-    internal void RemapMarks(int[] map, int count)
+    internal virtual void RemapMarks(int[] map, int count)
     {
         foreach (var collection in _collections)
         {
@@ -140,7 +171,7 @@ public sealed class AssociationLoaders : ICollectionLoaders
     }
 
     /// <summary>Moves the batch marks of the collection loaders back to the first entry, after the session cleared.</summary>
-    internal void ResetMarks()
+    internal virtual void ResetMarks()
     {
         foreach (var collection in _collections)
         {
@@ -244,7 +275,10 @@ public sealed class AssociationLoaders : ICollectionLoaders
         EntityAssociations associations,
         CollectionSupport? support = null
     ) =>
-        associations.IsEmpty ? None : new AssociationLoaders(session, owner, associations, support);
+        associations.IsEmpty ? None
+        : associations.HasElementCollections
+            ? new WithElements(session, owner, associations, support)
+        : new AssociationLoaders(session, owner, associations, support);
 
     /// <summary>Creates the stateless loaders of an entity type (ADR-0033, Decision 5).</summary>
     /// <param name="owner">The entity type that owns the associations, for messages.</param>
@@ -256,7 +290,182 @@ public sealed class AssociationLoaders : ICollectionLoaders
         EntityAssociations associations,
         CollectionSupport? support
     ) =>
-        associations.IsEmpty
-            ? None
-            : new AssociationLoaders(session: null, owner, associations, support);
+        associations.IsEmpty ? None
+        : associations.HasElementCollections
+            ? new WithElements(session: null, owner, associations, support)
+        : new AssociationLoaders(session: null, owner, associations, support);
+
+    /// <summary>
+    /// Keeps element-collection storage off the base <see cref="AssociationLoaders"/> so entities
+    /// without element collections pay zero extra bytes per session (ADR-0032, ADR-0036).
+    /// </summary>
+    private sealed class WithElements(
+        ILoaderSession? session,
+        Type owner,
+        EntityAssociations associations,
+        CollectionSupport? support
+    ) : AssociationLoaders(session, owner, associations, support)
+    {
+        private readonly object?[] _elementCollections = new object?[
+            associations.ElementCollections.Length
+        ];
+
+        private ElementCollectionWriteSource? _elementWrites;
+
+        internal override bool HasCollections => true;
+
+        internal override ElementCollectionWriteSource? ElementWrites => _elementWrites;
+
+        internal override ICollectionOwnerKey? ElementOwnerKey => _support?.OwnerKey;
+
+        internal override void AttachElementWrites(ElementCollectionWriteSource source) =>
+            _elementWrites = source;
+
+        public override ElementCollectionLoader<TElement> ElementCollection<TElement>(int index) =>
+            IsStateless
+                ? StatelessElementCollectionIn<TElement>(index)
+                : ElementCollectionOf<TElement>(index);
+
+        internal override FetchedAssociation FetchElement<TElement>(int index) =>
+            ElementCollectionOf<TElement>(index).Fetch();
+
+        internal override StatelessElementCollectionLoader<TElement> StatelessElementCollection<TElement>(
+            int index
+        )
+        {
+            if (!IsStateless)
+            {
+                throw _session is not null
+                    ? new InvalidOperationException(
+                        $"The association loaders of entity '{_owner.FullName}' belong to a tracked session, not a stateless session."
+                    )
+                    : NoElementCollection(index);
+            }
+
+            return StatelessElementCollectionIn<TElement>(index);
+        }
+
+        internal override bool HoldsElement(int index, object loader) =>
+            (uint)index < (uint)_elementCollections.Length
+            && ReferenceEquals(_elementCollections[index], loader);
+
+        internal override void RemapMarks(int[] map, int count)
+        {
+            base.RemapMarks(map, count);
+
+            foreach (var collection in _elementCollections)
+            {
+                if (collection is IBatchMark mark)
+                {
+                    mark.Remap(map, count);
+                }
+            }
+        }
+
+        internal override void ResetMarks()
+        {
+            base.ResetMarks();
+
+            foreach (var collection in _elementCollections)
+            {
+                if (collection is IBatchMark mark)
+                {
+                    mark.Reset();
+                }
+            }
+        }
+
+        private StatelessElementCollectionLoader<TElement> StatelessElementCollectionIn<TElement>(
+            int index
+        )
+        {
+            if ((uint)index >= (uint)_elementCollections.Length || _support is not { } support)
+            {
+                throw NoElementCollection(index);
+            }
+
+            return _elementCollections[index] switch
+            {
+                null => CreateStatelessElementCollection<TElement>(support, index),
+                StatelessElementCollectionLoader<TElement> loader => loader,
+                var other => throw WrongElementType<TElement>(index, other),
+            };
+        }
+
+        private SessionElementCollectionLoader<TElement> ElementCollectionOf<TElement>(int index)
+        {
+            if (
+                _session is not IElementCollectionSource source
+                || _support is not { } support
+                || (uint)index >= (uint)_elementCollections.Length
+            )
+            {
+                throw NoElementCollection(index);
+            }
+
+            return _elementCollections[index] switch
+            {
+                null => CreateElementCollection<TElement>(source, support, index),
+                SessionElementCollectionLoader<TElement> loader => loader,
+                var other => throw WrongElementType<TElement>(index, other),
+            };
+        }
+
+        private StatelessElementCollectionLoader<TElement> CreateStatelessElementCollection<TElement>(
+            CollectionSupport support,
+            int index
+        )
+        {
+            EnsureElementEdgeFor<TElement>(index);
+
+            var loader = new StatelessElementCollectionLoader<TElement>(
+                _owner,
+                _associations,
+                support,
+                index
+            );
+
+            _elementCollections[index] = loader;
+
+            return loader;
+        }
+
+        private SessionElementCollectionLoader<TElement> CreateElementCollection<TElement>(
+            IElementCollectionSource source,
+            CollectionSupport support,
+            int index
+        )
+        {
+            EnsureElementEdgeFor<TElement>(index);
+
+            var loader = new SessionElementCollectionLoader<TElement>(
+                source,
+                _owner,
+                _associations.ElementCollections[index],
+                support,
+                index,
+                _owners
+            );
+
+            _elementCollections[index] = loader;
+
+            return loader;
+        }
+
+        private void EnsureElementEdgeFor<TElement>(int index)
+        {
+            var edge = _associations.ElementCollections[index];
+
+            if (edge.ElementType != typeof(TElement))
+            {
+                throw WrongElementType<TElement>(index, edge.ElementType);
+            }
+        }
+
+        private InvalidOperationException WrongElementType<TElement>(int index, object existing) =>
+            new(
+                $"The element collection at index {index} of entity '{_owner.FullName}' is declared for '{existing}', "
+                    + $"but '{typeof(TElement)}' was asked for: the persistence names a different element type than the mapping."
+            );
+    }
 }

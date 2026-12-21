@@ -73,7 +73,6 @@ public static class SessionCalls
         IEnumerable<TElement> collection,
         CancellationToken cancellationToken = default
     )
-        where TElement : class
     {
         if (api == SessionApi.Sync)
         {

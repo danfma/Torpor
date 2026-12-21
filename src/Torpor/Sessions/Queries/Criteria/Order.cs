@@ -11,19 +11,74 @@ public sealed class Order<TEntity>
 {
     private readonly EntityShape _shape;
     private readonly int _ordinal;
+    private readonly string[]? _jsonPath;
+    private readonly JsonScalarType? _scalarType;
     private readonly bool _descending;
 
     internal Order(EntityShape shape, int ordinal, bool descending)
     {
+        JsonPathGuard.ValidateDescriptor(shape, ordinal);
+
         _shape = shape;
         _ordinal = ordinal;
+        _jsonPath = null;
+        _scalarType = null;
         _descending = descending;
     }
 
+    internal Order(
+        EntityShape shape,
+        int ordinal,
+        string[] jsonPath,
+        JsonScalarType? scalarType,
+        bool descending
+    )
+        : this(shape, ordinal, jsonPath, scalarType, descending, copy: true) { }
+
+    private Order(
+        EntityShape shape,
+        int ordinal,
+        string[] jsonPath,
+        JsonScalarType? scalarType,
+        bool descending,
+        bool copy
+    )
+    {
+        JsonPathGuard.ValidateDescriptor(shape, ordinal);
+
+        if (scalarType is { } scalar)
+        {
+            JsonPathGuard.ValidateScalarType(scalar, nameof(scalarType));
+        }
+
+        _shape = shape;
+        _ordinal = ordinal;
+        _jsonPath = copy ? JsonPathGuard.CopyPath(jsonPath) : JsonPathGuard.TakeOwnedPath(jsonPath);
+        _scalarType = scalarType;
+        _descending = descending;
+    }
+
+    internal static Order<TEntity> OwnedJson(
+        EntityShape shape,
+        int ordinal,
+        string[] ownedPath,
+        JsonScalarType? scalarType,
+        bool descending
+    ) => new(shape, ordinal, ownedPath, scalarType, descending, copy: false);
+
     internal void Validate(EntityShape shape) => Criterion<TEntity>.ValidateShape(_shape, shape);
 
-    internal SqlOrder Syntax() =>
-        _descending
-            ? DescendingOrder.Of(ColumnReference.Named(_shape.ColumnAt(_ordinal)))
-            : AscendingOrder.Of(ColumnReference.Named(_shape.ColumnAt(_ordinal)));
+    internal SqlOrder Syntax()
+    {
+        var column = ColumnReference.Named(_shape.ColumnAt(_ordinal));
+
+        if (_jsonPath is { } path)
+        {
+            var extract = JsonPathExtract.Of(column, path, asText: true, _scalarType);
+
+            return _descending ? DescendingJsonOrder.Of(extract) : AscendingJsonOrder.Of(extract);
+        }
+
+        return _descending ? DescendingOrder.Of(column) : AscendingOrder.Of(column);
+    }
 }

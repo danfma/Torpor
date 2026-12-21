@@ -11,6 +11,7 @@ using Torpor.Sql;
 using Torpor.Sql.Enums;
 using Torpor.Sql.Providers;
 using Torpor.Sql.Schema;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions;
 
@@ -92,6 +93,17 @@ internal sealed class CompiledCatalog
             if (entity?.Model.Shape.Table.Schema is { } schema)
             {
                 schemas.Add(schema);
+            }
+
+            if (entity is not null)
+            {
+                foreach (var elementTable in entity.Statements.ElementTables)
+                {
+                    if (elementTable.Table.Schema is { } elementSchema)
+                    {
+                        schemas.Add(elementSchema);
+                    }
+                }
             }
         }
 
@@ -198,6 +210,59 @@ internal sealed class CompiledCatalog
                             );
                     }
                 }
+            }
+
+            var elementTables = entity.Statements.ElementTables;
+
+            for (var index = 0; index < elementTables.Length; index++)
+            {
+                var elementTable = elementTables[index];
+                var edge = owner.Associations.ElementCollections[index];
+                var keyOrdinals = owner.Shape.KeyOrdinals;
+                var described = owner.ColumnDefinitions.Count > 0;
+                var expected = new ExpectedTable(
+                    elementTable.Table,
+                    $"{owner.EntityName}.{edge.Collection}"
+                );
+
+                for (var position = 0; position < elementTable.ForeignKey.Count; position++)
+                {
+                    var column = elementTable.ForeignKey[position];
+                    var key = described ? owner.ColumnDefinitions[keyOrdinals[position]] : null;
+
+                    expected.Add(
+                        new ExpectedColumn(
+                            column,
+                            key?.For(column, isNullable: false),
+                            ComparesNullability: true
+                        )
+                    );
+                }
+
+                if (elementTable.TenantColumn is { } tenantColumn)
+                {
+                    var tenantDef = described
+                        ? owner.ColumnDefinitions[owner.Shape.TenantOrdinal]
+                        : null;
+
+                    expected.Add(
+                        new ExpectedColumn(
+                            tenantColumn,
+                            tenantDef?.For(tenantColumn, isNullable: false),
+                            ComparesNullability: true
+                        )
+                    );
+                }
+
+                foreach (var column in elementTable.ElementColumns)
+                {
+                    expected.Add(
+                        new ExpectedColumn(column.Name, column, ComparesNullability: true)
+                    );
+                }
+
+                tables[elementTable.Table] = expected;
+                ordered.Add(expected);
             }
         }
 
@@ -370,6 +435,7 @@ internal sealed class CompiledCatalog
 
         var ranks = FlushRanks.Of(registrations);
         var edges = CollectionEdges.Of(registrations);
+        var elementTables = ResolveElementTables(registrations);
         var entities = new CompiledEntity?[registrations.Length];
 
         for (var index = 0; index < registrations.Length; index++)
@@ -384,7 +450,8 @@ internal sealed class CompiledCatalog
                         provider.Binder.Placeholders,
                         edges.Selections[index],
                         edges.OwnerKeys[index],
-                        model.ColumnDefinitions
+                        model.ColumnDefinitions,
+                        elementTables[index]
                     ),
                     ranks[index]
                 );
@@ -397,6 +464,72 @@ internal sealed class CompiledCatalog
             new MappedNames(provider.Dialect, ShapesOf(registrations, edges)),
             catalog.EnumColumns
         );
+    }
+
+    private static ElementTable[][] ResolveElementTables(ReadOnlySpan<EntityModel?> models)
+    {
+        var tables = new ElementTable[models.Length][];
+        var claimed = new Dictionary<TableName, string>();
+
+        foreach (var model in models)
+        {
+            if (model is null)
+            {
+                continue;
+            }
+
+            claimed[model.Shape.Table] = model.EntityName;
+        }
+
+        for (var index = 0; index < models.Length; index++)
+        {
+            if (models[index] is not { Associations.HasElementCollections: true } owner)
+            {
+                tables[index] = [];
+
+                continue;
+            }
+
+            var edges = owner.Associations.ElementCollections;
+            var resolved = new ElementTable[edges.Length];
+            var defaultTenant = owner.Shape.IsTenantScoped
+                ? owner.Shape.ColumnAt(owner.Shape.TenantOrdinal)
+                : null;
+
+            for (var edgeIndex = 0; edgeIndex < edges.Length; edgeIndex++)
+            {
+                var edge = edges[edgeIndex];
+
+                if (edge.ForeignKey.Count != owner.Shape.KeyOrdinals.Length)
+                {
+                    throw new InvalidOperationException(
+                        $"The element collection '{edge.Collection}' of '{owner.EntityName}' names {edge.ForeignKey.Count} foreign key column(s), but the owner key has {owner.Shape.KeyOrdinals.Length}."
+                    );
+                }
+
+                if (!owner.Shape.IsTenantScoped && edge.TenantColumn is not null)
+                {
+                    throw new InvalidOperationException(
+                        $"The element collection '{edge.Collection}' of global entity '{owner.EntityName}' cannot specify tenant column '{edge.TenantColumn}'."
+                    );
+                }
+
+                var table = edge.ResolveTable(defaultTenant);
+
+                if (!claimed.TryAdd(table.Table, $"{owner.EntityName}.{edge.Collection}"))
+                {
+                    throw new InvalidOperationException(
+                        $"The element collection table '{table.Table}' of '{owner.EntityName}.{edge.Collection}' collides with '{claimed[table.Table]}'."
+                    );
+                }
+
+                resolved[edgeIndex] = table;
+            }
+
+            tables[index] = resolved;
+        }
+
+        return tables;
     }
 
     /// <summary>

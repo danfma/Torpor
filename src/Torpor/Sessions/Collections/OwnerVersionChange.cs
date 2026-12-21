@@ -33,4 +33,17 @@ internal static class OwnerVersionChange
         mode == CascadeMode.Loaded
         && loader.OptimisticLock
         && field is not PersistentBag<TChild> { Modified: false };
+
+    /// <summary>
+    /// Tells whether a dirty element collection increments its loaded owner's version (ADR-0024,
+    /// ADR-0036).
+    /// </summary>
+    public static bool IsElementDue<TElement>(
+        CascadeMode mode,
+        ElementCollectionLoader<TElement> loader,
+        IList<TElement> field
+    ) =>
+        mode == CascadeMode.Loaded
+        && loader.OptimisticLock
+        && field is not PersistentElementBag<TElement> { Modified: false };
 }

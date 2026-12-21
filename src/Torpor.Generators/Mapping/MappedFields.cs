@@ -47,19 +47,9 @@ internal static class MappedFields
             return ImmutableHashSet<IFieldSymbol>.Empty;
         }
 
-        // The same inputs as MappingPipeline.Register gives the resolution.
-        var entities = new MappedEntities(
-            EquatableArray.From(
-                reads
-                    .Where(read => read.Result.Map is not null)
-                    .Select(read => read.Result.Map!.AsTarget)
-            ),
-            EquatableArray.From(
-                reads
-                    .Where(read => read.Result.Map is null)
-                    .Select(read => read.Result.EntityIdentity)
-            )
-        );
+        // The same inputs as MappingPipeline.Register gives the hierarchy and reference resolution.
+        var hierarchies = HierarchyResolver.ResolveAll([.. reads.Select(read => read.Result)]);
+        var entities = HierarchyResolver.EntitiesOf(hierarchies);
 
         var referenceType = ReferenceTypes.Find(compilation) with
         {
@@ -67,15 +57,23 @@ internal static class MappedFields
             Declaration = null,
         };
 
-        var fields = ImmutableHashSet.CreateBuilder<IFieldSymbol>(SymbolEqualityComparer.Default);
+        var resolved = new MappingResult[reads.Count];
 
-        foreach (var read in reads)
+        for (var i = 0; i < reads.Count; i++)
         {
             cancellation.ThrowIfCancellationRequested();
 
-            if (ReferenceResolver.Resolve(read.Result, entities, referenceType).Map is not null)
+            resolved[i] = ReferenceResolver.Resolve(hierarchies[i], entities, referenceType);
+        }
+
+        var propagated = HierarchyResolver.PropagateRejections([.. resolved]);
+        var fields = ImmutableHashSet.CreateBuilder<IFieldSymbol>(SymbolEqualityComparer.Default);
+
+        for (var i = 0; i < reads.Count; i++)
+        {
+            if (propagated[i].Map is not null || propagated[i].Subclass is not null)
             {
-                fields.UnionWith(read.Fields);
+                fields.UnionWith(reads[i].Fields);
             }
         }
 

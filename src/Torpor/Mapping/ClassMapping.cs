@@ -47,6 +47,25 @@ public abstract class ClassMapping<TEntity>
     protected void Table(string name) => throw MappingIsCompiled.Error();
 
     /// <summary>
+    /// Declares the persistence-only discriminator column for a table-per-hierarchy inheritance
+    /// hierarchy rooted at <typeparamref name="TEntity"/> (ADR-0034). Called at most once.
+    /// </summary>
+    /// <typeparam name="TDisc">Type of the discriminator (<c>string</c>, <c>int</c>, <c>char</c>, or an enum).</typeparam>
+    /// <param name="column">Explicit column name, as a literal or constant.</param>
+    /// <returns>Modifiers for enum discriminator storage.</returns>
+    protected DiscriminatorMapping<TDisc> Discriminator<TDisc>(string column) =>
+        throw MappingIsCompiled.Error();
+
+    /// <summary>
+    /// Sets the compile-time constant discriminator value stored for rows of concrete root entity
+    /// <typeparamref name="TEntity"/> (ADR-0034). Required when a concrete root declares
+    /// <see cref="Discriminator{TDisc}"/>, even with zero subclasses; forbidden on abstract roots.
+    /// </summary>
+    /// <typeparam name="TDisc">Type of the discriminator value; must match <see cref="Discriminator{TDisc}"/>.</typeparam>
+    /// <param name="value">A non-null compile-time constant matching the discriminator type.</param>
+    protected void DiscriminatorValue<TDisc>(TDisc value) => throw MappingIsCompiled.Error();
+
+    /// <summary>
     /// Says whether the session ever updates the entity (NHibernate's mapping-by-code
     /// <c>Mutable</c>, <c>mutable="false"</c>; ADR-0032, Decision 7). By default
     /// <see langword="true"/>. <see langword="false"/> maps reference data, a table fed by another

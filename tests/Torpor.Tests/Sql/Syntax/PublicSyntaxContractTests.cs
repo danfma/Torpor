@@ -164,9 +164,10 @@ public sealed class PublicSyntaxContractTests
         await Assert
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
-                "AddEnumCheckConstraintStatement, AscendingOrder, Assignment, ColumnArrayUpdateColumn, ColumnArrayUpdateStatement, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
-                    + "DeleteStatement, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
-                    + "IColumnArrayUpdateDialect, ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
+                "AddEnumCheckConstraintStatement, AscendingJsonOrder, AscendingOrder, Assignment, ColumnArrayUpdateColumn, ColumnArrayUpdateStatement, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
+                    + "DeleteStatement, DescendingJsonOrder, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
+                    + "IColumnArrayUpdateDialect, IJsonSqlDialect, ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, "
+                    + "JsonContains, JsonHasAllKeys, JsonHasAnyKey, JsonHasKey, JsonPathExtract, JsonScalarType, LessThan, "
                     + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, "
                     + "SelectStatement, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, TextEnumCheck, UpdateLock, "
                     + "UpdateLockNoWait, UpdateStatement"
@@ -212,7 +213,12 @@ public sealed class PublicSyntaxContractTests
             .Select(type => type.Name)
             .Order(StringComparer.Ordinal);
 
-        var dialectInterfaces = new[] { typeof(ISqlDialect), typeof(IColumnArrayUpdateDialect) };
+        var dialectInterfaces = new[]
+        {
+            typeof(ISqlDialect),
+            typeof(IColumnArrayUpdateDialect),
+            typeof(IJsonSqlDialect),
+        };
 
         var writes = dialectInterfaces
             .SelectMany(dialect => dialect.GetMethods())
@@ -247,7 +253,10 @@ public sealed class PublicSyntaxContractTests
             .OrderBy(type => type.Name, StringComparer.Ordinal)
             .SelectMany(PublicSurface.Of);
 
-        var expected = PublicMembers.Concat(CriteriaMembers()).Order(StringComparer.Ordinal);
+        var expected = PublicMembers
+            .Concat(CriteriaMembers())
+            .Concat(JsonMembers())
+            .Order(StringComparer.Ordinal);
 
         await Assert
             .That(string.Join("\n", surface.Order(StringComparer.Ordinal)))
@@ -370,5 +379,54 @@ public sealed class PublicSyntaxContractTests
         yield return "LockingSelectStatement.override Void Accept(SqlTextWriter)";
         yield return "LockingSelectStatement.static LockingSelectStatement Of(SelectStatement, SqlRowLock)";
         yield return "SqlRowLock.abstract Void Accept(SqlTextWriter)";
+    }
+
+    private static System.Collections.Generic.IEnumerable<string> JsonMembers()
+    {
+        var nodes = (string[])
+            [
+                "AscendingJsonOrder",
+                "DescendingJsonOrder",
+                "JsonContains",
+                "JsonHasAllKeys",
+                "JsonHasAnyKey",
+                "JsonHasKey",
+                "JsonPathExtract",
+            ];
+
+        foreach (var node in nodes)
+        {
+            yield return $"{node}.override Void Accept(SqlTextWriter)";
+            yield return $"IJsonSqlDialect.abstract Void Write({node}, SqlTextWriter)";
+            yield return $"PostgreSqlDialect.Void Write({node}, SqlTextWriter)";
+        }
+
+        yield return "AscendingJsonOrder.JsonPathExtract Expression { get; }";
+        yield return "AscendingJsonOrder.static AscendingJsonOrder Of(JsonPathExtract)";
+        yield return "DescendingJsonOrder.JsonPathExtract Expression { get; }";
+        yield return "DescendingJsonOrder.static DescendingJsonOrder Of(JsonPathExtract)";
+        yield return "JsonContains.ParameterReference Probe { get; }";
+        yield return "JsonContains.SqlExpression Target { get; }";
+        yield return "JsonContains.static JsonContains Of(SqlExpression, ParameterReference)";
+        yield return "JsonHasAllKeys.ReadOnlySpan<ParameterReference> Keys { get; }";
+        yield return "JsonHasAllKeys.SqlExpression Target { get; }";
+        yield return "JsonHasAllKeys.static JsonHasAllKeys Of(SqlExpression, ReadOnlySpan<ParameterReference>)";
+        yield return "JsonHasAnyKey.ReadOnlySpan<ParameterReference> Keys { get; }";
+        yield return "JsonHasAnyKey.SqlExpression Target { get; }";
+        yield return "JsonHasAnyKey.static JsonHasAnyKey Of(SqlExpression, ReadOnlySpan<ParameterReference>)";
+        yield return "JsonHasKey.ParameterReference Key { get; }";
+        yield return "JsonHasKey.SqlExpression Target { get; }";
+        yield return "JsonHasKey.static JsonHasKey Of(SqlExpression, ParameterReference)";
+        yield return "JsonPathExtract.Boolean AsText { get; }";
+        yield return "JsonPathExtract.ColumnReference Column { get; }";
+        yield return "JsonPathExtract.Nullable<> ScalarType { get; }";
+        yield return "JsonPathExtract.ReadOnlySpan<String> Path { get; }";
+        yield return "JsonPathExtract.static JsonPathExtract Of(ColumnReference, ReadOnlySpan<String>, Boolean, Nullable<>)";
+        yield return "JsonScalarType.field Int32 value__";
+
+        foreach (var name in Enum.GetNames<JsonScalarType>())
+        {
+            yield return $"JsonScalarType.field JsonScalarType {name}";
+        }
     }
 }

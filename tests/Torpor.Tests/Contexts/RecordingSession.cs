@@ -145,14 +145,13 @@ internal sealed class RecordingSession : ISession
     )
         where TEntity : class => throw new NotSupportedException();
 
-    public void Initialize<TElement>(IEnumerable<TElement> collection)
-        where TElement : class => throw new NotSupportedException();
+    public void Initialize<TElement>(IEnumerable<TElement> collection) =>
+        throw new NotSupportedException();
 
     public ValueTask InitializeAsync<TElement>(
         IEnumerable<TElement> collection,
         CancellationToken cancellationToken = default
-    )
-        where TElement : class => throw new NotSupportedException();
+    ) => throw new NotSupportedException();
 
     public ICriteria<TEntity> Query<TEntity>()
         where TEntity : class => throw new NotSupportedException();

@@ -72,6 +72,12 @@ internal sealed class InspectionMembers
 
     public void CascadeCollections(ICollectionInspection inspection) { }
 
+    public void ResetElementWrites() { }
+
+    public void AcceptElementWrites() { }
+
+    public void RejectElementWrites() { }
+
     public bool MarkVersionDue(object owner)
     {
         DueOwners.Add(owner);

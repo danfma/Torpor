@@ -8,7 +8,7 @@ namespace Torpor.Tests.Sql.Syntax;
 /// <see cref="PostgreSqlDialect"/> with <c>Write</c>, as a decorator must, so a test dialect
 /// overrides only what it changes.
 /// </summary>
-internal class DelegatingDialect : ISqlDialect
+internal class DelegatingDialect : ISqlDialect, IJsonSqlDialect
 {
     private static readonly PostgreSqlDialect Inner = PostgreSqlDialect.Instance;
 
@@ -114,5 +114,26 @@ internal class DelegatingDialect : ISqlDialect
         Inner.Write(order, writer);
 
     public virtual void Write(DescendingOrder order, SqlTextWriter writer) =>
+        Inner.Write(order, writer);
+
+    public virtual void Write(JsonPathExtract expression, SqlTextWriter writer) =>
+        Inner.Write(expression, writer);
+
+    public virtual void Write(JsonContains expression, SqlTextWriter writer) =>
+        Inner.Write(expression, writer);
+
+    public virtual void Write(JsonHasKey expression, SqlTextWriter writer) =>
+        Inner.Write(expression, writer);
+
+    public virtual void Write(JsonHasAnyKey expression, SqlTextWriter writer) =>
+        Inner.Write(expression, writer);
+
+    public virtual void Write(JsonHasAllKeys expression, SqlTextWriter writer) =>
+        Inner.Write(expression, writer);
+
+    public virtual void Write(AscendingJsonOrder order, SqlTextWriter writer) =>
+        Inner.Write(order, writer);
+
+    public virtual void Write(DescendingJsonOrder order, SqlTextWriter writer) =>
         Inner.Write(order, writer);
 }

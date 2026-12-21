@@ -66,13 +66,15 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
     public void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
 
     /// <summary>
-    /// Tells whether a write returns the generated version it stored (<c>RETURNING</c>): an insert or
-    /// an update of a type with a generated version. A delete returns nothing.
+    /// Tells whether a write returns the generated version it stored (<c>RETURNING</c>): an insert,
+    /// an update, or a guard of a type with a generated version. Deletes and element writes return
+    /// nothing.
     /// </summary>
     /// <param name="kind">The kind of the write.</param>
     /// <returns><see langword="true"/> if the execution must read a version for this kind.</returns>
     public bool ReturnsVersion(WriteKind kind) =>
-        TPersistence.Shape.IsVersionGenerated && kind != WriteKind.Delete;
+        TPersistence.Shape.IsVersionGenerated
+        && kind is WriteKind.Insert or WriteKind.Update or WriteKind.VersionOnly;
 
     /// <summary>Verifies or fills the tenant of an entity about to be written, as the caller's assignment says.</summary>
     /// <param name="entity">The entity.</param>

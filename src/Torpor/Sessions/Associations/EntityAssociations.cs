@@ -16,11 +16,17 @@ public sealed class EntityAssociations
 {
     private readonly ManyToOneEdge[] _manyToOne;
     private readonly OneToManyEdge[] _oneToMany;
+    private readonly ElementCollectionEdge[] _elementCollections;
 
-    private EntityAssociations(ManyToOneEdge[] manyToOne, OneToManyEdge[] oneToMany)
+    private EntityAssociations(
+        ManyToOneEdge[] manyToOne,
+        OneToManyEdge[] oneToMany,
+        ElementCollectionEdge[] elementCollections
+    )
     {
         _manyToOne = manyToOne;
         _oneToMany = oneToMany;
+        _elementCollections = elementCollections;
     }
 
     /// <summary>
@@ -35,16 +41,26 @@ public sealed class EntityAssociations
     /// </summary>
     public ReadOnlySpan<OneToManyEdge> OneToMany => _oneToMany;
 
-    /// <summary>Gets whether the entity has no association at all.</summary>
-    public bool IsEmpty => _manyToOne.Length == 0 && _oneToMany.Length == 0;
+    /// <summary>
+    /// Gets the element collection edges, in declaration order: the position of an edge is the index
+    /// its loader is asked for (<see cref="Loading.AssociationLoaders.ElementCollection{TElement}"/>).
+    /// </summary>
+    public ReadOnlySpan<ElementCollectionEdge> ElementCollections => _elementCollections;
 
-    /// <summary>Gets whether the entity owns at least one collection.</summary>
-    public bool HasCollections => _oneToMany.Length > 0;
+    /// <summary>Gets whether the entity has no association at all.</summary>
+    public bool IsEmpty =>
+        _manyToOne.Length == 0 && _oneToMany.Length == 0 && _elementCollections.Length == 0;
+
+    /// <summary>Gets whether the entity owns at least one collection (entity or element).</summary>
+    public bool HasCollections => _oneToMany.Length > 0 || _elementCollections.Length > 0;
+
+    /// <summary>Gets whether the entity owns at least one element collection.</summary>
+    internal bool HasElementCollections => _elementCollections.Length > 0;
 
     /// <summary>Gets the associations of an entity that has none.</summary>
-    public static EntityAssociations None { get; } = new([], []);
+    public static EntityAssociations None { get; } = new([], [], []);
 
-    /// <summary>Creates the associations of an entity.</summary>
+    /// <summary>Creates the associations of an entity without element collections.</summary>
     /// <param name="manyToOne">The many-to-one edges, in declaration order.</param>
     /// <param name="oneToMany">The one-to-many edges, in declaration order.</param>
     /// <returns>The associations; <see cref="None"/> when there is no edge.</returns>
@@ -52,6 +68,18 @@ public sealed class EntityAssociations
     public static EntityAssociations Create(
         ReadOnlySpan<ManyToOneEdge> manyToOne,
         ReadOnlySpan<OneToManyEdge> oneToMany = default
+    ) => Create(manyToOne, oneToMany, default);
+
+    /// <summary>Creates the associations of an entity.</summary>
+    /// <param name="manyToOne">The many-to-one edges, in declaration order.</param>
+    /// <param name="oneToMany">The one-to-many edges, in declaration order.</param>
+    /// <param name="elementCollections">The element collection edges, in declaration order.</param>
+    /// <returns>The associations; <see cref="None"/> when there is no edge.</returns>
+    /// <exception cref="ArgumentException">An edge is invalid or null.</exception>
+    public static EntityAssociations Create(
+        ReadOnlySpan<ManyToOneEdge> manyToOne,
+        ReadOnlySpan<OneToManyEdge> oneToMany,
+        ReadOnlySpan<ElementCollectionEdge> elementCollections
     )
     {
         foreach (var edge in manyToOne)
@@ -84,8 +112,23 @@ public sealed class EntityAssociations
             }
         }
 
-        return manyToOne.IsEmpty && oneToMany.IsEmpty
+        foreach (var edge in elementCollections)
+        {
+            if (edge is null)
+            {
+                throw new ArgumentException(
+                    "An element collection edge cannot be null.",
+                    nameof(elementCollections)
+                );
+            }
+        }
+
+        return manyToOne.IsEmpty && oneToMany.IsEmpty && elementCollections.IsEmpty
             ? None
-            : new EntityAssociations(manyToOne.ToArray(), oneToMany.ToArray());
+            : new EntityAssociations(
+                manyToOne.ToArray(),
+                oneToMany.ToArray(),
+                elementCollections.ToArray()
+            );
     }
 }

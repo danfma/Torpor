@@ -196,6 +196,12 @@ public sealed class TenantMembershipTests
 
         public void ResetNewOwnerLinks() { }
 
+        public void ResetElementWrites() { }
+
+        public void AcceptElementWrites() { }
+
+        public void RejectElementWrites() { }
+
         public IOwnerLinks<TChild> OwnerLinksOf<TChild>()
             where TChild : class => throw new InvalidOperationException("Unexpected owner links.");
 
@@ -225,6 +231,12 @@ public sealed class TenantMembershipTests
         public void VerifyOwnerLinks() { }
 
         public void ResetNewOwnerLinks() { }
+
+        public void ResetElementWrites() { }
+
+        public void AcceptElementWrites() { }
+
+        public void RejectElementWrites() { }
 
         public IOwnerLinks<TChild> OwnerLinksOf<TChild>()
             where TChild : class => throw new InvalidOperationException("Unexpected owner links.");

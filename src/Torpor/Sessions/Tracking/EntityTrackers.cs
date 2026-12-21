@@ -263,6 +263,30 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         }
     }
 
+    public void ResetElementWrites()
+    {
+        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        {
+            _flushOrder.CollectionOwnerAt(position).ResetElementWrites();
+        }
+    }
+
+    public void AcceptElementWrites()
+    {
+        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        {
+            _flushOrder.CollectionOwnerAt(position).AcceptElementWrites();
+        }
+    }
+
+    public void RejectElementWrites()
+    {
+        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        {
+            _flushOrder.CollectionOwnerAt(position).RejectElementWrites();
+        }
+    }
+
     /// <summary>Re-captures the snapshot of every entry the flush wrote, removing deleted entities from live unloaded queues.</summary>
     public void AcceptWrites(IQueuedRowRegistry? queuedRows)
     {
