@@ -59,6 +59,19 @@ internal static class AssociationsEmitter
             );
         }
 
+        foreach (var bag in map.ElementCollections)
+        {
+            var descriptor =
+                $"{TorporRuntime.ElementCollectionAssociation}<{map.EntityType}, {bag.ElementType}>";
+
+            code.Line($"/// <summary>The {bag.FieldName} element collection.</summary>");
+            code.Line($"public static readonly {descriptor} {bag.Name} =");
+
+            code.Line(
+                $"    {descriptor}.Generated({map.PersistenceType}.CriteriaShape, {bag.Index}, \"{bag.Name}\");"
+            );
+        }
+
         code.Close();
 
         return code.ToString();

@@ -852,4 +852,122 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor InvalidElementBagField = new(
+        "TORP0190",
+        "Invalid element collection field",
+        "The element collection field '{0}' must be a valid accessible IList<{1}> field name",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidElementBagTable = new(
+        "TORP0191",
+        "Invalid element collection table",
+        "The element collection '{0}' has an invalid table or schema: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ElementBagTableCollision = new(
+        "TORP0192",
+        "Element collection table collides with another table",
+        "The table '{0}' of element collection '{1}' collides with {2}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor NullableElementBagType = new(
+        "TORP0193",
+        "Element collection type is nullable",
+        "The element collection '{0}' cannot hold nullable type '{1}'; bag elements must be non-nullable",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidElementBagType = new(
+        "TORP0194",
+        "Unsupported element collection type",
+        "The element collection '{0}' cannot hold type '{1}': {2}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidElementComponent = new(
+        "TORP0195",
+        "Invalid element collection component",
+        "The component element collection '{0}' is invalid: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor DisallowedElementBagModifier = new(
+        "TORP0196",
+        "Disallowed modifier or leaf on element collection",
+        "The element collection '{0}' cannot use '{1}': {2}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ElementBagShapeConflict = new(
+        "TORP0197",
+        "Element collection must declare Element or Component",
+        "The element collection '{0}' must call exactly one of .Element(...) or .Component(...)",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidElementBagColumn = new(
+        "TORP0198",
+        "Invalid element collection column",
+        "The scalar element collection '{0}' has an invalid element column: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidElementBagTenantColumn = new(
+        "TORP0199",
+        "Invalid element collection tenant column",
+        "The tenant column of element collection '{0}' is invalid: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor IneffectiveElementOptimisticLock = new(
+        "TORP0200",
+        "OptimisticLock has no effect on this owner",
+        "'{0}' is {1}, so explicit OptimisticLock(true) on element collection '{2}' never fires",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
+    );
+
+    public static readonly DiagnosticDescriptor ElementBagWithoutKey = new(
+        "TORP0201",
+        "Element collection has no Key",
+        "The element collection '{0}' must declare .Key(...) with the owner foreign key column(s)",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnreadableElementBagLambda = new(
+        "TORP0202",
+        "Element collection mapping lambda cannot be read",
+        "The {0} mapping of element collection '{1}' cannot be read: {2}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

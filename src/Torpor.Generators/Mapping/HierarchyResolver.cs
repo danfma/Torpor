@@ -79,7 +79,7 @@ internal static class HierarchyResolver
             resolved[i] = ReferenceResolver.Resolve(hierarchies[i], entities, referenceType);
         }
 
-        return PropagateRejections([.. resolved]);
+        return ElementBagReader.ValidateTables(PropagateRejections([.. resolved]));
     }
 
     /// <summary>

@@ -48,6 +48,7 @@ internal sealed class MappingReader
     private readonly GeneratedMemberNames _memberNames;
     private readonly CancellationToken _cancellation;
     private readonly EnumStorageReader _enums;
+    private readonly ElementBagReader _elementBags;
     private readonly EnumStorageReader _discriminatorEnums;
     private readonly JsonbStorageReader _documents;
     private readonly List<PipelineDiagnostic> _diagnostics = [];
@@ -127,6 +128,22 @@ internal sealed class MappingReader
             (descriptor, node, arguments) => Report(descriptor, node, arguments),
             cancellation
         );
+
+        _elementBags = new ElementBagReader(
+            model,
+            entity,
+            _memberNames,
+            _enums,
+            BoundMethod,
+            IsEquatableToItself,
+            RequireVisible,
+            (call, method) => ColumnNamesOf(new DslCall(call, method)),
+            (descriptor, node, arguments) => Report(descriptor, node, arguments),
+            UseField,
+            UseField,
+            ReadsFieldUse,
+            cancellation
+        );
     }
 
     private bool HasBlockingDiagnostics => _blockingCount > 0;
@@ -186,6 +203,17 @@ internal sealed class MappingReader
             RequireExactlyOnce(declaration, constructor, TorporNames.Table);
             RequireExactlyOnce(declaration, constructor, TorporNames.Id);
             CheckRootDiscriminatorValue(declaration);
+
+            _elementBags.Validate(
+                declaration,
+                _tables.Count == 1 ? new MappedTable(_schema, _tables[0]) : null,
+                _members.FirstOrDefault(member => member.IsIdentity)?.Columns.Count ?? 0,
+                _members.FirstOrDefault(member => member.IsTenant),
+                _members.FirstOrDefault(member => member.IsVersion),
+                _mutable,
+                _members,
+                _collections
+            );
         }
 
         ShareReferenceColumns();
@@ -238,7 +266,8 @@ internal sealed class MappingReader
             PublicType(mapping),
             _mutable,
             _discriminator,
-            _discriminatorValue
+            _discriminatorValue,
+            ElementCollections: _elementBags.Maps
         );
 
     private SubclassMap SubclassOf(INamedTypeSymbol mapping, string typeStem) =>
@@ -399,6 +428,19 @@ internal sealed class MappingReader
 
             case TorporNames.OneToMany:
                 AddCollection(root, chain.Modifiers);
+
+                break;
+
+            case TorporNames.Bag:
+                _elementBags.Add(
+                    new ElementBagReader.BagCall(root.Call, root.Method),
+                    [
+                        .. chain.Modifiers.Select(modifier => new ElementBagReader.BagCall(
+                            modifier.Call,
+                            modifier.Method
+                        )),
+                    ]
+                );
 
                 break;
 
