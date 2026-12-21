@@ -34,6 +34,14 @@ internal sealed class KeyCollector : IParameterBinder
         ArgumentNullException.ThrowIfNull(binder);
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 1);
 
+        if (width == 1 && allowDatabaseTypes)
+        {
+            throw new ArgumentException(
+                "Database-typed values are only supported for composite keys (width >= 2).",
+                nameof(allowDatabaseTypes)
+            );
+        }
+
         _binder = binder;
 
         // A key of one column is typed by its first value; a composite key types each leaf so.
@@ -114,6 +122,8 @@ internal sealed class KeyCollector : IParameterBinder
         string databaseType
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
+
         if (_batch is CompositeKeyBatch { AllowDatabaseTypes: true } composite)
         {
             if (value is null)
@@ -130,8 +140,15 @@ internal sealed class KeyCollector : IParameterBinder
     }
 
     /// <inheritdoc />
-    public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) =>
+    public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType)
+    {
+        if (_batch is CompositeKeyBatch { AllowDatabaseTypes: true })
+        {
+            throw Abandon(MissingValue());
+        }
+
         throw Abandon(DatabaseTyped());
+    }
 
     /// <summary>Drops the key being collected before its refusal is thrown, so the batch keeps whole keys only.</summary>
     private InvalidOperationException Abandon(InvalidOperationException refusal)
@@ -148,7 +165,9 @@ internal sealed class KeyCollector : IParameterBinder
         );
 
     private static InvalidOperationException DatabaseTyped() =>
-        new("A database-typed value, such as an enum, is never a key: keys are provider values.");
+        new(
+            "Database-typed values, such as native enums, are only accepted for composite-key leaves when the batch enables them."
+        );
 
     private sealed class EmptyParameters : DbParameterCollection
     {

@@ -67,37 +67,47 @@ public sealed class InKeysPredicate : SqlExpression
         SyntaxList.ThrowIfHoldsNull(operands, nameof(operands));
         SyntaxList.ThrowIfHoldsNull(values, nameof(values));
 
-        DatabaseTypeName?[]? copiedTypes = null;
+        var copiedTypes = CopyValueTypes(operands, valueTypes);
 
-        if (valueTypes is not null)
+        return new InKeysPredicate(operands.ToArray(), values.ToArray(), copiedTypes);
+    }
+
+    private static DatabaseTypeName?[]? CopyValueTypes(
+        ReadOnlySpan<SqlExpression> operands,
+        DatabaseTypeName?[]? valueTypes
+    )
+    {
+        if (valueTypes is null)
         {
-            if (valueTypes.Length != operands.Length)
+            return null;
+        }
+
+        if (valueTypes.Length != operands.Length)
+        {
+            throw new ArgumentException(
+                "Database type casts for a composite membership test must match the operand count.",
+                nameof(valueTypes)
+            );
+        }
+
+        var hasCast = false;
+
+        foreach (var valueType in valueTypes)
+        {
+            if (valueType is { Name: null })
             {
                 throw new ArgumentException(
-                    "Database type casts for a composite membership test must match the operand count.",
+                    "A column database type cast cannot be default(DatabaseTypeName).",
                     nameof(valueTypes)
                 );
             }
 
-            foreach (var valueType in valueTypes)
+            if (valueType is not null)
             {
-                if (valueType is { Name: null })
-                {
-                    throw new ArgumentException(
-                        "A column database type cast cannot be default(DatabaseTypeName).",
-                        nameof(valueTypes)
-                    );
-                }
-
-                if (valueType is not null)
-                {
-                    copiedTypes = [.. valueTypes];
-
-                    break;
-                }
+                hasCast = true;
             }
         }
 
-        return new InKeysPredicate(operands.ToArray(), values.ToArray(), copiedTypes);
+        return hasCast ? [.. valueTypes] : null;
     }
 }

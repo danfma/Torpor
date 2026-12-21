@@ -357,8 +357,9 @@ ManyToOne<Subject?, SubjectKey>("_subject").Columns("tenant_id", "subject_code")
 - Here `tenant_id` is also a leaf of the seat's own key. A column may be shared that way only with
   a leaf of the entity's key, which never changes while the entity is tracked (TORP0117). The flush
   writes it once, and refuses a reference whose shared leaf holds another value than the key's.
-- Full `Reference<T, TId>` (and nullable `Reference<T, TId>?`) members to composite-key entities
-  work with `Initialize`, `InitializeAsync`, `ICriteria<T>.Fetch`, `Get(id, association)`, and
+- Full `Reference<T, TId>` members (including optional `ManyToOne<T?, TId>(...)` mappings, whose
+  field stays `Reference<T, TId>`) to composite-key entities work with `Initialize`,
+  `InitializeAsync`, `ICriteria<T>.Fetch`, `Get(id, association)`, `GetAsync(id, association)`, and
   `IStatelessSession.Query<T>().Fetch`, including shared key leaves, converted leaves, and
   native-enum leaves (two or more distinct keys use `unnest` arrays, so
   `NpgsqlSlimDataSourceBuilder` needs `EnableArrays()`).

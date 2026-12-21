@@ -494,11 +494,15 @@ Closed by the owner on 2026-12-08: replace `LazyRef` (yes); a dangling key throw
 
 - **Composite-key targets (shipped in #96, 2026-12-21).** The catalog refusal in
   `CompiledCatalog.VerifyReferenceIdentifier` is lifted. `Initialize`, `InitializeAsync`,
-  `ICriteria.Fetch`, `Get(id, association)`, and `IStatelessSession.Query().Fetch` load
-  composite-key targets through `SelectById` for one distinct key and `SelectByKeys` (`unnest`
-  with one array per leaf) for two or more. When a composite key has a database-typed leaf such as
-  a native PostgreSQL enum, `KeyCollector` collects its label (when enabled by `EntityReader`)
-  and `PostgreSqlDialect` casts the unnested column (`"v"."c0"::"schema"."type"`).
+  `ICriteria.Fetch`, `Get(id, association)`, `GetAsync(id, association)`, and
+  `IStatelessSession.Query().Fetch` load composite-key targets through `SelectById` for one
+  distinct key and `SelectByKeys` (`unnest` with one array per leaf) for two or more. When a
+  composite key has a database-typed leaf such as a native PostgreSQL enum, `KeyCollector` collects
+  its label (when enabled by `EntityReader` via `CompositeKeyBatch`) and `PostgreSqlDialect` casts
+  the unnested column (`"v"."c0"::"schema"."type"`). On a data source without array support
+  (`NpgsqlSlimDataSourceBuilder` without `EnableArrays()`), loading two or more distinct composite
+  keys propagates the driver's raw `InvalidCastException` rather than wrapping it like
+  `CollectionBatchQuery`; a single distinct key uses `SelectById` and succeeds.
 - **Targets staged in the same call.** A target an earlier fetch of the call staged answers a later fetch of the same target type through the tracker's open staging (a second reference to one type asks for nothing it already has). A self-reference cannot occur: TORP0031 refuses it.
 - **`Initialize` and a reference changed meanwhile.** The fields are written only where the reference still holds the key read when the call resolved, so an `InitializeAsync` that is awaited never overwrites a reference assigned in the meantime.
 - **`Torpor.Layout`.** `CascadeFlags` still lives in a namespace named for the layout contract of `LazyRef`, which is gone; renaming it is a separate change.

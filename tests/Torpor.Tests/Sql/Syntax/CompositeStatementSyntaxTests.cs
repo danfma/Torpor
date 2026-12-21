@@ -151,6 +151,30 @@ public sealed class CompositeStatementSyntaxTests
     }
 
     [Test]
+    public async Task SelectByKeysCastsThreeColumnKeyWithMixedTypesAndUncastFirstLeaf()
+    {
+        var shape = EntityShape.Create(
+            TableName.From("docs"),
+            ["seq", "status", "mood", "body"],
+            ["seq", "status", "mood"]
+        );
+
+        ColumnDefinition[] definitions =
+        [
+            new("seq", typeof(int), false),
+            new("status", typeof(string), false, "Order.OrderStatus"),
+            new("mood", typeof(string), false, "mood"),
+            new("body", typeof(string), false),
+        ];
+
+        await Assert
+            .That(Render(new EntityStatementSyntax(shape).SelectByKeys(definitions)))
+            .IsEqualTo(
+                "SELECT \"seq\", \"status\", \"mood\", \"body\" FROM \"docs\" WHERE (\"seq\", \"status\", \"mood\") IN (SELECT \"v\".\"c0\", \"v\".\"c1\"::\"Order\".\"OrderStatus\", \"v\".\"c2\"::\"mood\" FROM unnest($1, $2, $3) AS \"v\"(\"c0\", \"c1\", \"c2\"))"
+            );
+    }
+
+    [Test]
     public async Task SelectByKeysRejectsMismatchedDatabaseTypeCastArray()
     {
         await Assert
@@ -169,6 +193,16 @@ public sealed class CompositeStatementSyntaxTests
                     [ColumnReference.Named("a"), ColumnReference.Named("b")],
                     [ParameterReference.At(0), ParameterReference.At(1)],
                     [default(DatabaseTypeName), null]
+                )
+            )
+            .Throws<ArgumentException>();
+
+        await Assert
+            .That(() =>
+                InKeysPredicate.Of(
+                    [ColumnReference.Named("a"), ColumnReference.Named("b")],
+                    [ParameterReference.At(0), ParameterReference.At(1)],
+                    [DatabaseTypeName.From("mood"), default(DatabaseTypeName)]
                 )
             )
             .Throws<ArgumentException>();

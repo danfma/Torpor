@@ -127,7 +127,7 @@ internal sealed class EntityStatementSyntax
     /// </summary>
     internal SelectStatement SelectByKeys(IReadOnlyList<ColumnDefinition>? definitions)
     {
-        var keyTypes = KeyValueTypes(definitions);
+        var keyTypes = KeyValueTypes(_shape, definitions);
 
         if (keyTypes is null)
         {
@@ -143,11 +143,19 @@ internal sealed class EntityStatementSyntax
         );
     }
 
-    private DatabaseTypeName?[]? KeyValueTypes(IReadOnlyList<ColumnDefinition>? definitions)
+    /// <summary>
+    /// Returns per-key-leaf database type casts when <paramref name="shape"/> has a composite key
+    /// and <paramref name="definitions"/> describes every column of the shape with at least one
+    /// database-typed key leaf; otherwise <see langword="null"/>.
+    /// </summary>
+    internal static DatabaseTypeName?[]? KeyValueTypes(
+        EntityShape shape,
+        IReadOnlyList<ColumnDefinition>? definitions
+    )
     {
-        var keys = _shape.KeyOrdinals;
+        var keys = shape.KeyOrdinals;
 
-        if (definitions is null || keys.Length < 2 || definitions.Count != _shape.ColumnCount)
+        if (definitions is null || keys.Length < 2 || definitions.Count != shape.ColumnCount)
         {
             return null;
         }

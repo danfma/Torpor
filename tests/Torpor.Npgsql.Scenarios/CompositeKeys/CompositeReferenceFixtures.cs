@@ -34,11 +34,13 @@ internal sealed class CompRefGroupMapping : ClassMapping<CompRefGroup>
     public CompRefGroupMapping()
     {
         Table("comp_ref_groups");
+
         ComponentAsId<CompRefGroupKey>("_id", key =>
         {
             key.Property(k => k.TenantId).Column("tenant_id");
             key.Property(k => k.Id).Column("id");
         });
+
         Field<string>("_name");
     }
 }
@@ -47,9 +49,10 @@ internal sealed class CompRefGroupMapping : ClassMapping<CompRefGroup>
 public sealed class CompRefDesk : IIdentified<Guid>
 {
     private readonly Guid _id;
+    private readonly Reference<CompRefGroup, CompRefGroupKey> _secondaryGroup;
+
     private string _label = "";
     private Reference<CompRefGroup, CompRefGroupKey> _primaryGroup;
-    private readonly Reference<CompRefGroup, CompRefGroupKey> _secondaryGroup;
 
     private CompRefDesk() { }
 
@@ -79,8 +82,10 @@ internal sealed class CompRefDeskMapping : ClassMapping<CompRefDesk>
         Table("comp_ref_desks");
         Id<Guid>("_id");
         Field<string>("_label");
+
         ManyToOne<CompRefGroup, CompRefGroupKey>("_primaryGroup")
             .Columns("primary_tenant_id", "primary_group_id");
+
         ManyToOne<CompRefGroup?, CompRefGroupKey>("_secondaryGroup")
             .Columns("secondary_tenant_id", "secondary_group_id");
     }
@@ -117,24 +122,40 @@ internal sealed class CompRefSeatMapping : ClassMapping<CompRefSeat>
     public CompRefSeatMapping()
     {
         Table("comp_ref_seats");
+
         ComponentAsId<CompRefSeatKey>("_id", key =>
         {
             key.Property(k => k.TenantId).Column("tenant_id");
             key.Property(k => k.Id).Column("id");
         });
+
         Field<string>("_label");
         ManyToOne<CompRefGroup, CompRefGroupKey>("_group").Columns("tenant_id", "group_id");
     }
 }
 
 /// <summary>Converted value-object leaf for a composite key.</summary>
-public readonly record struct CompRefCode(string Value);
+public readonly record struct CompRefCode
+{
+    private CompRefCode(string value) => Value = value;
+
+    public string Value { get; }
+
+    public static CompRefCode From(string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+
+        return new CompRefCode(value);
+    }
+
+    public static implicit operator string(CompRefCode self) => self.Value;
+}
 
 public sealed class CompRefCodeConverter : IValueConverter<CompRefCode, string>
 {
-    public static string ToProvider(CompRefCode value) => value.Value;
+    public static string ToProvider(CompRefCode value) => value;
 
-    public static CompRefCode FromProvider(string value) => new(value);
+    public static CompRefCode FromProvider(string value) => CompRefCode.From(value);
 }
 
 /// <summary>Composite key carrying a converted leaf.</summary>
@@ -164,11 +185,13 @@ internal sealed class CompRefConvertedTargetMapping : ClassMapping<CompRefConver
     public CompRefConvertedTargetMapping()
     {
         Table("comp_ref_converted_targets");
+
         ComponentAsId<CompRefConvertedKey>("_id", key =>
         {
             key.Property(k => k.TenantId).Column("tenant_id");
             key.Property(k => k.Code).Column("code").ConvertedBy<CompRefCodeConverter, string>();
         });
+
         Field<string>("_title");
     }
 }
@@ -198,6 +221,7 @@ internal sealed class CompRefConvertedOwnerMapping : ClassMapping<CompRefConvert
     {
         Table("comp_ref_converted_owners");
         Id<Guid>("_id");
+
         ManyToOne<CompRefConvertedTarget, CompRefConvertedKey>("_target")
             .Columns("target_tenant_id", "target_code");
     }
@@ -238,6 +262,7 @@ internal sealed class CompRefEnumTargetMapping : ClassMapping<CompRefEnumTarget>
     public CompRefEnumTargetMapping()
     {
         Table("comp_ref_enum_targets");
+
         ComponentAsId<CompRefEnumKey>("_id", key =>
         {
             key.Property(k => k.Status)
@@ -245,6 +270,7 @@ internal sealed class CompRefEnumTargetMapping : ClassMapping<CompRefEnumTarget>
                 .AsNativeEnum("comp_ref_enum_schema.OrderStatus");
             key.Property(k => k.Seq).Column("seq");
         });
+
         Field<string>("_note");
     }
 }
@@ -274,6 +300,7 @@ internal sealed class CompRefEnumOwnerMapping : ClassMapping<CompRefEnumOwner>
     {
         Table("comp_ref_enum_owners");
         Id<Guid>("_id");
+
         ManyToOne<CompRefEnumTarget, CompRefEnumKey>("_target")
             .Columns("target_status", "target_seq");
     }
@@ -309,11 +336,13 @@ internal sealed class CompRefScopedTargetMapping : ClassMapping<CompRefScopedTar
     public CompRefScopedTargetMapping()
     {
         Table("comp_ref_scoped_targets");
+
         ComponentAsId<CompRefScopedKey>("_id", key =>
         {
             key.Property(k => k.Region).Column("region");
             key.Property(k => k.Seq).Column("seq");
         });
+
         TenantId(target => target.TenantId).Column("tenant_id");
         Field<string>("_name");
     }
@@ -348,7 +377,163 @@ internal sealed class CompRefScopedOwnerMapping : ClassMapping<CompRefScopedOwne
         Table("comp_ref_scoped_owners");
         Id<Guid>("_id");
         TenantId(owner => owner.TenantId).Column("tenant_id");
+
         ManyToOne<CompRefScopedTarget, CompRefScopedKey>("_target")
             .Columns("target_region", "target_seq");
+    }
+}
+
+/// <summary>Second native PostgreSQL enum for mixed multi-cast composite key tests.</summary>
+public enum CompRefMood
+{
+    Calm,
+    Focused,
+}
+
+/// <summary>Composite key with an uncast first leaf and two distinct native-enum leaves.</summary>
+public readonly record struct CompRefMultiEnumKey(int Seq, CompRefStatus Status, CompRefMood Mood);
+
+/// <summary>Target keyed by an uncast integer leaf and two distinct native-enum leaves.</summary>
+public sealed class CompRefMultiEnumTarget : IIdentified<CompRefMultiEnumKey>
+{
+    private readonly CompRefMultiEnumKey _id;
+    private readonly string _note = "";
+
+    private CompRefMultiEnumTarget() { }
+
+    public CompRefMultiEnumTarget(CompRefMultiEnumKey id, string note)
+    {
+        _id = id;
+        _note = note;
+    }
+
+    public CompRefMultiEnumKey Id => _id;
+
+    public string Note => _note;
+}
+
+internal sealed class CompRefMultiEnumTargetMapping : ClassMapping<CompRefMultiEnumTarget>
+{
+    public CompRefMultiEnumTargetMapping()
+    {
+        Table("comp_ref_multi_enum_targets");
+
+        ComponentAsId<CompRefMultiEnumKey>("_id", key =>
+        {
+            key.Property(k => k.Seq).Column("seq");
+            key.Property(k => k.Status)
+                .Column("status")
+                .AsNativeEnum("comp_ref_enum_schema.OrderStatus");
+            key.Property(k => k.Mood).Column("mood").AsNativeEnum("comp_ref_enum_schema.mood");
+        });
+
+        Field<string>("_note");
+    }
+}
+
+/// <summary>Owner referencing a three-leaf composite key with mixed uncast and cast leaves.</summary>
+public sealed class CompRefMultiEnumOwner : IIdentified<Guid>
+{
+    private readonly Guid _id;
+    private readonly Reference<CompRefMultiEnumTarget, CompRefMultiEnumKey> _target;
+
+    private CompRefMultiEnumOwner() { }
+
+    public CompRefMultiEnumOwner(Guid id, CompRefMultiEnumTarget target)
+    {
+        _id = id;
+        _target = target;
+    }
+
+    public Guid Id => _id;
+
+    public Reference<CompRefMultiEnumTarget, CompRefMultiEnumKey> Target => _target;
+}
+
+internal sealed class CompRefMultiEnumOwnerMapping : ClassMapping<CompRefMultiEnumOwner>
+{
+    public CompRefMultiEnumOwnerMapping()
+    {
+        Table("comp_ref_multi_enum_owners");
+        Id<Guid>("_id");
+
+        ManyToOne<CompRefMultiEnumTarget, CompRefMultiEnumKey>("_target")
+            .Columns("target_seq", "target_status", "target_mood");
+    }
+}
+
+/// <summary>Tenant-scoped target keyed by a composite key with a native-enum leaf.</summary>
+public sealed class CompRefEnumScopedTarget : IIdentified<CompRefEnumKey>
+{
+    private readonly CompRefEnumKey _id;
+    private readonly string _note = "";
+
+    private CompRefEnumScopedTarget() { }
+
+    public CompRefEnumScopedTarget(CompRefEnumKey id, Guid tenantId, string note)
+    {
+        _id = id;
+        TenantId = tenantId;
+        _note = note;
+    }
+
+    public CompRefEnumKey Id => _id;
+
+    public Guid TenantId { get; private set; }
+
+    public string Note => _note;
+}
+
+internal sealed class CompRefEnumScopedTargetMapping : ClassMapping<CompRefEnumScopedTarget>
+{
+    public CompRefEnumScopedTargetMapping()
+    {
+        Table("comp_ref_enum_scoped_targets");
+
+        ComponentAsId<CompRefEnumKey>("_id", key =>
+        {
+            key.Property(k => k.Status)
+                .Column("status")
+                .AsNativeEnum("comp_ref_enum_schema.OrderStatus");
+            key.Property(k => k.Seq).Column("seq");
+        });
+
+        TenantId(target => target.TenantId).Column("tenant_id");
+        Field<string>("_note");
+    }
+}
+
+/// <summary>Tenant-scoped owner referencing a tenant-scoped native-enum composite-key target.</summary>
+public sealed class CompRefEnumScopedOwner : IIdentified<Guid>
+{
+    private readonly Guid _id;
+    private readonly Reference<CompRefEnumScopedTarget, CompRefEnumKey> _target;
+
+    private CompRefEnumScopedOwner() { }
+
+    public CompRefEnumScopedOwner(Guid id, Guid tenantId, CompRefEnumScopedTarget target)
+    {
+        _id = id;
+        TenantId = tenantId;
+        _target = target;
+    }
+
+    public Guid Id => _id;
+
+    public Guid TenantId { get; private set; }
+
+    public Reference<CompRefEnumScopedTarget, CompRefEnumKey> Target => _target;
+}
+
+internal sealed class CompRefEnumScopedOwnerMapping : ClassMapping<CompRefEnumScopedOwner>
+{
+    public CompRefEnumScopedOwnerMapping()
+    {
+        Table("comp_ref_enum_scoped_owners");
+        Id<Guid>("_id");
+        TenantId(owner => owner.TenantId).Column("tenant_id");
+
+        ManyToOne<CompRefEnumScopedTarget, CompRefEnumKey>("_target")
+            .Columns("target_status", "target_seq");
     }
 }

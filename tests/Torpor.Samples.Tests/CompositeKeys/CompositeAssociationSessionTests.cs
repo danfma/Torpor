@@ -132,6 +132,7 @@ public sealed class CompositeAssociationSessionTests
                 [thirdDeskId, Tenant, otherGroupId],
             ]
         );
+
         multi.Database.ReturnsRows(
             GroupRow("Class A"),
             [
@@ -147,18 +148,23 @@ public sealed class CompositeAssociationSessionTests
             await session.Initialize(api, desks, DeskAssociations.Group);
 
             await Assert.That(multi.Database.Commands).Count().IsEqualTo(2);
+
             await Assert
                 .That(multi.Database.Commands[1].Sql)
                 .IsEqualTo(
                     "SELECT \"tenant_id\", \"id\", \"name\", \"xmin\" FROM \"campus\".\"class_groups\" WHERE (\"tenant_id\", \"id\") IN (SELECT * FROM unnest($1, $2))"
                 );
+
             await Assert
                 .That(multi.Database.Commands[1].ParameterText)
                 .IsEqualTo($"Guid[]:{Tenant},{Tenant} | Guid[]:{GroupId},{otherGroupId}");
+
             await Assert.That(desks[0].Group.Target.Name).IsEqualTo("Class A");
+
             await Assert
                 .That(ReferenceEquals(desks[0].Group.Target, desks[1].Group.Target))
                 .IsTrue();
+
             await Assert.That(desks[2].Group.Target.Name).IsEqualTo("Class B");
         }
     }
@@ -215,6 +221,7 @@ public sealed class CompositeAssociationSessionTests
                 [secondDeskId, Tenant, otherGroupId],
             ]
         );
+
         scenario.Database.ReturnsRow(GroupRow("Class A"));
 
         await using var session = scenario.Factory.OpenSession();

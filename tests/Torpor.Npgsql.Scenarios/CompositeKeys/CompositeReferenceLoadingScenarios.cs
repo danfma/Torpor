@@ -102,6 +102,40 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
         );
         """;
 
+    private const string MultiEnumDdl = """
+        CREATE TABLE comp_ref_multi_enum_targets (
+            seq integer NOT NULL,
+            status comp_ref_enum_schema."OrderStatus" NOT NULL,
+            mood comp_ref_enum_schema.mood NOT NULL,
+            note text NOT NULL,
+            PRIMARY KEY (seq, status, mood)
+        );
+        CREATE TABLE comp_ref_multi_enum_owners (
+            id uuid PRIMARY KEY,
+            target_seq integer NOT NULL,
+            target_status comp_ref_enum_schema."OrderStatus" NOT NULL,
+            target_mood comp_ref_enum_schema.mood NOT NULL,
+            FOREIGN KEY (target_seq, target_status, target_mood)
+                REFERENCES comp_ref_multi_enum_targets (seq, status, mood)
+        );
+        """;
+
+    private const string EnumScopedDdl = """
+        CREATE TABLE comp_ref_enum_scoped_targets (
+            status comp_ref_enum_schema."OrderStatus" NOT NULL,
+            seq integer NOT NULL,
+            tenant_id uuid NOT NULL,
+            note text NOT NULL,
+            PRIMARY KEY (status, seq)
+        );
+        CREATE TABLE comp_ref_enum_scoped_owners (
+            id uuid PRIMARY KEY,
+            tenant_id uuid NOT NULL,
+            target_status comp_ref_enum_schema."OrderStatus" NOT NULL,
+            target_seq integer NOT NULL
+        );
+        """;
+
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
@@ -129,6 +163,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             tenantB,
             sharedGroupId
         );
+
         await SeedDeskAsync(dataSource, desk2, "D2", tenantA, sharedGroupId, null, null);
         await SeedDeskAsync(dataSource, desk3, "D3", tenantB, sharedGroupId, null, null);
 
@@ -146,14 +181,24 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             await Assert.That(selects).HasSingleItem();
             await Assert.That(selects[0]).Contains("IN (SELECT * FROM unnest(");
             await Assert.That(desks[0].PrimaryGroup.Target.Name).IsEqualTo("Alpha");
+
             await Assert
                 .That(ReferenceEquals(desks[0].PrimaryGroup.Target, desks[1].PrimaryGroup.Target))
                 .IsTrue();
+
             await Assert.That(desks[2].PrimaryGroup.Target.Name).IsEqualTo("Beta");
 
             // Already tracked: zero statements for primary, and secondary skips null references.
             statements.Clear();
             await session.Initialize(api, desks, CompRefDeskAssociations.PrimaryGroup);
+            await Assert.That(statements.ExecutedCommands("SELECT")).IsEmpty();
+
+            // Only null secondary references: zero statements.
+            await session.Initialize(
+                api,
+                [desks[1], desks[2]],
+                CompRefDeskAssociations.SecondaryGroup
+            );
             await Assert.That(statements.ExecutedCommands("SELECT")).IsEmpty();
 
             await session.Initialize(api, desks, CompRefDeskAssociations.SecondaryGroup);
@@ -330,11 +375,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
         }
 
         // Visible targets in the opening tenant load cleanly via unnest with trailing tenant parameter.
-        await using (
-            var session = factory.OpenSession(
-                Torpor.Sessions.MultiTenancy.TenantIdentifier.From(mine)
-            )
-        )
+        await using (var session = factory.OpenSession(TenantIdentifier.From(mine)))
         {
             var query = session
                 .Query<CompRefScopedOwner>()
@@ -344,6 +385,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                         CompRefScopedOwnerColumns.Id.Eq(ownerMine2)
                     )
                 );
+
             var owners = api == SessionApi.Async ? await query.ListAsync() : query.List();
 
             await session.Initialize(api, owners, CompRefScopedOwnerAssociations.Target);
@@ -365,11 +407,32 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                 .And.WithMessageContaining(mine.ToString());
         }
 
-        await using (
-            var stateless = factory.OpenStatelessSession(
-                Torpor.Sessions.MultiTenancy.TenantIdentifier.From(mine)
-            )
-        )
+        // Mix a visible owner and a foreign-tenant owner in one >=2 distinct-key Initialize batch.
+        await using (var session = factory.OpenSession(TenantIdentifier.From(mine)))
+        {
+            var query = session
+                .Query<CompRefScopedOwner>()
+                .Where(
+                    Torpor.Sessions.Queries.Criteria.Restrictions.Or(
+                        CompRefScopedOwnerColumns.Id.Eq(ownerMine1),
+                        CompRefScopedOwnerColumns.Id.Eq(ownerLeak)
+                    )
+                );
+
+            var owners = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+            await Assert
+                .That(async () =>
+                    await session.Initialize(api, owners, CompRefScopedOwnerAssociations.Target)
+                )
+                .Throws<ObjectNotFoundException>()
+                .WithMessageContaining("visible to this session (tenant '")
+                .And.WithMessageContaining(mine.ToString());
+
+            await Assert.That(owners.All(owner => !owner.Target.IsLoaded)).IsTrue();
+        }
+
+        await using (var stateless = factory.OpenStatelessSession(TenantIdentifier.From(mine)))
         {
             var visible = stateless
                 .Query<CompRefScopedOwner>()
@@ -380,10 +443,28 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                     )
                 )
                 .Fetch(CompRefScopedOwnerAssociations.Target);
+
             var owners = api == SessionApi.Async ? await visible.ListAsync() : visible.List();
 
             await Assert.That(owners).Count().IsEqualTo(2);
             await Assert.That(owners.All(owner => owner.Target.IsLoaded)).IsTrue();
+
+            // Mix a visible owner and a foreign-tenant owner in one >=2 distinct-key stateless Fetch.
+            var mixed = stateless
+                .Query<CompRefScopedOwner>()
+                .Where(
+                    Torpor.Sessions.Queries.Criteria.Restrictions.Or(
+                        CompRefScopedOwnerColumns.Id.Eq(ownerMine1),
+                        CompRefScopedOwnerColumns.Id.Eq(ownerLeak)
+                    )
+                )
+                .Fetch(CompRefScopedOwnerAssociations.Target);
+
+            await Assert
+                .That(async () => api == SessionApi.Async ? await mixed.ListAsync() : mixed.List())
+                .Throws<ObjectNotFoundException>()
+                .WithMessageContaining("visible to this session (tenant '")
+                .And.WithMessageContaining(mine.ToString());
 
             var hidden = stateless
                 .Query<CompRefScopedOwner>()
@@ -477,6 +558,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             tenantB,
             sharedGroupId
         );
+
         await SeedDeskAsync(dataSource, desk2, "D2", tenantA, sharedGroupId, null, null);
         await SeedDeskAsync(dataSource, desk3, "D3", tenantB, sharedGroupId, null, null);
 
@@ -484,22 +566,28 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
         await using (var session = factory.OpenSession())
         {
             statements.Clear();
+
             var query = session
                 .Query<CompRefDesk>()
                 .OrderBy(CompRefDeskColumns.Label)
                 .SetReadOnly(true)
                 .Fetch(CompRefDeskAssociations.PrimaryGroup)
                 .Fetch(CompRefDeskAssociations.SecondaryGroup);
+
             var desks = api == SessionApi.Async ? await query.ListAsync() : query.List();
 
             await Assert.That(desks[0].PrimaryGroup.Target.Name).IsEqualTo("Alpha");
+
             await Assert
                 .That(ReferenceEquals(desks[0].PrimaryGroup.Target, desks[1].PrimaryGroup.Target))
                 .IsTrue();
+
             await Assert.That(desks[2].PrimaryGroup.Target.Name).IsEqualTo("Beta");
+
             await Assert
                 .That(ReferenceEquals(desks[0].SecondaryGroup.Target, desks[2].PrimaryGroup.Target))
                 .IsTrue();
+
             await Assert.That(desks[1].SecondaryGroup.HasValue).IsFalse();
             await Assert.That(session.IsReadOnly(desks[0].PrimaryGroup.Target)).IsTrue();
             await Assert.That(statements.ExecutedCommands("SELECT")).Count().IsEqualTo(2);
@@ -509,6 +597,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
         await using (var session = factory.OpenSession())
         {
             statements.Clear();
+
             var desk = (await session.Get(api, desk1, CompRefDeskAssociations.PrimaryGroup))!;
 
             await Assert.That(desk.PrimaryGroup.Target.Name).IsEqualTo("Alpha");
@@ -519,18 +608,23 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
         await using (var stateless = factory.OpenStatelessSession())
         {
             statements.Clear();
+
             var query = stateless
                 .Query<CompRefDesk>()
                 .OrderBy(CompRefDeskColumns.Label)
                 .Fetch(CompRefDeskAssociations.PrimaryGroup);
+
             var first = api == SessionApi.Async ? await query.ListAsync() : query.List();
             var second = api == SessionApi.Async ? await query.ListAsync() : query.List();
 
             await Assert.That(first[0].PrimaryGroup.Target.Name).IsEqualTo("Alpha");
+
             await Assert
                 .That(ReferenceEquals(first[0].PrimaryGroup.Target, first[1].PrimaryGroup.Target))
                 .IsTrue();
+
             await Assert.That(first[2].PrimaryGroup.Target.Name).IsEqualTo("Beta");
+
             await Assert
                 .That(ReferenceEquals(first[0].PrimaryGroup.Target, second[0].PrimaryGroup.Target))
                 .IsFalse();
@@ -611,11 +705,32 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             await Assert.That(byId[owner2].Target.Target.Title).IsEqualTo("Maths B");
         }
 
+        await using (var session = factory.OpenSession())
+        {
+            var query = session
+                .Query<CompRefConvertedOwner>()
+                .Fetch(CompRefConvertedOwnerAssociations.Target);
+
+            var owners = api == SessionApi.Async ? await query.ListAsync() : query.List();
+            var byId = owners.ToDictionary(owner => owner.Id);
+
+            await Assert.That(byId[owner1].Target.Target.Title).IsEqualTo("Maths A");
+            await Assert.That(byId[owner2].Target.Target.Title).IsEqualTo("Maths B");
+        }
+
+        await using (var session = factory.OpenSession())
+        {
+            var owner = (await session.Get(api, owner1, CompRefConvertedOwnerAssociations.Target))!;
+
+            await Assert.That(owner.Target.Target.Title).IsEqualTo("Maths A");
+        }
+
         await using (var stateless = factory.OpenStatelessSession())
         {
             var query = stateless
                 .Query<CompRefConvertedOwner>()
                 .Fetch(CompRefConvertedOwnerAssociations.Target);
+
             var owners = api == SessionApi.Async ? await query.ListAsync() : query.List();
             var byId = owners.ToDictionary(owner => owner.Id);
 
@@ -702,6 +817,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             var selects = statements.ExecutedCommands("SELECT");
 
             await Assert.That(selects).HasSingleItem();
+
             await Assert
                 .That(selects[0])
                 .Contains("SELECT \"v\".\"c0\"::\"comp_ref_enum_schema\".\"OrderStatus\"");
@@ -712,21 +828,239 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             await Assert.That(byId[owner2].Target.Target.Note).IsEqualTo("second");
         }
 
-        // Two distinct keys via stateless criteria Fetch also emit cast unnest.
-        await using (var stateless = factory.OpenStatelessSession())
+        // Two distinct keys via tracked criteria Fetch emit cast unnest.
+        await using (var session = factory.OpenSession())
         {
             statements.Clear();
-            var query = stateless
+
+            var query = session
                 .Query<CompRefEnumOwner>()
                 .Fetch(CompRefEnumOwnerAssociations.Target);
+
             var owners = api == SessionApi.Async ? await query.ListAsync() : query.List();
             var byId = owners.ToDictionary(owner => owner.Id);
 
             await Assert.That(byId[owner1].Target.Target.Note).IsEqualTo("first");
             await Assert.That(byId[owner2].Target.Target.Note).IsEqualTo("second");
+
             await Assert
                 .That(statements.ExecutedCommands("SELECT")[1])
                 .Contains("SELECT \"v\".\"c0\"::\"comp_ref_enum_schema\".\"OrderStatus\"");
+        }
+
+        // Two distinct keys via stateless criteria Fetch also emit cast unnest.
+        await using (var stateless = factory.OpenStatelessSession())
+        {
+            statements.Clear();
+
+            var query = stateless
+                .Query<CompRefEnumOwner>()
+                .Fetch(CompRefEnumOwnerAssociations.Target);
+
+            var owners = api == SessionApi.Async ? await query.ListAsync() : query.List();
+            var byId = owners.ToDictionary(owner => owner.Id);
+
+            await Assert.That(byId[owner1].Target.Target.Note).IsEqualTo("first");
+            await Assert.That(byId[owner2].Target.Target.Note).IsEqualTo("second");
+
+            await Assert
+                .That(statements.ExecutedCommands("SELECT")[1])
+                .Contains("SELECT \"v\".\"c0\"::\"comp_ref_enum_schema\".\"OrderStatus\"");
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task MultiLeafMixedCastCompositeKeyAlignsSlicesAndCasts(SessionApi api)
+    {
+        await EnsureEnumSchemaAsync(database);
+        await using var schema = await CompositeRefSchema.CreateAsync(database, MultiEnumDdl);
+        await using var dataSource = schema.OpenSlimWithArrays();
+        var statements = new CapturedStatements();
+        var factory = SessionFactory.Create(
+            NpgsqlProvider.Create(dataSource),
+            static catalog =>
+            {
+                catalog.Add<
+                    CompRefMultiEnumTargetPersistence,
+                    CompRefMultiEnumTarget,
+                    CompRefMultiEnumKey,
+                    CompRefMultiEnumTargetSnapshot
+                >();
+                catalog.Add<
+                    CompRefMultiEnumOwnerPersistence,
+                    CompRefMultiEnumOwner,
+                    Guid,
+                    CompRefMultiEnumOwnerSnapshot
+                >();
+            },
+            TenantIsolation.None,
+            new SessionDiagnostics { LoggerFactory = statements }
+        );
+
+        var (owner1, owner2) = (Guid.NewGuid(), Guid.NewGuid());
+
+        await using (
+            var insertTargets = dataSource.CreateCommand(
+                """
+                INSERT INTO comp_ref_multi_enum_targets (seq, status, mood, note)
+                VALUES (1, 'Pending', 'Calm', 'one'), (2, 'Active', 'Focused', 'two')
+                """
+            )
+        )
+        {
+            await insertTargets.ExecuteNonQueryAsync();
+        }
+
+        await using (
+            var insertOwners = dataSource.CreateCommand(
+                """
+                INSERT INTO comp_ref_multi_enum_owners (id, target_seq, target_status, target_mood)
+                VALUES ($1, 1, 'Pending', 'Calm'), ($2, 2, 'Active', 'Focused')
+                """
+            )
+        )
+        {
+            insertOwners.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = owner1 });
+            insertOwners.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = owner2 });
+            await insertOwners.ExecuteNonQueryAsync();
+        }
+
+        await using (var session = factory.OpenSession())
+        {
+            statements.Clear();
+
+            var query = session
+                .Query<CompRefMultiEnumOwner>()
+                .Fetch(CompRefMultiEnumOwnerAssociations.Target);
+
+            var owners = api == SessionApi.Async ? await query.ListAsync() : query.List();
+            var byId = owners.ToDictionary(owner => owner.Id);
+
+            await Assert.That(byId[owner1].Target.Target.Note).IsEqualTo("one");
+            await Assert.That(byId[owner2].Target.Target.Note).IsEqualTo("two");
+
+            await Assert
+                .That(statements.ExecutedCommands("SELECT")[1])
+                .Contains(
+                    "SELECT \"v\".\"c0\", \"v\".\"c1\"::\"comp_ref_enum_schema\".\"OrderStatus\", \"v\".\"c2\"::\"comp_ref_enum_schema\".\"mood\""
+                );
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task NativeEnumLeafCompositeKeyRespectsTenantIsolationAndMissingTargets(
+        SessionApi api
+    )
+    {
+        await EnsureEnumSchemaAsync(database);
+        await using var schema = await CompositeRefSchema.CreateAsync(database, EnumScopedDdl);
+        await using var dataSource = schema.OpenSlimWithArrays();
+        var statements = new CapturedStatements();
+        var factory = SessionFactory.Create(
+            NpgsqlProvider.Create(dataSource),
+            static catalog =>
+            {
+                catalog.Add<
+                    CompRefEnumScopedTargetPersistence,
+                    CompRefEnumScopedTarget,
+                    CompRefEnumKey,
+                    CompRefEnumScopedTargetSnapshot
+                >();
+                catalog.Add<
+                    CompRefEnumScopedOwnerPersistence,
+                    CompRefEnumScopedOwner,
+                    Guid,
+                    CompRefEnumScopedOwnerSnapshot
+                >();
+            },
+            TenantIsolation.Column,
+            new SessionDiagnostics { LoggerFactory = statements }
+        );
+
+        var (mine, theirs) = (Guid.NewGuid(), Guid.NewGuid());
+        var (ownerMine, ownerLeak, ownerMissing) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+
+        await using (
+            var insertTargets = dataSource.CreateCommand(
+                """
+                INSERT INTO comp_ref_enum_scoped_targets (status, seq, tenant_id, note)
+                VALUES ('Pending', 1, $1, 'Mine'), ('Active', 2, $2, 'Theirs')
+                """
+            )
+        )
+        {
+            insertTargets.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = mine });
+            insertTargets.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = theirs });
+            await insertTargets.ExecuteNonQueryAsync();
+        }
+
+        await using (
+            var insertOwners = dataSource.CreateCommand(
+                """
+                INSERT INTO comp_ref_enum_scoped_owners (id, tenant_id, target_status, target_seq)
+                VALUES ($2, $1, 'Pending', 1), ($3, $1, 'Active', 2), ($4, $1, 'Closed', 99)
+                """
+            )
+        )
+        {
+            insertOwners.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = mine });
+            insertOwners.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = ownerMine });
+            insertOwners.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = ownerLeak });
+            insertOwners.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = ownerMissing });
+            await insertOwners.ExecuteNonQueryAsync();
+        }
+
+        // Mixed visible + cross-tenant owners fail with tenant-scoped ObjectNotFoundException.
+        await using (var session = factory.OpenSession(TenantIdentifier.From(mine)))
+        {
+            statements.Clear();
+
+            var query = session
+                .Query<CompRefEnumScopedOwner>()
+                .Where(
+                    Torpor.Sessions.Queries.Criteria.Restrictions.Or(
+                        CompRefEnumScopedOwnerColumns.Id.Eq(ownerMine),
+                        CompRefEnumScopedOwnerColumns.Id.Eq(ownerLeak)
+                    )
+                )
+                .Fetch(CompRefEnumScopedOwnerAssociations.Target);
+
+            await Assert
+                .That(async () => api == SessionApi.Async ? await query.ListAsync() : query.List())
+                .Throws<ObjectNotFoundException>()
+                .WithMessageContaining("visible to this session (tenant '")
+                .And.WithMessageContaining(mine.ToString());
+
+            await Assert
+                .That(statements.ExecutedCommands("SELECT")[1])
+                .Contains("SELECT \"v\".\"c0\"::\"comp_ref_enum_schema\".\"OrderStatus\"");
+        }
+
+        // Missing target row throws ObjectNotFoundException without loading any owner.
+        await using (var session = factory.OpenSession(TenantIdentifier.From(mine)))
+        {
+            var query = session
+                .Query<CompRefEnumScopedOwner>()
+                .Where(
+                    Torpor.Sessions.Queries.Criteria.Restrictions.Or(
+                        CompRefEnumScopedOwnerColumns.Id.Eq(ownerMine),
+                        CompRefEnumScopedOwnerColumns.Id.Eq(ownerMissing)
+                    )
+                );
+
+            var owners = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+            await Assert
+                .That(async () =>
+                    await session.Initialize(api, owners, CompRefEnumScopedOwnerAssociations.Target)
+                )
+                .Throws<ObjectNotFoundException>();
+
+            await Assert.That(owners.All(owner => !owner.Target.IsLoaded)).IsTrue();
         }
     }
 
@@ -826,6 +1160,14 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                 ) THEN
                     CREATE TYPE comp_ref_enum_schema."OrderStatus" AS ENUM ('Pending', 'Active', 'Closed');
                 END IF;
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM pg_type t
+                    JOIN pg_namespace n ON n.oid = t.typnamespace
+                    WHERE n.nspname = 'comp_ref_enum_schema' AND t.typname = 'mood'
+                ) THEN
+                    CREATE TYPE comp_ref_enum_schema.mood AS ENUM ('Calm', 'Focused');
+                END IF;
             END $$;
             COMMIT;
             """
@@ -882,6 +1224,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                     NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid,
                 }
         );
+
         cmd.Parameters.Add(
             secondaryGroup is { } group
                 ? new NpgsqlParameter<Guid> { TypedValue = group }
@@ -891,6 +1234,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                     NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid,
                 }
         );
+
         await cmd.ExecuteNonQueryAsync();
     }
 

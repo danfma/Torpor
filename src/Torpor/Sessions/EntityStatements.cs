@@ -58,7 +58,9 @@ internal sealed class EntityStatements
         _columnDefinitions = columnDefinitions ?? [];
         SupportsColumnArrayUpdate =
             dialect is IColumnArrayUpdateDialect && _columnDefinitions.Count == shape.ColumnCount;
-        HasDatabaseTypedKeys = HasDatabaseTypedKeyColumns(shape, _columnDefinitions);
+
+        HasDatabaseTypedKeys =
+            EntityStatementSyntax.KeyValueTypes(shape, _columnDefinitions) is not null;
         _syntax = new EntityStatementSyntax(shape);
         _renderer = new SqlRenderer(dialect, placeholders);
         SelectById = _renderer.Render(_syntax.SelectById());
@@ -236,29 +238,6 @@ internal sealed class EntityStatements
         }
 
         return selects;
-    }
-
-    private static bool HasDatabaseTypedKeyColumns(
-        EntityShape shape,
-        IReadOnlyList<ColumnDefinition> definitions
-    )
-    {
-        var keys = shape.KeyOrdinals;
-
-        if (keys.Length < 2 || definitions.Count != shape.ColumnCount)
-        {
-            return false;
-        }
-
-        foreach (var ordinal in keys)
-        {
-            if (definitions[ordinal].DatabaseType is not null)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static ColumnSet UpdatableColumnsOf(EntityShape shape)

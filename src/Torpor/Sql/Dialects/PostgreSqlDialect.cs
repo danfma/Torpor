@@ -359,6 +359,15 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect
             return;
         }
 
+        WriteCastUnnest(valueTypes, values, writer);
+    }
+
+    private static void WriteCastUnnest(
+        ReadOnlySpan<DatabaseTypeName?> valueTypes,
+        ReadOnlySpan<ParameterReference> values,
+        SqlTextWriter writer
+    )
+    {
         writer.Write(") IN (SELECT ");
 
         for (var i = 0; i < valueTypes.Length; i++)

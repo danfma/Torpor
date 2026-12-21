@@ -93,8 +93,9 @@ key-only member (`.KeyOnly()`) is a field of the key struct itself (`ClassGroupK
 `KeyOnly` factories (the one-string overloads stay: the coordinator's recommendation, pending the
 owner). Issue #96 (2026-12-21) lifted ADR-0022's catalog refusal of a full reference to a
 composite-key target: `Initialize`, `InitializeAsync`, `ICriteria.Fetch`, `Get(id, association)`,
-and `IStatelessSession.Query().Fetch` load one distinct key with `SelectById` and two or more with
-`SelectByKeys` (`unnest`, casting any database-typed leaf such as a native PostgreSQL enum).
+`GetAsync(id, association)`, and `IStatelessSession.Query().Fetch` load one distinct key with
+`SelectById` and two or more with `SelectByKeys` (`unnest`, casting any database-typed leaf such as
+a native PostgreSQL enum).
 
 A FK column of a composite reference is very often a column the entity already maps, because
 `tenant_id` is a leaf of the child's own key. NHibernate spells that `insert="false"
@@ -175,6 +176,16 @@ Collection selects are `WHERE k1 = $1 AND k2 = $2 [AND tenant]`, binding the own
 WHERE ("tenant_id", "id") IN (SELECT * FROM unnest($1, $2)) [AND tenant]
 ```
 
+When any composite key leaf carries a `DatabaseTypeName` (such as a native PostgreSQL enum),
+`PostgreSqlDialect` casts the unnested columns so plain text arrays match the column types:
+
+```sql
+WHERE ("status", "seq") IN (
+    SELECT "v"."c0"::"schema"."OrderStatus", "v"."c1"
+    FROM unnest($1, $2) AS "v"("c0", "c1")
+) [AND tenant]
+```
+
 not a row-value list `IN (($1,$2),($3,$4))`. The statement text is the same for every batch
 size, so the command text stays cacheable and the parameter count stays at one per leaf, far
 below PostgreSQL's 65535 limit; no chunking of complete keys is needed. A disjunction
@@ -187,17 +198,32 @@ arrays, finds the reader ordinals of the key columns once per result and the slo
 `CompositeKeyBatch` keeps one typed column per position of the key (no `MakeGenericType`), where
 the key's width fixes the count, the first key fixes the provider types and a later key that differs
 fails, and finds a row's slot by a combined hash, then by comparing each column. A key refused
-while it is collected, by the batch or by the collector (a NULL, a database-typed value), is
-dropped whole (`Abandon`), so the arrays stay aligned. `KeyCollector` only creates the batch and
-delegates to it (a single-column key's values go to its typed batch directly), and
-`GroupedEntityList` takes no per-row decision; the allocation reports of the single-column path
-are the same as before. `SelectByKeys` renders the unnest form when the shape has more
-than one key ordinal and the `ANY` form otherwise. A new `InKeysPredicate` node carries the
-operand columns and the array parameters so the dialect decides the form. `KeyPredicate`, in
-`Torpor.Sql.Syntax`, builds the equality and the membership of a key's columns for the selects by
-a key or an owner key and for `IdEq`; the row conditions (update, delete, lock, select by id) keep
-their flat conjunction of the key, version and tenant (`EntityStatementSyntax.Condition`); `KeyColumns` lives in `Torpor.Sql` beside `EntityShape`, so the syntax layer needs
-nothing of the sessions.
+while it is collected, by the batch or by the collector (a NULL, a null
+database-typed value when enabled, or a database-typed value when the batch disallows them), is
+dropped whole (`Abandon`), so the arrays stay aligned: a NULL or null database-typed leaf throws
+`MissingValue`, while a database-typed leaf on a batch that disallows it throws `DatabaseTyped`.
+`KeyCollector` rejects `width == 1` with `allowDatabaseTypes: true` and keeps no field for the
+flag (it lives on `CompositeKeyBatch`, keeping single-column `KeyCollector` at 32 bytes).
+`KeyCollector` only creates the batch and delegates to it (a single-column key's values go to its
+typed batch directly), and `GroupedEntityList` takes no per-row decision; the allocation reports of
+the single-column path are the same as before. `EntityStatements.SelectByKeys` calls
+`EntityStatementSyntax.SelectByKeys(definitions)` and renders the unnest form when the shape has
+more than one key ordinal and the `ANY` form otherwise. `EntityStatementSyntax.KeyValueTypes`
+attaches per-leaf `DatabaseTypeName?[]?` through `KeyPredicate.In` and the internal
+`InKeysPredicate.ValueTypes` property only when `keys.Length >= 2` and
+`definitions.Count == shape.ColumnCount` (so if a key-owning collection's `OwnerKey` widens
+`shape.ColumnCount` beyond `model.ColumnDefinitions.Count`, casts are disabled). `InKeysPredicate`
+validates every element against `default(DatabaseTypeName)`, and an unqualified `DatabaseTypeName`
+omits the schema prefix. Single-column keys remain uncast in `SelectByKeys`. External `ISqlDialect`
+implementations cannot inspect `InKeysPredicate.ValueTypes` because it is `internal` (preserving the
+public AST contract). `CollectionBatchQuery` still constructs `KeyCollector` with
+`allowDatabaseTypes: false`, so database-typed leaves in composite collection owner keys remain a
+known limitation outside #96. A new `InKeysPredicate` node carries the operand columns and the
+array parameters so the dialect decides the form. `KeyPredicate`, in `Torpor.Sql.Syntax`, builds
+the equality and the membership of a key's columns for the selects by a key or an owner key and for
+`IdEq`; the row conditions (update, delete, lock, select by id) keep their flat conjunction of the
+key, version and tenant (`EntityStatementSyntax.Condition`); `KeyColumns` lives in `Torpor.Sql`
+beside `EntityShape`, so the syntax layer needs nothing of the sessions.
 
 ### 6. Criteria and diagnostics
 

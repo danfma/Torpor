@@ -1,13 +1,18 @@
 # ADR-0017: Fetch strategies: batched lazy loading and query-level fetch
 
-- **Status:** Accepted (2026-12-08), after the architecture review of this draft; **partially implemented**: batched lazy loading of collections (Decision 3) shipped (Amendment 1); query-level fetch of **collections** (Decision 5: descriptors, `ICriteria.Fetch`, `Get` with a fetch) shipped with the deviations of Amendment 2; reference batching (Decision 4) and the reference half of Decision 5 are designed and not built.
+- **Status:** Accepted (2026-12-08), after the architecture review of this draft; **partially
+  implemented**: batched lazy loading of collections (Decision 3) shipped (Amendment 1);
+  query-level fetch of collections (Decision 5: descriptors, `ICriteria.Fetch`, `Get` with a fetch)
+  shipped with the deviations of Amendment 2; the reference half of Decision 5 shipped via
+  [ADR-0022](0022-explicit-reference-state.md), and issue #96 (2026-12-21) lifted the refusal of
+  full references to composite-key targets; Decision 4's reference half was withdrawn by ADR-0022.
 - **Date:** 2026-12-08
 - **Amended by** [ADR-0022](0022-explicit-reference-state.md) (2026-12-10): Decision 4's reference half is withdrawn (no loader to amend; the target's class-level `BatchSize` is not built and TORP0060 stays unallocated); Decision 5's reference half is built with the fields written and a dangling key throwing; Decision 6's `ReferenceKeyReader` is replaced by `ReferenceField`, `ManyToOneEdge(Type, string, ReferenceKeyReader)` by `ManyToOneEdge.Reference` and `ManyToOneEdge.KeyOnly`, and `Create`'s null-reader rule by `KeyOnly`; the "readable after dispose" deviation and Amendment 2's unconfirmed point dissolve (reading a reference never touches the session).
 - **Amended by** [ADR-0026](0026-composite-keys.md) (2026-12-11): a batch of composite keys binds
   one array per key column and selects by `(k1, k2) IN (SELECT * FROM unnest($1, $2))`; `KeyBatch`
   is the strategy of one or several columns (Decision 5 there). Issue #96 (2026-12-21) lifted the
-  refusal of full references to composite-key targets and casts database-typed composite key leaves
-  (such as native PostgreSQL enums) in `SelectByKeys`.
+  refusal of full references to composite-key targets and added casts for database-typed composite
+  key leaves (such as native PostgreSQL enums) in `SelectByKeys`.
 - **Builds on** [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (`IParameterBinder`, `ParameterSink`), [ADR-0006](0006-query-runtime-contract.md) (public AST, staging, `QueryCommand`, `OpenReaderGuard`), [ADR-0008](0008-many-to-one.md) (`LazyRef`, `ManyToOneEdge`, `AssociationLoaders`), [ADR-0009](0009-one-to-many.md) (`PersistentBag`, `OneToManyEdge`, the collection loader, cascade), [ADR-0011](0011-criteria-queries.md) (`ICriteria<T>`, generated descriptors), [ADR-0013](0013-multi-tenancy.md) (tenant predicates and ownership).
 - **Amends**
   - ADR-0006 Decision 9 ("Scope"): staging becomes per call across trackers (`CallStaging`, Decision 8), the extension path ADR-0006 named;
@@ -252,7 +257,17 @@ static abstract BatchSize BatchSize { get; }     // Decision 4: lazy references 
   - **Without `EnableArrays()`** every one fails at execution with `InvalidCastException: Writing values of type 'System.Guid[]' is not supported for parameters having no NpgsqlDbType or DataTypeName`, a message that does not name the fix; setting `DataTypeName = "uuid[]"` fails the same way ("... having DataTypeName 'uuid[]'").
   - Not verified: other provider key types (`short`, `decimal`, date and time types), and the Torpor path end to end under Native AOT (the generic chain `BindId` → `KeyCollector.Add<T>` → `AddArray<T>` → `NpgsqlParameter<T[]>` must be instantiated by the AOT compiler; slice 2 adds the AOT scenarios that prove it for a `Guid` value-object id and a plain `Guid`).
 - **Requirement and its failure.** Batch and fetch loading of more than one key need a data source that binds arrays. A single key never binds an array, so a data source without arrays keeps working for every one-key load.
-  - **Core, provider-neutral:** when the `ExecuteReader*` (or batch `ExecuteReader*`) call of a command that binds a key array throws `InvalidCastException` or `NotSupportedException`, the core rethrows `InvalidOperationException` ("binding the keys of a batch or fetch load as one array parameter of `<T[]>` failed: the data source must bind array parameters; see the database provider's documentation") with the original as inner exception. Only that call: an exception from `Read*`, `GetFieldValue` or a converter is never translated. The I/O boundary's reaction has already run (inside an explicit transaction it is rollback-only), as for any execution failure. The core names no driver.
+  - **Core, provider-neutral (collection batches only):** when the `ExecuteReader*` (or batch
+    `ExecuteReader*`) call of a command in `CollectionBatchQuery` that binds a key array throws
+    `InvalidCastException` or `NotSupportedException`, the core rethrows `InvalidOperationException`
+    ("binding the keys of a batch or fetch load as one array parameter of `<T[]>` failed: the data
+    source must bind array parameters; see the database provider's documentation") with the original
+    as inner exception. Only that call: an exception from `Read*`, `GetFieldValue` or a converter is
+    never translated. Reference `SelectByKeys` (`ReferenceTargetsReader` and
+    `StatelessReferenceTargets`) does not wrap this failure and propagates the driver's raw
+    `InvalidCastException` (both single-column and composite keys). The I/O boundary's reaction has
+    already run (inside an explicit transaction it is rollback-only), as for any execution failure.
+    The core names no driver.
   - **Adapter:** `NpgsqlProvider`'s remarks list `EnableArrays()` among the opt-ins ("required when a mapping declares `BatchSize` or a query uses `Fetch`"), and **`NpgsqlTenantSchema.CreateDataSource` calls `EnableArrays()` on its builder before the caller's `configure`**, because Torpor builds that data source itself. The sample and the test data sources enable it. A fail-fast check is Open question 8.
 
 ## Decision 8: interactions
@@ -347,7 +362,12 @@ Slice 3 shipped query-level fetch of **one-to-many collections** only. Evidence:
 - **Built as decided:** `Association<TEntity>` and `OneToManyAssociation<TEntity, TChild>` (`Torpor.Sessions.Associations`, `Generated(shape, index, name)`), the generated `<Stem>Associations` (one member per collection; public/internal by the entity and child types; TORP0012 extended to the name, reported only for an entity with a collection, because no class is generated without one); `ICriteria<T>.Fetch` (validated at composition, immutable, kept in call order, the same association twice is one fetch); `FetchingEntityQuery` as one statement of `QueryRun` (one auto-flush before the parents, the implicit transaction commits after the last fetch statement, `Complete` publishes then fills, `CompletesOnSuccess` always true); `CallStaging` with `IEntityStaging.ThrowIfUnpublishable`/`PublishValidated` (`PublishStaged` is validate-then-publish); one statement per fetched collection, scalar `fk = $1` for one owner and `fk = ANY($1)` for more, through the collection batch loader's `KeyCollector`, `CollectionChildrenReader` and `GroupedEntityList` (no second reader); `UniqueResult` fetches for its one result; `Count` ignores fetches; zero owners send nothing.
 - **`Get` with a fetch: a miss is two round trips, not one `DbBatch` (deviation).** The one-round-trip `DbBatch`/`QueryBatch` path was out of this branch's scope. A miss runs as one call through `QueryRun` with the never-flushing origin: the row by identifier (the persistence's `SelectById` text and binding, read through the query row path, not a new `LoadStaged`), then the edge's scalar children select bound through the owner key; outside an explicit transaction both stage in one `CallStaging` and are published together, so a failed children statement tracks not even the parent (as decided); inside one the failure makes the transaction rollback-only. Case (a) therefore keeps two round trips with a fetch; its value today is asynchronous, eager loading in one call. The hit path is as decided (the owner's bag is initialized exactly as `Initialize`, its `BatchSize` applies).
 - **`CallStaging` was needed by `ICriteria.Fetch`**, not only by the `DbBatch` path: without it the parents would be published before the fetch statement and a failure of that statement would leave them tracked, against Decision 5's failure rule (mutation: no call staging → `AFailedFetchStatementTracksNothingAndRestoresTheFlushedWrite` fails, sync and async).
-- **Not built (the design stands):** `ManyToOneAssociation` and the reference fetch (they need the edge's `ReferenceKeyReader` of Decision 6, not built, and a fetched reference readable after dispose needs Decision 4's amended loader, which the owner has not confirmed); Decision 4 entirely; `QueryBatch` and the `Get` miss `DbBatch`; `LoadStaged`; nested fetch; mapping-level eager loading. TORP0060 stays free (no new diagnostic was needed).
+- **Not built (updated 2026-12-21):** the reference half of Decision 5 shipped via
+  [ADR-0022](0022-explicit-reference-state.md) (using `ReferenceField` instead of
+  `ReferenceKeyReader`), and issue #96 lifted the refusal of full references to composite-key
+  targets. Still not built: Decision 4 (withdrawn by ADR-0022), `QueryBatch` and the `Get` miss
+  `DbBatch`, `LoadStaged`, nested fetch, and mapping-level eager loading. TORP0060 stays free (no
+  new diagnostic was needed).
 - **The guard:** the fetch statements are prepared after the parents' reader closed and executed through `QueryCommand`, which enters the session's statement guard; no new guard rule.
 - **Measured:** `docs/benchmarks/0011` gains the after columns for cases (a) and (b) with `TorporFetch` and the batched lazy `Torpor`.
 

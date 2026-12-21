@@ -215,7 +215,7 @@ public sealed class CompositeKeyCollectorTests
         await Assert
             .That(() => sink.AddWithDatabaseType("Calm", "mood"))
             .Throws<InvalidOperationException>()
-            .WithMessageContaining("database-typed value");
+            .WithMessageContaining("only accepted for composite-key leaves");
     }
 
     [Test]
@@ -256,7 +256,27 @@ public sealed class CompositeKeyCollectorTests
         await Assert
             .That(() => collector.Sink().AddNullWithDatabaseType("mood"))
             .Throws<InvalidOperationException>()
-            .WithMessageContaining("database-typed value");
+            .WithMessageContaining("every column");
+    }
+
+    [Test]
+    public async Task RefusesDatabaseTypedFlagForSingleColumnKey()
+    {
+        await Assert
+            .That(() => new KeyCollector(new RecordingBinder(), width: 1, allowDatabaseTypes: true))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments(" ")]
+    public async Task RejectsEmptyDatabaseTypeName(string databaseType)
+    {
+        var collector = new KeyCollector(new RecordingBinder(), width: 2, allowDatabaseTypes: true);
+
+        await Assert
+            .That(() => collector.Sink().AddWithDatabaseType("Calm", databaseType))
+            .Throws<ArgumentException>();
     }
 
     private static void BindKey<TFirst, TSecond>(
