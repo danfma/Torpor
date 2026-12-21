@@ -195,8 +195,9 @@ generated-code members, `Torpor.Conversion` exports `JsonbDocuments` and `JsonbS
 `JsonbColumnMapping` (the two `AsJsonb` extensions); all are additive. Existing scalar,
 converter and enum paths stay intact. Querying inside documents is not part of this ADR (#106).
 Snapshot capture allocates one exact-sized UTF-8 `byte[]` per document, and clean dirty checks
-allocate zero bytes per document (issue #97, amended 2026-12-21) while still serializing into
-the pooled per-thread writer. The application owns serializer options and document contracts.
+allocate zero bytes per document (issue #97, amended 2026-12-21; measured in
+[benchmark 0020](../benchmarks/0020-jsonb-clean-flush.md)) while still serializing into the
+pooled per-thread writer. The application owns serializer options and document contracts.
 There is no schema migration or index generation. Benchmarks to run before relying on the
 cost: the entity load and the dirty-check (flush of loaded, unchanged entities) benchmarks
 with and without a JSON member.
