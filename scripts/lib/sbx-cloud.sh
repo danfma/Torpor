@@ -29,8 +29,8 @@
 #                        (results, results.tar.gz, run.sh, run.pid, run.pgid).
 #
 #   Internal state (unconditionally reset when this library is sourced; never inherited):
-#     SBX_LOCK_DIR, SBX_SANDBOX, SBX_CREATING, SBX_OWNS_CREATE, SBX_REUSED, SBX_CLAIMED,
-#     SBX_READY, SBX_WOKE, SBX_PREFLIGHT_DONE, SBX_STAGING, SBX_DEADLINE.
+#     SBX_LOCK_DIR, SBX_LOCK_PID_PUBLISHED, SBX_SANDBOX, SBX_CREATING, SBX_OWNS_CREATE, SBX_REUSED,
+#     SBX_CLAIMED, SBX_READY, SBX_WOKE, SBX_PREFLIGHT_DONE, SBX_STAGING, SBX_DEADLINE.
 #
 #   Required call order:
 #     1. sbx_ttl_seconds / sbx_size_shape   (validate TTL and shape arguments)
@@ -226,7 +226,7 @@ sbx_validate_sandbox_name() {
 
 sbx_acquire_lock() {
   local lock_base="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}" lock_dir="" tmp_pid=""
-  local owner_pid="" state=""
+  local owner_pid="" state="" acquired=0
 
   [ -n "$SBX_NAME" ] || sbx_fail "SBX_NAME must be set before sbx_acquire_lock." 2
   sbx_validate_sandbox_name "$SBX_NAME"
@@ -237,8 +237,14 @@ sbx_acquire_lock() {
   lock_dir="${lock_base}/torpor-sbx-${SBX_NAME}.lock"
 
   if mkdir -m 0700 "$lock_dir" 2> /dev/null; then
-    SBX_LOCK_DIR="$lock_dir"
+    acquired=1
+  elif [ ! -e "$lock_dir" ] && [ ! -L "$lock_dir" ] && mkdir -m 0700 "$lock_dir" 2> /dev/null; then
+    acquired=1
+  fi
+
+  if [ "$acquired" = 1 ]; then
     SBX_LOCK_PID_PUBLISHED=0
+    SBX_LOCK_DIR="$lock_dir"
     tmp_pid="$lock_dir/.pid.$$"
     printf '%s\n' "$$" > "$tmp_pid"
     mv -f "$tmp_pid" "$lock_dir/pid"
@@ -446,14 +452,18 @@ print(image)
   } <<< "$parsed"
 }
 
-# shellcheck disable=SC2329 # called through sbx_patiently
-sbx_sandbox_stopping_or_stopped() {
-  local listing="" state=""
+# Looks up a sandbox by exact ID in `sbx --cloud ls --format json`.
+# Prints "0" when absent, or "1\n<status>" when present.
+sbx_lookup_sandbox_by_id() {
+  local target_id="$1" listing="" parsed=""
 
-  [ -n "$SBX_SANDBOX" ] || return 1
+  SBX_FOUND=0
+  SBX_EXISTING_STATUS=""
+
+  [ -n "$target_id" ] || return 1
   listing="$(sbx --cloud ls --format json 2> /dev/null < /dev/null)" || return 1
 
-  state="$(
+  parsed="$(
     python3 -c '
 import json, sys
 
@@ -470,21 +480,36 @@ matches = [item for item in data if isinstance(item, dict) and item.get("id") ==
 if len(matches) > 1:
     sys.exit(1)
 if not matches:
-    print("absent")
+    print("0")
     sys.exit(0)
 
 status = matches[0].get("status")
 if not isinstance(status, str) or not status or any(ch in status for ch in "\r\n"):
     sys.exit(1)
+print("1")
 print(status)
-' "$SBX_SANDBOX" <<< "$listing"
+' "$target_id" <<< "$listing"
   )" || return 1
 
-  case "$state" in
-    absent)
-      echo "$SBX_SCRIPT_NAME: warning: reusable sandbox $SBX_NAME ($SBX_SANDBOX) is already absent; nothing to stop." >&2
-      return 0
-      ;;
+  {
+    IFS= read -r SBX_FOUND
+    if [ "$SBX_FOUND" = 1 ]; then
+      IFS= read -r SBX_EXISTING_STATUS || true
+    fi
+  } <<< "$parsed"
+}
+
+# shellcheck disable=SC2329 # called through sbx_patiently
+sbx_sandbox_stopping_or_stopped() {
+  [ -n "$SBX_SANDBOX" ] || return 1
+  sbx_lookup_sandbox_by_id "$SBX_SANDBOX" || return 1
+
+  if [ "$SBX_FOUND" = 0 ]; then
+    echo "$SBX_SCRIPT_NAME: warning: reusable sandbox $SBX_NAME ($SBX_SANDBOX) is already absent; nothing to stop." >&2
+    return 0
+  fi
+
+  case "$SBX_EXISTING_STATUS" in
     stopping | stopped) return 0 ;;
     *) return 1 ;;
   esac
@@ -645,14 +670,12 @@ sbx_cleanup() {
         status=4
       fi
     elif [ -n "$target" ] && { [ "$SBX_READY" = 1 ] || [ "$SBX_CLAIMED" = 1 ] || [ "$SBX_WOKE" = 1 ]; }; then
-      if sbx_lookup_sandbox "$SBX_NAME" 2> /dev/null; then
+      if sbx_lookup_sandbox_by_id "$target" 2> /dev/null; then
         lookup_ok=1
       fi
 
       if [ "$lookup_ok" = 1 ] && [ "$SBX_FOUND" = 0 ]; then
         echo "$SBX_SCRIPT_NAME: warning: reusable sandbox $SBX_NAME ($target) is already absent; nothing to stop." >&2
-      elif [ "$lookup_ok" = 1 ] && [ "$SBX_EXISTING_ID" != "$target" ]; then
-        echo "$SBX_SCRIPT_NAME: warning: reusable sandbox '$SBX_NAME' now refers to $SBX_EXISTING_ID (expected $target); leaving it untouched." >&2
       else
         if [ "$SBX_CLAIMED" = 1 ] && [ "$lookup_ok" = 1 ] && [ "$SBX_EXISTING_STATUS" = "running" ]; then
           sbx_remote_cleanup_run > /dev/null 2>&1 || true
