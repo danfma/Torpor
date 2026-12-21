@@ -68,11 +68,11 @@ Artifact folders live under `BenchmarkDotNet.Artifacts/cloud/` (git-ignored).
 write contender over 1,200 orders (crossing NHibernate's batch size of 1,000): identical stored
 columns on insert, all-or-nothing rollback when the last statement fails, optimistic version
 checking (a stale row aborts all writes), and in Run 5 `Torpor stateless, multiple` sending
-`1 UPDATE(s)` (down from `1,200` before `#142`; `ExpectedUpdates = 1` in both `VerifyUpdateAsync`
-and `VerifyLoadAndUpdateAsync`), while the remaining update contenders send `1,200 UPDATE(s)` (with
-1 non-`UPDATE` statement first in `StatelessUpdateLoadedBenchmarks`), all in a single PostgreSQL
-transaction (`xmin`). `StatelessListVerification` verified that all four `StatelessListBenchmarks`
-contenders read 1,000 identical rows in order.
+`1 UPDATE(s)` (down from `1,200` before `#142`; `ExpectedUpdates: 1` in `ContendersOf`, enforced
+in both `VerifyUpdateAsync` and `VerifyLoadAndUpdateAsync`), while the remaining update contenders
+send `1,200 UPDATE(s)` (with 1 non-`UPDATE` statement first in `StatelessUpdateLoadedBenchmarks`),
+all in a single PostgreSQL transaction (`xmin`). `StatelessListVerification` verified that all four
+`StatelessListBenchmarks` contenders read 1,000 identical rows in order.
 
 For the write benchmarks, NHibernate uses `OrderHibernateMapping.WriteMapping` (mapping all 9 columns
 of `orders` with `<version>`), unbatched in `NHibernateStateless` and configured with
