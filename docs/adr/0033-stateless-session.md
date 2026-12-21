@@ -533,7 +533,8 @@ pending afterwards.
   `ColumnArrayUpdateStatement.Accept` throws `NotSupportedException` for dialects without
   `IColumnArrayUpdateDialect`. Returning
   `"v"."ord"` matches rows by input position regardless of server return order: out-of-range
-  ordinals fail immediately with `InvalidOperationException` (`FailStatement` without draining).
+  ordinals and duplicate ordinals on version-returning updates (when the version column is present)
+  fail immediately with `InvalidOperationException` (`FailStatement` without draining).
   Otherwise all remaining rows are drained before `EndStatement(matchedCount)` (deduplicating
   distinct ordinals when `FieldCount >= 1`, or counting rows when `FieldCount == 0`). If
   `missingVersion` occurred with zero ordinals (`!hasAnyIndex`), `NoReturnedVersionException` is

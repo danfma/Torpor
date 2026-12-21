@@ -175,6 +175,7 @@ public sealed class StatelessUnnestUpdateTests
         VersionFailures.Arm(VersionStep.ReturnedVersion);
 
         await using var session = world.Open();
+
         var totes = new[]
         {
             new Tote(1, "one") { RowVersion = 7 },
@@ -209,6 +210,7 @@ public sealed class StatelessUnnestUpdateTests
         VersionFailures.Arm(VersionStep.ReturnedVersion);
 
         await using var session = world.Open();
+
         var totes = new[]
         {
             new Tote(1, "one") { RowVersion = 1 },
@@ -239,6 +241,7 @@ public sealed class StatelessUnnestUpdateTests
         world.ReturnsOrdinals(2, 1);
 
         await using var session = world.Open();
+
         var totes = new[]
         {
             new Tote(1, "one") { RowVersion = 1 },
@@ -263,6 +266,7 @@ public sealed class StatelessUnnestUpdateTests
         fewer.ReturnsOrdinals(1);
 
         await using var fewerSession = fewer.Open();
+
         var totes = new[]
         {
             new Tote(1, "one") { RowVersion = 1 },
@@ -295,6 +299,7 @@ public sealed class StatelessUnnestUpdateTests
         world.Driver.ReaderFor = _ => new ZeroColumnReader(2);
 
         await using var session = world.Open();
+
         var totes = new[]
         {
             new Tote(1, "one") { RowVersion = 1 },
@@ -319,6 +324,7 @@ public sealed class StatelessUnnestUpdateTests
         world.Driver.ReaderFor = _ => new ZeroColumnReader(1);
 
         await using var session = world.Open();
+
         var totes = new[]
         {
             new Tote(1, "one") { RowVersion = 1 },
@@ -341,6 +347,7 @@ public sealed class StatelessUnnestUpdateTests
         world.ReturnsOrdinalsAndVersions((3L, 300u), (1L, 100u), (2L, 200u));
 
         await using var session = world.Open();
+
         var totes = new[]
         {
             new Tote(1, "one") { RowVersion = 1 },
@@ -353,6 +360,66 @@ public sealed class StatelessUnnestUpdateTests
         await Assert
             .That(totes.Select(tote => tote.RowVersion))
             .IsEquivalentTo([100u, 200u, 300u], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DuplicateReturnedOrdinalsOnVersionReturningUpdateFailStatementAndRollBack(
+        SessionApi api
+    )
+    {
+        using var capture = new ActivityCapture();
+        var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+
+        world.ReturnsOrdinalsAndVersions((1L, 100u), (1L, 200u));
+
+        await using var session = world.Open();
+
+        var totes = new[]
+        {
+            new Tote(1, "one") { RowVersion = 1 },
+            new Tote(2, "two") { RowVersion = 2 },
+        };
+
+        await Assert
+            .That(async () => await session.UpdateMultiple(api, totes))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("duplicate ordinal 1");
+
+        await Assert
+            .That(totes.Select(tote => tote.RowVersion))
+            .IsEquivalentTo([1u, 2u], CollectionOrdering.Matching);
+        await Assert.That(world.Driver.Rollbacks).IsEqualTo(1);
+        await Assert.That(world.Driver.Commits).IsEqualTo(0);
+        await Assert.That(capture.Statements).HasSingleItem();
+        await Assert.That(capture.Statements[0].Status).IsEqualTo(ActivityStatusCode.Error);
+    }
+
+    [Test]
+    public async Task ColumnSliceLeaseReturnsRemainingSlotsAndSlotArrayWhenReturnerThrows()
+    {
+        var slots = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
+        var returned = new int[3];
+        var boom = new InvalidOperationException("returner failed");
+
+        slots[0] = (new int[1], (_, _) =>
+        {
+            returned[0]++;
+            throw boom;
+        });
+        slots[1] = (new int[1], (_, _) => returned[1]++);
+        slots[2] = (new int[1], (_, _) => returned[2]++);
+
+        var lease = new ColumnSliceLease(slots, slotCount: 3, rowCount: 1);
+
+        var thrown = await Assert.That(() => lease.Dispose()).Throws<InvalidOperationException>();
+
+        await Assert.That(thrown).IsSameReferenceAs(boom);
+        await Assert.That(returned).IsEquivalentTo([1, 1, 1], CollectionOrdering.Matching);
+        await Assert.That(slots[0].Buffer).IsNull();
+        await Assert.That(slots[1].Buffer).IsNull();
+        await Assert.That(slots[2].Buffer).IsNull();
     }
 
     [Test]

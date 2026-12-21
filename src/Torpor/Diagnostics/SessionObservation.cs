@@ -141,12 +141,17 @@ internal sealed class SessionObservation
     {
         try
         {
-            if (_running && _command is not null)
+            if (!_running)
+            {
+                _countedFlushStatements = 0;
+
+                return;
+            }
+
+            if (_command is not null)
             {
                 End(_rows, read: true, inTransaction);
             }
-
-            _countedFlushStatements = 0;
         }
         catch (Exception failure)
         {
@@ -196,12 +201,17 @@ internal sealed class SessionObservation
     {
         try
         {
-            if (_running && _command is not null)
+            if (!_running)
+            {
+                _countedFlushStatements = 0;
+
+                return;
+            }
+
+            if (_command is not null)
             {
                 End(affected, read: false, inTransaction);
             }
-
-            _countedFlushStatements = 0;
         }
         catch (Exception failure)
         {
@@ -216,10 +226,15 @@ internal sealed class SessionObservation
     {
         try
         {
-            if (!_running || !ReferenceEquals(_batch, batch))
+            if (!_running)
             {
                 _countedFlushStatements = 0;
 
+                return;
+            }
+
+            if (!ReferenceEquals(_batch, batch))
+            {
                 return;
             }
 
