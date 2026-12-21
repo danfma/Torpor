@@ -50,13 +50,15 @@
 #     sbx_size_shape:       SBX_SHAPE, SBX_CPUS, SBX_MEMORY_MIB
 #     sbx_install_traps:    SBX_STAGING
 #     sbx_preflight:        SBX_PREFLIGHT_DONE
-#     sbx_acquire_lock:     SBX_LOCK_DIR
+#     sbx_acquire_lock:     SBX_LOCK_DIR, SBX_LOCK_PID_PUBLISHED
 #     sbx_create:           SBX_DEADLINE, SBX_CREATING, SBX_SANDBOX, SBX_OWNS_CREATE, SBX_WOKE
 #     sbx_acquire:          SBX_DEADLINE, SBX_CREATING, SBX_SANDBOX, SBX_OWNS_CREATE,
 #                           SBX_REUSED, SBX_CLAIMED, SBX_READY, SBX_WOKE
 #     sbx_lookup_sandbox:   SBX_FOUND, SBX_EXISTING_ID, SBX_EXISTING_STATUS, SBX_EXISTING_CPUS,
 #                           SBX_EXISTING_MEMORY_MIB, SBX_EXISTING_HAS_EXPIRY,
 #                           SBX_EXISTING_TTL_PAUSED, SBX_EXISTING_REMAINING, SBX_EXISTING_IMAGE
+#     sbx_lookup_sandbox_by_id:
+#                           SBX_FOUND, SBX_EXISTING_STATUS (resets other SBX_EXISTING_* globals)
 #     sbx_upload_tree:      SBX_UPLOADED_TREES
 #     sbx_poll_until_done:  SBX_RUN_STATUS, SBX_RUN_ENDED, SBX_TIMED_OUT
 #     sbx_read_exit_file:   SBX_RUN_STATUS
@@ -226,7 +228,7 @@ sbx_validate_sandbox_name() {
 
 sbx_acquire_lock() {
   local lock_base="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}" lock_dir="" tmp_pid=""
-  local owner_pid="" state="" acquired=0
+  local owner_pid="" state=""
 
   [ -n "$SBX_NAME" ] || sbx_fail "SBX_NAME must be set before sbx_acquire_lock." 2
   sbx_validate_sandbox_name "$SBX_NAME"
@@ -237,14 +239,14 @@ sbx_acquire_lock() {
   lock_dir="${lock_base}/torpor-sbx-${SBX_NAME}.lock"
 
   if mkdir -m 0700 "$lock_dir" 2> /dev/null; then
-    acquired=1
-  elif [ ! -e "$lock_dir" ] && [ ! -L "$lock_dir" ] && mkdir -m 0700 "$lock_dir" 2> /dev/null; then
-    acquired=1
-  fi
-
-  if [ "$acquired" = 1 ]; then
     SBX_LOCK_PID_PUBLISHED=0
     SBX_LOCK_DIR="$lock_dir"
+  elif [ ! -e "$lock_dir" ] && [ ! -L "$lock_dir" ] && mkdir -m 0700 "$lock_dir" 2> /dev/null; then
+    SBX_LOCK_PID_PUBLISHED=0
+    SBX_LOCK_DIR="$lock_dir"
+  fi
+
+  if [ "$SBX_LOCK_DIR" = "$lock_dir" ]; then
     tmp_pid="$lock_dir/.pid.$$"
     printf '%s\n' "$$" > "$tmp_pid"
     mv -f "$tmp_pid" "$lock_dir/pid"
@@ -453,12 +455,19 @@ print(image)
 }
 
 # Looks up a sandbox by exact ID in `sbx --cloud ls --format json`.
-# Prints "0" when absent, or "1\n<status>" when present.
+# Sets SBX_FOUND (0 or 1) and, when found, SBX_EXISTING_STATUS.
 sbx_lookup_sandbox_by_id() {
-  local target_id="$1" listing="" parsed=""
+  local target_id="${1:-}" listing="" parsed=""
 
   SBX_FOUND=0
+  SBX_EXISTING_ID=""
   SBX_EXISTING_STATUS=""
+  SBX_EXISTING_CPUS=""
+  SBX_EXISTING_MEMORY_MIB=""
+  SBX_EXISTING_HAS_EXPIRY=0
+  SBX_EXISTING_TTL_PAUSED=0
+  SBX_EXISTING_REMAINING=""
+  SBX_EXISTING_IMAGE=""
 
   [ -n "$target_id" ] || return 1
   listing="$(sbx --cloud ls --format json 2> /dev/null < /dev/null)" || return 1
@@ -684,11 +693,11 @@ sbx_cleanup() {
         if [ "$lookup_ok" = 0 ] \
           || { [ "$SBX_EXISTING_STATUS" != "stopping" ] && [ "$SBX_EXISTING_STATUS" != "stopped" ]; }; then
           sbx_patiently sbx_stop_sandbox "$target" || true
-        fi
 
-        if ! sbx_patiently sbx_sandbox_stopping_or_stopped; then
-          echo "$SBX_SCRIPT_NAME: could not confirm that sandbox $SBX_NAME ($target) is stopping or stopped; stop it now: sbx --cloud stop $target (or remove: sbx --cloud rm --force $target)" >&2
-          status=4
+          if ! sbx_patiently sbx_sandbox_stopping_or_stopped; then
+            echo "$SBX_SCRIPT_NAME: could not confirm that sandbox $SBX_NAME ($target) is stopping or stopped; stop it now: sbx --cloud stop $target (or remove: sbx --cloud rm --force $target)" >&2
+            status=4
+          fi
         fi
       fi
     elif [ "$SBX_CREATING" = 1 ]; then
