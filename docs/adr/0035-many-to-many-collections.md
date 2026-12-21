@@ -1,0 +1,787 @@
+# ADR-0035: Many-to-many collections through a join table
+
+- **Status:** Proposed
+- **Date:** 2026-12-21
+- **Issue:** #94 (milestone `Mapping breadth`)
+- **Diagnostics:** TORP0170 to TORP0189 (reserved; none allocated in `72d3fbb`, highest in use is
+  TORP0144 reserved by ADR-0033)
+- **Builds on:**
+  [ADR-0002](0002-mapping-dsl.md) (mapping DSL and static extraction),
+  [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (dialects, binding, runtime contract),
+  [ADR-0006](0006-query-runtime-contract.md) (neutral SQL AST, staging, statement guard),
+  [ADR-0007](0007-session-delete.md) (session delete and flush write ordering),
+  [ADR-0008](0008-many-to-one.md) (many-to-one edges, `EntityAssociations`, `FlushRanks`),
+  [ADR-0009](0009-one-to-many.md) (one-to-many collections, `PersistentBag`, cascade pass),
+  [ADR-0010](0010-optimistic-concurrency.md) (optimistic concurrency by version column),
+  [ADR-0013](0013-multi-tenancy.md) (column and database/schema multi-tenancy),
+  [ADR-0016](0016-database-generated-version.md) (database-generated `xmin` version),
+  [ADR-0017](0017-fetch-strategies.md) (batched lazy loading and query-level `Fetch`),
+  [ADR-0019](0019-unidirectional-one-to-many.md) (key-owning collections and checked writes),
+  [ADR-0021](0021-enum-mappings.md) (integer, text, and native PostgreSQL enum mappings),
+  [ADR-0022](0022-explicit-reference-state.md) (explicit reference state and key-only members),
+  [ADR-0024](0024-owner-version-on-collection-change.md) (owner version guard phase),
+  [ADR-0026](0026-composite-keys.md) (composite primary keys, shared columns, `#96` references),
+  [ADR-0028](0028-statement-observability.md) (statement logging, tracing, and metrics),
+  [ADR-0029](0029-schema-validation.md) (schema validation against compiled catalog),
+  [ADR-0031](0031-evict-clear-contains.md) (`Evict`, `Clear`, `Contains`, `QueuedRowRegistry`),
+  [ADR-0032](0032-read-only-entities.md) (read-only queries, read-only and immutable entities),
+  [ADR-0033](0033-stateless-session.md) (stateless sessions and read-only collection `Fetch`).
+- **Evidence:** code at `72d3fbb` (`docs/94-many-to-many-adr` base):
+  - `src/Torpor/Sessions/Associations/CollectionEdges.cs:L19-L340`,
+    `OneToManyEdge.cs:L1-L67`, `EntityAssociations.cs:L1-L91`, `OneToManyAssociation.cs:L1-L71`;
+  - `src/Torpor/Sessions/Collections/PersistentBag.cs:L22-L1220`,
+    `QueuedRowRegistry.cs:L13-L268`, `CollectionCascadePass.cs:L24-L937`,
+    `CollectionLoader.cs:L16-L147`, `OwnerVersionChange.cs:L13-L36`;
+  - `src/Torpor/Sessions/Queries/CollectionBatchQuery.cs:L42-L408`,
+    `GroupedEntityList.cs:L16-L75`, `CollectionChildrenReader.cs:L1-L351`,
+    `EntityRows.cs:L1-L100`;
+  - `src/Torpor/Sessions/EntityStatements.cs:L27-L293`,
+    `src/Torpor/Sql/Syntax/EntityStatementSyntax.cs:L1-L571`,
+    `src/Torpor/Sql/Dialects/PostgreSqlDialect.cs:L325-L360` and `L580-L750`;
+  - `src/Torpor/Sessions/Tracking/FlushRanks.cs:L17-L154`,
+    `FlushOrder.cs:L1-L122`, `PendingWriteCursor.cs:L23-L119`,
+    `OwnerGuards.cs:L18-L91`, `EntityTracker.cs` (`RefreshTracked`/`TrackLoaded`/`Tracked`
+    `L1421-L1491`, `MarkVersionDue` `L1642-L1658`, `PrepareInsert` `L1762-L1801`,
+    `AcceptWrites` `L1812-L1860`, `NeedsWrite` `L2123-L2148`);
+  - `src/Torpor/Sessions/Writes/FlushProfile.cs:L22-L27`,
+    `WriteExecution.cs:L1-L240`, `WriteKind.cs:L7-L26`;
+  - `src/Torpor/Sessions/CompiledCatalog.cs:L24-L523` (`NamedSchemas` `L86-L115`,
+    `ExpectedTables` `L118-L203`, `VerifyAssociationOwnership` `L432-L485`,
+    `VerifyGlobalTarget` `L507-L520`);
+  - `src/Torpor/Sessions/Loading/StatelessCollectionLoader.cs:L21-L103`,
+    `CollectionFetchOfT.cs:L12-L140`, `KeyCollector.cs:L19-L228`,
+    `CompositeKeyBatch.cs:L1-L161`, `KeyBatchOfT.cs:L1-L96`;
+  - `src/Torpor/Sessions/Stateless/StatelessCollectionSource.cs:L1-L73`,
+    `UntrackedOrderedRows.cs:L1-L27`;
+  - `src/Torpor/Sql/Schema/SchemaComparer.cs:L14-L348`,
+    `PostgreSqlSchemaReader.cs:L93-L98`, `ExpectedTable.cs:L11-L39`,
+    `SchemaMismatchKind.cs:L4-L35`;
+  - `src/Torpor/Mapping/ClassMapping.cs:L1-L204`, `OneToManyMapping.cs:L1-L73`,
+    `Cascade.cs:L11-L36`;
+  - `src/Torpor.Generators/Mapping/Reading/MappingDiagnostics.cs:L620-L711`.
+- **NHibernate facts:** NHibernate 5.7.1 mapping-by-code names and behaviors cited in this ADR
+  are **documented** (from NHibernate's reference manual and mapping-by-code API). No new
+  executable `tests/Torpor.Reference.NHibernate` probe was run for this proposal; Slice 1 adds
+  reference probes before shipping write semantics.
+
+## Context
+
+Torpor supports `ManyToOne` (ADR-0008, ADR-0022), bidirectional inverse `OneToMany` (ADR-0009),
+and unidirectional key-owning `OneToMany` (ADR-0019), including composite keys (ADR-0026). It has
+no collection association backed by a separate join table (`course_tags`, `user_roles`,
+`article_labels`). Today, domains must model even a payload-free link table as a full entity with
+`ComponentAsId` and two `ManyToOne` references.
+
+Twelve runtime pieces in `72d3fbb` assume a foreign key resides on the child entity's own table:
+
+1. **`CollectionEdges` (`src/Torpor/Sessions/Associations/CollectionEdges.cs:L19-L340`)**
+   resolves only `OneToManyEdge`s: an inverse edge requires a child `ManyToOne` referencing the
+   owner, and a key-owning edge attaches an unmapped column to the child shape (at most one owner
+   per child type, `TORP0063`). There is no join-table edge and no matching validation for
+   opposite collection sides.
+2. **`PersistentBag` (`src/Torpor/Sessions/Collections/PersistentBag.cs:L22-L1220`)** keeps an
+   instance-reference snapshot (`T[]? _snapshot`) only when `KeepsSnapshot` is true — which
+   `CollectionLoader.cs:L66` restricts to `Cascade.DeleteOrphans`. It has no key-based snapshot
+   for diffing join-table pairs without retaining removed target instances.
+3. **`QueuedRowRegistry` (`src/Torpor/Sessions/Collections/QueuedRowRegistry.cs:L13-L268`)**
+   tracks unloaded bags holding queued members with database rows (`TrackQueuedWithRow`,
+   `PersistentBag.cs:L158`, `L376`). On `Evict(member)` or flush delete
+   (`EntityTracker.cs:L1852`), `RemoveEvictedWithRow` (`PersistentBag.cs:L415-L443`) drops the
+   member and can reset `_modified` to `false`. On an owning many-to-many bag, dropping an
+   evicted target would silently discard the owner's pending join-table `INSERT`.
+4. **`CollectionCascadePass` (`src/Torpor/Sessions/Collections/CollectionCascadePass.cs:L24-L937`)**
+   handles `CascadeMembership` (`L303-L349`), `RecordOwnerWhenVersionDue` (`L382-L393`),
+   `ReadOnlyOwnerChanged` (`L225-L237`), and `Persist` (`L470-L512`). It emits entity `Add` and
+   `Delete` calls only; it produces no join-table writes and cannot emit a bulk join delete for a
+   removed owner.
+5. **`CollectionBatchQuery` (`src/Torpor/Sessions/Queries/CollectionBatchQuery.cs:L42-L408`)**
+   prepares single-owner and array-keyed collection selects. At `L262`, `PrepareBatch` creates
+   `new KeyCollector(binder, request.ForeignKey.Count)` without `allowDatabaseTypes: true`, so
+   composite keys with native-enum leaves (ADR-0021, ADR-0026) cannot bind cast `unnest` arrays
+   through collection batching yet.
+6. **`GroupedEntityList` (`src/Torpor/Sessions/Queries/GroupedEntityList.cs:L16-L75`)** calls
+   `_keys.ReadKeysFrom(reader, _foreignKey)` (`L66`), which uses `reader.GetOrdinal(name)`
+   case-insensitively (`CompositeKeyBatch.cs:L77-L83`, `KeyBatchOfT.cs:L92`). In a joined query,
+   an unaliased join owner key collides with any target column of the same name (such as `id` or
+   `tenant_id`), causing `GetOrdinal` to read the target column instead of the join key.
+7. **`EntityStatements` (`src/Torpor/Sessions/EntityStatements.cs:L27-L293`)** renders
+   `CollectionSelects` and `CollectionArraySelects` in `RenderCollections` (`L226-L242`) by
+   calling `SelectByColumns` / `SelectByColumnsIn` without `columnDefinitions`, unlike
+   `SelectByKeys(_columnDefinitions)` (`EntityStatementSyntax.cs:L126-L143`). There is no join
+   `SELECT`, join `INSERT`, join `DELETE`, or owner-wide join `DELETE`.
+8. **`FlushRanks` (`src/Torpor/Sessions/Tracking/FlushRanks.cs:L17-L154`)** ranks types from
+   `ManyToOne` and key-owning `OneToMany` edges only. Cycles fail with `TORP0031`. Because join
+   rows are separate from entity tables, many-to-many edges do **not** require entity-rank edges
+   — self-references and cycles between entities are naturally acyclic once join writes sit in
+   dedicated flush phases.
+9. **`OwnerGuards` (`src/Torpor/Sessions/Tracking/OwnerGuards.cs:L18-L91`)** and
+   `WriteExecution.EndsGuardPhase` (`src/Torpor/Sessions/Writes/WriteExecution.cs:L126-L127`)
+   run `WriteKind.VersionOnly` guards first and alone before all other writes. Owning-side
+   many-to-many changes can reuse this guard mechanism unchanged; `.Inverse(...)` sides must
+   never mark a guard due.
+10. **`CompiledCatalog` (`src/Torpor/Sessions/CompiledCatalog.cs:L24-L523`)** builds
+    `NamedSchemas()` (`L86-L115`), `ExpectedTables()` (`L118-L203`), and
+    `VerifyAssociationOwnership()` (`L432-L485`) for entity tables and key-owning child columns
+    only. It knows nothing of join tables. Note also that `SchemaComparer`
+    (`src/Torpor/Sql/Schema/SchemaComparer.cs:L14-L348`) and `PostgreSqlSchemaReader`
+    (`L93-L98`) read only tables, columns, native enums, and `contype = 'c'` check constraints;
+    they do not validate primary keys, unique constraints, or foreign keys today.
+11. **`EntityTracker` (`src/Torpor/Sessions/Tracking/EntityTracker.cs`)** marks version guards
+    (`MarkVersionDue`, `L1642-L1658`), binds entity writes (`PrepareInsert`, `L1762-L1801`),
+    handles `AcceptWrites` (`L1812-L1860`), and governs identity-map reuse and ADR-0032
+    promotion (`RefreshTracked` / `TrackLoaded` / `Tracked`, `L1421-L1491`). A shared target
+    returned under multiple owners passes through `EntityRows<TTarget>` and `EntityTracker`,
+    giving automatic identity-map deduplication and R1 read-only semantics.
+12. **`StatelessCollectionLoader`
+    (`src/Torpor/Sessions/Loading/StatelessCollectionLoader.cs:L21-L103`)** serves read-only
+    stateless `Query().Fetch` (ADR-0033 `#140`) over `OneToManyEdge` using a compact 3-field
+    layout (`_associations`, `_support`, `_index`, kept under 64 bytes per the comment at
+    `L24-L28`). It needs a join-table counterpart without regressing stateless list allocations.
+
+`FlushOrder` (`src/Torpor/Sessions/Tracking/FlushOrder.cs:L34-L40`) currently walks four kinds:
+`[VersionOnly, Insert, Update, Delete]`, and `FlushProfile`
+(`src/Torpor/Sessions/Writes/FlushProfile.cs:L22-L27`) summarizes whether a flush has multiple
+writes, a transaction, any checked write, and whether the session reads generated versions.
+
+## Decision 1: Mapping DSL on `ClassMapping<T>`
+
+### NHibernate names first, Torpor symmetry second
+
+In NHibernate mapping-by-code (documented), a many-to-many bag reads:
+
+```csharp
+Bag(x => x.Tags, c =>
+{
+    c.Schema("catalog");
+    c.Table("course_tags");
+    c.Key(k => k.Column("course_id"));
+    c.Inverse(true);
+    c.BatchSize(32);
+    c.Cascade(Cascade.Persist);
+    c.OptimisticLock(true);
+}, r => r.ManyToMany(m => m.Column("tag_id")));
+```
+
+Fluent NHibernate spells the entry point `HasManyToMany` (and `HasMany` for one-to-many). On
+Torpor's `ClassMapping<T>` (`src/Torpor/Mapping/ClassMapping.cs:L187-L188`), the existing
+collection method is `OneToMany<TChild>(string field)` — ADR-0009 Decision 1 chose the relation
+name over `Bag` so `Bag` remains free for a future `Set`/`List` collection-kind split.
+
+Following that convention, this ADR proposes **`ManyToMany<TTarget>(string field)`** returning
+`ManyToManyMapping<TTarget>` (see Open question 1 if the owner prefers `Bag` or `HasMany`):
+
+```csharp
+public sealed class CourseMapping : ClassMapping<Course>
+{
+    public CourseMapping()
+    {
+        Table("courses");
+        Id<CourseId>("_id");
+        ManyToMany<Tag>("_tags")
+            .Table("course_tags")
+            .Key("course_id")
+            .ManyToMany("tag_id")
+            .Cascade(Cascade.Persist)
+            .BatchSize(32);
+    }
+}
+
+public sealed class TagMapping : ClassMapping<Tag>
+{
+    public TagMapping()
+    {
+        Table("tags");
+        Id<TagId>("_id");
+        ManyToMany<Course>("_courses")
+            .Inverse("_tags");
+    }
+}
+```
+
+### Modifiers on `ManyToManyMapping<TTarget>`
+
+- **`.Schema(string name)`** — optional schema for the join table (compile-time constant,
+  non-empty, quoted separately like `ClassMapping.Schema`). Without it, the join table is
+  unqualified and resolved via `search_path`.
+- **`.Table(string name)`** — required on the owning side; single unparsed identifier, like
+  `ClassMapping.Table` (TORP0171). Forbidden on `.Inverse(...)` (derived from the owning side so
+  the two sides cannot disagree).
+- **`.Key(params string[] columns)`** — owner foreign-key column(s) in the owner's key-leaf
+  order (ADR-0026). Required on the owning side (TORP0172); forbidden on `.Inverse(...)`. Count
+  must equal the owner's key-leaf count (TORP0173).
+- **`.ManyToMany(params string[] columns)`** — target foreign-key column(s) in the target's
+  key-leaf order (ADR-0026), matching NHibernate's `ManyToMany` relation mapper. Required on the
+  owning side (TORP0172); forbidden on `.Inverse(...)`. Count must equal the target's key-leaf
+  count (TORP0173).
+- **`.TenantColumn(string column)`** — optional explicit tenant column name on the join table
+  for `TenantIsolation.Column` (Decision 4). Defaults to the owner's mapped tenant column name
+  when the owner is tenant-scoped and no composite FK already lends that column. Forbidden when
+  both endpoints are global (TORP0181).
+- **`.Inverse(string targetField)`** — declares the non-owning side of a bidirectional
+  many-to-many, naming the `ManyToMany<TOwner>` field on `TTarget` that owns the join table
+  (parallel to ADR-0009's `OneToMany.Inverse(string childField)`). The generator resolves the
+  join schema, table, tenant column, and swapped key columns from that owning field, verifies
+  that the opposite side is not also `.Inverse` (TORP0177), and emits zero join-write metadata.
+  See Open question 2 for parameterless `.Inverse()` vs `.Inverse(string targetField)`.
+- **`.BatchSize(int size)`** — lazy batch loading size, compile-time constant `>= 1`
+  (default `1`; TORP0183), reusing ADR-0017's batch loading strategy.
+- **`.OptimisticLock(bool enabled)`** — owning side only; default `true` (ADR-0024). Constant
+  boolean; refused on `.Inverse(...)` (TORP0179).
+- **`.Cascade(Cascade styles)`** — Torpor's `Cascade` enum (`src/Torpor/Mapping/Cascade.cs:L11-L36`)
+  defines `None`, `Persist`, `Remove`, `DeleteOrphans`, and `All = Persist | Remove` (note:
+  Torpor names NHibernate's `delete` flag `Remove`, not `Delete`).
+  - `Cascade.None` (default): allowed on owning and inverse sides.
+  - `Cascade.Persist`: allowed on the **owning** side (admits transient targets added to the
+    bag before join `INSERT`s run). Refused on `.Inverse(...)` (TORP0178) because the inverse
+    side writes no join row, so cascading `Persist` there would insert an unlinked target row.
+  - `Cascade.DeleteOrphans`: **refused** on both sides (TORP0178). Targets are shared across
+    owners; removing a link from one owner does not orphan the target row.
+  - `Cascade.Remove` (and therefore `Cascade.All`): **refused** on both sides by default
+    (TORP0178). Deleting one owner removes its join rows, never shared target rows. See Open
+    question 3 if the owner wants opt-in `Cascade.Remove` for NHibernate parity.
+
+### Composite primary keys and shared join-table columns
+
+Either endpoint (or both) may use `ComponentAsId` (ADR-0026), including native PostgreSQL enum
+leaves (ADR-0021). Columns pair by position: `.Key("tenant_id", "course_id")` matches the
+owner's key leaves `(TenantId, Id)`, and `.ManyToMany("tenant_id", "tag_id")` matches the
+target's key leaves `(TenantId, Id)`.
+
+A real-world tenant-first schema typically gives `course_tags` **three** columns
+`(tenant_id, course_id, tag_id)` rather than four:
+
+- An **exact ordinal name match** between an owner FK column and a target FK column on the join
+  table is allowed and marks that column **shared**. Both leaves must bind the same provider
+  type (and same native enum type if enum-backed; otherwise TORP0175).
+- A **case-only** collision (`tenant_id` vs `Tenant_Id`) is refused (TORP0174, cf. TORP0026).
+- Any non-shared duplicate column within `.Key(...)` alone or `.ManyToMany(...)` alone is
+  refused (TORP0174, cf. TORP0006).
+- On `INSERT`, a shared column is written **once**, and the runtime checks before SQL that the
+  owner leaf and target leaf hold equal values (parallel to `SharedOwnerKeyCheck` inside
+  `PrepareInsert` at `EntityTracker.cs:L1762-L1801`, ADR-0026 Decision 4). On `DELETE` and
+  `SELECT`, the shared column is predicated once.
+
+### Join-table payload columns
+
+Join tables with payload columns (`enrolled_at`, `grade`, `role`, `position`, `version`) are
+**explicitly out of scope**. Map them as a first-class join entity (for example `Enrollment`)
+using `ComponentAsId` (ADR-0026) with `ManyToOne` references to both endpoints (composite-key
+full references are supported since `#96`, 2026-12-21). Payload columns that are `NOT NULL`
+without a default are also caught during schema validation as `UnmappedRequiredColumn`
+(ADR-0029).
+
+### Field and mapping rules
+
+- The member field must be a private `IList<TTarget>` (non-nullable; `readonly` allowed),
+  swapped via `[UnsafeAccessor]` under Native AOT (ADR-0001, ADR-0009 Decision 2).
+- `TTarget` must be mapped in the same compilation (TORP0170) and accessible to generated code
+  (TORP0017).
+- Two owning-side mappings cannot claim the same `(schema, table)` join table (TORP0176), and
+  one owner cannot map two collections to the same join table and target (TORP0182).
+- Self-referential many-to-many (`User` -> `User` through `user_follows`) is allowed; the
+  generator verifies distinct column names for `.Key(...)` and `.ManyToMany(...)` (except
+  shared composite-key leaves such as `tenant_id`).
+
+## Decision 2: Runtime collection, key snapshot, and queue lifecycle
+
+### Reusing `PersistentBag<TTarget>` with a typed key snapshot
+
+Many-to-many collections reuse `PersistentBag<TTarget>` (`IList<TTarget>`) so the domain sees
+only `IList<TTarget>` / `IEnumerable<TTarget>` with zero Torpor references.
+
+Do **not** overload `PersistentBag<T>._snapshot` (`T[]?`), which stores object references solely
+for `Cascade.DeleteOrphans`. Instead, each **owning** many-to-many bag holds (or registers in a
+per-edge typed table on the loader) a compact **typed target-key snapshot**:
+
+- When an owning bag loads from the database (lazy, batch, `Initialize`, or `Fetch`), the
+  loader records the snapshot as the loaded set of `TTargetId`s (strongly typed, no boxing —
+  even for composite `readonly record struct` keys).
+- When a new owner is `Add`ed (`EntityOrigin.Added`), the bag is initialized with an empty
+  snapshot (`[]`); every target id currently in the bag is an addition on flush.
+- When the owning bag is modified and flushed, the diff computes directly from `TTargetId`
+  values:
+  - `toInsert = currentIds \ snapshotIds`
+  - `toDelete = snapshotIds \ currentIds`
+- Storing `TTargetId` rather than `TTarget` avoids retaining removed entity instances in memory
+  and decouples join diffing from domain `Equals` overrides.
+- An `.Inverse(...)` bag keeps **no** join snapshot at all (zero extra memory per owner).
+- On `AcceptWrites` after a successful flush, the snapshot advances to `currentIds` and
+  `_modified` clears. On a failed flush, the snapshot stays at its pre-flush value and
+  `_modified` stays `true`, so retry recomputes the same diff idempotently.
+
+### Duplicates in a bag vs `(owner_fk, target_fk)` primary key
+
+This ADR assumes the join table represents a **set of links** with
+`PRIMARY KEY (<owner_fk...>, <target_fk...>)` (or an equivalent unique constraint). Three
+policies were weighed:
+
+1. *Delete all rows for the owner and reinsert current items* (NHibernate's classic `<bag>`
+   behavior without a PK): supports duplicate links, but amplifies a 1-tag add on a 500-tag
+   owner into 501 writes and increases contention.
+2. *Let PostgreSQL reject duplicates (`23505`)*: leaks a driver exception on flush after already
+   admitting the bag as valid, and produces no clear message naming the duplicate target key.
+3. **Recommended default: refuse duplicate target keys in a modified owning bag before any SQL**
+   (`InvalidOperationException` naming owner, collection, and duplicate target id).
+
+Refusal matches Torpor's fail-loudly posture (ADR-0009 missing back-ref, ADR-0019 moving an owned
+child, ADR-0026 mismatched shared key, ADR-0032 changing a read-only owner's collection), keeps
+in-memory bag membership strictly aligned with database rows, and enables minimal pairwise
+diffs. Duplicate-allowing join tables remain out of scope (see Open question 4).
+
+### Queued additions on an unloaded owning bag and `QueuedRowRegistry` (`#132`)
+
+Just like ADR-0009, calling `Add(target)` on an **uninitialized** owning bag queues `target`
+without issuing a `SELECT` of existing links:
+
+- If `target` is `New` (admitted via `Cascade.Persist` or explicit `Session.Add`), the entity
+  `INSERT` runs first and the join `INSERT` follows in `JoinInsert`.
+- If `target` is `Loaded` (already persisted), the join `INSERT` runs directly. If the link
+  already existed in the database because the bag was never loaded, PostgreSQL raises `23505`
+  (we do **not** emit `ON CONFLICT DO NOTHING` silently; see Open question 5).
+- If `target` is `Removed`, flush refuses before SQL (`InvalidOperationException`, matching
+  `CollectionCascadePass.cs:L488-L491`).
+- If `target` is `Untracked` and the owning bag has `Cascade.Persist`, the cascade admits it
+  and inserts both entity and join row. Without `Cascade.Persist`, the owning bag validates
+  tenant ownership (if tenant-scoped) and emits the join `INSERT` using `target`'s key (a
+  nonexistent target fails with PostgreSQL `23503`; see Open question 6).
+- On a **loaded** owning bag, removing or clearing targets records them in `toDelete` via the
+  snapshot diff. A target removed and re-added in the same flush produces zero join writes
+  (though on a loaded versioned owner, `_modified` is still `true`, so ADR-0024 still bumps
+  the owner's version — matching ADR-0024 H8).
+
+**Interaction with `QueuedRowRegistry` (ADR-0031 Decision 3 & Decision 6, `#132`):**
+
+- On an **`.Inverse(...)`** bag, `QueuedRowRegistry` behavior is **unchanged**: the inverse bag
+  never writes join rows, so evicting a queued member drops it from the queue as in ADR-0031.
+- On an **owning** many-to-many bag, `Evict(target)` must **not** silently drop an uncommitted
+  link addition that belongs to the *owner*! Two events must be distinguished:
+  - **`Evict(owner)`**: `QueuedRowRegistry.DetachOwnedBy(owner)` detaches the bag and discards
+    its pending join-table delta and snapshot (owner's pending changes are discarded per
+    ADR-0031 Decision 2).
+  - **`Evict(target)`**:
+    - If `target` already has a row (`Loaded`), removes the evicted object reference from the
+      unloaded bag's queue so a subsequent lazy load returns a fresh tracked instance from the
+      database rather than the evicted object, **while preserving `target`'s `TTargetId` in the
+      bag's pending join-insert buffer** until the owner is flushed or evicted (and keeping
+      `_modified = true`).
+    - If `target` is `New` (never inserted), evicting it discards its pending entity `INSERT`
+      (ADR-0031 Decision 2), so no row will exist; the owning bag drops that pending link too
+      (rather than letting the join `INSERT` fail with `23503`).
+  - **Accepted flush delete of `target` (`EntityTracker.cs:L1852`)**: removes `target` from
+    unloaded inverse queues as today; on an owning bag, flush already refused a queued `Removed`
+    target before SQL.
+- **`Clear()`**: calls `QueuedRowRegistry.Clear()`, detaches every bag, and clears all pending
+  join-table buffers and snapshots.
+
+### Detached, rebound, and promoted bags (ADR-0031, ADR-0032, ADR-0033)
+
+- **Detached bag**: reading or mutating an uninitialized detached bag throws
+  `LazyInitializationException`; an initialized detached bag remains readable in memory.
+- **`AdoptAdded` (moving an owner from session 1 to session 2 via `Add`)**: clears the snapshot
+  and marks the bag modified (`PersistentBag.cs:L758-L785`), treating all current target ids as
+  join `INSERT`s for the new owner.
+- **`AdoptUnseen` (`Delete` of an unattached owner)**: wraps as uninitialized and emits only the
+  owner-wide join `DELETE` (Decision 3); it does **not** load existing join rows.
+- **`Rebound` from a loaded read-only or stateless-fetched bag**
+  (`PersistentBag.cs:L671-L716`, `fromLoadedReadOnly`): such a bag carries no snapshot. For an
+  owning many-to-many bag, adopting it into a writable session as an existing loaded owner
+  cannot compute deletions without a baseline; `Adopt` / `Flush` refuses it with an
+  `InvalidOperationException` instructing the caller to re-load or use `Add` for a new owner
+  (see Open question 7).
+- **`Rebaseline` (ADR-0032 Decision 5, promoting a read-only owner)**: captures the current
+  target ids as the new snapshot baseline so changes made while read-only are not written and
+  only subsequent changes are diffed.
+
+## Decision 3: Flush order, write execution, and owner version guards
+
+### Flush phases
+
+`FlushOrder` (`src/Torpor/Sessions/Tracking/FlushOrder.cs:L34-L40`) grows from 4 to 6 kinds:
+
+```text
+1. VersionOnly   (ADR-0024 owner guards — sent first and alone, verified before step 2)
+2. Insert        (all entity INSERTs, ascending FlushRank)
+3. Update        (all entity UPDATEs, ascending FlushRank)
+4. JoinDelete    (join-table DELETEs: bulk owner deletes and removed pairs)
+5. JoinInsert    (join-table INSERTs: added pairs)
+6. Delete        (all entity DELETEs, descending FlushRank)
+```
+
+`FlushOrder.StepAfterGuards` remains `1`. `WriteKind` (`src/Torpor/Sessions/Writes/WriteKind.cs`)
+adds `JoinDelete = 5` and `JoinInsert = 6`.
+
+Why this order is minimal and complete:
+
+- `JoinInsert` runs **after** every entity `Insert`, so both endpoint primary keys always exist
+  before a join row references them.
+- `JoinDelete` runs **before** every entity `Delete`, so join rows disappear before either
+  endpoint row is deleted, even without `ON DELETE CASCADE`.
+- `JoinDelete` runs **before** `JoinInsert`, preventing transient primary-key collisions if a
+  diff or reset ever touches overlapping pairs.
+- **No `FlushRanks` edges are added.** Because join writes happen in dedicated phases outside
+  entity insert/delete rank order, mutual many-to-many associations (`Student` <-> `Course`)
+  and self-references (`User` <-> `User`) never trigger `TORP0031`.
+
+### `Session.Delete(owner)` and the `.Inverse(...)` side
+
+- **Deleting an owning-side entity (`Session.Delete(owner)`):**
+  - Emits one bulk join delete in `JoinDelete`:
+    `DELETE FROM <join> WHERE <owner_fk_1> = $1 [AND ...] [AND <tenant_col> = $k]`
+    (unchecked affected count: `0..N` rows are valid).
+  - Does **not** initialize an uninitialized collection (`0` extra `SELECT`s) and works cleanly
+    for `EntityOrigin.Unseen` deletes.
+  - Supersedes any pending pairwise diff or pending `JoinInsert`s on that owner (and skips the
+    owner's `VersionOnly` guard, matching ADR-0024).
+  - The owner's own `DELETE` in phase 6 checks `affected == 1` and its version (if versioned).
+- **Deleting an `.Inverse(...)` entity or an unmapped target (`Session.Delete(target)`):**
+  - **Matches NHibernate:** the `.Inverse(...)` side **never** writes or deletes join rows,
+    even on `Session.Delete(target)`. If join rows still reference `target` and the database
+    foreign key lacks `ON DELETE CASCADE`, PostgreSQL refuses the target `DELETE` with `23503`.
+    Applications either unlink from the owning side first or declare `ON DELETE CASCADE` on the
+    join table's target FK (see Open question 8).
+
+### Join-table SQL and write batching
+
+For single-row commands (default in Slice 1–2):
+
+```sql
+-- Pair insert (shared columns appear once; tenant column appended when scoped)
+INSERT INTO "schema"."course_tags" ("course_id", "tag_id")
+VALUES ($1, $2)
+
+-- Pair delete (affected rows checked: expected 1)
+DELETE FROM "schema"."course_tags"
+WHERE "course_id" = $1 AND "tag_id" = $2
+
+-- Bulk owner delete (affected rows unchecked: expected >= 0)
+DELETE FROM "schema"."course_tags"
+WHERE "course_id" = $1
+```
+
+When a pair delete finds `0` rows affected, it throws `StaleStateException` /
+`StaleObjectStateException` (matching ADR-0019 Decision 6 for checked writes on unversioned
+entities, catching concurrent unlinks and RLS-hidden rows).
+
+- **Batching:** Slice 1–2 emit one `DbBatchCommand` per join write inside `WriteExecution`'s
+  existing `BatchInTransaction` / `AtomicBatch` / `StatementsInTransaction` /
+  `AutocommitStatement` pipeline — zero new write-execution strategy classes.
+- **Optional `unnest` write coalescing (deferred to Slice 5, benchmark-gated):**
+  `INSERT INTO <join> (...) SELECT ... FROM unnest($1, $2, ...)` (casting database-typed keys)
+  and `DELETE FROM <join> WHERE (...) IN (SELECT ... FROM unnest(...))` can coalesce large
+  join diffs into one statement per edge once measured against `DbBatch`.
+- **`FlushProfile` (`src/Torpor/Sessions/Writes/FlushProfile.cs:L22-L27`):**
+  - `Several` counts join writes alongside entity writes (for example, 1 owner guard + 1 join
+    insert sets `Several = true`).
+  - `HasCheckedWrite` returns `true` for pairwise `JoinDelete` (and `VersionOnly` / entity
+    `Update` / entity `Delete`), so several writes outside an explicit transaction run in an
+    implicit transaction via `BatchInTransaction` (never a partial-failure autocommit batch).
+    Bulk owner `JoinDelete` is unchecked on its own, but the owner's entity `DELETE` in the
+    same flush is checked, so the implicit transaction still wraps both.
+  - `WriteKind.JoinDelete` and `WriteKind.JoinInsert` return no generated version
+    (`ReturnsVersion` is `false`), so `WriteExecution.ReadingVersions` (ADR-0016) skips result
+    readers for them even in a session that tracks `xmin`-versioned entities.
+  - Join statements emit ADR-0028 statement observability events with the same session meter
+    and logger hooks as entity writes.
+
+### ADR-0024 owner version guard, read-only, and immutable owners
+
+- **Owning side on a loaded, versioned owner:** any modification to the bag (add, remove,
+  clear, queued add, or remove-and-re-add) triggers `OwnerVersionChange.IsDue`
+  (`src/Torpor/Sessions/Collections/OwnerVersionChange.cs:L13-L36`) and records the owner in
+  `CollectionCascadePass._dueOwners`, calling `OwnerGuards.MarkDue`
+  (`src/Torpor/Sessions/Tracking/OwnerGuards.cs:L45-L51`). The `VersionOnly` guard runs first
+  and alone (`WriteExecution.cs:L126-L127`); a stale owner throws `StaleObjectStateException`
+  before any join row is inserted or deleted, preventing join-table deadlocks exactly as
+  ADR-0024 prevented child-table deadlocks. For `xmin`-versioned owners, the existing
+  `SET "<first_key>" = "<first_key>" ... RETURNING "xmin"` guard runs unchanged.
+- **`.OptimisticLock(false)`** opts an owning many-to-many collection out (no guard sent).
+- **`.Inverse(...)` side:** **never** writes join rows, **never** calls
+  `RecordOwnerWhenVersionDue`, and **never** bumps the inverse entity's version.
+- **Read-only owner (ADR-0032 Decision 4):** modifying either an owning or inverse many-to-many
+  bag on a read-only owner is refused at flush (`InvalidOperationException`, matching
+  `ReadOnlyOwnerChanged` at `CollectionCascadePass.cs:L225-L237`); `IsDirty()` reports `true`
+  without throwing (ADR-0025).
+- **Immutable owner (`Mutable(false)`, ADR-0032 Decision 7):** an owning many-to-many bag may
+  be populated before initial `Insert`, but cannot be modified after load.
+
+## Decision 4: Loading, `BatchSize`, `Fetch`, tenancy, schema, stateless, and AOT
+
+### Joined `SELECT` statements and synthetic alias disambiguation
+
+Single-owner load (scalar parameters, no array binding needed):
+
+```sql
+SELECT t."id", t."name"
+FROM "tags" AS t
+INNER JOIN "course_tags" AS j
+  ON j."tag_id" = t."id"
+WHERE j."course_id" = $1
+  [AND j."tenant_id" = $2]
+  [AND t."tenant_id" = $2]
+```
+
+Multi-owner batch or `Fetch` load (`>= 2` owners, single-column owner key):
+
+```sql
+SELECT t."id", t."name",
+       j."course_id" AS "__torpor_owner_0"
+FROM "tags" AS t
+INNER JOIN "course_tags" AS j
+  ON j."tag_id" = t."id"
+WHERE j."course_id" = ANY($1)
+  [AND j."tenant_id" = $2]
+  [AND t."tenant_id" = $2]
+```
+
+Multi-owner batch or `Fetch` load (composite owner key with a native-enum leaf, ADR-0021):
+
+```sql
+SELECT t."tenant_id", t."id", t."name",
+       j."tenant_id" AS "__torpor_owner_0",
+       j."course_id" AS "__torpor_owner_1"
+FROM "tags" AS t
+INNER JOIN "course_tags" AS j
+  ON j."tenant_id" = t."tenant_id" AND j."tag_id" = t."id"
+WHERE (j."tenant_id", j."course_id") IN (
+  SELECT v."p0"::"schema"."tenant_region", v."p1"
+  FROM unnest($1, $2) AS v("p0", "p1")
+)
+  [AND j."tenant_id" = $3]
+  [AND t."tenant_id" = $3]
+```
+
+Two rules make joined grouping exact and bug-free:
+
+1. **Never use `SELECT t.*`, and always alias every projected join owner-key column.**
+   `GroupedEntityList` (`src/Torpor/Sessions/Queries/GroupedEntityList.cs:L66`) resolves group
+   key ordinals via `reader.GetOrdinal(name)` ignoring case. Projecting explicit `t."<col>"`
+   plus `j."<owner_fk_i>" AS "__torpor_owner_i"` (disambiguated with a suffix if a target ever
+   maps a column with that literal name) prevents collision when target and join share names
+   such as `id` or `tenant_id`. `CollectionBatchRequest` / `FetchSelects` carry the synthetic
+   `GroupColumns` aliases separately from parameter-binding metadata (`OneToMany` keeps using
+   `ForeignKey` directly).
+2. **Fix the composite native-enum gap in collection batching.** In `72d3fbb`,
+   `EntityStatements.RenderCollections` (`EntityStatements.cs:L226-L242`) omits
+   `columnDefinitions`, and `CollectionBatchQuery.PrepareBatch`
+   (`CollectionBatchQuery.cs:L262`) passes no `allowDatabaseTypes: true` to `KeyCollector`
+   (`KeyCollector.cs:L29-L36`). Many-to-many join array selects generalize
+   `EntityStatementSyntax.KeyValueTypes` (`EntityStatementSyntax.cs:L546-L571`) to accept the
+   owner's `Shape` and `ColumnDefinitions`, reuse `PostgreSqlDialect.WriteCastUnnest`
+   (`PostgreSqlDialect.cs:L699-L725`), and pass `allowDatabaseTypes: true` to `KeyCollector`
+   when the owner has a database-typed composite key leaf.
+
+### Identity-map deduplication, staging, `Fetch`, and `ReadOnly` mode
+
+- Every returned row hydrates through `EntityRows<TTarget>` and `EntityTracker<TTarget>`
+  (`EntityTracker.cs:L1421-L1491`). When owners A and B both link `tag1`, row 1 hydrates and
+  tracks `tag1`, and row 2 hits the identity map and returns the **same instance** without
+  overwriting loaded state.
+- Outside an explicit transaction, `CallStaging` stages hydrated targets across the batch or
+  fetch and publishes only on success (ADR-0006 Decision 9, ADR-0017 Decision 8).
+- `CollectionChildrenReader.WithoutRemoved` (`CollectionChildrenReader.cs:L260`, `L289`) omits
+  targets marked `EntityStanding.Removed` from loaded bags, matching ADR-0009.
+- `Get(id, association)` and `ICriteria<TOwner>.Fetch(association)` expose a generated
+  `ManyToManyAssociation<TOwner, TTarget>` descriptor (adding a `ManyToMany` branch on
+  `IAssociationVisitor<TEntity, TResult>` — a small breaking contract update parallel to
+  ADR-0008/0009/0017).
+- **`ReadOnly` mode (ADR-0032 Decision 4 R1 & Decision 5):**
+  - A read-only query `.SetReadOnly(true).Fetch(...)` loads targets in read-only mode; a target
+    already tracked writable stays **writable**.
+  - A writable explicit query `.Fetch(...)` loads targets writable with promotion; a target
+    already tracked read-only is **promoted** with a snapshot from its current state.
+  - A lazy load, batched load, `Initialize`, or `Get(id, association)` uses `ImplicitMode`
+    (`DefaultReadOnly`, `promotes: false`): a target already tracked read-only is **not**
+    promoted even when the triggering owner is writable; a writable target stays writable.
+  - When a read-only owner and a writable owner share a target in one batch, that target's
+    tracking mode follows R1 alone — never which owner triggered the batch.
+
+### Multi-tenancy (`TenantIsolation.Column` and `TenantIsolation.Database`, ADR-0013)
+
+| Owner | Target | Join table tenant column | Reads | Writes / validation |
+|---|---|---|---|---|
+| Global | Global | None | Unfiltered | Global session allowed |
+| Tenant | Tenant | Required (default: owner's tenant column, or shared composite key leaf) | `j.tenant = $t AND t.tenant = $t` | Writes `j.tenant = $t`; verifies owner and target belong to `$t` before SQL |
+| Tenant | Global | Required (owner's tenant column; links belong to tenant) | `j.tenant = $t` (target unfiltered) | Writes `j.tenant = $t`; verifies owner belongs to `$t`; `.Inverse` on global target refused (`CompiledCatalog.VerifyGlobalTarget`, `L507-L520`) |
+| Global | Tenant | Refused | Refused | Compile error (TORP0180) + `CompiledCatalog.VerifyGlobalTarget` guard |
+| Any (`Database` routing) | Same | None needed | Route isolation (ADR-0013 Decision 2) | Same as Global/Global within routed pool |
+
+Under `TenantScope.Global`, reading or writing a tenant-scoped owning many-to-many collection
+is refused just like `OneToMany`. For tenant-first composite keys (ADR-0026) under RLS without
+`TenantId(...)`, `tenant_id` is simply a shared composite-key leaf on the join table.
+
+### Schema validation (ADR-0029)
+
+- `CompiledCatalog.NamedSchemas()` (`CompiledCatalog.cs:L86-L115`) adds each owning join
+  table's explicit `.Schema(...)`.
+- `CompiledCatalog.ExpectedTables()` (`CompiledCatalog.cs:L118-L203`) emits an `ExpectedTable`
+  for each owning join table with non-nullable (`ComparesNullability: true`,
+  `isNullable: false`) expected columns for:
+  - each owner FK column (derived from `owner.ColumnDefinitions[owner.Shape.KeyOrdinals[i]]`),
+  - each target FK column (derived from `target.ColumnDefinitions[target.Shape.KeyOrdinals[i]]`),
+  - the join tenant column (when tenant-scoped and not already shared with an FK leaf).
+- Shared columns are added once (if both leaves agree, TORP0175). `UnmappedRequiredColumn`
+  automatically flags unexpected `NOT NULL` payload columns without defaults.
+- **Current ADR-0029 boundary:** `SchemaComparer`
+  (`src/Torpor/Sql/Schema/SchemaComparer.cs:L14-L348`) and `PostgreSqlSchemaReader` (`L93-L98`)
+  read only tables, columns, native enums, and `contype = 'c'` check constraints — they do **not**
+  validate foreign keys, primary keys, or unique constraints today. Join-table FK/PK validation is
+  therefore tracked as an optional follow-up ADR-0029 amendment (Slice 4 / Open question 9), not
+  assumed to exist in `72d3fbb`.
+
+### Stateless read-only `Query().Fetch` (ADR-0033 `#140`)
+
+- `IStatelessSession.Query<TOwner>().Fetch(association)` supports many-to-many join queries via
+  `CollectionBatchQuery.Fetch` and `StatelessCollectionSource`
+  (`src/Torpor/Sessions/Stateless/StatelessCollectionSource.cs:L1-L73`), reusing
+  `UntrackedOrderedRows<TTarget>` and `ReadMode.NoPromotion`.
+- Fetched bags are initialized **read-only** (`IsReadOnly == true`; mutations throw
+  `NotSupportedException`); unfetched bags throw `LazyInitializationException.Stateless`.
+- **No deduplication:** because `IStatelessSession` has no identity map
+  (`UntrackedOrderedRows.cs:L20`), if two fetched owners link the same target row, each bag
+  receives its own distinct `TTarget` instance (consistent with ADR-0033 Decision 5).
+- Stateless join-table **writes** are not part of this ADR.
+- To preserve the 64-byte loader budget noted at `StatelessCollectionLoader.cs:L24-L28`, the
+  stateless many-to-many loader keeps the exact 3-field layout (`_associations`, `_support`,
+  `_index`), verified by `Torpor.Allocations.Tests`.
+
+### Native AOT (zero reflection)
+
+- Private `IList<TTarget>` field access uses `[UnsafeAccessor]` (ADR-0001).
+- All generic instantiations — `ManyToManyEdge`, typed key snapshot storage, join writer, and
+  join reader — are closed at compile time by `<Owner>Persistence` using `TOwner`, `TOwnerId`,
+  `TTarget`, and `TTargetId`. Zero `MakeGenericType`, zero reflection, zero boxing of composite
+  `readonly record struct` keys, and zero AOT/trim warnings.
+
+## NHibernate comparison and deviations
+
+| Area | NHibernate 5.7.1 (documented) | Torpor ADR-0035 | Reason for deviation |
+|---|---|---|---|
+| Entry DSL | `Bag(x => x.Tags, ..., r => r.ManyToMany(...))` (Fluent: `HasManyToMany`) | `ManyToMany<TTarget>("_tags").Table(...).Key(...).ManyToMany(...)` | Matches `ManyToOne` / `OneToMany` on `ClassMapping<T>`; keeps `Bag` reserved for future `Set`/`List` split (ADR-0009) |
+| Inverse declaration | `inverse="true"` boolean on the bag | `.Inverse("targetField")` naming the opposite owning field | Enables build-time verification of table, schema, swapped columns, and non-double-inverse (TORP0177) |
+| Join-table `Cascade` | Allows `all`, `delete`, `save-update`; `delete-orphan` unsupported/unsafe | `None` and `Persist` (owning side only); refuses `DeleteOrphans`, `Remove`, `All`, and inverse `Persist` | Prevents deleting shared targets or inserting unlinked targets silently |
+| Duplicate entries in bag | Allows duplicates (no PK); flushes by deleting all owner rows and reinserting | Assumes `(owner_fk..., target_fk...)` PK; diffs pairs; refuses duplicate target keys before SQL | Avoids write amplification, keeps memory and DB consistent, fails loudly |
+| Delete of owner | Owning side deletes all join rows for owner | Same: unchecked bulk `DELETE WHERE owner_fk = ...` before owner `DELETE` | Parity; skips loading uninitialized collection |
+| Delete of inverse target | Does not delete join rows (requires unlink or `ON DELETE CASCADE`) | Same: `.Inverse` never writes join rows | Parity; single-writer ownership |
+| Owner version guard | Increments counter owner version on owning-side change (after inserts, never for `xmin`) | Leading `VersionOnly` guard before join/entity writes, for counter and `xmin`; `.Inverse` never bumps | Matches ADR-0024 deadlock prevention |
+| Unloaded bag `Add` | Often loads or skips; depends on bag/extra-lazy config | Queues without `SELECT`; preserves pending link id on `Evict(target)` | Preserves ADR-0009 zero-SELECT append and avoids silent data loss under ADR-0031 |
+| Pair delete row check | Checks affected rows on batched/unbatched deletes | Checks `affected == 1` on pairwise delete; unchecked on bulk owner delete | Matches ADR-0019 Decision 6 |
+| Composite keys | Supported with positional columns | Supported with positional columns, shared leaf (e.g. `tenant_id`), and cast `unnest` for native enums | Matches ADR-0026 and ADR-0021 |
+| Shared target read-only | Returns tracked mode unchanged (no promotion) | ADR-0032 R1: explicit writable fetch promotes; implicit load never promotes | Matches ADR-0032 Decision 5 |
+| Stateless fetch | `IStatelessSession` has no eager bag dedup / different API | Read-only `Query().Fetch`, distinct instances per row | Matches ADR-0033 `#140` |
+
+## Diagnostics (`TORP0170`–`TORP0189`, reserved)
+
+`trail grep` and raw `grep` across `docs/`, `src/`, and `tests/` confirm none of `TORP0170`–
+`TORP0189` appear in `72d3fbb`. All codes are `Error` in category `Torpor.Mapping` unless noted.
+
+| ID | Severity | Condition | Parallel |
+|---|---|---|---|
+| `TORP0170` | Error | `ManyToMany` target entity has no mapping in this compilation | `TORP0033` |
+| `TORP0171` | Error | Owning `ManyToMany` lacks `.Table(...)`, or `.Inverse(...)` also declares `.Table(...)` / `.Schema(...)` | `TORP0034` |
+| `TORP0172` | Error | Owning `ManyToMany` lacks `.Key(...)` or `.ManyToMany(...)`, or `.Inverse(...)` declares them | `TORP0061` |
+| `TORP0173` | Error | `.Key(...)` count differs from owner key leaves, or `.ManyToMany(...)` count differs from target key leaves | `TORP0112` |
+| `TORP0174` | Error | Duplicate join column within one side, or case-only column collision on join table | `TORP0006`, `TORP0026` |
+| `TORP0175` | Error | Shared owner/target join column binds incompatible provider or native-enum types | `TORP0114` |
+| `TORP0176` | Error | Two owning-side `ManyToMany` mappings claim the same `(schema, table)` join table | `TORP0063` |
+| `TORP0177` | Error | `.Inverse(targetField)` does not name a non-inverse `ManyToMany<TOwner>` field on `TTarget` | `TORP0035` |
+| `TORP0178` | Error | Unsupported `Cascade` (`DeleteOrphans`, `Remove`, `All`, inverse `Persist`, or non-constant) | `TORP0036`, `TORP0062` |
+| `TORP0179` | Error | `OptimisticLock` called on `.Inverse(...)` or argument is not a compile-time constant bool | `TORP0101` |
+| `TORP0180` | Error | Global owner declares `ManyToMany` to a tenant-scoped target | ADR-0013 |
+| `TORP0181` | Error | Invalid `Schema(...)` or `TenantColumn(...)` (non-constant, empty, collides, or set for global/global) | `TORP0002`, `TORP0019` |
+| `TORP0182` | Error | Duplicate `ManyToMany` collection mapping for the same owner, target, and join table | `TORP0037` |
+| `TORP0183` | Error | `BatchSize` argument is not a compile-time constant `>= 1` | `TORP0059` |
+| `TORP0184`–`TORP0189` | Reserved | Held for open-question outcomes, ordered collections, join-table FK/PK rules, and `unnest` join writes | — |
+
+Hand-built catalogs bypass the generator, so `CollectionEdges.Of` and `CompiledCatalog.Compile`
+mirror `TORP0170`–`TORP0182` with `InvalidOperationException` guards (matching ADR-0009/0019).
+
+## Implementation slices
+
+1. **Slice 1 — DSL, diagnostics, metadata, and generator (`TORP0170`–`TORP0183`):**
+   - `ManyToManyMapping<TTarget>`, `ClassMapping.ManyToMany<TTarget>`, `ManyToManyEdge`,
+     `ManyToManyAssociation<TOwner, TTarget>`, `IAssociationVisitor.ManyToMany`,
+     `CollectionEdges` validation, and `MappingDiagnostics`.
+   - Include NHibernate 5.7.1 reference probes in `tests/Torpor.Reference.NHibernate` pinning
+     write order, inverse deletion, version bump, and duplicate behavior.
+   - Gate: `Torpor.Generators.Tests` (every diagnostic + incremental caching + half-typed probe
+     without `CS8785`) and `Torpor.Tests` catalog-guard tests pass.
+2. **Slice 2 — Loading, `BatchSize`, `Fetch`, composite native-enum keys, and stateless:**
+   - Joined `SELECT` builder with explicit `t."<col>"` and disambiguated `__torpor_owner_i`
+     aliases; generalize `KeyValueTypes` + `KeyCollector(allowDatabaseTypes: true)` for
+     collection batching; `EntityRows` deduplication; `ReadOnly` R1 behavior;
+     `StatelessCollectionLoader` / `StatelessManyToManyLoader` (preserving 3-field 64-byte
+     layout).
+   - Gate: `Torpor.Npgsql.Scenarios` (single/composite/native-enum keys, `id`/`tenant_id` name
+     collision, shared target dedup, `BatchSize`, `Fetch`, `ReadOnly`, stateless `Fetch`),
+     `Torpor.Allocations.Tests` unchanged on existing stateless list pins.
+3. **Slice 3 — Runtime snapshot, `FlushOrder` join phases, `QueuedRowRegistry`, and ADR-0024:**
+   - Typed `TTargetId` snapshot, duplicate refusal, `WriteKind.JoinDelete` / `JoinInsert`,
+     `FlushProfile` checks, bulk owner delete, `QueuedRowRegistry` `Evict(target)` preservation,
+     `Rebound` from read-only refusal, owner version guard integration (counter and `xmin`),
+     `TenantIsolation.Column` (all matrix rows) and `TenantIsolation.Database`, ADR-0028
+     observability.
+   - Gate: `Torpor.Npgsql.Scenarios` (cycles, self-ref, deadlock-preventing guard, concurrent
+     unlink `StaleStateException`, `Evict(owner)` vs `Evict(target)`, `Clear`, RLS/tenancy,
+     implicit transaction rollback), plus Native AOT publish (`aot-spikes` / scenarios, zero
+     trim/AOT warnings).
+4. **Slice 4 — Schema validation (ADR-0029) and docs:**
+   - Join-table entries in `CompiledCatalog.NamedSchemas()` and `ExpectedTables()`; optional
+     `SchemaComparer` FK/PK/unique check if Open question 9 approves it.
+   - Update `docs/guide/mapping.md`, `docs/guide/diagnostics-reference.md`, and
+     `docs/specification.md` (with `DiagnosticsReferenceTests` green).
+5. **Slice 5 (optional, benchmark-gated) — Coalesced `unnest` join writes:**
+   - Benchmark `DbBatch` vs `INSERT ... SELECT FROM unnest` / `DELETE ... IN (SELECT ... FROM
+     unnest)` on 10 / 100 / 1,000 join rows in `Torpor.Benchmarks`; ship only if measurably
+     faster with zero regression on 1–5 rows.
+
+## Consequences and not built
+
+**Consequences:**
+
+- Domains map payload-free link tables without boilerplate join entities or `FlushRanks` cycles.
+- Owning-side changes gain ADR-0024 deadlock-free optimistic concurrency and ADR-0017 batched
+  loading automatically, with zero reflection under Native AOT.
+- `FlushOrder` gains two write kinds (`JoinDelete`, `JoinInsert`), `WriteKind` gains two enum
+  values, and `IAssociationVisitor` gains `ManyToMany` (small breaking contract updates on the
+  internal/generated seam, like ADR-0009/0017/0024).
+
+**Explicitly not built in this ADR:**
+
+- Ordered / indexed / set join tables (`Set`, `List` with index column, `OrderBy`).
+- Payload columns on join tables (use an explicit join entity + `ComponentAsId` + `#96`).
+- `extra-lazy` operations (`Contains` / `Count` SQL without loading the bag).
+- Duplicate-allowing join tables without a unique `(owner_fk, target_fk)` key.
+- Stateless writes to join tables (`IStatelessSession`).
+- Automatic cascade deletion of linked target rows on owner delete.
+
+## Open questions for the owner
+
+1. **DSL entry name:** keep `ManyToMany<TTarget>(string field)` to match `ManyToOne` /
+   `OneToMany` and keep `Bag` reserved (recommended), or adopt NHibernate's `Bag` / Fluent's
+   `HasManyToMany` / `HasMany`?
+2. **`.Inverse` signature:** take `targetField` (`.Inverse("_tags")`) so the generator verifies
+   table, schema, swapped columns, and non-double-inverse at build time (recommended), or allow
+   parameterless `.Inverse()` with `.Table` / `.Key` / `.ManyToMany` repeated on both sides?
+3. **`Cascade.Remove` / `Cascade.All`:** refuse on many-to-many (recommended — shared targets
+   must not be deleted when one owner is deleted), or permit opt-in `Cascade.Remove` for strict
+   NHibernate parity?
+4. **Duplicate target entries in a modified owning bag:** refuse before SQL assuming a
+   `(owner_fk..., target_fk...)` PK (recommended), deduplicate silently, or adopt NHibernate's
+   `DELETE ALL + INSERT ALL`?
+5. **Unloaded owning bag `Add(existing)` colliding with an existing DB row:** let PostgreSQL
+   raise `23505` (recommended — never swallow conflicts), or opt into `ON CONFLICT DO NOTHING`?
+6. **Untracked target in a modified owning bag without `Cascade.Persist`:** validate tenant and
+   emit join `INSERT` using the target's id, letting DB FK catch missing rows (recommended —
+   matches `.KeyOnly()` references and NHibernate), or refuse untracked targets before SQL?
+7. **`Rebound` from a loaded read-only / stateless bag into a writable session as an existing
+   owner:** refuse until re-loaded because it carries no snapshot (recommended), or treat it as
+   insert-only?
+8. **Deleting an `.Inverse(...)` target while join rows exist:** match NHibernate (inverse never
+   writes join rows; require unlink or `ON DELETE CASCADE`) (recommended), or have the owning
+   metadata register a reverse bulk delete on the target?
+9. **Schema validation scope (ADR-0029):** validate join-table existence, columns, types, and
+   nullability now and defer PK/unique/FK reading (`contype IN ('p', 'u', 'f')`) to an ADR-0029
+   amendment (recommended), or bundle FK/PK validation into Slice 4?
+10. **`.TenantColumn(...)` default for tenant-scoped owning M:N:** default to the owner's
+    tenant column name (sharing automatically when a composite FK already carries that leaf)
+    (recommended), or require `.TenantColumn(...)` explicitly?
