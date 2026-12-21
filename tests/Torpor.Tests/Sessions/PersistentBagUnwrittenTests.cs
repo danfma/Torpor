@@ -256,4 +256,198 @@ public sealed class PersistentBagUnwrittenTests
 
         await Assert.That(bag.Members).IsEmpty();
     }
+
+    [Test]
+    [Arguments(Cascade.None)]
+    [Arguments(Cascade.DeleteOrphans)]
+    public async Task EvictingAQueuedMemberWithARowWithoutPersistDropsItOnLoadAndFlush(
+        Cascade cascade
+    )
+    {
+        var loaded = new Member(1);
+        var fresh = new Member(1);
+        var loadLoader = new StandingLoader(cascade);
+        var loadBag = new PersistentBag<Member>(
+            new Owner(),
+            loadLoader,
+            items: null,
+            modified: false
+        );
+
+        loadLoader.Track(loaded, EntityStanding.Loaded);
+        loadBag.Add(loaded);
+        loadLoader.Track(loaded, EntityStanding.Untracked);
+
+        await Assert.That(loadBag.Modified).IsFalse();
+
+        loadBag.FillLoaded([fresh]);
+
+        await Assert.That(loadBag.Modified).IsFalse();
+        await Assert.That(loadBag.Count).IsEqualTo(1);
+        await Assert.That(loadBag[0]).IsSameReferenceAs(fresh);
+
+        var flushLoader = new StandingLoader(cascade);
+        var flushBag = new PersistentBag<Member>(
+            new Owner(),
+            flushLoader,
+            items: null,
+            modified: false
+        );
+
+        flushLoader.Track(loaded, EntityStanding.Loaded);
+        flushBag.Add(loaded);
+        flushLoader.Track(loaded, EntityStanding.Untracked);
+
+        ((IPersistentCollection)flushBag).Accepted();
+
+        await Assert.That(flushBag.Modified).IsFalse();
+        await Assert.That(flushBag.HasQueued).IsFalse();
+
+        flushBag.FillLoaded([fresh]);
+
+        await Assert.That(flushBag.Count).IsEqualTo(1);
+        await Assert.That(flushBag[0]).IsSameReferenceAs(fresh);
+    }
+
+    [Test]
+    [Arguments(Cascade.Persist)]
+    [Arguments(Cascade.All)]
+    public async Task EvictingAQueuedMemberWithARowWithPersistMakesBagCleanAndDropsItOnLoad(
+        Cascade cascade
+    )
+    {
+        var loaded = new Member(1);
+        var fresh = new Member(1);
+        var added = new Member(2);
+        var loader = new StandingLoader(cascade);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        loader.Track(loaded, EntityStanding.Loaded);
+        bag.Add(loaded);
+        loader.Track(loaded, EntityStanding.Untracked);
+
+        await Assert.That(bag.Modified).IsFalse();
+
+        bag.FillLoaded([fresh]);
+
+        await Assert.That(bag.Modified).IsFalse();
+        await Assert.That(bag.Count).IsEqualTo(1);
+        await Assert.That(bag[0]).IsSameReferenceAs(fresh);
+
+        var secondLoader = new StandingLoader(cascade);
+        var secondBag = new PersistentBag<Member>(
+            new Owner(),
+            secondLoader,
+            items: null,
+            modified: false
+        );
+
+        secondLoader.Track(loaded, EntityStanding.Loaded);
+        secondBag.Add(loaded);
+        secondLoader.Track(loaded, EntityStanding.Untracked);
+        secondBag.Add(added);
+
+        await Assert.That(secondBag.Modified).IsTrue();
+
+        secondBag.FillLoaded([fresh]);
+
+        await Assert.That(secondBag.Count).IsEqualTo(2);
+        await Assert.That(secondBag[0]).IsSameReferenceAs(fresh);
+        await Assert.That(secondBag[1]).IsSameReferenceAs(added);
+    }
+
+    [Test]
+    [Arguments(Cascade.None)]
+    [Arguments(Cascade.All)]
+    public async Task EvictingARepeatedQueuedMemberWithARowDropsEveryOccurrence(Cascade cascade)
+    {
+        var loaded = new Member(1);
+        var fresh = new Member(1);
+        var loader = new StandingLoader(cascade);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        loader.Track(loaded, EntityStanding.Loaded);
+        bag.Add(loaded);
+        bag.Add(loaded);
+        loader.Track(loaded, EntityStanding.Untracked);
+
+        await Assert.That(bag.Modified).IsFalse();
+
+        bag.FillLoaded([fresh]);
+
+        await Assert.That(bag.Count).IsEqualTo(1);
+        await Assert.That(bag[0]).IsSameReferenceAs(fresh);
+    }
+
+    [Test]
+    [Arguments(Cascade.None)]
+    [Arguments(Cascade.All)]
+    public async Task ExplicitlyReAddingAnEvictedQueuedMemberWithARowTreatsItAsUntracked(
+        Cascade cascade
+    )
+    {
+        var loaded = new Member(1);
+        var loader = new StandingLoader(cascade);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        loader.Track(loaded, EntityStanding.Loaded);
+        bag.Add(loaded);
+        bag.Add(loaded);
+        loader.Track(loaded, EntityStanding.Untracked);
+
+        await Assert.That(bag.Modified).IsFalse();
+
+        bag.Add(loaded);
+
+        await Assert.That(bag.Modified).IsTrue();
+
+        bag.FillLoaded([]);
+
+        await Assert.That(bag.Count).IsEqualTo(1);
+        await Assert.That(bag[0]).IsSameReferenceAs(loaded);
+    }
+
+    [Test]
+    [Arguments(Cascade.None)]
+    [Arguments(Cascade.All)]
+    public async Task EvictingAQueuedRemovedMemberDropsItAsWell(Cascade cascade)
+    {
+        var removed = new Member(1);
+        var fresh = new Member(1);
+        var loader = new StandingLoader(cascade);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        loader.Track(removed, EntityStanding.Removed);
+        bag.Add(removed);
+        loader.Track(removed, EntityStanding.Untracked);
+
+        await Assert.That(bag.Modified).IsFalse();
+
+        bag.FillLoaded([fresh]);
+
+        await Assert.That(bag.Count).IsEqualTo(1);
+        await Assert.That(bag[0]).IsSameReferenceAs(fresh);
+    }
+
+    [Test]
+    public async Task RebaselineRecordsQueuedMemberWithARowSoEvictingItStaysClean()
+    {
+        var loaded = new Member(1);
+        var fresh = new Member(1);
+        var loader = new StandingLoader(Cascade.All);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        loader.Track(loaded, EntityStanding.Loaded);
+        bag.Add(loaded);
+        bag.Rebaseline();
+        loader.Track(loaded, EntityStanding.Untracked);
+
+        await Assert.That(bag.Modified).IsFalse();
+
+        bag.FillLoaded([fresh]);
+
+        await Assert.That(bag.Modified).IsFalse();
+        await Assert.That(bag.Count).IsEqualTo(1);
+        await Assert.That(bag[0]).IsSameReferenceAs(fresh);
+    }
 }

@@ -27,7 +27,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     private readonly CollectionLoader<T> _loader;
 
     private IList<T>? _items;
-    private List<T>? _queued;
+    private QueuedItems? _queued;
     private T[]? _snapshot;
     private bool _modified;
     private bool _holdsDomainMembers;
@@ -63,10 +63,12 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     public bool IsDetached => _detached;
 
     /// <inheritdoc />
-    bool IPersistentCollection.Modified => _modified;
+    bool IPersistentCollection.Modified => Modified;
 
     /// <summary>Gets whether the bag changed since it was loaded or last flushed.</summary>
-    internal bool Modified => _modified;
+    internal bool Modified =>
+        _modified
+        && (_items is not null || _queued?.WithRow is null || HasActiveQueuedModification());
 
     /// <inheritdoc />
     public bool Touched { get; set; }
@@ -143,8 +145,22 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         }
 
         ThrowIfCannotLoad();
+
+        if (IsEvictedQueuedWithRow(item))
+        {
+            ForgetQueuedWithRow(item);
+        }
+
         _modified = true;
-        (_queued ??= []).Add(item);
+
+        var queued = _queued ??= new QueuedItems();
+
+        queued.Add(item);
+
+        if (HasRow(item))
+        {
+            (queued.WithRow ??= new HashSet<T>(ReferenceEqualityComparer.Instance)).Add(item);
+        }
     }
 
     /// <inheritdoc />
@@ -225,7 +241,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         if (_items is null)
         {
             ThrowIfDetached();
-            _loader.EnsurePending(_queued);
+            _loader.EnsurePending(PendingQueued());
             Fill(await _loader.LoadAsync(_owner, cancellationToken).ConfigureAwait(false));
         }
     }
@@ -250,7 +266,15 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// Decision 2, item 3): an initialized bag keeps its members as an ordinary list; an
     /// uninitialized one throws <see cref="LazyInitializationException"/> when read or added to.
     /// </summary>
-    internal void Detach() => _detached = true;
+    internal void Detach()
+    {
+        _detached = true;
+
+        if (_queued is { } queued)
+        {
+            queued.WithRow = null;
+        }
+    }
 
     void IPersistentCollection.Accepted()
     {
@@ -278,7 +302,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         // rows belong to the database query.
         if ((_loader.Cascade & Cascade.Persist) != 0)
         {
-            _queued = _items is null && unwritten is not null ? new List<T>(unwritten) : null;
+            _queued = _items is null && unwritten is not null ? new QueuedItems(unwritten) : null;
         }
         else
         {
@@ -312,7 +336,10 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         {
             var member = queued[index];
 
-            if (_loader.StandingOf(member) is EntityStanding.Untracked)
+            if (
+                !IsEvictedQueuedWithRow(member)
+                && _loader.StandingOf(member) is EntityStanding.Untracked
+            )
             {
                 queued[kept++] = member;
             }
@@ -322,9 +349,14 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         {
             _queued = null;
         }
-        else if (kept < queued.Count)
+        else
         {
-            queued.RemoveRange(kept, queued.Count - kept);
+            if (kept < queued.Count)
+            {
+                queued.RemoveRange(kept, queued.Count - kept);
+            }
+
+            queued.WithRow = null;
         }
     }
 
@@ -351,6 +383,11 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         var members = Members;
         var unwritten = WithoutRow(members);
 
+        if (_items is null && _queued is { } queued)
+        {
+            RecordQueuedWithRow(queued);
+        }
+
         // An unloaded bag has no seen members before it loads, and one that keeps no snapshot keeps
         // none: either holds the unwritten members alone.
         if (_loader.KeepsSnapshot && _items is { } items)
@@ -372,6 +409,108 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <returns><see langword="true"/> if the member is unwritten.</returns>
     internal bool IsUnwritten(T member) =>
         _unwrittenCount > 0 && HoldsInstance(Unwritten(), member);
+
+    /// <summary>
+    /// Tells whether a member queued on this unloaded bag already had a row when it was queued and
+    /// was evicted since, so it is forgotten instead of treated as an untracked addition.
+    /// </summary>
+    /// <param name="member">A member the bag holds in its queue.</param>
+    /// <returns><see langword="true"/> if the member had a row when queued and is now untracked.</returns>
+    internal bool IsEvictedQueuedWithRow(T member) =>
+        _items is null
+        && _queued?.WithRow is { } withRow
+        && withRow.Contains(member)
+        && _loader.StandingOf(member) == EntityStanding.Untracked;
+
+    private bool HasActiveQueuedModification()
+    {
+        if (_holdsDomainMembers)
+        {
+            return true;
+        }
+
+        if (_queued is not { } queued)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < queued.Count; index++)
+        {
+            var member = queued[index];
+
+            if (!IsEvictedQueuedWithRow(member) && !IsUnwritten(member))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool HasRow(T item) =>
+        _loader.StandingOf(item) is EntityStanding.Loaded or EntityStanding.Removed;
+
+    private void RecordQueuedWithRow(QueuedItems queued)
+    {
+        foreach (var member in queued)
+        {
+            if (HasRow(member))
+            {
+                (queued.WithRow ??= new HashSet<T>(ReferenceEqualityComparer.Instance)).Add(member);
+            }
+        }
+    }
+
+    private void ForgetQueuedWithRow(T item)
+    {
+        if (_queued is not { } queued)
+        {
+            return;
+        }
+
+        for (var index = queued.Count - 1; index >= 0; index--)
+        {
+            if (ReferenceEquals(queued[index], item))
+            {
+                queued.RemoveAt(index);
+            }
+        }
+
+        queued.WithRow?.Remove(item);
+
+        if (queued.Count == 0)
+        {
+            _queued = null;
+        }
+        else if (queued.WithRow is { Count: 0 })
+        {
+            queued.WithRow = null;
+        }
+    }
+
+    private List<T>? PendingQueued()
+    {
+        if (_queued is not { } queued || queued.WithRow is null)
+        {
+            return _queued;
+        }
+
+        List<T>? pending = null;
+
+        for (var index = 0; index < queued.Count; index++)
+        {
+            var member = queued[index];
+
+            if (IsEvictedQueuedWithRow(member))
+            {
+                continue;
+            }
+
+            (pending ??= []).Add(member);
+        }
+
+        return pending;
+    }
 
     /// <summary>
     /// Records the removal of a member: a change of the membership, unless no row held the member
@@ -514,7 +653,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         if (_items is null)
         {
             ThrowIfDetached();
-            _loader.EnsurePending(_queued);
+            _loader.EnsurePending(PendingQueued());
             Fill(_loader.Load(_owner));
         }
     }
@@ -547,7 +686,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     }
 
     /// <summary>Verifies the tenant ownership of the members queued while the bag was unloaded.</summary>
-    internal void EnsureQueuedPending() => _loader.EnsurePending(_queued);
+    internal void EnsureQueuedPending() => _loader.EnsurePending(PendingQueued());
 
     /// <summary>
     /// Takes the loaded rows, then the additions queued while unloaded that the rows do not hold. The
@@ -556,6 +695,8 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// </summary>
     private void Fill(List<T> rows)
     {
+        var stillModified = Modified;
+
         _loader.LinkLoaded(rows, _owner);
 
         // The unwritten members queued before the load stay unwritten, unless the rows hold them now:
@@ -575,7 +716,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         {
             foreach (var added in queued)
             {
-                if (!ContainsInstance(rows, added))
+                if (!IsEvictedQueuedWithRow(added) && !ContainsInstance(rows, added))
                 {
                     rows.Add(added);
                 }
@@ -584,6 +725,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
             _queued = null;
         }
 
+        _modified = stillModified;
         _items = rows;
     }
 
@@ -611,7 +753,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
             _snapshot = fromLoadedReadOnly ? null : _snapshot,
             _unwrittenCount = _unwrittenCount,
             _holdsDomainMembers = _holdsDomainMembers,
-            _queued = _queued is null ? null : new List<T>(_queued),
+            _queued = _queued is null ? null : new QueuedItems(_queued),
         };
     }
 
@@ -674,6 +816,11 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
             bag._modified = true;
             bag._snapshot = null;
             bag._unwrittenCount = 0;
+
+            if (bag._queued is { } queued)
+            {
+                queued.WithRow = null;
+            }
         }
 
         if (bag is { _items: null, _holdsDomainMembers: true })
@@ -717,7 +864,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
         var unseen = new PersistentBag<T>(owner, loader, items: null, modified: true)
         {
-            _queued = field is { Count: > 0 } ? new List<T>(field) : null,
+            _queued = field is { Count: > 0 } ? new QueuedItems(field) : null,
             _holdsDomainMembers = true,
         };
 
@@ -874,4 +1021,18 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
             $"The collection '{loader.Collection}' of {owner.GetType().Name} is the collection of another {other._owner.GetType().Name}: "
                 + "a list must not be shared by two owners. Give each owner its own list."
         );
+
+    /// <summary>
+    /// Keeps the optional set of queued members that had a row inside the queue object itself, so
+    /// <see cref="PersistentBag{T}"/> keeps its exact size when nothing is queued.
+    /// </summary>
+    private sealed class QueuedItems : List<T>
+    {
+        public HashSet<T>? WithRow;
+
+        public QueuedItems() { }
+
+        public QueuedItems(IEnumerable<T> items)
+            : base(items) { }
+    }
 }

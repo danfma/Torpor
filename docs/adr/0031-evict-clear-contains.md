@@ -129,7 +129,7 @@ instance is **an instance the session does not track**, indistinguishable from o
 | `Lock` (any mode but `None`), `Initialize(entity, association)` | refused: not tracked (unchanged behaviour) |
 | `Initialize(bag)` of one of its bags | refused with `ArgumentException` (Decision 2, item 3) |
 | reading an uninitialized bag of it | `LazyInitializationException` |
-| a member of a tracked owner's collection | as any untracked member: a modified `Persist` collection adds it as new (an `INSERT` that fails on the key while the row exists), and it is never deleted as an orphan, having no tracked row |
+| a member of a tracked owner's collection | as any untracked member: a modified `Persist` collection adds it as new (an `INSERT` that fails on the key while the row exists), and it is never deleted as an orphan, having no tracked row; exception: a member queued on an unloaded bag while it had a row (`Loaded` or `Removed`) and evicted before load or flush is ignored and dropped rather than duplicated on load or re-inserted on flush, unless explicitly added again after eviction |
 
 Refusals are kept where the session must know the instance (locks, initialization); everywhere
 else the documented untracked rules apply unchanged. The last row is a trap of evicting a member

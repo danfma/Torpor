@@ -80,6 +80,19 @@ internal static class CollectionMembership
         && bag.IsUnwritten(member)
         && (tracker?.StandingOf(member) ?? EntityStanding.Untracked) == EntityStanding.Untracked;
 
+    /// <summary>
+    /// Tells whether a queued member of an unloaded bag had a row when queued and was evicted since,
+    /// so cascade checks and inspection ignore it until the bag settles or loads.
+    /// </summary>
+    /// <param name="bag">The bag holding the member, if any.</param>
+    /// <param name="member">A member of the bag.</param>
+    /// <returns><see langword="true"/> if the member is an evicted queued member with a row.</returns>
+    public static bool IsIgnoredEvictedQueueMember<TChild>(
+        PersistentBag<TChild>? bag,
+        TChild member
+    )
+        where TChild : class => bag is not null && bag.IsEvictedQueuedWithRow(member);
+
     public static bool RefusesTenantMember<TChild>(
         TChild child,
         bool admits,
