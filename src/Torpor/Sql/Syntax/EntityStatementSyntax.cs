@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Torpor.Sql.Syntax;
 
@@ -177,37 +178,7 @@ internal sealed class EntityStatementSyntax
 
         foreach (var ordinal in changed)
         {
-            if (ordinal >= _columns.Length)
-            {
-                throw new ArgumentException(
-                    $"Column ordinal {ordinal} is out of range for table '{_shape.Table}' ({_shape.ColumnCount} columns).",
-                    nameof(changed)
-                );
-            }
-
-            if (ordinal == _shape.VersionOrdinal)
-            {
-                throw new ArgumentException(
-                    $"Column ordinal {ordinal} is the version column of table '{_shape.Table}'; the statement sets it itself.",
-                    nameof(changed)
-                );
-            }
-
-            if (ordinal == _shape.TenantOrdinal)
-            {
-                throw new ArgumentException(
-                    $"Column ordinal {ordinal} is the tenant column of table '{_shape.Table}'; ownership is never updated.",
-                    nameof(changed)
-                );
-            }
-
-            if (_shape.KeyOrdinals.Contains(ordinal))
-            {
-                throw new ArgumentException(
-                    $"Column ordinal {ordinal} is a key column of table '{_shape.Table}'; a key is never updated.",
-                    nameof(changed)
-                );
-            }
+            ValidateUpdatableOrdinal(ordinal, nameof(changed));
 
             assignments[parameter] = Assignment.Of(
                 _columns[ordinal],
@@ -228,6 +199,127 @@ internal sealed class EntityStatementSyntax
             ),
             VersionReturned()
         );
+    }
+
+    /// <summary>
+    /// Builds the single-statement multi-row update over parallel column arrays for
+    /// <paramref name="changed"/>, matching the parameter order of <see cref="Update(ColumnSet, VersionWrite)"/>
+    /// with <see cref="VersionWrite.Checked"/> and a trailing scalar tenant predicate.
+    /// </summary>
+    /// <param name="changed">The ordinals of the updatable columns to set.</param>
+    /// <param name="definitions">
+    /// The entity's column definitions in shape order, used to emit casts for database-typed
+    /// assignment and key columns such as <c>jsonb</c> or native enums. Must describe every column
+    /// of the shape so casts are never dropped silently.
+    /// </param>
+    /// <returns>The column-array update statement.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="definitions"/> does not describe every column of the shape, or
+    /// <paramref name="changed"/> is invalid for the shape.
+    /// </exception>
+    public ColumnArrayUpdateStatement ColumnArrayUpdate(
+        ColumnSet changed,
+        IReadOnlyList<ColumnDefinition> definitions
+    )
+    {
+        ArgumentNullException.ThrowIfNull(definitions);
+
+        if (definitions.Count != _shape.ColumnCount)
+        {
+            throw new ArgumentException(
+                $"Column-array UPDATE for table '{_shape.Table}' requires column definitions for all {_shape.ColumnCount} columns (received {definitions.Count}).",
+                nameof(definitions)
+            );
+        }
+
+        if (changed.IsEmpty && !_shape.IsVersioned)
+        {
+            throw new ArgumentException(
+                "An UPDATE needs at least one changed column.",
+                nameof(changed)
+            );
+        }
+
+        var assignments = new ColumnArrayUpdateColumn[changed.Count];
+        var index = 0;
+
+        foreach (var ordinal in changed)
+        {
+            ValidateUpdatableOrdinal(ordinal, nameof(changed));
+
+            assignments[index++] = ColumnArrayUpdateColumn.Of(
+                _columns[ordinal],
+                definitions[ordinal].DatabaseType
+            );
+        }
+
+        var keyOrdinals = _shape.KeyOrdinals;
+        var keys = new ColumnArrayUpdateColumn[keyOrdinals.Length];
+
+        for (var i = 0; i < keyOrdinals.Length; i++)
+        {
+            var ordinal = keyOrdinals[i];
+
+            keys[i] = ColumnArrayUpdateColumn.Of(
+                _columns[ordinal],
+                definitions[ordinal].DatabaseType
+            );
+        }
+
+        var nextVersion =
+            _shape.IsVersioned && !_shape.IsVersionGenerated
+                ? _columns[_shape.VersionOrdinal]
+                : null;
+
+        var touchedKey = assignments.Length == 0 && nextVersion is null ? keys[0].Column : null;
+        var version = _shape.IsVersioned ? _columns[_shape.VersionOrdinal] : null;
+        var tenant = _shape.IsTenantScoped ? _columns[_shape.TenantOrdinal] : null;
+
+        return ColumnArrayUpdateStatement.Of(
+            _shape.Table,
+            assignments,
+            keys,
+            nextVersion,
+            touchedKey,
+            version,
+            tenant,
+            returnsVersion: _shape.IsVersionGenerated
+        );
+    }
+
+    private void ValidateUpdatableOrdinal(int ordinal, string paramName)
+    {
+        if (ordinal >= _columns.Length)
+        {
+            throw new ArgumentException(
+                $"Column ordinal {ordinal} is out of range for table '{_shape.Table}' ({_shape.ColumnCount} columns).",
+                paramName
+            );
+        }
+
+        if (ordinal == _shape.VersionOrdinal)
+        {
+            throw new ArgumentException(
+                $"Column ordinal {ordinal} is the version column of table '{_shape.Table}'; the statement sets it itself.",
+                paramName
+            );
+        }
+
+        if (ordinal == _shape.TenantOrdinal)
+        {
+            throw new ArgumentException(
+                $"Column ordinal {ordinal} is the tenant column of table '{_shape.Table}'; ownership is never updated.",
+                paramName
+            );
+        }
+
+        if (_shape.KeyOrdinals.Contains(ordinal))
+        {
+            throw new ArgumentException(
+                $"Column ordinal {ordinal} is a key column of table '{_shape.Table}'; a key is never updated.",
+                paramName
+            );
+        }
     }
 
     /// <summary>Builds the statement that deletes one row by its key.</summary>

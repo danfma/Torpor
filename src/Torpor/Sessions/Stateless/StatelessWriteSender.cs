@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Connections;
@@ -22,10 +23,12 @@ internal sealed class StatelessWriteSender : IWriteTarget
 {
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
+    private readonly DbDataSource _dataSource;
     private readonly SessionConnection _connection;
     private readonly ImplicitTransaction _implicitTransaction;
     private readonly AutocommitOutcome _autocommit;
     private readonly IUserTransactionSource _transactions;
+    private readonly bool _batchesEnabled;
 
     private bool _sent;
 
@@ -48,10 +51,12 @@ internal sealed class StatelessWriteSender : IWriteTarget
     {
         _writeExecutions = writeExecutions;
         _binder = provider.Binder;
+        _dataSource = provider.DataSource;
         _connection = connection;
         _implicitTransaction = new ImplicitTransaction(connection, discard);
         _autocommit = new AutocommitOutcome(connection, provider.FailureClassifier, discard);
         _transactions = transactions;
+        _batchesEnabled = writeExecutions.BatchesEnabled;
     }
 
     SessionConnection IWriteTarget.Connection => _connection;
@@ -154,11 +159,17 @@ internal sealed class StatelessWriteSender : IWriteTarget
 
         try
         {
-            var writes = new StatelessWriteCursor(source);
+            if (
+                !TryColumnArrayUpdate(source, out var arrayBinder)
+                || !ColumnArrayUpdateExecution.TryExecute(this, _dataSource, arrayBinder, source)
+            )
+            {
+                var writes = new StatelessWriteCursor(source);
 
-            _writeExecutions
-                .For<StatelessWriteCursor>(ProfileOf(source))
-                .Execute(this, ref writes, first);
+                _writeExecutions
+                    .For<StatelessWriteCursor>(ProfileOf(source))
+                    .Execute(this, ref writes, first);
+            }
 
             _implicitTransaction.Commit();
 
@@ -199,12 +210,20 @@ internal sealed class StatelessWriteSender : IWriteTarget
 
         try
         {
-            var writes = new StatelessWriteCursor(source);
+            if (
+                !TryColumnArrayUpdate(source, out var arrayBinder)
+                || !await ColumnArrayUpdateExecution
+                    .TryExecuteAsync(this, _dataSource, arrayBinder, source, cancellationToken)
+                    .ConfigureAwait(false)
+            )
+            {
+                var writes = new StatelessWriteCursor(source);
 
-            await _writeExecutions
-                .For<StatelessWriteCursor>(ProfileOf(source))
-                .ExecuteAsync(this, writes, first, cancellationToken)
-                .ConfigureAwait(false);
+                await _writeExecutions
+                    .For<StatelessWriteCursor>(ProfileOf(source))
+                    .ExecuteAsync(this, writes, first, cancellationToken)
+                    .ConfigureAwait(false);
+            }
 
             await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
@@ -243,6 +262,26 @@ internal sealed class StatelessWriteSender : IWriteTarget
         {
             throw AcceptanceFailure.ForStatelessSession(failure, _transactions.Current is not null);
         }
+    }
+
+    private bool TryColumnArrayUpdate(StatelessWrites source, out IColumnArrayBinder arrayBinder)
+    {
+        if (
+            _batchesEnabled
+            && source.Kind == WriteKind.Update
+            && source.Count >= 2
+            && _binder is IColumnArrayBinder supported
+            && source.CanExecuteColumnArrayUpdate(_dataSource)
+        )
+        {
+            arrayBinder = supported;
+
+            return true;
+        }
+
+        arrayBinder = null!;
+
+        return false;
     }
 
     private FlushProfile ProfileOf(StatelessWrites source) =>

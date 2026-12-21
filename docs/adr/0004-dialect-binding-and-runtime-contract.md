@@ -32,6 +32,24 @@
   hand-written persistence need not add it), and the provider record gains an optional
   `SchemaReader` (`ISchemaReader`, null by default; `NpgsqlProvider.Create` sets
   `PostgreSqlSchemaReader`), beside `WriteBatching` and `FailureClassifier`.
+- **Amended by [ADR-0033](0033-stateless-session.md), Decision 4 (`#142`, 2026-12-21):**
+  adds optional `IColumnArrayUpdateDialect` (`Torpor.Sql.Syntax`), `ColumnArrayUpdateColumn`
+  (`Of` throws `ArgumentNullException` for null columns and `ArgumentException` for default
+  `DatabaseTypeName`), `ColumnArrayUpdateStatement` (`Accept` throws `ArgumentNullException` for a
+  null writer and `NotSupportedException` when the dialect does not implement
+  `IColumnArrayUpdateDialect`; `Of` throws `ArgumentException` for default tables, empty keys,
+  default/duplicate/conflicting columns, or no `SET` target), `IColumnArrayBinder`,
+  `ColumnSliceLease`, and `ColumnSliceRentals` (`Torpor.Sql.Binding`; `ColumnSliceLease` and
+  `ColumnSliceRentals` carry `[EditorBrowsable(EditorBrowsableState.Never)]` and are regular structs
+  whose single-owner, non-copyable contract is enforced by caller discipline; `ColumnSliceRentals`
+  throws `ArgumentOutOfRangeException` / `InvalidOperationException` on bad counts or exhausted
+  slots), and `static virtual` `SupportsUpdateSlices` / `BindUpdateSlices` on `IEntityPersistence`
+  (defaults return `false` / throw `NotSupportedException`; the generator tracks eligibility via
+  internal `SupportsColumnSlice`). `NpgsqlParameterBinder` throws `ArgumentNullException` for null
+  parameters or backing arrays, `ArgumentException` for non-Npgsql collections or `Nullable<T>` in
+  `AddSlice`, and `NotSupportedException` for `byte`/`sbyte` in `AddSlice`/`AddNullableValueSlice`.
+  `ISqlDialect` and `IParameterBinder` stay unchanged so existing dialects, binders, and custom
+  persistences continue to compile.
 - **Risks addressed:** specification §7 risks 11 and 12; risk 13 only as a constraint (no lazy
   loading here)
 - **Closes ADR-0002 open items:** the provisional read path, NULL and converters, the

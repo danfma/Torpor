@@ -59,6 +59,61 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     public override bool OutcomeUnknown => _outcomeUnknown;
 
     /// <inheritdoc />
+    public override bool CanExecuteColumnArrayUpdate(DbDataSource dataSource) =>
+        TPersistence.SupportsUpdateSlices
+        && _writer.SupportsColumnArrayUpdate
+        && !_writer.IsColumnArrayUpdateDisabledFor(dataSource);
+
+    /// <inheritdoc />
+    public override void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
+        _writer.DisableColumnArrayUpdateFor(dataSource);
+
+    /// <inheritdoc />
+    public override ColumnSliceLease PrepareColumnArrayUpdate(
+        DbCommand command,
+        IColumnArrayBinder arrayBinder,
+        IParameterBinder binder
+    )
+    {
+        command.CommandText = _writer.ColumnArrayFullUpdate;
+
+        var lease = TPersistence.BindUpdateSlices(
+            _elements.AsSpan(),
+            _writer.TenantGuid,
+            command.Parameters,
+            arrayBinder
+        );
+
+        try
+        {
+            _writer.BindTenant(new ParameterSink(command.Parameters, binder));
+
+            return lease;
+        }
+        catch
+        {
+            lease.Dispose();
+
+            throw;
+        }
+    }
+
+    /// <inheritdoc />
+    public override void RecordColumnArrayReturnedVersion(int index, uint version)
+    {
+        TPersistence.VerifyGeneratedVersion(version);
+        Keep(index, version);
+    }
+
+    /// <inheritdoc />
+    public override Exception MissingColumnArrayVersion(int affected) =>
+        _writer.NoReturnedVersion(affected);
+
+    /// <inheritdoc />
+    public override Exception StaleAt(int index) =>
+        TorporTelemetry.Raised(_writer.Stale(IdAt(index)), typeof(TEntity));
+
+    /// <inheritdoc />
     public override PendingWrite Begin(WriteKind kind, TEntity entity)
     {
         var operation = Refuse(kind);

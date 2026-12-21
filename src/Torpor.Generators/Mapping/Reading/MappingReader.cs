@@ -2641,6 +2641,10 @@ internal sealed class MappingReader
     )
     {
         var valueType = ColumnValueType.Of(target.FieldType);
+        var (providerIsReference, supportsColumnSlice) = SliceCapabilitiesOf(
+            target.FieldType,
+            settings
+        );
 
         return new MappedColumn(
             target.Source,
@@ -2655,7 +2659,61 @@ internal sealed class MappingReader
             settings.ProviderGetter ?? valueType.ReadGetter,
             settings.ValueIsPublic ?? PublicType(ReadValueType(target.FieldType)),
             settings.ProviderIsText
-                ?? ReadValueType(target.FieldType).SpecialType == SpecialType.System_String
+                ?? ReadValueType(target.FieldType).SpecialType == SpecialType.System_String,
+            providerIsReference,
+            supportsColumnSlice
+        );
+    }
+
+    private static (bool ProviderIsReference, bool SupportsColumnSlice) SliceCapabilitiesOf(
+        ITypeSymbol fieldType,
+        ColumnSettings settings
+    )
+    {
+        if (settings.Conversion is JsonbConversion)
+        {
+            return (true, true);
+        }
+
+        if (settings.Conversion is EnumConversion)
+        {
+            return (settings.Conversion.Provider == "string", true);
+        }
+
+        var provider = settings.ProviderSymbol ?? ReadValueType(fieldType);
+
+        return (provider.IsReferenceType, SupportsColumnSlice(provider));
+    }
+
+    private static bool SupportsColumnSlice(ITypeSymbol type)
+    {
+        if (type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            type = ((INamedTypeSymbol)type).TypeArguments[0];
+        }
+
+        if (type.SpecialType is SpecialType.System_Byte or SpecialType.System_SByte)
+        {
+            return false;
+        }
+
+        if (type is IArrayTypeSymbol array)
+        {
+            return array.IsSZArray && array.ElementType.SpecialType == SpecialType.System_Byte;
+        }
+
+        if (type.SpecialType == SpecialType.System_String)
+        {
+            return true;
+        }
+
+        if (type.SpecialType == SpecialType.System_Collections_IEnumerable)
+        {
+            return false;
+        }
+
+        return !type.AllInterfaces.Any(iface =>
+            iface.SpecialType == SpecialType.System_Collections_IEnumerable
         );
     }
 

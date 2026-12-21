@@ -177,6 +177,36 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     );
 
     /// <summary>
+    /// Gets whether this persistence can bind a full checked update across several rows as pooled
+    /// column array slices (<see cref="BindUpdateSlices"/>).
+    /// </summary>
+    static virtual bool SupportsUpdateSlices => false;
+
+    /// <summary>
+    /// Populates and binds pooled column array slices for a full checked update of
+    /// <paramref name="entities"/> in parameter order matching <see cref="BindUpdate"/> (without
+    /// the trailing scalar tenant parameter, which the session appends).
+    /// </summary>
+    /// <param name="entities">The rows to update in input order.</param>
+    /// <param name="tenant">
+    /// The session's tenant when the entity is tenant-scoped; verified against each row before its
+    /// values are read into the pooled slices.
+    /// </param>
+    /// <param name="parameters">The command's parameter collection.</param>
+    /// <param name="binder">The column-array binder receiving each slice.</param>
+    /// <returns>A lease that returns all rented arrays when disposed.</returns>
+    /// <exception cref="NotSupportedException">The persistence does not support slice binding.</exception>
+    static virtual ColumnSliceLease BindUpdateSlices(
+        ReadOnlySpan<TEntity> entities,
+        Guid? tenant,
+        DbParameterCollection parameters,
+        IColumnArrayBinder binder
+    ) =>
+        throw new NotSupportedException(
+            $"'{typeof(TEntity).FullName}' does not support pooled column-slice binding for updates."
+        );
+
+    /// <summary>
     /// Binds the current version of an entity of a versioned shape, for the <c>DELETE</c> predicate
     /// (ADR-0010). An update binds the versions itself, inside <see cref="BindUpdate"/>. Empty for
     /// an unversioned entity.

@@ -36,6 +36,7 @@ internal sealed class SessionObservation
 
     // The running statement.
     private bool _running;
+    private int _countedFlushStatements;
     private bool _logs;
     private long _started;
     private Activity? _activity;
@@ -79,12 +80,15 @@ internal sealed class SessionObservation
     {
         try
         {
+            var started = Start();
+
             if (_flushing)
             {
                 _flushStatements++;
+                _countedFlushStatements = 1;
             }
 
-            if (!Start())
+            if (!started)
             {
                 return;
             }
@@ -106,12 +110,17 @@ internal sealed class SessionObservation
     {
         try
         {
+            var started = Start();
+
             if (_flushing)
             {
-                _flushStatements += BatchSize(batch);
+                var batchSize = BatchSize(batch);
+
+                _flushStatements += batchSize;
+                _countedFlushStatements = batchSize;
             }
 
-            if (!Start())
+            if (!started)
             {
                 return;
             }
@@ -136,6 +145,43 @@ internal sealed class SessionObservation
             {
                 End(_rows, read: true, inTransaction);
             }
+
+            _countedFlushStatements = 0;
+        }
+        catch (Exception failure)
+        {
+            Bug(failure);
+        }
+    }
+
+    /// <summary>
+    /// Cancels an observed statement rejected locally before anything was sent (for example, an
+    /// unsupported column-array parameter that falls back to a batch): reverses any flush statement
+    /// count (even when only flush metrics listen) and stops any open activity without logging a
+    /// failure or marking error status. Note that an active <see cref="Activity"/> listener still
+    /// observes the stopped span with <see cref="ActivityStatusCode.Unset"/>, followed by the
+    /// fallback execution's own statement activity.
+    /// </summary>
+    public void Cancel()
+    {
+        try
+        {
+            if (_flushing && _countedFlushStatements > 0)
+            {
+                _flushStatements = Math.Max(0, _flushStatements - _countedFlushStatements);
+            }
+
+            _countedFlushStatements = 0;
+
+            if (!_running)
+            {
+                return;
+            }
+
+            var activity = _activity;
+
+            Clear();
+            Stop(activity);
         }
         catch (Exception failure)
         {
@@ -154,6 +200,8 @@ internal sealed class SessionObservation
             {
                 End(affected, read: false, inTransaction);
             }
+
+            _countedFlushStatements = 0;
         }
         catch (Exception failure)
         {
@@ -170,6 +218,8 @@ internal sealed class SessionObservation
         {
             if (!_running || !ReferenceEquals(_batch, batch))
             {
+                _countedFlushStatements = 0;
+
                 return;
             }
 
@@ -617,6 +667,7 @@ internal sealed class SessionObservation
     private void Clear()
     {
         _running = false;
+        _countedFlushStatements = 0;
         _logs = false;
         _activity = null;
         _command = null;
@@ -627,6 +678,7 @@ internal sealed class SessionObservation
     private void ClearFlush()
     {
         _flushing = false;
+        _countedFlushStatements = 0;
         _flushActivity = null;
         _flushStatements = 0;
     }

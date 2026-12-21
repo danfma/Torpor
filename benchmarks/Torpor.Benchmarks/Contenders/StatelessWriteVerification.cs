@@ -17,7 +17,8 @@ namespace Torpor.Benchmarks.Contenders;
 /// runs this only when the run selects these benchmarks. For every contender, over the same orders
 /// (each pointing to a customer): an insert stores the same row in every column, read back whole; a
 /// failing last statement leaves nothing of the earlier ones and fails with a unique violation
-/// (<c>23505</c>), so the call commits once; an update sends one <c>UPDATE</c> per order (counted by
+/// (<c>23505</c>), so the call commits once; an update sends one <c>UPDATE</c> per order (or one
+/// statement for Torpor stateless <c>UpdateMultiple</c>, counted by
 /// <see cref="UpdateAudit"/>) after the stored rows were changed by SQL in every column but the key
 /// and the version, and the row read back shows what the call sent: the contenders with no snapshot
 /// restore every column, the tracked session leaves the ones it did not change; in the
@@ -197,10 +198,12 @@ public static class StatelessWriteVerification
 
         ExpectBatching(contender, contender.Prepared() - prepared, "an update");
 
-        if (updates != Count)
+        var expectedUpdates = contender.ExpectedUpdates ?? Count;
+
+        if (updates != expectedUpdates)
         {
             throw new InvalidOperationException(
-                $"{contender.Library} sent {updates} UPDATE statement(s) for {Count} changed orders (expected {Count})."
+                $"{contender.Library} sent {updates} UPDATE statement(s) for {Count} changed orders (expected {expectedUpdates})."
             );
         }
 
@@ -213,7 +216,7 @@ public static class StatelessWriteVerification
         );
 
         Console.WriteLine(
-            $"// Verified: {contender.Library} sends {Count} UPDATEs that write {(contender.SendsEveryColumn ? "every updatable column" : "the changed columns")} and advance the version"
+            $"// Verified: {contender.Library} sends {updates} UPDATE(s) that write {(contender.SendsEveryColumn ? "every updatable column" : "the changed columns")} and advance the version"
         );
     }
 
@@ -249,10 +252,12 @@ public static class StatelessWriteVerification
             );
         }
 
-        if (updates != Count)
+        var expectedUpdates = contender.ExpectedUpdates ?? Count;
+
+        if (updates != expectedUpdates)
         {
             throw new InvalidOperationException(
-                $"{contender.Library} sent {updates} UPDATE statement(s) for {Count} loaded orders (expected {Count})."
+                $"{contender.Library} sent {updates} UPDATE statement(s) for {Count} loaded orders (expected {expectedUpdates})."
             );
         }
 
@@ -265,7 +270,7 @@ public static class StatelessWriteVerification
         );
 
         Console.WriteLine(
-            $"// Verified: {contender.Library} loads {Count} orders in 1 statement besides the UPDATEs, changes them, and sends {Count} UPDATEs in 1 transaction"
+            $"// Verified: {contender.Library} loads {Count} orders in 1 statement besides the UPDATEs, changes them, and sends {updates} UPDATE(s) in 1 transaction"
         );
     }
 
@@ -519,6 +524,7 @@ public static class StatelessWriteVerification
                 InsertedVersion: 0,
                 SendsEveryColumn: true,
                 IsStale: IsTorporStale,
+                ExpectedUpdates: 1,
                 SelectsTotal: () => statements.Statements,
                 SelectsDeltaIncludesUpdates: true
             ),
@@ -577,6 +583,7 @@ public static class StatelessWriteVerification
         int InsertedVersion,
         bool SendsEveryColumn,
         Func<Exception, bool> IsStale,
+        int? ExpectedUpdates = null,
         Batching Batches = Batching.Unchecked,
         Func<long>? PreparedStatements = null,
         Func<long>? SelectsTotal = null,

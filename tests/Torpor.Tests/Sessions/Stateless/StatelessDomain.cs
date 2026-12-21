@@ -408,3 +408,55 @@ internal sealed class TallyMapping : ClassMapping<Tally>
         ManyToOne<Depot?, int>("_depot");
     }
 }
+
+/// <summary>An entity with a <see cref="byte"/> column, which cannot bind through unnest slices.</summary>
+internal sealed class ByteTag
+{
+    private ByteTag() { }
+
+    public ByteTag(int id, byte flags)
+    {
+        Id = id;
+        Flags = flags;
+    }
+
+    public int Id { get; private set; }
+
+    public byte Flags { get; set; }
+}
+
+/// <summary>An entity with an <see cref="sbyte"/> column, which cannot bind through unnest slices.</summary>
+internal sealed class SByteTag
+{
+    private SByteTag() { }
+
+    public SByteTag(int id, sbyte offset)
+    {
+        Id = id;
+        Offset = offset;
+    }
+
+    public int Id { get; private set; }
+
+    public sbyte Offset { get; set; }
+}
+
+internal sealed class ByteTagMapping : ClassMapping<ByteTag>
+{
+    public ByteTagMapping()
+    {
+        Table("byte_tags");
+        Id<int>("<Id>k__BackingField");
+        Property(tag => tag.Flags);
+    }
+}
+
+internal sealed class SByteTagMapping : ClassMapping<SByteTag>
+{
+    public SByteTagMapping()
+    {
+        Table("sbyte_tags");
+        Id<int>("<Id>k__BackingField");
+        Property(tag => tag.Offset);
+    }
+}
