@@ -527,9 +527,11 @@ pending afterwards.
   prefix when `RuntimeHelpers.IsReferenceOrContainsReferences<T>()`). Text-backed database types
   (`jsonb`, native enums) are cast explicitly in both `SET` and key predicates in `WHERE`; tenant
   ownership binds as a trailing scalar parameter outside `unnest(...)`. `NpgsqlParameterBinder`
-  throws `NotSupportedException` for `byte`/`sbyte` in `AddSlice`/`AddNullableValueSlice` (and
-  `ArgumentException` for `Nullable<T>` in `AddSlice`), and `ColumnArrayUpdateStatement.Accept`
-  throws `NotSupportedException` for dialects without `IColumnArrayUpdateDialect`. Returning
+  throws `ArgumentNullException` for null parameters or backing arrays, `ArgumentException` for
+  non-`NpgsqlParameterCollection` collections or `Nullable<T>` in `AddSlice`, and
+  `NotSupportedException` for `byte`/`sbyte` in `AddSlice`/`AddNullableValueSlice`;
+  `ColumnArrayUpdateStatement.Accept` throws `NotSupportedException` for dialects without
+  `IColumnArrayUpdateDialect`. Returning
   `"v"."ord"` matches rows by input position regardless of server return order: out-of-range
   ordinals fail immediately with `InvalidOperationException` (`FailStatement` without draining).
   Otherwise all remaining rows are drained before `EndStatement(matchedCount)` (deduplicating
@@ -543,7 +545,8 @@ pending afterwards.
   updatable, key, or version columns
   have provider type `byte`, `byte?`, `sbyte`, `sbyte?`, or an array/collection type (other than
   `byte[]`, while `string` and `jsonb`/enum-converted columns remain eligible) stay on
-  `BatchInTransaction`. If `ExecuteReader` or `ExecuteReaderAsync` throws `InvalidCastException` or
+  `BatchInTransaction` when `BatchesEnabled` is `true` (otherwise `StatementsInTransaction`). If
+  `ExecuteReader` or `ExecuteReaderAsync` throws `InvalidCastException` or
   `NotSupportedException` before returning a reader (for example, `NpgsqlSlimDataSourceBuilder`
   without `EnableArrays()`), `IWriteTarget.BeforeSend()` is intentionally withheld (caveat: a
   custom `DbCommand` wrapper throwing either exception post-send would trigger re-execution),
