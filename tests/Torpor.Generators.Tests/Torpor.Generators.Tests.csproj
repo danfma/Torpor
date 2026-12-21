@@ -28,6 +28,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj" />
     <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
+    <ProjectReference Include="..\Torpor.Testing.Analyzers\Torpor.Testing.Analyzers.csproj" />
   </ItemGroup>
 
   <ItemGroup>
