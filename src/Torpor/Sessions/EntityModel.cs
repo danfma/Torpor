@@ -320,7 +320,7 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
     )
         where TOwnership : struct, IEntityOwnership<TEntity> =>
         Associations.HasCollections
-            ? new CollectionSupport(
+            ? CollectionSupport.For(
                 statements.CollectionSelects,
                 statements.CollectionArraySelects,
                 OwnerKeyOf(ownership),

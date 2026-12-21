@@ -8,11 +8,9 @@ namespace Torpor.Sessions.Loading;
 /// <param name="Array">The select by an array of owner keys.</param>
 /// <param name="ForeignKey">The child's columns that hold the owner's key, in key order.</param>
 /// <param name="OwnerKey">The owner's key, as its persistence binds it.</param>
-/// <param name="HasDatabaseTypedKeys">Whether the owner's composite key has any database-typed leaf (such as a native enum).</param>
 internal readonly record struct FetchSelects(
     string Single,
     string Array,
     KeyColumns ForeignKey,
-    ICollectionOwnerKey OwnerKey,
-    bool HasDatabaseTypedKeys = false
+    ICollectionOwnerKey OwnerKey
 );

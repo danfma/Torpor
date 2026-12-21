@@ -56,6 +56,8 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         _allowDatabaseTypes = support.HasDatabaseTypedKeys;
     }
 
+    internal override bool AllowDatabaseTypes => _allowDatabaseTypes;
+
     internal override ICollectionOwnerKey? OwnedKey => _ownsKey ? _ownerKey : null;
 
     internal override void LinkLoaded(IList<TChild> members, object owner)
@@ -96,7 +98,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
             _source,
             this,
             _field,
-            new FetchSelects(_select, _arraySelect, _foreignKey, _ownerKey, _allowDatabaseTypes),
+            new FetchSelects(_select, _arraySelect, _foreignKey, _ownerKey),
             mode
         );
 

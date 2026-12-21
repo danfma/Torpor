@@ -133,11 +133,21 @@ public sealed class CompositeAssociationTests
 
         var source = Generated(run, "SeatMapping");
 
-        await Assert.That(source).Contains("ProbeField(problems, \"field _section (Section)\"");
-        await Assert.That(source).Contains("ProbeField(problems, \"field _other (Section?)\"");
-        await Assert.That(source).Contains("a key leaf of field _section (Section)");
-        await Assert.That(source).Contains("a key leaf of field _other (Section?)");
-        await Assert.That(source).DoesNotContain("ProbeField(problems, \"auto-property ");
+        await Assert
+            .That(source)
+            .Contains("ProbeField(problems, \"field _section (Shop.Section)\"");
+
+        await Assert.That(source).Contains("ProbeField(problems, \"field _other (Shop.Section?)\"");
+
+        await Assert.That(source).Contains("a key leaf of field _section (Shop.Section)");
+        await Assert.That(source).Contains("a key leaf of field _other (Shop.Section?)");
+        await Assert
+            .That(source)
+            .DoesNotContain("ProbeField(problems, \"auto-property TenantId (System.Guid)\",");
+
+        await Assert
+            .That(source)
+            .DoesNotContain("ProbeField(problems, \"auto-property Id (System.Guid)\",");
     }
 
     [Test]

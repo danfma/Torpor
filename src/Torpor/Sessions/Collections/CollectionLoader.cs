@@ -47,6 +47,9 @@ public abstract class CollectionLoader<TChild>
     /// <summary>Gets whether a change of the collection's membership increments and checks its owner's version (ADR-0024).</summary>
     internal bool OptimisticLock { get; }
 
+    /// <summary>Gets whether the owner's composite key has any database-typed leaf (such as a native enum).</summary>
+    internal virtual bool AllowDatabaseTypes => false;
+
     /// <summary>
     /// Gets how the owner's key is bound when the collection owns it (ADR-0019, <c>.Key</c>), or
     /// <see langword="null"/> for an inverse collection, whose children write the key themselves.
