@@ -793,4 +793,23 @@ public sealed class PersistentBagUnwrittenTests
         await Assert.That(bag.Modified).IsFalse();
         await Assert.That(loader.TrackedBagCount).IsEqualTo(0);
     }
+
+    [Test]
+    public async Task RebaselineOnADetachedBagDoesNotRegisterItInQueuedRowRegistry()
+    {
+        var member = new Member(1);
+        var loader = new StandingLoader(Cascade.All);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        loader.Track(member, EntityStanding.Loaded);
+        bag.Add(member);
+        bag.Detach();
+
+        await Assert.That(loader.TrackedBagCount).IsEqualTo(0);
+
+        bag.Rebaseline();
+
+        await Assert.That(bag.IsDetached).IsTrue();
+        await Assert.That(loader.TrackedBagCount).IsEqualTo(0);
+    }
 }

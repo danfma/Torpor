@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
@@ -12,15 +13,14 @@ namespace Torpor.Sessions.Collections;
 internal sealed class QueuedRowRegistry : IQueuedRowRegistry
 {
     private const int InitialSweepThreshold = 64;
-    private const int OwnerPruneThreshold = 8;
+    private const int InitialOwnerPruneThreshold = 8;
 
     private readonly ConditionalWeakTable<IQueuedRowBag, WeakReference<IQueuedRowBag>> _handles =
         new();
 
     private readonly Dictionary<Type, HashSet<WeakReference<IQueuedRowBag>>> _byChildType = new();
 
-    private readonly ConditionalWeakTable<object, HashSet<WeakReference<IQueuedRowBag>>> _byOwner =
-        new();
+    private readonly ConditionalWeakTable<object, OwnerBucket> _byOwner = new();
 
     private int _trackedSlots;
     private int _sweepThreshold = InitialSweepThreshold;
@@ -59,16 +59,15 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
             return;
         }
 
-        var owned = _byOwner.GetValue(bag.Owner, static _ => new HashSet<
-            WeakReference<IQueuedRowBag>
-        >());
+        var owned = _byOwner.GetValue(bag.Owner, static _ => new OwnerBucket());
 
-        if (owned.Count >= OwnerPruneThreshold)
+        if (owned.Handles.Count >= owned.PruneThreshold)
         {
-            owned.RemoveWhere(static candidate => !candidate.TryGetTarget(out _));
+            owned.Handles.RemoveWhere(static candidate => !candidate.TryGetTarget(out _));
+            owned.PruneThreshold = Math.Max(InitialOwnerPruneThreshold, owned.Handles.Count * 2);
         }
 
-        owned.Add(handle);
+        owned.Handles.Add(handle);
 
         if (++_trackedSlots >= _sweepThreshold)
         {
@@ -93,9 +92,9 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
 
         if (_byOwner.TryGetValue(bag.Owner, out var owned))
         {
-            owned.Remove(handle);
+            owned.Handles.Remove(handle);
 
-            if (owned.Count == 0)
+            if (owned.Handles.Count == 0)
             {
                 _byOwner.Remove(bag.Owner);
             }
@@ -111,28 +110,41 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
             return;
         }
 
-        var snapshot = new WeakReference<IQueuedRowBag>[bucket.Count];
+        var count = bucket.Count;
+        var snapshot = ArrayPool<WeakReference<IQueuedRowBag>>.Shared.Rent(count);
 
-        bucket.CopyTo(snapshot);
-
-        for (var index = 0; index < snapshot.Length; index++)
+        try
         {
-            var handle = snapshot[index];
+            bucket.CopyTo(snapshot);
 
-            if (!handle.TryGetTarget(out var bag))
+            for (var index = 0; index < count; index++)
             {
-                if (bucket.Remove(handle))
+                var handle = snapshot[index];
+
+                if (!handle.TryGetTarget(out var bag))
                 {
-                    _trackedSlots--;
+                    if (bucket.Remove(handle))
+                    {
+                        _trackedSlots--;
+                    }
+
+                    continue;
                 }
 
-                continue;
+                ((IQueuedRowBag<TEntity>)bag).RemoveEvictedWithRow(entity);
             }
-
-            ((IQueuedRowBag<TEntity>)bag).RemoveEvictedWithRow(entity);
+        }
+        finally
+        {
+            snapshot.AsSpan(0, count).Clear();
+            ArrayPool<WeakReference<IQueuedRowBag>>.Shared.Return(snapshot, clearArray: false);
         }
 
-        if (bucket.Count == 0)
+        if (
+            bucket.Count == 0
+            && _byChildType.TryGetValue(typeof(TEntity), out var current)
+            && ReferenceEquals(current, bucket)
+        )
         {
             _byChildType.Remove(typeof(TEntity));
         }
@@ -151,7 +163,7 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
 
         _byOwner.Remove(owner);
 
-        foreach (var handle in owned)
+        foreach (var handle in owned.Handles)
         {
             if (!handle.TryGetTarget(out var bag))
             {
@@ -245,5 +257,12 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
         }
 
         return true;
+    }
+
+    private sealed class OwnerBucket
+    {
+        public HashSet<WeakReference<IQueuedRowBag>> Handles { get; } = new();
+
+        public int PruneThreshold { get; set; } = InitialOwnerPruneThreshold;
     }
 }

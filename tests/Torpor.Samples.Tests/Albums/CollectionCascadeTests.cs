@@ -2280,7 +2280,7 @@ public sealed class CollectionCascadeTests
     }
 
     [Test]
-    public async Task AddingLoadedMemberToReplacedBagOfCancelledNewOwnerDoesNotReRegisterOwner()
+    public async Task AddingLoadedMemberToReplacedBagOfCancelledNewOwnerRegistersOnlyWeakly()
     {
         var originScenario = Open();
         var secondScenario = Open();
@@ -2363,6 +2363,29 @@ public sealed class CollectionCascadeTests
 
         album.ReplaceTracks([]);
         session.Clear();
+
+        Assert.Throws<LazyInitializationException>(() => _ = replaced.Count);
+    }
+
+    [Test]
+    public async Task EvictingOwnerDetachesAReplacedUnloadedBagStillHeldByTheCaller()
+    {
+        var scenario = Open();
+        var trackId = Id(1);
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(TrackRow(trackId, "So What", AlbumId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+        var track = session.Get<Track, Guid>(trackId)!;
+
+        album.AddTrack(track);
+
+        var replaced = album.TrackList;
+
+        album.ReplaceTracks([]);
+        session.Evict(album);
 
         Assert.Throws<LazyInitializationException>(() => _ = replaced.Count);
     }
