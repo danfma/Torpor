@@ -185,12 +185,14 @@ pending change is discarded, a `Get` reads the current row, and the next flush w
   `QueuedRowRegistry`, and takes the evicted bags out of the cascade pass's leftovers of a failed
   flush. `QueuedRowRegistry` holds weak handles (`_handles` as a `ConditionalWeakTable` mapping
   each bag to one canonical `WeakReference<IQueuedRowBag>`, `_byChildType` mapping child `Type` to
-  weak-handle sets, and `_byOwner` as a `ConditionalWeakTable` mapping owners to weak-handle sets),
+  weak-handle sets, and `_byOwner` as a `ConditionalWeakTable` mapping owners to `OwnerBucket`
+  entries with a `Handles` weak-handle set and adaptive `PruneThreshold`),
   giving O(1) untrack and amortized O(1) track (each owner bucket starts pruning at 8 handles and
-  doubles its threshold to `max(8, live * 2)` after pruning), with amortized dead-handle sweeping
+  updates its threshold to `max(8, live * 2)` after pruning), with amortized dead-handle sweeping
   and zero strong retention of owners or replaced bags. Bags unregister on `Fill`, `Accepted`,
   `Detach`, `AdoptAdded`
-  (domain-held), `Rebaseline` clearing the last `WithRow`, `RemoveEvictedWithRow` removing the
+  (domain-held), `Rebaseline` clearing the last `WithRow` (returning early when `_detached` so a
+  detached bag never re-registers), `RemoveEvictedWithRow` removing the
   last `WithRow`, `DetachOwnedBy` (called by `Evict` to detach live registered bags), and `Clear`
   (which detaches all live registered bags and empties every bucket directly before
   `_trackers.Clear()`). `RemoveEvicted` also runs on accepted `EntryState.Deleting` before

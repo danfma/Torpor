@@ -87,6 +87,12 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
     [Arguments("new TUnit.Assertions.Enums.CollectionOrdering()")]
     [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)default")]
     [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)(int)0")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)(byte)0")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0f")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0d")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0m")]
+    [Arguments("0")]
     public async Task DefaultCollectionOrderingReportsTorpt0001(string ordering)
     {
         var source = $$"""
@@ -432,7 +438,7 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
     [Test]
     public async Task ConditionalAccessForIsNotEquivalentToReportsAtMethodName()
     {
-        const string source = """
+        var source = """
             using TUnit.Assertions.Core;
             using TUnit.Assertions.Extensions;
 
@@ -488,6 +494,36 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
                 {
                     await Assert.That(1).IsEqualTo(1);
                 }
+            }
+            """
+        );
+
+        await Assert.That(diagnostics).IsEmpty();
+    }
+
+    [Test]
+    public async Task SameNamespaceInAnotherAssemblyReportsNoDiagnostic()
+    {
+        var diagnostics = await AnalyzeAsync(
+            """
+            using TUnit.Assertions;
+            using TUnit.Assertions.Enums;
+
+            namespace TUnit.Assertions
+            {
+                public static class ForeignExtensions
+                {
+                    public static bool IsEquivalentTo(
+                        this int[] source,
+                        int[] expected,
+                        CollectionOrdering ordering = CollectionOrdering.Any
+                    ) => true;
+                }
+            }
+
+            public static class Sample
+            {
+                public static bool Run() => new[] { 1, 2 }.IsEquivalentTo([1, 2]);
             }
             """
         );

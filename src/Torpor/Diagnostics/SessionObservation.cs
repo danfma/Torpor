@@ -86,6 +86,8 @@ internal sealed class SessionObservation
             {
                 _flushStatements++;
                 _countedFlushStatements = 1;
+                _command = command;
+                _batch = null;
             }
 
             if (!started)
@@ -118,6 +120,8 @@ internal sealed class SessionObservation
 
                 _flushStatements += batchSize;
                 _countedFlushStatements = batchSize;
+                _batch = batch;
+                _command = null;
             }
 
             if (!started)
@@ -141,17 +145,20 @@ internal sealed class SessionObservation
     {
         try
         {
+            if (_command is null)
+            {
+                return;
+            }
+
             if (!_running)
             {
+                _command = null;
                 _countedFlushStatements = 0;
 
                 return;
             }
 
-            if (_command is not null)
-            {
-                End(_rows, read: true, inTransaction);
-            }
+            End(_rows, read: true, inTransaction);
         }
         catch (Exception failure)
         {
@@ -180,6 +187,9 @@ internal sealed class SessionObservation
 
             if (!_running)
             {
+                _command = null;
+                _batch = null;
+
                 return;
             }
 
@@ -201,17 +211,20 @@ internal sealed class SessionObservation
     {
         try
         {
+            if (_command is null)
+            {
+                return;
+            }
+
             if (!_running)
             {
+                _command = null;
                 _countedFlushStatements = 0;
 
                 return;
             }
 
-            if (_command is not null)
-            {
-                End(affected, read: false, inTransaction);
-            }
+            End(affected, read: false, inTransaction);
         }
         catch (Exception failure)
         {
@@ -226,15 +239,16 @@ internal sealed class SessionObservation
     {
         try
         {
-            if (!_running)
+            if (!ReferenceEquals(_batch, batch))
             {
-                _countedFlushStatements = 0;
-
                 return;
             }
 
-            if (!ReferenceEquals(_batch, batch))
+            if (!_running)
             {
+                _batch = null;
+                _countedFlushStatements = 0;
+
                 return;
             }
 
@@ -696,6 +710,12 @@ internal sealed class SessionObservation
         _countedFlushStatements = 0;
         _flushActivity = null;
         _flushStatements = 0;
+
+        if (!_running)
+        {
+            _command = null;
+            _batch = null;
+        }
     }
 
     /// <summary>

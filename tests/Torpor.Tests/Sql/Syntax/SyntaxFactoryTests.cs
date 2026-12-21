@@ -537,4 +537,49 @@ public sealed class SyntaxFactoryTests
             .Throws<ArgumentException>()
             .WithParameterName("assignments");
     }
+
+    [Test]
+    public async Task RejectsColumnArrayUpdateWithOverlappingKeyVersionOrTenantColumns()
+    {
+        var id = ColumnReference.Named("id");
+        var name = ColumnReference.Named("name");
+        var version = ColumnReference.Named("version");
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(name)],
+                    [ColumnArrayUpdateColumn.Of(id)],
+                    versionColumn: id
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("versionColumn");
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(name)],
+                    [ColumnArrayUpdateColumn.Of(id)],
+                    tenantColumn: id
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("tenantColumn");
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(name)],
+                    [ColumnArrayUpdateColumn.Of(id)],
+                    versionColumn: version,
+                    tenantColumn: version
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("tenantColumn");
+    }
 }

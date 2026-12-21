@@ -111,10 +111,7 @@ public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
 
         while (
             value is IConversionOperation conversion
-            && (
-                conversion.IsImplicit
-                || SymbolEqualityComparer.Default.Equals(conversion.Type, collectionOrderingType)
-            )
+            && IsUnwrappableConversion(conversion, collectionOrderingType)
         )
         {
             value = conversion.Operand;
@@ -129,15 +126,32 @@ public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
             || IsZeroLiteral(value);
     }
 
+    private static bool IsUnwrappableConversion(
+        IConversionOperation conversion,
+        INamedTypeSymbol collectionOrderingType
+    ) =>
+        conversion.IsImplicit
+        || SymbolEqualityComparer.Default.Equals(conversion.Type, collectionOrderingType)
+        || conversion.Type?.SpecialType
+            is SpecialType.System_SByte
+                or SpecialType.System_Byte
+                or SpecialType.System_Int16
+                or SpecialType.System_UInt16
+                or SpecialType.System_Int32
+                or SpecialType.System_UInt32
+                or SpecialType.System_Int64
+                or SpecialType.System_UInt64
+                or SpecialType.System_Char
+                or SpecialType.System_Single
+                or SpecialType.System_Double
+                or SpecialType.System_Decimal;
+
     private static bool IsZeroLiteral(IOperation operation) =>
         operation
             is ILiteralOperation
             {
                 ConstantValue:
-                {
-                    HasValue: true,
-                    Value: 0 or 0u or 0L or 0UL or (byte)0 or (sbyte)0 or (short)0 or (ushort)0,
-                },
+                { HasValue: true, Value: 0 or 0u or 0L or 0UL or 0f or 0d or 0m or '\0' },
             };
 
     private static Location DiagnosticLocation(IInvocationOperation invocation) =>

@@ -371,8 +371,9 @@ public sealed class StatelessUnnestUpdateTests
     {
         using var capture = new ActivityCapture();
         var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+        var reader = new CountingOrdinalVersionReader((1L, 100u), (1L, 200u), (2L, 300u));
 
-        world.ReturnsOrdinalsAndVersions((1L, 100u), (1L, 200u));
+        world.Driver.ReaderFor = _ => reader;
 
         await using var session = world.Open();
 
@@ -390,6 +391,8 @@ public sealed class StatelessUnnestUpdateTests
         await Assert
             .That(totes.Select(tote => tote.RowVersion))
             .IsEquivalentTo([1u, 2u], CollectionOrdering.Matching);
+        await Assert.That(reader.Reads).IsEqualTo(2);
+        await Assert.That(reader.Disposed).IsTrue();
         await Assert.That(world.Driver.Rollbacks).IsEqualTo(1);
         await Assert.That(world.Driver.Commits).IsEqualTo(0);
         await Assert.That(capture.Statements).HasSingleItem();
@@ -399,27 +402,145 @@ public sealed class StatelessUnnestUpdateTests
     [Test]
     public async Task ColumnSliceLeaseReturnsRemainingSlotsAndSlotArrayWhenReturnerThrows()
     {
-        var slots = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
-        var returned = new int[3];
-        var boom = new InvalidOperationException("returner failed");
+        var sameSlotsReused = false;
+        var allCleared = false;
+        var returnedCounts = Array.Empty<int>();
+        Exception? thrown = null;
+        Exception? expected = null;
 
-        slots[0] = (new int[1], (_, _) =>
+        var thread = new Thread(() =>
         {
-            returned[0]++;
-            throw boom;
+            var slots = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
+            var returned = new int[3];
+            var boom = new InvalidOperationException("returner failed");
+
+            expected = boom;
+
+            slots[0] = (new int[1], (_, _) =>
+            {
+                returned[0]++;
+                throw boom;
+            });
+
+            slots[1] = (new int[1], (_, _) => returned[1]++);
+            slots[2] = (new int[1], (_, _) => returned[2]++);
+
+            var lease = new ColumnSliceLease(slots, slotCount: 3, rowCount: 1);
+
+            try
+            {
+                lease.Dispose();
+            }
+            catch (Exception failure)
+            {
+                thrown = failure;
+            }
+
+            var reacquired = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
+
+            try
+            {
+                sameSlotsReused = ReferenceEquals(reacquired, slots);
+                allCleared =
+                    reacquired[0].Buffer is null
+                    && reacquired[1].Buffer is null
+                    && reacquired[2].Buffer is null;
+                returnedCounts = returned;
+            }
+            finally
+            {
+                ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Return(
+                    reacquired,
+                    clearArray: false
+                );
+            }
         });
-        slots[1] = (new int[1], (_, _) => returned[1]++);
-        slots[2] = (new int[1], (_, _) => returned[2]++);
 
-        var lease = new ColumnSliceLease(slots, slotCount: 3, rowCount: 1);
+        thread.Start();
+        thread.Join();
 
-        var thrown = await Assert.That(() => lease.Dispose()).Throws<InvalidOperationException>();
+        await Assert.That(thrown).IsSameReferenceAs(expected);
+        await Assert.That(returnedCounts).IsEquivalentTo([1, 1, 1], CollectionOrdering.Matching);
+        await Assert.That(sameSlotsReused).IsTrue();
+        await Assert.That(allCleared).IsTrue();
+    }
 
-        await Assert.That(thrown).IsSameReferenceAs(boom);
-        await Assert.That(returned).IsEquivalentTo([1, 1, 1], CollectionOrdering.Matching);
-        await Assert.That(slots[0].Buffer).IsNull();
-        await Assert.That(slots[1].Buffer).IsNull();
-        await Assert.That(slots[2].Buffer).IsNull();
+    [Test]
+    public async Task ColumnSliceLeaseAggregatesMultipleReturnerFailuresAndReturnsAllSlots()
+    {
+        var sameSlotsReused = false;
+        var allCleared = false;
+        var returnedCounts = Array.Empty<int>();
+        Exception? thrown = null;
+        Exception? first = null;
+        Exception? second = null;
+
+        var thread = new Thread(() =>
+        {
+            var slots = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
+            var returned = new int[3];
+            var firstFailure = new InvalidOperationException("first returner failed");
+            var secondFailure = new InvalidOperationException("second returner failed");
+
+            first = firstFailure;
+            second = secondFailure;
+
+            slots[0] = (new int[1], (_, _) =>
+            {
+                returned[0]++;
+                throw firstFailure;
+            });
+
+            slots[1] = (new int[1], (_, _) => returned[1]++);
+
+            slots[2] = (new int[1], (_, _) =>
+            {
+                returned[2]++;
+                throw secondFailure;
+            });
+
+            var lease = new ColumnSliceLease(slots, slotCount: 3, rowCount: 1);
+
+            try
+            {
+                lease.Dispose();
+            }
+            catch (Exception failure)
+            {
+                thrown = failure;
+            }
+
+            var reacquired = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
+
+            try
+            {
+                sameSlotsReused = ReferenceEquals(reacquired, slots);
+                allCleared =
+                    reacquired[0].Buffer is null
+                    && reacquired[1].Buffer is null
+                    && reacquired[2].Buffer is null;
+                returnedCounts = returned;
+            }
+            finally
+            {
+                ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Return(
+                    reacquired,
+                    clearArray: false
+                );
+            }
+        });
+
+        thread.Start();
+        thread.Join();
+
+        var aggregate = await Assert.That(thrown).IsTypeOf<AggregateException>();
+
+        await Assert
+            .That(aggregate!.InnerExceptions)
+            .IsEquivalentTo([first!, second!], CollectionOrdering.Matching);
+        await Assert.That(returnedCounts).IsEquivalentTo([1, 1, 1], CollectionOrdering.Matching);
+        await Assert.That(sameSlotsReused).IsTrue();
+        await Assert.That(allCleared).IsTrue();
     }
 
     [Test]
@@ -875,5 +996,127 @@ public sealed class StatelessUnnestUpdateTests
         public override bool IsDBNull(int ordinal) => throw new NotSupportedException();
 
         public override IEnumerator GetEnumerator() => new DbEnumerator(this);
+    }
+
+    private sealed class CountingOrdinalVersionReader(params (long Ordinal, uint Version)[] rows)
+        : DbDataReader
+    {
+        private int _index = -1;
+
+        public int Reads { get; private set; }
+
+        public bool Disposed { get; private set; }
+
+        public override int FieldCount => 2;
+
+        public override int Depth => 0;
+
+        public override bool HasRows => rows.Length > 0;
+
+        public override bool IsClosed => Disposed;
+
+        public override int RecordsAffected => -1;
+
+        public override object this[int ordinal] => GetValue(ordinal);
+
+        public override object this[string name] => throw new NotSupportedException();
+
+        public override bool Read()
+        {
+            var next = _index + 1;
+
+            if (next >= rows.Length)
+            {
+                return false;
+            }
+
+            _index = next;
+            Reads++;
+
+            return true;
+        }
+
+        public override Task<bool> ReadAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Read());
+
+        public override bool NextResult() => false;
+
+        public override long GetInt64(int ordinal) =>
+            ordinal == 0
+                ? rows[_index].Ordinal
+                : throw new ArgumentOutOfRangeException(nameof(ordinal));
+
+        public override T GetFieldValue<T>(int ordinal) =>
+            ordinal == 1 && typeof(T) == typeof(uint)
+                ? (T)(object)rows[_index].Version
+                : throw new NotSupportedException();
+
+        public override object GetValue(int ordinal) =>
+            ordinal switch
+            {
+                0 => rows[_index].Ordinal,
+                1 => rows[_index].Version,
+                _ => throw new ArgumentOutOfRangeException(nameof(ordinal)),
+            };
+
+        public override int GetValues(object[] values) => throw new NotSupportedException();
+
+        public override bool GetBoolean(int ordinal) => throw new NotSupportedException();
+
+        public override byte GetByte(int ordinal) => throw new NotSupportedException();
+
+        public override long GetBytes(
+            int ordinal,
+            long dataOffset,
+            byte[]? buffer,
+            int bufferOffset,
+            int length
+        ) => throw new NotSupportedException();
+
+        public override char GetChar(int ordinal) => throw new NotSupportedException();
+
+        public override long GetChars(
+            int ordinal,
+            long dataOffset,
+            char[]? buffer,
+            int bufferOffset,
+            int length
+        ) => throw new NotSupportedException();
+
+        public override string GetDataTypeName(int ordinal) => throw new NotSupportedException();
+
+        public override DateTime GetDateTime(int ordinal) => throw new NotSupportedException();
+
+        public override decimal GetDecimal(int ordinal) => throw new NotSupportedException();
+
+        public override double GetDouble(int ordinal) => throw new NotSupportedException();
+
+        public override Type GetFieldType(int ordinal) =>
+            ordinal == 0 ? typeof(long) : typeof(uint);
+
+        public override float GetFloat(int ordinal) => throw new NotSupportedException();
+
+        public override Guid GetGuid(int ordinal) => throw new NotSupportedException();
+
+        public override short GetInt16(int ordinal) => throw new NotSupportedException();
+
+        public override int GetInt32(int ordinal) => throw new NotSupportedException();
+
+        public override string GetName(int ordinal) => ordinal == 0 ? "ord" : "version";
+
+        public override int GetOrdinal(string name) => throw new NotSupportedException();
+
+        public override string GetString(int ordinal) => throw new NotSupportedException();
+
+        public override bool IsDBNull(int ordinal) => false;
+
+        public override IEnumerator GetEnumerator() => new DbEnumerator(this);
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+
+            base.Dispose(disposing);
+        }
     }
 }

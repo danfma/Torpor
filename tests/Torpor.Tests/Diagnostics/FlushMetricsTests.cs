@@ -201,6 +201,31 @@ public sealed class FlushMetricsTests
     }
 
     [Test]
+    public async Task SessionObservationMismatchedClosesKeepActiveStatementCountForCancelWhenOnlyMetricsListen()
+    {
+        using var meter = new MeasurementCapture();
+        var observation = new SessionObservation(StatementObserver.Off);
+        var driver = new Torpor.Tests.Sessions.Fakes.ScriptedDriver { SupportsBatches = true };
+        using var connection = new Torpor.Tests.Sessions.Fakes.ScriptedConnection(driver);
+        using var activeBatch = connection.CreateBatch();
+        using var otherBatch = connection.CreateBatch();
+
+        activeBatch.BatchCommands.Add(activeBatch.CreateBatchCommand());
+        activeBatch.BatchCommands.Add(activeBatch.CreateBatchCommand());
+        otherBatch.BatchCommands.Add(otherBatch.CreateBatchCommand());
+
+        observation.BeginFlush();
+        observation.Begin(activeBatch, inTransaction: true);
+        observation.EndBatch(otherBatch, inTransaction: true);
+        observation.EndRead(inTransaction: true);
+        observation.EndAffected(1, inTransaction: true);
+        observation.Cancel();
+        observation.EndFlush(trackedEntities: 1, failure: null);
+
+        await Assert.That(meter.Of(TorporDiagnostics.FlushStatementsInstrument)).IsEmpty();
+    }
+
+    [Test]
     public async Task AStaleLockOfALoadedEntityIsCounted()
     {
         using var meter = new MeasurementCapture();

@@ -50,7 +50,7 @@ public struct ColumnSliceLease : IDisposable
         _slots = null;
         _slotCount = 0;
 
-        List<Exception>? failures = null;
+        var failures = (List<Exception>?)null;
 
         try
         {

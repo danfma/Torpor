@@ -523,7 +523,9 @@ pending afterwards.
   `RETURNING "v"."ord"[, "t"."<version>"]` command inside the transaction (explicit or implicit).
   Column arrays are rented from `ArrayPool<T>.Shared` as `ArraySegment<T>` slices via
   `ColumnSliceRentals` and `ColumnSliceLease` (`[EditorBrowsable(EditorBrowsableState.Never)]`,
-  single-owner, non-copyable, disposed idempotently on the same variable; clearing the populated
+  single-owner, non-copyable, disposed idempotently on the same variable; returning every remaining
+  slice and the `slots` array if a returner throws and rethrowing a single failure via
+  `ExceptionDispatchInfo` or multiple via `AggregateException`; clearing the populated
   prefix when `RuntimeHelpers.IsReferenceOrContainsReferences<T>()`). Text-backed database types
   (`jsonb`, native enums) are cast explicitly in both `SET` and key predicates in `WHERE`; tenant
   ownership binds as a trailing scalar parameter outside `unnest(...)`. `NpgsqlParameterBinder`
@@ -536,7 +538,8 @@ pending afterwards.
   ordinals and duplicate ordinals on version-returning updates (when the version column is present)
   fail immediately with `InvalidOperationException` (`FailStatement` without draining).
   Otherwise all remaining rows are drained before `EndStatement(matchedCount)` (deduplicating
-  distinct ordinals when `FieldCount >= 1`, or counting rows when `FieldCount == 0`). If
+  distinct ordinals harmlessly for non-version-returning updates when `FieldCount >= 1`, or
+  counting rows when `FieldCount == 0`). If
   `missingVersion` occurred with zero ordinals (`!hasAnyIndex`), `NoReturnedVersionException` is
   thrown with the received row count instead of blaming row `0`; otherwise stale or duplicate-key
   gaps (`matchedCount < count`) throw `StaleObjectStateException` before missing version columns
@@ -552,7 +555,8 @@ pending afterwards.
   without `EnableArrays()`), `IWriteTarget.BeforeSend()` is intentionally withheld (caveat: a
   custom `DbCommand` wrapper throwing either exception post-send would trigger re-execution),
   `CancelUnsentStatement()` / `SessionObservation.Cancel()` unwinds the unsent observation
-  (decrementing `_countedFlushStatements` even when only metrics listen and stopping any active
+  (subtracting `_countedFlushStatements` from `_flushStatements` (clamped at 0) and resetting
+  `_countedFlushStatements` to 0 even when only metrics listen, and stopping any active
   span with `ActivityStatusCode.Unset` and no error log), `DisableColumnArrayUpdateFor` memoizes the
   fallback per entity and per `DbDataSource` instance, and the call retries immediately through
   `BatchInTransaction`.

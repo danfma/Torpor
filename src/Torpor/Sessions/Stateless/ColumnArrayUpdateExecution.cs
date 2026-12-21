@@ -232,13 +232,7 @@ internal static class ColumnArrayUpdateExecution
 
                     if (!row.MissingVersion && versions is not null && matched[row.Index] != 0)
                     {
-                        var failure = new InvalidOperationException(
-                            $"The column-array update returned duplicate ordinal {row.Index + 1}."
-                        );
-
-                        connection.FailStatement(command, failure);
-
-                        throw failure;
+                        ThrowDuplicateOrdinal(connection, command, row.Index + 1);
                     }
 
                     if (matched[row.Index] == 0)
@@ -347,13 +341,7 @@ internal static class ColumnArrayUpdateExecution
 
                     if (!row.MissingVersion && versions is not null && matched[row.Index] != 0)
                     {
-                        var failure = new InvalidOperationException(
-                            $"The column-array update returned duplicate ordinal {row.Index + 1}."
-                        );
-
-                        connection.FailStatement(command, failure);
-
-                        throw failure;
+                        ThrowDuplicateOrdinal(connection, command, row.Index + 1);
                     }
 
                     if (matched[row.Index] == 0)
@@ -539,6 +527,21 @@ internal static class ColumnArrayUpdateExecution
         }
 
         return (int)(ordinal - 1);
+    }
+
+    private static void ThrowDuplicateOrdinal(
+        SessionConnection connection,
+        DbCommand command,
+        int ordinal
+    )
+    {
+        var failure = new InvalidOperationException(
+            $"The column-array update returned duplicate ordinal {ordinal}."
+        );
+
+        connection.FailStatement(command, failure);
+
+        throw failure;
     }
 
     private static bool FailAfterMarkSent(IWriteTarget target, DbCommand command, Exception failure)
