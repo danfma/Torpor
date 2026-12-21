@@ -302,6 +302,78 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <param name="cascade">The pass as this entity sees it: how it stands, and where its collections are visited.</param>
     static abstract void CascadeCollections(TEntity entity, CollectionCascade cascade);
 
+    /// <summary>Gets the number of concrete mapped types in the entity hierarchy (1 for flat entities).</summary>
+    static virtual int ConcreteTypeCount => 1;
+
+    /// <summary>Gets the zero-based concrete type tag for <paramref name="entity"/> (0 for flat entities).</summary>
+    /// <param name="entity">The entity instance.</param>
+    /// <returns>The zero-based concrete type tag.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The entity's runtime type is an unmapped subclass of a TPH hierarchy.
+    /// </exception>
+    static virtual byte TypeTagOf(TEntity entity) => 0;
+
+    /// <summary>
+    /// Gets the updatable columns belonging to <paramref name="typeTag"/> in a TPH hierarchy;
+    /// callers branch on <c>Shape.DiscriminatorOrdinal &gt;= 0</c> and use
+    /// <c>EntityStatements.UpdatableColumns</c> for flat entities.
+    /// </summary>
+    /// <param name="typeTag">The zero-based concrete type tag.</param>
+    /// <returns>The updatable columns for <paramref name="typeTag"/>.</returns>
+    static virtual ColumnSet UpdatableColumnsFor(byte typeTag) => default;
+
+    /// <summary>
+    /// Binds an <c>INSERT</c> for the concrete <paramref name="typeTag"/> in a TPH hierarchy,
+    /// including the subtype's compile-time constant discriminator value. Flat entities call
+    /// <see cref="BindInsert"/> instead.
+    /// </summary>
+    /// <param name="typeTag">The zero-based concrete type tag.</param>
+    /// <param name="entity">The entity instance.</param>
+    /// <param name="sink">Where to add the parameters.</param>
+    static virtual void BindInsertFor(byte typeTag, TEntity entity, ParameterSink sink) =>
+        throw new NotSupportedException(
+            $"'{typeof(TEntity).FullName}' does not support per-type-tag insert binding."
+        );
+
+    /// <summary>
+    /// Gets whether <paramref name="entity"/> is an instance of the concrete type identified by
+    /// <paramref name="expectedTag"/> (<see langword="true"/> for flat entities).
+    /// </summary>
+    /// <param name="entity">The entity instance.</param>
+    /// <param name="expectedTag">The expected concrete type tag.</param>
+    /// <returns><see langword="true"/> when the entity belongs to <paramref name="expectedTag"/>.</returns>
+    static virtual bool IsInstanceOfTag(TEntity entity, byte expectedTag) => true;
+
+    /// <summary>
+    /// Gets whether pooled column-slice update binding is supported for <paramref name="typeTag"/>
+    /// in a TPH hierarchy; callers branch on <c>Shape.DiscriminatorOrdinal &gt;= 0</c> and use
+    /// <see cref="SupportsUpdateSlices"/> for flat entities.
+    /// </summary>
+    /// <param name="typeTag">The zero-based concrete type tag.</param>
+    /// <returns><see langword="true"/> when slice binding is supported for <paramref name="typeTag"/>.</returns>
+    static virtual bool SupportsUpdateSlicesFor(byte typeTag) => false;
+
+    /// <summary>
+    /// Populates and binds pooled column array slices for a full checked update of
+    /// <paramref name="entities"/> belonging to <paramref name="typeTag"/> in a TPH hierarchy.
+    /// </summary>
+    /// <param name="typeTag">The zero-based concrete type tag.</param>
+    /// <param name="entities">The rows to update in input order.</param>
+    /// <param name="tenant">The session's tenant when tenant-scoped, or <see langword="null"/> otherwise.</param>
+    /// <param name="parameters">The command's parameter collection.</param>
+    /// <param name="binder">The column-array binder receiving each slice.</param>
+    /// <returns>A lease that returns all rented arrays when disposed.</returns>
+    static virtual ColumnSliceLease BindUpdateSlicesFor(
+        byte typeTag,
+        ReadOnlySpan<TEntity> entities,
+        Guid? tenant,
+        DbParameterCollection parameters,
+        IColumnArrayBinder binder
+    ) =>
+        throw new NotSupportedException(
+            $"'{typeof(TEntity).FullName}' does not support per-type-tag pooled column-slice binding for updates."
+        );
+
     /// <summary>Checks that the mapping agrees with the entity type; throws when it does not.</summary>
     static abstract void Verify();
 }

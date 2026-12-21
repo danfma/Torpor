@@ -83,6 +83,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     public override void SetReadOnly(TEntity entity, bool readOnly)
     {
+        if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
+        {
+            _ = TPersistence.TypeTagOf(entity);
+        }
+
         var index = IndexOfTracked(entity);
         var state = _entries.StateAt(index);
 

@@ -30,7 +30,9 @@ public sealed class EntityShape
         int tenantOrdinal,
         Type? tenantProviderType,
         bool isVersionGenerated,
-        bool isMutable
+        bool isMutable,
+        int rootColumnCount,
+        int discriminatorOrdinal
     )
     {
         Table = table;
@@ -41,6 +43,8 @@ public sealed class EntityShape
         TenantProviderType = tenantProviderType;
         IsVersionGenerated = isVersionGenerated;
         IsMutable = isMutable;
+        RootColumnCount = rootColumnCount;
+        DiscriminatorOrdinal = discriminatorOrdinal;
     }
 
     /// <summary>Gets the table, with its schema if it has one.</summary>
@@ -48,6 +52,18 @@ public sealed class EntityShape
 
     /// <summary>Gets the number of columns.</summary>
     public int ColumnCount => _columns.Length;
+
+    /// <summary>
+    /// Gets the number of columns declared by the root entity (equals <see cref="ColumnCount"/>
+    /// for flat entities; equals <see cref="DiscriminatorOrdinal"/> for table-per-hierarchy shapes).
+    /// </summary>
+    public int RootColumnCount { get; }
+
+    /// <summary>
+    /// Gets the ordinal of the discriminator column for a table-per-hierarchy shape (ADR-0034),
+    /// or <c>-1</c> for a flat entity.
+    /// </summary>
+    public int DiscriminatorOrdinal { get; }
 
     /// <summary>Gets the column names, unquoted, in hydrate ordinal order.</summary>
     public ReadOnlySpan<string> Columns => _columns;
@@ -263,6 +279,47 @@ public sealed class EntityShape
         Type? tenantProviderType,
         bool versionGenerated,
         bool mutable
+    ) =>
+        Create(
+            table,
+            columns,
+            keyColumns,
+            versionColumn,
+            tenantColumn,
+            tenantProviderType,
+            versionGenerated,
+            mutable,
+            rootColumnCount: columns.Length,
+            discriminatorOrdinal: -1
+        );
+
+    /// <summary>
+    /// Creates a validated shape for a flat entity (<paramref name="discriminatorOrdinal"/> = <c>-1</c>)
+    /// or a table-per-hierarchy root entity (ADR-0034), whose columns are ordered root
+    /// (<c>0..R-1</c>), discriminator (<c>R</c>), then subtype columns (<c>R+1..N-1</c>).
+    /// </summary>
+    /// <param name="table">The table, with its schema if it has one.</param>
+    /// <param name="columns">Column names in hydrate ordinal order.</param>
+    /// <param name="keyColumns">The key column names.</param>
+    /// <param name="versionColumn">An optional version column.</param>
+    /// <param name="tenantColumn">An optional tenant column, distinct from key and version.</param>
+    /// <param name="tenantProviderType">Guid when a tenant column is supplied; null otherwise.</param>
+    /// <param name="versionGenerated">Whether the database sets the version; it requires a version column.</param>
+    /// <param name="mutable">Whether the session updates the entity.</param>
+    /// <param name="rootColumnCount">Number of root columns (<c>ColumnCount</c> for flat shapes).</param>
+    /// <param name="discriminatorOrdinal">Discriminator column ordinal (<c>-1</c> for flat shapes; <c>rootColumnCount</c> for TPH).</param>
+    /// <returns>The immutable shape.</returns>
+    public static EntityShape Create(
+        TableName table,
+        ReadOnlySpan<string> columns,
+        ReadOnlySpan<string> keyColumns,
+        string? versionColumn,
+        string? tenantColumn,
+        Type? tenantProviderType,
+        bool versionGenerated,
+        bool mutable,
+        int rootColumnCount,
+        int discriminatorOrdinal
     )
     {
         TableName.ThrowIfDefault(table, nameof(table));
@@ -340,24 +397,112 @@ public sealed class EntityShape
         }
 
         var versionOrdinal = VersionOrdinalOf(table, columnCopy, keyOrdinals, versionColumn);
+        var tenantOrdinal = TenantOrdinalOf(
+            table,
+            columnCopy,
+            keyOrdinals,
+            versionOrdinal,
+            tenantColumn,
+            tenantProviderType
+        );
+
+        ValidateHierarchy(
+            table,
+            columnCopy.Length,
+            keyOrdinals,
+            versionOrdinal,
+            tenantOrdinal,
+            rootColumnCount,
+            discriminatorOrdinal
+        );
 
         return new EntityShape(
             table,
             columnCopy,
             keyOrdinals,
             versionOrdinal,
-            TenantOrdinalOf(
-                table,
-                columnCopy,
-                keyOrdinals,
-                versionOrdinal,
-                tenantColumn,
-                tenantProviderType
-            ),
+            tenantOrdinal,
             tenantProviderType,
             versionGenerated,
-            mutable
+            mutable,
+            rootColumnCount,
+            discriminatorOrdinal
         );
+    }
+
+    private static void ValidateHierarchy(
+        TableName table,
+        int columnCount,
+        int[] keyOrdinals,
+        int versionOrdinal,
+        int tenantOrdinal,
+        int rootColumnCount,
+        int discriminatorOrdinal
+    )
+    {
+        if (discriminatorOrdinal < -1)
+        {
+            throw new ArgumentException(
+                $"Discriminator ordinal {discriminatorOrdinal} of table '{table}' must be -1 or a non-negative column ordinal.",
+                nameof(discriminatorOrdinal)
+            );
+        }
+
+        if (discriminatorOrdinal == -1)
+        {
+            if (rootColumnCount != columnCount)
+            {
+                throw new ArgumentException(
+                    $"Flat table '{table}' must have rootColumnCount equal to column count ({columnCount}), got {rootColumnCount}.",
+                    nameof(rootColumnCount)
+                );
+            }
+
+            return;
+        }
+
+        if (rootColumnCount < 1 || rootColumnCount >= columnCount)
+        {
+            throw new ArgumentException(
+                $"TPH table '{table}' must have at least one root column and room for the discriminator column (column count {columnCount}), got rootColumnCount {rootColumnCount}.",
+                nameof(rootColumnCount)
+            );
+        }
+
+        if (discriminatorOrdinal != rootColumnCount)
+        {
+            throw new ArgumentException(
+                $"TPH table '{table}' must place its discriminator at ordinal {rootColumnCount} (right after root columns), got {discriminatorOrdinal}.",
+                nameof(discriminatorOrdinal)
+            );
+        }
+
+        foreach (var keyOrdinal in keyOrdinals)
+        {
+            if (keyOrdinal >= rootColumnCount)
+            {
+                throw new ArgumentException(
+                    $"Key column ordinal {keyOrdinal} of TPH table '{table}' must be within root columns (0..{rootColumnCount - 1}).",
+                    nameof(keyOrdinals)
+                );
+            }
+        }
+
+        if (versionOrdinal >= rootColumnCount)
+        {
+            throw new ArgumentException(
+                $"Version column ordinal {versionOrdinal} of TPH table '{table}' must be within root columns (0..{rootColumnCount - 1}).",
+                nameof(versionOrdinal)
+            );
+        }
+
+        if (tenantOrdinal >= rootColumnCount)
+        {
+            throw new ArgumentException(
+                $"Tenant column ordinal {tenantOrdinal} of TPH table '{table}' must be within root columns (0..{rootColumnCount - 1}).",
+                nameof(tenantOrdinal)
+            );
+        }
     }
 
     private static int TenantOrdinalOf(

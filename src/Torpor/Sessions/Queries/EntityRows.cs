@@ -99,7 +99,7 @@ internal struct EntityRows<TEntity> : ISqlEntityRows<TEntity>
     }
 
     /// <summary>Gets the staging protocol of the entity's tracker, which holds the call's set.</summary>
-    public readonly IEntityStaging Staging => _tracker;
+    public readonly IEntityStaging Staging => _tracker.StagingTarget;
 
     public void Stage(bool staged) => _staged = staged;
 

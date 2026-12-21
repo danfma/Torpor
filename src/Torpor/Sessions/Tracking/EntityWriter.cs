@@ -92,6 +92,15 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
     /// <returns>The statement.</returns>
     public string Insert(TEntity entity, ParameterSink sink)
     {
+        if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
+        {
+            var typeTag = TPersistence.TypeTagOf(entity);
+
+            TPersistence.BindInsertFor(typeTag, entity, sink);
+
+            return _statements.InsertFor(typeTag);
+        }
+
         TPersistence.BindInsert(entity, sink);
 
         return _statements.Insert;

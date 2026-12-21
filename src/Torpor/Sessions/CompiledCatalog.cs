@@ -90,19 +90,21 @@ internal sealed class CompiledCatalog
 
         foreach (var entity in _entities)
         {
-            if (entity?.Model.Shape.Table.Schema is { } schema)
+            if (entity?.Model is not { } model || model is SubclassModel)
+            {
+                continue;
+            }
+
+            if (model.Shape.Table.Schema is { } schema)
             {
                 schemas.Add(schema);
             }
 
-            if (entity is not null)
+            foreach (var elementTable in entity.Statements.ElementTables)
             {
-                foreach (var elementTable in entity.Statements.ElementTables)
+                if (elementTable.Table.Schema is { } elementSchema)
                 {
-                    if (elementTable.Table.Schema is { } elementSchema)
-                    {
-                        schemas.Add(elementSchema);
-                    }
+                    schemas.Add(elementSchema);
                 }
             }
         }
@@ -149,20 +151,35 @@ internal sealed class CompiledCatalog
 
         foreach (var entity in _entities)
         {
-            if (entity?.Model is not { } model)
+            if (entity?.Model is not { } model || model is SubclassModel)
             {
                 continue;
             }
 
             var table = TableOf(model);
             var definitions = model.ColumnDefinitions;
+            var isTph = model.Shape.DiscriminatorOrdinal >= 0;
 
             for (var ordinal = 0; ordinal < model.Shape.ColumnCount; ordinal++)
             {
+                var definition = definitions.Count > 0 ? definitions[ordinal] : null;
+
+                if (isTph && definition is not null)
+                {
+                    if (ordinal == model.Shape.DiscriminatorOrdinal)
+                    {
+                        definition = definition.For(definition.Name, isNullable: false);
+                    }
+                    else if (ordinal > model.Shape.DiscriminatorOrdinal)
+                    {
+                        definition = definition.For(definition.Name, isNullable: true);
+                    }
+                }
+
                 table.Add(
                     new ExpectedColumn(
                         model.Shape.ColumnAt(ordinal),
-                        definitions.Count > 0 ? definitions[ordinal] : null,
+                        definition,
                         ComparesNullability: true
                     )
                 );
@@ -171,7 +188,7 @@ internal sealed class CompiledCatalog
 
         foreach (var entity in _entities)
         {
-            if (entity?.Model is not { } owner)
+            if (entity?.Model is not { } owner || owner is SubclassModel)
             {
                 continue;
             }
@@ -280,6 +297,29 @@ internal sealed class CompiledCatalog
         }
 
         return null;
+    }
+
+    /// <summary>Gets the subclass model at <paramref name="slot"/> when that slot holds a TPH subclass.</summary>
+    public bool TryGetSubclass(int slot, out SubclassModel subclass)
+    {
+        if ((uint)slot < (uint)_entities.Length && _entities[slot]?.Model is SubclassModel found)
+        {
+            subclass = found;
+
+            return true;
+        }
+
+        subclass = null!;
+
+        return false;
+    }
+
+    /// <summary>Creates the root tracker stored at <paramref name="rootSlot"/>.</summary>
+    public EntityTracker CreateRootTracker(int rootSlot, ILoaderSession session)
+    {
+        var entity = _entities[rootSlot]!;
+
+        return entity.Model.CreateTracker(entity.Statements, entity.FlushRank, session);
     }
 
     /// <summary>Creates the tracker of an entity, checking its identifier type.</summary>
@@ -429,6 +469,7 @@ internal sealed class CompiledCatalog
     public static CompiledCatalog Compile(MappingCatalog catalog, DatabaseProvider provider)
     {
         var registrations = catalog.Models;
+        var subclasses = catalog.Subclasses;
 
         VerifyAll(registrations);
         VerifyAssociationOwnership(registrations);
@@ -436,12 +477,15 @@ internal sealed class CompiledCatalog
         var ranks = FlushRanks.Of(registrations);
         var edges = CollectionEdges.Of(registrations);
         var elementTables = ResolveElementTables(registrations);
-        var entities = new CompiledEntity?[registrations.Length];
+        var slotCount = Math.Max(registrations.Length, subclasses.Length);
+        var entities = new CompiledEntity?[slotCount];
 
         for (var index = 0; index < registrations.Length; index++)
         {
             if (registrations[index] is { } model)
             {
+                var isTph = model.Shape.DiscriminatorOrdinal >= 0;
+
                 entities[index] = new CompiledEntity(
                     model,
                     new EntityStatements(
@@ -451,11 +495,53 @@ internal sealed class CompiledCatalog
                         edges.Selections[index],
                         edges.OwnerKeys[index],
                         model.ColumnDefinitions,
-                        elementTables[index]
+                        elementTables[index],
+                        concreteTypeCount: isTph ? model.ConcreteTypeCount : 1,
+                        updatableColumnsFor: isTph ? model.UpdatableColumnsFor : null
                     ),
                     ranks[index]
                 );
             }
+        }
+
+        for (var index = 0; index < subclasses.Length; index++)
+        {
+            if (subclasses[index] is not { } entry)
+            {
+                continue;
+            }
+
+            if (entry.RootSlot >= registrations.Length || registrations[entry.RootSlot] is null)
+            {
+                if (entry.RootSlot < subclasses.Length && subclasses[entry.RootSlot] is { } parent)
+                {
+                    throw new InvalidOperationException(
+                        $"Subclass '{entry.SubName}' cannot point to '{parent.SubName}', which is itself registered as a subclass. Register subclasses directly against the hierarchy root '{parent.RootName}'."
+                    );
+                }
+
+                throw new InvalidOperationException(
+                    $"Subclass '{entry.SubName}' references unregistered root entity '{entry.RootName}'."
+                );
+            }
+
+            var rootCompiled = entities[entry.RootSlot]!;
+
+            if (rootCompiled.Model.Shape.DiscriminatorOrdinal < 0)
+            {
+                throw new InvalidOperationException(
+                    $"Subclass '{entry.SubName}' references root entity '{rootCompiled.Model.EntityName}', which is not a table-per-hierarchy root (DiscriminatorOrdinal is -1)."
+                );
+            }
+
+            var subclassModel = entry.Create(entry.RootSlot, rootCompiled.Model);
+
+            entities[index] = new CompiledEntity(
+                subclassModel,
+                rootCompiled.Statements,
+                rootCompiled.FlushRank,
+                rootCompiled.ColumnMaps
+            );
         }
 
         return new CompiledCatalog(

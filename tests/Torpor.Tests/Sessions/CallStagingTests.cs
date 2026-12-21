@@ -60,6 +60,26 @@ public sealed class CallStagingTests
         await Assert.That(string.Join(",", log)).IsEqualTo("children.open,children.drop");
     }
 
+    [Test]
+    public async Task RootAndSubtypeStagingTargetDeduplicateUnderOneOpen()
+    {
+        var log = new List<string>();
+        var staging = new CallStaging();
+        var root = new RecordingSet("root", log);
+        var subtype = new ForwardingSet(root);
+
+        staging.Open(root);
+        staging.Open(subtype.StagingTarget);
+        staging.Publish();
+
+        await Assert.That(string.Join(",", log)).IsEqualTo("root.open,root.validate,root.publish");
+    }
+
+    private sealed class ForwardingSet(IEntityStaging target)
+    {
+        public IEntityStaging StagingTarget => target;
+    }
+
     private sealed class RecordingSet(string name, List<string> log, bool failsValidation = false)
         : IEntityStaging
     {

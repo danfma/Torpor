@@ -163,6 +163,66 @@ internal sealed class EntityStatementSyntax
         return InsertStatement.Into(_shape.Table, columns, values, VersionReturned());
     }
 
+    /// <summary>
+    /// Builds the <c>INSERT</c> for one concrete TPH type (ADR-0034, §3.3): every root column
+    /// (except a generated version), the discriminator column, and every subtype column present in
+    /// <paramref name="typeColumns"/>, followed by any owner key columns.
+    /// </summary>
+    internal InsertStatement InsertFor(ColumnSet typeColumns)
+    {
+        var count = 0;
+
+        for (var ordinal = 0; ordinal < _columns.Length; ordinal++)
+        {
+            if (IncludesInInsert(ordinal, typeColumns))
+            {
+                count++;
+            }
+        }
+
+        var ownerKey = _shape.OwnerKeyColumns;
+        var total = count + (ownerKey?.Count ?? 0);
+        var columns = new ColumnReference[total];
+        var next = 0;
+
+        for (var ordinal = 0; ordinal < _columns.Length; ordinal++)
+        {
+            if (IncludesInInsert(ordinal, typeColumns))
+            {
+                columns[next++] = _columns[ordinal];
+            }
+        }
+
+        if (ownerKey is not null)
+        {
+            for (var i = 0; i < ownerKey.Count; i++)
+            {
+                columns[next++] = ColumnReference.Named(ownerKey[i]);
+            }
+        }
+
+        var values = new SqlExpression[columns.Length];
+
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = ParameterReference.At(i);
+        }
+
+        return InsertStatement.Into(_shape.Table, columns, values, VersionReturned());
+    }
+
+    private bool IncludesInInsert(int ordinal, ColumnSet typeColumns)
+    {
+        if (ordinal == _shape.VersionOrdinal && _shape.IsVersionGenerated)
+        {
+            return false;
+        }
+
+        return ordinal < _shape.RootColumnCount
+            || ordinal == _shape.DiscriminatorOrdinal
+            || typeColumns.Contains(ordinal);
+    }
+
     /// <summary>Builds the statement that updates only the changed columns of one row by its key.</summary>
     /// <param name="changed">The ordinals of the columns to set.</param>
     /// <returns>The update of the changed columns, in ascending ordinal order, by the key.</returns>
@@ -311,7 +371,7 @@ internal sealed class EntityStatementSyntax
         );
     }
 
-    private void ValidateUpdatableOrdinal(int ordinal, string paramName)
+    internal void ValidateUpdatableOrdinal(int ordinal, string paramName)
     {
         if (ordinal >= _columns.Length)
         {
@@ -333,6 +393,14 @@ internal sealed class EntityStatementSyntax
         {
             throw new ArgumentException(
                 $"Column ordinal {ordinal} is the tenant column of table '{_shape.Table}'; ownership is never updated.",
+                paramName
+            );
+        }
+
+        if (ordinal == _shape.DiscriminatorOrdinal)
+        {
+            throw new ArgumentException(
+                $"Column ordinal {ordinal} is the discriminator column of table '{_shape.Table}'; a discriminator is never updated.",
                 paramName
             );
         }
