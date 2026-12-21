@@ -12,6 +12,7 @@ using Torpor.Tests.Diagnostics;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sessions.SchemaFixtures;
 using Torpor.Tests.Sql.Providers;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions;
 
@@ -74,7 +75,9 @@ public sealed class SchemaValidationTests
 
         var mismatches = await MismatchesOf(catalog);
 
-        await Assert.That(Kinds(mismatches)).IsEquivalentTo([SchemaMismatchKind.MissingTable]);
+        await Assert
+            .That(Kinds(mismatches))
+            .IsEquivalentTo([SchemaMismatchKind.MissingTable], CollectionOrdering.Matching);
         await Assert.That(mismatches[0].Table).IsEqualTo(TableName.From("inventory", "appliances"));
     }
 
@@ -266,9 +269,13 @@ public sealed class SchemaValidationTests
             CatalogBuilder.Matching().Retype("public.stamps", "xmin", "int4")
         );
 
-        await Assert.That(Kinds(missing)).IsEquivalentTo([SchemaMismatchKind.MissingColumn]);
+        await Assert
+            .That(Kinds(missing))
+            .IsEquivalentTo([SchemaMismatchKind.MissingColumn], CollectionOrdering.Matching);
         await Assert.That(missing[0].Column).IsEqualTo("xmin");
-        await Assert.That(Kinds(mistyped)).IsEquivalentTo([SchemaMismatchKind.ColumnType]);
+        await Assert
+            .That(Kinds(mistyped))
+            .IsEquivalentTo([SchemaMismatchKind.ColumnType], CollectionOrdering.Matching);
         await Assert.That(mistyped[0].Message).Contains("needs xid");
     }
 
@@ -279,7 +286,9 @@ public sealed class SchemaValidationTests
             CatalogBuilder.Matching().Retype("public.badges", "tenant_id", "text")
         );
 
-        await Assert.That(Kinds(mismatches)).IsEquivalentTo([SchemaMismatchKind.ColumnType]);
+        await Assert
+            .That(Kinds(mismatches))
+            .IsEquivalentTo([SchemaMismatchKind.ColumnType], CollectionOrdering.Matching);
         await Assert.That(mismatches[0].Column).IsEqualTo("tenant_id");
     }
 
@@ -298,9 +307,13 @@ public sealed class SchemaValidationTests
                 .Change("public.slots", "crate_id", column => column with { IsNullable = true })
         );
 
-        await Assert.That(Kinds(missing)).IsEquivalentTo([SchemaMismatchKind.MissingColumn]);
+        await Assert
+            .That(Kinds(missing))
+            .IsEquivalentTo([SchemaMismatchKind.MissingColumn], CollectionOrdering.Matching);
         await Assert.That(missing[0].Table).IsEqualTo(TableName.From("slots"));
-        await Assert.That(Kinds(mistyped)).IsEquivalentTo([SchemaMismatchKind.ColumnType]);
+        await Assert
+            .That(Kinds(mistyped))
+            .IsEquivalentTo([SchemaMismatchKind.ColumnType], CollectionOrdering.Matching);
         await Assert.That(mistyped[0].Message).Contains("System.Guid");
         await Assert.That(nullable).IsEmpty();
     }
@@ -465,10 +478,10 @@ public sealed class SchemaValidationTests
         // The flags constraint is compared by presence only: its mask is not read back.
         await Assert
             .That(Kinds(mismatches))
-            .IsEquivalentTo([
-                SchemaMismatchKind.EnumConstraintValues,
-                SchemaMismatchKind.EnumConstraintValues,
-            ]);
+            .IsEquivalentTo(
+                [SchemaMismatchKind.EnumConstraintValues, SchemaMismatchKind.EnumConstraintValues],
+                CollectionOrdering.Matching
+            );
         await Assert.That(mismatches[0].Column).IsEqualTo("level");
         await Assert.That(mismatches[0].Message).Contains("not declared [3]");
         await Assert.That(mismatches[1].Column).IsEqualTo("status");
@@ -544,7 +557,7 @@ public sealed class SchemaValidationTests
 
         await Assert
             .That(exception!.Mismatches.Select(m => $"{m.Kind}|{m.Table}|{m.Column}"))
-            .IsEquivalentTo(["MissingColumn|widgets|name"]);
+            .IsEquivalentTo(["MissingColumn|widgets|name"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -613,7 +626,7 @@ public sealed class SchemaValidationTests
 
         await Assert
             .That(Kinds(exception!.Mismatches))
-            .IsEquivalentTo([SchemaMismatchKind.MissingTable]);
+            .IsEquivalentTo([SchemaMismatchKind.MissingTable], CollectionOrdering.Matching);
         await Assert.That(route.Reads).IsEqualTo(1);
         await Assert.That(template.Reads).IsEqualTo(0);
     }

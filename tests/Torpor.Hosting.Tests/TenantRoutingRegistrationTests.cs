@@ -9,6 +9,7 @@ using Torpor.Npgsql;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql.Providers;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Hosting.Tests;
 
@@ -63,7 +64,9 @@ public sealed class TenantRoutingRegistrationTests
             await Assert.That(authorized.Calls).IsEqualTo(1);
         }
 
-        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { a, b, a });
+        await Assert
+            .That(routes.Resolved)
+            .IsEquivalentTo(new[] { a, b, a }, CollectionOrdering.Matching);
 
         await Assert
             .That(provider.GetRequiredService<SessionFactory>().Provider.DataSource)
@@ -223,7 +226,9 @@ public sealed class TenantRoutingRegistrationTests
         await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
         await Assert.That(repeated).IsSameReferenceAs(session);
         await Assert.That(authorized.Calls).IsEqualTo(2);
-        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant });
+        await Assert
+            .That(routes.Resolved)
+            .IsEquivalentTo(new[] { tenant }, CollectionOrdering.Matching);
     }
 
     [Test]
@@ -261,7 +266,9 @@ public sealed class TenantRoutingRegistrationTests
         await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
         await Assert.That(stateless.TenantIdentifier).IsEqualTo(tenant);
         await Assert.That(authorized.Calls).IsEqualTo(1);
-        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant, tenant });
+        await Assert
+            .That(routes.Resolved)
+            .IsEquivalentTo(new[] { tenant, tenant }, CollectionOrdering.Matching);
     }
 
     [Test]
@@ -308,7 +315,9 @@ public sealed class TenantRoutingRegistrationTests
             await Assert.That(authorized.Calls).IsEqualTo(1);
         }
 
-        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { a, b, a });
+        await Assert
+            .That(routes.Resolved)
+            .IsEquivalentTo(new[] { a, b, a }, CollectionOrdering.Matching);
     }
 
     [Test]
@@ -353,7 +362,9 @@ public sealed class TenantRoutingRegistrationTests
         await Assert.That(recovered).IsEqualTo(tenant);
         await Assert.That(other).IsEqualTo(tenant);
         await Assert.That(authorized.Calls).IsEqualTo(2);
-        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant, tenant });
+        await Assert
+            .That(routes.Resolved)
+            .IsEquivalentTo(new[] { tenant, tenant }, CollectionOrdering.Matching);
     }
 
     [Test]
@@ -395,7 +406,9 @@ public sealed class TenantRoutingRegistrationTests
             .WithMessageContaining("No route");
 
         await Assert.That(authorized.Calls).IsEqualTo(1);
-        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant, tenant });
+        await Assert
+            .That(routes.Resolved)
+            .IsEquivalentTo(new[] { tenant, tenant }, CollectionOrdering.Matching);
 
         table[tenant] = NpgsqlProvider.Create(route);
 

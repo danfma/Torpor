@@ -10,6 +10,7 @@ using Microsoft.CodeAnalysis;
 using Torpor.Generators.Contexts;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Projections.Reading;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Docs;
 
@@ -86,7 +87,7 @@ public sealed partial class DiagnosticsReferenceTests
             .Order()
             .ToList();
 
-        await Assert.That(documented).IsEquivalentTo(declared);
+        await Assert.That(documented).IsEquivalentTo(declared, CollectionOrdering.Matching);
     }
 
     [Test]
@@ -95,7 +96,7 @@ public sealed partial class DiagnosticsReferenceTests
         var documented = Entries().Select(entry => entry.Id).Order().ToList();
         var released = ReleasedRules().Order().ToList();
 
-        await Assert.That(documented).IsEquivalentTo(released);
+        await Assert.That(documented).IsEquivalentTo(released, CollectionOrdering.Matching);
         await Assert.That(documented.Distinct().Count()).IsEqualTo(documented.Count);
     }
 
@@ -104,7 +105,9 @@ public sealed partial class DiagnosticsReferenceTests
     {
         var declared = Descriptors().Select(descriptor => descriptor.Id).Order().ToList();
 
-        await Assert.That(declared).IsEquivalentTo(ReleasedRules().Order().ToList());
+        await Assert
+            .That(declared)
+            .IsEquivalentTo(ReleasedRules().Order().ToList(), CollectionOrdering.Matching);
     }
 
     /// <summary>

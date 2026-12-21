@@ -7,6 +7,7 @@ using Torpor.Npgsql;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql.Providers;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Hosting.Tests;
 
@@ -249,7 +250,9 @@ public sealed class TenantResolverFactoryTests
 
         if (databaseRouting)
         {
-            await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant });
+            await Assert
+                .That(routes.Resolved)
+                .IsEquivalentTo(new[] { tenant }, CollectionOrdering.Matching);
         }
     }
 
@@ -447,7 +450,9 @@ public sealed class TenantResolverFactoryTests
         var session = scope.ServiceProvider.GetRequiredService<ISession>();
 
         await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
-        await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant });
+        await Assert
+            .That(routes.Resolved)
+            .IsEquivalentTo(new[] { tenant }, CollectionOrdering.Matching);
     }
 
     [Test]

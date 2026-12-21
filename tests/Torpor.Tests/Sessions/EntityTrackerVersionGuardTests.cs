@@ -6,6 +6,7 @@ using Torpor.Sessions.Writes;
 using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;
+using TUnit.Assertions.Enums;
 using static Torpor.Tests.Sessions.Fakes.Widgets;
 
 namespace Torpor.Tests.Sessions;
@@ -72,7 +73,9 @@ public sealed class EntityTrackerVersionGuardTests
                 "UPDATE \"ledgers\" SET \"version\" = $1 WHERE \"id\" = $2 AND \"version\" = $3"
             );
 
-        await Assert.That(ledger.Binds).IsEquivalentTo(["empty Checked"]);
+        await Assert
+            .That(ledger.Binds)
+            .IsEquivalentTo(["empty Checked"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -88,7 +91,9 @@ public sealed class EntityTrackerVersionGuardTests
         var text = Prepare(tracker, tracker.NextWrite(WriteKind.Update, 0));
 
         await Assert.That(text).IsEqualTo("UPDATE \"ledgers\" SET \"name\" = $1 WHERE \"id\" = $2");
-        await Assert.That(ledger.Binds).IsEquivalentTo(["empty Checked", "set AlreadyWritten"]);
+        await Assert
+            .That(ledger.Binds)
+            .IsEquivalentTo(["empty Checked", "set AlreadyWritten"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -106,7 +111,9 @@ public sealed class EntityTrackerVersionGuardTests
                 "UPDATE \"ledgers\" SET \"name\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4"
             );
 
-        await Assert.That(ledger.Binds).IsEquivalentTo(["set Checked"]);
+        await Assert
+            .That(ledger.Binds)
+            .IsEquivalentTo(["set Checked"], CollectionOrdering.Matching);
     }
 
     [Test]

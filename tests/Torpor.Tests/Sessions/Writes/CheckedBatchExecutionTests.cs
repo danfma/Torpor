@@ -12,6 +12,7 @@ using Torpor.Sql.Binding;
 using Torpor.Sql.Failures;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;
+using TUnit.Assertions.Enums;
 using AtomicBatch = Torpor.Sessions.Writes.AtomicBatch<Torpor.Sessions.Tracking.PendingWriteCursor>;
 using BatchInTransaction = Torpor.Sessions.Writes.BatchInTransaction<Torpor.Sessions.Tracking.PendingWriteCursor>;
 using WriteExecution = Torpor.Sessions.Writes.WriteExecution<Torpor.Sessions.Tracking.PendingWriteCursor>;
@@ -52,7 +53,7 @@ public sealed class CheckedBatchExecutionTests
 
         await Run(BatchInTransaction.Instance, driver, later, asynchronous);
 
-        await Assert.That(later.Verified).IsEquivalentTo([0, 1, 2]);
+        await Assert.That(later.Verified).IsEquivalentTo([0, 1, 2], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -83,7 +84,7 @@ public sealed class CheckedBatchExecutionTests
 
         await Run(BatchInTransaction.Instance, driver, later, asynchronous);
 
-        await Assert.That(later.Verified).IsEquivalentTo([0, 1]);
+        await Assert.That(later.Verified).IsEquivalentTo([0, 1], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -136,8 +137,8 @@ public sealed class CheckedBatchExecutionTests
 
         await Run(BatchInTransaction.Instance, driver, outer, false);
 
-        await Assert.That(inner.Verified).IsEquivalentTo([0]);
-        await Assert.That(outer.Verified).IsEquivalentTo([0, 1, 2]);
+        await Assert.That(inner.Verified).IsEquivalentTo([0], CollectionOrdering.Matching);
+        await Assert.That(outer.Verified).IsEquivalentTo([0, 1, 2], CollectionOrdering.Matching);
     }
 
     private static async Task Run(

@@ -12,6 +12,7 @@ using Torpor.Sql.Binding;
 using Torpor.Sql.Failures;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;
+using TUnit.Assertions.Enums;
 using AtomicBatch = Torpor.Sessions.Writes.AtomicBatch<Torpor.Sessions.Tracking.PendingWriteCursor>;
 using AutocommitStatement = Torpor.Sessions.Writes.AutocommitStatement<Torpor.Sessions.Tracking.PendingWriteCursor>;
 using BatchInTransaction = Torpor.Sessions.Writes.BatchInTransaction<Torpor.Sessions.Tracking.PendingWriteCursor>;
@@ -40,8 +41,12 @@ public sealed class GuardPhaseExecutionTests
 
         await scene.Run(BatchInTransaction.Instance, asynchronous);
 
-        await Assert.That(scene.Driver.BatchSizes).IsEquivalentTo([1, 1]);
-        await Assert.That(scene.Tracker.Prepared).IsEquivalentTo(["VersionOnly 0", "Insert 1"]);
+        await Assert
+            .That(scene.Driver.BatchSizes)
+            .IsEquivalentTo([1, 1], CollectionOrdering.Matching);
+        await Assert
+            .That(scene.Tracker.Prepared)
+            .IsEquivalentTo(["VersionOnly 0", "Insert 1"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -60,9 +65,13 @@ public sealed class GuardPhaseExecutionTests
             .That(async () => await scene.Run(BatchInTransaction.Instance, asynchronous))
             .Throws<StaleObjectStateException>();
 
-        await Assert.That(scene.Driver.BatchSizes).IsEquivalentTo([1]);
-        await Assert.That(scene.Tracker.Prepared).IsEquivalentTo(["VersionOnly 0"]);
-        await Assert.That(scene.Tracker.Marked).IsEquivalentTo(["VersionOnly 0", "Insert 1"]);
+        await Assert.That(scene.Driver.BatchSizes).IsEquivalentTo([1], CollectionOrdering.Matching);
+        await Assert
+            .That(scene.Tracker.Prepared)
+            .IsEquivalentTo(["VersionOnly 0"], CollectionOrdering.Matching);
+        await Assert
+            .That(scene.Tracker.Marked)
+            .IsEquivalentTo(["VersionOnly 0", "Insert 1"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -76,7 +85,9 @@ public sealed class GuardPhaseExecutionTests
 
         await scene.Run(BatchInTransaction.Instance, asynchronous);
 
-        await Assert.That(scene.Driver.BatchSizes).IsEquivalentTo([2, 1]);
+        await Assert
+            .That(scene.Driver.BatchSizes)
+            .IsEquivalentTo([2, 1], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -88,7 +99,7 @@ public sealed class GuardPhaseExecutionTests
 
         await scene.Run(BatchInTransaction.Instance, asynchronous);
 
-        await Assert.That(scene.Driver.BatchSizes).IsEquivalentTo([2]);
+        await Assert.That(scene.Driver.BatchSizes).IsEquivalentTo([2], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -121,7 +132,9 @@ public sealed class GuardPhaseExecutionTests
             .That(async () => await scene.Run(StatementsInTransaction.Instance, asynchronous))
             .Throws<StaleObjectStateException>();
 
-        await Assert.That(scene.Tracker.Prepared).IsEquivalentTo(["VersionOnly 0"]);
+        await Assert
+            .That(scene.Tracker.Prepared)
+            .IsEquivalentTo(["VersionOnly 0"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -155,7 +168,7 @@ public sealed class GuardPhaseExecutionTests
             .Throws<InvalidOperationException>();
 
         await Assert.That(failure!.Message).IsEqualTo("Injected execute failure.");
-        await Assert.That(scene.Driver.BatchSizes).IsEquivalentTo([1]);
+        await Assert.That(scene.Driver.BatchSizes).IsEquivalentTo([1], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -174,7 +187,7 @@ public sealed class GuardPhaseExecutionTests
 
         await Assert
             .That(scene.Tracker.Stored)
-            .IsEquivalentTo([(0, GuardVersion), (1, RowVersion)]);
+            .IsEquivalentTo([(0, GuardVersion), (1, RowVersion)], CollectionOrdering.Matching);
     }
 
     private sealed class Scene

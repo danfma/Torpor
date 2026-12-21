@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -83,7 +84,7 @@ public sealed class GeneratedCodeTests
 
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
-            .IsEquivalentTo(["TORP0021"]);
+            .IsEquivalentTo(["TORP0021"], CollectionOrdering.Matching);
 
         await Assert.That(problems.Count).IsEqualTo(1);
         await Assert.That(problems[0]).Contains("CS8631");
@@ -103,7 +104,7 @@ public sealed class GeneratedCodeTests
 
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
-            .IsEquivalentTo(["TORP0021"]);
+            .IsEquivalentTo(["TORP0021"], CollectionOrdering.Matching);
 
         await Assert.That(problems.Count).IsEqualTo(1);
         await Assert.That(problems[0]).Contains("CS0311");
@@ -333,7 +334,7 @@ public sealed class GeneratedCodeTests
         // TORP0020 is reported, yet the code is generated with the read-as-null fallback.
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
-            .IsEquivalentTo(["TORP0020"]);
+            .IsEquivalentTo(["TORP0020"], CollectionOrdering.Matching);
 
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
         await Assert.That(source).Contains("reader.IsDBNull(ordinal1) ? default(string?) :");

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 using CoreProviderTypes = Torpor.Conversion.ProviderTypes;
 using GeneratorProviderTypes = Torpor.Generators.Mapping.Reading.ProviderTypes;
 
@@ -228,7 +229,10 @@ public sealed class ValueConversionRegistryTests
                     line.StartsWith("catalog.AddComponent<", StringComparison.Ordinal)
                 )
             )
-            .IsEquivalentTo(["catalog.AddComponent<global::Shop.Weight>();"]);
+            .IsEquivalentTo(
+                ["catalog.AddComponent<global::Shop.Weight>();"],
+                CollectionOrdering.Matching
+            );
     }
 
     [Test]
@@ -300,7 +304,7 @@ public sealed class ValueConversionRegistryTests
 
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
-            .IsEquivalentTo(["TORP0021"]);
+            .IsEquivalentTo(["TORP0021"], CollectionOrdering.Matching);
 
         await Assert.That(generated).DoesNotContain("ReadingConverter");
     }
@@ -370,7 +374,9 @@ public sealed class ValueConversionRegistryTests
     {
         var core = CoreProviderTypes.All.Select(type => type.FullName!).Order();
 
-        await Assert.That(GeneratorProviderTypes.FullNames.Order()).IsEquivalentTo(core);
+        await Assert
+            .That(GeneratorProviderTypes.FullNames.Order())
+            .IsEquivalentTo(core, CollectionOrdering.Matching);
         await Assert.That(GeneratorProviderTypes.FullNames.Count).IsEqualTo(19);
     }
 

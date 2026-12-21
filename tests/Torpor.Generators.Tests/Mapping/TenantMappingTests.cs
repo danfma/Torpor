@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -81,7 +82,7 @@ public sealed class TenantMappingTests
 
         await Assert
             .That(run.Diagnostics.Select(problem => problem.Id))
-            .IsEquivalentTo(["TORP0014"]);
+            .IsEquivalentTo(["TORP0014"], CollectionOrdering.Matching);
     }
 
     [Test]

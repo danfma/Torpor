@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -108,7 +109,7 @@ public sealed class KeyOnlyMappingTests
             .RunGenerators(GeneratorHarness.CompilationDeclaring(domain, null, Mappings))
             .GetRunResult();
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0068"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0068"], CollectionOrdering.Matching);
     }
 
     [Test]

@@ -23,6 +23,7 @@
     <Project Path="tests/Torpor.Allocations.Tests/Torpor.Allocations.Tests.csproj" />
     <Project Path="tests/Torpor.Generators.Tests/Torpor.Generators.Tests.csproj" />
     <Project Path="tests/Torpor.Samples.Tests/Torpor.Samples.Tests.csproj" />
+    <Project Path="tests/Torpor.Testing.Analyzers/Torpor.Testing.Analyzers.csproj" />
     <Project Path="tests/Torpor.Testing.Binding/Torpor.Testing.Binding.csproj" />
     <Project Path="tests/Torpor.Testing.Sessions/Torpor.Testing.Sessions.csproj" />
     <Project Path="tests/Torpor.Testing.Kernel/Torpor.Testing.Kernel.csproj" />

@@ -12,6 +12,7 @@ using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
 using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Sessions.Fakes;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions;
 
@@ -381,7 +382,9 @@ public sealed class TenantIsolationTests
             session.Flush();
         }
 
-        await Assert.That(table.Rows).IsEquivalentTo([(1, Foreign), (2, Foreign)]);
+        await Assert
+            .That(table.Rows)
+            .IsEquivalentTo([(1, Foreign), (2, Foreign)], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -408,7 +411,9 @@ public sealed class TenantIsolationTests
             })
             .ThrowsExactly<StaleObjectStateException>();
 
-        await Assert.That(table.Rows).IsEquivalentTo([(1, Tenant), (2, Foreign)]);
+        await Assert
+            .That(table.Rows)
+            .IsEquivalentTo([(1, Tenant), (2, Foreign)], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -447,7 +452,9 @@ public sealed class TenantIsolationTests
 
         session.Get<TenantWidget, int>(1);
 
-        await Assert.That(binder.Calls).IsEquivalentTo(["Add<Int32>(1)", $"Add<Guid>({Tenant})"]);
+        await Assert
+            .That(binder.Calls)
+            .IsEquivalentTo(["Add<Int32>(1)", $"Add<Guid>({Tenant})"], CollectionOrdering.Matching);
     }
 
     [Test]

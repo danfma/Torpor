@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Torpor.Sql;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sql;
 
@@ -14,7 +15,9 @@ public sealed class EntityShapeTests
         await Assert.That(shape.Table).IsEqualTo(TableName.From("orders"));
         await Assert.That(shape.ColumnCount).IsEqualTo(2);
         await Assert.That(shape.ColumnAt(1)).IsEqualTo("total");
-        await Assert.That(shape.KeyOrdinals.ToArray()).IsEquivalentTo(Ints(0));
+        await Assert
+            .That(shape.KeyOrdinals.ToArray())
+            .IsEquivalentTo(Ints(0), CollectionOrdering.Matching);
     }
 
     [Test]

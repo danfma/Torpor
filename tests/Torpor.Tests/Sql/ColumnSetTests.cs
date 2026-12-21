@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Torpor.Sql;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sql;
 
@@ -26,7 +27,9 @@ public sealed class ColumnSetTests
         await Assert.That(set.Contains(5)).IsTrue();
         await Assert.That(set.Contains(6)).IsFalse();
         await Assert.That(set.IsEmpty).IsFalse();
-        await Assert.That(Enumerate(set)).IsEquivalentTo(Ints(0, 5, 63));
+        await Assert
+            .That(Enumerate(set))
+            .IsEquivalentTo(Ints(0, 5, 63), CollectionOrdering.Matching);
     }
 
     [Test]
@@ -39,7 +42,9 @@ public sealed class ColumnSetTests
         await Assert.That(set.Contains(130)).IsTrue();
         await Assert.That(set.Contains(65)).IsFalse();
         await Assert.That(set.Contains(1000)).IsFalse();
-        await Assert.That(Enumerate(set)).IsEquivalentTo(Ints(2, 63, 64, 130));
+        await Assert
+            .That(Enumerate(set))
+            .IsEquivalentTo(Ints(2, 63, 64, 130), CollectionOrdering.Matching);
     }
 
     [Test]

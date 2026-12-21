@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -186,10 +187,13 @@ public sealed class MutableMappingTests
             .That(
                 run.Diagnostics.Select(problem => problem.GetMessage(CultureInfo.InvariantCulture))
             )
-            .IsEquivalentTo([
-                "The Mutable call of 'Bulletin' cannot be read: its argument is not a compile-time constant true or false",
-                "The Mutable call of 'Bulletin' cannot be read: it is called more than once; an entity is mutable or not",
-            ]);
+            .IsEquivalentTo(
+                [
+                    "The Mutable call of 'Bulletin' cannot be read: its argument is not a compile-time constant true or false",
+                    "The Mutable call of 'Bulletin' cannot be read: it is called more than once; an entity is mutable or not",
+                ],
+                CollectionOrdering.Matching
+            );
     }
 
     [Test]

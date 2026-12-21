@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using NHibernate;
 using Torpor.NHibernateReference.Database;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.NHibernateReference.Stateless;
 
@@ -71,7 +72,9 @@ public sealed class StatelessBatching(ReferenceDatabase database)
         }
 
         // Nothing leaves before the fifth insert fills the batch; the sixth and seventh wait.
-        await Assert.That(sent).IsEquivalentTo(new long[] { 0, 0, 0, 0, 5, 5, 5 });
+        await Assert
+            .That(sent)
+            .IsEquivalentTo(new long[] { 0, 0, 0, 0, 5, 5, 5 }, CollectionOrdering.Matching);
 
         session.FlushBatcher();
 
