@@ -801,6 +801,166 @@ Warning, `Torpor.Mapping`. See [ADR-0032](../adr/0032-read-only-entities.md).
 
 **Fix.** Drop `DeleteOrphans` from the collection's cascade, or map the owner without `Mutable(false)` if its collections must change after its insert.
 
+### TORP0150: Subclass mapping has no mapped root
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `The subclass mapping of '{0}' has no ClassMapping ancestor in this assembly; map its base class with ClassMapping<TRoot>`
+
+**Cause.** A `SubclassMapping<TSub>` has no mapped `ClassMapping<TRoot>` ancestor in the same assembly.
+
+**Fix.** Map the root base class with `ClassMapping<TRoot>` in the same assembly as the subclass mapping.
+
+### TORP0151: Hierarchy root has no discriminator
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `The subclass mapping of '{0}' inherits from '{1}', whose ClassMapping declares no Discriminator`
+
+**Cause.** A `SubclassMapping<TSub>` attaches to a `ClassMapping<TRoot>` that does not declare `Discriminator<TDisc>("column")`.
+
+**Fix.** Add `Discriminator<TDisc>("column")` to the root `ClassMapping<TRoot>`.
+
+### TORP0152: Unsupported discriminator type
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `Discriminator '{0}' uses unsupported type '{1}'; use string, int, char, or an enum`
+
+**Cause.** `Discriminator<TDisc>` uses a nullable or unsupported type.
+
+**Fix.** Use non-nullable `string`, `int`, `char`, or an enum.
+
+### TORP0153: Subclass mapping lives in another assembly
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `The subclass mapping of '{0}' must live in the same assembly as its root mapping '{1}'`
+
+**Cause.** A `SubclassMapping<TSub>` derives from a `ClassMapping<TRoot>` mapped in a referenced assembly.
+
+**Fix.** Move the subclass mapping into the root mapping's assembly.
+
+### TORP0154: Concrete hierarchy type omits DiscriminatorValue
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `Concrete entity '{0}' in a TPH hierarchy must call DiscriminatorValue(value)`
+
+**Cause.** A concrete root with `Discriminator` (even with zero subclasses) or a concrete subclass omits `DiscriminatorValue`.
+
+**Fix.** Call `DiscriminatorValue(value)` in the constructor.
+
+### TORP0155: Abstract hierarchy type calls DiscriminatorValue
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `Abstract entity '{0}' must not call DiscriminatorValue; only concrete types have rows`
+
+**Cause.** An abstract root or abstract intermediate subclass calls `DiscriminatorValue`.
+
+**Fix.** Remove `DiscriminatorValue`; only concrete types have rows.
+
+### TORP0156: Entity has conflicting hierarchy mappings
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `Entity '{0}' cannot have multiple mappings across ClassMapping and SubclassMapping ({1})`
+
+**Cause.** An entity has both a `ClassMapping<T>` and a `SubclassMapping<T>`, or multiple `SubclassMapping<T>` classes.
+
+**Fix.** Keep exactly one mapping per entity type.
+
+### TORP0157: Subclass mapping calls a root-only setting
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `SubclassMapping<{0}> cannot call '{1}'; declare table, identity, version, tenant, mutability, and discriminator on the root ClassMapping`
+
+**Cause.** A `SubclassMapping<TSub>` calls `Table`, `Schema`, `Id`, `ComponentAsId`, `Version`, `TenantId`, `Mutable`, or `Discriminator`.
+
+**Fix.** Declare those settings on the root `ClassMapping<TRoot>` only.
+
+### TORP0158: Duplicate column in TPH hierarchy
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `Column '{0}' is declared more than once in the TPH hierarchy rooted at '{1}' ({2}); names are compared ignoring letter case`
+
+**Cause.** A physical column name (ignoring letter case) is used more than once across the discriminator, root, and subclass mappings of a TPH hierarchy.
+
+**Fix.** Rename the column, or move a genuinely shared member to the common ancestor.
+
+### TORP0159: Hierarchy has more than one key-owning collection
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `The key-owning collection '{0}' targets '{1}', whose TPH hierarchy rooted at '{2}' already has another key-owning OneToMany collection`
+
+**Cause.** More than one key-owning `OneToMany` collection (`Key(...)`, ADR-0019) targets entities belonging to the same TPH hierarchy.
+
+**Fix.** Keep at most one key-owning collection per TPH hierarchy.
+
+### TORP0160: Invalid discriminator value
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `The DiscriminatorValue of '{0}' must be a non-null compile-time constant assignable to '{1}'`
+
+**Cause.** `DiscriminatorValue` is `null`, is not a compile-time constant, does not match the root's discriminator type, or is declared on a root with no `Discriminator`.
+
+**Fix.** Pass a non-null compile-time constant matching the root's `Discriminator<TDisc>`.
+
+### TORP0161: Duplicate discriminator value
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `Discriminator value '{0}' is already used in the TPH hierarchy rooted at '{1}' ({2})`
+
+**Cause.** Two concrete types in the same TPH hierarchy declare the same discriminator value.
+
+**Fix.** Assign a unique discriminator value to each concrete type.
+
+### TORP0162: TPH hierarchy has no concrete mapped type
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `The TPH hierarchy rooted at '{0}' has no concrete mapped type; map at least one concrete subclass`
+
+**Cause.** An abstract root declares `Discriminator`, but no concrete subclass is mapped in the hierarchy.
+
+**Fix.** Map at least one concrete subclass with `SubclassMapping<TSub>`.
+
+### TORP0163: TPH hierarchy exceeds 255 concrete types
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `The TPH hierarchy rooted at '{0}' has {1} concrete mapped types, exceeding the maximum of 255`
+
+**Cause.** A TPH hierarchy defines more than 255 concrete mapped types, exceeding the `byte` `TypeTag` limit.
+
+**Fix.** Split the hierarchy into separate tables.
+
+### TORP0164: Repeated discriminator setting
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `'{0}' can be called at most once on '{1}'`
+
+**Cause.** `Discriminator` or `DiscriminatorValue` is called more than once on the same mapping.
+
+**Fix.** Keep one `Discriminator` on the root and one `DiscriminatorValue` per concrete type.
+
+### TORP0165: Invalid discriminator enum storage
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `The discriminator '{0}' has invalid enum storage: {1}`
+
+**Cause.** An enum discriminator violates ADR-0021 rules (for example `[Flags]`, `ulong`, duplicate member values, empty enum, invalid native enum type name, conflicting storage modifiers, or combining `ConvertedBy`).
+
+**Fix.** Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone on a supported enum.
+
 ## Projections
 
 Reported on a `Transformers.AliasToBean<T>()` call and on the projected type ([queries](queries.md#projections)).

@@ -47,17 +47,23 @@ internal static class MappedFields
             return ImmutableHashSet<IFieldSymbol>.Empty;
         }
 
-        // The same inputs as MappingPipeline.Register gives the resolution.
+        // The same inputs as MappingPipeline.Register gives the hierarchy and reference resolution.
+        var hierarchies = HierarchyResolver.ResolveAll([.. reads.Select(read => read.Result)]);
+
+        var targets = hierarchies
+            .Select(result =>
+                result.Map is { } map ? map.AsTarget
+                : result.Subclass is { } sub ? sub.AsTarget
+                : null
+            )
+            .OfType<ReferenceTarget>();
+
         var entities = new MappedEntities(
+            EquatableArray.From(targets),
             EquatableArray.From(
-                reads
-                    .Where(read => read.Result.Map is not null)
-                    .Select(read => read.Result.Map!.AsTarget)
-            ),
-            EquatableArray.From(
-                reads
-                    .Where(read => read.Result.Map is null)
-                    .Select(read => read.Result.EntityIdentity)
+                hierarchies
+                    .Where(result => result.Map is null && result.Subclass is null)
+                    .Select(result => result.EntityIdentity)
             )
         );
 
@@ -69,13 +75,15 @@ internal static class MappedFields
 
         var fields = ImmutableHashSet.CreateBuilder<IFieldSymbol>(SymbolEqualityComparer.Default);
 
-        foreach (var read in reads)
+        for (var i = 0; i < reads.Count; i++)
         {
             cancellation.ThrowIfCancellationRequested();
 
-            if (ReferenceResolver.Resolve(read.Result, entities, referenceType).Map is not null)
+            var resolved = ReferenceResolver.Resolve(hierarchies[i], entities, referenceType);
+
+            if (resolved.Map is not null || resolved.Subclass is not null)
             {
-                fields.UnionWith(read.Fields);
+                fields.UnionWith(reads[i].Fields);
             }
         }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -27,12 +28,27 @@ internal sealed class MappingReader
         StringComparer.Ordinal
     );
 
+    private static readonly HashSet<string> SubclassRootOnlyMethods = new(
+        [
+            TorporNames.Table,
+            TorporNames.Schema,
+            TorporNames.Id,
+            TorporNames.ComponentAsId,
+            TorporNames.Version,
+            TorporNames.TenantId,
+            TorporNames.Mutable,
+            TorporNames.Discriminator,
+        ],
+        StringComparer.Ordinal
+    );
+
     private readonly SemanticModel _model;
     private readonly INamedTypeSymbol _entity;
     private readonly INamedTypeSymbol? _equatable;
     private readonly GeneratedMemberNames _memberNames;
     private readonly CancellationToken _cancellation;
     private readonly EnumStorageReader _enums;
+    private readonly EnumStorageReader _discriminatorEnums;
     private readonly JsonbStorageReader _documents;
     private readonly List<PipelineDiagnostic> _diagnostics = [];
     private readonly List<MemberMap> _members = [];
@@ -43,18 +59,26 @@ internal sealed class MappingReader
     private readonly INamedTypeSymbol? _referenceType;
     private readonly List<IFieldSymbol> _usedFields = [];
     private readonly List<(SyntaxNode Call, string Field)> _orphanDeletingCollections = [];
+    private readonly bool _isSubclass;
+    private readonly EquatableArray<string> _ancestors;
 
     private ITypeSymbol? _idType;
     private string? _schema;
     private bool _schemaDeclared;
     private bool _mutable = true;
     private bool _mutableDeclared;
+    private DiscriminatorSpec? _discriminator;
+    private bool _discriminatorDeclared;
+    private string? _discriminatorColumn;
+    private DiscriminatorValueSpec? _discriminatorValue;
+    private bool _discriminatorValueDeclared;
     private int _blockingCount;
 
     private MappingReader(
         SemanticModel model,
         INamedTypeSymbol entity,
         string typeStem,
+        bool isSubclass,
         ReadPurpose purpose,
         INamedTypeSymbol? referenceType,
         CancellationToken cancellation
@@ -62,6 +86,8 @@ internal sealed class MappingReader
     {
         _model = model;
         _entity = entity;
+        _isSubclass = isSubclass;
+        _ancestors = isSubclass ? AncestorsOf(entity) : default;
         _purpose = purpose;
         _referenceType = referenceType;
         _equatable = model.Compilation.GetTypeByMetadataName(EquatableMetadataName);
@@ -72,6 +98,27 @@ internal sealed class MappingReader
             model,
             GeneratedCodeNames.NamespaceOf(model.Compilation.AssemblyName),
             (descriptor, node, arguments) => Report(descriptor, node, arguments),
+            cancellation
+        );
+
+        _discriminatorEnums = new EnumStorageReader(
+            model,
+            GeneratedCodeNames.NamespaceOf(model.Compilation.AssemblyName),
+            (descriptor, node, arguments) =>
+            {
+                var reason = string.Format(
+                    CultureInfo.InvariantCulture,
+                    descriptor.MessageFormat.ToString(CultureInfo.InvariantCulture),
+                    arguments
+                );
+
+                Report(
+                    MappingDiagnostics.InvalidDiscriminatorEnumStorage,
+                    node,
+                    _discriminatorColumn ?? "discriminator",
+                    reason
+                );
+            },
             cancellation
         );
 
@@ -96,14 +143,14 @@ internal sealed class MappingReader
         {
             Report(MappingDiagnostics.UnsupportedMappingClass, declaration.Identifier);
 
-            return Result(null);
+            return Result(null, declaration, mapping);
         }
 
         if (EntityMap.TypeStemOf(mapping.Name) is not { } typeStem)
         {
             Report(MappingDiagnostics.InvalidMappingName, declaration.Identifier, mapping.Name);
 
-            return Result(null);
+            return Result(null, declaration, mapping);
         }
 
         var constructors = declaration
@@ -115,7 +162,7 @@ internal sealed class MappingReader
         {
             Report(MappingDiagnostics.UnsupportedConstructor, declaration.Identifier);
 
-            return Result(null);
+            return Result(null, declaration, mapping);
         }
 
         var constructor = constructors[0];
@@ -123,12 +170,24 @@ internal sealed class MappingReader
 
         foreach (var expression in body)
         {
-            ReadEntityDeclaration(expression);
+            if (_isSubclass)
+            {
+                ReadSubclassDeclaration(expression);
+            }
+            else
+            {
+                ReadEntityDeclaration(expression);
+            }
         }
 
-        ReportImmutableOrphanDeletion();
-        RequireExactlyOnce(declaration, constructor, TorporNames.Table);
-        RequireExactlyOnce(declaration, constructor, TorporNames.Id);
+        if (!_isSubclass)
+        {
+            ReportImmutableOrphanDeletion();
+            RequireExactlyOnce(declaration, constructor, TorporNames.Table);
+            RequireExactlyOnce(declaration, constructor, TorporNames.Id);
+            CheckRootDiscriminatorValue(declaration);
+        }
+
         ShareReferenceColumns();
         ReportDuplicateColumns(declaration);
         ReportSystemColumns(declaration);
@@ -140,14 +199,19 @@ internal sealed class MappingReader
 
         if (HasBlockingDiagnostics)
         {
-            return Result(null);
+            return Result(null, declaration, mapping);
+        }
+
+        if (_isSubclass)
+        {
+            return Result(null, declaration, mapping, SubclassOf(mapping, typeStem));
         }
 
         var map = MapOf(mapping, typeStem);
         ReportCriteriaNameConflicts(declaration, map);
 
         // Any blocking diagnostic above rejects the mapping.
-        return Result(HasBlockingDiagnostics ? null : map);
+        return Result(HasBlockingDiagnostics ? null : map, declaration, mapping);
     }
 
     /// <summary>The map of a mapping read without diagnostics, so its single table is known.</summary>
@@ -169,7 +233,30 @@ internal sealed class MappingReader
             EquatableArray.From(_collections),
             PublicType(_entity),
             PublicType(mapping),
-            _mutable
+            _mutable,
+            _discriminator,
+            _discriminatorValue
+        );
+
+    private SubclassMap SubclassOf(INamedTypeSymbol mapping, string typeStem) =>
+        new(
+            mapping.ContainingNamespace.IsGlobalNamespace
+                ? null
+                : mapping.ContainingNamespace.ToDisplayString(),
+            mapping.Name,
+            typeStem,
+            TypeDisplay.Qualified(_entity),
+            TypeDisplay.Readable(_entity),
+            _entity.Name,
+            ClrIdentity.MetadataNameOf(mapping),
+            ClrIdentity.KeyOf(_entity),
+            _entity.IsAbstract,
+            _ancestors,
+            _discriminatorValue,
+            EquatableArray.From(_members),
+            EquatableArray.From(_collections),
+            PublicType(_entity),
+            PublicType(mapping)
         );
 
     /// <summary>
@@ -215,8 +302,20 @@ internal sealed class MappingReader
 
     private void ReadEntityDeclaration(ExpressionSyntax expression)
     {
-        if (!TryReadChain(expression, TorporNames.IsClassMapping, out var chain))
+        if (
+            !TryReadChain(
+                expression,
+                TorporNames.IsClassMapping,
+                out var chain,
+                reportUnsupported: false
+            )
+        )
         {
+            if (!TryReportDiscriminatorConvertedBy(expression))
+            {
+                Report(MappingDiagnostics.UnsupportedStatement, expression, expression.ToString());
+            }
+
             return;
         }
 
@@ -231,6 +330,16 @@ internal sealed class MappingReader
 
             case TorporNames.Table:
                 AddTable(root);
+
+                break;
+
+            case TorporNames.Discriminator:
+                AddDiscriminator(root, chain.Modifiers);
+
+                break;
+
+            case TorporNames.DiscriminatorValue:
+                AddDiscriminatorValue(root);
 
                 break;
 
@@ -289,6 +398,549 @@ internal sealed class MappingReader
 
                 break;
         }
+    }
+
+    private void ReadSubclassDeclaration(ExpressionSyntax expression)
+    {
+        if (RootOnlyCallOf(expression) is { } forbidden)
+        {
+            Report(
+                MappingDiagnostics.RootOnlySettingOnSubclass,
+                expression,
+                _entity.Name,
+                forbidden
+            );
+
+            return;
+        }
+
+        if (!TryReadChain(expression, TorporNames.IsSubclassMapping, out var chain))
+        {
+            return;
+        }
+
+        var root = chain.Root;
+
+        switch (root.Method.Name)
+        {
+            case TorporNames.DiscriminatorValue:
+                AddDiscriminatorValue(root);
+
+                break;
+
+            case TorporNames.Field:
+                AddField(MemberKind.Field, root, chain.Modifiers);
+
+                break;
+
+            case TorporNames.Property:
+                AddProperty(root, chain.Modifiers);
+
+                break;
+
+            case TorporNames.Component:
+                AddComponent(root);
+
+                break;
+
+            case TorporNames.ManyToOne:
+                AddReference(root, chain.Modifiers);
+
+                break;
+
+            case TorporNames.OneToMany:
+                AddCollection(root, chain.Modifiers);
+
+                break;
+
+            default:
+                Report(MappingDiagnostics.UnsupportedStatement, root.Call, root.Call.ToString());
+
+                break;
+        }
+    }
+
+    private void AddDiscriminator(DslCall root, IReadOnlyList<DslCall> modifiers)
+    {
+        if (_discriminatorDeclared)
+        {
+            Report(
+                MappingDiagnostics.RepeatedDiscriminatorSetting,
+                root.Call,
+                TorporNames.Discriminator,
+                _entity.Name
+            );
+
+            return;
+        }
+
+        _discriminatorDeclared = true;
+
+        if (root.Method.TypeArguments.Length != 1)
+        {
+            return;
+        }
+
+        var column = ConstantName(root, TorporNames.ColumnParameter);
+        _discriminatorColumn = column;
+
+        var rawType = root.Method.TypeArguments[0];
+
+        if (rawType.TypeKind == TypeKind.Error)
+        {
+            return;
+        }
+
+        if (DiscriminatorKindOf(rawType) is not { } kind)
+        {
+            Report(
+                MappingDiagnostics.InvalidDiscriminatorType,
+                root.Call,
+                column ?? "discriminator",
+                TypeDisplay.Readable(rawType)
+            );
+
+            return;
+        }
+
+        var type = rawType.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        EnumStorage? enumStorage = null;
+        string providerType;
+        TypedGetter getter;
+
+        if (kind == DiscriminatorKind.Enum)
+        {
+            var enumType = (INamedTypeSymbol)type;
+            var conversion = ReadDiscriminatorEnumStorage(root.Call, modifiers, enumType, column);
+
+            if (conversion is null)
+            {
+                return;
+            }
+
+            enumStorage = conversion.Storage;
+            providerType = enumStorage.ProviderType;
+            getter = providerType switch
+            {
+                "short" => TypedGetter.Int16,
+                "int" => TypedGetter.Int32,
+                "long" => TypedGetter.Int64,
+                _ => TypedGetter.String,
+            };
+        }
+        else
+        {
+            if (modifiers.Count > 0)
+            {
+                foreach (var modifier in modifiers)
+                {
+                    if (
+                        modifier.Method.Name
+                        is EnumStorageReader.AsInteger
+                            or EnumStorageReader.AsString
+                            or EnumStorageReader.AsNativeEnum
+                    )
+                    {
+                        Report(
+                            MappingDiagnostics.InvalidDiscriminatorEnumStorage,
+                            modifier.Call,
+                            column ?? "discriminator",
+                            $"'{modifier.Method.Name}' applies only to enum discriminators"
+                        );
+                    }
+                    else
+                    {
+                        Report(
+                            MappingDiagnostics.UnsupportedStatement,
+                            modifier.Call,
+                            modifier.Call.ToString()
+                        );
+                    }
+                }
+
+                return;
+            }
+
+            providerType = TypeDisplay.Qualified(type);
+            getter = TypedGetters.Of(type);
+        }
+
+        if (column is null)
+        {
+            return;
+        }
+
+        _discriminator = new DiscriminatorSpec(
+            column,
+            kind,
+            ClrIdentity.KeyOf(type),
+            TypeDisplay.Qualified(type),
+            TypeDisplay.Readable(type),
+            providerType,
+            getter,
+            enumStorage
+        );
+    }
+
+    private EnumConversion? ReadDiscriminatorEnumStorage(
+        InvocationExpressionSyntax rootCall,
+        IReadOnlyList<DslCall> modifiers,
+        INamedTypeSymbol enumType,
+        string? column
+    )
+    {
+        if (modifiers.Count == 0)
+        {
+            return _discriminatorEnums.Default(enumType, rootCall) as EnumConversion;
+        }
+
+        string? previous = null;
+        EnumConversion? result = null;
+        var invalid = false;
+
+        foreach (var modifier in modifiers)
+        {
+            if (
+                modifier.Method.Name
+                is not (
+                    EnumStorageReader.AsInteger
+                    or EnumStorageReader.AsString
+                    or EnumStorageReader.AsNativeEnum
+                )
+            )
+            {
+                Report(
+                    MappingDiagnostics.UnsupportedStatement,
+                    modifier.Call,
+                    modifier.Call.ToString()
+                );
+                invalid = true;
+
+                continue;
+            }
+
+            if (previous is not null)
+            {
+                Report(
+                    MappingDiagnostics.InvalidDiscriminatorEnumStorage,
+                    modifier.Call,
+                    column ?? "discriminator",
+                    "enum storage is declared more than once"
+                );
+                invalid = true;
+
+                continue;
+            }
+
+            previous = modifier.Method.Name;
+            result =
+                _discriminatorEnums.Read(modifier.Call, modifier.Method, enumType)
+                as EnumConversion;
+        }
+
+        return invalid ? null : result;
+    }
+
+    private void AddDiscriminatorValue(DslCall root)
+    {
+        if (_discriminatorValueDeclared)
+        {
+            Report(
+                MappingDiagnostics.RepeatedDiscriminatorSetting,
+                root.Call,
+                TorporNames.DiscriminatorValue,
+                _entity.Name
+            );
+
+            return;
+        }
+
+        _discriminatorValueDeclared = true;
+
+        if (_entity.IsAbstract)
+        {
+            Report(MappingDiagnostics.AbstractDiscriminatorValue, root.Call, _entity.Name);
+
+            return;
+        }
+
+        if (root.Method.TypeArguments.Length != 1)
+        {
+            return;
+        }
+
+        var valueType = root.Method.TypeArguments[0];
+
+        if (valueType.TypeKind == TypeKind.Error)
+        {
+            return;
+        }
+
+        var expectedDisplay = _discriminator?.TypeDisplay ?? TypeDisplay.Readable(valueType);
+        var argument = DslArgument.For(root.Call, root.Method, TorporNames.ValueParameter);
+        var constant = argument is null
+            ? default
+            : _model.GetConstantValue(argument, _cancellation);
+
+        if (constant is not { HasValue: true, Value: { } value })
+        {
+            Report(
+                MappingDiagnostics.InvalidDiscriminatorValue,
+                root.Call,
+                _entity.Name,
+                expectedDisplay
+            );
+
+            return;
+        }
+
+        var kind = DiscriminatorKindOf(valueType);
+
+        if (kind is null)
+        {
+            Report(
+                MappingDiagnostics.InvalidDiscriminatorValue,
+                root.Call,
+                _entity.Name,
+                expectedDisplay
+            );
+
+            return;
+        }
+
+        var nonNullType = valueType.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        var valueIdentity = ClrIdentity.KeyOf(nonNullType);
+
+        if (_discriminator is not null && valueIdentity != _discriminator.TypeIdentity)
+        {
+            Report(
+                MappingDiagnostics.InvalidDiscriminatorValue,
+                root.Call,
+                _entity.Name,
+                _discriminator.TypeDisplay
+            );
+
+            return;
+        }
+
+        var (key, display, literal) = FormatDiscriminatorValue(kind.Value, nonNullType, value);
+
+        _discriminatorValue = new DiscriminatorValueSpec(
+            valueIdentity,
+            TypeDisplay.Readable(nonNullType),
+            key,
+            display,
+            literal,
+            SourceSpan.Of(root.Call)
+        );
+    }
+
+    private void CheckRootDiscriminatorValue(ClassDeclarationSyntax declaration)
+    {
+        if (_discriminator is not null && !_entity.IsAbstract && !_discriminatorValueDeclared)
+        {
+            Report(
+                MappingDiagnostics.MissingDiscriminatorValue,
+                declaration.Identifier,
+                _entity.Name
+            );
+        }
+        else if (
+            !_discriminatorDeclared
+            && _discriminatorValueDeclared
+            && !_entity.IsAbstract
+            && _discriminatorValue is not null
+        )
+        {
+            Report(
+                MappingDiagnostics.InvalidDiscriminatorValue,
+                declaration.Identifier,
+                _entity.Name,
+                "a declared Discriminator"
+            );
+        }
+    }
+
+    private bool TryReportDiscriminatorConvertedBy(ExpressionSyntax expression)
+    {
+        var current = expression;
+        InvocationExpressionSyntax? convertedBy = null;
+
+        while (
+            current
+                is InvocationExpressionSyntax
+                {
+                    Expression: MemberAccessExpressionSyntax access,
+                } invocation
+        )
+        {
+            if (access.Name.Identifier.ValueText == TorporNames.ConvertedBy)
+            {
+                convertedBy = invocation;
+            }
+
+            current = access.Expression;
+        }
+
+        if (
+            convertedBy is not null
+            && current is InvocationExpressionSyntax rootCall
+            && BoundMethod(rootCall) is { Name: TorporNames.Discriminator } method
+            && TorporNames.IsClassMapping(method.ContainingType)
+        )
+        {
+            var column = ConstantName(new DslCall(rootCall, method), TorporNames.ColumnParameter);
+
+            Report(
+                MappingDiagnostics.InvalidDiscriminatorEnumStorage,
+                convertedBy,
+                column ?? "discriminator",
+                "ConvertedBy cannot be combined with a discriminator column"
+            );
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string? RootOnlyCallOf(ExpressionSyntax expression)
+    {
+        var current = expression;
+
+        while (current is InvocationExpressionSyntax invocation)
+        {
+            switch (invocation.Expression)
+            {
+                case IdentifierNameSyntax identifier
+                    when SubclassRootOnlyMethods.Contains(identifier.Identifier.ValueText):
+                    return identifier.Identifier.ValueText;
+
+                case GenericNameSyntax generic
+                    when SubclassRootOnlyMethods.Contains(generic.Identifier.ValueText):
+                    return generic.Identifier.ValueText;
+
+                case MemberAccessExpressionSyntax
+                {
+                    Expression: ThisExpressionSyntax or BaseExpressionSyntax,
+                    Name: SimpleNameSyntax memberName,
+                } when SubclassRootOnlyMethods.Contains(memberName.Identifier.ValueText):
+                    return memberName.Identifier.ValueText;
+
+                case MemberAccessExpressionSyntax access:
+                    current = access.Expression;
+
+                    continue;
+
+                default:
+                    return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static DiscriminatorKind? DiscriminatorKindOf(ITypeSymbol type)
+    {
+        if (
+            type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            || (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated)
+        )
+        {
+            return null;
+        }
+
+        if (type.TypeKind == TypeKind.Enum)
+        {
+            return DiscriminatorKind.Enum;
+        }
+
+        return type.SpecialType switch
+        {
+            SpecialType.System_String => DiscriminatorKind.String,
+            SpecialType.System_Int32 => DiscriminatorKind.Int32,
+            SpecialType.System_Char => DiscriminatorKind.Char,
+            _ => null,
+        };
+    }
+
+    private static (string Key, string Display, string Literal) FormatDiscriminatorValue(
+        DiscriminatorKind kind,
+        ITypeSymbol type,
+        object value
+    )
+    {
+        switch (kind)
+        {
+            case DiscriminatorKind.String:
+                var text = (string)value;
+                var quoted = Torpor.Generators.Emission.GeneratedSyntax.Literal(text);
+
+                return ("s:" + text, quoted, quoted);
+
+            case DiscriminatorKind.Int32:
+                var number = ((int)value).ToString(CultureInfo.InvariantCulture);
+
+                return ("i:" + number, number, number);
+
+            case DiscriminatorKind.Char:
+                var ch = (char)value;
+                var code = ((int)ch).ToString(CultureInfo.InvariantCulture);
+                var charLiteral = SymbolDisplay.FormatPrimitive(
+                    ch,
+                    quoteStrings: true,
+                    useHexadecimalNumbers: false
+                );
+
+                return ("c:" + code, charLiteral, charLiteral);
+
+            case DiscriminatorKind.Enum:
+                var numeric = value is ulong unsigned
+                    ? unchecked((long)unsigned)
+                    : Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                var numericText = numeric.ToString(CultureInfo.InvariantCulture);
+                var member = type.GetMembers()
+                    .OfType<IFieldSymbol>()
+                    .FirstOrDefault(field =>
+                        field.IsConst
+                        && field.HasConstantValue
+                        && (
+                            field.ConstantValue is ulong u
+                                ? unchecked((long)u)
+                                : Convert.ToInt64(field.ConstantValue, CultureInfo.InvariantCulture)
+                        ) == numeric
+                    );
+
+                var enumDisplay = member is null
+                    ? $"({TypeDisplay.Readable(type)}){numericText}"
+                    : $"{TypeDisplay.Readable(type)}.{member.Name}";
+
+                var enumLiteral = member is null
+                    ? $"({TypeDisplay.Qualified(type)}){numericText}"
+                    : $"{TypeDisplay.Qualified(type)}.{member.Name}";
+
+                return ("e:" + numericText, enumDisplay, enumLiteral);
+
+            default:
+                throw new InvalidOperationException($"Unsupported discriminator kind '{kind}'.");
+        }
+    }
+
+    private static EquatableArray<string> AncestorsOf(INamedTypeSymbol entity)
+    {
+        var ancestors = new List<string>();
+
+        for (var current = entity.BaseType; current is not null; current = current.BaseType)
+        {
+            if (current.SpecialType == SpecialType.System_Object)
+            {
+                break;
+            }
+
+            ancestors.Add(ClrIdentity.KeyOf(current));
+        }
+
+        return EquatableArray.From(ancestors);
     }
 
     /// <summary>
@@ -1456,7 +2108,8 @@ internal sealed class MappingReader
     private bool TryReadChain(
         ExpressionSyntax expression,
         Func<INamedTypeSymbol, bool> isRoot,
-        out DslChain chain
+        out DslChain chain,
+        bool reportUnsupported = true
     )
     {
         var modifiers = new List<DslCall>();
@@ -1482,7 +2135,11 @@ internal sealed class MappingReader
             break;
         }
 
-        Report(MappingDiagnostics.UnsupportedStatement, expression, expression.ToString());
+        if (reportUnsupported)
+        {
+            Report(MappingDiagnostics.UnsupportedStatement, expression, expression.ToString());
+        }
+
         chain = default;
 
         return false;
@@ -2360,6 +3017,30 @@ internal sealed class MappingReader
 
     private void ReportDuplicateColumns(ClassDeclarationSyntax declaration)
     {
+        if (_discriminator is { } discriminator)
+        {
+            foreach (
+                var column in _members
+                    .SelectMany(member => member.Columns)
+                    .Where(column =>
+                        string.Equals(
+                            column.ColumnName,
+                            discriminator.ColumnName,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+            )
+            {
+                Report(
+                    MappingDiagnostics.DuplicateHierarchyColumn,
+                    declaration.Identifier,
+                    column.ColumnName,
+                    _entity.Name,
+                    $"discriminator '{discriminator.ColumnName}', {column.Description}"
+                );
+            }
+        }
+
         var duplicates = _members
             .SelectMany(member => member.Columns)
             .GroupBy(column => column.ColumnName, StringComparer.Ordinal)
@@ -2469,12 +3150,14 @@ internal sealed class MappingReader
     /// <summary>The types the mapping generates; the association descriptors only for an entity with a reference or a collection (ADR-0017, Decision 5; ADR-0022).</summary>
     private string[] GeneratedTypesOf(string typeStem)
     {
-        string[] generated =
-        [
-            GeneratedCodeNames.SnapshotTypeOf(typeStem),
-            GeneratedCodeNames.PersistenceTypeOf(typeStem),
-            GeneratedCodeNames.CriteriaTypeOf(typeStem),
-        ];
+        string[] generated = _isSubclass
+            ? [GeneratedCodeNames.CriteriaTypeOf(typeStem)]
+            :
+            [
+                GeneratedCodeNames.SnapshotTypeOf(typeStem),
+                GeneratedCodeNames.PersistenceTypeOf(typeStem),
+                GeneratedCodeNames.CriteriaTypeOf(typeStem),
+            ];
 
         return
             _collections.Count > 0
@@ -2511,8 +3194,25 @@ internal sealed class MappingReader
         }
     }
 
-    private MappingResult Result(EntityMap? map) =>
-        new(map, EquatableArray.From(_diagnostics), ClrIdentity.KeyOf(_entity));
+    private MappingResult Result(
+        EntityMap? map,
+        ClassDeclarationSyntax declaration,
+        INamedTypeSymbol mapping,
+        SubclassMap? subclass = null
+    ) =>
+        new(
+            map,
+            EquatableArray.From(_diagnostics),
+            ClrIdentity.KeyOf(_entity),
+            Subclass: subclass,
+            IsSubclass: _isSubclass,
+            IsAbstract: _entity.IsAbstract,
+            MappingName: mapping.Name,
+            MappingMetadataName: ClrIdentity.MetadataNameOf(mapping),
+            EntityDisplayName: TypeDisplay.Readable(_entity),
+            DeclarationSpan: SourceSpan.Of(declaration.Identifier),
+            AncestorIdentities: _ancestors
+        );
 
     /// <summary>The generator's read of one mapping candidate; none when it is no <c>ClassMapping</c>.</summary>
     public static MappingResult? Read(
@@ -2571,24 +3271,46 @@ internal sealed class MappingReader
         );
     }
 
-    /// <summary>The semantic gate of both reads: the class derives from <c>ClassMapping&lt;TEntity&gt;</c> of a named entity.</summary>
-    private static (INamedTypeSymbol Mapping, INamedTypeSymbol Entity)? MappingOf(
+    /// <summary>The semantic gate of both reads: the class derives from <c>ClassMapping&lt;TEntity&gt;</c> or <c>SubclassMapping&lt;TSub&gt;</c> of a named entity.</summary>
+    private static (INamedTypeSymbol Mapping, INamedTypeSymbol Entity, bool IsSubclass)? MappingOf(
         SemanticModel model,
         ClassDeclarationSyntax declaration,
         CancellationToken cancellation
-    ) =>
-        model.GetDeclaredSymbol(declaration, cancellation) is INamedTypeSymbol mapping
-        && mapping.BaseType is { } baseType
-        && TorporNames.IsClassMapping(baseType)
-        && baseType.TypeArguments[0] is INamedTypeSymbol entity
-            ? (mapping, entity)
-            : null;
+    )
+    {
+        if (
+            model.GetDeclaredSymbol(declaration, cancellation) is not INamedTypeSymbol mapping
+            || mapping.BaseType is not { } baseType
+        )
+        {
+            return null;
+        }
+
+        if (
+            TorporNames.IsClassMapping(baseType)
+            && baseType.TypeArguments[0] is INamedTypeSymbol entity
+        )
+        {
+            return (mapping, entity, false);
+        }
+
+        if (
+            TorporNames.IsSubclassMapping(baseType)
+            && baseType.TypeArguments[0] is INamedTypeSymbol sub
+            && sub.TypeKind != TypeKind.Error
+        )
+        {
+            return (mapping, sub, true);
+        }
+
+        return null;
+    }
 
     // An invalid mapping name is reported before any member is named, so the fallback stem never
     // reaches generated code.
     private static MappingReader Reader(
         SemanticModel model,
-        (INamedTypeSymbol Mapping, INamedTypeSymbol Entity) found,
+        (INamedTypeSymbol Mapping, INamedTypeSymbol Entity, bool IsSubclass) found,
         ReadPurpose purpose,
         INamedTypeSymbol? referenceType,
         CancellationToken cancellation
@@ -2597,6 +3319,7 @@ internal sealed class MappingReader
             model,
             found.Entity,
             EntityMap.TypeStemOf(found.Mapping.Name) ?? found.Mapping.Name,
+            found.IsSubclass,
             purpose,
             referenceType,
             cancellation

@@ -34,9 +34,15 @@ internal sealed record EntityMap(
     EquatableArray<CollectionMap> Collections,
     bool EntityIsPublic,
     bool MappingIsPublic,
-    bool IsMutable = true
+    bool IsMutable = true,
+    DiscriminatorSpec? Discriminator = null,
+    DiscriminatorValueSpec? DiscriminatorValue = null,
+    EquatableArray<string> SubclassIdentities = default
 )
 {
+    /// <summary>Whether this mapping is the root of a table-per-hierarchy inheritance tree.</summary>
+    public bool IsTph => Discriminator is not null;
+
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
     public const string MappingSuffix = "Mapping";
 
@@ -146,7 +152,9 @@ internal sealed record EntityMap(
             QualifiedPersistenceType,
             LentColumns,
             UnlentColumns,
-            Identity.FieldTypeDisplay
+            Identity.FieldTypeDisplay,
+            IsTph ? EntityIdentity : null,
+            IsTph ? EntityDisplayName : null
         );
 
     /// <summary>
@@ -487,7 +495,9 @@ internal sealed record ReferenceTarget(
     string? Persistence = null,
     EquatableArray<MappedColumn> LentColumns = default,
     EquatableArray<string> UnlentColumns = default,
-    string? IdDisplay = null
+    string? IdDisplay = null,
+    string? HierarchyRootIdentity = null,
+    string? HierarchyRootDisplay = null
 );
 
 /// <summary>
@@ -853,7 +863,16 @@ internal sealed record RegistryEntry(
 internal sealed record MappingResult(
     EntityMap? Map,
     EquatableArray<PipelineDiagnostic> Diagnostics,
-    string EntityIdentity
+    string EntityIdentity,
+    SubclassMap? Subclass = null,
+    bool IsSubclass = false,
+    bool IsAbstract = false,
+    string? MappingName = null,
+    string? MappingMetadataName = null,
+    string? EntityDisplayName = null,
+    SourceSpan? DeclarationSpan = null,
+    EquatableArray<string> AncestorIdentities = default,
+    EquatableArray<string> OrphanAncestors = default
 );
 
 /// <summary>

@@ -19,6 +19,12 @@ internal static class MappingPipeline
     /// <summary>Tracking name of the transform that reads mappings; used by caching tests.</summary>
     public const string ReadStep = "ReadMappings";
 
+    /// <summary>Tracking name of the step that attaches subclass mappings to their roots; used by caching tests.</summary>
+    public const string HierarchyStep = "ResolveHierarchies";
+
+    /// <summary>Tracking name of orphaned subclasses routed to the cross-assembly fallback; used by caching tests.</summary>
+    public const string OrphanStep = "OrphanedSubclasses";
+
     /// <summary>Tracking name of the step that completes the references of each mapping; used by caching tests.</summary>
     public const string ResolveStep = "ResolveReferences";
 
@@ -42,6 +48,8 @@ internal static class MappingPipeline
 
     private const string ClassMappingName = "ClassMapping";
 
+    private const string SubclassMappingName = "SubclassMapping";
+
     /// <summary>
     /// Registers the outputs of the mappings and gives every mapping as it was read and completed,
     /// for a pipeline that builds on the mapped entities.
@@ -59,17 +67,41 @@ internal static class MappingPipeline
             .Where(static result => result is not null)
             .Select(static (result, _) => result!);
 
+        // Hierarchies attach SubclassMapping<TSub> entries to their nearest mapped ancestor and
+        // root ClassMapping<TRoot> deterministically without touching the Compilation.
+        var hierarchies = read.Collect()
+            .SelectMany(static (all, _) => HierarchyResolver.ResolveAll(all).ToImmutableArray())
+            .WithTrackingName(HierarchyStep);
+
+        // Referenced-assembly lookup runs ONLY for orphaned subclasses (TORP0153 vs TORP0150).
+        var orphans = hierarchies
+            .Where(static result => result.OrphanAncestors.Count > 0)
+            .WithTrackingName(OrphanStep);
+
+        context.RegisterSourceOutput(
+            orphans.Combine(context.CompilationProvider),
+            ReportOrphanedSubclasses
+        );
+
         // A reference needs the identifier column of its target and the graph of references, which
         // no single mapping sees: every mapped entity is collected, and each mapping is completed
         // against them (ADR-0008, Decision 1). A mapping without references passes through unchanged.
-        var targets = read.Where(static result => result.Map is not null)
-            .Select(static (result, _) => result.Map!.AsTarget)
+        var targets = hierarchies
+            .Select(
+                static (result, _) =>
+                    result.Map is { } map ? map.AsTarget
+                    : result.Subclass is { } sub ? sub.AsTarget
+                    : null
+            )
+            .Where(static target => target is not null)
+            .Select(static (target, _) => target!)
             .Collect()
             .Select(static (targets, _) => EquatableArray.From(targets));
 
         // A mapping rejected for a diagnostic of its own is still a mapped entity: the mappings that
         // reference it must not report it as missing on top of that diagnostic.
-        var rejected = read.Where(static result => result.Map is null)
+        var rejected = hierarchies
+            .Where(static result => result.Map is null && result.Subclass is null)
             .Select(static (result, _) => result.EntityIdentity)
             .Collect()
             .Select(static (identities, _) => EquatableArray.From(identities));
@@ -89,7 +121,8 @@ internal static class MappingPipeline
             static (model, _) => model with { Problem = null, Declaration = null }
         );
 
-        var results = read.Combine(entities)
+        var results = hierarchies
+            .Combine(entities)
             .Combine(referenceTypeInUse)
             .Select(
                 static (input, _) =>
@@ -101,7 +134,7 @@ internal static class MappingPipeline
 
         // One converter per distinct storage of the whole compilation, however many columns use it.
         var storages = results
-            .Where(static result => result.Map is not null)
+            .Where(static result => result.Map is { IsTph: false })
             .SelectMany(static (result, _) => result.Map!.EnumStorages.ToImmutableArray())
             .Collect()
             .SelectMany(static (all, _) => all.Distinct().ToImmutableArray())
@@ -127,9 +160,9 @@ internal static class MappingPipeline
         );
 
         // The registry needs only the type names of each registration, so a field edit in a
-        // mapping does not regenerate it.
+        // mapping does not regenerate it. Slice 1 gates TPH hierarchies until Slices 2/3.
         var registry = results
-            .Where(static result => result.Map is not null)
+            .Where(static result => result.Map is { IsTph: false })
             .Select(static (result, _) => result.Map!.RegistryEntry)
             .WithTrackingName(RegistryEntryStep)
             .Collect()
@@ -163,6 +196,34 @@ internal static class MappingPipeline
         });
 
         return results;
+    }
+
+    private static void ReportOrphanedSubclasses(
+        SourceProductionContext production,
+        (MappingResult Result, Compilation Compilation) input
+    )
+    {
+        var (result, compilation) = input;
+        var locator = new SourceLocator(compilation);
+        var entityDisplay = result.EntityDisplayName ?? result.EntityIdentity;
+        var crossAssemblyRoot = HierarchyResolver.FindCrossAssemblyRoot(
+            result.OrphanAncestors,
+            compilation
+        );
+
+        var diagnostic = crossAssemblyRoot is not null
+            ? PipelineDiagnostic.OfSpan(
+                MappingDiagnostics.CrossAssemblySubclass,
+                result.DeclarationSpan,
+                EquatableArray.From([entityDisplay, crossAssemblyRoot])
+            )
+            : PipelineDiagnostic.OfSpan(
+                MappingDiagnostics.SubclassRootNotMapped,
+                result.DeclarationSpan,
+                EquatableArray.From([entityDisplay])
+            );
+
+        production.ReportDiagnostic(diagnostic.ToDiagnostic(locator));
     }
 
     private static void ReportDiagnostics(
@@ -233,7 +294,8 @@ internal static class MappingPipeline
 
     private static void Produce(SourceProductionContext production, MappingResult result)
     {
-        if (result.Map is { } map)
+        // Slice 1 skips TPH emission cleanly until Slices 2/3/4 add TPH Catalog & Persistence emission.
+        if (result.Map is { IsTph: false } map)
         {
             production.AddSource(PersistenceEmitter.HintName(map), PersistenceEmitter.Emit(map));
 
@@ -253,14 +315,18 @@ internal static class MappingPipeline
     }
 
     /// <summary>
-    /// A cheap syntactic filter: a class with a base type named <c>…ClassMapping</c> or
-    /// <c>…ClassMapping&lt;T&gt;</c>, simple or qualified. The semantic check happens in the reader.
+    /// A cheap syntactic filter: a class with a base type named <c>…ClassMapping</c>,
+    /// <c>…ClassMapping&lt;T&gt;</c>, <c>…SubclassMapping</c>, or <c>…SubclassMapping&lt;T&gt;</c>,
+    /// simple or qualified. The semantic check happens in the reader.
     /// </summary>
     public static bool IsMappingCandidate(SyntaxNode node) =>
         node is ClassDeclarationSyntax { BaseList: { } baseList }
         && baseList.Types.Any(baseType =>
             SimpleNameOf(baseType.Type) is { } name
-            && name.EndsWith(ClassMappingName, StringComparison.Ordinal)
+            && (
+                name.EndsWith(ClassMappingName, StringComparison.Ordinal)
+                || name.EndsWith(SubclassMappingName, StringComparison.Ordinal)
+            )
         );
 
     private static string? SimpleNameOf(TypeSyntax type) =>
