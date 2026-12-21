@@ -27,6 +27,36 @@ public sealed class ElementCollectionEdgeTests
     }
 
     [Test]
+    public async Task ElementCollectionAssociationValidatesShapeIndexAndElementType()
+    {
+        var shape = EntityShape.Create(TableName.From("owners"), ["id"], ["id"]);
+        var otherShape = EntityShape.Create(TableName.From("other"), ["id"], ["id"]);
+        var associations = EntityAssociations.Create([], [], [TagEdge()]);
+
+        var valid = ElementCollectionAssociation<Owner, string>.Generated(shape, 0, "_tags");
+        var wrongShape = ElementCollectionAssociation<Owner, string>.Generated(
+            otherShape,
+            0,
+            "_tags"
+        );
+        var wrongIndex = ElementCollectionAssociation<Owner, string>.Generated(shape, 1, "_tags");
+        var wrongType = ElementCollectionAssociation<Owner, int>.Generated(shape, 0, "_tags");
+
+        valid.Validate(shape, associations);
+
+        await Assert.That(valid.IsCollection).IsTrue();
+        await Assert
+            .That(() => wrongShape.Validate(shape, associations))
+            .Throws<ArgumentException>();
+        await Assert
+            .That(() => wrongIndex.Validate(shape, associations))
+            .Throws<ArgumentException>();
+        await Assert
+            .That(() => wrongType.Validate(shape, associations))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
     public async Task CreateRejectsNullElementCollectionEdge()
     {
         await Assert

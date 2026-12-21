@@ -37,6 +37,31 @@ public sealed class PublicAssociationContractTests
             .That(string.Join(" | ", PublicSurface.GenericSignaturesOf(typeof(IdentifierCriteria))))
             .IsEqualTo(Pinned.IdentifierCriteria);
 
+    [Test]
+    public async Task EntityAssociationsContract() =>
+        await Assert
+            .That(string.Join(" | ", PublicSurface.Of(typeof(EntityAssociations))))
+            .IsEqualTo(Pinned.EntityAssociations);
+
+    [Test]
+    public async Task ElementCollectionEdgeContract() =>
+        await Assert
+            .That(string.Join(" | ", PublicSurface.Of(typeof(ElementCollectionEdge))))
+            .IsEqualTo(Pinned.ElementCollectionEdge);
+
+    [Test]
+    public async Task AssociationLoadersContract() =>
+        await Assert
+            .That(
+                string.Join(
+                    " | ",
+                    PublicSurface.GenericSignaturesOf(
+                        typeof(Torpor.Sessions.Loading.AssociationLoaders)
+                    )
+                )
+            )
+            .IsEqualTo(Pinned.AssociationLoaders);
+
     private static class Pinned
     {
         public const string KeyColumns =
@@ -71,5 +96,30 @@ public sealed class PublicAssociationContractTests
         public const string IdentifierCriteria =
             "IdentifierCriteria.Eq<TEntity : class, TId : IEquatable<TId>, TSnapshot : struct, "
             + "TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>>(TId)";
+
+        public const string EntityAssociations =
+            "EntityAssociations.Boolean HasCollections { get; } | "
+            + "EntityAssociations.Boolean IsEmpty { get; } | "
+            + "EntityAssociations.ReadOnlySpan<ElementCollectionEdge> ElementCollections { get; } | "
+            + "EntityAssociations.ReadOnlySpan<ManyToOneEdge> ManyToOne { get; } | "
+            + "EntityAssociations.ReadOnlySpan<OneToManyEdge> OneToMany { get; } | "
+            + "EntityAssociations.static EntityAssociations Create(ReadOnlySpan<ManyToOneEdge>, ReadOnlySpan<OneToManyEdge>) | "
+            + "EntityAssociations.static EntityAssociations Create(ReadOnlySpan<ManyToOneEdge>, ReadOnlySpan<OneToManyEdge>, ReadOnlySpan<ElementCollectionEdge>) | "
+            + "EntityAssociations.static EntityAssociations None { get; }";
+
+        public const string ElementCollectionEdge =
+            "ElementCollectionEdge.BatchSize BatchSize { get; } | "
+            + "ElementCollectionEdge.Boolean OptimisticLock { get; } | "
+            + "ElementCollectionEdge.IReadOnlyList<ColumnDefinition> ElementColumns { get; } | "
+            + "ElementCollectionEdge.KeyColumns ForeignKey { get; } | "
+            + "ElementCollectionEdge.String Collection { get; } | "
+            + "ElementCollectionEdge.String? TenantColumn { get; } | "
+            + "ElementCollectionEdge.TableName Table { get; } | "
+            + "ElementCollectionEdge.Type ElementType { get; } | "
+            + "ElementCollectionEdge.Type OwnerType { get; }";
+
+        public const string AssociationLoaders =
+            "AssociationLoaders.Collection<TChild : class>(Int32) | "
+            + "AssociationLoaders.ElementCollection<TElement>(Int32)";
     }
 }
