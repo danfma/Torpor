@@ -1,6 +1,6 @@
 # ADR-0037: Querying inside `jsonb` documents through generated criteria
 
-- **Status:** Accepted (2026-12-21; owner approved recommended defaults)
+- **Status:** Accepted and built (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** #106 (Milestone `Mapping breadth`)
 - **Diagnostics:** TORP0210 to TORP0229 (reserved; TORP0210 to TORP0219 assigned below,
