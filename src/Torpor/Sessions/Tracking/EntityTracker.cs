@@ -667,8 +667,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
     private readonly bool _isVersionGenerated = TPersistence.Shape.IsVersionGenerated;
     private readonly bool _isVersioned = TPersistence.Shape.IsVersioned;
-    private readonly ElementCollectionWriteSource? _elementWrites;
-    private readonly ICollectionOwnerKey? _elementOwnerKey;
 
     private OwnerLinks _links;
     private int _ownerLinkWalks;
@@ -704,14 +702,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (TPersistence.Associations.HasElementCollections)
         {
-            _elementOwnerKey = new CollectionOwnerKey<
-                TEntity,
-                TId,
-                TSnapshot,
-                TPersistence,
-                TOwnership
-            >(ownership);
-            _elementWrites = new ElementCollectionWriteSource(this);
+            loaders.AttachElementWrites(new ElementCollectionWriteSource(this));
         }
 
         if (TPersistence.Shape.IsTenantScoped != ownership.HasTenantPredicate)
@@ -1661,22 +1652,22 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             VerifyOwnershipThrough(index + 1);
             TPersistence.CascadeCollections(
                 entity,
-                new CollectionCascade(pass, entity, mode, _loaders, index, _elementWrites)
+                new CollectionCascade(pass, entity, mode, _loaders, index, _loaders.ElementWrites)
             );
         }
     }
 
-    public override void ResetElementWrites() => _elementWrites?.Reset();
+    public override void ResetElementWrites() => _loaders.ElementWrites?.Reset();
 
-    public override void AcceptElementWrites() => _elementWrites?.AcceptWrites();
+    public override void AcceptElementWrites() => _loaders.ElementWrites?.AcceptWrites();
 
-    public override void RejectElementWrites() => _elementWrites?.RejectWrites();
+    public override void RejectElementWrites() => _loaders.ElementWrites?.RejectWrites();
 
     EntityAssociations IElementWriteHost.Associations => TPersistence.Associations;
 
     EntityStatements IElementWriteHost.Statements => _statements;
 
-    ICollectionOwnerKey IElementWriteHost.OwnerKey => _elementOwnerKey!;
+    ICollectionOwnerKey IElementWriteHost.OwnerKey => _loaders.ElementOwnerKey!;
 
     bool IElementWriteHost.IsNewAt(int entryIndex) =>
         _entries.StateAt(entryIndex) == EntryState.New;
@@ -1726,7 +1717,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (kind is WriteKind.ElementDelete or WriteKind.ElementInsert)
         {
-            return _elementWrites is { } elements ? elements.NextWrite(kind, start) : default;
+            return _loaders.ElementWrites is { } elements
+                ? elements.NextWrite(kind, start)
+                : default;
         }
 
         if (!MayNeed(kind))
@@ -1761,7 +1754,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (kind is WriteKind.ElementDelete or WriteKind.ElementInsert)
         {
-            return _elementWrites is { } elements && elements.HasWrite(kind, start);
+            return _loaders.ElementWrites is { } elements && elements.HasWrite(kind, start);
         }
 
         if (!MayNeed(kind))
@@ -1928,7 +1921,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             }
         }
 
-        _elementWrites?.AcceptWrites();
+        _loaders.ElementWrites?.AcceptWrites();
     }
 
     bool ICollectionOwners.Tracks(object owner) =>
@@ -2097,7 +2090,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             }
         }
 
-        _elementWrites?.RejectWrites();
+        _loaders.ElementWrites?.RejectWrites();
     }
 
     /// <summary>
