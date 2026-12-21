@@ -8,24 +8,24 @@ namespace Torpor.NHibernateReference.Inheritance;
 
 /// <summary>
 /// Empirical observations of NHibernate 5.7.1 table-per-hierarchy inheritance behavior for
-/// ADR-0034 Slice 0.
+/// ADR-0034 Slice 0 (both default <c>force=false</c> and <c>force=true</c> discriminators).
 /// </summary>
 [ClassDataSource<InheritanceDatabase>(Shared = SharedType.PerTestSession)]
 public sealed class InheritanceReference(InheritanceDatabase database)
 {
-    private async Task<(
+    private static async Task<(
         Guid AccountId,
         Guid CardId,
         Guid CreditCardId,
         Guid WireId
-    )> SeedGraphAsync()
+    )> SeedGraphAsync(ISessionFactory factory)
     {
         var accountId = Guid.NewGuid();
         var cardId = Guid.NewGuid();
         var creditCardId = Guid.NewGuid();
         var wireId = Guid.NewGuid();
 
-        using var session = database.Sessions.OpenSession();
+        using var session = factory.OpenSession();
         using var tx = session.BeginTransaction();
 
         var account = new Account { Id = accountId, Name = "Main" };
@@ -72,137 +72,191 @@ public sealed class InheritanceReference(InheritanceDatabase database)
     }
 
     [Test]
-    public async Task GetOtherSubColdSessionObservation()
+    public async Task GetOtherSubColdSessionDefaultAndForced()
     {
-        var (_, cardId, _, _) = await SeedGraphAsync();
-        var log = new StatementLog();
-
-        using var session = log.Open(database.Sessions);
-        try
+        var (_, defaultCardId, _, _) = await SeedGraphAsync(database.Sessions);
+        var defaultLog = new StatementLog();
+        using (var session = defaultLog.Open(database.Sessions))
         {
-            var result = session.Get<WirePayment>(cardId);
-            Console.WriteLine(
-                $"NH-INH Get<WirePayment>(cardId) cold => returned {(result is null ? "null" : result.GetType().Name)}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            try
+            {
+                var result = session.Get<WirePayment>(defaultCardId);
+                Console.WriteLine(
+                    $"NH-INH Get<WirePayment>(cardId) cold force=false => returned {(result is null ? "null" : result.GetType().Name)}; SQL={string.Join(" | ", defaultLog.Statements)}"
+                );
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"NH-INH Get<WirePayment>(cardId) cold force=false => threw {ex.GetType().FullName}: {ex.Message}; SQL={string.Join(" | ", defaultLog.Statements)}"
+                );
+            }
         }
-        catch (Exception ex)
+
+        var (_, forcedCardId, _, _) = await SeedGraphAsync(database.ForcedSessions);
+        var forcedLog = new StatementLog();
+        using (var session = forcedLog.Open(database.ForcedSessions))
         {
-            Console.WriteLine(
-                $"NH-INH Get<WirePayment>(cardId) cold => threw {ex.GetType().FullName}: {ex.Message}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            var result = session.Get<WirePayment>(forcedCardId);
+            await Assert.That(result).IsNull();
+            await Assert.That(forcedLog.Statements.Single()).Contains("payment_kind='wire'");
         }
     }
 
     [Test]
-    public async Task GetOtherSubWarmSessionObservation()
+    public async Task GetOtherSubWarmSessionDefaultAndForced()
     {
-        var (_, cardId, _, _) = await SeedGraphAsync();
-        var log = new StatementLog();
-
-        using var session = log.Open(database.Sessions);
-        var loaded = session.Get<Payment>(cardId);
-        await Assert.That(loaded).IsTypeOf<CardPayment>();
-
-        log.Clear();
-
-        try
+        var (_, defaultCardId, _, _) = await SeedGraphAsync(database.Sessions);
+        var defaultLog = new StatementLog();
+        using (var session = defaultLog.Open(database.Sessions))
         {
-            var result = session.Get<WirePayment>(cardId);
-            Console.WriteLine(
-                $"NH-INH Get<WirePayment>(cardId) warm => returned {(result is null ? "null" : result.GetType().Name)}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            var loaded = session.Get<Payment>(defaultCardId);
+            await Assert.That(loaded).IsTypeOf<CardPayment>();
+            defaultLog.Clear();
+
+            try
+            {
+                var result = session.Get<WirePayment>(defaultCardId);
+                Console.WriteLine(
+                    $"NH-INH Get<WirePayment>(cardId) warm force=false => returned {(result is null ? "null" : result.GetType().Name)}; SQL={string.Join(" | ", defaultLog.Statements)}"
+                );
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"NH-INH Get<WirePayment>(cardId) warm force=false => threw {ex.GetType().FullName}: {ex.Message}; SQL={string.Join(" | ", defaultLog.Statements)}"
+                );
+            }
         }
-        catch (Exception ex)
+
+        var (_, forcedCardId, _, _) = await SeedGraphAsync(database.ForcedSessions);
+        var forcedLog = new StatementLog();
+        using (var session = forcedLog.Open(database.ForcedSessions))
         {
-            Console.WriteLine(
-                $"NH-INH Get<WirePayment>(cardId) warm => threw {ex.GetType().FullName}: {ex.Message}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            var loaded = session.Get<Payment>(forcedCardId);
+            await Assert.That(loaded).IsTypeOf<CardPayment>();
+            forcedLog.Clear();
+
+            var result = session.Get<WirePayment>(forcedCardId);
+            await Assert.That(result).IsNull();
+            await Assert.That(forcedLog.Statements).IsEmpty();
         }
     }
 
     [Test]
     public async Task GetRootThenSubSharesIdentityWithSingleSelect()
     {
-        var (_, cardId, _, _) = await SeedGraphAsync();
+        var (_, cardId, _, _) = await SeedGraphAsync(database.Sessions);
         var log = new StatementLog();
 
         using var session = log.Open(database.Sessions);
         var root = session.Get<Payment>(cardId);
         var sub = session.Get<CardPayment>(cardId);
 
-        Console.WriteLine(
-            $"NH-INH Get<Payment> then Get<CardPayment> => same={ReferenceEquals(root, sub)}, sqlCount={log.Statements.Count}"
-        );
-
         await Assert.That(ReferenceEquals(root, sub)).IsTrue();
         await Assert.That(log.Statements.Count).IsEqualTo(1);
     }
 
     [Test]
-    public async Task RefreshAfterExternalDiscriminatorChangeObservation()
+    public async Task RefreshAfterExternalDiscriminatorChangeDefaultAndForced()
     {
-        var (_, cardId, _, _) = await SeedGraphAsync();
-
-        using var session = database.Sessions.OpenSession();
-        var card = session.Get<CardPayment>(cardId);
-        await Assert.That(card.LastFour).IsEqualTo("1111");
-
-        await database.ExecuteAsync(
-            $"UPDATE {PaymentMapping.PaymentTable} SET {PaymentMapping.DiscriminatorColumn} = 'wire', iban = 'DE00', last_four = NULL WHERE id = $1",
-            cardId
-        );
-
-        try
+        var (_, defaultCardId, _, _) = await SeedGraphAsync(database.Sessions);
+        var defaultLog = new StatementLog();
+        using (var session = defaultLog.Open(database.Sessions))
         {
+            var card = session.Get<CardPayment>(defaultCardId);
+            await database.ExecuteAsync(
+                $"UPDATE {PaymentVariant.Default.PaymentTable} SET {PaymentMapping.DiscriminatorColumn} = 'wire', iban = 'DE00', last_four = NULL, amount = 99 WHERE id = $1",
+                defaultCardId
+            );
+
+            defaultLog.Clear();
+            try
+            {
+                session.Refresh(card);
+                Console.WriteLine(
+                    $"NH-INH Refresh mismatch force=false => succeeded; runtimeType={card.GetType().Name}, lastFour={card.LastFour ?? "<null>"}, amount={card.Amount}; SQL={string.Join(" | ", defaultLog.Statements)}"
+                );
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"NH-INH Refresh mismatch force=false => threw {ex.GetType().FullName}: {ex.Message}; SQL={string.Join(" | ", defaultLog.Statements)}"
+                );
+            }
+        }
+
+        var (_, forcedCardId, _, _) = await SeedGraphAsync(database.ForcedSessions);
+        var forcedLog = new StatementLog();
+        using (var session = forcedLog.Open(database.ForcedSessions))
+        {
+            var card = session.Get<CardPayment>(forcedCardId);
+            await database.ExecuteAsync(
+                $"UPDATE {PaymentVariant.Forced.PaymentTable} SET {PaymentMapping.DiscriminatorColumn} = 'wire', iban = 'DE00', last_four = NULL, amount = 99 WHERE id = $1",
+                forcedCardId
+            );
+
+            forcedLog.Clear();
             session.Refresh(card);
             Console.WriteLine(
-                $"NH-INH Refresh discriminator mismatch => succeeded; runtimeType={card.GetType().Name}, lastFour={card.LastFour ?? "<null>"}, amount={card.Amount}"
+                $"NH-INH Refresh mismatch force=true => succeeded; runtimeType={card.GetType().Name}, lastFour={card.LastFour ?? "<null>"}, amount={card.Amount}; SQL={string.Join(" | ", forcedLog.Statements)}"
             );
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine(
-                $"NH-INH Refresh discriminator mismatch => threw {ex.GetType().FullName}: {ex.Message}"
-            );
+            await Assert.That(card.LastFour).IsEqualTo("1111");
+            await Assert.That(card.Amount).IsEqualTo(10m);
         }
     }
 
     [Test]
-    public async Task AddEntityWrongSubtypeRowObservation()
+    public async Task AddEntityWrongSubtypeRowDefaultAndForced()
     {
-        var (_, cardId, _, _) = await SeedGraphAsync();
-        var log = new StatementLog();
+        var (_, defaultCardId, _, _) = await SeedGraphAsync(database.Sessions);
+        var defaultLog = new StatementLog();
+        using (var session = defaultLog.Open(database.Sessions))
+        {
+            try
+            {
+                var rows = session
+                    .CreateSQLQuery(
+                        $"SELECT * FROM {PaymentVariant.Default.PaymentTable} WHERE id = :id"
+                    )
+                    .AddEntity(typeof(WirePayment))
+                    .SetParameter("id", defaultCardId)
+                    .List<WirePayment>();
 
-        using var session = log.Open(database.Sessions);
+                var first = rows.Single();
+                Console.WriteLine(
+                    $"NH-INH AddEntity<WirePayment> on card row force=false => count={rows.Count}, type={first.GetType().Name}, iban={first.Iban ?? "<null>"}, amount={first.Amount}"
+                );
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"NH-INH AddEntity<WirePayment> on card row force=false => threw {ex.GetType().FullName}: {ex.Message}"
+                );
+            }
+        }
 
-        try
+        var (_, forcedCardId, _, _) = await SeedGraphAsync(database.ForcedSessions);
+        using (var session = database.ForcedSessions.OpenSession())
         {
             var rows = session
-                .CreateSQLQuery($"SELECT * FROM {PaymentMapping.PaymentTable} WHERE id = :id")
+                .CreateSQLQuery(
+                    $"SELECT * FROM {PaymentVariant.Forced.PaymentTable} WHERE id = :id"
+                )
                 .AddEntity(typeof(WirePayment))
-                .SetParameter("id", cardId)
-                .List();
+                .SetParameter("id", forcedCardId)
+                .List<WirePayment>();
 
-            var summary = string.Join(
-                ", ",
-                rows.Cast<object?>().Select(r => r?.GetType().Name ?? "null")
-            );
-            Console.WriteLine(
-                $"NH-INH AddEntity<WirePayment> on card row => count={rows.Count}, types=[{summary}]"
-            );
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine(
-                $"NH-INH AddEntity<WirePayment> on card row => threw {ex.GetType().FullName}: {ex.Message}"
-            );
+            var first = rows.Single();
+            await Assert.That(first).IsTypeOf<WirePayment>();
+            await Assert.That(first.Iban).IsNull();
         }
     }
 
     [Test]
     public async Task QueryLeafConcreteIntermediateAndAbstractIntermediate()
     {
-        var (accountId, _, _, _) = await SeedGraphAsync();
+        var (accountId, _, _, _) = await SeedGraphAsync(database.Sessions);
         var log = new StatementLog();
 
         using var session = log.Open(database.Sessions);
@@ -233,25 +287,30 @@ public sealed class InheritanceReference(InheritanceDatabase database)
         var wires = session.Query<WirePayment>().Where(p => p.Account!.Id == accountId).ToList();
         var wiresSql = string.Join(" | ", log.Statements);
 
-        Console.WriteLine($"NH-INH Query<Payment> ({all.Count}): {allSql}");
-        Console.WriteLine($"NH-INH Query<ElectronicPayment> ({electronic.Count}): {electronicSql}");
-        Console.WriteLine($"NH-INH Query<CardPayment> ({cards.Count}): {cardsSql}");
+        Console.WriteLine($"NH-INH Query<Payment> force=false ({all.Count}): {allSql}");
         Console.WriteLine(
-            $"NH-INH Query<CreditCardPayment> ({creditCards.Count}): {creditCardsSql}"
+            $"NH-INH Query<ElectronicPayment> force=false ({electronic.Count}): {electronicSql}"
         );
-        Console.WriteLine($"NH-INH Query<WirePayment> ({wires.Count}): {wiresSql}");
+        Console.WriteLine($"NH-INH Query<CardPayment> force=false ({cards.Count}): {cardsSql}");
+        Console.WriteLine(
+            $"NH-INH Query<CreditCardPayment> force=false ({creditCards.Count}): {creditCardsSql}"
+        );
+        Console.WriteLine($"NH-INH Query<WirePayment> force=false ({wires.Count}): {wiresSql}");
 
         await Assert.That(all.Count).IsEqualTo(3);
         await Assert.That(electronic.Count).IsEqualTo(3);
         await Assert.That(cards.Count).IsEqualTo(2);
         await Assert.That(creditCards.Count).IsEqualTo(1);
         await Assert.That(wires.Count).IsEqualTo(1);
+        await Assert.That(cardsSql).Contains("in ('card', 'credit_card')");
+        await Assert.That(creditCardsSql).Contains("payment_kind='credit_card'");
+        await Assert.That(wiresSql).Contains("payment_kind='wire'");
     }
 
     [Test]
     public async Task PolymorphicOneToManyLoadsMixedAndSubtypeFilteredBags()
     {
-        var (accountId, _, _, _) = await SeedGraphAsync();
+        var (accountId, _, _, _) = await SeedGraphAsync(database.Sessions);
         var log = new StatementLog();
 
         using var session = log.Open(database.Sessions);
@@ -265,34 +324,38 @@ public sealed class InheritanceReference(InheritanceDatabase database)
         var cardTypes = account.CardPayments.Select(p => p.GetType().Name).Order().ToList();
         var cardSql = string.Join(" | ", log.Statements);
 
-        Console.WriteLine($"NH-INH OneToMany<Payment> ({string.Join(",", allTypes)}): {allSql}");
         Console.WriteLine(
-            $"NH-INH OneToMany<CardPayment> ({string.Join(",", cardTypes)}): {cardSql}"
+            $"NH-INH OneToMany<Payment> force=false ({string.Join(",", allTypes)}): {allSql}"
+        );
+        Console.WriteLine(
+            $"NH-INH OneToMany<CardPayment> force=false ({string.Join(",", cardTypes)}): {cardSql}"
         );
 
         await Assert.That(allTypes.Count).IsEqualTo(3);
         await Assert.That(cardTypes.Count).IsEqualTo(2);
+        await Assert.That(cardSql).Contains("in ('card', 'credit_card')");
     }
 
     [Test]
-    public async Task SchemaExportSubclassColumnNullabilityObservation()
+    public async Task SchemaExportSubclassColumnNullability()
     {
-        var nullability = await database.ColumnNullabilityAsync(PaymentMapping.PaymentTable);
-        foreach (var (column, isNullable) in nullability)
+        var defaultNullability = await database.ColumnNullabilityAsync(
+            PaymentVariant.Default.PaymentTable
+        );
+        var forcedNullability = await database.ColumnNullabilityAsync(
+            PaymentVariant.ForcedNotNull.PaymentTable
+        );
+
+        foreach (var (column, isNullable) in forcedNullability)
         {
-            Console.WriteLine($"NH-INH schema {column} => is_nullable={isNullable}");
+            Console.WriteLine($"NH-INH forcedNotNull schema {column} => is_nullable={isNullable}");
         }
 
-        var forcedDdl = PaymentMapping.GenerateDdl(
-            database.ConnectionString,
-            forceSubclassNotNull: true
-        );
-        var createPayments = forcedDdl.FirstOrDefault(s =>
-            s.Contains(PaymentMapping.PaymentTable, StringComparison.OrdinalIgnoreCase)
-        );
-        Console.WriteLine($"NH-INH forced NotNullable(true) DDL: {createPayments}");
-
-        await Assert.That(nullability[PaymentMapping.DiscriminatorColumn]).IsEqualTo("NO");
-        await Assert.That(nullability["amount"]).IsEqualTo("NO");
+        await Assert.That(defaultNullability[PaymentMapping.DiscriminatorColumn]).IsEqualTo("NO");
+        await Assert.That(defaultNullability["amount"]).IsEqualTo("NO");
+        await Assert.That(defaultNullability["provider"]).IsEqualTo("YES");
+        await Assert.That(defaultNullability["last_four"]).IsEqualTo("YES");
+        await Assert.That(defaultNullability["installments"]).IsEqualTo("YES");
+        await Assert.That(defaultNullability["iban"]).IsEqualTo("YES");
     }
 }

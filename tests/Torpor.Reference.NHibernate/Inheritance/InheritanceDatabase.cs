@@ -10,7 +10,7 @@ using TUnit.Core.Interfaces;
 namespace Torpor.NHibernateReference.Inheritance;
 
 /// <summary>
-/// A self-contained PostgreSQL container and NHibernate session factory for the ADR-0034
+/// A self-contained PostgreSQL container and NHibernate session factories for the ADR-0034
 /// table-per-hierarchy inheritance reference probes.
 /// </summary>
 public sealed class InheritanceDatabase : IAsyncInitializer, IAsyncDisposable
@@ -21,16 +21,15 @@ public sealed class InheritanceDatabase : IAsyncInitializer, IAsyncDisposable
 
     private NpgsqlDataSource? _dataSource;
     private ISessionFactory? _sessions;
-    private string? _connectionString;
+    private ISessionFactory? _forcedSessions;
 
-    /// <summary>Gets the NHibernate session factory for the payment hierarchy.</summary>
+    /// <summary>Gets the NHibernate session factory with default discriminator settings (<c>force=false</c>).</summary>
     public ISessionFactory Sessions =>
         _sessions ?? throw new InvalidOperationException("The database is not initialized.");
 
-    /// <summary>Gets the raw connection string for secondary configuration probes.</summary>
-    public string ConnectionString =>
-        _connectionString
-        ?? throw new InvalidOperationException("The database is not initialized.");
+    /// <summary>Gets the NHibernate session factory with <c>force=true</c> on the discriminator.</summary>
+    public ISessionFactory ForcedSessions =>
+        _forcedSessions ?? throw new InvalidOperationException("The database is not initialized.");
 
     private NpgsqlDataSource DataSource =>
         _dataSource ?? throw new InvalidOperationException("The database is not initialized.");
@@ -40,11 +39,19 @@ public sealed class InheritanceDatabase : IAsyncInitializer, IAsyncDisposable
     {
         await _container.StartAsync();
 
-        _connectionString = _container.GetConnectionString();
-        _dataSource = NpgsqlDataSource.Create(_connectionString);
+        var connectionString = _container.GetConnectionString();
+        _dataSource = NpgsqlDataSource.Create(connectionString);
 
-        PaymentMapping.ExportSchema(_connectionString);
-        _sessions = PaymentMapping.BuildSessionFactory(_connectionString);
+        PaymentMapping.ExportSchema(connectionString, PaymentVariant.Default);
+        _sessions = PaymentMapping.BuildSessionFactory(connectionString, PaymentVariant.Default);
+
+        PaymentMapping.ExportSchema(connectionString, PaymentVariant.Forced);
+        _forcedSessions = PaymentMapping.BuildSessionFactory(
+            connectionString,
+            PaymentVariant.Forced
+        );
+
+        PaymentMapping.ExportSchema(connectionString, PaymentVariant.ForcedNotNull);
     }
 
     /// <summary>Executes SQL outside NHibernate using positional parameters <c>$1</c>, <c>$2</c>...</summary>
@@ -86,24 +93,13 @@ public sealed class InheritanceDatabase : IAsyncInitializer, IAsyncDisposable
         return result;
     }
 
-    /// <summary>Reads a committed text column outside NHibernate.</summary>
-    public async Task<string?> TextColumnAsync(string table, string column, Guid id)
-    {
-        await using var command = DataSource.CreateCommand(
-            $"SELECT \"{column}\" FROM {table} WHERE id = $1"
-        );
-
-        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
-
-        return await command.ExecuteScalarAsync() as string;
-    }
-
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
         try
         {
             _sessions?.Dispose();
+            _forcedSessions?.Dispose();
 
             if (_dataSource is not null)
             {

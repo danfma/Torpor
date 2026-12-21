@@ -8,8 +8,8 @@ using TUnit.Assertions.Enums;
 namespace Torpor.NHibernateReference.ElementCollections;
 
 /// <summary>
-/// Empirical observations of NHibernate 5.7.1 scalar, enum, and component element-collection bag
-/// behavior for ADR-0036 Slice 2.
+/// Pins observed NHibernate 5.7.1 scalar, enum, and component element-collection bag behavior for
+/// ADR-0036 Slice 2.
 /// </summary>
 [ClassDataSource<ElementCollectionsDatabase>(Shared = SharedType.PerTestSession)]
 public sealed class ElementCollectionsReference(ElementCollectionsDatabase database)
@@ -47,20 +47,25 @@ public sealed class ElementCollectionsReference(ElementCollectionsDatabase datab
     }
 
     [Test]
-    public async Task SchemaExportShapeAndEnumStorageObservation()
+    public async Task SchemaExportShapeAndEnumStorage()
     {
         var v = WorkOrderVariant.Default;
 
-        foreach (var table in new[] { v.TagsTable, v.FlagsTable, v.AllocationsTable })
-        {
-            var cols = await database.ColumnsAsync(table);
-            var hasPk = await database.HasPrimaryKeyAsync(table);
-            var desc = string.Join(
-                ", ",
-                cols.Select(kv => $"{kv.Key}:{kv.Value.DataType}(nullable={kv.Value.IsNullable})")
-            );
-            Console.WriteLine($"NH-EC schema {table} (hasPK={hasPk}): {desc}");
-        }
+        var tags = await database.ColumnsAsync(v.TagsTable);
+        var flags = await database.ColumnsAsync(v.FlagsTable);
+        var allocations = await database.ColumnsAsync(v.AllocationsTable);
+
+        await Assert.That(await database.HasPrimaryKeyAsync(v.TagsTable)).IsFalse();
+        await Assert.That(await database.HasPrimaryKeyAsync(v.FlagsTable)).IsFalse();
+        await Assert.That(await database.HasPrimaryKeyAsync(v.AllocationsTable)).IsFalse();
+
+        await Assert.That(tags["work_order_id"].IsNullable).IsEqualTo("NO");
+        await Assert.That(tags["tag"].IsNullable).IsEqualTo("NO");
+        await Assert.That(flags["flag"].DataType).IsEqualTo("integer");
+        await Assert.That(flags["flag"].IsNullable).IsEqualTo("NO");
+        await Assert.That(allocations["account_code"].IsNullable).IsEqualTo("NO");
+        await Assert.That(allocations["amount"].IsNullable).IsEqualTo("NO");
+        await Assert.That(allocations["note"].IsNullable).IsEqualTo("YES");
     }
 
     [Test]
@@ -89,7 +94,6 @@ public sealed class ElementCollectionsReference(ElementCollectionsDatabase datab
 
         var log = new StatementLog();
 
-        // Scalar add on bag with duplicates
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
@@ -101,12 +105,16 @@ public sealed class ElementCollectionsReference(ElementCollectionsDatabase datab
             tx.Commit();
         }
 
-        Console.WriteLine($"NH-EC scalar add SQL: {string.Join(" | ", log.Statements)}");
+        var addUpdate = log.IndexOf("update", v.OrderTable);
+        var addDelete = log.IndexOf("delete", v.TagsTable);
+        var addInsert = log.IndexOf("insert into", v.TagsTable);
+        await Assert.That(addUpdate).IsGreaterThanOrEqualTo(0);
+        await Assert.That(addDelete).IsGreaterThan(addUpdate);
+        await Assert.That(addInsert).IsGreaterThan(addDelete);
         await Assert
             .That(await database.TagsAsync(v.TagsTable, id))
             .IsEquivalentTo(["a", "a", "b", "c"], CollectionOrdering.Matching);
 
-        // Scalar remove one duplicate
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
@@ -118,12 +126,14 @@ public sealed class ElementCollectionsReference(ElementCollectionsDatabase datab
             tx.Commit();
         }
 
-        Console.WriteLine($"NH-EC scalar remove dup SQL: {string.Join(" | ", log.Statements)}");
+        await Assert.That(log.IndexOf("delete", v.TagsTable)).IsGreaterThanOrEqualTo(0);
+        await Assert
+            .That(log.IndexOf("insert into", v.TagsTable))
+            .IsGreaterThan(log.IndexOf("delete", v.TagsTable));
         await Assert
             .That(await database.TagsAsync(v.TagsTable, id))
             .IsEquivalentTo(["a", "b", "c"], CollectionOrdering.Matching);
 
-        // Enum mutation
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
@@ -135,10 +145,12 @@ public sealed class ElementCollectionsReference(ElementCollectionsDatabase datab
             tx.Commit();
         }
 
-        Console.WriteLine($"NH-EC enum add SQL: {string.Join(" | ", log.Statements)}");
+        await Assert.That(log.IndexOf("delete", v.FlagsTable)).IsGreaterThanOrEqualTo(0);
+        await Assert
+            .That(log.IndexOf("insert into", v.FlagsTable))
+            .IsGreaterThan(log.IndexOf("delete", v.FlagsTable));
         await Assert.That(await database.RowCountAsync(v.FlagsTable, id)).IsEqualTo(3);
 
-        // Component element mutation (nullable leaf)
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
@@ -150,16 +162,21 @@ public sealed class ElementCollectionsReference(ElementCollectionsDatabase datab
             tx.Commit();
         }
 
-        Console.WriteLine($"NH-EC component edit SQL: {string.Join(" | ", log.Statements)}");
+        await Assert.That(log.IndexOf("update", v.OrderTable)).IsGreaterThanOrEqualTo(0);
+        await Assert
+            .That(log.IndexOf("delete", v.AllocationsTable))
+            .IsGreaterThan(log.IndexOf("update", v.OrderTable));
+        await Assert
+            .That(log.IndexOf("insert into", v.AllocationsTable))
+            .IsGreaterThan(log.IndexOf("delete", v.AllocationsTable));
     }
 
     [Test]
-    public async Task EmptyBagFlushAndNoOpMutationObservations()
+    public async Task EmptyBagFlushAndNoOpMutations()
     {
         var v = WorkOrderVariant.Default;
         var log = new StatementLog();
 
-        // New order with empty bags
         var emptyId = Guid.NewGuid();
         using (var session = log.Open(database.DefaultSessions))
         {
@@ -169,103 +186,95 @@ public sealed class ElementCollectionsReference(ElementCollectionsDatabase datab
             tx.Commit();
         }
 
-        Console.WriteLine($"NH-EC new empty flush SQL: {string.Join(" | ", log.Statements)}");
+        await Assert.That(log.Statements.Count).IsEqualTo(1);
+        await Assert.That(log.IndexOf("insert into", v.OrderTable)).IsEqualTo(0);
 
-        // Clear confirmed empty bag
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
             var order = session.Get<WorkOrder>(emptyId);
             _ = order.Tags.Count;
-            var before = order.Version;
             log.Clear();
             order.Tags.Clear();
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-EC clear already-empty: version {before} -> {order.Version}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(order.Version).IsEqualTo(1);
+            await Assert.That(log.Statements).IsEmpty();
         }
 
-        // Clear non-empty bag
         var nonEmptyId = SeedOrder(database.DefaultSessions, ["x", "y"], [], []);
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
             var order = session.Get<WorkOrder>(nonEmptyId);
             _ = order.Tags.Count;
-            var before = order.Version;
             log.Clear();
             order.Tags.Clear();
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-EC clear non-empty: version {before} -> {order.Version}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(order.Version).IsEqualTo(2);
+            await Assert.That(log.IndexOf("update", v.OrderTable)).IsEqualTo(0);
+            await Assert.That(log.IndexOf("delete", v.TagsTable)).IsEqualTo(1);
+            await Assert.That(log.IndexOf("insert into", v.TagsTable)).IsEqualTo(-1);
         }
 
         await Assert.That(await database.RowCountAsync(v.TagsTable, nonEmptyId)).IsEqualTo(0);
 
-        // Remove absent element
         var absentId = SeedOrder(database.DefaultSessions, ["x"], [], []);
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
             var order = session.Get<WorkOrder>(absentId);
             _ = order.Tags.Count;
-            var before = order.Version;
             log.Clear();
             var removed = order.Tags.Remove("missing");
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-EC remove absent (removed={removed}): version {before} -> {order.Version}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(removed).IsFalse();
+            await Assert.That(order.Version).IsEqualTo(1);
+            await Assert.That(log.Statements).IsEmpty();
         }
     }
 
     [Test]
-    public async Task OwnerVersionBumpUnloadedAddAndDeleteObservations()
+    public async Task OwnerVersionBumpUnloadedAddAndDelete()
     {
         var v = WorkOrderVariant.Default;
         var id = SeedOrder(database.DefaultSessions, ["one", "two"], [], []);
         var log = new StatementLog();
 
-        // Remove then re-add same element
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
             var order = session.Get<WorkOrder>(id);
             _ = order.Tags.Count;
-            var before = order.Version;
             log.Clear();
             order.Tags.Remove("one");
             order.Tags.Add("one");
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-EC remove+readd: version {before} -> {order.Version}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(order.Version).IsEqualTo(2);
+            await Assert.That(log.IndexOf("update", v.OrderTable)).IsEqualTo(0);
+            await Assert.That(log.IndexOf("delete", v.TagsTable)).IsEqualTo(1);
+            await Assert.That(log.IndexOf("insert into", v.TagsTable)).IsEqualTo(2);
         }
 
-        // Add on unloaded bag
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
             var order = session.Get<WorkOrder>(id);
             log.Clear();
             order.Tags.Add("three");
-            var initializedDuringAdd = NHibernateUtil.IsInitialized(order.Tags);
-            var addSql = string.Join(" | ", log.Statements);
+            await Assert.That(NHibernateUtil.IsInitialized(order.Tags)).IsTrue();
+            await Assert.That(log.IndexOf("select", v.TagsTable)).IsGreaterThanOrEqualTo(0);
             log.Clear();
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-EC unloaded add: initializedDuringAdd={initializedDuringAdd}; addSQL={addSql}; commitSQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(log.IndexOf("update", v.OrderTable)).IsEqualTo(0);
+            await Assert.That(log.IndexOf("delete", v.TagsTable)).IsEqualTo(1);
+            await Assert.That(log.IndexOf("insert into", v.TagsTable)).IsEqualTo(2);
         }
 
-        // Delete owner with uninitialized bags
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
@@ -274,26 +283,29 @@ public sealed class ElementCollectionsReference(ElementCollectionsDatabase datab
             session.Delete(order);
             tx.Commit();
 
-            Console.WriteLine($"NH-EC delete owner SQL: {string.Join(" | ", log.Statements)}");
+            await Assert.That(log.IndexOf("select", v.TagsTable)).IsEqualTo(-1);
+            await Assert.That(log.IndexOf("delete", v.TagsTable)).IsGreaterThanOrEqualTo(0);
+            await Assert
+                .That(log.IndexOf("delete", v.OrderTable))
+                .IsGreaterThan(log.IndexOf("delete", v.TagsTable));
         }
 
         await Assert.That(await database.RowCountAsync(v.TagsTable, id)).IsEqualTo(0);
 
-        // OptimisticLock(false) variant
         var noLockId = SeedOrder(database.NoOptLockSessions, ["a"], [], []);
         using (var session = log.Open(database.NoOptLockSessions))
         {
             using var tx = session.BeginTransaction();
             var order = session.Get<WorkOrder>(noLockId);
             _ = order.Tags.Count;
-            var before = order.Version;
             log.Clear();
             order.Tags.Add("b");
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-EC OptimisticLock(false) add: version {before} -> {order.Version}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(order.Version).IsEqualTo(1);
+            await Assert
+                .That(log.IndexOf("update", WorkOrderVariant.NoOptLock.OrderTable))
+                .IsEqualTo(-1);
         }
 
         await Assert

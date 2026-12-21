@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using NHibernate;
 using NHibernate.Cfg;
 using NHibernate.Dialect;
@@ -8,6 +7,35 @@ using NHibernate.Mapping.ByCode.Conformist;
 using NHibernate.Tool.hbm2ddl;
 
 namespace Torpor.NHibernateReference.Inheritance;
+
+public sealed record PaymentVariant(
+    string AccountTable,
+    string PaymentTable,
+    bool ForceDiscriminator,
+    bool ForceSubclassNotNull
+)
+{
+    public static readonly PaymentVariant Default = new(
+        "inh_accounts",
+        "inh_payments",
+        ForceDiscriminator: false,
+        ForceSubclassNotNull: false
+    );
+
+    public static readonly PaymentVariant Forced = new(
+        "inh_forced_accounts",
+        "inh_forced_payments",
+        ForceDiscriminator: true,
+        ForceSubclassNotNull: false
+    );
+
+    public static readonly PaymentVariant ForcedNotNull = new(
+        "inh_notnull_accounts",
+        "inh_notnull_payments",
+        ForceDiscriminator: false,
+        ForceSubclassNotNull: true
+    );
+}
 
 /// <summary>
 /// Maps the multi-level payment hierarchy via NHibernate 5.7.1 mapping-by-code
@@ -20,31 +48,18 @@ public static class PaymentMapping
     public const string DiscriminatorColumn = "payment_kind";
     public const string AccountForeignKey = "account_id";
 
-    public static void ExportSchema(string connectionString) =>
-        new SchemaExport(Configure(connectionString, forceSubclassNotNull: false)).Create(
+    public static void ExportSchema(string connectionString, PaymentVariant variant) =>
+        new SchemaExport(Configure(connectionString, variant)).Create(
             useStdOut: false,
             execute: true
         );
 
-    public static ISessionFactory BuildSessionFactory(string connectionString) =>
-        Configure(connectionString, forceSubclassNotNull: false).BuildSessionFactory();
-
-    public static IReadOnlyList<string> GenerateDdl(
+    public static ISessionFactory BuildSessionFactory(
         string connectionString,
-        bool forceSubclassNotNull
-    )
-    {
-        var statements = new List<string>();
+        PaymentVariant variant
+    ) => Configure(connectionString, variant).BuildSessionFactory();
 
-        new SchemaExport(Configure(connectionString, forceSubclassNotNull)).Create(
-            statements.Add,
-            execute: false
-        );
-
-        return statements;
-    }
-
-    private static Configuration Configure(string connectionString, bool forceSubclassNotNull)
+    private static Configuration Configure(string connectionString, PaymentVariant variant)
     {
         var configuration = new Configuration();
 
@@ -57,12 +72,12 @@ public static class PaymentMapping
 
         var mapper = new ModelMapper();
 
-        mapper.AddMapping<AccountMap>();
-        mapper.AddMapping<PaymentMap>();
-        mapper.AddMapping(new ElectronicPaymentMap(forceSubclassNotNull));
-        mapper.AddMapping(new CardPaymentMap(forceSubclassNotNull));
-        mapper.AddMapping(new CreditCardPaymentMap(forceSubclassNotNull));
-        mapper.AddMapping(new WirePaymentMap(forceSubclassNotNull));
+        mapper.AddMapping(new AccountMap(variant));
+        mapper.AddMapping(new PaymentMap(variant));
+        mapper.AddMapping(new ElectronicPaymentMap(variant.ForceSubclassNotNull));
+        mapper.AddMapping(new CardPaymentMap(variant.ForceSubclassNotNull));
+        mapper.AddMapping(new CreditCardPaymentMap(variant.ForceSubclassNotNull));
+        mapper.AddMapping(new WirePaymentMap(variant.ForceSubclassNotNull));
 
         configuration.AddMapping(mapper.CompileMappingForAllExplicitlyAddedEntities());
 
@@ -71,9 +86,9 @@ public static class PaymentMapping
 
     private sealed class AccountMap : ClassMapping<Account>
     {
-        public AccountMap()
+        public AccountMap(PaymentVariant variant)
         {
-            Table(AccountTable);
+            Table(variant.AccountTable);
             Lazy(false);
             Id(
                 x => x.Id,
@@ -114,9 +129,9 @@ public static class PaymentMapping
 
     private sealed class PaymentMap : ClassMapping<Payment>
     {
-        public PaymentMap()
+        public PaymentMap(PaymentVariant variant)
         {
-            Table(PaymentTable);
+            Table(variant.PaymentTable);
             Lazy(false);
             Id(
                 x => x.Id,
@@ -131,7 +146,7 @@ public static class PaymentMapping
                 d.Column(DiscriminatorColumn);
                 d.Type(NHibernateUtil.String);
                 d.NotNullable(true);
-                d.Force(true);
+                d.Force(variant.ForceDiscriminator);
             });
             Property(
                 x => x.Amount,

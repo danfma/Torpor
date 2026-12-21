@@ -2,13 +2,14 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using NHibernate;
+using NHibernate.Exceptions;
 using Npgsql;
 using Torpor.NHibernateReference.Baskets;
 
 namespace Torpor.NHibernateReference.ManyToMany;
 
 /// <summary>
-/// Empirical observations of NHibernate 5.7.1 many-to-many bag behavior for ADR-0035 Slice 1.
+/// Pins observed NHibernate 5.7.1 many-to-many bag behavior for ADR-0035 Slice 1.
 /// </summary>
 [ClassDataSource<ManyToManyDatabase>(Shared = SharedType.PerTestSession)]
 public sealed class ManyToManyReference(ManyToManyDatabase database)
@@ -55,7 +56,13 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             tx.Commit();
         }
 
-        Console.WriteLine($"NH-M2M owning insert SQL: {string.Join(" | ", log.Statements)}");
+        var insertCourse = log.IndexOf("insert into", variant.CourseTable);
+        var insertTag = log.IndexOf("insert into", variant.TagTable);
+        var insertJoin = log.IndexOf("insert into", variant.JoinTable);
+
+        await Assert.That(insertCourse).IsGreaterThanOrEqualTo(0);
+        await Assert.That(insertTag).IsGreaterThan(insertCourse);
+        await Assert.That(insertJoin).IsGreaterThan(insertTag);
         await Assert
             .That(await database.JoinRowCountAsync(variant.JoinTable, courseId))
             .IsEqualTo(1);
@@ -75,14 +82,20 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             tx.Commit();
         }
 
-        Console.WriteLine($"NH-M2M inverse-only SQL: {string.Join(" | ", log.Statements)}");
+        // NH 5.7.1 writes zero join rows from the inverse bag, yet still bumps the inverse
+        // entity's version because Bag.OptimisticLock defaults to true on both sides.
         await Assert
             .That(await database.JoinRowCountAsync(variant.JoinTable, invCourseId))
             .IsEqualTo(0);
+        await Assert.That(log.IndexOf("insert into", variant.JoinTable)).IsEqualTo(-1);
+        await Assert.That(log.IndexOf("update", variant.TagTable)).IsGreaterThanOrEqualTo(0);
+        await Assert
+            .That(await database.IntColumnAsync(variant.TagTable, "version", invTagId))
+            .IsEqualTo(2);
     }
 
     [Test]
-    public async Task DeletingOwnerRemovesJoinRowsAndOrderObservation()
+    public async Task DeletingOwnerRemovesJoinRowsWithoutLoadingBag()
     {
         var variant = CourseTagVariant.Default;
         var (courseId, tag1Id, _) = await SeedCourseWithTagsAsync(database.DefaultSessions);
@@ -99,7 +112,12 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             tx.Commit();
         }
 
-        Console.WriteLine($"NH-M2M delete owner SQL: {string.Join(" | ", log.Statements)}");
+        var deleteJoin = log.IndexOf("delete", variant.JoinTable);
+        var deleteCourse = log.IndexOf("delete", variant.CourseTable);
+
+        await Assert.That(log.IndexOf("select", variant.JoinTable)).IsEqualTo(-1);
+        await Assert.That(deleteJoin).IsGreaterThanOrEqualTo(0);
+        await Assert.That(deleteCourse).IsGreaterThan(deleteJoin);
         await Assert
             .That(await database.JoinRowCountAsync(variant.JoinTable, courseId))
             .IsEqualTo(0);
@@ -114,7 +132,7 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
         var (courseId, tag1Id, _) = await SeedCourseWithTagsAsync(database.DefaultSessions);
         var log = new StatementLog();
 
-        try
+        var ex = Assert.Throws<GenericADOException>(() =>
         {
             using var session = log.Open(database.DefaultSessions);
             using var tx = session.BeginTransaction();
@@ -122,19 +140,11 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             log.Clear();
             session.Delete(tag);
             tx.Commit();
+        });
 
-            Console.WriteLine(
-                $"NH-M2M delete inverse target => succeeded; SQL={string.Join(" | ", log.Statements)}"
-            );
-        }
-        catch (Exception ex)
-        {
-            var pg = ex.InnerException as PostgresException;
-            Console.WriteLine(
-                $"NH-M2M delete inverse target => threw {ex.GetType().FullName}; inner={pg?.GetType().Name}({pg?.SqlState}); SQL={string.Join(" | ", log.Statements)}"
-            );
-        }
-
+        var pg = ex.InnerException as PostgresException;
+        await Assert.That(pg?.SqlState).IsEqualTo("23503");
+        await Assert.That(log.IndexOf("delete", variant.JoinTable)).IsEqualTo(-1);
         await Assert.That(await database.RowExistsAsync(variant.TagTable, tag1Id)).IsTrue();
         await Assert
             .That(await database.JoinRowCountAsync(variant.JoinTable, courseId))
@@ -148,14 +158,12 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
         var (courseId, tag1Id, _) = await SeedCourseWithTagsAsync(database.DefaultSessions);
         var log = new StatementLog();
 
-        // Add on owning side
         var newTagId = Guid.NewGuid();
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
             var course = session.Get<Course>(courseId);
             _ = course.Tags.Count;
-            var initialVersion = course.Version;
             var newTag = new Tag { Id = newTagId, Name = "added" };
             session.Save(newTag);
 
@@ -163,59 +171,61 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             course.Tags.Add(newTag);
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-M2M owner add: memVersion {initialVersion} -> {course.Version}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(course.Version).IsEqualTo(2);
         }
 
-        var dbAfterAdd = await database.IntColumnAsync(variant.CourseTable, "version", courseId);
-        Console.WriteLine($"NH-M2M owner add: dbVersion={dbAfterAdd}");
+        // NH 5.7.1 inserts the new tag first, updates the course version next, then recreates
+        // the join bag (DELETE all + INSERT all).
+        var insertTag = log.IndexOf("insert into", variant.TagTable);
+        var updateCourse = log.IndexOf("update", variant.CourseTable);
+        var deleteJoin = log.IndexOf("delete", variant.JoinTable);
+        var insertJoin = log.IndexOf("insert into", variant.JoinTable);
 
-        // Remove on owning side
+        await Assert.That(insertTag).IsGreaterThanOrEqualTo(0);
+        await Assert.That(updateCourse).IsGreaterThan(insertTag);
+        await Assert.That(deleteJoin).IsGreaterThan(updateCourse);
+        await Assert.That(insertJoin).IsGreaterThan(deleteJoin);
+        await Assert
+            .That(await database.IntColumnAsync(variant.CourseTable, "version", courseId))
+            .IsEqualTo(2);
+
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
             var course = session.Get<Course>(courseId);
             var toRemove = course.Tags.First(t => t.Id == newTagId);
-            var before = course.Version;
 
             log.Clear();
             course.Tags.Remove(toRemove);
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-M2M owner remove: memVersion {before} -> {course.Version}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(course.Version).IsEqualTo(3);
         }
 
-        var dbAfterRemove = await database.IntColumnAsync(variant.CourseTable, "version", courseId);
-        Console.WriteLine($"NH-M2M owner remove: dbVersion={dbAfterRemove}");
+        await Assert
+            .That(await database.IntColumnAsync(variant.CourseTable, "version", courseId))
+            .IsEqualTo(3);
 
-        // Remove and re-add same tag on owning side
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
             var course = session.Get<Course>(courseId);
             var tag = course.Tags.First(t => t.Id == tag1Id);
-            var before = course.Version;
 
             log.Clear();
             course.Tags.Remove(tag);
             course.Tags.Add(tag);
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-M2M owner remove+readd: memVersion {before} -> {course.Version}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(course.Version).IsEqualTo(4);
         }
 
-        // Modify inverse side
+        // Modifying the inverse side still bumps Tag.Version in NH 5.7.1.
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
             var tag = session.Get<Tag>(tag1Id);
             _ = tag.Courses.Count;
-            var before = tag.Version;
             var extraCourse = new Course { Id = Guid.NewGuid(), Title = "Extra" };
             session.Save(extraCourse);
 
@@ -223,19 +233,16 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             tag.Courses.Add(extraCourse);
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-M2M inverse add: memVersion {before} -> {tag.Version}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(tag.Version).IsEqualTo(2);
+            await Assert.That(log.IndexOf("update", variant.TagTable)).IsGreaterThanOrEqualTo(0);
         }
 
-        // OptimisticLock(false) variant
         var (nlCourseId, _, _) = await SeedCourseWithTagsAsync(database.NoOptLockSessions);
         using (var session = log.Open(database.NoOptLockSessions))
         {
             using var tx = session.BeginTransaction();
             var course = session.Get<Course>(nlCourseId);
             _ = course.Tags.Count;
-            var before = course.Version;
             var extraTag = new Tag { Id = Guid.NewGuid(), Name = "nolock" };
             session.Save(extraTag);
 
@@ -243,9 +250,10 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             course.Tags.Add(extraTag);
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-M2M OptimisticLock(false) add: memVersion {before} -> {course.Version}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(course.Version).IsEqualTo(1);
+            await Assert
+                .That(log.IndexOf("update", CourseTagVariant.NoOptLock.CourseTable))
+                .IsEqualTo(-1);
         }
     }
 
@@ -253,8 +261,7 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
     public async Task DuplicateTargetsInBagWithAndWithoutPrimaryKey()
     {
         var defaultVariant = CourseTagVariant.Default;
-        var hasPk = await database.HasPrimaryKeyAsync(defaultVariant.JoinTable);
-        Console.WriteLine($"NH-M2M default SchemaExport join table has PK: {hasPk}");
+        await Assert.That(await database.HasPrimaryKeyAsync(defaultVariant.JoinTable)).IsFalse();
 
         var courseId = Guid.NewGuid();
         var tag1Id = Guid.NewGuid();
@@ -272,15 +279,10 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             tx.Commit();
         }
 
-        var countAfterDupInsert = await database.JoinRowCountAsync(
-            defaultVariant.JoinTable,
-            courseId
-        );
-        Console.WriteLine(
-            $"NH-M2M dup insert count={countAfterDupInsert}; SQL={string.Join(" | ", log.Statements)}"
-        );
+        await Assert
+            .That(await database.JoinRowCountAsync(defaultVariant.JoinTable, courseId))
+            .IsEqualTo(2);
 
-        // Add another tag to a loaded bag holding duplicates
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
@@ -294,12 +296,13 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             tx.Commit();
         }
 
-        var countAfterAdd = await database.JoinRowCountAsync(defaultVariant.JoinTable, courseId);
-        Console.WriteLine(
-            $"NH-M2M dup load+add count={countAfterAdd}; SQL={string.Join(" | ", log.Statements)}"
-        );
+        await Assert
+            .That(await database.JoinRowCountAsync(defaultVariant.JoinTable, courseId))
+            .IsEqualTo(3);
+        await Assert
+            .That(log.IndexOf("delete", defaultVariant.JoinTable))
+            .IsGreaterThanOrEqualTo(0);
 
-        // Remove one duplicate
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
@@ -311,16 +314,14 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             tx.Commit();
         }
 
-        var countAfterRemoveOne = await database.JoinRowCountAsync(
-            defaultVariant.JoinTable,
-            courseId
-        );
-        Console.WriteLine(
-            $"NH-M2M dup remove one count={countAfterRemoveOne}; SQL={string.Join(" | ", log.Statements)}"
-        );
+        await Assert
+            .That(await database.JoinRowCountAsync(defaultVariant.JoinTable, courseId))
+            .IsEqualTo(2);
+        await Assert
+            .That(log.IndexOf("delete", defaultVariant.JoinTable))
+            .IsGreaterThanOrEqualTo(0);
 
-        // Primary-keyed join table rejects duplicate insert
-        try
+        var ex = Assert.Throws<GenericADOException>(() =>
         {
             using var session = database.PrimaryKeySessions.OpenSession();
             using var tx = session.BeginTransaction();
@@ -330,25 +331,19 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
             course.Tags.Add(tag);
             session.Save(course);
             tx.Commit();
-            Console.WriteLine("NH-M2M pk dup insert => unexpectedly succeeded");
-        }
-        catch (Exception ex)
-        {
-            var pg = ex.InnerException as PostgresException;
-            Console.WriteLine(
-                $"NH-M2M pk dup insert => threw {ex.GetType().FullName}; inner={pg?.GetType().Name}({pg?.SqlState})"
-            );
-        }
+        });
+
+        var pg = ex.InnerException as PostgresException;
+        await Assert.That(pg?.SqlState).IsEqualTo("23505");
     }
 
     [Test]
-    public async Task UnloadedAddAndConcurrentJoinDeleteRowCheckObservations()
+    public async Task UnloadedAddLoadsBagAndConcurrentExternalDeleteSucceeds()
     {
         var variant = CourseTagVariant.Default;
         var (courseId, tag1Id, _) = await SeedCourseWithTagsAsync(database.DefaultSessions);
         var log = new StatementLog();
 
-        // Add on unloaded owning bag
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
@@ -358,15 +353,14 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
 
             log.Clear();
             course.Tags.Add(newTag);
-            var initializedAfterAdd = NHibernateUtil.IsInitialized(course.Tags);
+            await Assert.That(NHibernateUtil.IsInitialized(course.Tags)).IsTrue();
             tx.Commit();
 
-            Console.WriteLine(
-                $"NH-M2M unloaded add: initializedAfterAdd={initializedAfterAdd}; SQL={string.Join(" | ", log.Statements)}"
-            );
+            await Assert.That(log.IndexOf("select", variant.JoinTable)).IsGreaterThanOrEqualTo(0);
         }
 
-        // Concurrent external delete of one join row before owning bag removes it
+        // NH 5.7.1 replaces the bag with DELETE WHERE course_id = ? + INSERT, so an externally
+        // deleted join row does not raise StaleStateException.
         using (var session = log.Open(database.DefaultSessions))
         {
             using var tx = session.BeginTransaction();
@@ -381,20 +375,12 @@ public sealed class ManyToManyReference(ManyToManyDatabase database)
 
             log.Clear();
             course.Tags.Remove(toRemove);
+            tx.Commit();
 
-            try
-            {
-                tx.Commit();
-                Console.WriteLine(
-                    $"NH-M2M concurrent join delete => succeeded; SQL={string.Join(" | ", log.Statements)}"
-                );
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(
-                    $"NH-M2M concurrent join delete => threw {ex.GetType().FullName}: {ex.Message}; SQL={string.Join(" | ", log.Statements)}"
-                );
-            }
+            await Assert.That(log.IndexOf("delete", variant.JoinTable)).IsGreaterThanOrEqualTo(0);
+            await Assert
+                .That(log.Statements[log.IndexOf("delete", variant.JoinTable)])
+                .DoesNotContain("tag_id");
         }
     }
 }
