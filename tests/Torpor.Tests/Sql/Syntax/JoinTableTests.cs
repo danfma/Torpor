@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Syntax;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sql.Syntax;
 
@@ -115,7 +116,9 @@ public sealed class JoinTableTests
         );
 
         await Assert.That(join.HasSharedColumns).IsTrue();
-        await Assert.That(join.SharedOwnerIndices.ToArray()).IsEqualTo(new[] { 0, -1 });
+        await Assert
+            .That(join.SharedOwnerIndices.ToArray())
+            .IsEquivalentTo([0, -1], CollectionOrdering.Matching);
         await Assert
             .That(string.Join(", ", join.GroupColumns))
             .IsEqualTo("__torpor_owner_0, __torpor_owner_1, __torpor_owner_2");
