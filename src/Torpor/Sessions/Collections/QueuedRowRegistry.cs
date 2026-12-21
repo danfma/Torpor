@@ -10,6 +10,7 @@ namespace Torpor.Sessions.Collections;
 internal sealed class QueuedRowRegistry : IQueuedRowRegistry
 {
     private readonly Dictionary<Type, HashSet<IQueuedRowBag>> _byChildType = new();
+
     private readonly Dictionary<object, HashSet<IQueuedRowBag>> _byOwner = new(
         ReferenceEqualityComparer.Instance
     );
@@ -86,29 +87,17 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
         }
     }
 
-    /// <summary>
-    /// Removes every registered bag owned by <paramref name="owner"/> without changing each bag's
-    /// detached state, for an owner whose delete was accepted.
-    /// </summary>
-    public void UntrackOwnedBy(object owner)
-    {
-        if (!_byOwner.Remove(owner, out var owned))
-        {
-            return;
-        }
-
-        foreach (var bag in owned)
-        {
-            if (RemoveFromChildBucket(bag.ChildType, bag))
-            {
-                _count--;
-            }
-        }
-    }
-
-    /// <summary>Empties every bucket in O(entries).</summary>
+    /// <summary>Detaches every registered bag and empties every bucket in O(entries).</summary>
     public void Clear()
     {
+        foreach (var bucket in _byOwner.Values)
+        {
+            foreach (var bag in bucket)
+            {
+                bag.DetachFromRegistry();
+            }
+        }
+
         _byChildType.Clear();
         _byOwner.Clear();
         _count = 0;

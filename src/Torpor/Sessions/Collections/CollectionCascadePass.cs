@@ -138,6 +138,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     {
         if (members.Delete(entity))
         {
+            _trackers.DetachOwnedQueues(entity);
             members.CascadeForgotten(entity, this);
         }
     }
@@ -640,8 +641,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     {
         if ((loader.Cascade & Cascade.Remove) == 0)
         {
-            UntrackIfOwned(field, owner);
-
             return;
         }
 
@@ -649,8 +648,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         if (members is null)
         {
-            UntrackIfOwned(field, owner);
-
             return;
         }
 
@@ -672,17 +669,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
 
             DeleteMember(tracker, member);
-        }
-
-        UntrackIfOwned(field, owner);
-    }
-
-    private static void UntrackIfOwned<TChild>(IList<TChild> field, object owner)
-        where TChild : class
-    {
-        if (field is PersistentBag<TChild> bag && ReferenceEquals(bag.Owner, owner))
-        {
-            bag.UntrackQueuedWithRow();
         }
     }
 

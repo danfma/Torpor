@@ -8,4 +8,6 @@ internal interface IQueuedRowRegistry
 
     void Untrack<TChild>(IQueuedRowBag<TChild> bag)
         where TChild : class;
+
+    void DetachOwnedBy(object owner);
 }

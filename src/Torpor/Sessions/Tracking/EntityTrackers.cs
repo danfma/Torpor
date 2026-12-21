@@ -190,6 +190,9 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     IOwnerLinks<TChild>? ICascadeTrackers.ExistingOwnerLinksOf<TChild>() =>
         Existing(EntitySlot<TChild>.Index) as IOwnerLinks<TChild>;
 
+    void ICascadeTrackers.DetachOwnedQueues(object owner) =>
+        (_session as IQueuedRowRegistry)?.DetachOwnedBy(owner);
+
     /// <summary>Makes due the guard of a loaded, versioned owner whose collection changed (ADR-0024).</summary>
     /// <param name="owner">The owner.</param>
     /// <returns><see langword="true"/> if a tracker has it as a loaded entity with a version.</returns>

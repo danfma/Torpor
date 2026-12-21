@@ -95,8 +95,9 @@ Otherwise:
    the database.
 6. **Owner version guards (ADR-0024).** A guard lives only between a flush's cascade pass and its
    writes; `Evict` is refused in that window (Decision 5), so no guard is due when it runs. Evicting
-   a member does not change the membership of its owner's collection, so it makes no guard due
-   either. The evicted entry's flag is cleared with the rest.
+   a member makes no owner version guard due (removing a `WithRow` entry from an unloaded bag's
+   queue can only clear `modified`, never set it). The evicted entry's flag is cleared with the
+   rest.
 7. **Owner links (ADR-0019).** The evicted entry's link is cleared. A key-owned child that stays
    tracked while its owner is evicted (a child loaded by a query; children in the bag, and
    orphans removed from it, are evicted by item 4) keeps its link to the evicted owner,
@@ -129,7 +130,7 @@ instance is **an instance the session does not track**, indistinguishable from o
 | `Lock` (any mode but `None`), `Initialize(entity, association)` | refused: not tracked (unchanged behaviour) |
 | `Initialize(bag)` of one of its bags | refused with `ArgumentException` (Decision 2, item 3) |
 | reading an uninitialized bag of it | `LazyInitializationException` |
-| a member of a tracked owner's collection | as any untracked member: a modified `Persist` collection adds it as new (an `INSERT` that fails on the key while the row exists), and it is never deleted as an orphan, having no tracked row; exception: `Evict` removes from an unloaded bag's queue any entry marked `WithRow` (having `EntityStanding.Loaded` or `EntityStanding.Removed` when queued, rebaselined, or rebound), clearing `modified` if no `PostBaseline` entry remains and `!_holdsDomainMembers` (unless explicitly added again after eviction, which queues it as an untracked addition as above) |
+| a member of a tracked owner's collection | as any untracked member: a modified `Persist` collection adds it as new (an `INSERT` that fails on the key while the row exists), and it is never deleted as an orphan, having no tracked row; exception: `Evict` removes from an unloaded bag's queue any entry marked `WithRow` (having `EntityStanding.Loaded` or `EntityStanding.Removed` when queued, when `Rebaseline` ran while modified, or when `Rebound` evaluated `_items is null && !_holdsDomainMembers`), clearing `modified` if no `PostBaseline` entry remains and `!_holdsDomainMembers`; explicitly re-adding the instance after eviction queues it as an untracked addition as above |
 
 Refusals are kept where the session must know the instance (locks, initialization); everywhere
 else the documented untracked rules apply unchanged. The last row is a trap of evicting a member
@@ -181,11 +182,12 @@ pending change is discarded, a `Get` reads the current row, and the next flush w
 - `Evict` clears the entry's references (instance, snapshot, identifier, owner link) at once,
   detaches every registered unloaded bag owned by the entity (including replaced fields) and
   removes the evicted instance from every registered unloaded bag queue of its type via
-  `QueuedRowRegistry` (`_byChildType` and `_byOwner`, O(1) track/untrack/clear), and takes the
-  evicted bags out of the cascade pass's leftovers of a failed flush. Bags unregister on `Fill`,
-  `Accepted`, `Detach`, `AdoptAdded` (domain-held), `Rebaseline` clearing the last `WithRow`,
-  `RemoveEvictedWithRow` removing the last `WithRow`, `CancelMembers`, accepted owner delete, and
-  `Clear` (which clears `QueuedRowRegistry` before `_trackers.Clear()`). Nothing else in the
+  `QueuedRowRegistry` (`_byChildType` and `_byOwner`, O(1) track/untrack, O(entries) clear), and
+  takes the evicted bags out of the cascade pass's leftovers of a failed flush. Bags unregister on
+  `Fill`, `Accepted`, `Detach`, `AdoptAdded` (domain-held), `Rebaseline` clearing the last
+  `WithRow`, `RemoveEvictedWithRow` removing the last `WithRow`, `DetachOwnedBy` on accepted owner
+  delete and forgotten `New` owner (including replaced bags), and `Clear` (which detaches
+  registered bags and clears `QueuedRowRegistry` before `_trackers.Clear()`). Nothing else in the
   session refers to an entity: the loaders hold no per-entity state, the owner-guard list is
   emptied at the end of every flush, and `CollectionCascadePass.Rejected()` leaves `_touched`
   leftovers until `Accepted()`, `Clear()`, or the next `Begin()`.

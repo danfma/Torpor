@@ -869,8 +869,9 @@ reference is the explicit `Unloaded(key)` state.
     `ISession.Initialize(bag)` / `InitializeAsync(bag)` throws `ArgumentException` ("belongs to
     another session"); `ISession.Initialize(owner, association)` throws `ArgumentException`
     (the owner is not tracked); `ISession.Add(owner)` rebinds the collection through
-    `AdoptAdded`, `Adopt` and `Rebound` into a new writable bag of that `ISession` over a copy of
-    the fetched members (`Modified = true`, no snapshot), inserting `owner` as new (and cascading
+    `AdoptAdded`, `Reuse` (or `Wrap`) and `Rebound` into a new writable bag of that `ISession`
+    over a copy of the fetched members (`Modified = true`, no snapshot), inserting `owner` as new
+    (and cascading
     `Persist` along persisting edges); and `ISession.Delete(owner)` runs `AdoptUnseen`, replacing
     it with an uninitialized bag of that `ISession` so a `Cascade.Remove` flush loads children from
     the database by the owner's key and deletes them, never deleting untracked fetched instances

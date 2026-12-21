@@ -1182,7 +1182,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         _entries.Forget(index);
         _links.Clear(index);
         ForgetReturnedVersion(index);
-        eviction.DetachOwnedQueues(entity);
+
+        if (_hasCollections)
+        {
+            eviction.DetachOwnedQueues(entity);
+        }
+
         eviction.RemoveFromUnloadedQueues(entity);
 
         if (_hasCollections)
@@ -1821,7 +1826,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 case EntryState.Deleting:
                     if (_hasCollections && queuedRows is not null)
                     {
-                        queuedRows.UntrackOwnedBy(_entries.EntityAt(index));
+                        queuedRows.DetachOwnedBy(_entries.EntityAt(index));
                     }
 
                     _entries.Forget(index);

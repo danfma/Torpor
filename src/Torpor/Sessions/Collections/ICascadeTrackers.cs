@@ -55,4 +55,7 @@ internal interface ICascadeTrackers
     /// <summary>Runs a write round without inspection's per-entry visitor callbacks.</summary>
     void CascadeCollections(CollectionCascadePass pass) =>
         CascadeCollections((ICollectionVisitor)pass);
+
+    /// <summary>Detaches and unregisters every queued-with-row bag owned by <paramref name="owner"/>.</summary>
+    void DetachOwnedQueues(object owner) { }
 }

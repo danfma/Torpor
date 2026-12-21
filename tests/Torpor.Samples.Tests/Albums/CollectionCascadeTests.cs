@@ -1865,7 +1865,7 @@ public sealed class CollectionCascadeTests
         scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
 
         await using var session = scenario.Factory.OpenSession();
-        var reference = QueueDeleteOwnerAndFlush(session, guestId);
+        var (reference, guest) = QueueDeleteOwnerAndFlush(session, guestId);
 
         for (var attempt = 0; attempt < 5 && reference.IsAlive; attempt++)
         {
@@ -1875,24 +1875,27 @@ public sealed class CollectionCascadeTests
         }
 
         await Assert.That(reference.IsAlive).IsFalse();
+        await Assert.That(session.Contains(guest)).IsTrue();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference QueueDeleteOwnerAndFlush(ISession session, Guid guestId)
+    private static (WeakReference Owner, Guest Guest) QueueDeleteOwnerAndFlush(
+        ISession session,
+        Guid guestId
+    )
     {
         var album = session.Get<Album, Guid>(AlbumId)!;
         var guest = session.Get<Guest, Guid>(guestId)!;
 
-        album.AddGuest(guest);
+        album.AddGuestToTheCollectionOnly(guest);
         session.Delete(album);
         session.Flush();
-        session.Evict(guest);
 
-        return new WeakReference(album);
+        return (new WeakReference(album), guest);
     }
 
     [Test]
-    public async Task CancellingANewOwnerWithAnUnloadedReboundBagReleasesItsQueuedMember()
+    public async Task CancellingANewOwnerWithAnUnloadedReboundBagReleasesItsQueuedOwner()
     {
         var firstScenario = Open();
         var secondScenario = Open();
@@ -1904,7 +1907,7 @@ public sealed class CollectionCascadeTests
         using var first = firstScenario.Factory.OpenSession();
 
         await using var second = secondScenario.Factory.OpenSession();
-        var reference = RebindCancelAndDropOwner(first, second, guestId);
+        var (reference, guest) = RebindCancelAndDropOwner(first, second, guestId);
 
         for (var attempt = 0; attempt < 5 && reference.IsAlive; attempt++)
         {
@@ -1914,10 +1917,11 @@ public sealed class CollectionCascadeTests
         }
 
         await Assert.That(reference.IsAlive).IsFalse();
+        await Assert.That(second.Contains(guest)).IsTrue();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference RebindCancelAndDropOwner(
+    private static (WeakReference Owner, Guest Guest) RebindCancelAndDropOwner(
         ISession first,
         ISession second,
         Guid guestId
@@ -1931,10 +1935,201 @@ public sealed class CollectionCascadeTests
         var guest = second.Get<Guest, Guid>(guestId)!;
 
         second.Add(album);
-        album.AddGuest(guest);
+        album.AddGuestToTheCollectionOnly(guest);
         second.Delete(album);
-        second.Evict(guest);
 
-        return new WeakReference(album);
+        return (new WeakReference(album), guest);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingANewOwnerThenReAddingItAndEvictingAMemberRemovesItFromTheQueue(
+        SessionApi api
+    )
+    {
+        var firstScenario = Open();
+        var secondScenario = Open();
+        var markId = Id(1);
+
+        firstScenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Late night"));
+        secondScenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+
+        using var first = firstScenario.Factory.OpenSession();
+        var playlist = (await first.Get<Playlist, Guid>(api, PlaylistId))!;
+
+        first.Dispose();
+
+        await using var second = secondScenario.Factory.OpenSession();
+        var mark = (await second.Get<Bookmark, Guid>(api, markId))!;
+
+        second.Add(playlist);
+        playlist.AddBookmark(mark);
+        second.Delete(playlist);
+        second.Add(playlist);
+        second.Evict(mark);
+
+        secondScenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+        await second.Initialize(api, playlist.Bookmarks);
+
+        await Assert.That(playlist.Bookmarks).Count().IsEqualTo(1);
+        await Assert.That(playlist.Bookmarks.Single()).IsNotSameReferenceAs(mark);
+
+        await second.Flush(api);
+
+        await Assert
+            .That(
+                Written(secondScenario)
+                    .SequenceEqual(["INSERT INTO \"playlists\" (\"id\", \"name\") VALUES ($1, $2)"])
+            )
+            .IsTrue();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAnOwnerWithoutCascadeRemoveThenFlushingReAddingAndEvictingAMemberRemovesIt(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+        var guestId = Id(1);
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(GuestRow(guestId, "Coltrane", AlbumId));
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = (await session.Get<Album, Guid>(api, AlbumId))!;
+        var guest = (await session.Get<Guest, Guid>(api, guestId))!;
+
+        album.AddGuestToTheCollectionOnly(guest);
+        session.Delete(album);
+        await session.Flush(api);
+
+        session.Add(album);
+        session.Evict(guest);
+
+        scenario.Database.ReturnsRow(GuestRow(guestId, "Coltrane", AlbumId));
+        await session.Initialize(api, album.Guests);
+
+        await Assert.That(album.Guests).Count().IsEqualTo(1);
+        await Assert.That(album.Guests.Single()).IsNotSameReferenceAs(guest);
+    }
+
+    [Test]
+    public async Task CancellingANewOwnerWithAReplacedUnloadedQueuedBagReleasesAndDetachesIt()
+    {
+        var firstScenario = Open();
+        var secondScenario = Open();
+        var trackId = Id(1);
+
+        firstScenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        secondScenario.Database.ReturnsRow(TrackRow(trackId, "So What", AlbumId));
+
+        using var first = firstScenario.Factory.OpenSession();
+
+        await using var second = secondScenario.Factory.OpenSession();
+        var reference = RebindReplaceAndCancelNewOwner(first, second, trackId);
+
+        for (var attempt = 0; attempt < 5 && reference.IsAlive; attempt++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+
+        await Assert.That(reference.IsAlive).IsFalse();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference RebindReplaceAndCancelNewOwner(
+        ISession first,
+        ISession second,
+        Guid trackId
+    )
+    {
+        var album = first.Get<Album, Guid>(AlbumId)!;
+
+        first.Clear();
+        first.Dispose();
+
+        var track = second.Get<Track, Guid>(trackId)!;
+
+        second.Add(album);
+        album.AddTrackToTheCollectionOnly(track);
+
+        var replaced = album.TrackList;
+
+        album.ReplaceTracks([]);
+        second.Delete(album);
+
+        // Touching the replaced bag must throw because cancelling the New owner detached it.
+        Assert.Throws<LazyInitializationException>(() => _ = replaced.Count);
+
+        return new WeakReference(replaced);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAnOwnerWhoseFieldWasReassignedToAnotherSessionsBagLeavesTheOtherSessionRegistered(
+        SessionApi api
+    )
+    {
+        var originScenario = Open();
+        var firstScenario = Open();
+        var secondScenario = Open();
+        var trackId = Id(1);
+
+        originScenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        firstScenario.Database.ReturnsRow(TrackRow(trackId, "So What", AlbumId));
+
+        using var origin = originScenario.Factory.OpenSession();
+        var album = (await origin.Get<Album, Guid>(api, AlbumId))!;
+
+        origin.Dispose();
+
+        await using var second = secondScenario.Factory.OpenSession();
+        await using var first = firstScenario.Factory.OpenSession();
+        var track = (await first.Get<Track, Guid>(api, trackId))!;
+
+        second.Add(album);
+        first.Add(album);
+        album.AddTrackToTheCollectionOnly(track);
+
+        // Deleting the New owner in second must not untrack first's bag from first's registry.
+        second.Delete(album);
+        first.Evict(track);
+
+        firstScenario.Database.ReturnsRow(TrackRow(trackId, "So What", AlbumId));
+        await first.Initialize(api, album.Tracks);
+
+        await Assert.That(album.Tracks).Count().IsEqualTo(1);
+        await Assert.That(album.Tracks.Single()).IsNotSameReferenceAs(track);
+    }
+
+    [Test]
+    public async Task ClearingSessionDetachesAReplacedUnloadedBagStillHeldByTheCaller()
+    {
+        var scenario = Open();
+        var trackId = Id(1);
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(TrackRow(trackId, "So What", AlbumId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+        var track = session.Get<Track, Guid>(trackId)!;
+
+        album.AddTrack(track);
+
+        var replaced = album.TrackList;
+
+        album.ReplaceTracks([]);
+        session.Clear();
+
+        Assert.Throws<LazyInitializationException>(() => _ = replaced.Count);
     }
 }

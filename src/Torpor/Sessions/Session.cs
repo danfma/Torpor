@@ -1288,6 +1288,8 @@ internal sealed class Session
 
     void IQueuedRowRegistry.Untrack<TChild>(IQueuedRowBag<TChild> bag) => _queuedRows?.Untrack(bag);
 
+    void IQueuedRowRegistry.DetachOwnedBy(object owner) => _queuedRows?.DetachOwnedBy(owner);
+
     ValueTask<List<TChild>> ICollectionSource.ReadChildrenAsync<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,

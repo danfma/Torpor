@@ -711,4 +711,70 @@ public sealed class PersistentBagUnwrittenTests
         await Assert.That(added.IsInitialized).IsTrue();
         await Assert.That(added.Count).IsEqualTo(1);
     }
+
+    [Test]
+    public async Task ReboundPreservesPerEntryPostBaselineFlagWhenForcedFlagIsFalse()
+    {
+        var unwritten = new Member(1);
+        var loadedInSecond = new Member(2);
+        var owner = new Owner();
+        var firstLoader = new StandingLoader(Cascade.Persist);
+        var secondLoader = new StandingLoader(Cascade.Persist);
+
+        var original = new PersistentBag<Member>(owner, firstLoader, items: null, modified: false);
+
+        original.Add(unwritten);
+        original.Rebaseline();
+        original.Add(loadedInSecond);
+
+        IList<Member> field = original;
+
+        secondLoader.Track(loadedInSecond, EntityStanding.Loaded);
+
+        var rebound = PersistentBag<Member>.Adopt(ref field, owner, secondLoader);
+
+        await Assert.That(rebound.Modified).IsTrue();
+        await Assert.That(secondLoader.TrackedBagCount).IsEqualTo(1);
+
+        secondLoader.Evict(loadedInSecond);
+
+        await Assert.That(secondLoader.TrackedBagCount).IsEqualTo(0);
+        await Assert.That(rebound.Modified).IsFalse();
+    }
+
+    [Test]
+    public async Task ReboundDropsNewlyWithRowMemberFromSnapshotAndUnwrittenCount()
+    {
+        var promoted = new Member(1);
+        var fresh = new Member(1);
+        var owner = new Owner();
+        var firstLoader = new StandingLoader(Cascade.Persist);
+        var secondLoader = new StandingLoader(Cascade.Persist);
+
+        var original = new PersistentBag<Member>(owner, firstLoader, items: null, modified: false);
+
+        original.Add(promoted);
+        original.Rebaseline();
+
+        await Assert.That(original.HoldsUnwritten).IsTrue();
+        await Assert.That(original.IsUnwritten(promoted)).IsTrue();
+
+        IList<Member> field = original;
+
+        secondLoader.Track(promoted, EntityStanding.Loaded);
+
+        var rebound = PersistentBag<Member>.Adopt(ref field, owner, secondLoader);
+
+        await Assert.That(rebound.HoldsUnwritten).IsFalse();
+        await Assert.That(rebound.IsUnwritten(promoted)).IsFalse();
+        await Assert.That(secondLoader.TrackedBagCount).IsEqualTo(1);
+
+        secondLoader.Evict(promoted);
+        ((IPersistentCollection)rebound).Accepted();
+        rebound.FillLoaded([fresh]);
+
+        await Assert.That(secondLoader.TrackedBagCount).IsEqualTo(0);
+        await Assert.That(rebound.Count).IsEqualTo(1);
+        await Assert.That(rebound[0]).IsSameReferenceAs(fresh);
+    }
 }

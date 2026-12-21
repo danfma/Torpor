@@ -264,6 +264,11 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     /// </summary>
     internal void Detach()
     {
+        if (_detached)
+        {
+            return;
+        }
+
         _detached = true;
         UntrackQueuedWithRow();
     }
@@ -407,9 +412,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     /// Decision 3).
     /// </summary>
     /// <param name="member">The evicted entity that had a row.</param>
-    void IQueuedRowBag<T>.RemoveEvictedWithRow(T member) => RemoveEvictedWithRow(member);
-
-    internal void RemoveEvictedWithRow(T member)
+    void IQueuedRowBag<T>.RemoveEvictedWithRow(T member)
     {
         if (
             _detached
@@ -644,10 +647,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
 
         if (_queued is { } queued)
         {
-            if (queued.HasAnyWithRow)
-            {
-                _loader.UntrackQueuedWithRow(this);
-            }
+            UntrackQueuedWithRow();
 
             foreach (var added in queued)
             {
@@ -693,9 +693,18 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
         if (_queued is { } queued)
         {
             var evaluateRows = _items is null && !_holdsDomainMembers;
-            var cloned = queued.CloneForRebound(evaluateRows ? loader : null, modified);
+            var cloned = queued.CloneForRebound(
+                evaluateRows ? loader : null,
+                forcePostBaseline || fromLoadedReadOnly,
+                out var promotedWithRow
+            );
 
             rebound._queued = cloned;
+
+            if (promotedWithRow is not null && rebound._unwrittenCount > 0)
+            {
+                rebound.DropFromUnwritten(promotedWithRow);
+            }
 
             if (cloned.HasAnyWithRow)
             {
@@ -704,6 +713,35 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
         }
 
         return rebound;
+    }
+
+    private void DropFromUnwritten(List<T> promotedWithRow)
+    {
+        var seen = Snapshot();
+        List<T>? remaining = null;
+
+        foreach (var member in Unwritten())
+        {
+            if (!ContainsInstance(promotedWithRow, member))
+            {
+                (remaining ??= []).Add(member);
+            }
+        }
+
+        var kept = remaining?.ToArray();
+
+        if (seen.IsEmpty)
+        {
+            Keep(kept, kept);
+        }
+        else if (kept is null)
+        {
+            Keep(seen.ToArray(), unwritten: null);
+        }
+        else
+        {
+            Keep([.. seen, .. kept], kept);
+        }
     }
 
     /// <summary>
@@ -775,6 +813,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
             bag.UntrackQueuedWithRow();
             bag._items = new List<T>(bag._queued ?? (IEnumerable<T>)[]);
             bag._queued = null;
+            bag._holdsDomainMembers = false;
             bag._modified = true;
         }
 
@@ -1135,9 +1174,15 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
             return removed;
         }
 
-        public QueuedItems CloneForRebound(CollectionLoader<T>? loader, bool postBaseline)
+        public QueuedItems CloneForRebound(
+            CollectionLoader<T>? loader,
+            bool forcePostBaseline,
+            out List<T>? promotedWithRow
+        )
         {
             var clone = new QueuedItems(_items.Count);
+
+            promotedWithRow = null;
 
             for (var index = 0; index < _items.Count; index++)
             {
@@ -1147,6 +1192,14 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
                     loader is not null
                     && item is not null
                     && IsRowStanding(loader.StandingOf(item));
+
+                if (withRow)
+                {
+                    (promotedWithRow ??= []).Add(item!);
+                }
+
+                var postBaseline =
+                    forcePostBaseline || (_flags[index] & QueuedEntryFlags.PostBaseline) != 0;
 
                 clone.AddEntry(item!, withRow, postBaseline);
             }
