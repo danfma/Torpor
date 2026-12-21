@@ -1,6 +1,6 @@
 # ADR-0034: Table-per-hierarchy inheritance
 
-- **Status:** Proposed (R2 — revised after R1 review)
+- **Status:** Accepted (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** [#93](https://github.com/danfma/torpor/issues/93) (milestone `Mapping breadth`)
 - **Diagnostics:** `TORP0150` to `TORP0169` (reserved; `TORP0150`–`TORP0165` assigned in this ADR,
@@ -30,9 +30,9 @@
   [ADR-0032](0032-read-only-entities.md) (read-only entities and `Mutable(false)`),
   [ADR-0033](0033-stateless-session.md) (stateless session and slice `#142` `unnest` updates).
 - **Evidence:** the code at `72d3fbb` (`origin/main` on branch `docs/93-tph-inheritance-adr`).
-  NHibernate behaviour mentioned below is **documented** from NHibernate mapping-by-code unless
-  explicitly marked **to be pinned** by Slice 0 reference tests in
-  `tests/Torpor.Reference.NHibernate/Inheritance/`.
+  NHibernate 5.7.1 behaviours marked **pinned** below are verified by executable PostgreSQL probes
+  in `tests/Torpor.Reference.NHibernate/Inheritance/` (`InheritanceReference.cs` and
+  `PaymentMapping.cs`).
 
 ## Context
 
@@ -255,16 +255,16 @@ public sealed class WirePaymentMapping : SubclassMapping<WirePayment>
   recognize `SubclassMapping` alongside `ClassMapping` so subclass mappings are discovered and
   their backing fields participate in unused-field suppression. Like `rejected` in
   `MappingPipeline.cs:L70-L78`, a rejected root `ClassMapping<TRoot>` stays in a `rejectedRoots`
-  set passed into `ResolveHierarchies`, suppressing cascading `TORP0150`/`TORP0151` on its
-  subclasses.
+  set collected inside `HierarchyResolver.ResolveAll`, suppressing cascading
+  `TORP0150`/`TORP0151` on its subclasses.
 - **Incremental caching equality:** `SubclassMap` is a value-equal record containing only
-  strings, primitives, enums, and `EquatableArray` — zero `Location` or Roslyn `ISymbol`
-  references. Editing `WirePaymentMapping` re-reads only `WirePaymentMapping` (siblings stay
-  cached in `ReadMappings`). Note that because canonical subtype ordering groups columns by
-  metadata name, adding or removing a column in `WirePaymentMapping` can shift ordinals of
-  later-ordered sibling subtypes and re-emit their `<SubStem>Columns`; editing the root
-  `PaymentMapping` re-emits every `<SubStem>Columns` because inherited columns are re-emitted on
-  each.
+  strings, primitives, enums, `EquatableArray`, and value-equal mapping records (including
+  `SourceSpan?`) — zero `Location` or Roslyn `ISymbol` references. Editing `WirePaymentMapping`
+  re-reads only `WirePaymentMapping` (siblings stay cached in `ReadMappings`). Note that because
+  canonical subtype ordering groups columns by metadata name, adding or removing a column in
+  `WirePaymentMapping` can shift ordinals of later-ordered sibling subtypes and re-emit their
+  `<SubStem>Columns`; editing the root `PaymentMapping` re-emits every `<SubStem>Columns` because
+  inherited columns are re-emitted on each.
 - **Discriminator column is persistence-only (shadow column):** it is not mapped to a CLR field
   or property on `TRoot`, holds no snapshot slot, and is never mutated. The CLR runtime type is
   already the discriminator in memory; storing a second copy would risk disagreement (the same
@@ -410,7 +410,9 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   read.
 - **`Refresh(entity, reader, columns)`:** reads the discriminator and verifies it equals the
   constant for `TypeTagOf(entity)`. A mismatch throws `WrongClassException` (an external writer
-  mutated the immutable discriminator; NHibernate behaviour **to be pinned** in Slice 0).
+  mutated the immutable discriminator; NHibernate 5.7.1 instead filters by discriminator and
+  leaves the instance unchanged — **pinned** in
+  `InheritanceReference.RefreshAfterExternalDiscriminatorChangeLeavesInstanceUnchanged`).
   Otherwise refreshes root members plus that concrete type's chain only.
 - **`Capture(entity)` and `Changes(entity, in snapshot)`:** switch on runtime type
   **most-derived first**, capturing/comparing only root members plus that subtype's chain.
@@ -648,8 +650,12 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
     on `IStatelessSession`).
   - `AddEntity<TSub>()` requires the discriminator column in the result set, checks the
     discriminator **before** mutating tracker state, and throws `WrongClassException` if any
-    returned row's discriminator is not in `TSub`'s concrete subtree (NHibernate behaviour **to be
-    pinned** in Slice 0). It never silently drops rows.
+    returned row's discriminator is not in `TSub`'s concrete subtree (NHibernate 5.7.1 instead
+    hydrates the requested subtype with `null` sibling columns when cold, and throws
+    `WrongClassException` when warm with a different subtype tracked for both `force=false` and
+    `force=true` — **pinned** in
+    `InheritanceReference.AddEntityWrongSubtypeRowHydratesRequestedSubtypeWhenCold` and
+    `AddEntityWrongSubtypeRowThrowsWrongClassWhenWarm`). It never silently drops rows.
   - `<RootStem>Columns.All()` / `All(alias)` and `<SubStem>Columns.All()` / `All(alias)` emit
     the full root shape column list in v1 (see Question 9).
 - **`IStatelessSession.Query<T>()` and `AddEntity<T>()`:** apply the exact same parameterized
@@ -657,20 +663,21 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 
 ### 6. NHibernate comparison and deviations
 
-| Area | NHibernate mapping-by-code | Torpor ADR-0034 | Reason for deviation |
+| Area | NHibernate 5.7.1 mapping-by-code | Torpor ADR-0034 | Reason for deviation |
 |---|---|---|---|
-| Root discriminator | `Discriminator(x => { x.Column("..."); x.Type(...); })` | `Discriminator<TDisc>("col")` (+ ADR-0021 enum modifiers) | Matches Torpor's `Id<T>`, `Field<T>`, `Version<T>`, `TenantId<T>` DSL style and reuses ADR-0021 enum storage directly |
-| Subclass mapping | `SubclassMapping<TSub>` + `DiscriminatorValue(...)` | `SubclassMapping<TSub>` + `DiscriminatorValue(...)` | Exact match (same class name, same single type parameter) |
-| Cross-assembly subclasses | Supported at runtime via `AddAssembly` | Same mapping assembly as `ClassMapping<TRoot>` (`TORP0153`) | Zero reflection / Native AOT requires a closed compile-time discriminator `switch` |
-| Virtual members & proxies | Required for lazy loading; `Load<T>` returns proxy | Not required; no proxies (`ADR-0022`) | Torpor accesses fields via `[UnsafeAccessor]` and models unloaded state explicitly via `Reference<T, TId>` |
-| Discriminator mutability | Read-only by default (`update="false"`) | Always persistence-only and immutable | Prevents in-place CLR type change and duplicate-state disagreement |
-| Wrong-class exception | `WrongClassException : HibernateException` | `WrongClassException : InvalidOperationException` | Matches `ObjectNotFoundException`; Torpor has no `HibernateException` base class |
-| `Get<TOtherSub>(id)` | **To be pinned** in Slice 0 | `WrongClassException` in cold/warm live sessions; `null` for `EntryState.Removed` | Loud mismatch and cold/warm parity; owner may choose `null` (Question 1) |
-| `Refresh` discriminator mismatch | **To be pinned** in Slice 0 | Throws `WrongClassException` | Discriminator is immutable; prevents corrupting instance state |
-| `AddEntity<TSub>()` wrong row | **To be pinned** in Slice 0 | Throws `WrongClassException` | Never silently drops rows from user-authored SQL |
-| Subtype column DB nullability | Implicitly nullable in `SchemaExport` | Validated DB-nullable by ADR-0029 in `CompiledCatalog.ExpectedTables()` | Catches broken sibling inserts at startup without falsely flagging non-nullable C# subtype members |
-| Bulk `UpdateMultiple<TRoot>` | Not available via `unnest` | Homogeneous `unnest` fast path; mixed subtypes bucketed per `TypeTag` in one transaction | Preserves ADR-0033 `#142` single-statement performance without overwriting sibling columns |
-| Inherited criteria columns | N/A (HQL / LINQ / ICriteria strings) | Re-emitted on `<SubStem>Columns` as `Column<TSub, TValue>` / `TextColumn<TSub, TValue>` | `Column<TEntity, TValue>` is a class and therefore invariant in `TEntity` |
+| Root discriminator | `Discriminator(x => { x.Column("..."); x.Type(...); })` (pinned, `PaymentMapping.cs`) | `Discriminator<TDisc>("col")` (+ ADR-0021 enum modifiers) | Matches Torpor's `Id<T>`, `Field<T>`, `Version<T>`, `TenantId<T>` DSL style and reuses ADR-0021 enum storage directly |
+| Subclass mapping | `SubclassMapping<TSub>` + `DiscriminatorValue(...)` (pinned, `PaymentMapping.cs`) | `SubclassMapping<TSub>` + `DiscriminatorValue(...)` | Exact match (same class name, same single type parameter) |
+| Cross-assembly subclasses | Supported at runtime via `AddAssembly` (documented) | Same mapping assembly as `ClassMapping<TRoot>` (`TORP0153`) | Zero reflection / Native AOT requires a closed compile-time discriminator `switch` |
+| Virtual members & proxies | Required for lazy loading; `Load<T>` returns proxy (documented) | Not required; no proxies (`ADR-0022`) | Torpor accesses fields via `[UnsafeAccessor]` and models unloaded state explicitly via `Reference<T, TId>` |
+| Discriminator mutability | Read-only by default (`update="false"`, documented) | Always persistence-only and immutable | Prevents in-place CLR type change and duplicate-state disagreement |
+| Wrong-class exception | `WrongClassException : HibernateException` (documented) | `WrongClassException : InvalidOperationException` | Matches `ObjectNotFoundException`; Torpor has no `HibernateException` base class |
+| `Get<TOtherSub>(id)` | Returns `null` in both cold (adds `AND payment_kind = 'wire'`) and warm (0 SQL) sessions for `force=false` and `force=true` (pinned, `InheritanceReference.GetOtherSubColdSessionReturnsNullWithDiscriminatorFilter`, `GetOtherSubWarmSessionReturnsNullWithoutSql`) | `WrongClassException` in cold/warm live sessions; `null` for `EntryState.Removed` | Loud mismatch and cold/warm parity (deliberate deviation; owner approved Question 1 default) |
+| `Refresh` discriminator mismatch | Silently leaves the instance unchanged (0 rows from `AND payment_kind IN (...)`, `force=false` and `force=true`; pinned, `InheritanceReference.RefreshAfterExternalDiscriminatorChangeLeavesInstanceUnchanged`) | Throws `WrongClassException` | Discriminator is immutable; prevents leaving stale instance state silently |
+| `AddEntity<TSub>()` wrong row | Cold query silently hydrates the requested subtype (`WirePayment` with `Iban = null`); warm query with `CardPayment` tracked throws `WrongClassException` for both `force=false` and `force=true` (pinned, `InheritanceReference.AddEntityWrongSubtypeRowHydratesRequestedSubtypeWhenCold`, `AddEntityWrongSubtypeRowThrowsWrongClassWhenWarm`) | Throws `WrongClassException` | Never silently hydrates wrong-subtype rows from user-authored SQL |
+| Subtype column DB nullability | Nullable by default in `SchemaExport`; explicit `NotNullable(true)` emits `NOT NULL` (not suppressed; pinned, `InheritanceReference.SchemaExportSubclassColumnNullability`) | Validated DB-nullable by ADR-0029 in `CompiledCatalog.ExpectedTables()` | Catches broken sibling inserts at startup without falsely flagging non-nullable C# subtype members |
+| Polymorphic `OneToMany<TSub>` | Default `force=false` omits discriminator filter and throws `WrongClassException` on warm sibling rows; `force=true` filters via `IN (...)` (pinned, `InheritanceReference.PolymorphicOneToManyRequiresForceTrueToFilterSubtypeBag`) | Always appends parameterized discriminator filter on `OneToMany<TSub>` | Avoids the `force=false` trap without extra mapping knobs |
+| Bulk `UpdateMultiple<TRoot>` | Not available via `unnest` (documented) | Homogeneous `unnest` fast path; mixed subtypes bucketed per `TypeTag` in one transaction | Preserves ADR-0033 `#142` single-statement performance without overwriting sibling columns |
+| Inherited criteria columns | N/A (HQL / LINQ / ICriteria strings, documented) | Re-emitted on `<SubStem>Columns` as `Column<TSub, TValue>` / `TextColumn<TSub, TValue>` | `Column<TEntity, TValue>` is a class and therefore invariant in `TEntity` |
 
 ### 7. Diagnostics (`TORP0150`–`TORP0169`)
 
@@ -680,9 +687,9 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
 
 | Code | Severity | Trigger | Fix |
 |---|---|---|---|
-| `TORP0150` | Error | `SubclassMapping<TSub>` has no mapped `ClassMapping<TRoot>` ancestor in the compilation | Map the base type with `ClassMapping<TRoot>` in the same assembly |
+| `TORP0150` | Error | `SubclassMapping<TSub>` has no mapped `ClassMapping<TRoot>` ancestor in this assembly | Map the base type with `ClassMapping<TRoot>` in the same assembly |
 | `TORP0151` | Error | `SubclassMapping<TSub>` inherits from a `ClassMapping<TRoot>` that declares no `Discriminator` | Add `Discriminator<TDisc>("column")` to the root mapping |
-| `TORP0152` | Error | `Discriminator<TDisc>` uses an unsupported type (not `string`, `int`, `char`, or enum) | Use `string`, `int`, `char`, or an enum with ADR-0021 storage |
+| `TORP0152` | Error | `Discriminator<TDisc>` uses an unsupported or nullable type (anything other than non-nullable `string`, `int`, `char`, or enum; rejects `string?`, `int?`, `char?`, `TEnum?`) | Use non-nullable `string`, `int`, `char`, or an enum with ADR-0021 storage |
 | `TORP0153` | Error | `SubclassMapping<TSub>` lives in a different assembly than its root `ClassMapping<TRoot>` | Move the subclass mapping into the root's mapping assembly |
 | `TORP0154` | Error | Concrete root with `Discriminator` (even with zero subclasses) or concrete subclass omits `DiscriminatorValue` | Call `DiscriminatorValue(value)` in the constructor |
 | `TORP0155` | Error | Abstract root or abstract intermediate subclass calls `DiscriminatorValue` | Remove `DiscriminatorValue`; only concrete types have rows |
@@ -690,7 +697,7 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
 | `TORP0157` | Error | `SubclassMapping<TSub>` calls `Table`, `Schema`, `Id`, `ComponentAsId`, `Version`, `TenantId`, `Mutable`, or `Discriminator` | Declare table, identity, version, tenant, mutability, and discriminator on the root only |
 | `TORP0158` | Error | Duplicate column name across discriminator, root, and subclass mappings (including sibling subclasses) | Rename the column, or lift a genuinely shared member to the common ancestor |
 | `TORP0159` | Error | More than one key-owning `OneToMany` edge (ADR-0019) targets types in the same TPH hierarchy | Keep at most one key-owning collection per hierarchy |
-| `TORP0160` | Error | `DiscriminatorValue` is not a compile-time constant assignable to `TDisc` (or is `null`) | Pass a non-null constant matching the discriminator type |
+| `TORP0160` | Error | `DiscriminatorValue` is not a compile-time constant assignable to `TDisc` (or is `null`), or a concrete root without `Discriminator` calls `DiscriminatorValue` | Pass a non-null constant matching the discriminator type (and declare `Discriminator` first) |
 | `TORP0161` | Error | Two concrete types in the same hierarchy declare the same `DiscriminatorValue` | Assign a unique discriminator value per concrete type |
 | `TORP0162` | Error | TPH hierarchy declares no concrete mapped type (abstract root only) | Map at least one concrete subclass with `SubclassMapping<TSub>` |
 | `TORP0163` | Error | Hierarchy exceeds 255 concrete mapped types (`byte` `TypeTag` limit) | Split the model or raise the `TypeTag` width in a future ADR |
@@ -699,15 +706,18 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
 
 ### 8. Implementation slices and verification gates
 
-- **Slice 0 (reference baseline):** Pin NHibernate 5.7.1 behaviour in
-  `tests/Torpor.Reference.NHibernate/Inheritance/` covering `Get<TOtherSub>`, `WrongClassException`,
-  `Refresh` discriminator mismatch, `AddEntity<TSub>()` wrong-subtype rows, `Query<TSub>` (leaf
-  and intermediate), polymorphic `OneToMany`, and DB-nullable subclass columns.
+- **Slice 0 (reference baseline — complete):** Pinned NHibernate 5.7.1 behaviour in
+  `tests/Torpor.Reference.NHibernate/Inheritance/InheritanceReference.cs` covering `Get<TOtherSub>`
+  (cold and warm, `force=false`/`true`), identity sharing, `Refresh` discriminator mismatch,
+  `AddEntity<TSub>()` wrong-subtype rows, `Query<TSub>` (leaf, concrete and abstract intermediate),
+  polymorphic `OneToMany` (`force=false` vs `force=true`), and `SchemaExport` subclass column
+  nullability.
 - **Slice 1 (DSL, generator reading, diagnostics):** Add `Discriminator`, `DiscriminatorValue`,
   and `SubclassMapping<TSub>` to `Torpor.Mapping`. Update `MappingPipeline.IsMappingCandidate`
   and `MappedFields.Candidates`; wire `ReadMappings -> ResolveHierarchies -> ResolveReferences`
   with `rejectedRoots`, value-equal `SubclassMap`, per-chain `TORP0008`, `TORP0153` fallback
-  lookup, and diagnostics `TORP0150`–`TORP0165`. Gate: generator tests including incremental
+  lookup, and diagnostics `TORP0150`–`TORP0165`. Slice 1 gates TPH emission behind `IsTph: false`
+  until Slices 2–3 land. Gate: generator tests including incremental
   caching tests proving sibling reads stay cached when one subclass changes.
 - **Slice 2 (schema, ADR-0029, catalog, statements):** Add `RootColumnCount` and
   `DiscriminatorOrdinal` to `EntityShape`; reject `DiscriminatorOrdinal` in
@@ -796,6 +806,8 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
 - Filtering directly on subtype columns from `Query<TRoot>()`.
 
 ## Open questions for the owner
+
+> Owner approved all recommended defaults below on `2026-12-21` (kept as the decision record).
 
 1. **`Get<TOtherSub>(id)` when the row belongs to a sibling subtype:** throw `WrongClassException`
    in cold and warm live sessions (and `null` for `EntryState.Removed`) (**recommended** — loud

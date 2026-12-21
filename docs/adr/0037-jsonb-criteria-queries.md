@@ -1,6 +1,6 @@
 # ADR-0037: Querying inside `jsonb` documents through generated criteria
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** #106 (Milestone `Mapping breadth`)
 - **Diagnostics:** TORP0210 to TORP0229 (reserved; TORP0210 to TORP0219 assigned below,
@@ -18,11 +18,13 @@
   `CriteriaColumns`, `TORP0082`), [ADR-0027](0027-jsonb-columns.md) (`AsJsonb`,
   `JsonbDocuments`, UTF-8 snapshots), and [ADR-0033](0033-stateless-session.md)
   (`IStatelessSession.Query<T>()` and `StatelessCriteria<TEntity>`).
-- **Amends (upon acceptance):** ADR-0027 Decision 8 (replaces empty criteria exclusion with
+- **Amends:** ADR-0027 Decision 8 (replaces empty criteria exclusion with
   typed JSONB path, containment, existence, and ordering descriptors); ADR-0011 Decisions 1, 2,
   and 5 (adds JSON descriptor types and JSON `SqlOrder` nodes); ADR-0023 (keeps
   `ContextColumn.IsComparable` false for `jsonb` columns and gives `TORP0082` a
-  conversion-supplied refusal reason for non-comparable columns).
+  conversion-supplied refusal reason for non-comparable columns); ADR-0006 Decision 1 (opt-in
+  `IJsonSqlDialect` follows `IColumnArrayUpdateDialect` so non-JSON dialects throw
+  `NotSupportedException` instead of failing to compile).
 
 ## Context
 
@@ -398,14 +400,22 @@ public static readonly Payload_Shop_OrderPayloadJsonColumn Payload =
     );
 
 public sealed class Payload_Shop_OrderPayloadJsonColumn
-    : global::Torpor.Sessions.Queries.Criteria.JsonColumn<global::Shop.Order, global::Shop.OrderPayload>
 {
+    private readonly global::Torpor.Sessions.Queries.Criteria.JsonObjectColumn<
+        global::Shop.Order,
+        global::Shop.OrderPayload
+    > _column;
+
     private Payload_Shop_OrderPayloadJsonColumn(
         global::Torpor.Sql.EntityShape shape,
         int ordinal,
         global::System.Func<global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<global::Shop.OrderPayload>> typeInfo
-    ) : base(shape, ordinal, typeInfo)
+    )
     {
+        _column = global::Torpor.Sessions.Queries.Criteria.JsonObjectColumn<
+            global::Shop.Order,
+            global::Shop.OrderPayload
+        >.Generated(shape, ordinal, typeInfo);
         Customer = Payload_Shop_CustomerInfoJsonPath.Generated(shape, ordinal, ["customer"]);
         Attempts = global::Torpor.Sessions.Queries.Criteria.JsonScalarPath<global::Shop.Order, int>
             .Generated(
@@ -422,6 +432,28 @@ public sealed class Payload_Shop_OrderPayloadJsonColumn
     public readonly Payload_Shop_CustomerInfoJsonPath Customer;
     public readonly global::Torpor.Sessions.Queries.Criteria.JsonScalarPath<global::Shop.Order, int> Attempts;
     public readonly global::Torpor.Sessions.Queries.Criteria.JsonStringArrayPath<global::Shop.Order> Tags;
+
+    public string Name => _column.Name;
+    public string Of(string alias) => _column.Of(alias);
+    public global::Torpor.Sessions.Queries.Criteria.Criterion<global::Shop.Order> Contains(
+        global::Shop.OrderPayload probe
+    ) => _column.Contains(probe);
+    public global::Torpor.Sessions.Queries.Criteria.Criterion<global::Shop.Order> ContainsJson(
+        string rawJson
+    ) => _column.ContainsJson(rawJson);
+    public global::Torpor.Sessions.Queries.Criteria.Criterion<global::Shop.Order> HasKey(
+        string key
+    ) => _column.HasKey(key);
+    public global::Torpor.Sessions.Queries.Criteria.Criterion<global::Shop.Order> HasAnyKey(
+        params global::System.ReadOnlySpan<string> keys
+    ) => _column.HasAnyKey(keys);
+    public global::Torpor.Sessions.Queries.Criteria.Criterion<global::Shop.Order> HasAllKeys(
+        params global::System.ReadOnlySpan<string> keys
+    ) => _column.HasAllKeys(keys);
+    public global::Torpor.Sessions.Queries.Criteria.Criterion<global::Shop.Order> IsNull() =>
+        _column.IsNull();
+    public global::Torpor.Sessions.Queries.Criteria.Criterion<global::Shop.Order> IsNotNull() =>
+        _column.IsNotNull();
 
     [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
     public static Payload_Shop_OrderPayloadJsonColumn Generated(...) => new(...);
@@ -470,30 +502,38 @@ All constructors are closed (`private protected` on `JsonColumn<TEntity, TDocume
 `[EditorBrowsable(EditorBrowsableState.Never)] Generated(...)` factories, matching ADR-0011
 Decision 1 (no external subclassing or construction seam):
 
-- **`JsonColumn<TEntity, TDocument>`** (root descriptor base): holds `EntityShape`, `Ordinal`,
-  and a `Func<JsonTypeInfo<TDocument>>` (or cached `JsonTypeInfo<TDocument>` resolved lazily on
-  first `Contains` call to avoid static-initializer-order cycles with custom static metadata
-  holders; zero delegate allocation on `Context.Default.Member` when passed as a static method
-  group / lambda with no closure). Exposes `Contains(TDocument)`, `ContainsJson(string)`,
-  `IsNull()`, `IsNotNull()`, `Name`, and `Of(string alias)`.
-  - Object-root subclasses add `HasKey(string)`, `HasAnyKey(params ReadOnlySpan<string>)`, and
+- **`JsonColumn<TEntity, TDocument>`** (root descriptor base; `private protected` constructor,
+  composed by generated root wrappers via the four sealed subtypes below, matching
+  `JsonbCriteriaAllocationTests.cs`): holds `EntityShape`, `Ordinal`, and a
+  `Func<JsonTypeInfo<TDocument>>` (cached lazily on first `Contains` call to avoid
+  static-initializer-order cycles; zero delegate allocation on `Context.Default.Member`). Exposes
+  `Contains(TDocument)`, `ContainsJson(string)`, `IsNull()`, `IsNotNull()`, `Name`, and
+  `Of(string alias)`.
+  - **`JsonObjectColumn<TEntity, TDocument>`**: sealed object-root descriptor adding
+    `HasKey(string)`, `HasAnyKey(params ReadOnlySpan<string>)`, and
     `HasAllKeys(params ReadOnlySpan<string>)`.
-  - Dictionary roots (`Dictionary<string, TValue>`, `IReadOnlyDictionary<string, TValue>`, etc.
-    — valid `AsJsonb` roots per ADR-0027 D3; `JsonbStorageReader.cs:L112-L114` rejects only
-    collections of provider types, not `KeyValuePair<string, TValue>`): expose `HasKey*` and
-    `Entry(string key)` when `TKey == string`; when `TKey != string`, emit only `Contains`,
-    `ContainsJson`, `IsNull`, and `IsNotNull` plus non-blocking `TORP0218`.
-  - String-collection roots (`List<string>`, `string[]`) — if ever accepted by storage —
-    add `HasElement*` instead of `HasKey*`.
+  - **`JsonDictionaryColumn<TEntity, TDocument, TEntry>`**: sealed dictionary-root descriptor
+    (`Dictionary<string, TValue>`, `IReadOnlyDictionary<string, TValue>`, etc. — valid `AsJsonb`
+    roots per ADR-0027 D3; `JsonbStorageReader.cs:L112-L114` rejects only collections of provider
+    types, not `KeyValuePair<string, TValue>`). Exposes `HasKey*` and `Entry(string key)` when
+    `TKey == string`; when `TKey != string`, emit only `Contains`, `ContainsJson`, `IsNull`,
+    and `IsNotNull` plus non-blocking `TORP0218`.
+  - **`JsonStringArrayColumn<TEntity, TDocument>`**: sealed string-collection root descriptor
+    adding `HasElement*` instead of `HasKey*`.
+  - **`JsonObjectPath<TEntity>`**: sealed nested object-path descriptor exposing `IsNull()`,
+    `IsNotNull()`, `ContainsJson(string)`, `HasKey(string)`, `HasAnyKey(...)`, and
+    `HasAllKeys(...)`.
   - Non-string-collection roots (e.g., `List<Pin>`) and unknown-shape static `JsonTypeInfo<T>`
     roots (`TORP0211`) omit `HasKey*` and `HasElement*`.
 - **Generated nested object descriptor** (sealed class emitted inside `<Entity>Columns` via
   bottom-up structural deduplication keyed by `(columnName, fullyQualifiedClrType, ordered
-  emitted member shapes)`, exposing child descriptors as `public readonly` **instance** fields
-  initialized once with extended `string[]` path prefixes; offers `IsNull()`, `IsNotNull()`,
-  `ContainsJson(string)`, `HasKey(string)`, `HasAnyKey(...)`, `HasAllKeys(...)`).
+  emitted member shapes)`, composing `JsonObjectPath<TEntity>` and exposing child descriptors as
+  `public readonly` **instance** fields initialized once with extended `string[]` path prefixes;
+  forwards `IsNull()`, `IsNotNull()`, `ContainsJson(string)`, `HasKey(string)`, `HasAnyKey(...)`,
+  and `HasAllKeys(...)`).
 - **`JsonScalarPath<TEntity, TValue>`** (non-nullable `TValue`, matching ADR-0011 Decision 1
-  so `Eq(null)` fails to compile): `Generated(...)` takes `Action<TValue, ParameterSink>`
+  so `Eq(null)` fails to compile): `Generated(...)` takes a non-nullable `JsonScalarType` and
+  `Action<TValue, ParameterSink>`
   (mirroring `Column.cs:L17`) so widening (`byte`/`sbyte`/`short` -> `sink.Add<short>`,
   `ushort`/`int` -> `int`, `uint`/`long` -> `long`) runs without boxing or reflection.
   Exposes `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`, `In(params ReadOnlySpan<TValue>)`, `IsNull`,
@@ -513,8 +553,9 @@ Decision 1 (no external subclassing or construction seam):
   (validates non-null and no `'\0'`; allows `""` and `"   "`; returns a descriptor copying
   `[.. _path, key]`, so `Entry` allocates a small path array per call — unlike static path
   navigation).
-- **No `Eq(null)`:** consistent with ADR-0011 Decision 1; defensive runtime null guards still
-  reject oblivious callers and null `IN` / `HasKey` / `HasAnyKey` / `HasAllKeys` elements.
+- **No `Eq(null)`:** consistent with ADR-0011 Decision 1; defensive runtime null guards throw
+  `ArgumentNullException` for scalar arguments and `ArgumentException` for null elements inside
+  `IN` / `HasKey` / `HasAnyKey` / `HasAllKeys` spans.
 - **Shape ownership check:** every JSON criterion and order validates
   `ReferenceEquals(ownerShape, compiledShape)` via `Criterion<TEntity>.ValidateShape`
   (`Criterion.cs`, L19–L25) before rendering or executing.
@@ -725,7 +766,7 @@ L20–L29). Pre-1.0 Torpor already chose a capability interface for PostgreSQL-s
 future SQL Server (`JSON_VALUE`), MySQL (`JSON_EXTRACT`), or SQLite (`json_extract`) dialects
 can opt in cleanly.
 
-### Proposed AST types (`Torpor.Sql.Syntax`)
+### AST types (`Torpor.Sql.Syntax`)
 
 All nodes are `sealed`, have `private` constructors, validating static factories, and
 `Accept(SqlTextWriter)` dispatching to `IJsonSqlDialect` (throwing `NotSupportedException` if
@@ -949,6 +990,8 @@ Each behavioral test is written and observed failing before implementation.
 - Signature-query (`[Aggregate]`) parameter binding directly into nested JSON paths.
 
 ## Open questions for the owner
+
+> Owner approved all recommended defaults below on `2026-12-21` (kept as the decision record).
 
 1. **Nested descriptor severity for uninferable custom converters / static `JsonTypeInfo<T>`:**
    keep `TORP0210`, `TORP0211`, `TORP0212`, `TORP0216`, `TORP0217`, `TORP0218`, `TORP0219` at
