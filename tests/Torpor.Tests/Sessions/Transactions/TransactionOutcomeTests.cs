@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Transactions;
 using Torpor.Tests.Sessions.Fakes;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.Transactions;
 
@@ -22,7 +23,9 @@ public sealed class TransactionOutcomeTests
 
         await scene.Commit(asynchronous);
 
-        await Assert.That(scene.Owner.Outcomes).IsEquivalentTo([TransactionOutcome.Committed]);
+        await Assert
+            .That(scene.Owner.Outcomes)
+            .IsEquivalentTo([TransactionOutcome.Committed], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -38,7 +41,9 @@ public sealed class TransactionOutcomeTests
             .That(async () => await scene.Commit(asynchronous))
             .Throws<InvalidOperationException>();
 
-        await Assert.That(scene.Owner.Outcomes).IsEquivalentTo([TransactionOutcome.Unknown]);
+        await Assert
+            .That(scene.Owner.Outcomes)
+            .IsEquivalentTo([TransactionOutcome.Unknown], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -50,7 +55,9 @@ public sealed class TransactionOutcomeTests
 
         await scene.Rollback(asynchronous);
 
-        await Assert.That(scene.Owner.Outcomes).IsEquivalentTo([TransactionOutcome.RolledBack]);
+        await Assert
+            .That(scene.Owner.Outcomes)
+            .IsEquivalentTo([TransactionOutcome.RolledBack], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -62,7 +69,9 @@ public sealed class TransactionOutcomeTests
 
         await scene.DisposeTransaction(asynchronous);
 
-        await Assert.That(scene.Owner.Outcomes).IsEquivalentTo([TransactionOutcome.RolledBack]);
+        await Assert
+            .That(scene.Owner.Outcomes)
+            .IsEquivalentTo([TransactionOutcome.RolledBack], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -78,7 +87,9 @@ public sealed class TransactionOutcomeTests
             .That(async () => await scene.Rollback(asynchronous))
             .Throws<InvalidOperationException>();
 
-        await Assert.That(scene.Owner.Outcomes).IsEquivalentTo([TransactionOutcome.Unknown]);
+        await Assert
+            .That(scene.Owner.Outcomes)
+            .IsEquivalentTo([TransactionOutcome.Unknown], CollectionOrdering.Matching);
     }
 
     private sealed class Scene : IDisposable

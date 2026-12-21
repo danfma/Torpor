@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Emit;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -214,7 +215,7 @@ public sealed class ReferenceTypeShapeTests
     {
         var run = Generate(GeneratorHarness.CompileReferenceAssembly(Domain), declaration: null);
 
-        await Assert.That(Ids(run.Run)).IsEquivalentTo(["TORP0068"]);
+        await Assert.That(Ids(run.Run)).IsEquivalentTo(["TORP0068"], CollectionOrdering.Matching);
         await Assert.That(string.Join("\n", Errors(run.Output))).IsEmpty();
     }
 
@@ -317,7 +318,7 @@ public sealed class ReferenceTypeShapeTests
 
         var (run, output) = Run(Domain, kernel);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0069"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0069"], CollectionOrdering.Matching);
 
         await Assert
             .That(
@@ -350,7 +351,7 @@ public sealed class ReferenceTypeShapeTests
         var run = Generate(domain);
 
         await Assert.That(run.Run.Results.Single().Exception).IsNull();
-        await Assert.That(Ids(run.Run)).IsEquivalentTo(["TORP0069"]);
+        await Assert.That(Ids(run.Run)).IsEquivalentTo(["TORP0069"], CollectionOrdering.Matching);
 
         await Assert
             .That(
@@ -401,7 +402,7 @@ public sealed class ReferenceTypeShapeTests
 
         var (run, _) = Run(Domain, ShopKernel.Kernel(states + Valid));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0069"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0069"], CollectionOrdering.Matching);
 
         await Assert
             .That(
@@ -419,7 +420,7 @@ public sealed class ReferenceTypeShapeTests
             ShopKernel.Kernel(States + Valid.Replace("Loaded<T>? loaded", "string loaded"))
         );
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0069"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0069"], CollectionOrdering.Matching);
 
         await Assert
             .That(
@@ -445,7 +446,7 @@ public sealed class ReferenceTypeShapeTests
 
         var (run, _) = Run(Domain, ShopKernel.Kernel(States + provider));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0069"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0069"], CollectionOrdering.Matching);
 
         await Assert
             .That(
@@ -482,7 +483,7 @@ public sealed class ReferenceTypeShapeTests
             declaration: $"[assembly: Torpor.Mapping.ReferenceType(typeof(Shop.Kernel.{type}))]"
         );
 
-        await Assert.That(Ids(run.Run)).IsEquivalentTo(["TORP0069"]);
+        await Assert.That(Ids(run.Run)).IsEquivalentTo(["TORP0069"], CollectionOrdering.Matching);
 
         await Assert
             .That(
@@ -505,7 +506,7 @@ public sealed class ReferenceTypeShapeTests
             declaration: "[assembly: Torpor.Mapping.ReferenceType(typeof(Shop.Kernel.Reference<Shop.Customer, System.Guid>))]"
         );
 
-        await Assert.That(Ids(run.Run)).IsEquivalentTo(["TORP0069"]);
+        await Assert.That(Ids(run.Run)).IsEquivalentTo(["TORP0069"], CollectionOrdering.Matching);
 
         await Assert
             .That(
@@ -527,7 +528,7 @@ public sealed class ReferenceTypeShapeTests
         var run = Generate(GeneratorHarness.CompileReferenceAssembly(Domain), declaration);
 
         await Assert.That(run.Run.Results.Single().Exception).IsNull();
-        await Assert.That(Ids(run.Run)).IsEquivalentTo(["TORP0069"]);
+        await Assert.That(Ids(run.Run)).IsEquivalentTo(["TORP0069"], CollectionOrdering.Matching);
         await Assert
             .That(
                 run.Run.GeneratedTrees.Any(tree => tree.FilePath.Contains("CustomerMapping.g.cs"))
@@ -547,7 +548,7 @@ public sealed class ReferenceTypeShapeTests
             ShopKernel.UnionPolyfill
         );
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0070"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0070"], CollectionOrdering.Matching);
 
         var message = run
             .Diagnostics.Single()
@@ -622,7 +623,7 @@ public sealed class ReferenceTypeShapeTests
             ShopKernel.UnionPolyfill
         );
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0071"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0071"], CollectionOrdering.Matching);
         await Assert.That(run.Diagnostics.Single().Severity).IsEqualTo(DiagnosticSeverity.Warning);
         await Assert.That(Errors(output)).IsEmpty();
         await Assert.That(PersistenceOf(run, "OrderMapping")).Contains("Customer(");
@@ -776,7 +777,7 @@ public sealed class ReferenceTypeShapeTests
 
         var (run, _) = Run(domain, kernel);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0070"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0070"], CollectionOrdering.Matching);
         await Assert
             .That(
                 run.Diagnostics.Single()
@@ -846,7 +847,7 @@ public sealed class ReferenceTypeShapeTests
             mappings
         );
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0070"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0070"], CollectionOrdering.Matching);
     }
 
     [Test]

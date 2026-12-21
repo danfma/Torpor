@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -233,7 +234,7 @@ public sealed class ObliviousNullabilityTests
 
         await Assert
             .That(filtered.Select(d => d.Severity))
-            .IsEquivalentTo([DiagnosticSeverity.Error]);
+            .IsEquivalentTo([DiagnosticSeverity.Error], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -281,7 +282,7 @@ public sealed class ObliviousNullabilityTests
 
         await Assert
             .That(FilteredDiagnostics(configured).Select(d => d.Severity))
-            .IsEquivalentTo([DiagnosticSeverity.Warning]);
+            .IsEquivalentTo([DiagnosticSeverity.Warning], CollectionOrdering.Matching);
     }
 
     /// <summary>

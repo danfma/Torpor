@@ -4,6 +4,7 @@ using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions;
 
@@ -112,7 +113,9 @@ public sealed class OwnerKeyStatementsTests
 
         await Assert.That(shape.OwnerKeyColumns).IsEqualTo(KeyColumns.Of("invoice_id"));
         await Assert.That(shape.ColumnCount).IsEqualTo(2);
-        await Assert.That(shape.Columns.ToArray()).IsEquivalentTo(Line.Columns.ToArray());
+        await Assert
+            .That(shape.Columns.ToArray())
+            .IsEquivalentTo(Line.Columns.ToArray(), CollectionOrdering.Matching);
         await Assert.That(Line.OwnerKeyColumns).IsNull();
     }
 

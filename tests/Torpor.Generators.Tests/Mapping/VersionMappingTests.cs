@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -338,7 +339,7 @@ public sealed class VersionMappingTests
 
         // Only the mapping diagnostic: the member is emitted as a plain one, with no version code
         // that would not compile for its type.
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0038"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0038"], CollectionOrdering.Matching);
 
         await Assert
             .That(

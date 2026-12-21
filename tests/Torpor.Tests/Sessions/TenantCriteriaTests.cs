@@ -9,6 +9,7 @@ using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
 using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Sessions.Fakes;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions;
 
@@ -116,7 +117,10 @@ public sealed class TenantCriteriaTests
         await Assert.That(texts[0]).DoesNotContain("LIMIT");
         await Assert
             .That(binder.Calls)
-            .IsEquivalentTo(["Add<String>(a)", "Add<String>(b)", $"Add<Guid>({Tenant})"]);
+            .IsEquivalentTo(
+                ["Add<String>(a)", "Add<String>(b)", $"Add<Guid>({Tenant})"],
+                CollectionOrdering.Matching
+            );
     }
 
     private static SessionFactory Factory(ScriptedDriver driver, RecordingBinder binder) =>
@@ -154,13 +158,16 @@ public sealed class TenantCriteriaTests
         await Assert.That(rows[0].Name).IsEqualTo("b");
         await Assert
             .That(binder.Calls)
-            .IsEquivalentTo([
-                "Add<String>(a)",
-                "Add<String>(b)",
-                $"Add<Guid>({Tenant})",
-                "Add<Int32>(1)",
-                "Add<Int32>(1)",
-            ]);
+            .IsEquivalentTo(
+                [
+                    "Add<String>(a)",
+                    "Add<String>(b)",
+                    $"Add<Guid>({Tenant})",
+                    "Add<Int32>(1)",
+                    "Add<Int32>(1)",
+                ],
+                CollectionOrdering.Matching
+            );
 
         static DataTableReader Read(DbCommand command)
         {

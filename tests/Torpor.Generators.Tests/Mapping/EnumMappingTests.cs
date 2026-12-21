@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -359,7 +360,7 @@ public sealed class EnumMappingTests
     {
         var (run, output) = Run("""Field<Permissions>("_permissions").AsString();""");
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0064"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0064"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
     }
 
@@ -368,7 +369,7 @@ public sealed class EnumMappingTests
     {
         var (run, _) = Run("""Field<Permissions>("_permissions").AsNativeEnum("permission");""");
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0064"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0064"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -377,7 +378,7 @@ public sealed class EnumMappingTests
         var (text, output) = Run("""Field<Alias>("_alias").AsString();""");
         var (integer, _) = Run("""Field<Alias>("_alias").AsInteger();""");
 
-        await Assert.That(Ids(text)).IsEquivalentTo(["TORP0065"]);
+        await Assert.That(Ids(text)).IsEquivalentTo(["TORP0065"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
         await Assert.That(integer.Diagnostics).IsEmpty();
     }
@@ -395,9 +396,11 @@ public sealed class EnumMappingTests
 
         var (two, output) = Run("""Field<OrderStatus>("_status").AsString().AsInteger();""");
 
-        await Assert.That(Ids(withConverter)).IsEquivalentTo(["TORP0066"]);
-        await Assert.That(Ids(reversed)).IsEquivalentTo(["TORP0066"]);
-        await Assert.That(Ids(two)).IsEquivalentTo(["TORP0066"]);
+        await Assert
+            .That(Ids(withConverter))
+            .IsEquivalentTo(["TORP0066"], CollectionOrdering.Matching);
+        await Assert.That(Ids(reversed)).IsEquivalentTo(["TORP0066"], CollectionOrdering.Matching);
+        await Assert.That(Ids(two)).IsEquivalentTo(["TORP0066"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
     }
 
@@ -406,7 +409,7 @@ public sealed class EnumMappingTests
     {
         var (run, _) = Run("""Field<OrderStatus>("_status").AsString().AsString();""");
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0013"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0013"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -416,8 +419,8 @@ public sealed class EnumMappingTests
         var (stated, _) = Run("""Field<Huge>("_huge").AsInteger();""");
         var (text, _) = Run("""Field<Huge>("_huge").AsString();""");
 
-        await Assert.That(Ids(byDefault)).IsEquivalentTo(["TORP0067"]);
-        await Assert.That(Ids(stated)).IsEquivalentTo(["TORP0067"]);
+        await Assert.That(Ids(byDefault)).IsEquivalentTo(["TORP0067"], CollectionOrdering.Matching);
+        await Assert.That(Ids(stated)).IsEquivalentTo(["TORP0067"], CollectionOrdering.Matching);
         await Assert.That(text.Diagnostics).IsEmpty();
         await Assert.That(Problems(output)).IsEmpty();
     }
@@ -432,7 +435,7 @@ public sealed class EnumMappingTests
     {
         var (run, _) = Run($$"""Field<OrderStatus>("_status").AsNativeEnum("{{name}}");""");
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0102"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0102"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -443,7 +446,7 @@ public sealed class EnumMappingTests
         var (empty, _) = Run("""Field<OrderStatus>("_status").AsNativeEnum(" ");""");
 
         await Assert.That(Ids(variable)).Contains("TORP0002");
-        await Assert.That(Ids(empty)).IsEquivalentTo(["TORP0019"]);
+        await Assert.That(Ids(empty)).IsEquivalentTo(["TORP0019"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -466,7 +469,7 @@ public sealed class EnumMappingTests
         var (run, _) = Run("""Field<Clash>("_clash").AsString(EnumNaming.SnakeCase);""");
         var (declared, _) = Run("""Field<Clash>("_clash").AsString(EnumNaming.AsDeclared);""");
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0103"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0103"], CollectionOrdering.Matching);
         await Assert.That(declared.Diagnostics).IsEmpty();
     }
 
@@ -491,8 +494,8 @@ public sealed class EnumMappingTests
             """
         );
 
-        await Assert.That(Ids(repeated)).IsEquivalentTo(["TORP0103"]);
-        await Assert.That(Ids(empty)).IsEquivalentTo(["TORP0103"]);
+        await Assert.That(Ids(repeated)).IsEquivalentTo(["TORP0103"], CollectionOrdering.Matching);
+        await Assert.That(Ids(empty)).IsEquivalentTo(["TORP0103"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -533,8 +536,8 @@ public sealed class EnumMappingTests
 
         await Assert.That(Ids(missing)).Contains("TORP0104");
         await Assert.That(Ids(twice)).Contains("TORP0104");
-        await Assert.That(Ids(computed)).IsEquivalentTo(["TORP0104"]);
-        await Assert.That(Ids(block)).IsEquivalentTo(["TORP0104"]);
+        await Assert.That(Ids(computed)).IsEquivalentTo(["TORP0104"], CollectionOrdering.Matching);
+        await Assert.That(Ids(block)).IsEquivalentTo(["TORP0104"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
     }
 
@@ -544,7 +547,7 @@ public sealed class EnumMappingTests
         var (native, _) = Run("""Field<LongLabel>("_label").AsNativeEnum("label");""");
         var (text, _) = Run("""Field<LongLabel>("_label").AsString();""");
 
-        await Assert.That(Ids(native)).IsEquivalentTo(["TORP0105"]);
+        await Assert.That(Ids(native)).IsEquivalentTo(["TORP0105"], CollectionOrdering.Matching);
         await Assert.That(text.Diagnostics).IsEmpty();
     }
 
@@ -553,7 +556,7 @@ public sealed class EnumMappingTests
     {
         var (run, output) = Run("""Field<OrderStatus>("_status").AsString((EnumNaming)42);""");
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0107"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0107"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
     }
 
@@ -574,10 +577,10 @@ public sealed class EnumMappingTests
         var (native, _) = Run("""Field<Nothing>("_nothing").AsNativeEnum("nothing");""");
         var (flags, flagsOutput) = Run("""Field<NoFlags>("_noFlags");""");
 
-        await Assert.That(Ids(byDefault)).IsEquivalentTo(["TORP0106"]);
-        await Assert.That(Ids(integer)).IsEquivalentTo(["TORP0106"]);
-        await Assert.That(Ids(text)).IsEquivalentTo(["TORP0106"]);
-        await Assert.That(Ids(native)).IsEquivalentTo(["TORP0106"]);
+        await Assert.That(Ids(byDefault)).IsEquivalentTo(["TORP0106"], CollectionOrdering.Matching);
+        await Assert.That(Ids(integer)).IsEquivalentTo(["TORP0106"], CollectionOrdering.Matching);
+        await Assert.That(Ids(text)).IsEquivalentTo(["TORP0106"], CollectionOrdering.Matching);
+        await Assert.That(Ids(native)).IsEquivalentTo(["TORP0106"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
         await Assert.That(flags.Diagnostics).IsEmpty();
         await Assert.That(Problems(flagsOutput)).IsEmpty();

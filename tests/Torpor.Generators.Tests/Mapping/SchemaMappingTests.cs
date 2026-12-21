@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -157,7 +158,7 @@ public sealed class SchemaMappingTests
     {
         var (run, _) = Run(Course(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo([id]);
+        await Assert.That(Ids(run)).IsEquivalentTo([id], CollectionOrdering.Matching);
 
         await Assert
             .That(run.GeneratedTrees.Any(tree => tree.FilePath.Contains("CourseEnrollmentMapping")))

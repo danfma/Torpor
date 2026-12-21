@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Mapping;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -201,7 +202,7 @@ public sealed class GeneratedVersionMappingTests
     {
         var (run, _) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0056"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0056"], CollectionOrdering.Matching);
         await Assert.That(Message(run)).DoesNotContain("not implemented yet");
     }
 
@@ -214,7 +215,7 @@ public sealed class GeneratedVersionMappingTests
     {
         var (run, _) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0057"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0057"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -222,7 +223,7 @@ public sealed class GeneratedVersionMappingTests
     {
         var (run, _) = Run(WithIdOn("xmin"));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0057"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0057"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -230,7 +231,7 @@ public sealed class GeneratedVersionMappingTests
     {
         var (run, _) = Run(With("Version<int>(\"_counter\").Column(\"xmin\")"));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0057"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0057"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -251,7 +252,7 @@ public sealed class GeneratedVersionMappingTests
     {
         var (run, _) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0038"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0038"], CollectionOrdering.Matching);
         await Assert.That(Message(run)).Contains("Generated(VersionGeneration.Always)");
     }
 
@@ -270,7 +271,7 @@ public sealed class GeneratedVersionMappingTests
             With("Version<int>(\"_counter\").Column(\"xmin\").Generated(VersionGeneration.Always)")
         );
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0056"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0056"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -280,7 +281,7 @@ public sealed class GeneratedVersionMappingTests
     {
         var (run, _) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0058"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0058"], CollectionOrdering.Matching);
     }
 
     [Test]

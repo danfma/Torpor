@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Emit;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -383,7 +384,9 @@ public sealed class ReferenceMappingTests
     {
         var (run, _) = Run(OrderMapping);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0028", "TORP0028"]);
+        await Assert
+            .That(Ids(run))
+            .IsEquivalentTo(["TORP0028", "TORP0028"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -394,7 +397,7 @@ public sealed class ReferenceMappingTests
         var (run, _) = Run(withoutTable, OrderMapping);
 
         await Assert.That(Ids(run)).DoesNotContain("TORP0028");
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0004"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0004"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -407,7 +410,7 @@ public sealed class ReferenceMappingTests
 
         var (run, _) = Run(Mappings, wrong);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0029"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0029"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -433,7 +436,7 @@ public sealed class ReferenceMappingTests
 
         var (run, _) = Run(mapping);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0031"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0031"], CollectionOrdering.Matching);
     }
 
     /// <summary>
@@ -509,7 +512,9 @@ public sealed class ReferenceMappingTests
 
         var (run, _) = Run(mapping);
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0031", "TORP0031"]);
+        await Assert
+            .That(Ids(run))
+            .IsEquivalentTo(["TORP0031", "TORP0031"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -523,7 +528,9 @@ public sealed class ReferenceMappingTests
 
         var (run, output) = Run(Mappings, oblivious);
 
-        await Assert.That(Ids(run).Distinct()).IsEquivalentTo(["TORP0020"]);
+        await Assert
+            .That(Ids(run).Distinct())
+            .IsEquivalentTo(["TORP0020"], CollectionOrdering.Matching);
 
         await Assert
             .That(Problems(output).Where(problem => !problem.Contains("TORP0020")))
