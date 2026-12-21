@@ -10,8 +10,12 @@ namespace Torpor.Sql.Dialects;
 /// The PostgreSQL dialect. It always quotes identifiers, which is safe because column names follow
 /// the snake_case schema contract and quoting can never change their meaning.
 /// </summary>
-public sealed class PostgreSqlDialect : ISqlDialect, IUnnestUpdateDialect
+public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect
 {
+    private const string UnnestTargetAlias = "t";
+    private const string UnnestValuesAlias = "v";
+    private const string UnnestOrdinalAlias = "ord";
+
     private PostgreSqlDialect() { }
 
     /// <summary>Gets the shared, stateless instance; the only one.</summary>
@@ -434,14 +438,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IUnnestUpdateDialect
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(writer);
         writer.Write("CREATE TYPE ");
-
-        if (statement.Type.Schema is { } schema)
-        {
-            writer.WriteIdentifier(schema);
-            writer.Write('.');
-        }
-
-        writer.WriteIdentifier(statement.Type.Name);
+        WriteDatabaseType(statement.Type, writer);
         writer.Write(" AS ENUM (");
         WriteLiterals(statement.Labels, writer);
         writer.Write(')');
@@ -548,19 +545,27 @@ public sealed class PostgreSqlDialect : ISqlDialect, IUnnestUpdateDialect
     }
 
     /// <inheritdoc />
-    public void Write(UnnestUpdateStatement statement, SqlTextWriter writer)
+    public void Write(ColumnArrayUpdateStatement statement, SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(writer);
 
-        const string TargetAlias = "t";
-        const string ValuesAlias = "v";
-        const string OrdinalAlias = "ord";
-
         writer.Write("UPDATE ");
         WriteTable(statement.Table, writer);
         writer.Write(" AS ");
-        writer.WriteIdentifier(TargetAlias);
+        writer.WriteIdentifier(UnnestTargetAlias);
+
+        var assignedCount = WriteSetClause(statement, writer);
+        var sliceCount =
+            assignedCount + statement.Keys.Length + (statement.VersionColumn is not null ? 1 : 0);
+
+        WriteUnnestFromClause(sliceCount, writer);
+        WriteWhereClause(statement, assignedCount, writer);
+        WriteReturningClause(statement, writer);
+    }
+
+    private static int WriteSetClause(ColumnArrayUpdateStatement statement, SqlTextWriter writer)
+    {
         writer.Write(" SET ");
 
         var assignments = statement.Assignments;
@@ -571,14 +576,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IUnnestUpdateDialect
             WriteSeparator(i, writer);
             writer.WriteIdentifier(assignments[i].Column.Name);
             writer.Write(" = ");
-            WriteAliasedColumn(ValuesAlias, SliceAlias(parameter), writer);
-
-            if (assignments[i].DatabaseType is { } databaseType)
-            {
-                writer.Write("::");
-                WriteDatabaseType(databaseType, writer);
-            }
-
+            WriteCastSliceReference(parameter, assignments[i].DatabaseType, writer);
             parameter++;
         }
 
@@ -587,29 +585,31 @@ public sealed class PostgreSqlDialect : ISqlDialect, IUnnestUpdateDialect
             WriteSeparator(parameter, writer);
             writer.WriteIdentifier(nextVersion.Name);
             writer.Write(" = ");
-            WriteAliasedColumn(ValuesAlias, SliceAlias(parameter), writer);
+            WriteAliasedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
             parameter++;
         }
         else if (assignments.IsEmpty && statement.TouchedKeyColumn is { } touchedKey)
         {
             writer.WriteIdentifier(touchedKey.Name);
             writer.Write(" = ");
-            WriteAliasedColumn(TargetAlias, touchedKey.Name, writer);
+            WriteAliasedColumn(UnnestTargetAlias, touchedKey.Name, writer);
         }
 
-        var keys = statement.Keys;
-        var sliceCount = parameter + keys.Length + (statement.VersionColumn is not null ? 1 : 0);
+        return parameter;
+    }
 
+    private static void WriteUnnestFromClause(int sliceCount, SqlTextWriter writer)
+    {
         writer.Write(" FROM unnest(");
 
         for (var i = 0; i < sliceCount; i++)
         {
             WriteSeparator(i, writer);
-            writer.WriteParameter(i);
+            ParameterReference.At(i).Accept(writer);
         }
 
         writer.Write(") WITH ORDINALITY AS ");
-        writer.WriteIdentifier(ValuesAlias);
+        writer.WriteIdentifier(UnnestValuesAlias);
         writer.Write('(');
 
         for (var i = 0; i < sliceCount; i++)
@@ -619,8 +619,19 @@ public sealed class PostgreSqlDialect : ISqlDialect, IUnnestUpdateDialect
         }
 
         writer.Write(", ");
-        writer.WriteIdentifier(OrdinalAlias);
-        writer.Write(") WHERE ");
+        writer.WriteIdentifier(UnnestOrdinalAlias);
+        writer.Write(')');
+    }
+
+    private static void WriteWhereClause(
+        ColumnArrayUpdateStatement statement,
+        int parameter,
+        SqlTextWriter writer
+    )
+    {
+        writer.Write(" WHERE ");
+
+        var keys = statement.Keys;
 
         for (var i = 0; i < keys.Length; i++)
         {
@@ -629,36 +640,57 @@ public sealed class PostgreSqlDialect : ISqlDialect, IUnnestUpdateDialect
                 writer.Write(" AND ");
             }
 
-            WriteAliasedColumn(TargetAlias, keys[i].Name, writer);
+            WriteAliasedColumn(UnnestTargetAlias, keys[i].Column.Name, writer);
             writer.Write(" = ");
-            WriteAliasedColumn(ValuesAlias, SliceAlias(parameter), writer);
+            WriteCastSliceReference(parameter, keys[i].DatabaseType, writer);
             parameter++;
         }
 
         if (statement.VersionColumn is { } version)
         {
             writer.Write(" AND ");
-            WriteAliasedColumn(TargetAlias, version.Name, writer);
+            WriteAliasedColumn(UnnestTargetAlias, version.Name, writer);
             writer.Write(" = ");
-            WriteAliasedColumn(ValuesAlias, SliceAlias(parameter), writer);
+            WriteAliasedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
             parameter++;
         }
 
         if (statement.TenantColumn is { } tenant)
         {
             writer.Write(" AND ");
-            WriteAliasedColumn(TargetAlias, tenant.Name, writer);
+            WriteAliasedColumn(UnnestTargetAlias, tenant.Name, writer);
             writer.Write(" = ");
-            writer.WriteParameter(parameter);
+            ParameterReference.At(parameter).Accept(writer);
         }
+    }
 
+    private static void WriteReturningClause(
+        ColumnArrayUpdateStatement statement,
+        SqlTextWriter writer
+    )
+    {
         writer.Write(" RETURNING ");
-        WriteAliasedColumn(ValuesAlias, OrdinalAlias, writer);
+        WriteAliasedColumn(UnnestValuesAlias, UnnestOrdinalAlias, writer);
 
         if (statement.ReturnsVersion)
         {
             writer.Write(", ");
-            WriteAliasedColumn(TargetAlias, statement.VersionColumn!.Name, writer);
+            WriteAliasedColumn(UnnestTargetAlias, statement.VersionColumn!.Name, writer);
+        }
+    }
+
+    private static void WriteCastSliceReference(
+        int parameter,
+        DatabaseTypeName? databaseType,
+        SqlTextWriter writer
+    )
+    {
+        WriteAliasedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
+
+        if (databaseType is { } castType)
+        {
+            writer.Write("::");
+            WriteDatabaseType(castType, writer);
         }
     }
 

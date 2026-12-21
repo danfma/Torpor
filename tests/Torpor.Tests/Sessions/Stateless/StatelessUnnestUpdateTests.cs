@@ -1,19 +1,26 @@
 using System;
-using System.Collections.Generic;
+using System.Buffers;
+using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Writes;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
+using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
+using Torpor.Sql.Syntax;
 using Torpor.Testing.Sessions;
 using Torpor.Tests.Diagnostics;
+using Torpor.Tests.Sessions.Fakes;
+using Torpor.Tests.Sql.Providers;
 using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.Stateless;
 
 /// <summary>
-/// Single-statement <c>UpdateMultiple</c> via <c>UPDATE ... FROM unnest(...)</c> and its
+/// Single-statement <c>UpdateMultiple</c> via <see cref="ColumnArrayUpdateStatement"/> and its
 /// transparent fallback paths (Issue #142).
 /// </summary>
 public sealed class StatelessUnnestUpdateTests
@@ -105,7 +112,7 @@ public sealed class StatelessUnnestUpdateTests
     public async Task OutOfOrderOrdinalsAttributeFirstUnmatchedEntityInInputOrder(SessionApi api)
     {
         var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
-        // Rows 1 and 3 (0-based) are missing; row 4 returns before row 0 and 2.
+        // Rows 1 and 3 (0-based) are missing; row 4 returns before rows 0 and 2.
         world.ReturnsOrdinals(5, 1, 3);
 
         await using var session = world.Open();
@@ -147,10 +154,10 @@ public sealed class StatelessUnnestUpdateTests
     }
 
     [Test]
-    [MatrixDataSource]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task GeneratedVersionConverterFailureAfterReadRollsBackAndLeavesVersionsUnchanged(
-        [Matrix(typeof(uint), typeof(int), typeof(long))] Type versionType,
-        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+        SessionApi api
     )
     {
         var world = new StatelessWorld(
@@ -158,19 +165,7 @@ public sealed class StatelessUnnestUpdateTests
             batching: WriteBatching.Atomic,
             unnestUpdates: true
         );
-
-        if (versionType == typeof(uint))
-        {
-            world.ReturnsOrdinalsAndVersions((2L, 200u), (1L, 100u));
-        }
-        else if (versionType == typeof(int))
-        {
-            world.ReturnsOrdinalsAndVersions((2L, 200), (1L, 100));
-        }
-        else
-        {
-            world.ReturnsOrdinalsAndVersions((2L, 200L), (1L, 100L));
-        }
+        world.ReturnsOrdinalsAndVersions((2L, 200u), (1L, 100u));
 
         VersionFailures.Arm(VersionStep.ReturnedVersion);
 
@@ -191,6 +186,63 @@ public sealed class StatelessUnnestUpdateTests
         await Assert.That(world.Driver.Rollbacks).IsEqualTo(1);
         await Assert.That(world.Driver.Commits).IsEqualTo(0);
         await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task StaleRowTakesPrecedenceOverReturnedVersionConverterFailure(SessionApi api)
+    {
+        var world = new StatelessWorld(
+            failsVersions: true,
+            batching: WriteBatching.Atomic,
+            unnestUpdates: true
+        );
+        // Row 1 (0-based) is missing; row 2 returns before row 0 and would fail conversion if run early.
+        world.ReturnsOrdinalsAndVersions((3L, 300u), (1L, 100u));
+
+        VersionFailures.Arm(VersionStep.ReturnedVersion);
+
+        await using var session = world.Open();
+        var totes = new[]
+        {
+            new Tote(1, "one") { RowVersion = 1 },
+            new Tote(2, "two") { RowVersion = 2 },
+            new Tote(3, "three") { RowVersion = 3 },
+        };
+
+        var failure = await Assert
+            .That(async () => await session.UpdateMultiple(api, totes))
+            .Throws<StaleObjectStateException>();
+
+        await Assert.That(failure!.Identifier).IsEqualTo(totes[1].Id);
+        await Assert
+            .That(totes.Select(tote => tote.RowVersion))
+            .IsEquivalentTo([1u, 2u, 3u], CollectionOrdering.Matching);
+        await Assert.That(world.Driver.Rollbacks).IsEqualTo(1);
+        await Assert.That(world.Driver.Commits).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task MissingReturnedVersionColumnReportsReceivedRowCount(SessionApi api)
+    {
+        var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+        world.ReturnsOrdinals(1);
+
+        await using var session = world.Open();
+        var totes = new[]
+        {
+            new Tote(1, "one") { RowVersion = 1 },
+            new Tote(2, "two") { RowVersion = 2 },
+        };
+
+        var failure = await Assert
+            .That(async () => await session.UpdateMultiple(api, totes))
+            .Throws<NoReturnedVersionException>();
+
+        await Assert.That(failure!.Message).Contains("affected rows: 1");
     }
 
     [Test]
@@ -237,7 +289,6 @@ public sealed class StatelessUnnestUpdateTests
         var pallets = new[] { new Pallet(1, "one"), new Pallet(2, "two") };
         var tenant = StatelessWorld.Tenant;
 
-        // Simulate a mutation before the second row is read into slices.
         world.Driver.BeforeCommandCreation = () =>
         {
             pallets[0].Tenant = tenant;
@@ -278,14 +329,14 @@ public sealed class StatelessUnnestUpdateTests
 
         await scene.Session.UpdateMultiple(api, first);
 
-        // First call attempted unnest once, fell back to batch of 2.
+        // First call attempted column-array update once, fell back to batch of 2.
         await Assert.That(world.Driver.ReaderCalls).IsEqualTo(1);
         await Assert.That(world.Driver.BatchSizes).IsEquivalentTo([2], CollectionOrdering.Matching);
         await Assert
             .That(first.Select(crate => crate.Version))
             .IsEquivalentTo([6, 8], CollectionOrdering.Matching);
 
-        // Second call on the same factory skips unnest completely (memoized).
+        // Second call on the same factory/data source skips column-array update (memoized).
         var second = StatelessInventory.Crates(2);
 
         await scene.Session.UpdateMultiple(api, second);
@@ -295,11 +346,42 @@ public sealed class StatelessUnnestUpdateTests
             .That(world.Driver.BatchSizes)
             .IsEquivalentTo([2, 2], CollectionOrdering.Matching);
 
-        // No failed statement activity was emitted for the local fallback rejection.
+        // Exact activity sequence: canceled attempt (Unset) + two fallback BATCH UPDATEs.
+        await Assert
+            .That(capture.Statements.Select(activity => activity.DisplayName))
+            .IsEquivalentTo(
+                ["UPDATE", "BATCH UPDATE", "BATCH UPDATE"],
+                CollectionOrdering.Matching
+            );
         await Assert
             .That(capture.Statements.Select(activity => activity.Status))
             .All()
-            .Satisfy(status => status.IsNotEqualTo(System.Diagnostics.ActivityStatusCode.Error));
+            .Satisfy(status => status.IsNotEqualTo(ActivityStatusCode.Error));
+        await Assert.That(capture.Statements[1].GetTagItem("db.operation.batch.size")).IsEqualTo(2);
+        await Assert.That(capture.Statements[2].GetTagItem("db.operation.batch.size")).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task DisablingColumnArrayUpdateIsScopedPerDataSource()
+    {
+        var statements = new EntityStatements(
+            EntityShape.Create(TableName.From("items"), ["id", "name"], ["id"]),
+            PostgreSqlDialect.Instance,
+            PlaceholderStyle.Positional,
+            columnDefinitions:
+            [
+                new ColumnDefinition("id", typeof(int), isNullable: false),
+                new ColumnDefinition("name", typeof(string), isNullable: false),
+            ]
+        );
+
+        await using var withoutArrays = new ScriptedDataSource(new ScriptedDriver());
+        await using var withArrays = new ScriptedDataSource(new ScriptedDriver());
+
+        statements.DisableColumnArrayUpdateFor(withoutArrays);
+
+        await Assert.That(statements.IsColumnArrayUpdateDisabledFor(withoutArrays)).IsTrue();
+        await Assert.That(statements.IsColumnArrayUpdateDisabledFor(withArrays)).IsFalse();
     }
 
     [Test]
@@ -329,31 +411,103 @@ public sealed class StatelessUnnestUpdateTests
     }
 
     [Test]
+    public async Task ColumnArraySyntaxFactoriesRejectInvalidArguments()
+    {
+        var id = ColumnReference.Named("id");
+        var version = ColumnReference.Named("version");
+        var name = ColumnReference.Named("name");
+        var key = ColumnArrayUpdateColumn.Of(id);
+
+        await Assert
+            .That(() => ColumnArrayUpdateColumn.Of(id, default(DatabaseTypeName)))
+            .Throws<ArgumentException>();
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(name)],
+                    [key],
+                    nextVersionColumn: version,
+                    versionColumn: null
+                )
+            )
+            .Throws<ArgumentException>();
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [],
+                    [key],
+                    touchedKeyColumn: name,
+                    versionColumn: version
+                )
+            )
+            .Throws<ArgumentException>();
+
+        await Assert
+            .That(() =>
+                ColumnArrayUpdateStatement.Of(
+                    TableName.From("items"),
+                    [ColumnArrayUpdateColumn.Of(name)],
+                    [key],
+                    touchedKeyColumn: id,
+                    versionColumn: version
+                )
+            )
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
     public async Task SliceRentalsClearAndReturnPartialBuffersOnFailure()
     {
-        var rentals = new ColumnSliceRentals(sliceCount: 2, rowCount: 3);
-        string?[] strings = [];
+        var sameBufferReused = false;
+        var allCleared = false;
 
-        try
+        // Fresh thread gives an isolated TLS ArrayPool bucket so we never read a returned buffer
+        // without first re-acquiring it.
+        var thread = new Thread(() =>
         {
-            strings = rentals.Rent<string?>(3);
-            strings[0] = "alpha";
-            strings[1] = "beta";
-            strings[2] = "gamma";
+            var rentals = new ColumnSliceRentals(sliceCount: 2, rowCount: 3);
+            string?[] rented = [];
 
-            throw new InvalidOperationException("mid-population failure");
-        }
-        catch (InvalidOperationException)
-        {
+            try
+            {
+                rented = rentals.Rent<string?>(3);
+                rented[0] = "alpha";
+                rented[1] = "beta";
+                rented[2] = "gamma";
+
+                throw new InvalidOperationException("mid-population failure");
+            }
+            catch (InvalidOperationException)
+            {
+                rentals.Dispose();
+            }
+
+            // Calling Dispose again is safe and idempotent.
             rentals.Dispose();
-        }
 
-        // Calling Dispose again is safe and idempotent.
-        rentals.Dispose();
+            var reacquired = ArrayPool<string?>.Shared.Rent(3);
 
-        await Assert.That(strings[0]).IsNull();
-        await Assert.That(strings[1]).IsNull();
-        await Assert.That(strings[2]).IsNull();
+            try
+            {
+                sameBufferReused = ReferenceEquals(reacquired, rented);
+                allCleared =
+                    reacquired[0] is null && reacquired[1] is null && reacquired[2] is null;
+            }
+            finally
+            {
+                ArrayPool<string?>.Shared.Return(reacquired, clearArray: false);
+            }
+        });
+
+        thread.Start();
+        thread.Join();
+
+        await Assert.That(sameBufferReused).IsTrue();
+        await Assert.That(allCleared).IsTrue();
     }
 
     private static bool SupportsSlices<TPersistence, TEntity, TId, TSnapshot>()

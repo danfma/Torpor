@@ -1544,7 +1544,7 @@ internal sealed class PersistenceEmitter
     {
         public string Local => "slice" + Index;
 
-        public string BareProviderType => Column.Map.ProviderType.Replace("?", "");
+        public string BareProviderType => Column.Map.ProviderType.TrimEnd('?');
 
         public bool IsNullable => Column.Map.NullHandling == NullHandling.ReadAsNull;
 

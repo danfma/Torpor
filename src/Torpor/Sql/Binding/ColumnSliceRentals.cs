@@ -7,15 +7,20 @@ namespace Torpor.Sql.Binding;
 
 /// <summary>
 /// Collects typed column arrays rented from <see cref="ArrayPool{T}.Shared"/> while generated
-/// persistence populates a multi-row unnest update, so partial rentals are always returned on
+/// persistence populates a multi-row column-array update, so partial rentals are always returned on
 /// exception and transferred to a <see cref="ColumnSliceLease"/> on success.
 /// </summary>
+/// <remarks>
+/// Single-owner, non-copyable, and not thread-safe: hold the tracker in one local variable and
+/// either transfer ownership once with <see cref="BuildLease"/> or dispose it on failure.
+/// </remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public struct ColumnSliceRentals : IDisposable
 {
+    private readonly int _rowCount;
+
     private (Array Buffer, Action<Array, int> Returner)[]? _slots;
     private int _count;
-    private readonly int _rowCount;
 
     /// <summary>Creates a rental tracker for <paramref name="sliceCount"/> columns across <paramref name="rowCount"/> rows.</summary>
     /// <param name="sliceCount">The maximum number of column arrays that will be rented.</param>

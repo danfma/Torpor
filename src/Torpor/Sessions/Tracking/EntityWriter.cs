@@ -1,4 +1,5 @@
 using System;
+using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Torpor.Sessions.Writes;
 using Torpor.Sql;
@@ -43,20 +44,22 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
         _ownership = ownership;
     }
 
-    /// <summary>Gets whether the dialect supports single-statement unnest updates.</summary>
-    public bool SupportsUnnestUpdate => _statements.SupportsUnnestUpdate;
+    /// <summary>Gets whether the dialect and definitions support single-statement column-array updates.</summary>
+    public bool SupportsColumnArrayUpdate => _statements.SupportsColumnArrayUpdate;
 
-    /// <summary>Gets whether unnest updates were disabled after a local driver rejection.</summary>
-    public bool IsUnnestUpdateDisabled => _statements.IsUnnestUpdateDisabled;
+    /// <summary>Gets whether column-array updates were disabled for <paramref name="dataSource"/> after a local driver rejection.</summary>
+    public bool IsColumnArrayUpdateDisabledFor(DbDataSource dataSource) =>
+        _statements.IsColumnArrayUpdateDisabledFor(dataSource);
 
-    /// <summary>Gets the SQL text of the full unnest update statement.</summary>
-    public string UnnestFullUpdate => _statements.UnnestFullUpdate;
+    /// <summary>Gets the SQL text of the full column-array update statement.</summary>
+    public string ColumnArrayFullUpdate => _statements.ColumnArrayFullUpdate;
 
     /// <summary>Gets the session's tenant identifier when tenant-scoped, or <see langword="null"/> otherwise.</summary>
     public Guid? TenantGuid => _ownership.TenantGuid;
 
-    /// <summary>Disables unnest updates for this entity on this session factory.</summary>
-    public void DisableUnnestUpdate() => _statements.DisableUnnestUpdate();
+    /// <summary>Disables column-array updates for this entity on <paramref name="dataSource"/>.</summary>
+    public void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
+        _statements.DisableColumnArrayUpdateFor(dataSource);
 
     /// <summary>Appends the trailing scalar tenant parameter when the entity is tenant-scoped.</summary>
     /// <param name="sink">The command's parameter sink.</param>

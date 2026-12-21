@@ -82,6 +82,14 @@ internal sealed class WriteExecutionFactory
     public bool NeedsCheckedWriteLookahead => _outsideTransaction != _inTransaction;
 
     /// <summary>
+    /// Gets whether the provider both enables batching and reports
+    /// <see cref="DbConnection.CanCreateBatch"/> on its data source.
+    /// </summary>
+    public bool BatchesEnabled =>
+        _outsideTransaction != SeveralWrites.OneCommandEach
+        || _inTransaction != SeveralWrites.OneCommandEach;
+
+    /// <summary>
     /// Picks the execution of one flush: the one the table above names, or, for a flush that reads
     /// the versions its writes return (ADR-0016), its <see cref="WriteExecution{TWrites}.ReadingVersions"/>. The
     /// latter is decided by the session, not by the flush: once the session tracks a type with a

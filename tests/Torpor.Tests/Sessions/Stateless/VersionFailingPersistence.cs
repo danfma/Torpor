@@ -30,6 +30,8 @@ internal sealed class VersionFailingPersistence<TInner, TEntity, TId, TSnapshot>
 {
     public static EntityShape Shape => TInner.Shape;
 
+    public static IReadOnlyList<ColumnDefinition> ColumnDefinitions => TInner.ColumnDefinitions;
+
     public static EntityAssociations Associations => TInner.Associations;
 
     public static void FillTenant(TEntity entity, Guid tenant) => TInner.FillTenant(entity, tenant);

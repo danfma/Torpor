@@ -36,6 +36,7 @@ internal sealed class SessionObservation
 
     // The running statement.
     private bool _running;
+    private bool _countedInFlush;
     private bool _logs;
     private long _started;
     private Activity? _activity;
@@ -79,9 +80,12 @@ internal sealed class SessionObservation
     {
         try
         {
+            _countedInFlush = false;
+
             if (_flushing)
             {
                 _flushStatements++;
+                _countedInFlush = true;
             }
 
             if (!Start())
@@ -106,9 +110,12 @@ internal sealed class SessionObservation
     {
         try
         {
+            _countedInFlush = false;
+
             if (_flushing)
             {
                 _flushStatements += BatchSize(batch);
+                _countedInFlush = true;
             }
 
             if (!Start())
@@ -145,21 +152,26 @@ internal sealed class SessionObservation
 
     /// <summary>
     /// Cancels an observed statement rejected locally before anything was sent (for example, an
-    /// unsupported column-array parameter that falls back to a batch): stops any open activity
-    /// without logging a failure or marking error status, and reverses any flush statement count.
+    /// unsupported column-array parameter that falls back to a batch): reverses any flush statement
+    /// count (even when only flush metrics listen) and stops any open activity without logging a
+    /// failure or marking error status. Note that an active <see cref="Activity"/> listener still
+    /// observes the stopped span with <see cref="ActivityStatusCode.Unset"/>, followed by the
+    /// fallback execution's own statement activity.
     /// </summary>
     public void Cancel()
     {
         try
         {
-            if (!_running)
+            if (_flushing && _countedInFlush)
             {
-                return;
+                _flushStatements = Math.Max(0, _flushStatements - 1);
             }
 
-            if (_flushing && _flushStatements > 0)
+            if (!_running)
             {
-                _flushStatements--;
+                _countedInFlush = false;
+
+                return;
             }
 
             var activity = _activity;
@@ -647,6 +659,7 @@ internal sealed class SessionObservation
     private void Clear()
     {
         _running = false;
+        _countedInFlush = false;
         _logs = false;
         _activity = null;
         _command = null;

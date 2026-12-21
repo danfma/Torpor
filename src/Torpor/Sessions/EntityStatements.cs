@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data.Common;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Torpor.Sessions.Associations;
 using Torpor.Sql;
@@ -32,12 +34,13 @@ internal sealed class EntityStatements
     private readonly IReadOnlyList<ColumnDefinition> _columnDefinitions;
     private readonly ConcurrentDictionary<ColumnSet, string> _updates = new();
     private readonly ConcurrentDictionary<ColumnSet, string> _updatesAfterVersionWrite = new();
+    private readonly ConditionalWeakTable<DbDataSource, FallbackState> _disabledColumnArraySources =
+        new();
 
     private int _cachedUpdates;
-    private int _unnestDisabled;
     private string? _selectByKeys;
     private string? _fullUpdate;
-    private string? _unnestFullUpdate;
+    private string? _columnArrayFullUpdate;
     private ConcurrentDictionary<SqlRowLock, string>? _lockedSelects;
     private ConcurrentDictionary<SqlRowLock, string>? _lockVerifications;
 
@@ -52,8 +55,9 @@ internal sealed class EntityStatements
     {
         OwnerKey = ownerKey;
         UpdatableColumns = UpdatableColumnsOf(shape);
-        SupportsUnnestUpdate = dialect is IUnnestUpdateDialect;
         _columnDefinitions = columnDefinitions ?? [];
+        SupportsColumnArrayUpdate =
+            dialect is IColumnArrayUpdateDialect && _columnDefinitions.Count == shape.ColumnCount;
         _syntax = new EntityStatementSyntax(shape);
         _renderer = new SqlRenderer(dialect, placeholders);
         SelectById = _renderer.Render(_syntax.SelectById());
@@ -124,32 +128,44 @@ internal sealed class EntityStatements
         _fullUpdate ??= _renderer.Render(_syntax.Update(UpdatableColumns, VersionWrite.Checked));
 
     /// <summary>
-    /// Gets whether the dialect can render the single-statement multi-row <c>UPDATE</c> over
-    /// parallel column arrays (<see cref="IUnnestUpdateDialect"/>).
+    /// Gets whether the dialect implements <see cref="IColumnArrayUpdateDialect"/> and the entity
+    /// carries full column definitions so database-type casts are never dropped silently.
     /// </summary>
-    public bool SupportsUnnestUpdate { get; }
+    public bool SupportsColumnArrayUpdate { get; }
 
     /// <summary>
-    /// Gets whether the unnest update path was disabled for this entity after the driver rejected
-    /// column array binding locally (for example, <c>NpgsqlSlimDataSourceBuilder</c> without
-    /// <c>EnableArrays()</c>).
+    /// Gets whether the column-array update path was disabled for this entity on
+    /// <paramref name="dataSource"/> after the driver rejected array binding locally (for example,
+    /// <c>NpgsqlSlimDataSourceBuilder</c> without <c>EnableArrays()</c>).
     /// </summary>
-    public bool IsUnnestUpdateDisabled => Volatile.Read(ref _unnestDisabled) != 0;
+    public bool IsColumnArrayUpdateDisabledFor(DbDataSource dataSource) =>
+        _disabledColumnArraySources.TryGetValue(dataSource, out var state) && state.Disabled;
 
     /// <summary>
     /// Gets the single-statement multi-row <c>UPDATE</c> over parallel column arrays, rendered on
     /// first use and cached outside <see cref="MaxCachedUpdates"/>.
     /// </summary>
-    public string UnnestFullUpdate =>
-        _unnestFullUpdate ??= _renderer.Render(
-            _syntax.UnnestUpdate(UpdatableColumns, _columnDefinitions)
+    public string ColumnArrayFullUpdate =>
+        _columnArrayFullUpdate ??= _renderer.Render(
+            _syntax.ColumnArrayUpdate(UpdatableColumns, _columnDefinitions)
         );
 
     /// <summary>
-    /// Disables the unnest update path for this entity on this session factory so subsequent calls
-    /// go straight to the batch execution.
+    /// Disables the column-array update path for this entity on <paramref name="dataSource"/> so
+    /// subsequent calls on that data source go straight to the fallback execution without affecting
+    /// other routes or data sources sharing this dialect.
     /// </summary>
-    public void DisableUnnestUpdate() => Volatile.Write(ref _unnestDisabled, 1);
+    public void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
+        _disabledColumnArraySources.GetOrCreateValue(dataSource).Disable();
+
+    private sealed class FallbackState
+    {
+        private int _disabled;
+
+        public bool Disabled => Volatile.Read(ref _disabled) != 0;
+
+        public void Disable() => Volatile.Write(ref _disabled, 1);
+    }
 
     /// <summary>
     /// Gets the <c>UPDATE</c> that sets exactly the changed columns and writes the version as

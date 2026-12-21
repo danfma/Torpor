@@ -5,7 +5,7 @@ namespace Torpor.Sql.Binding;
 
 /// <summary>
 /// Implemented by parameter binders that can bind pooled column-array slices for single-statement
-/// multi-row updates (<see cref="Syntax.UnnestUpdateStatement"/>) without allocating a per-row
+/// multi-row updates (<see cref="Syntax.ColumnArrayUpdateStatement"/>) without allocating a per-row
 /// parameter or a per-call array.
 /// </summary>
 public interface IColumnArrayBinder

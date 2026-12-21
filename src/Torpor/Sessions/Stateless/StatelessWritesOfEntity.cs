@@ -59,22 +59,23 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     public override bool OutcomeUnknown => _outcomeUnknown;
 
     /// <inheritdoc />
-    public override bool CanExecuteUnnestUpdate =>
+    public override bool CanExecuteColumnArrayUpdate(DbDataSource dataSource) =>
         TPersistence.SupportsUpdateSlices
-        && _writer.SupportsUnnestUpdate
-        && !_writer.IsUnnestUpdateDisabled;
+        && _writer.SupportsColumnArrayUpdate
+        && !_writer.IsColumnArrayUpdateDisabledFor(dataSource);
 
     /// <inheritdoc />
-    public override void DisableUnnestUpdate() => _writer.DisableUnnestUpdate();
+    public override void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
+        _writer.DisableColumnArrayUpdateFor(dataSource);
 
     /// <inheritdoc />
-    public override ColumnSliceLease PrepareUnnestUpdate(
+    public override ColumnSliceLease PrepareColumnArrayUpdate(
         DbCommand command,
         IColumnArrayBinder arrayBinder,
         IParameterBinder binder
     )
     {
-        command.CommandText = _writer.UnnestFullUpdate;
+        command.CommandText = _writer.ColumnArrayFullUpdate;
 
         var lease = TPersistence.BindUpdateSlices(
             _elements.AsSpan(),
@@ -98,14 +99,14 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     }
 
     /// <inheritdoc />
-    public override void RecordUnnestReturnedVersion(int index, uint version)
+    public override void RecordColumnArrayReturnedVersion(int index, uint version)
     {
         TPersistence.VerifyGeneratedVersion(version);
         Keep(index, version);
     }
 
     /// <inheritdoc />
-    public override Exception MissingUnnestVersion(int affected) =>
+    public override Exception MissingColumnArrayVersion(int affected) =>
         _writer.NoReturnedVersion(affected);
 
     /// <inheritdoc />

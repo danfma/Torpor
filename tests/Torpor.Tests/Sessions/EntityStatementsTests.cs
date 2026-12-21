@@ -103,17 +103,22 @@ public sealed class EntityStatementsTests
     }
 
     [Test]
-    public async Task RendersUnnestUpdateForSingleCompositeVersionedTenantTypedAndCollidingColumns()
+    public async Task RendersColumnArrayUpdateForSingleCompositeVersionedTenantTypedAndCollidingColumns()
     {
         var unversioned = new EntityStatements(
             EntityShape.Create(TableName.From("items"), ["id", "name"], ["id"]),
             PostgreSqlDialect.Instance,
-            PlaceholderStyle.Positional
+            PlaceholderStyle.Positional,
+            columnDefinitions:
+            [
+                new ColumnDefinition("id", typeof(int), isNullable: false),
+                new ColumnDefinition("name", typeof(string), isNullable: false),
+            ]
         );
 
-        await Assert.That(unversioned.SupportsUnnestUpdate).IsTrue();
+        await Assert.That(unversioned.SupportsColumnArrayUpdate).IsTrue();
         await Assert
-            .That(unversioned.UnnestFullUpdate)
+            .That(unversioned.ColumnArrayFullUpdate)
             .IsEqualTo(
                 "UPDATE \"items\" AS \"t\" SET \"name\" = \"v\".\"c0\" "
                     + "FROM unnest($1, $2) WITH ORDINALITY AS \"v\"(\"c0\", \"c1\", \"ord\") "
@@ -136,7 +141,12 @@ public sealed class EntityStatementsTests
             columnDefinitions:
             [
                 new ColumnDefinition("tenant_id", typeof(Guid), isNullable: false),
-                new ColumnDefinition("region", typeof(string), isNullable: false),
+                new ColumnDefinition(
+                    "region",
+                    typeof(string),
+                    isNullable: false,
+                    "billing.RegionCode"
+                ),
                 new ColumnDefinition("seq", typeof(int), isNullable: false),
                 new ColumnDefinition("payload", typeof(string), isNullable: true, "jsonb"),
                 new ColumnDefinition(
@@ -150,12 +160,12 @@ public sealed class EntityStatementsTests
         );
 
         await Assert
-            .That(compositeVersionedTenant.UnnestFullUpdate)
+            .That(compositeVersionedTenant.ColumnArrayFullUpdate)
             .IsEqualTo(
                 "UPDATE \"billing\".\"docs\" AS \"t\" "
                     + "SET \"payload\" = \"v\".\"c0\"::\"jsonb\", \"status\" = \"v\".\"c1\"::\"billing\".\"OrderStatus\", \"version\" = \"v\".\"c2\" "
                     + "FROM unnest($1, $2, $3, $4, $5, $6) WITH ORDINALITY AS \"v\"(\"c0\", \"c1\", \"c2\", \"c3\", \"c4\", \"c5\", \"ord\") "
-                    + "WHERE \"t\".\"region\" = \"v\".\"c3\" AND \"t\".\"seq\" = \"v\".\"c4\" AND \"t\".\"version\" = \"v\".\"c5\" AND \"t\".\"tenant_id\" = $7 "
+                    + "WHERE \"t\".\"region\" = \"v\".\"c3\"::\"billing\".\"RegionCode\" AND \"t\".\"seq\" = \"v\".\"c4\" AND \"t\".\"version\" = \"v\".\"c5\" AND \"t\".\"tenant_id\" = $7 "
                     + "RETURNING \"v\".\"ord\""
             );
 
@@ -171,11 +181,16 @@ public sealed class EntityStatementsTests
                 mutable: true
             ),
             PostgreSqlDialect.Instance,
-            PlaceholderStyle.Positional
+            PlaceholderStyle.Positional,
+            columnDefinitions:
+            [
+                new ColumnDefinition("id", typeof(int), isNullable: false),
+                new ColumnDefinition("xmin", typeof(uint), isNullable: false),
+            ]
         );
 
         await Assert
-            .That(xminOnly.UnnestFullUpdate)
+            .That(xminOnly.ColumnArrayFullUpdate)
             .IsEqualTo(
                 "UPDATE \"stamps\" AS \"t\" SET \"id\" = \"t\".\"id\" "
                     + "FROM unnest($1, $2) WITH ORDINALITY AS \"v\"(\"c0\", \"c1\", \"ord\") "
@@ -186,22 +201,55 @@ public sealed class EntityStatementsTests
         var colliding = new EntityStatements(
             EntityShape.Create(TableName.From("aliases"), ["t", "v", "ord", "c0"], ["t"]),
             PostgreSqlDialect.Instance,
-            PlaceholderStyle.Positional
+            PlaceholderStyle.Positional,
+            columnDefinitions:
+            [
+                new ColumnDefinition("t", typeof(int), isNullable: false),
+                new ColumnDefinition("v", typeof(string), isNullable: false),
+                new ColumnDefinition("ord", typeof(string), isNullable: false),
+                new ColumnDefinition("c0", typeof(string), isNullable: false),
+            ]
         );
 
         await Assert
-            .That(colliding.UnnestFullUpdate)
+            .That(colliding.ColumnArrayFullUpdate)
             .IsEqualTo(
                 "UPDATE \"aliases\" AS \"t\" SET \"v\" = \"v\".\"c0\", \"ord\" = \"v\".\"c1\", \"c0\" = \"v\".\"c2\" "
                     + "FROM unnest($1, $2, $3, $4) WITH ORDINALITY AS \"v\"(\"c0\", \"c1\", \"c2\", \"c3\", \"ord\") "
                     + "WHERE \"t\".\"t\" = \"v\".\"c3\" RETURNING \"v\".\"ord\""
             );
 
-        var plainDialect = new LockCountingDialect();
-        var unsupported = new EntityStatements(Shape, plainDialect, PlaceholderStyle.Positional);
+        var missingDefinitions = new EntityStatements(
+            EntityShape.Create(TableName.From("items"), ["id", "name"], ["id"]),
+            PostgreSqlDialect.Instance,
+            PlaceholderStyle.Positional
+        );
 
-        await Assert.That(unsupported.SupportsUnnestUpdate).IsFalse();
-        await Assert.That(() => unsupported.UnnestFullUpdate).Throws<NotSupportedException>();
+        await Assert.That(missingDefinitions.SupportsColumnArrayUpdate).IsFalse();
+        await Assert
+            .That(() => missingDefinitions.ColumnArrayFullUpdate)
+            .Throws<ArgumentException>();
+
+        var plainDialect = new LockCountingDialect();
+        var unsupported = new EntityStatements(
+            Shape,
+            plainDialect,
+            PlaceholderStyle.Positional,
+            columnDefinitions:
+            [
+                new ColumnDefinition("id", typeof(int), isNullable: false),
+                new ColumnDefinition("a", typeof(string), isNullable: false),
+                new ColumnDefinition("b", typeof(string), isNullable: false),
+                new ColumnDefinition("c", typeof(string), isNullable: false),
+                new ColumnDefinition("d", typeof(string), isNullable: false),
+                new ColumnDefinition("e", typeof(string), isNullable: false),
+                new ColumnDefinition("f", typeof(string), isNullable: false),
+                new ColumnDefinition("g", typeof(string), isNullable: false),
+            ]
+        );
+
+        await Assert.That(unsupported.SupportsColumnArrayUpdate).IsFalse();
+        await Assert.That(() => unsupported.ColumnArrayFullUpdate).Throws<NotSupportedException>();
     }
 
     /// <summary>An entity that is never locked renders no locked statement when its factory is built.</summary>

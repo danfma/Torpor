@@ -208,16 +208,29 @@ internal sealed class EntityStatementSyntax
     /// </summary>
     /// <param name="changed">The ordinals of the updatable columns to set.</param>
     /// <param name="definitions">
-    /// The entity's column definitions in shape order, used to emit casts for database-typed columns
-    /// such as <c>jsonb</c> or native enums; may be empty when unavailable.
+    /// The entity's column definitions in shape order, used to emit casts for database-typed
+    /// assignment and key columns such as <c>jsonb</c> or native enums. Must describe every column
+    /// of the shape so casts are never dropped silently.
     /// </param>
-    /// <returns>The unnest update statement.</returns>
-    public UnnestUpdateStatement UnnestUpdate(
+    /// <returns>The column-array update statement.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="definitions"/> does not describe every column of the shape, or
+    /// <paramref name="changed"/> is invalid for the shape.
+    /// </exception>
+    public ColumnArrayUpdateStatement ColumnArrayUpdate(
         ColumnSet changed,
         IReadOnlyList<ColumnDefinition> definitions
     )
     {
         ArgumentNullException.ThrowIfNull(definitions);
+
+        if (definitions.Count != _shape.ColumnCount)
+        {
+            throw new ArgumentException(
+                $"Column-array UPDATE for table '{_shape.Table}' requires column definitions for all {_shape.ColumnCount} columns (received {definitions.Count}).",
+                nameof(definitions)
+            );
+        }
 
         if (changed.IsEmpty && !_shape.IsVersioned)
         {
@@ -227,17 +240,30 @@ internal sealed class EntityStatementSyntax
             );
         }
 
-        var hasDefinitions = definitions.Count == _shape.ColumnCount;
-        var assignments = new UnnestUpdateColumn[changed.Count];
+        var assignments = new ColumnArrayUpdateColumn[changed.Count];
         var index = 0;
 
         foreach (var ordinal in changed)
         {
             ValidateUpdatableOrdinal(ordinal, nameof(changed));
 
-            var databaseType = hasDefinitions ? definitions[ordinal].DatabaseType : null;
+            assignments[index++] = ColumnArrayUpdateColumn.Of(
+                _columns[ordinal],
+                definitions[ordinal].DatabaseType
+            );
+        }
 
-            assignments[index++] = UnnestUpdateColumn.Of(_columns[ordinal], databaseType);
+        var keyOrdinals = _shape.KeyOrdinals;
+        var keys = new ColumnArrayUpdateColumn[keyOrdinals.Length];
+
+        for (var i = 0; i < keyOrdinals.Length; i++)
+        {
+            var ordinal = keyOrdinals[i];
+
+            keys[i] = ColumnArrayUpdateColumn.Of(
+                _columns[ordinal],
+                definitions[ordinal].DatabaseType
+            );
         }
 
         var nextVersion =
@@ -245,16 +271,14 @@ internal sealed class EntityStatementSyntax
                 ? _columns[_shape.VersionOrdinal]
                 : null;
 
-        var touchedKey =
-            assignments.Length == 0 && nextVersion is null ? _columns[_shape.KeyOrdinals[0]] : null;
-
+        var touchedKey = assignments.Length == 0 && nextVersion is null ? keys[0].Column : null;
         var version = _shape.IsVersioned ? _columns[_shape.VersionOrdinal] : null;
         var tenant = _shape.IsTenantScoped ? _columns[_shape.TenantOrdinal] : null;
 
-        return UnnestUpdateStatement.Of(
+        return ColumnArrayUpdateStatement.Of(
             _shape.Table,
             assignments,
-            KeyColumnReferences(),
+            keys,
             nextVersion,
             touchedKey,
             version,

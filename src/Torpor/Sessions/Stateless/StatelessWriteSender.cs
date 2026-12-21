@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Connections;
@@ -22,12 +23,12 @@ internal sealed class StatelessWriteSender : IWriteTarget
 {
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
+    private readonly DbDataSource _dataSource;
     private readonly SessionConnection _connection;
     private readonly ImplicitTransaction _implicitTransaction;
     private readonly AutocommitOutcome _autocommit;
     private readonly IUserTransactionSource _transactions;
     private readonly bool _batchesEnabled;
-    private readonly Action _markSent;
 
     private bool _sent;
 
@@ -50,12 +51,12 @@ internal sealed class StatelessWriteSender : IWriteTarget
     {
         _writeExecutions = writeExecutions;
         _binder = provider.Binder;
+        _dataSource = provider.DataSource;
         _connection = connection;
         _implicitTransaction = new ImplicitTransaction(connection, discard);
         _autocommit = new AutocommitOutcome(connection, provider.FailureClassifier, discard);
         _transactions = transactions;
-        _batchesEnabled = provider.WriteBatching != WriteBatching.None;
-        _markSent = () => _sent = true;
+        _batchesEnabled = writeExecutions.BatchesEnabled;
     }
 
     SessionConnection IWriteTarget.Connection => _connection;
@@ -159,15 +160,8 @@ internal sealed class StatelessWriteSender : IWriteTarget
         try
         {
             if (
-                !TryUnnestUpdate(source, out var arrayBinder)
-                || !UnnestUpdateExecution.TryExecute(
-                    _connection,
-                    _implicitTransaction,
-                    _binder,
-                    arrayBinder,
-                    _markSent,
-                    source
-                )
+                !TryColumnArrayUpdate(source, out var arrayBinder)
+                || !ColumnArrayUpdateExecution.TryExecute(this, _dataSource, arrayBinder, source)
             )
             {
                 var writes = new StatelessWriteCursor(source);
@@ -217,17 +211,9 @@ internal sealed class StatelessWriteSender : IWriteTarget
         try
         {
             if (
-                !TryUnnestUpdate(source, out var arrayBinder)
-                || !await UnnestUpdateExecution
-                    .TryExecuteAsync(
-                        _connection,
-                        _implicitTransaction,
-                        _binder,
-                        arrayBinder,
-                        _markSent,
-                        source,
-                        cancellationToken
-                    )
+                !TryColumnArrayUpdate(source, out var arrayBinder)
+                || !await ColumnArrayUpdateExecution
+                    .TryExecuteAsync(this, _dataSource, arrayBinder, source, cancellationToken)
                     .ConfigureAwait(false)
             )
             {
@@ -278,14 +264,14 @@ internal sealed class StatelessWriteSender : IWriteTarget
         }
     }
 
-    private bool TryUnnestUpdate(StatelessWrites source, out IColumnArrayBinder arrayBinder)
+    private bool TryColumnArrayUpdate(StatelessWrites source, out IColumnArrayBinder arrayBinder)
     {
         if (
             _batchesEnabled
             && source.Kind == WriteKind.Update
             && source.Count >= 2
             && _binder is IColumnArrayBinder supported
-            && source.CanExecuteUnnestUpdate
+            && source.CanExecuteColumnArrayUpdate(_dataSource)
         )
         {
             arrayBinder = supported;

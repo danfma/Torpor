@@ -545,6 +545,150 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
         await UpdateMultiple(session, api, rows);
 
         await Assert.That(rows.Select(row => row.Version).SequenceEqual([1, 1])).IsTrue();
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            await using var cmd = dataSource.CreateCommand(
+                "SELECT flags, \"offset\", version FROM unnest_byte_rows WHERE id = $1"
+            );
+
+            cmd.Parameters.Add(new NpgsqlParameter<int> { TypedValue = rows[i].Id });
+
+            await using var reader = await cmd.ExecuteReaderAsync();
+
+            await Assert.That(await reader.ReadAsync()).IsTrue();
+            await Assert.That(reader.GetInt16(0)).IsEqualTo((short)rows[i].Flags);
+            await Assert.That(reader.GetInt16(1)).IsEqualTo((short)rows[i].Offset);
+            await Assert.That(reader.GetInt32(2)).IsEqualTo(1);
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task CompositeKeyWithNativeEnumLeafCastsKeyInWhereClause(SessionApi api)
+    {
+        await EnsureQualifiedEnumAsync(database);
+
+        await using var schema = await UnnestSchema.CreateAsync(
+            database,
+            """
+            CREATE TABLE unnest_enum_key_docs (
+                mood unnest_mood NOT NULL,
+                seq integer NOT NULL,
+                body text NOT NULL,
+                version integer NOT NULL,
+                PRIMARY KEY (mood, seq)
+            );
+            """
+        );
+        await using var dataSource = schema.OpenSlimWithArrays();
+        var factory = SessionFactory.Create(NpgsqlProvider.Create(dataSource), catalog =>
+            catalog.Add<
+                UnnestEnumKeyDocPersistence,
+                UnnestEnumKeyDoc,
+                UnnestEnumKey,
+                UnnestEnumKeyDocSnapshot
+            >()
+        );
+
+        var docs = new List<UnnestEnumKeyDoc>
+        {
+            new(new UnnestEnumKey(UnnestMood.Calm, 1), "init-calm"),
+            new(new UnnestEnumKey(UnnestMood.Focused, 2), "init-focused"),
+        };
+
+        await using var session = factory.OpenStatelessSession();
+        await InsertMultiple(session, api, docs);
+
+        docs[0].Body = "updated-calm";
+        docs[1].Body = "updated-focused";
+
+        await UpdateMultiple(session, api, docs);
+
+        await Assert.That(docs.Select(doc => doc.Version).SequenceEqual([1, 1])).IsTrue();
+
+        foreach (var doc in docs)
+        {
+            await using var cmd = dataSource.CreateCommand(
+                "SELECT body, version FROM unnest_enum_key_docs WHERE mood = $1::unnest_mood AND seq = $2"
+            );
+
+            cmd.Parameters.Add(new NpgsqlParameter<string> { TypedValue = doc.Id.Mood.ToString() });
+            cmd.Parameters.Add(new NpgsqlParameter<int> { TypedValue = doc.Id.Seq });
+
+            await using var reader = await cmd.ExecuteReaderAsync();
+
+            await Assert.That(await reader.ReadAsync()).IsTrue();
+            await Assert.That(reader.GetString(0)).IsEqualTo(doc.Body);
+            await Assert.That(reader.GetInt32(1)).IsEqualTo(1);
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task StaleRowTakesPrecedenceOverReturnedXminConverterRejection(SessionApi api)
+    {
+        await using var schema = await UnnestSchema.CreateAsync(
+            database,
+            """
+            CREATE TABLE unnest_converted_xmin_rows (
+                id uuid PRIMARY KEY,
+                body text NOT NULL
+            );
+            """
+        );
+        await using var dataSource = schema.OpenSlimWithArrays();
+        var factory = XminFactory(dataSource);
+        var rows = Enumerable
+            .Range(0, 3)
+            .Select(i => new UnnestConvertedXminRow(Guid.NewGuid(), $"v1-{i}"))
+            .ToList();
+
+        await using var session = factory.OpenStatelessSession();
+        await InsertMultiple(session, api, rows);
+
+        var before = rows.Select(row => row.Version).ToArray();
+
+        // Advance row 1 externally so it is stale, while arming converter rejection for returned rows.
+        await ExecuteAsync(
+            dataSource,
+            "UPDATE unnest_converted_xmin_rows SET body = 'rival-1' WHERE id = $1",
+            cmd => cmd.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = rows[1].Id })
+        );
+
+        foreach (var row in rows)
+        {
+            row.Body = "batch-edit";
+        }
+
+        try
+        {
+            UnnestStampConverter.Reject = v => throw new FormatException($"Rejected xmin {v}.");
+
+            var failure = await Assert
+                .That(async () => await UpdateMultiple(session, api, rows))
+                .Throws<StaleObjectStateException>();
+
+            await Assert.That(failure!.Identifier).IsEqualTo(rows[1].Id);
+        }
+        finally
+        {
+            UnnestStampConverter.Reject = null;
+        }
+
+        await Assert.That(rows.Select(row => row.Version).SequenceEqual(before)).IsTrue();
+        await Assert
+            .That(
+                await ScalarTextAsync(dataSource, "unnest_converted_xmin_rows", "body", rows[0].Id)
+            )
+            .IsEqualTo("v1-0");
+        await Assert
+            .That(
+                await ScalarTextAsync(dataSource, "unnest_converted_xmin_rows", "body", rows[1].Id)
+            )
+            .IsEqualTo("rival-1");
     }
 
     [Test]
@@ -565,6 +709,27 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
             """
         );
         await using var dataSource = schema.OpenSlimWithoutArrays();
+
+        // Observe the exact exception thrown when arrays are not enabled on a slim data source.
+        try
+        {
+            await using var probe = dataSource.CreateCommand("SELECT unnest($1)");
+
+            probe.Parameters.Add(
+                new NpgsqlParameter<ArraySegment<int>>
+                {
+                    TypedValue = new ArraySegment<int>([1, 2]),
+                }
+            );
+
+            await probe.ExecuteReaderAsync();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"NO_ENABLE_ARRAYS_EX: {ex.GetType().FullName}: {ex.Message}");
+            await Assert.That(ex is InvalidCastException or NotSupportedException).IsTrue();
+        }
+
         var factory = CounterFactory(dataSource);
         var rows = Enumerable
             .Range(0, 3)

@@ -90,7 +90,7 @@ public sealed class PublicSyntaxContractTests
         "ISqlDialect.abstract Void Write(ParameterReference, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(SelectStatement, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(UpdateStatement, SqlTextWriter)",
-        "IUnnestUpdateDialect.abstract Void Write(UnnestUpdateStatement, SqlTextWriter)",
+        "IColumnArrayUpdateDialect.abstract Void Write(ColumnArrayUpdateStatement, SqlTextWriter)",
         "InsertStatement.ReadOnlySpan<ColumnReference> Columns { get; }",
         "InsertStatement.ReadOnlySpan<SqlExpression> Values { get; }",
         "InsertStatement.TableName Table { get; }",
@@ -109,7 +109,7 @@ public sealed class PublicSyntaxContractTests
         "PostgreSqlDialect.Void Write(ParameterReference, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(SelectStatement, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(UpdateStatement, SqlTextWriter)",
-        "PostgreSqlDialect.Void Write(UnnestUpdateStatement, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(ColumnArrayUpdateStatement, SqlTextWriter)",
         "PostgreSqlDialect.static PostgreSqlDialect Instance { get; }",
         "SelectStatement.ReadOnlySpan<ColumnReference> Columns { get; }",
         "SelectStatement.SqlExpression? Where { get; }",
@@ -131,23 +131,23 @@ public sealed class PublicSyntaxContractTests
         "UpdateStatement.override Void Accept(SqlTextWriter)",
         "UpdateStatement.ReadOnlySpan<ColumnReference> Returning { get; }",
         "UpdateStatement.static UpdateStatement Of(TableName, ReadOnlySpan<Assignment>, SqlExpression, ReadOnlySpan<ColumnReference>)",
-        "UnnestUpdateColumn.Boolean Equals(UnnestUpdateColumn)",
-        "UnnestUpdateColumn.ColumnReference Column { get; }",
-        "UnnestUpdateColumn.Nullable<> DatabaseType { get; }",
-        "UnnestUpdateColumn.override Boolean Equals(Object)",
-        "UnnestUpdateColumn.override Int32 GetHashCode()",
-        "UnnestUpdateColumn.override String ToString()",
-        "UnnestUpdateColumn.static UnnestUpdateColumn Of(ColumnReference, Nullable<>)",
-        "UnnestUpdateStatement.Boolean ReturnsVersion { get; }",
-        "UnnestUpdateStatement.ColumnReference? NextVersionColumn { get; }",
-        "UnnestUpdateStatement.ColumnReference? TenantColumn { get; }",
-        "UnnestUpdateStatement.ColumnReference? TouchedKeyColumn { get; }",
-        "UnnestUpdateStatement.ColumnReference? VersionColumn { get; }",
-        "UnnestUpdateStatement.ReadOnlySpan<ColumnReference> Keys { get; }",
-        "UnnestUpdateStatement.ReadOnlySpan<UnnestUpdateColumn> Assignments { get; }",
-        "UnnestUpdateStatement.TableName Table { get; }",
-        "UnnestUpdateStatement.override Void Accept(SqlTextWriter)",
-        "UnnestUpdateStatement.static UnnestUpdateStatement Of(TableName, ReadOnlySpan<UnnestUpdateColumn>, ReadOnlySpan<ColumnReference>, ColumnReference?, ColumnReference?, ColumnReference?, ColumnReference?, Boolean)",
+        "ColumnArrayUpdateColumn.Boolean Equals(ColumnArrayUpdateColumn)",
+        "ColumnArrayUpdateColumn.ColumnReference Column { get; }",
+        "ColumnArrayUpdateColumn.Nullable<> DatabaseType { get; }",
+        "ColumnArrayUpdateColumn.override Boolean Equals(Object)",
+        "ColumnArrayUpdateColumn.override Int32 GetHashCode()",
+        "ColumnArrayUpdateColumn.override String ToString()",
+        "ColumnArrayUpdateColumn.static ColumnArrayUpdateColumn Of(ColumnReference, Nullable<>)",
+        "ColumnArrayUpdateStatement.Boolean ReturnsVersion { get; }",
+        "ColumnArrayUpdateStatement.ColumnReference? NextVersionColumn { get; }",
+        "ColumnArrayUpdateStatement.ColumnReference? TenantColumn { get; }",
+        "ColumnArrayUpdateStatement.ColumnReference? TouchedKeyColumn { get; }",
+        "ColumnArrayUpdateStatement.ColumnReference? VersionColumn { get; }",
+        "ColumnArrayUpdateStatement.ReadOnlySpan<ColumnArrayUpdateColumn> Assignments { get; }",
+        "ColumnArrayUpdateStatement.ReadOnlySpan<ColumnArrayUpdateColumn> Keys { get; }",
+        "ColumnArrayUpdateStatement.TableName Table { get; }",
+        "ColumnArrayUpdateStatement.override Void Accept(SqlTextWriter)",
+        "ColumnArrayUpdateStatement.static ColumnArrayUpdateStatement Of(TableName, ReadOnlySpan<ColumnArrayUpdateColumn>, ReadOnlySpan<ColumnArrayUpdateColumn>, ColumnReference?, ColumnReference?, ColumnReference?, ColumnReference?, Boolean)",
     ];
 
     /// <summary>The lock nodes (ADR-0020, Decision 6): one per clause a lock mode offers.</summary>
@@ -164,12 +164,12 @@ public sealed class PublicSyntaxContractTests
         await Assert
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
-                "AddEnumCheckConstraintStatement, AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
+                "AddEnumCheckConstraintStatement, AscendingOrder, Assignment, ColumnArrayUpdateColumn, ColumnArrayUpdateStatement, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
                     + "DeleteStatement, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
-                    + "ISqlDialect, IUnnestUpdateDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
+                    + "IColumnArrayUpdateDialect, ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
                     + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, "
-                    + "SelectStatement, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, TextEnumCheck, UnnestUpdateColumn, "
-                    + "UnnestUpdateStatement, UpdateLock, UpdateLockNoWait, UpdateStatement"
+                    + "SelectStatement, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, TextEnumCheck, UpdateLock, "
+                    + "UpdateLockNoWait, UpdateStatement"
             );
     }
 
@@ -212,7 +212,7 @@ public sealed class PublicSyntaxContractTests
             .Select(type => type.Name)
             .Order(StringComparer.Ordinal);
 
-        var dialectInterfaces = new[] { typeof(ISqlDialect), typeof(IUnnestUpdateDialect) };
+        var dialectInterfaces = new[] { typeof(ISqlDialect), typeof(IColumnArrayUpdateDialect) };
 
         var writes = dialectInterfaces
             .SelectMany(dialect => dialect.GetMethods())

@@ -32,6 +32,13 @@
   hand-written persistence need not add it), and the provider record gains an optional
   `SchemaReader` (`ISchemaReader`, null by default; `NpgsqlProvider.Create` sets
   `PostgreSqlSchemaReader`), beside `WriteBatching` and `FailureClassifier`.
+- **Amended by [ADR-0033](0033-stateless-session.md), Decision 4 (`#142`, 2026-12-21):**
+  adds optional `IColumnArrayUpdateDialect` (`Torpor.Sql.Syntax`), `ColumnArrayUpdateColumn`,
+  `ColumnArrayUpdateStatement`, `IColumnArrayBinder`, `ColumnSliceLease`, `ColumnSliceRentals`
+  (`Torpor.Sql.Binding`), and `static virtual` `SupportsUpdateSlices` / `BindUpdateSlices` on
+  `IEntityPersistence` (defaults return `false` / throw `NotSupportedException`). `ISqlDialect`
+  and `IParameterBinder` stay unchanged so existing dialects, binders, and custom persistences
+  continue to compile.
 - **Risks addressed:** specification §7 risks 11 and 12; risk 13 only as a constraint (no lazy
   loading here)
 - **Closes ADR-0002 open items:** the provisional read path, NULL and converters, the

@@ -339,6 +339,43 @@ internal sealed class UnnestMatrixRowMapping : ClassMapping<UnnestMatrixRow>
     }
 }
 
+/// <summary>Composite primary key containing a native PostgreSQL enum leaf.</summary>
+public readonly record struct UnnestEnumKey(UnnestMood Mood, int Seq);
+
+/// <summary>Row keyed by a composite key whose first leaf is a native enum.</summary>
+public sealed class UnnestEnumKeyDoc
+{
+    private UnnestEnumKeyDoc() { }
+
+    public UnnestEnumKeyDoc(UnnestEnumKey id, string body, int version = 0)
+    {
+        Id = id;
+        Body = body;
+        Version = version;
+    }
+
+    public UnnestEnumKey Id { get; private set; }
+
+    public string Body { get; set; } = "";
+
+    public int Version { get; private set; }
+}
+
+internal sealed class UnnestEnumKeyDocMapping : ClassMapping<UnnestEnumKeyDoc>
+{
+    public UnnestEnumKeyDocMapping()
+    {
+        Table("unnest_enum_key_docs");
+        ComponentAsId<UnnestEnumKey>("<Id>k__BackingField", key =>
+        {
+            key.Property(k => k.Mood).Column("mood").AsNativeEnum("unnest_mood");
+            key.Property(k => k.Seq).Column("seq");
+        });
+        Property(doc => doc.Body);
+        Version<int>("<Version>k__BackingField");
+    }
+}
+
 /// <summary>Entity with <see cref="byte"/> and <see cref="sbyte"/> columns to prove batch fallback.</summary>
 public sealed class UnnestByteRow
 {
