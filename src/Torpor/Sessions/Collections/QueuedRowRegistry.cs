@@ -69,7 +69,19 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
     /// Removes every registered bag owned by <paramref name="owner"/> (including any replaced
     /// field no longer referenced by <paramref name="owner"/>) and marks each detached.
     /// </summary>
-    public void DetachOwnedBy(object owner)
+    public void DetachOwnedBy(object owner) => RemoveOwnedBy(owner, detach: true);
+
+    /// <summary>
+    /// Removes every registered bag owned by <paramref name="owner"/> (including any replaced
+    /// field no longer referenced by <paramref name="owner"/>) without setting detached, for
+    /// accepted owner deletes and forgotten new owners.
+    /// </summary>
+    public void UntrackOwnedBy(object owner) => RemoveOwnedBy(owner, detach: false);
+
+    // The registry itself holds no entity table; Session answers from its trackers.
+    bool IQueuedRowRegistry.IsTrackedOwner(object owner) => true;
+
+    private void RemoveOwnedBy(object owner, bool detach)
     {
         if (!_byOwner.Remove(owner, out var owned))
         {
@@ -83,27 +95,9 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
                 _count--;
             }
 
-            bag.DetachFromRegistry();
-        }
-    }
-
-    /// <summary>
-    /// Removes every registered bag owned by <paramref name="owner"/> (including any replaced
-    /// field no longer referenced by <paramref name="owner"/>) without setting detached, for
-    /// accepted owner deletes and forgotten new owners.
-    /// </summary>
-    public void UntrackOwnedBy(object owner)
-    {
-        if (!_byOwner.Remove(owner, out var owned))
-        {
-            return;
-        }
-
-        foreach (var bag in owned)
-        {
-            if (RemoveFromChildBucket(bag.ChildType, bag))
+            if (detach)
             {
-                _count--;
+                bag.DetachFromRegistry();
             }
         }
     }

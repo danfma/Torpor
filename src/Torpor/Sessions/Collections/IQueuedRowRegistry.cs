@@ -12,4 +12,6 @@ internal interface IQueuedRowRegistry
     void DetachOwnedBy(object owner);
 
     void UntrackOwnedBy(object owner);
+
+    bool IsTrackedOwner(object owner);
 }

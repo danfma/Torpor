@@ -193,6 +193,20 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     void ICascadeTrackers.UntrackOwnedQueues(object owner) =>
         (_session as IQueuedRowRegistry)?.UntrackOwnedBy(owner);
 
+    /// <summary>Tells whether any collection-owning tracker currently holds <paramref name="owner"/>.</summary>
+    public bool TracksOwner(object owner)
+    {
+        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        {
+            if (_flushOrder.CollectionOwnerAt(position).TracksInstance(owner))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Makes due the guard of a loaded, versioned owner whose collection changed (ADR-0024).</summary>
     /// <param name="owner">The owner.</param>
     /// <returns><see langword="true"/> if a tracker has it as a loaded entity with a version.</returns>

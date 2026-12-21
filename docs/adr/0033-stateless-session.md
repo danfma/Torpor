@@ -875,8 +875,9 @@ reference is the explicit `Unloaded(key)` state.
     `AdoptUnseen`, replacing it with an uninitialized bag of that `ISession` so a `Cascade.Remove`
     flush loads children from the database by the owner's key and deletes them, never deleting
     untracked fetched instances directly. `Rebound` itself guarantees that a loaded read-only bag
-    leaves modified (`_modified = true`) with no snapshot (`_snapshot = null`), so it can never enter
-    a snapshot-keeping loader in an unmodified, snapshot-less state.
+    leaves modified (`_modified = true`) with no snapshot (`_snapshot = null`,
+    `_unwrittenCount = 0`), so it can never enter a snapshot-keeping loader in an unmodified,
+    snapshot-less state.
 
 Rejected: an empty bag that accepts reads for unfetched collections. It would answer "this order has
 no lines" for an order that has some, and an `ISession` that later receives the instance (through

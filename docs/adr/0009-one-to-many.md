@@ -88,9 +88,13 @@ public void AddLine(OrderLine line)
   without marking `WithRow`, whereas `Rebound` of an uninitialized non-domain bag with queued
   entries recomputes `WithRow` against the target session and registers it when any entry has
   `WithRow`. Outside `AdoptAdded` (which clears snapshot and unwritten count for foreign bags),
-  `Rebound` drops any queued member promoted to `WithRow` from the unwritten tail. `Rebaseline`
-  (when modified) refreshes flags (clearing `PostBaseline` and recomputing `WithRow`) and tracks or
-  untracks the bag accordingly. When removal leaves no `PostBaseline` entry and
+  `Rebound` drops any queued member promoted to `WithRow` from the unwritten tail. `Reuse`
+  reconciles stale `WithRow` entries on own non-detached bags after `UntrackOwnedBy` (dropping
+  `Untracked` entries, clearing `WithRow` on `New` ones, and re-registering when any `WithRow`
+  entry remains), and `Fill` skips any stale `WithRow` entry whose standing is no longer `Loaded`
+  or `Removed`.
+  `Rebaseline` (when modified) refreshes flags (clearing `PostBaseline` and recomputing `WithRow`)
+  and tracks or untracks the bag accordingly. When removal leaves no `PostBaseline` entry and
   `!_holdsDomainMembers`, `modified` returns to `false`; an explicit `Add` of the same instance
   after eviction queues it normally as an untracked addition.
 - **A bag belongs to the session that loaded it.** Its loader is the session's. When a session meets an entity whose field holds a bag of another session (`Add` of an instance another session loaded, `Delete` of an instance it never saw, `Delete` then `Add`), it replaces the bag with one of its own over the same members: an initialized bag stays initialized, an uninitialized one stays uninitialized and loads through this session. A disposed first session is therefore never asked to load. `ISession.Initialize`/`InitializeAsync` of a collection of another session throws `ArgumentException`; of a disposed session's uninitialized collection, `LazyInitializationException` (the same as reading it), and `InitializeAsync` returns that as a faulted task; a session that must be discarded also faults the task of `InitializeAsync` (as `LoadAsync` does), where `Initialize` throws.

@@ -129,6 +129,14 @@ public abstract class CollectionLoader<TChild>
     internal virtual void UntrackQueuedWithRow(IQueuedRowBag<TChild> bag) { }
 
     /// <summary>
+    /// Tells whether the session still tracks <paramref name="owner"/>, so queuing a member with a
+    /// row on a forgotten or deleted owner's bag does not register it back in the queue registry.
+    /// </summary>
+    /// <param name="owner">The bag's owner.</param>
+    /// <returns><see langword="true"/> if the owner is tracked (or the loader has no session).</returns>
+    internal virtual bool IsOwnerTracked(object owner) => true;
+
+    /// <summary>
     /// Tells where a member stands with the session: a member it does not track, or tracks as new,
     /// has no row (ADR-0032, Decision 5).
     /// </summary>

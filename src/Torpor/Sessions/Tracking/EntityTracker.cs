@@ -148,6 +148,9 @@ internal abstract class EntityTracker : WriteSource, ICollectionOwnership
     /// <returns><see langword="true"/> if this tracker tracks the owner as a loaded entity with a version.</returns>
     public virtual bool MarkVersionDue(object owner) => false;
 
+    /// <summary>Tells whether this tracker currently holds <paramref name="owner"/>.</summary>
+    public virtual bool TracksInstance(object owner) => false;
+
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public abstract void AcceptWrites();
 
@@ -1170,6 +1173,10 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     public override bool Contains(TEntity entity) =>
         (TryFindTracked(entity, out var index) || _entries.TryFindInstance(entity, out index))
         && StandingAt(index) != EntityStanding.Removed;
+
+    public override bool TracksInstance(object owner) =>
+        owner is TEntity entity
+        && (TryFindTracked(entity, out _) || _entries.TryFindInstance(entity, out _));
 
     public override void Evict(TEntity entity, EntityEviction eviction)
     {
