@@ -39,6 +39,7 @@ internal sealed class ElementTable
             );
         }
 
+        // Matches EntityShape.IndexIgnoringCase / TORP0026: query results match columns ignoring case.
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var fk in foreignKey.Names)

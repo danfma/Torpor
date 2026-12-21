@@ -14,7 +14,9 @@ namespace Torpor.Sessions.Tracking;
 /// owner that became read-only mid-flush, and settles touched bags outside
 /// <c>EntityTracker.AcceptWrites</c>'s <c>_pendingWrites &gt; 0</c> guard.
 /// </summary>
-internal sealed class ElementCollectionWriteSource(IElementWriteHost host) : WriteSource
+internal sealed class ElementCollectionWriteSource(IElementWriteHost host)
+    : WriteSource,
+        IElementWriteRecorder
 {
     private readonly List<ElementWriteItem> _deletes = [];
     private readonly List<ElementWriteItem> _inserts = [];
@@ -28,7 +30,7 @@ internal sealed class ElementCollectionWriteSource(IElementWriteHost host) : Wri
     }
 
     public void RecordDelete(int entryIndex, int edgeIndex) =>
-        _deletes.Add(new ElementWriteItem(entryIndex, edgeIndex, -1));
+        _deletes.Add(new ElementWriteItem(entryIndex, edgeIndex, -1, OwnerIsAdded: false));
 
     public void RecordMembership(
         int entryIndex,
@@ -39,17 +41,38 @@ internal sealed class ElementCollectionWriteSource(IElementWriteHost host) : Wri
     {
         if (!ownerIsAdded && bag.StoredRows != StoredRowsState.Empty)
         {
-            _deletes.Add(new ElementWriteItem(entryIndex, edgeIndex, -1));
+            _deletes.Add(new ElementWriteItem(entryIndex, edgeIndex, -1, OwnerIsAdded: false));
         }
 
         var count = bag.LoadedCount;
 
         for (var elementIndex = 0; elementIndex < count; elementIndex++)
         {
-            _inserts.Add(new ElementWriteItem(entryIndex, edgeIndex, elementIndex));
+            _inserts.Add(new ElementWriteItem(entryIndex, edgeIndex, elementIndex, ownerIsAdded));
         }
 
-        _pendingBags.Add(new PendingBag(entryIndex, bag, OwnerRemoved: false));
+        _pendingBags.Add(new PendingBag(entryIndex, bag, ownerIsAdded));
+    }
+
+    public bool IsWriting(int entryIndex)
+    {
+        for (var index = 0; index < _deletes.Count; index++)
+        {
+            if (_deletes[index].EntryIndex == entryIndex)
+            {
+                return true;
+            }
+        }
+
+        for (var index = 0; index < _inserts.Count; index++)
+        {
+            if (_inserts[index].EntryIndex == entryIndex)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public PendingWrite NextWrite(WriteKind kind, int start)
@@ -60,12 +83,12 @@ internal sealed class ElementCollectionWriteSource(IElementWriteHost host) : Wri
         {
             var item = list[index];
 
-            if (!ShouldEmit(kind, item.EntryIndex))
+            if (!ShouldEmit(kind, in item))
             {
                 continue;
             }
 
-            if (!host.IsNewAt(item.EntryIndex))
+            if (!item.OwnerIsAdded)
             {
                 host.ThrowIfIdentifierAltered(item.EntryIndex);
             }
@@ -82,7 +105,9 @@ internal sealed class ElementCollectionWriteSource(IElementWriteHost host) : Wri
 
         for (var index = start; index < list.Count; index++)
         {
-            if (ShouldEmit(kind, list[index].EntryIndex))
+            var item = list[index];
+
+            if (ShouldEmit(kind, in item))
             {
                 return true;
             }
@@ -168,9 +193,9 @@ internal sealed class ElementCollectionWriteSource(IElementWriteHost host) : Wri
         {
             var pending = _pendingBags[index];
 
-            if (pending.OwnerRemoved || !host.IsReadOnlyAt(pending.EntryIndex))
+            if (pending.OwnerIsAdded || !host.IsReadOnlyAt(pending.EntryIndex))
             {
-                pending.Bag.Accept(pending.OwnerRemoved);
+                pending.Bag.Accept(ownerRemoved: false);
             }
         }
 
@@ -191,20 +216,22 @@ internal sealed class ElementCollectionWriteSource(IElementWriteHost host) : Wri
             ),
         };
 
-    private bool ShouldEmit(WriteKind kind, int entryIndex) =>
+    private bool ShouldEmit(WriteKind kind, in ElementWriteItem item) =>
         kind == WriteKind.ElementDelete
-            ? host.IsRemovedAt(entryIndex) || !host.IsReadOnlyAt(entryIndex)
-            : !host.IsRemovedAt(entryIndex) && !host.IsReadOnlyAt(entryIndex);
+            ? host.IsRemovedAt(item.EntryIndex) || !host.IsReadOnlyAt(item.EntryIndex)
+            : item.OwnerIsAdded
+                || (!host.IsRemovedAt(item.EntryIndex) && !host.IsReadOnlyAt(item.EntryIndex));
 
     private readonly record struct ElementWriteItem(
         int EntryIndex,
         int EdgeIndex,
-        int ElementIndex
+        int ElementIndex,
+        bool OwnerIsAdded
     );
 
     private readonly record struct PendingBag(
         int EntryIndex,
         IElementCollectionBag Bag,
-        bool OwnerRemoved
+        bool OwnerIsAdded
     );
 }

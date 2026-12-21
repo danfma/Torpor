@@ -16,7 +16,8 @@ namespace Torpor.Sessions.Collections;
 internal sealed class PersistentElementBag<TElement>
     : IList<TElement>,
         IPersistentCollection,
-        IElementCollectionBag
+        IElementCollectionBag,
+        IElementList<TElement>
 {
     private readonly object _owner;
     private readonly ElementCollectionLoader<TElement> _loader;
@@ -68,18 +69,15 @@ internal sealed class PersistentElementBag<TElement>
         get => Loaded()[index];
         set
         {
-            ThrowIfNull(value);
-
-            var items = Loaded();
-
             _loader.ThrowIfReadOnly(_owner);
-            items[index] = value;
+            ThrowIfNull(value);
+            Loaded()[index] = value;
             _modified = true;
         }
     }
 
     /// <summary>Reads an already-loaded element without invoking lazy initialization.</summary>
-    internal TElement ItemAt(int index) => _items![index];
+    TElement IElementList<TElement>.ItemAt(int index) => _items![index];
 
     public IEnumerator<TElement> GetEnumerator() => Loaded().GetEnumerator();
 
@@ -93,33 +91,25 @@ internal sealed class PersistentElementBag<TElement>
 
     public void Add(TElement item)
     {
-        ThrowIfNull(item);
-
-        var items = Loaded();
-
         _loader.ThrowIfReadOnly(_owner);
-        items.Add(item);
+        ThrowIfNull(item);
+        Loaded().Add(item);
         _modified = true;
     }
 
     public void Insert(int index, TElement item)
     {
-        ThrowIfNull(item);
-
-        var items = Loaded();
-
         _loader.ThrowIfReadOnly(_owner);
-        items.Insert(index, item);
+        ThrowIfNull(item);
+        Loaded().Insert(index, item);
         _modified = true;
     }
 
     public bool Remove(TElement item)
     {
-        var items = Loaded();
-
         _loader.ThrowIfReadOnly(_owner);
 
-        if (!items.Remove(item))
+        if (!Loaded().Remove(item))
         {
             return false;
         }
@@ -131,18 +121,16 @@ internal sealed class PersistentElementBag<TElement>
 
     public void RemoveAt(int index)
     {
-        var items = Loaded();
-
         _loader.ThrowIfReadOnly(_owner);
-        items.RemoveAt(index);
+        Loaded().RemoveAt(index);
         _modified = true;
     }
 
     public void Clear()
     {
-        var items = Loaded();
-
         _loader.ThrowIfReadOnly(_owner);
+
+        var items = Loaded();
 
         if (items.Count == 0)
         {
@@ -241,7 +229,7 @@ internal sealed class PersistentElementBag<TElement>
         var wrapped = new PersistentElementBag<TElement>(
             owner,
             loader,
-            CopyIfFixedOrReadOnly(field),
+            CopyAndValidate(field, loader),
             StoredRowsState.Unknown,
             modified: true
         );
@@ -284,7 +272,7 @@ internal sealed class PersistentElementBag<TElement>
         var wrapped = new PersistentElementBag<TElement>(
             owner,
             loader,
-            CopyIfFixedOrReadOnly(field),
+            CopyAndValidate(field, loader),
             StoredRowsState.Empty,
             modified: true
         );
@@ -292,6 +280,36 @@ internal sealed class PersistentElementBag<TElement>
         field = wrapped;
 
         return wrapped;
+    }
+
+    internal static void EnsureAdoptable(
+        IList<TElement>? field,
+        object owner,
+        ElementCollectionLoader<TElement> loader
+    )
+    {
+        if (field is null)
+        {
+            return;
+        }
+
+        if (field is PersistentElementBag<TElement> bag)
+        {
+            EnsureNotShared(bag, owner, loader);
+
+            return;
+        }
+
+        if (default(TElement) is null)
+        {
+            for (var index = 0; index < field.Count; index++)
+            {
+                if (field[index] is null)
+                {
+                    throw NullElement(loader, nameof(field));
+                }
+            }
+        }
     }
 
     internal static void EnsureNotShared(
@@ -353,18 +371,39 @@ internal sealed class PersistentElementBag<TElement>
         }
     }
 
-    private static IList<TElement> CopyIfFixedOrReadOnly(IList<TElement>? field)
+    private static ArgumentNullException NullElement(
+        ElementCollectionLoader<TElement> loader,
+        string paramName
+    ) =>
+        new(
+            paramName,
+            $"The element collection '{loader.Collection}' of {loader.OwnerType.Name} cannot contain null elements."
+        );
+
+    private static List<TElement> CopyAndValidate(
+        IList<TElement>? field,
+        ElementCollectionLoader<TElement> loader
+    )
     {
-        if (field is null)
+        if (field is null || field.Count == 0)
         {
-            return new List<TElement>();
+            return [];
         }
 
-        if (field is TElement[] || field.IsReadOnly || field is IList { IsFixedSize: true })
+        var copy = new List<TElement>(field.Count);
+
+        for (var index = 0; index < field.Count; index++)
         {
-            return new List<TElement>(field);
+            var item = field[index];
+
+            if (default(TElement) is null && item is null)
+            {
+                throw NullElement(loader, nameof(field));
+            }
+
+            copy.Add(item);
         }
 
-        return field;
+        return copy;
     }
 }

@@ -305,6 +305,557 @@ public sealed class ElementCollectionSessionTests
             .IsTrue();
     }
 
+    [Test]
+    public async Task MutableFalseAndAddedReadOnlyOwnersInsertElementsAndSettleDirty()
+    {
+        var driver = new ScriptedDriver { SupportsBatches = true, AffectedFor = static _ => 1 };
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new NoopBinder(),
+            new ScriptedDataSource(driver)
+        )
+        {
+            WriteBatching = WriteBatching.Atomic,
+        };
+        var factory = SessionFactory.Create(provider, static catalog =>
+        {
+            catalog.Add<ImmutableTicketPersistence, ImmutableTicket, int, TicketSnapshot>();
+            catalog.Add<TicketPersistence, Ticket, int, TicketSnapshot>();
+        });
+
+        using var session = factory.OpenSession();
+        var immutable = new ImmutableTicket(1, "fixed") { Tags = ["ro-1", "ro-2"] };
+        var addedReadOnly = new Ticket(2, "locked") { Tags = ["add-1", "add-2"] };
+
+        session.Add(immutable);
+        session.Add(addedReadOnly);
+        session.SetReadOnly(addedReadOnly, true);
+        session.Flush();
+
+        await Assert.That(session.IsDirty()).IsFalse();
+        // 2 owner inserts + 4 element inserts = 6 statements in one atomic batch.
+        await Assert.That(driver.BatchSizes).IsEquivalentTo([6], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task AddFlushDeleteFlushAddFlushOnSameInstanceEmitsElementsAgain()
+    {
+        var driver = new ScriptedDriver { SupportsBatches = true, AffectedFor = static _ => 1 };
+        var factory = CreateFactory(driver, WriteBatching.Atomic);
+
+        using var session = factory.OpenSession();
+        var owner = new Ticket(5, "cycle") { Tags = ["a", "b"] };
+
+        session.Add(owner);
+        session.Flush();
+        await Assert.That(driver.BatchSizes).IsEquivalentTo([3], CollectionOrdering.Matching);
+
+        driver.BatchSizes.Clear();
+        session.Delete(owner);
+        session.Flush();
+        await Assert.That(driver.BatchSizes).IsEquivalentTo([5], CollectionOrdering.Matching);
+
+        driver.BatchSizes.Clear();
+        session.Add(owner);
+        session.Flush();
+        await Assert.That(driver.BatchSizes).IsEquivalentTo([3], CollectionOrdering.Matching);
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    [Test]
+    public async Task AddRejectsNullElementBeforeAttachingCollections()
+    {
+        var driver = new ScriptedDriver { SupportsBatches = true, AffectedFor = static _ => 1 };
+        var factory = CreateFactory(driver, WriteBatching.Atomic);
+
+        using var session = factory.OpenSession();
+        var owner = new Ticket(15, "bad") { Tags = ["ok", null!] };
+
+        await Assert.That(() => session.Add(owner)).Throws<ArgumentNullException>();
+        await Assert.That(owner.Tags is IPersistentCollection).IsFalse();
+    }
+
+    [Test]
+    public async Task ReentrantSetReadOnlyDuringElementPrepareWriteIsRefused()
+    {
+        var driver = new ScriptedDriver { SupportsBatches = true, AffectedFor = static _ => 1 };
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new NoopBinder(),
+            new ScriptedDataSource(driver)
+        )
+        {
+            WriteBatching = WriteBatching.Atomic,
+        };
+        var factory = SessionFactory.Create(provider, static catalog =>
+            catalog.Add<HookedTicketPersistence, HookedTicket, int, TicketSnapshot>()
+        );
+
+        using var session = factory.OpenSession();
+        var owner = new HookedTicket(21, "hooked") { Tags = ["initial"] };
+
+        session.Add(owner);
+        session.Flush();
+
+        owner.Tags.Add("updated");
+        HookedTicketPersistence.OnBindElement = () => session.SetReadOnly(owner, true);
+
+        try
+        {
+            await Assert
+                .That(() => session.Flush())
+                .Throws<InvalidOperationException>()
+                .WithMessageContaining("being written");
+        }
+        finally
+        {
+            HookedTicketPersistence.OnBindElement = null;
+        }
+
+        await Assert.That(session.IsReadOnly(owner)).IsFalse();
+        await Assert.That(session.IsDirty()).IsTrue();
+        session.Flush();
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    [Test]
+    public async Task CascadeFailureClearsStagedElementWritesSoOwnerIsNotStuckWriting()
+    {
+        var driver = new ScriptedDriver { SupportsBatches = true, AffectedFor = static _ => 1 };
+        var factory = CreateFactory(driver, WriteBatching.Atomic);
+
+        using var session = factory.OpenSession();
+        var first = new Ticket(31, "first") { Tags = ["a"] };
+        var second = new Ticket(32, "second") { Tags = ["b"] };
+
+        session.Add(first);
+        session.Add(second);
+        session.Flush();
+
+        first.Tags.Add("dirty");
+        session.SetReadOnly(second, true);
+        second.Tags.Add("boom");
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("read-only");
+
+        // Staged element writes for 'first' were cleared when cascade threw on 'second'.
+        session.SetReadOnly(first, true);
+        await Assert.That(session.IsReadOnly(first)).IsTrue();
+    }
+
+    [Test]
+    public async Task InspectionTreatsDetachedAndForeignCleanElementBagsAsDirty()
+    {
+        var driver = new ScriptedDriver { SupportsBatches = true, AffectedFor = static _ => 1 };
+        var factory = CreateFactory(driver, WriteBatching.Atomic);
+        var owner = new Ticket(41, "inspect") { Tags = ["a"] };
+        var shape = EntityShape.Create(TableName.From("ec_unit_tickets"), ["id"], ["id"]);
+        var loaderA = new DummyElementLoader();
+        var loaderB = new DummyElementLoader();
+        var loadersA = new SingleElementLoaders(loaderA);
+        var detached = PersistentElementBag<string>.Hydrated(owner, loaderA);
+
+        detached.Detach();
+
+        var foreign = PersistentElementBag<string>.Hydrated(owner, loaderB);
+
+        IList<string> detachedField = detached;
+        IList<string> foreignField = foreign;
+        var inspection = new CollectionWriteInspection(new NoopCascadeTrackers());
+
+        inspection.VisitElement(
+            new CollectionCascade(inspection, owner, CascadeMode.Loaded, loadersA),
+            0,
+            ref detachedField,
+            owner.Id
+        );
+        await Assert.That(inspection.HasWrites).IsTrue();
+
+        var roInspection = new CollectionWriteInspection(new NoopCascadeTrackers());
+
+        roInspection.VisitElement(
+            new CollectionCascade(roInspection, owner, CascadeMode.ReadOnly, loadersA),
+            0,
+            ref foreignField,
+            owner.Id
+        );
+        await Assert.That(roInspection.HasWrites).IsTrue();
+        await Assert.That(shape.Table.Name).IsEqualTo("ec_unit_tickets");
+        await Assert.That(factory).IsNotNull();
+    }
+
+    private sealed class DummyElementLoader()
+        : ElementCollectionLoader<string>(typeof(Ticket), nameof(Ticket.Tags), optimisticLock: true)
+    {
+        internal override bool IsLoadedBy(object session) => false;
+
+        internal override void ThrowIfDisconnected(object owner) { }
+
+        internal override LazyInitializationException Evicted(object owner) =>
+            LazyInitializationException.Evicted(typeof(string), Collection, 1, OwnerType);
+
+        internal override List<string> Load(object owner) => [];
+
+        internal override ValueTask<List<string>> LoadAsync(
+            object owner,
+            System.Threading.CancellationToken cancellationToken
+        ) => new([]);
+    }
+
+    private sealed class SingleElementLoaders(ElementCollectionLoader<string> loader)
+        : ICollectionLoaders,
+            IElementCollectionLoaders
+    {
+        public CollectionLoader<TChild> Collection<TChild>(int index)
+            where TChild : class => throw new NotSupportedException();
+
+        public bool Holds(int index, object other) => false;
+
+        public ElementCollectionLoader<TElement> ElementCollection<TElement>(int index) =>
+            (ElementCollectionLoader<TElement>)(object)loader;
+
+        public bool HoldsElement(int index, object other) =>
+            index == 0 && ReferenceEquals(loader, other);
+    }
+
+    private sealed class NoopCascadeTrackers : ICascadeTrackers
+    {
+        public bool NeedsCascadePass => false;
+
+        public bool RefusesTenant<TChild>(TChild child)
+            where TChild : class => false;
+
+        public ICascadeMembers<TChild>? ExistingMembersOf<TChild>()
+            where TChild : class => null;
+
+        public ICascadeMembers<TChild> MembersOf<TChild>()
+            where TChild : class => throw new NotSupportedException();
+
+        public IOwnerLinks<TChild> OwnerLinksOf<TChild>()
+            where TChild : class => throw new NotSupportedException();
+
+        public IOwnerLinks<TChild>? ExistingOwnerLinksOf<TChild>()
+            where TChild : class => null;
+
+        public void ResetNewOwnerLinks() { }
+
+        public void VerifyOwnerLinks() { }
+
+        public void CascadeCollections(ICollectionVisitor visitor) { }
+
+        public void CascadeCollections(ICollectionInspection inspection) { }
+
+        public bool MarkVersionDue(object owner) => false;
+
+        public void ResetElementWrites() { }
+
+        public void AcceptElementWrites() { }
+
+        public void RejectElementWrites() { }
+    }
+
+    private sealed class ImmutableTicket(int id, string title)
+    {
+        public IList<string> Tags = [];
+
+        public int Id { get; } = id;
+
+        public string Title { get; set; } = title;
+    }
+
+    private sealed class ImmutableTicketPersistence
+        : IEntityPersistence<ImmutableTicket, int, TicketSnapshot>
+    {
+        private static readonly EntityShape CachedShape = EntityShape.Create(
+            TableName.From("ec_unit_immutable"),
+            ["id", "title"],
+            ["id"],
+            versionColumn: null,
+            tenantColumn: null,
+            tenantProviderType: null,
+            versionGenerated: false,
+            mutable: false
+        );
+
+        private static readonly ColumnDefinition[] CachedDefinitions =
+        [
+            new("id", typeof(int), isNullable: false),
+            new("title", typeof(string), isNullable: false),
+        ];
+
+        private static readonly EntityAssociations CachedAssociations = EntityAssociations.Create(
+            [],
+            [],
+            [
+                new ElementCollectionEdge<ImmutableTicket, string>(
+                    TableName.From("ec_unit_immutable_tags"),
+                    KeyColumns.Of("ticket_id"),
+                    [new ColumnDefinition("tag", typeof(string), isNullable: false)],
+                    nameof(ImmutableTicket.Tags),
+                    BatchSize.One,
+                    static t => t.Tags,
+                    static (r, o) => r.GetString(o[0]),
+                    static (v, s) => s.Add(v),
+                    optimisticLock: false
+                ),
+            ]
+        );
+
+        public static EntityShape Shape => CachedShape;
+
+        public static IReadOnlyList<ColumnDefinition> ColumnDefinitions => CachedDefinitions;
+
+        public static EntityAssociations Associations => CachedAssociations;
+
+        public static void EnsureTenant(
+            ImmutableTicket entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
+
+        public static void FillTenant(ImmutableTicket entity, Guid tenant) { }
+
+        public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => reader.GetInt32(columns[0]);
+
+        public static ImmutableTicket Hydrate<TColumns>(
+            DbDataReader reader,
+            TColumns columns,
+            int id
+        )
+            where TColumns : struct, IColumnMap => new(id, reader.GetString(columns[1]));
+
+        public static void Refresh<TColumns>(
+            ImmutableTicket entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => entity.Title = reader.GetString(columns[1]);
+
+        public static void RefreshVersion<TColumns>(
+            ImmutableTicket entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
+        public static TicketSnapshot Capture(ImmutableTicket entity) => new(entity.Title);
+
+        public static int IdOf(ImmutableTicket entity) => entity.Id;
+
+        public static ColumnSet Changes(ImmutableTicket entity, in TicketSnapshot snapshot) =>
+            default;
+
+        public static void BindId(int id, ParameterSink sink) => sink.Add(id);
+
+        public static void BindInsert(ImmutableTicket entity, ParameterSink sink)
+        {
+            sink.Add(entity.Id);
+            sink.Add(entity.Title);
+        }
+
+        public static void BindUpdate(
+            ImmutableTicket entity,
+            ColumnSet changes,
+            VersionWrite version,
+            ParameterSink sink
+        ) => BindId(entity.Id, sink);
+
+        public static void BindVersion(ImmutableTicket entity, ParameterSink sink) { }
+
+        public static bool MatchesRowVersion<TColumns>(
+            ImmutableTicket entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
+
+        public static void AdvanceVersion(ImmutableTicket entity) { }
+
+        public static void AcceptGeneratedVersion(ImmutableTicket entity, uint version) { }
+
+        public static void AcceptInsertedVersion(ImmutableTicket entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
+
+        public static void AttachLoaders(
+            ImmutableTicket entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        )
+        {
+            CollectionAttachment.EnsureElementAdoptable(
+                entity.Tags,
+                entity,
+                loaders.ElementCollection<string>(0),
+                origin
+            );
+            CollectionAttachment.AttachElement(
+                ref entity.Tags,
+                entity,
+                loaders.ElementCollection<string>(0),
+                origin
+            );
+        }
+
+        public static void CascadeCollections(ImmutableTicket entity, CollectionCascade cascade) =>
+            cascade.VisitElement(0, ref entity.Tags, entity.Id);
+
+        public static void Verify() { }
+    }
+
+    private sealed class HookedTicket(int id, string title)
+    {
+        public IList<string> Tags = [];
+
+        public int Id { get; } = id;
+
+        public string Title { get; set; } = title;
+    }
+
+    private sealed class HookedTicketPersistence
+        : IEntityPersistence<HookedTicket, int, TicketSnapshot>
+    {
+        [ThreadStatic]
+        public static Action? OnBindElement;
+
+        private static readonly EntityShape CachedShape = EntityShape.Create(
+            TableName.From("ec_unit_hooked"),
+            ["id", "title"],
+            ["id"]
+        );
+
+        private static readonly ColumnDefinition[] CachedDefinitions =
+        [
+            new("id", typeof(int), isNullable: false),
+            new("title", typeof(string), isNullable: false),
+        ];
+
+        private static readonly EntityAssociations CachedAssociations = EntityAssociations.Create(
+            [],
+            [],
+            [
+                new ElementCollectionEdge<HookedTicket, string>(
+                    TableName.From("ec_unit_hooked_tags"),
+                    KeyColumns.Of("ticket_id"),
+                    [new ColumnDefinition("tag", typeof(string), isNullable: false)],
+                    nameof(HookedTicket.Tags),
+                    BatchSize.One,
+                    static t => t.Tags,
+                    static (r, o) => r.GetString(o[0]),
+                    static (v, s) =>
+                    {
+                        OnBindElement?.Invoke();
+                        s.Add(v);
+                    },
+                    optimisticLock: false
+                ),
+            ]
+        );
+
+        public static EntityShape Shape => CachedShape;
+
+        public static IReadOnlyList<ColumnDefinition> ColumnDefinitions => CachedDefinitions;
+
+        public static EntityAssociations Associations => CachedAssociations;
+
+        public static void EnsureTenant(
+            HookedTicket entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
+
+        public static void FillTenant(HookedTicket entity, Guid tenant) { }
+
+        public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => reader.GetInt32(columns[0]);
+
+        public static HookedTicket Hydrate<TColumns>(DbDataReader reader, TColumns columns, int id)
+            where TColumns : struct, IColumnMap => new(id, reader.GetString(columns[1]));
+
+        public static void Refresh<TColumns>(
+            HookedTicket entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => entity.Title = reader.GetString(columns[1]);
+
+        public static void RefreshVersion<TColumns>(
+            HookedTicket entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
+        public static TicketSnapshot Capture(HookedTicket entity) => new(entity.Title);
+
+        public static int IdOf(HookedTicket entity) => entity.Id;
+
+        public static ColumnSet Changes(HookedTicket entity, in TicketSnapshot snapshot) => default;
+
+        public static void BindId(int id, ParameterSink sink) => sink.Add(id);
+
+        public static void BindInsert(HookedTicket entity, ParameterSink sink)
+        {
+            sink.Add(entity.Id);
+            sink.Add(entity.Title);
+        }
+
+        public static void BindUpdate(
+            HookedTicket entity,
+            ColumnSet changes,
+            VersionWrite version,
+            ParameterSink sink
+        ) => BindId(entity.Id, sink);
+
+        public static void BindVersion(HookedTicket entity, ParameterSink sink) { }
+
+        public static bool MatchesRowVersion<TColumns>(
+            HookedTicket entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
+
+        public static void AdvanceVersion(HookedTicket entity) { }
+
+        public static void AcceptGeneratedVersion(HookedTicket entity, uint version) { }
+
+        public static void AcceptInsertedVersion(HookedTicket entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
+
+        public static void AttachLoaders(
+            HookedTicket entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        )
+        {
+            CollectionAttachment.EnsureElementAdoptable(
+                entity.Tags,
+                entity,
+                loaders.ElementCollection<string>(0),
+                origin
+            );
+            CollectionAttachment.AttachElement(
+                ref entity.Tags,
+                entity,
+                loaders.ElementCollection<string>(0),
+                origin
+            );
+        }
+
+        public static void CascadeCollections(HookedTicket entity, CollectionCascade cascade) =>
+            cascade.VisitElement(0, ref entity.Tags, entity.Id);
+
+        public static void Verify() { }
+    }
+
     private static DatabaseColumn Col(
         string schema,
         string table,
@@ -555,6 +1106,31 @@ public sealed class ElementCollectionSessionTests
             EntityOrigin origin
         )
         {
+            CollectionAttachment.EnsureElementAdoptable(
+                entity.Tags,
+                entity,
+                loaders.ElementCollection<string>(0),
+                origin
+            );
+            CollectionAttachment.EnsureElementAdoptable(
+                entity.Notes,
+                entity,
+                loaders.ElementCollection<string>(1),
+                origin
+            );
+            CollectionAttachment.EnsureElementAdoptable(
+                entity.Scores,
+                entity,
+                loaders.ElementCollection<int>(2),
+                origin
+            );
+            CollectionAttachment.EnsureElementAdoptable(
+                entity.Flags,
+                entity,
+                loaders.ElementCollection<string>(3),
+                origin
+            );
+
             CollectionAttachment.AttachElement(
                 ref entity.Tags,
                 entity,

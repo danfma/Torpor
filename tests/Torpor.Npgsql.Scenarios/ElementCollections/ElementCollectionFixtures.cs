@@ -11,11 +11,22 @@ using Torpor.Sql.Enums;
 
 namespace Torpor.Npgsql.Scenarios.ElementCollections;
 
-public readonly record struct TagCode(string Value)
+public readonly record struct TagCode
 {
+    private TagCode(string value) => Value = value;
+
+    public string Value { get; }
+
+    public static TagCode From(string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+
+        return new TagCode(value);
+    }
+
     public static string ToProvider(TagCode code) => code.Value.ToUpperInvariant();
 
-    public static TagCode FromProvider(string raw) => new(raw);
+    public static TagCode FromProvider(string raw) => From(raw);
 }
 
 public enum TicketLabel
@@ -167,6 +178,36 @@ internal static class ElementCollectionCatalog
                 "ec_ticket_native_flags",
                 "flag",
                 FlagType,
+                "Urgent",
+                "Billing",
+                "Escalated"
+            )
+        );
+    }
+
+    /// <summary>
+    /// Registers the same entities with an unqualified native enum type name so isolated
+    /// schema-validation tests resolve <c>ticket_flag</c> via <c>Search Path</c> without mutating
+    /// the shared <c>ec_enums</c> schema.
+    /// </summary>
+    public static void AddSchemaValidationTo(MappingCatalog catalog)
+    {
+        catalog.Add<TicketPersistence, Ticket, Guid, TicketSnapshot>();
+        catalog.Add<XminTicketPersistence, XminTicket, Guid, XminTicketSnapshot>();
+        catalog.Add<TenantTicketPersistence, TenantTicket, Guid, TenantTicketSnapshot>();
+        catalog.Add<
+            CompositeEnumTicketPersistence,
+            CompositeEnumTicket,
+            CompositeTicketKey,
+            CompositeEnumTicketSnapshot
+        >();
+
+        catalog.AddEnumColumn(
+            NativeEnumColumn.Of(
+                schema: null,
+                "ec_ticket_native_flags",
+                "flag",
+                "ticket_flag",
                 "Urgent",
                 "Billing",
                 "Escalated"

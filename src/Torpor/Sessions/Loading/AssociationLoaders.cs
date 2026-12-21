@@ -22,7 +22,7 @@ namespace Torpor.Sessions.Loading;
 /// <see cref="MappingCatalog"/> documents.
 /// </para>
 /// </remarks>
-public class AssociationLoaders : ICollectionLoaders
+public class AssociationLoaders : ICollectionLoaders, IElementCollectionLoaders
 {
     private readonly ILoaderSession? _session;
     private readonly Type _owner;
@@ -146,6 +146,9 @@ public class AssociationLoaders : ICollectionLoaders
     ) => throw NoElementCollection(index);
 
     internal virtual bool HoldsElement(int index, object loader) => false;
+
+    bool IElementCollectionLoaders.HoldsElement(int index, object loader) =>
+        HoldsElement(index, loader);
 
     private protected InvalidOperationException NoElementCollection(int index) =>
         new(

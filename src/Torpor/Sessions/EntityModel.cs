@@ -362,11 +362,6 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
         );
     }
 
-    private sealed class ColumnTenantBinder(Guid tenant) : ITenantBinder
-    {
-        public void BindTenant(ParameterSink sink) => sink.Add(tenant);
-    }
-
     private UntrackedEntities<TEntity, TId> CreateUntrackedWith<TOwnership>(
         EntityStatements statements,
         TOwnership ownership

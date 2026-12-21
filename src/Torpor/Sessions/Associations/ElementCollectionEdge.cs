@@ -77,8 +77,6 @@ public abstract class ElementCollectionEdge
     /// <summary>Gets whether a change of this bag increments and checks the owner's version (ADR-0024).</summary>
     public bool OptimisticLock { get; }
 
-    internal ElementTable ElementTable => _table;
-
     internal ElementTable ResolveTable(string? defaultTenantColumn) =>
         _table.TenantColumn is null && defaultTenantColumn is not null
             ? _table.WithTenantColumn(defaultTenantColumn)
@@ -160,9 +158,6 @@ public sealed class ElementCollectionEdge<TOwner, TElement>
 
     internal override object? ReadField(object owner) => _readField((TOwner)owner);
 
-    internal TElement ReadElement(DbDataReader reader, int[] ordinals) =>
-        _readElement(reader, ordinals);
-
     TElement IElementRowReader<TElement>.ReadElement(DbDataReader reader, int[] ordinals) =>
         _readElement(reader, ordinals);
 
@@ -173,7 +168,7 @@ public sealed class ElementCollectionEdge<TOwner, TElement>
                 $"The element collection '{Collection}' of '{typeof(TOwner).FullName}' is null."
             );
 
-        var value = field is PersistentElementBag<TElement> bag
+        var value = field is IElementList<TElement> bag
             ? bag.ItemAt(elementIndex)
             : field[elementIndex];
 

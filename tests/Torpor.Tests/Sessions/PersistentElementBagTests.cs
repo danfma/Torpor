@@ -190,8 +190,83 @@ public sealed class PersistentElementBagTests
         await Assert.That(() => unloaded.Count).Throws<LazyInitializationException>();
     }
 
-    private sealed class FakeLoader(Type ownerType, string collection, bool optimisticLock)
-        : ElementCollectionLoader<string>(ownerType, collection, optimisticLock)
+    [Test]
+    public async Task AdoptAndAdoptAddedValidateNonNullElementsAndCopyMutableLists()
+    {
+        var owner = new object();
+        var loader = new FakeLoader(typeof(object), "_tags", optimisticLock: true);
+        IList<string> withNull = ["a", null!];
+
+        await Assert
+            .That(() => PersistentElementBag<string>.EnsureAdoptable(withNull, owner, loader))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => PersistentElementBag<string>.AdoptAdded(ref withNull, owner, loader))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => PersistentElementBag<string>.Adopt(ref withNull, owner, loader))
+            .Throws<ArgumentNullException>();
+
+        var callerList = new List<string> { "a" };
+        IList<string> addedField = callerList;
+        var addedBag = PersistentElementBag<string>.AdoptAdded(ref addedField, owner, loader);
+
+        callerList.Add(null!);
+        await Assert.That(addedBag.Count).IsEqualTo(1);
+        await Assert.That(addedBag[0]).IsEqualTo("a");
+
+        var adoptCallerList = new List<string> { "x" };
+        IList<string> adoptedField = adoptCallerList;
+        var adoptedBag = PersistentElementBag<string>.Adopt(ref adoptedField, owner, loader);
+
+        adoptCallerList.Add("mutated");
+        await Assert.That(adoptedBag.Count).IsEqualTo(1);
+        await Assert.That(adoptedBag[0]).IsEqualTo("x");
+    }
+
+    [Test]
+    public async Task ReadOnlyLoaderThrowsNotSupportedBeforeNullCheck()
+    {
+        var owner = new object();
+        var loader = new FakeLoader(typeof(object), "_tags", optimisticLock: true, readOnly: true)
+        {
+            Next = ["a"],
+        };
+        var bag = PersistentElementBag<string>.Hydrated(owner, loader);
+
+        await Assert.That(() => bag.Add(null!)).Throws<NotSupportedException>();
+        await Assert.That(() => bag.Insert(0, null!)).Throws<NotSupportedException>();
+        await Assert.That(() => bag[0] = null!).Throws<NotSupportedException>();
+        await Assert.That(() => bag.Remove("a")).Throws<NotSupportedException>();
+        await Assert.That(() => bag.RemoveAt(0)).Throws<NotSupportedException>();
+        await Assert.That(() => bag.Clear()).Throws<NotSupportedException>();
+        await Assert.That(loader.Loads).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ClearOnUnloadedNonEmptyBagLoadsFirstAndMarksModified()
+    {
+        var owner = new object();
+        var loader = new FakeLoader(typeof(object), "_tags", optimisticLock: true)
+        {
+            Next = ["x", "y"],
+        };
+        var bag = PersistentElementBag<string>.Hydrated(owner, loader);
+
+        bag.Clear();
+
+        await Assert.That(loader.Loads).IsEqualTo(1);
+        await Assert.That(bag.Count).IsEqualTo(0);
+        await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.NonEmpty);
+        await Assert.That(bag.Modified).IsTrue();
+    }
+
+    private sealed class FakeLoader(
+        Type ownerType,
+        string collection,
+        bool optimisticLock,
+        bool readOnly = false
+    ) : ElementCollectionLoader<string>(ownerType, collection, optimisticLock, readOnly)
     {
         public int Loads { get; private set; }
 

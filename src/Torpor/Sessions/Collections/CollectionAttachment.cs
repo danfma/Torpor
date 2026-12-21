@@ -106,8 +106,12 @@ public static class CollectionAttachment
         {
             case EntityOrigin.Loaded:
                 break;
-            case EntityOrigin.Unseen or EntityOrigin.Added:
+            case EntityOrigin.Unseen:
                 PersistentElementBag<TElement>.EnsureNotShared(field, owner, loader);
+
+                break;
+            case EntityOrigin.Added:
+                PersistentElementBag<TElement>.EnsureAdoptable(field, owner, loader);
 
                 break;
             default:

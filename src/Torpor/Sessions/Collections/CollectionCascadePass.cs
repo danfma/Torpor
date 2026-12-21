@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
-using Torpor.Sessions.Loading;
 
 namespace Torpor.Sessions.Collections;
 
@@ -43,34 +42,52 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// </summary>
     public void Run()
     {
-        Begin();
-
-        while (NextRound() is { } pending)
+        try
         {
-            foreach (var collection in pending)
-            {
-                collection.Initialize();
-            }
-        }
+            Begin();
 
-        VerifyThenMakeGuardsDue();
+            while (NextRound() is { } pending)
+            {
+                foreach (var collection in pending)
+                {
+                    collection.Initialize();
+                }
+            }
+
+            VerifyThenMakeGuardsDue();
+        }
+        catch
+        {
+            _trackers.RejectElementWrites();
+
+            throw;
+        }
     }
 
     /// <summary>Runs the pass asynchronously; see <see cref="Run"/>.</summary>
     /// <param name="cancellationToken">Cancels the loads.</param>
     public async ValueTask RunAsync(CancellationToken cancellationToken)
     {
-        Begin();
-
-        while (NextRound() is { } pending)
+        try
         {
-            foreach (var collection in pending)
-            {
-                await collection.InitializeAsync(cancellationToken).ConfigureAwait(false);
-            }
-        }
+            Begin();
 
-        VerifyThenMakeGuardsDue();
+            while (NextRound() is { } pending)
+            {
+                foreach (var collection in pending)
+                {
+                    await collection.InitializeAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            VerifyThenMakeGuardsDue();
+        }
+        catch
+        {
+            _trackers.RejectElementWrites();
+
+            throw;
+        }
     }
 
     /// <summary>
@@ -239,13 +256,28 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             return;
         }
 
-        var loader = ((AssociationLoaders)visit.Loaders).ElementCollection<TElement>(index);
+        if (visit.Loaders is not IElementCollectionLoaders elementLoaders)
+        {
+            throw new InvalidOperationException(
+                $"The association loaders for '{visit.Owner.GetType().FullName}' do not support element collections."
+            );
+        }
+
+        var loader = elementLoaders.ElementCollection<TElement>(index);
 
         if (visit.Mode == CascadeMode.ReadOnly)
         {
             PersistentElementBag<TElement>.EnsureNotShared(field, visit.Owner, loader);
 
-            if (field is not PersistentElementBag<TElement> { Modified: false })
+            if (
+                field
+                    is not PersistentElementBag<TElement>
+                    {
+                        Modified: false,
+                        IsDetached: false,
+                    } clean
+                || !ReferenceEquals(clean.Loader, loader)
+            )
             {
                 throw ReadOnlyOwnerChanged(loader.Collection, loader.OwnerType, ownerId);
             }
@@ -253,10 +285,17 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             return;
         }
 
+        if (visit.ElementWrites is not { } elementWrites)
+        {
+            throw new InvalidOperationException(
+                $"Element collection '{loader.Collection}' of '{loader.OwnerType.FullName}' has no write recorder attached."
+            );
+        }
+
         if (visit.Mode == CascadeMode.Removed)
         {
             PersistentElementBag<TElement>.EnsureNotShared(field, visit.Owner, loader);
-            visit.ElementWrites!.RecordDelete(visit.EntryIndex, index);
+            elementWrites.RecordDelete(visit.EntryIndex, index);
 
             return;
         }
@@ -277,7 +316,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             _recordedOwners = true;
         }
 
-        visit.ElementWrites!.RecordMembership(
+        elementWrites.RecordMembership(
             visit.EntryIndex,
             index,
             bag,

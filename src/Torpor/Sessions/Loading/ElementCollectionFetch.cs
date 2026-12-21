@@ -124,7 +124,7 @@ internal sealed class ElementCollectionFetch<TElement>(
             selects.ForeignKey,
             selects.OwnerKey,
             _uniqueOwners[0],
-            _uniqueOwners.GetRange(1, _uniqueOwners.Count - 1),
+            _uniqueOwners.Count == 1 ? [] : _uniqueOwners.GetRange(1, _uniqueOwners.Count - 1),
             selects.Single,
             loader.AllowDatabaseTypes
         );

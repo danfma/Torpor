@@ -469,7 +469,7 @@ internal sealed class CompiledCatalog
     private static ElementTable[][] ResolveElementTables(ReadOnlySpan<EntityModel?> models)
     {
         var tables = new ElementTable[models.Length][];
-        var claimed = new Dictionary<(string Schema, string Name), string>();
+        var claimed = new Dictionary<TableName, string>();
 
         foreach (var model in models)
         {
@@ -478,9 +478,7 @@ internal sealed class CompiledCatalog
                 continue;
             }
 
-            var table = model.Shape.Table;
-
-            claimed[(table.Schema ?? "", table.Name)] = model.EntityName;
+            claimed[model.Shape.Table] = model.EntityName;
         }
 
         for (var index = 0; index < models.Length; index++)
@@ -517,12 +515,11 @@ internal sealed class CompiledCatalog
                 }
 
                 var table = edge.ResolveTable(defaultTenant);
-                var key = (table.Table.Schema ?? "", table.Table.Name);
 
-                if (!claimed.TryAdd(key, $"{owner.EntityName}.{edge.Collection}"))
+                if (!claimed.TryAdd(table.Table, $"{owner.EntityName}.{edge.Collection}"))
                 {
                     throw new InvalidOperationException(
-                        $"The element collection table '{table.Table}' of '{owner.EntityName}.{edge.Collection}' collides with '{claimed[key]}'."
+                        $"The element collection table '{table.Table}' of '{owner.EntityName}.{edge.Collection}' collides with '{claimed[table.Table]}'."
                     );
                 }
 

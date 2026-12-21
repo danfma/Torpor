@@ -138,7 +138,7 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
             var ticket = new Ticket(id, "billing")
             {
                 Tags = new[] { "vip", "vip", "priority" },
-                Codes = [new TagCode("abc"), new TagCode("xyz")],
+                Codes = [TagCode.From("abc"), TagCode.From("xyz")],
                 StringFlags = [TicketLabel.Urgent, TicketLabel.Billing],
                 NativeFlags = [TicketLabel.Escalated, TicketLabel.Urgent],
                 Allocations =
@@ -578,19 +578,39 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
                 .Build();
             var factory = SessionFactory.Create(
                 NpgsqlProvider.Create(ds),
-                ElementCollectionCatalog.AddTo
+                ElementCollectionCatalog.AddSchemaValidationTo
             );
 
             var failure = await Assert
                 .That(async () => await factory.ValidateSchemaAsync())
                 .Throws<SchemaValidationException>();
 
-            await Assert
-                .That(failure!.Mismatches.Any(m => m.Kind == SchemaMismatchKind.MissingTable))
-                .IsTrue();
+            var missingElementTables = new[]
+            {
+                "ec_ticket_notes",
+                "ec_ticket_codes",
+                "ec_ticket_string_flags",
+                "ec_ticket_allocations",
+                "ec_ticket_scores",
+                "ec_xmin_ticket_tags",
+                "ec_tenant_ticket_tags",
+                "ec_comp_ticket_tags",
+            };
+
+            foreach (var table in missingElementTables)
+            {
+                await Assert
+                    .That(
+                        failure!.Mismatches.Any(m =>
+                            m.Kind == SchemaMismatchKind.MissingTable && m.Table.Name == table
+                        )
+                    )
+                    .IsTrue();
+            }
+
             await Assert
                 .That(
-                    failure.Mismatches.Any(m =>
+                    failure!.Mismatches.Any(m =>
                         m.Kind == SchemaMismatchKind.ColumnAllowsNull && m.Column == "ticket_id"
                     )
                 )
@@ -606,6 +626,54 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
         finally
         {
             await DropSchemaAsync(schema);
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ReAddingDeletedInstanceAndClearingUnloadedBagRoundTripRows(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var factory = CreateFactory(database.DataSource);
+        var id = Guid.NewGuid();
+
+        await using (var session = factory.OpenSession())
+        {
+            var ticket = new Ticket(id, "re-add") { Tags = ["first", "second"] };
+
+            session.Add(ticket);
+            await session.Flush(api);
+
+            session.Delete(ticket);
+            await session.Flush(api);
+
+            session.Add(ticket);
+            await session.Flush(api);
+        }
+
+        await using (var verifyReAdd = factory.OpenSession())
+        {
+            var loaded = (await verifyReAdd.Get<Ticket, Guid>(api, id))!;
+
+            await Assert.That(Joined(loaded.Tags)).IsEqualTo("first,second");
+        }
+
+        // Clearing an unloaded non-empty bag loads first, marks dirty, and deletes rows on flush.
+        await using (var clearing = factory.OpenSession())
+        {
+            var loaded = (await clearing.Get<Ticket, Guid>(api, id))!;
+
+            loaded.Tags.Clear();
+            await clearing.Flush(api);
+        }
+
+        await using (var verifyCleared = factory.OpenSession())
+        {
+            var loaded = (await verifyCleared.Get<Ticket, Guid>(api, id))!;
+
+            await Assert.That(loaded.Tags.Count).IsEqualTo(0);
         }
     }
 

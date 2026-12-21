@@ -1,6 +1,5 @@
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.MultiTenancy;
-using Torpor.Sql.Binding;
 
 namespace Torpor.Sessions.Loading;
 
@@ -87,13 +86,4 @@ internal sealed record ElementCollectionSupport(
     public override string[] ElementArraySelects => ElementArrays;
 
     public override ITenantBinder OwnerTenant => Tenant;
-}
-
-internal sealed class NoTenantBinder : ITenantBinder
-{
-    public static NoTenantBinder Instance { get; } = new();
-
-    private NoTenantBinder() { }
-
-    public void BindTenant(ParameterSink sink) { }
 }

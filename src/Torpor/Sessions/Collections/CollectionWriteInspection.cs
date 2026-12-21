@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Torpor.Mapping;
-using Torpor.Sessions.Loading;
 
 namespace Torpor.Sessions.Collections;
 
@@ -165,9 +164,20 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             return;
         }
 
+        if (visit.Loaders is not IElementCollectionLoaders elementLoaders)
+        {
+            throw new InvalidOperationException(
+                $"The association loaders for '{visit.Owner.GetType().FullName}' do not support element collections."
+            );
+        }
+
+        var isOwnCleanBag =
+            field is PersistentElementBag<TElement> { Modified: false, IsDetached: false } clean
+            && elementLoaders.HoldsElement(index, clean.Loader);
+
         if (visit.Mode == CascadeMode.ReadOnly)
         {
-            if (field is not PersistentElementBag<TElement> { Modified: false })
+            if (!isOwnCleanBag)
             {
                 HasWrites = true;
             }
@@ -175,16 +185,20 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             return;
         }
 
-        if (field is PersistentElementBag<TElement> { Modified: false })
+        if (isOwnCleanBag)
         {
             return;
         }
 
-        var loader = ((AssociationLoaders)visit.Loaders).ElementCollection<TElement>(index);
+        var loader = elementLoaders.ElementCollection<TElement>(index);
 
         _membershipChanged |= OwnerVersionChange.IsElementDue(visit.Mode, loader, field);
 
-        if (field is not PersistentElementBag<TElement> bag)
+        if (
+            field is not PersistentElementBag<TElement> bag
+            || bag.IsDetached
+            || !elementLoaders.HoldsElement(index, bag.Loader)
+        )
         {
             HasWrites = true;
 

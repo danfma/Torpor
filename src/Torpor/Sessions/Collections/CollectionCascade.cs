@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Collections;
 
@@ -24,7 +23,7 @@ public readonly struct CollectionCascade
         CascadeMode mode,
         ICollectionLoaders loaders,
         int entryIndex = -1,
-        ElementCollectionWriteSource? elementWrites = null
+        IElementWriteRecorder? elementWrites = null
     )
     {
         _visitor = visitor;
@@ -43,7 +42,7 @@ public readonly struct CollectionCascade
 
     internal int EntryIndex { get; }
 
-    internal ElementCollectionWriteSource? ElementWrites { get; }
+    internal IElementWriteRecorder? ElementWrites { get; }
 
     /// <summary>
     /// Applies the collection's cascade to its owner's current state: persists, orphans and

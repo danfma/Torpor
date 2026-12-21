@@ -1669,9 +1669,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     ICollectionOwnerKey IElementWriteHost.OwnerKey => _loaders.ElementOwnerKey!;
 
-    bool IElementWriteHost.IsNewAt(int entryIndex) =>
-        _entries.StateAt(entryIndex) == EntryState.New;
-
     bool IElementWriteHost.IsRemovedAt(int entryIndex) => IsRemoved(_entries.StateAt(entryIndex));
 
     bool IElementWriteHost.IsReadOnlyAt(int entryIndex) => ReadOnlyAt(entryIndex);
@@ -1912,7 +1909,22 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
                     break;
                 case EntryState.Deleting:
-                    queuedRows?.RemoveEvicted(_entries.EntityAt(index));
+                    var deleted = _entries.EntityAt(index);
+
+                    if (TPersistence.Associations.HasElementCollections)
+                    {
+                        TPersistence.CascadeCollections(
+                            deleted,
+                            new CollectionCascade(
+                                ElementBagDetacher.Instance,
+                                deleted,
+                                CascadeMode.Loaded,
+                                _loaders
+                            )
+                        );
+                    }
+
+                    queuedRows?.RemoveEvicted(deleted);
                     _entries.Forget(index);
                     _links.Clear(index);
                     _pendingWrites--;
@@ -1920,8 +1932,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                     break;
             }
         }
-
-        _loaders.ElementWrites?.AcceptWrites();
     }
 
     bool ICollectionOwners.Tracks(object owner) =>
@@ -2089,8 +2099,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 _pendingWrites--;
             }
         }
-
-        _loaders.ElementWrites?.RejectWrites();
     }
 
     /// <summary>

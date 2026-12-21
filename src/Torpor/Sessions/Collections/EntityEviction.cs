@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Torpor.Mapping;
-using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Collections;
@@ -129,7 +128,10 @@ internal sealed class EntityEviction : ICollectionVisitor
             return;
         }
 
-        if (((AssociationLoaders)visit.Loaders).HoldsElement(index, bag.Loader))
+        if (
+            visit.Loaders is IElementCollectionLoaders elementLoaders
+            && elementLoaders.HoldsElement(index, bag.Loader)
+        )
         {
             bag.Detach();
         }

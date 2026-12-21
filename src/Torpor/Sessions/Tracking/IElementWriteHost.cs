@@ -16,8 +16,6 @@ internal interface IElementWriteHost
 
     ICollectionOwnerKey OwnerKey { get; }
 
-    bool IsNewAt(int entryIndex);
-
     bool IsRemovedAt(int entryIndex);
 
     bool IsReadOnlyAt(int entryIndex);
