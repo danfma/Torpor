@@ -25,15 +25,27 @@ internal sealed class KeyCollector : IParameterBinder
     /// <summary>Creates a collector of keys with <paramref name="width"/> columns.</summary>
     /// <param name="binder">The binder of the driver that binds the arrays.</param>
     /// <param name="width">The number of values each key binds: one for an ordinary key, one per leaf for a composite one (ADR-0026).</param>
-    public KeyCollector(IParameterBinder binder, int width = 1)
+    /// <param name="allowDatabaseTypes">
+    /// Whether a composite key leaf bound with <see cref="AddWithDatabaseType"/> (such as a native
+    /// enum label) is collected as a string for a cast <c>unnest</c> select.
+    /// </param>
+    public KeyCollector(IParameterBinder binder, int width = 1, bool allowDatabaseTypes = false)
     {
         ArgumentNullException.ThrowIfNull(binder);
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 1);
 
+        if (width == 1 && allowDatabaseTypes)
+        {
+            throw new ArgumentException(
+                "Database-typed values are only supported for composite keys (width >= 2).",
+                nameof(allowDatabaseTypes)
+            );
+        }
+
         _binder = binder;
 
         // A key of one column is typed by its first value; a composite key types each leaf so.
-        _batch = width == 1 ? null : new CompositeKeyBatch(width);
+        _batch = width == 1 ? null : new CompositeKeyBatch(width, allowDatabaseTypes);
     }
 
     /// <summary>Gets the empty collection a <see cref="ParameterSink"/> over this collector holds.</summary>
@@ -108,11 +120,46 @@ internal sealed class KeyCollector : IParameterBinder
         DbParameterCollection parameters,
         string value,
         string databaseType
-    ) => throw Abandon(DatabaseTyped());
+    )
+    {
+        RequireDatabaseType(databaseType);
+
+        if (_batch is CompositeKeyBatch { AllowDatabaseTypes: true } composite)
+        {
+            if (value is null)
+            {
+                throw Abandon(MissingValue());
+            }
+
+            composite.Add(value);
+
+            return;
+        }
+
+        throw Abandon(DatabaseTyped());
+    }
 
     /// <inheritdoc />
-    public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) =>
+    public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType)
+    {
+        RequireDatabaseType(databaseType);
+
+        if (_batch is CompositeKeyBatch { AllowDatabaseTypes: true })
+        {
+            throw Abandon(MissingValue());
+        }
+
         throw Abandon(DatabaseTyped());
+    }
+
+    private void RequireDatabaseType(string databaseType)
+    {
+        if (string.IsNullOrWhiteSpace(databaseType))
+        {
+            _batch?.Abandon();
+            ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
+        }
+    }
 
     /// <summary>Drops the key being collected before its refusal is thrown, so the batch keeps whole keys only.</summary>
     private InvalidOperationException Abandon(InvalidOperationException refusal)
@@ -129,7 +176,9 @@ internal sealed class KeyCollector : IParameterBinder
         );
 
     private static InvalidOperationException DatabaseTyped() =>
-        new("A database-typed value, such as an enum, is never a key: keys are provider values.");
+        new(
+            "Database-typed values, such as native enums, are only accepted for composite-key leaves when the batch enables them."
+        );
 
     private sealed class EmptyParameters : DbParameterCollection
     {

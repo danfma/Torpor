@@ -31,8 +31,13 @@ internal static class KeyPredicate
     /// <summary>One column in one array parameter, or several columns in their arrays taken together (ADR-0026, Decision 5).</summary>
     /// <param name="columns">The key columns, in key order.</param>
     /// <param name="firstParameter">The ordinal of the array of the first column.</param>
+    /// <param name="valueTypes">Optional database type casts per key column for text-backed types such as native enums.</param>
     /// <returns>The membership predicate.</returns>
-    public static SqlExpression In(KeyColumns columns, int firstParameter)
+    public static SqlExpression In(
+        KeyColumns columns,
+        int firstParameter,
+        DatabaseTypeName?[]? valueTypes = null
+    )
     {
         if (columns.Count == 1)
         {
@@ -51,7 +56,7 @@ internal static class KeyPredicate
             values[i] = ParameterReference.At(firstParameter + i);
         }
 
-        return InKeysPredicate.Of(operands, values);
+        return InKeysPredicate.Of(operands, values, valueTypes);
     }
 
     private static Equality Term(KeyColumns columns, int index, int firstParameter) =>

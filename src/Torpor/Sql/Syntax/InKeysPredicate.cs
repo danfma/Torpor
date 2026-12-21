@@ -11,11 +11,17 @@ public sealed class InKeysPredicate : SqlExpression
 {
     private readonly SqlExpression[] _operands;
     private readonly ParameterReference[] _values;
+    private readonly DatabaseTypeName?[]? _valueTypes;
 
-    private InKeysPredicate(SqlExpression[] operands, ParameterReference[] values)
+    private InKeysPredicate(
+        SqlExpression[] operands,
+        ParameterReference[] values,
+        DatabaseTypeName?[]? valueTypes = null
+    )
     {
         _operands = operands;
         _values = values;
+        _valueTypes = valueTypes;
     }
 
     /// <summary>Gets the tested expressions, in key order; there are at least two.</summary>
@@ -23,6 +29,9 @@ public sealed class InKeysPredicate : SqlExpression
 
     /// <summary>Gets the parameters that hold the arrays, one per operand, in the same order.</summary>
     public ReadOnlySpan<ParameterReference> Values => _values;
+
+    /// <summary>Gets the optional database type cast for each unnested array element, or empty when none are needed.</summary>
+    internal ReadOnlySpan<DatabaseTypeName?> ValueTypes => _valueTypes;
 
     /// <inheritdoc />
     public override void Accept(SqlTextWriter writer)
@@ -39,6 +48,12 @@ public sealed class InKeysPredicate : SqlExpression
     public static InKeysPredicate Of(
         ReadOnlySpan<SqlExpression> operands,
         ReadOnlySpan<ParameterReference> values
+    ) => Of(operands, values, valueTypes: null);
+
+    internal static InKeysPredicate Of(
+        ReadOnlySpan<SqlExpression> operands,
+        ReadOnlySpan<ParameterReference> values,
+        DatabaseTypeName?[]? valueTypes
     )
     {
         if (operands.Length < 2 || operands.Length != values.Length)
@@ -52,6 +67,47 @@ public sealed class InKeysPredicate : SqlExpression
         SyntaxList.ThrowIfHoldsNull(operands, nameof(operands));
         SyntaxList.ThrowIfHoldsNull(values, nameof(values));
 
-        return new InKeysPredicate(operands.ToArray(), values.ToArray());
+        var copiedTypes = CopyValueTypes(operands, valueTypes);
+
+        return new InKeysPredicate(operands.ToArray(), values.ToArray(), copiedTypes);
+    }
+
+    private static DatabaseTypeName?[]? CopyValueTypes(
+        ReadOnlySpan<SqlExpression> operands,
+        DatabaseTypeName?[]? valueTypes
+    )
+    {
+        if (valueTypes is null)
+        {
+            return null;
+        }
+
+        if (valueTypes.Length != operands.Length)
+        {
+            throw new ArgumentException(
+                "Database type casts for a composite membership test must match the operand count.",
+                nameof(valueTypes)
+            );
+        }
+
+        var hasCast = false;
+
+        foreach (var valueType in valueTypes)
+        {
+            if (valueType is { Name: null })
+            {
+                throw new ArgumentException(
+                    "A column database type cast cannot be default(DatabaseTypeName).",
+                    nameof(valueTypes)
+                );
+            }
+
+            if (valueType is not null)
+            {
+                hasCast = true;
+            }
+        }
+
+        return hasCast ? [.. valueTypes] : null;
     }
 }

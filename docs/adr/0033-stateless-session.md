@@ -523,7 +523,9 @@ pending afterwards.
   `RETURNING "v"."ord"[, "t"."<version>"]` command inside the transaction (explicit or implicit).
   Column arrays are rented from `ArrayPool<T>.Shared` as `ArraySegment<T>` slices via
   `ColumnSliceRentals` and `ColumnSliceLease` (`[EditorBrowsable(EditorBrowsableState.Never)]`,
-  single-owner, non-copyable, disposed idempotently on the same variable; clearing the populated
+  single-owner, non-copyable, disposed idempotently on the same variable; returning every remaining
+  slice and the `slots` array if a returner throws and rethrowing a single failure via
+  `ExceptionDispatchInfo` or multiple via `AggregateException`; clearing the populated
   prefix when `RuntimeHelpers.IsReferenceOrContainsReferences<T>()`). Text-backed database types
   (`jsonb`, native enums) are cast explicitly in both `SET` and key predicates in `WHERE`; tenant
   ownership binds as a trailing scalar parameter outside `unnest(...)`. `NpgsqlParameterBinder`
@@ -533,13 +535,18 @@ pending afterwards.
   `ColumnArrayUpdateStatement.Accept` throws `NotSupportedException` for dialects without
   `IColumnArrayUpdateDialect`. Returning
   `"v"."ord"` matches rows by input position regardless of server return order: out-of-range
-  ordinals fail immediately with `InvalidOperationException` (`FailStatement` without draining).
+  ordinals and duplicate ordinals on version-returning updates (when the version column is present)
+  fail immediately with `InvalidOperationException` (`FailStatement` without draining).
   Otherwise all remaining rows are drained before `EndStatement(matchedCount)` (deduplicating
-  distinct ordinals when `FieldCount >= 1`, or counting rows when `FieldCount == 0`). If
+  distinct ordinals when ordinals are present—for non-version-returning updates or
+  version-returning updates with `FieldCount == 1`—or counting rows for version-returning
+  updates when `FieldCount == 0`; a non-version-returning update with `FieldCount == 0` fails on
+  `GetInt64(0)` via `FailStatement`). If
   `missingVersion` occurred with zero ordinals (`!hasAnyIndex`), `NoReturnedVersionException` is
   thrown with the received row count instead of blaming row `0`; otherwise stale or duplicate-key
   gaps (`matchedCount < count`) throw `StaleObjectStateException` before missing version columns
-  throw `NoReturnedVersionException` with the received row count. Returned generated versions are
+  throw `NoReturnedVersionException` with `matchedCount` (the distinct ordinal count when ordinals
+  are present, or the received row count when none are). Returned generated versions are
   read strictly as `uint` (`GetFieldValue<uint>(1)`) into a pooled `uint[]` buffer and verified via
   `VerifyGeneratedVersion` only after both checks (still before commit). Entities whose
   updatable, key, or version columns
@@ -551,7 +558,8 @@ pending afterwards.
   without `EnableArrays()`), `IWriteTarget.BeforeSend()` is intentionally withheld (caveat: a
   custom `DbCommand` wrapper throwing either exception post-send would trigger re-execution),
   `CancelUnsentStatement()` / `SessionObservation.Cancel()` unwinds the unsent observation
-  (decrementing `_countedFlushStatements` even when only metrics listen and stopping any active
+  (subtracting `_countedFlushStatements` from `_flushStatements` (clamped at 0) and resetting
+  `_countedFlushStatements` to 0 even when only metrics listen, and stopping any active
   span with `ActivityStatusCode.Unset` and no error log), `DisableColumnArrayUpdateFor` memoizes the
   fallback per entity and per `DbDataSource` instance, and the call retries immediately through
   `BatchInTransaction`.

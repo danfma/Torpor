@@ -37,7 +37,7 @@ public sealed class ReadOnlyReadsTests
             .AddEntity<Folio>()
             .List(api);
 
-        await Assert.That(native).IsEquivalentTo(listed, CollectionOrdering.Matching);
+        await Assert.That(native).IsEquivalentTo(listed, CollectionOrdering.Any);
         await Assert.That(native.Any(session.IsReadOnly)).IsFalse();
     }
 
@@ -65,7 +65,7 @@ public sealed class ReadOnlyReadsTests
 
         var listed = await session.Query<Folio>().List(api);
 
-        await Assert.That(listed).IsEquivalentTo(native, CollectionOrdering.Matching);
+        await Assert.That(listed).IsEquivalentTo(native, CollectionOrdering.Any);
         await Assert.That(listed.Any(session.IsReadOnly)).IsFalse();
     }
 

@@ -84,6 +84,17 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
     [Test]
     [Arguments("ordering: default")]
     [Arguments("default(TUnit.Assertions.Enums.CollectionOrdering)")]
+    [Arguments("new TUnit.Assertions.Enums.CollectionOrdering()")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)default")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)(int)0")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)(byte)0")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0f")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0d")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0m")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)(nint)0")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)(nuint)0")]
+    [Arguments("0")]
     public async Task DefaultCollectionOrderingReportsTorpt0001(string ordering)
     {
         var source = $$"""
@@ -103,6 +114,33 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
         var diagnostics = await AnalyzeAsync(source);
 
         await AssertSingleTorpt0001Async(diagnostics, source, "IsEquivalentTo");
+    }
+
+    [Test]
+    [Arguments("ordering: default")]
+    [Arguments("default(TUnit.Assertions.Enums.CollectionOrdering)")]
+    [Arguments("new TUnit.Assertions.Enums.CollectionOrdering()")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)default")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0")]
+    public async Task DefaultIsNotEquivalentToReportsTorpt0001(string ordering)
+    {
+        var source = $$"""
+            using System.Threading.Tasks;
+            using TUnit.Assertions;
+            using TUnit.Assertions.Extensions;
+
+            public static class Sample
+            {
+                public static async Task Run()
+                {
+                    await Assert.That(new[] { 1, 2 }).IsNotEquivalentTo([3, 4], {{ordering}});
+                }
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(source);
+
+        await AssertSingleTorpt0001Async(diagnostics, source, "IsNotEquivalentTo");
     }
 
     [Test]
@@ -196,7 +234,7 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
     [Test]
     public async Task EqualityComparerOverloadIsChecked()
     {
-        const string bareSource = """
+        var bareSource = """
             using System;
             using System.Threading.Tasks;
             using TUnit.Assertions;
@@ -211,7 +249,7 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
             }
             """;
 
-        const string explicitSource = """
+        var explicitSource = """
             using System;
             using System.Threading.Tasks;
             using TUnit.Assertions;
@@ -231,7 +269,7 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
             }
             """;
 
-        const string defaultSource = """
+        var defaultSource = """
             using System;
             using System.Threading.Tasks;
             using TUnit.Assertions;
@@ -260,6 +298,78 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
             await AnalyzeAsync(defaultSource),
             defaultSource,
             "IsEquivalentTo"
+        );
+
+        await Assert.That(await AnalyzeAsync(explicitSource)).IsEmpty();
+    }
+
+    [Test]
+    public async Task EqualityComparerOverloadForIsNotEquivalentToIsChecked()
+    {
+        var bareSource = """
+            using System;
+            using System.Threading.Tasks;
+            using TUnit.Assertions;
+            using TUnit.Assertions.Extensions;
+
+            public static class Sample
+            {
+                public static async Task Run()
+                {
+                    await Assert.That(new[] { "a" }).IsNotEquivalentTo(["B"], StringComparer.OrdinalIgnoreCase);
+                }
+            }
+            """;
+
+        var explicitSource = """
+            using System;
+            using System.Threading.Tasks;
+            using TUnit.Assertions;
+            using TUnit.Assertions.Enums;
+            using TUnit.Assertions.Extensions;
+
+            public static class Sample
+            {
+                public static async Task Run()
+                {
+                    await Assert.That(new[] { "a" }).IsNotEquivalentTo(
+                        ["B"],
+                        StringComparer.OrdinalIgnoreCase,
+                        CollectionOrdering.Any
+                    );
+                }
+            }
+            """;
+
+        var defaultSource = """
+            using System;
+            using System.Threading.Tasks;
+            using TUnit.Assertions;
+            using TUnit.Assertions.Extensions;
+
+            public static class Sample
+            {
+                public static async Task Run()
+                {
+                    await Assert.That(new[] { "a" }).IsNotEquivalentTo(
+                        ["B"],
+                        StringComparer.OrdinalIgnoreCase,
+                        default
+                    );
+                }
+            }
+            """;
+
+        await AssertSingleTorpt0001Async(
+            await AnalyzeAsync(bareSource),
+            bareSource,
+            "IsNotEquivalentTo"
+        );
+
+        await AssertSingleTorpt0001Async(
+            await AnalyzeAsync(defaultSource),
+            defaultSource,
+            "IsNotEquivalentTo"
         );
 
         await Assert.That(await AnalyzeAsync(explicitSource)).IsEmpty();
@@ -328,6 +438,27 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
     }
 
     [Test]
+    public async Task ConditionalAccessForIsNotEquivalentToReportsAtMethodName()
+    {
+        var source = """
+            using TUnit.Assertions.Core;
+            using TUnit.Assertions.Extensions;
+
+            public static class Sample
+            {
+                public static void Run(IAssertionSource<int[]>? source)
+                {
+                    _ = source?.IsNotEquivalentTo([3, 4]);
+                }
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(source);
+
+        await AssertSingleTorpt0001Async(diagnostics, source, "IsNotEquivalentTo");
+    }
+
+    [Test]
     public async Task StructuralIsEquivalentToReportsNoDiagnostic()
     {
         const string source = """
@@ -365,6 +496,36 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
                 {
                     await Assert.That(1).IsEqualTo(1);
                 }
+            }
+            """
+        );
+
+        await Assert.That(diagnostics).IsEmpty();
+    }
+
+    [Test]
+    public async Task SameNamespaceInAnotherAssemblyReportsNoDiagnostic()
+    {
+        var diagnostics = await AnalyzeAsync(
+            """
+            using TUnit.Assertions;
+            using TUnit.Assertions.Enums;
+
+            namespace TUnit.Assertions
+            {
+                public static class ForeignExtensions
+                {
+                    public static bool IsEquivalentTo(
+                        this int[] source,
+                        int[] expected,
+                        CollectionOrdering ordering = CollectionOrdering.Any
+                    ) => true;
+                }
+            }
+
+            public static class Sample
+            {
+                public static bool Run() => new[] { 1, 2 }.IsEquivalentTo([1, 2]);
             }
             """
         );
