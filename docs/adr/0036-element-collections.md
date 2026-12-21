@@ -103,7 +103,7 @@ collections fit or diverge from entity collections:
   currently `kind != WriteKind.Delete`. `EntityTracker.MayNeed`
   (`src/Torpor/Sessions/Tracking/EntityTracker.cs:L2009-L2016`) defaults `_ => true`.
 - **`EntityAssociations`** (`src/Torpor/Sessions/Associations/EntityAssociations.cs:L15-L91`) and
-  **`AssociationLoaders`** (`src/Torpor/Sessions/Loading/AssociationLoaders.cs:L25-L468`): expose
+  **`AssociationLoaders`** (`src/Torpor/Sessions/Loading/AssociationLoaders.cs:L25-L471`): expose
   `HasCollections` (lines `42` and `51`), which `FlushOrder.Place` (`FlushOrder.cs:L83`) uses to
   register collection-owning trackers.
 - **`QueuedRowRegistry`** (`src/Torpor/Sessions/Collections/QueuedRowRegistry.cs:L13-L268`):
@@ -412,7 +412,7 @@ internal enum StoredRowsState : byte
   affected rows after execution) — or `StatementsInTransaction` when `WriteBatching.None` /
   `!CanCreateBatch` (`src/Torpor/Sessions/Writes/WriteExecutionFactory.cs:L109-L125`) — **not**
   `AtomicBatch` (which serves unchecked insert-only batches outside a transaction). Under
-  autocommit, `several == true` and `HasCheckedWrite == true` (`Session.cs:L1172-L1226`) guarantee
+  autocommit, `several == true` and `HasCheckedWrite == true` (`Session.cs:L1204-L1226`) guarantee
   `ElementDelete` and `ElementInsert` (or `ElementDelete` and owner `Delete`) always share **one
   implicit transaction**, so a failed `INSERT` or stale owner delete never leaves orphaned empty
   rows.
@@ -558,7 +558,7 @@ eager-load API accepts them uniformly:
   `tests/Torpor.Testing.Sessions/SessionCalls.cs:L70`.
 - **Additive surface alongside the `Initialize` break:** `EntityAssociations.Create` preserves
   its 2-arg overload and adds a 3-arg overload (`EntityAssociations.cs:L52-L90`);
-  `AssociationLoaders` (`AssociationLoaders.cs:L25-L468`) unseals internally and adds
+  `AssociationLoaders` (`AssociationLoaders.cs:L25-L471`) unseals internally and adds
   `ElementCollection<TElement>`; `IEntityPersistence` is unchanged. Generated code emits
   `ElementCollectionAssociation<TEntity, TElement>.Generated(shape, index, name)`,
   `CollectionAttachment.EnsureElementAdoptable` / `AttachElement`,
