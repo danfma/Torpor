@@ -95,3 +95,128 @@ base launch of +50% to +150% above the other two (a busy machine), which is why 
   +4% to +6% (a record saved and restored around every owner), then +2% to +3% (a stale-guard step per
   tracker). Their tables are in `REPORT-r0` and `REPORT-r1`.
 - A flush with a guard pays one `UPDATE` and one round trip by design (ADR-0024, Decision 7).
+
+## Cloud re-measurement and fix (Issue #98, 2026-12-21)
+
+After `c2fba4b` (v0.1.0-alpha.4, which added ADR-0024 plus ADR-0026 through ADR-0033), the clean
+flush filter was re-measured against `7fbec32` using `scripts/run-benchmarks-cloud.sh --compare`
+with three interleaved rounds per run (`base, head, head, base, base, head`) on `large` Linux x64
+sandboxes (`8 vCPUs, 15 GiB`, AMD EPYC, Debian 13 trixie, .NET SDK `11.0.100`, runtime `10.0.16`,
+BenchmarkDotNet `0.15.8`, `postgres:17-alpine` 2 CPUs / 2 GiB). Every benchmark row reported `0 B`
+allocated in both the JSON (`BytesAllocatedPerOperation`) and CSV (`Allocated`) artifacts.
+
+Filter:
+
+```text
+'*CascadePassBenchmarks.Flush' '*CascadePassBenchmarks.CascadePass' '*InitializedBagFlushBenchmarks*'
+```
+
+`global.json`, `Torpor.Benchmarks.csproj` (`net10.0`), `CascadePassBenchmarks.cs`, and
+`InitializedBagFlushBenchmarks.cs` are unchanged between `7fbec32` and `c2fba4b`/`c1ebd19`.
+
+### Table 3: before fix (`7fbec32` vs `c2fba4b`)
+
+Sandbox `torpor-bench-20261221-162221-46288-12313`. Values are from `*-report-full.json` in ns;
+P50 is the median of the three launches (all three listed), Mean is the mean +/- sample SD of the
+three launch means.
+
+| Benchmark | Params | Base P50 ns (r1, r2, r3) | Head P50 ns (r1, r2, r3) | P50 delta | Base Mean +/- SD ns | Head Mean +/- SD ns | Mean delta |
+|---|---|---|---|---:|---:|---:|---:|
+| CascadePassBenchmarks.Flush | Count=1 | 71.09 (71.68, 70.59, 71.09) | 84.13 (84.33, 81.43, 84.13) | +13.05 (+18.35%) | 71.12 +/- 0.55 | 83.36 +/- 1.65 | +12.23 (+17.20%) |
+| CascadePassBenchmarks.CascadePass | Count=1 | 16.01 (16.02, 15.51, 16.01) | 17.79 (17.97, 17.79, 17.62) | +1.79 (+11.15%) | 15.83 +/- 0.28 | 17.82 +/- 0.21 | +1.99 (+12.54%) |
+| CascadePassBenchmarks.Flush | Count=100 | 2069.30 (2085.76, 2060.30, 2069.30) | 2311.03 (2299.79, 2325.71, 2311.03) | +241.73 (+11.68%) | 2072.03 +/- 12.87 | 2311.75 +/- 12.88 | +239.72 (+11.57%) |
+| CascadePassBenchmarks.CascadePass | Count=100 | 523.43 (532.20, 512.25, 523.43) | 605.40 (600.81, 605.40, 605.60) | +81.98 (+15.66%) | 522.59 +/- 9.81 | 602.97 +/- 2.99 | +80.38 (+15.38%) |
+| CascadePassBenchmarks.Flush | Count=1000 | 21592.86 (23465.26, 21592.86, 20976.19) | 23393.28 (26089.82, 23393.28, 23033.70) | +1800.42 (+8.34%) | 22240.85 +/- 919.40 | 24264.55 +/- 1581.59 | +2023.70 (+9.10%) |
+| CascadePassBenchmarks.CascadePass | Count=1000 | 6038.47 (6275.29, 6038.47, 5884.61) | 6343.00 (6343.00, 6307.92, 6855.52) | +304.53 (+5.04%) | 6131.62 +/- 215.78 | 6530.50 +/- 286.79 | +398.88 (+6.51%) |
+| InitializedBagFlushBenchmarks.Flush | Count=1, M=10 | 197.42 (201.36, 195.05, 197.42) | 225.57 (225.57, 226.91, 225.14) | +28.15 (+14.26%) | 197.98 +/- 3.10 | 225.92 +/- 0.97 | +27.95 (+14.12%) |
+| InitializedBagFlushBenchmarks.Flush | Count=1, M=100 | 977.39 (977.37, 978.42, 977.39) | 1073.47 (1039.86, 1089.01, 1073.47) | +96.08 (+9.83%) | 978.10 +/- 0.36 | 1067.64 +/- 25.35 | +89.54 (+9.15%) |
+| InitializedBagFlushBenchmarks.Flush | Count=100, M=10 | 13526.11 (13559.51, 12942.64, 13526.11) | 13835.90 (14892.47, 13835.90, 13650.21) | +309.79 (+2.29%) | 13419.66 +/- 195.04 | 14100.19 +/- 622.88 | +680.53 (+5.07%) |
+| InitializedBagFlushBenchmarks.Flush | Count=100, M=100 | 98118.47 (99149.43, 97972.40, 98118.47) | 106232.76 (111896.09, 105947.78, 106232.76) | +8114.28 (+8.27%) | 98462.65 +/- 680.82 | 108069.04 +/- 3316.90 | +9606.39 (+9.76%) |
+| InitializedBagFlushBenchmarks.Flush | Count=1000, M=10 | 152540.68 (152540.68, 149815.89, 153650.51) | 160316.63 (169965.62, 159719.84, 160316.63) | +7775.95 (+5.10%) | 152331.41 +/- 1575.64 | 163476.85 +/- 5806.01 | +11145.44 (+7.32%) |
+| InitializedBagFlushBenchmarks.Flush | Count=1000, M=100 | 1407373.18 (1274794.56, 1736102.35, 1407373.18) | 1558282.40 (2221283.53, 1390102.64, 1558282.40) | +150909.21 (+10.72%) | 1484000.47 +/- 235812.63 | 1750234.04 +/- 406917.33 | +266233.57 (+17.94%) |
+
+At `c2fba4b` the regression was real and consistent across all three rounds, not noise: +13.05 ns
+(+18.35%) on `Flush/1`, +1.79 ns (+11.15%) on `CascadePass/1`, and +96.08 ns (+9.83%) on
+`InitializedBagFlushBenchmarks.Flush` with 1 owner and 100 members. `TPersistence.Changes` for
+`Order` and `OrderLine` was unchanged from `7fbec32`; the cost sat in the session flush, cascade
+pass, and update scan loops:
+
+- `Session.Flush` and `Session.FlushAsync` always called `_implicitTransaction.Commit[Async]()` and
+  `AcceptWrites()` even when `WriteAll` returned `false`, paying a second `_walkingEntries`
+  try/finally, a second `_cascade?.Accepted()`, `_trackers.AcceptWrites(_queuedRows)`, and
+  `_trackers.CompactSparse()` on every clean flush.
+- `EntityTracker.NextWrite` and `HasWrite` ran a four-arm `switch (kind)` and re-checked
+  `_entries.ReadOnlyCount != 0` inside the per-entry loop on every loaded `Order` and `OrderLine`.
+- `EntityTracker.CascadeCollections(CollectionCascadePass)` called `LoadedMode(index)` (re-reading
+  `ReadOnlyCount`) per loaded owner.
+- `CollectionField.Classify` tested `CascadeMode.ReadOnly` before `CascadeMode.Loaded`,
+  `CollectionCascadePass.Visit` called `SettlePendingOfReadOnlyOwner` on `Loaded` untouched bags,
+  and `CollectionCascadePass.VerifyThenMakeGuardsDue` wrapped `_trackers.VerifyOwnerLinks()` in a
+  `try/catch` even when `_recordedOwners` was `false`.
+
+### Fix in `c1ebd19`
+
+1. `Session.Flush` and `Session.FlushAsync` call `_implicitTransaction.Commit[Async]()` and
+   `AcceptWrites()` only when `WriteAll[Async]` returns `true` (matching ADR-0031 Decision 6, which
+   compacts on `Evict` and on a flush that accepted writes).
+2. `EntityTracker.NextWrite` and `HasWrite` route `WriteKind.Update` directly to `FindUpdate` /
+   `NextUpdate`, which hoist `_entries.ReadOnlyCount == 0` into a dedicated loop without per-entry
+   `switch (kind)`, `ReadOnlyCount` reloads, or `write = default` copies on clean entries.
+3. `EntityTracker.CascadeCollections(CollectionCascadePass)` hoists `hasReadOnly` outside the loop.
+4. `CollectionField.Classify` checks `CascadeMode.Loaded` before `CascadeMode.ReadOnly`,
+   `CollectionCascadePass.Visit` guards `SettlePendingOfReadOnlyOwner` with
+   `visit.Mode == CascadeMode.ReadOnly`, and `VerifyThenMakeGuardsDue` calls
+   `_trackers.VerifyOwnerLinks()` directly when `!_recordedOwners`.
+
+### Table 4: after fix (`7fbec32` vs `c1ebd19`)
+
+Sandbox `torpor-bench-20261221-170549-50594-7659`. Same hardware class, runtime, filter, and JSON
+measurement rules as Table 3 (`0 B` allocated in every row in both JSON and CSV).
+
+| Benchmark | Params | Base P50 ns (r1, r2, r3) | Head P50 ns (r1, r2, r3) | P50 delta | Base Mean +/- SD ns | Head Mean +/- SD ns | Mean delta |
+|---|---|---|---|---:|---:|---:|---:|
+| CascadePassBenchmarks.Flush | Count=1 | 71.82 (69.15, 81.66, 71.82) | 71.02 (72.02, 70.87, 71.02) | -0.80 (-1.12%) | 74.23 +/- 6.56 | 71.37 +/- 0.56 | -2.85 (-3.85%) |
+| CascadePassBenchmarks.CascadePass | Count=1 | 15.90 (15.90, 15.53, 16.00) | 17.57 (17.57, 17.54, 17.90) | +1.67 (+10.53%) | 15.81 +/- 0.25 | 17.69 +/- 0.18 | +1.88 (+11.91%) |
+| CascadePassBenchmarks.Flush | Count=100 | 2065.18 (2053.90, 2065.18, 2065.18) | 1982.10 (2115.76, 1940.62, 1982.10) | -83.08 (-4.02%) | 2062.10 +/- 6.94 | 2012.91 +/- 91.49 | -49.19 (-2.39%) |
+| CascadePassBenchmarks.CascadePass | Count=100 | 523.83 (524.05, 516.40, 523.83) | 572.00 (566.09, 572.75, 572.00) | +48.17 (+9.20%) | 521.43 +/- 4.53 | 570.47 +/- 3.60 | +49.04 (+9.41%) |
+| CascadePassBenchmarks.Flush | Count=1000 | 21788.14 (21788.14, 22132.99, 21425.32) | 20570.77 (20758.67, 20570.77, 20110.65) | -1217.37 (-5.59%) | 21859.34 +/- 362.54 | 20762.03 +/- 196.66 | -1097.31 (-5.02%) |
+| CascadePassBenchmarks.CascadePass | Count=1000 | 6336.97 (6336.97, 6020.09, 6347.06) | 6371.97 (6371.97, 6755.18, 6325.44) | +35.00 (+0.55%) | 6267.27 +/- 196.03 | 6488.15 +/- 230.86 | +220.88 (+3.52%) |
+| InitializedBagFlushBenchmarks.Flush | Count=1, M=10 | 199.56 (199.52, 199.56, 201.95) | 173.68 (169.27, 173.68, 178.71) | -25.87 (-12.97%) | 200.41 +/- 1.45 | 174.16 +/- 4.69 | -26.25 (-13.10%) |
+| InitializedBagFlushBenchmarks.Flush | Count=1, M=100 | 983.65 (983.65, 990.26, 975.80) | 617.49 (637.58, 617.49, 614.15) | -366.16 (-37.22%) | 983.89 +/- 7.46 | 623.70 +/- 12.56 | -360.19 (-36.61%) |
+| InitializedBagFlushBenchmarks.Flush | Count=100, M=10 | 13224.48 (14551.02, 12986.49, 13224.48) | 9912.70 (10159.91, 9912.70, 9871.83) | -3311.78 (-25.04%) | 13636.03 +/- 853.12 | 10055.16 +/- 229.79 | -3580.87 (-26.26%) |
+| InitializedBagFlushBenchmarks.Flush | Count=100, M=100 | 98258.98 (98122.18, 98258.98, 99148.61) | 68546.74 (68546.74, 68092.57, 72341.62) | -29712.24 (-30.24%) | 98491.25 +/- 265.90 | 69673.79 +/- 2250.77 | -28817.46 (-29.26%) |
+| InitializedBagFlushBenchmarks.Flush | Count=1000, M=10 | 150677.94 (154608.46, 150676.76, 150677.94) | 122041.94 (120816.18, 125370.63, 122041.94) | -28636.01 (-19.00%) | 151911.90 +/- 2131.53 | 122468.56 +/- 2566.40 | -29443.34 (-19.38%) |
+| InitializedBagFlushBenchmarks.Flush | Count=1000, M=100 | 1381697.86 (1123428.16, 1410061.16, 1381697.86) | 1036600.41 (1036600.41, 1013659.47, 1128127.41) | -345097.45 (-24.98%) | 1309290.10 +/- 159707.73 | 1072156.85 +/- 75477.76 | -237133.24 (-18.11%) |
+
+Note: `scripts/compare-benchmarks.sh` rounds P50 columns to 4 significant digits before computing
+percentages (for example, `Flush/1` prints `-1.11%` there versus `-1.12%` from raw JSON above).
+
+### Cost decomposition (P50 medians)
+
+| Run | Side | Flush - CascadePass (Count=1) | CascadePass / owner (1..100) | Dirty check / owner (1..100) | Bag / member (Count=1, M=10..100) |
+|---|---|---:|---:|---:|---:|
+| Table 3 | base (`7fbec32`) | 55.08 ns | 5.13 ns | 15.06 ns | 8.67 ns |
+| Table 3 | head (`c2fba4b`) | 66.34 ns | 5.94 ns | 16.56 ns | 9.42 ns |
+| Table 3 | delta | +11.26 ns | +0.81 ns | +1.50 ns | +0.75 ns |
+| Table 4 | base (`7fbec32`) | 55.92 ns | 5.13 ns | 15.00 ns | 8.71 ns |
+| Table 4 | head (`c1ebd19`) | 53.44 ns | 5.60 ns | 13.70 ns | 4.93 ns |
+| Table 4 | delta | -2.48 ns | +0.47 ns | -1.30 ns | -3.78 ns |
+
+### Reading after `c1ebd19`
+
+- Every `Flush` row is now faster than `7fbec32` (by -1.12% to -37.22% P50, and -2.39% to -36.61%
+  Mean). The `OrderLine` dirty-check loop dropped from 8.71 to 4.93 ns per member (-3.78 ns/member),
+  driving the -12.97% to -37.22% gains across `InitializedBagFlushBenchmarks`.
+- Across the two separate sandboxes (indicative only, though `7fbec32` bases agreed within ~1%),
+  `c1ebd19` vs `c2fba4b` reduced `Flush/1` from 84.13 to 71.02 ns (-15.59%) and
+  `InitializedBagFlushBenchmarks.Flush/1/100` from 1073.47 to 617.49 ns (-42.48%).
+- `CascadePass` alone retains +1.67 ns at `Count=1` (+10.53%) and +48.17 ns at `Count=100`
+  (+9.20%, down from +81.98 ns at `c2fba4b`; +0.55% at `Count=1000`), reflecting the remaining
+  per-flush `_recordedOwners` checks and read-only support; the savings outside the pass more than
+  offset it on every full flush.
+- Verification on `c1ebd19`: `scripts/test-cloud.sh --no-aot` passed in sandbox
+  `torpor-test-20261221-170544-49698-7929` (`Torpor.Tests` 3,290/3,290 on net10/net11,
+  `Torpor.Allocations.Tests` 36/36 on net10/net11, `Torpor.Npgsql.IntegrationTests` 806/806,
+  `Torpor.Samples.Tests` 1,659/1,659, `Torpor.Generators.Tests` 1,324/1,324,
+  `Torpor.Reference.NHibernate` 146/146, `Torpor.Hosting.Tests` 124/124 on net10/net11,
+  `Torpor.Spikes.AotAccess` 21/21, `Torpor.Npgsql.AotTests` 8 passed / 750 skipped without AOT).
