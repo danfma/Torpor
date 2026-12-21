@@ -3,8 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-12-09
 - **Amends:** [ADR-0018](0018-supplied-connection.md), open question 2.
-- **Amended by [ADR-0027](0027-jsonb-columns.md), Decision 6 (2026-12-11):** a JSON document member
-  snapshots its serialized text, so its dirty check serializes and allocates.
+- **Amended by [ADR-0027](0027-jsonb-columns.md), Decision 6 (2026-12-11, #97 2026-12-21):** a JSON
+  document member snapshots serialized UTF-8 bytes in `JsonbSnapshot`; its dirty check still
+  serializes, using a pooled per-thread writer that allocates `0 B` for documents up to 64 KiB.
 
 ## Context
 

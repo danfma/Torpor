@@ -1,5 +1,7 @@
 using System;
+using System.ComponentModel;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using Torpor.Conversion;
 using Torpor.Tests.Sql.Syntax;
@@ -13,7 +15,7 @@ namespace Torpor.Tests.Conversion;
 public sealed class PublicConversionContractTests
 {
     [Test]
-    public async Task TheNamespaceExportsOnlyTheConverterTheRegistryAndTheDocumentCalls()
+    public async Task TheNamespaceExportsOnlyTheConverterTheRegistryJsonbDocumentsAndJsonbSnapshot()
     {
         var exported = typeof(ValueConversions)
             .Assembly.GetExportedTypes()
@@ -24,6 +26,11 @@ public sealed class PublicConversionContractTests
         await Assert
             .That(string.Join(",", exported))
             .IsEqualTo("IValueConverter`2,JsonbDocuments,JsonbSnapshot,ValueConversions");
+
+        var browsable = typeof(JsonbSnapshot).GetCustomAttribute<EditorBrowsableAttribute>();
+
+        await Assert.That(browsable).IsNotNull();
+        await Assert.That(browsable!.State).IsEqualTo(EditorBrowsableState.Never);
     }
 
     [Test]

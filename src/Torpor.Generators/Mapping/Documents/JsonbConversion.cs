@@ -30,6 +30,10 @@ internal sealed record JsonbConversion(string Metadata, string Document, bool Is
     /// </summary>
     public override bool RefusesNullBeforeRead => true;
 
+    public override string SnapshotType => JsonbSnapshotType;
+
+    public override string? DatabaseTypeExpression => $"{JsonbDocuments}.DatabaseType";
+
     /// <summary>The document by its metadata, once per metadata whatever the column.</summary>
     public override IEnumerable<string> RegistrationStatements(MappedTable table, string column) =>
         [
@@ -48,10 +52,6 @@ internal sealed record JsonbConversion(string Metadata, string Document, bool Is
 
     public override string BindNullCall() =>
         $"sink.AddNullWithDatabaseType({JsonbDocuments}.DatabaseType)";
-
-    public override string SnapshotType => JsonbSnapshotType;
-
-    public override string? DatabaseTypeExpression => $"{JsonbDocuments}.DatabaseType";
 
     /// <summary>
     /// The captured UTF-8 bytes. The call that accepts null is used wherever the field can hold it,

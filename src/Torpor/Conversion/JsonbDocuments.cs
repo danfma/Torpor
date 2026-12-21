@@ -19,11 +19,13 @@ public static class JsonbDocuments
 {
     private const int MaxRetainedBufferBytes = 64 * 1024;
 
+    /// <summary>The database type a document is written as: PostgreSQL <c>jsonb</c>.</summary>
+    public const string DatabaseType = "jsonb";
+
     [ThreadStatic]
     private static ScratchWriter? _scratch;
 
-    /// <summary>The database type a document is written as: PostgreSQL <c>jsonb</c>.</summary>
-    public const string DatabaseType = "jsonb";
+    internal static int RetainedBufferCapacityForTests => _scratch?.Capacity ?? 0;
 
     /// <summary>Serializes a document through its metadata.</summary>
     /// <typeparam name="T">The document type.</typeparam>
@@ -180,8 +182,6 @@ public static class JsonbDocuments
         return JsonSerializer.Deserialize(json, typeInfo) ?? throw NoDocument<T>(source);
     }
 
-    internal static int RetainedBufferCapacityForTests => _scratch?.Capacity ?? 0;
-
     private static ScratchWriter TakeScratch(JsonWriterOptions options)
     {
         var scratch = _scratch;
@@ -208,7 +208,7 @@ public static class JsonbDocuments
 
         scratch.Reset();
 
-        // Preserve any smaller buffer returned first by a re-entrant call.
+        // Preserve the first non-oversized buffer returned to the slot.
         if (_scratch is null)
         {
             _scratch = scratch;
@@ -236,8 +236,7 @@ public static class JsonbDocuments
         && left.IndentCharacter == right.IndentCharacter
         && left.IndentSize == right.IndentSize
         && string.Equals(left.NewLine, right.NewLine, StringComparison.Ordinal)
-        && left.MaxDepth == right.MaxDepth
-        && left.SkipValidation == right.SkipValidation;
+        && left.MaxDepth == right.MaxDepth;
 
     private static InvalidOperationException NoDocument<T>(string source) =>
         new(

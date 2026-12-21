@@ -710,8 +710,8 @@ internal abstract record ColumnConversion(string Converter, string Domain, strin
 
     /// <summary>
     /// The type the snapshot keeps instead of the field's value, or null when it keeps the field's
-    /// own value, which dirty checking then compares with its type's equality. It and
-    /// <see cref="SnapshotCall"/> are one strategy: override both or neither.
+    /// own value, which dirty checking then compares with its type's equality. It,
+    /// <see cref="SnapshotCall"/>, and <see cref="SnapshotChangedCall"/> are one strategy.
     /// </summary>
     public virtual string? SnapshotType => null;
 

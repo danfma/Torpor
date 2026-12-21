@@ -12,9 +12,10 @@ Written on 2026-12-21. **Development notes, not a public claim.**
 - Pure in-memory dirty checking (`IsDirtyWithJsonb` and `CleanFlushWithJsonb`) dropped from
   **808 B per entity to 0 B (−100%)** and got **11.7% to 15.3% faster** across `Count = 1, 10,
   100`.
-- `LoadAndCleanFlushWithJsonb` dropped **1,200 B per entity** (`−11.8%` at `N=1`, `−22.2%` at
-  `N=10`, `−23.7%` at `N=100`): `808 B` removed from `Changes` plus `392 B` saved per `Capture`
-  by storing exact-sized UTF-8 `byte[]` instead of UTF-16 `string`.
+- `LoadAndCleanFlushWithJsonb` dropped **1,200 B per entity** at `N=1, 10` (`−11.8%`, `−22.2%`) and
+  **~1,193 B per entity** at `N=100` (`−23.7%`): `808 B` removed from `Changes` plus `392 B` saved
+  per `Capture` (`index = 0..9`) or `384 B` (`index = 10..99`) by storing exact-sized UTF-8
+  `byte[]` instead of UTF-16 `string`.
 - `LoadMutateAndFlushWithJsonb` dropped **~1,600 B per entity** (`−12.8%` at `N=1`, `−20.9%` at
   `N=10`, `−21.4%` at `N=100`), with wall-clock time dominated by PostgreSQL `UPDATE` round trips
   (within noise: `−3.4%` to `+1.3%`).
@@ -52,12 +53,12 @@ scripts/run-benchmarks-cloud.sh --compare 77fbad7 --rounds 3 --size large \
 | LoadAndCleanFlushWithNullJsonb | 1 | μs | 168.0 | 153.8 | 149.3 | 156.4 | 158.7 | 154.2 | 153.8 | 156.4 | +1.72% |
 | LoadAndCleanFlushWithJsonb | 1 | μs | 182.6 | 166.1 | 167.6 | 169.5 | 173.9 | 173.2 | 167.6 | 173.2 | +3.36% |
 | IsDirtyWithJsonb | 1 | ns | 611.3 | 698.9 | 623.7 | 542.0 | 541.5 | 547.1 | 623.7 | 542.0 | -13.10% |
-| CleanFlushWithJsonb | 1 | ns | 649.5 | 635.6 | 648.0 | 562.7 | 578.0 | 567.2 | 648.0 | 567.2 | -12.47% |
+| CleanFlushWithJsonb | 1 | ns | 649.5 | 635.6 | 648.0 | 562.7 | 578.0 | 567.2 | 648.0 | 567.2 | -12.46% |
 | LoadMutateAndFlushWithJsonb | 1 | μs | 418.5 | 386.1 | 410.4 | 396.4 | 380.4 | 399.8 | 410.4 | 396.4 | -3.40% |
 | LoadAndCleanFlushWithoutJsonb | 10 | μs | 157.7 | 144.4 | 152.0 | 148.9 | 147.7 | 141.8 | 152.0 | 147.7 | -2.83% |
 | LoadAndCleanFlushWithNullJsonb | 10 | μs | 188.1 | 171.2 | 172.7 | 177.4 | 171.1 | 174.1 | 172.7 | 174.1 | +0.80% |
 | LoadAndCleanFlushWithJsonb | 10 | μs | 256.5 | 245.1 | 242.3 | 237.4 | 252.9 | 243.8 | 245.1 | 243.8 | -0.50% |
-| IsDirtyWithJsonb | 10 | μs | 6.208 | 6.053 | 6.248 | 5.256 | 5.220 | 5.340 | 6.208 | 5.256 | -15.33% |
+| IsDirtyWithJsonb | 10 | μs | 6.208 | 6.054 | 6.249 | 5.257 | 5.220 | 5.340 | 6.208 | 5.257 | -15.33% |
 | CleanFlushWithJsonb | 10 | μs | 6.086 | 6.134 | 6.137 | 5.229 | 5.255 | 5.204 | 6.134 | 5.229 | -14.76% |
 | LoadMutateAndFlushWithJsonb | 10 | ms | 1.363 | 1.325 | 1.368 | 1.373 | 1.348 | 1.353 | 1.363 | 1.353 | -0.68% |
 | LoadAndCleanFlushWithoutJsonb | 100 | μs | 329.6 | 317.4 | 324.9 | 315.3 | 317.5 | 328.9 | 324.9 | 317.5 | -2.28% |
@@ -92,13 +93,23 @@ scripts/run-benchmarks-cloud.sh --compare 77fbad7 --rounds 3 --size large \
 
 ## Accounting
 
-The seeded `BenchDocument` is ~391 ASCII bytes serialized as JSON:
+The seeded `BenchDocument` JSON size is `392 B` for `index = 0..9` (`"Document 0"`) and `393 B`
+for `index = 10..99` (`"Document 10"`) at `revision = 1`:
 
-- Base UTF-16 `string` snapshot/check: `(22 + 2 * 391 + 7) & ~7 = 808 B`.
-- Head UTF-8 `byte[]` snapshot: `(24 + 391 + 7) & ~7 = 416 B` (`−392 B` per capture).
-- Head dirty check (`Matches` / `MatchesOrNull`): `0 B` (`−808 B` per check).
-- Net per entity: `−1,200 B` on load + clean flush (`808 + 392`) and `~−1,600 B` on load +
-  mutate + flush (initial capture + dirty check + recapture), matching the table above directly.
+- Base UTF-16 `string` snapshot/check at `revision = 1`: `(22 + 2 * 392 + 7) & ~7 = 808 B` and
+  `(22 + 2 * 393 + 7) & ~7 = 808 B`.
+- Head UTF-8 `byte[]` snapshot at `revision = 1`: `(24 + 392 + 7) & ~7 = 416 B` (`−392 B`) for
+  `index = 0..9`, and `(24 + 393 + 7) & ~7 = 424 B` (`−384 B`) for `index = 10..99`.
+- Head dirty check (`Matches` / `MatchesOrNull`): `0 B` (`−808 B` at `revision = 1`, `−816 B` once
+  mutated `revision >= 10` pushes `index = 10..99` to `394 B` or `revision >= 1000` pushes
+  `index = 0..9` to `395 B`).
+- `LoadAndCleanFlushWithJsonb` savings: `1,200 B` at `N=1`, `12,000 B` at `N=10`, and
+  `10 * 1,200 + 90 * 1,192 = 119,280 B` theoretical (`119,281 B` measured) at `N=100`.
+- `LoadMutateAndFlushWithJsonb` savings (mutated `revision >= 10` gives `392`/`384 B` initial
+  capture + `816 B` check + `392 B` recapture): `1,600 B` measured at `N=1`; `16,816 B` measured
+  at `N=10` (`10 * 1,600 + 816`, because `Session.ProfileOf` calls `HasNext()` on entity 1 when
+  `N > 1`, running one extra `Changes` check); `160,762 B` measured at `N=100` (`160,096 B`
+  theoretical plus `~666 B` GC/Npgsql variance across rounds).
 
 ## Design note
 

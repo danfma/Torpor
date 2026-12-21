@@ -1,7 +1,7 @@
 # ADR-0027: JSONB columns through System.Text.Json source generation
 
 - **Status:** Proposed; implemented with the recommended defaults (2026-12-11).
-- **Date:** 2026-12-10, amended 2026-12-11 (rebuilt on ADR-0021's conversion model)
+- **Date:** 2026-12-10, amended 2026-12-11 (ADR-0021 model) and 2026-12-21 (#97 UTF-8 snapshots)
 - **Amends:** ADR-0002 (column storage), ADR-0006 Decision 5 (registered conversions),
   and ADR-0025 (dirty checking). It builds on ADR-0021 Decision 2 (database-typed binding).
 
@@ -117,19 +117,25 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    `byte[]` (after hydration too: it never keeps the text the database returned). `Changes` emits
    `!JsonbDocuments.Matches` / `!JsonbDocuments.MatchesOrNull`, which serializes the current
    document into that same per-thread writer (respecting `typeInfo.Options`'s writer settings) and
-   compares `WrittenSpan.SequenceEqual(snapshotBytes)` with zero heap allocations for documents
-   that fit in the retained buffer. A reverted edit is clean. Inspection never replaces the
-   snapshot. The snapshot of a null document is `default`. Re-entrancy is safe: taking the
-   `[ThreadStatic]` scratch clears the slot into a local, so a nested `JsonConverter` allocates a
-   fresh writer without corrupting the outer buffer, and returning resets and drops buffers larger
+   compares `scratch.Buffer.WrittenSpan.SequenceEqual(snapshot.Utf8)` with zero heap allocations
+   for documents that fit in the retained buffer. A reverted edit is clean. Inspection never
+   replaces the snapshot. The snapshot of a null document is `default`. `JsonbSnapshot` implements
+   `IEquatable<JsonbSnapshot>`, `==`, `!=`, and `GetHashCode` with byte-for-byte UTF-8 equality
+   (`default == default` is `true`, `new JsonbSnapshot([]) != default`). Re-entrancy is safe: taking
+   the `[ThreadStatic]` scratch clears the slot into a local, so a nested `JsonConverter` allocates
+   a fresh writer without corrupting the outer buffer, and returning resets and drops buffers larger
    than 64 KiB (`64 * 1024` bytes) so oversized documents are never pinned per thread.
    Cost: on a clean flush or `IsDirty()`, zero heap allocations per document (one UTF-8
-   serialization into the thread buffer); on capture, one exact-sized `byte[]` (smaller than the
-   earlier UTF-16 `string` for ASCII/typical JSON); on a dirty write, one serialization per phase
-   (`Changes`, `BindUpdate`, and recapture in `Accept`). `JsonbDocuments` stays pure rather than
-   caching serialized bytes between `Changes`, `BindUpdate`, and `Capture`: `Plan` (`Changes`)
-   and `Bind` (`BindUpdate`) run across all entities rather than one entity at a time, `IsDirty()`
-   calls `Changes` without ever binding or capturing, and cross-phase mutable state would risk
+   serialization into the thread buffer) when the document fits in 64 KiB and `JsonWriterOptions`
+   stays unchanged; alternating `JsonWriterOptions` reallocates `Utf8JsonWriter`, documents larger
+   than 64 KiB reallocate each call, and `SkipValidation` stays `false` in `Capture`/`Matches`.
+   On capture, one exact-sized `byte[]` (smaller than the earlier UTF-16 `string` for ASCII/typical
+   JSON); on a dirty write, one serialization per check, bind, and recapture. `JsonbDocuments` stays
+   pure rather than caching serialized bytes between `Changes`, `BindUpdate`, and `Capture`:
+   `Session.ProfileOf` peeks ahead via `HasNext()`/`HasCheckedWrite()`, `WriteExecution.Fill` and
+   `StatementsInTransaction.Execute` interleave `PrepareWrite`/`BindUpdate` with `writes.Next()`
+   and `Changes` write by write, `Session.AcceptWrites`/`SettleLoaded` recapture only after
+   execution succeeds, `IsDirty()` calls `Changes` only, and cross-phase mutable state would risk
    stale bytes or pinning if a document changed or a flush aborted. Equality means byte-for-byte
    equality of the supplied serializer's UTF-8 output: not PostgreSQL's canonical JSON equality,
    and a member excluded from serialization (`[JsonIgnore]`) is not part of the document.
@@ -138,7 +144,8 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    declares `[JsonExtensionData]`.
    Metadata and converters must produce deterministic output and must not mutate the
    document. If the serializer throws while an entity is captured or compared, the
-   exception propagates from the load or the flush (and the scratch writer resets in `finally`).
+   exception propagates from the load or the flush (`ReturnScratch` runs in `finally` to reset and
+   retain the writer, or dispose it when oversized or displaced by a re-entrant call).
    Requiring immutable types was rejected because it would exclude the first user's ordinary
    mutable documents. A full refresh (`EntityRefresh.Full`, ADR-0023 Amendment 2) copies the row's
    document over the tracked entity and recaptures the snapshot, so the refreshed document is
@@ -192,15 +199,16 @@ documents to #106.
 No binder member is added: ADR-0021's members carry the binding. `MappingCatalog` gains two
 generated-code members, `Torpor.Conversion` exports `JsonbDocuments` and `JsonbSnapshot`
 (the latter hidden with `EditorBrowsableState.Never`), and `Torpor.Mapping` exports
-`JsonbColumnMapping` (the two `AsJsonb` extensions); all are additive. Existing scalar,
+`JsonbColumnMapping` (the two `AsJsonb` extensions); all are additive. `JsonbDocuments.Serialize`
+and both `SerializeOrNull` overloads remain exported for binary compatibility (generated snapshots
+no longer call `SerializeOrNull`). Existing scalar,
 converter and enum paths stay intact. Querying inside documents is not part of this ADR (#106).
 Snapshot capture allocates one exact-sized UTF-8 `byte[]` per document, and clean dirty checks
 allocate zero bytes per document (issue #97, amended 2026-12-21; measured in
-[benchmark 0020](../benchmarks/0020-jsonb-clean-flush.md)) while still serializing into the
-pooled per-thread writer. The application owns serializer options and document contracts.
-There is no schema migration or index generation. Benchmarks to run before relying on the
-cost: the entity load and the dirty-check (flush of loaded, unchanged entities) benchmarks
-with and without a JSON member.
+[benchmark 0020](../benchmarks/0020-jsonb-clean-flush.md), though pure dirty check without
+`jsonb` is not measured separately) while still serializing into the pooled per-thread writer.
+The application owns serializer options and document contracts. There is no schema migration or
+index generation.
 
 ## Implementation slices and tests
 
@@ -228,7 +236,7 @@ Each behavioral test is written and observed failing before implementation.
    type has different comparison behavior. Default: JSONB only.
 2. Semantic JSON equality instead of serialized equality? Recommendation: retain
    deterministic serialized snapshots until measured workloads justify parsing or
-   canonicalization. Default: ordinal serialized equality.
+   canonicalization. Default: byte-for-byte UTF-8 serialized equality.
 3. Component leaves? Recommendation: add per-leaf serialized snapshots in a later
    slice rather than retaining mutable references inside component snapshots.
    Default: refuse JSON storage on component leaves.

@@ -244,7 +244,7 @@ public sealed class JsonbMappingTests
     }
 
     [Test]
-    public async Task ADocumentsSnapshotIsItsSerializedTextNotTheDocument()
+    public async Task ADocumentsSnapshotIsItsCapturedUtf8BytesNotTheDocument()
     {
         var persistence = PersistenceOf(AllKinds);
         var snapshot = Between(persistence, "struct ProfileSnapshot", "class ProfilePersistence");
@@ -265,15 +265,27 @@ public sealed class JsonbMappingTests
 
         var capture = Between(persistence, ".Capture(", ".IdOf(");
 
+        await Assert
+            .That(capture)
+            .Contains("JsonbDocuments.CaptureOrNull(Accessors.Preferences(entity)");
         await Assert.That(capture).Contains("JsonbDocuments.CaptureOrNull(Accessors.Draft(entity)");
         await Assert.That(capture).Contains("JsonbDocuments.Capture(Accessors.Pin(entity)");
+        await Assert
+            .That(capture)
+            .Contains("JsonbDocuments.CaptureOrNull(Accessors.LastPin(entity)");
     }
 
     [Test]
-    public async Task TheDirtyCheckComparesTheSerializedTextOrdinally()
+    public async Task TheDirtyCheckComparesTheCapturedUtf8Bytes()
     {
         var changes = Between(PersistenceOf(AllKinds), ".Changes(", ".BindId(");
 
+        await Assert
+            .That(changes)
+            .Contains(
+                "!global::Torpor.Conversion.JsonbDocuments.MatchesOrNull("
+                    + "Accessors.Preferences(entity), "
+            );
         await Assert
             .That(changes)
             .Contains(
@@ -282,8 +294,12 @@ public sealed class JsonbMappingTests
             );
         await Assert
             .That(changes)
+            .Contains("!global::Torpor.Conversion.JsonbDocuments.Matches(Accessors.Pin(entity), ");
+        await Assert
+            .That(changes)
             .Contains(
-                "!global::Torpor.Conversion.JsonbDocuments.Matches(" + "Accessors.Pin(entity), "
+                "!global::Torpor.Conversion.JsonbDocuments.MatchesOrNull("
+                    + "Accessors.LastPin(entity), "
             );
         await Assert.That(changes).DoesNotContain("EqualityComparer<global::Shop.Preferences");
         await Assert

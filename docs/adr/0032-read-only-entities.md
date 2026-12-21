@@ -676,7 +676,7 @@ Estimated from the code and notes 0013 and 0015 (to be measured, not claimed):
 | Cost of a tracked read | Read-only, type with only read-only entries | Read-only, type with mixed entries |
 | --- | --- | --- |
 | `Capture` at load (copy of every member) | saved | saved |
-| `jsonb` member: serialized text in the snapshot (ADR-0027) | saved (one string per document per row) | saved |
+| `jsonb` member: serialized UTF-8 bytes in the snapshot (ADR-0027) | saved (one `byte[]` per document per row) | saved |
 | The snapshot slot (`sizeof(TSnapshot)`; ~55 B `OrderLine`, ~110 B `Order`) and its share of the array growth | saved | **not** saved (the array exists for the writable entries) |
 | Identity-map entry (~36 B), entity reference, identifier, state, flags | kept (identity) | kept |
 | Each later flush: `Changes` (~15 ns per `Order`), cascade visit (~6 ns), tenant scan | saved | saved |
@@ -696,7 +696,7 @@ exact bytes, both target frameworks):
 - `ReadOnlyAllocationTests.ReadOnlyFetchSavesTheSnapshotOfEachChild`: the same with
   `.Fetch(OrderAssociations.Lines)`, per line.
 - `ReadOnlyAllocationTests.ReadOnlyJsonbReadSerializesNothing`: a `jsonb` entity read read-only
-  allocates no snapshot text.
+  allocates no UTF-8 snapshot `byte[]`.
 - `ReadOnlyAllocationTests.FlushAfterReadOnlyListAllocatesNothing`: the flush after a read-only
   list allocates 0 B, and its unit twin (a counting persistence in `Torpor.Tests`) shows `Changes`
   is never called.

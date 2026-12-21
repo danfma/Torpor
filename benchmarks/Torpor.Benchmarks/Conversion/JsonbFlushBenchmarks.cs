@@ -195,107 +195,133 @@ public class JsonbFlushBenchmarks
         using var dataSource = NpgsqlDataSource.Create(BenchmarkDatabase.ConnectionString);
         using var connection = dataSource.OpenConnection();
 
-        using (
-            var ddl = new NpgsqlCommand(
-                """
-                CREATE TABLE IF NOT EXISTS jsonb_bench_plain (
-                    id uuid PRIMARY KEY,
-                    name text NOT NULL,
-                    revision integer NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS jsonb_bench_docs (
-                    id uuid PRIMARY KEY,
-                    name text NOT NULL,
-                    revision integer NOT NULL,
-                    document jsonb NULL
-                );
-                TRUNCATE jsonb_bench_plain, jsonb_bench_docs;
-                """,
-                connection
-            )
-        )
-        {
-            ddl.ExecuteNonQuery();
-        }
+        CreateSchema(connection);
 
         using (var transaction = connection.BeginTransaction())
         {
-            using var insertPlain = new NpgsqlCommand(
-                "INSERT INTO jsonb_bench_plain (id, name, revision) VALUES ($1, $2, $3)",
-                connection,
-                transaction
-            );
-            var plainId = new NpgsqlParameter<Guid>();
-            var plainName = new NpgsqlParameter<string>();
-            var plainRevision = new NpgsqlParameter<int>();
-
-            insertPlain.Parameters.Add(plainId);
-            insertPlain.Parameters.Add(plainName);
-            insertPlain.Parameters.Add(plainRevision);
-
-            for (var index = 0; index < MaxRows; index++)
-            {
-                plainId.TypedValue = AllPlainIds[index];
-                plainName.TypedValue = $"plain-{index}";
-                plainRevision.TypedValue = 1;
-                insertPlain.ExecuteNonQuery();
-            }
-
-            using (
-                var insertNull = new NpgsqlCommand(
-                    "INSERT INTO jsonb_bench_docs (id, name, revision, document) VALUES ($1, $2, $3, NULL)",
-                    connection,
-                    transaction
-                )
-            )
-            {
-                var nullId = new NpgsqlParameter<Guid>();
-                var nullName = new NpgsqlParameter<string>();
-                var nullRevision = new NpgsqlParameter<int>();
-
-                insertNull.Parameters.Add(nullId);
-                insertNull.Parameters.Add(nullName);
-                insertNull.Parameters.Add(nullRevision);
-
-                for (var index = 0; index < MaxRows; index++)
-                {
-                    nullId.TypedValue = AllNullIds[index];
-                    nullName.TypedValue = $"null-{index}";
-                    nullRevision.TypedValue = 1;
-                    insertNull.ExecuteNonQuery();
-                }
-            }
-
-            using var insertDoc = new NpgsqlCommand(
-                "INSERT INTO jsonb_bench_docs (id, name, revision, document) VALUES ($1, $2, $3, $4)",
-                connection,
-                transaction
-            );
-            var docId = new NpgsqlParameter<Guid>();
-            var docName = new NpgsqlParameter<string>();
-            var docRevision = new NpgsqlParameter<int>();
-            var docPayload = new NpgsqlParameter<string> { DataTypeName = "jsonb" };
-
-            insertDoc.Parameters.Add(docId);
-            insertDoc.Parameters.Add(docName);
-            insertDoc.Parameters.Add(docRevision);
-            insertDoc.Parameters.Add(docPayload);
-
-            for (var index = 0; index < MaxRows; index++)
-            {
-                docId.TypedValue = AllPopulatedIds[index];
-                docName.TypedValue = $"doc-{index}";
-                docRevision.TypedValue = 1;
-                docPayload.TypedValue = JsonSerializer.Serialize(
-                    SampleDocument(index),
-                    BenchJsonContext.Default.BenchDocument
-                );
-                insertDoc.ExecuteNonQuery();
-            }
-
+            InsertPlainRows(connection, transaction);
+            InsertNullJsonbRows(connection, transaction);
+            InsertPopulatedJsonbRows(connection, transaction);
             transaction.Commit();
         }
 
+        AnalyzeTables(connection);
+    }
+
+    private static void CreateSchema(NpgsqlConnection connection)
+    {
+        using var ddl = new NpgsqlCommand(
+            """
+            CREATE TABLE IF NOT EXISTS jsonb_bench_plain (
+                id uuid PRIMARY KEY,
+                name text NOT NULL,
+                revision integer NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS jsonb_bench_docs (
+                id uuid PRIMARY KEY,
+                name text NOT NULL,
+                revision integer NOT NULL,
+                document jsonb NULL
+            );
+            TRUNCATE jsonb_bench_plain, jsonb_bench_docs;
+            """,
+            connection
+        );
+
+        ddl.ExecuteNonQuery();
+    }
+
+    private static void InsertPlainRows(NpgsqlConnection connection, NpgsqlTransaction transaction)
+    {
+        using var insertPlain = new NpgsqlCommand(
+            "INSERT INTO jsonb_bench_plain (id, name, revision) VALUES ($1, $2, $3)",
+            connection,
+            transaction
+        );
+
+        var plainId = new NpgsqlParameter<Guid>();
+        var plainName = new NpgsqlParameter<string>();
+        var plainRevision = new NpgsqlParameter<int>();
+
+        insertPlain.Parameters.Add(plainId);
+        insertPlain.Parameters.Add(plainName);
+        insertPlain.Parameters.Add(plainRevision);
+
+        for (var index = 0; index < MaxRows; index++)
+        {
+            plainId.TypedValue = AllPlainIds[index];
+            plainName.TypedValue = $"plain-{index}";
+            plainRevision.TypedValue = 1;
+            insertPlain.ExecuteNonQuery();
+        }
+    }
+
+    private static void InsertNullJsonbRows(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction
+    )
+    {
+        using var insertNull = new NpgsqlCommand(
+            "INSERT INTO jsonb_bench_docs (id, name, revision, document) VALUES ($1, $2, $3, NULL)",
+            connection,
+            transaction
+        );
+
+        var nullId = new NpgsqlParameter<Guid>();
+        var nullName = new NpgsqlParameter<string>();
+        var nullRevision = new NpgsqlParameter<int>();
+
+        insertNull.Parameters.Add(nullId);
+        insertNull.Parameters.Add(nullName);
+        insertNull.Parameters.Add(nullRevision);
+
+        for (var index = 0; index < MaxRows; index++)
+        {
+            nullId.TypedValue = AllNullIds[index];
+            nullName.TypedValue = $"null-{index}";
+            nullRevision.TypedValue = 1;
+            insertNull.ExecuteNonQuery();
+        }
+    }
+
+    private static void InsertPopulatedJsonbRows(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction
+    )
+    {
+        using var insertDoc = new NpgsqlCommand(
+            "INSERT INTO jsonb_bench_docs (id, name, revision, document) VALUES ($1, $2, $3, $4)",
+            connection,
+            transaction
+        );
+
+        var docId = new NpgsqlParameter<Guid>();
+        var docName = new NpgsqlParameter<string>();
+        var docRevision = new NpgsqlParameter<int>();
+        var docPayload = new NpgsqlParameter<string> { DataTypeName = "jsonb" };
+
+        insertDoc.Parameters.Add(docId);
+        insertDoc.Parameters.Add(docName);
+        insertDoc.Parameters.Add(docRevision);
+        insertDoc.Parameters.Add(docPayload);
+
+        for (var index = 0; index < MaxRows; index++)
+        {
+            docId.TypedValue = AllPopulatedIds[index];
+            docName.TypedValue = $"doc-{index}";
+            docRevision.TypedValue = 1;
+
+            docPayload.TypedValue = JsonSerializer.Serialize(
+                SampleDocument(index),
+                BenchJsonContext.Default.BenchDocument
+            );
+
+            insertDoc.ExecuteNonQuery();
+        }
+    }
+
+    private static void AnalyzeTables(NpgsqlConnection connection)
+    {
         foreach (var table in new[] { "jsonb_bench_plain", "jsonb_bench_docs" })
         {
             using var analyze = new NpgsqlCommand($"VACUUM ANALYZE {table}", connection);
