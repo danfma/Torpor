@@ -8,28 +8,47 @@
 #     SBX_ROOT         - absolute path to the git worktree whose commits are archived and tested.
 #     SBX_TTL          - positive sandbox duration string (e.g. "1h"), validated by sbx_ttl_seconds.
 #     SBX_TTL_TOTAL    - positive integer seconds computed via sbx_ttl_seconds "$SBX_TTL".
-#     SBX_NAME         - unique sandbox name assigned by the caller before sbx_install_traps/sbx_create.
-#     SBX_REUSE        - optional: set to 1 to reuse/suspend SBX_NAME instead of removing it.
+#     SBX_NAME         - caller-assigned sandbox name: unique per invocation for throwaway runs,
+#                        or a validated persistent name (length 2..63, [A-Za-z0-9-] with no
+#                        leading/trailing dash, not 'default') when SBX_REUSE=1.
+#     SBX_REUSE        - optional (default 0): set to 1 to reuse/suspend SBX_NAME instead of
+#                        removing it. Callers should reset SBX_REUSE/SBX_READY/SBX_REUSED/SBX_WOKE/
+#                        SBX_OWNS_CREATE/SBX_LOCK_DIR explicitly so inherited env vars cannot leak.
+#     SBX_REUSE_MIN_TTL_SECONDS
+#                      - optional (default 900): minimum remaining TTL before extending/recreating
+#                        a reusable sandbox (automatically capped at SBX_TTL_TOTAL / 2).
+#     SBX_OWNER_FILE   - optional (default ".torpor-reuse-owner"): ownership marker file written
+#                        under $HOME on newly created reusable sandboxes and verified on reuse.
+#     SBX_OWNER_VALUE  - optional (default "torpor-test-cloud"): expected marker file content.
+#     SBX_REUSE_CLEAN_PATHS
+#                      - optional array of single-segment basenames under $HOME deleted before
+#                        uploading fresh sources into a reused sandbox.
 #
 #   Required call order:
 #     1. sbx_ttl_seconds / sbx_size_shape   (validate TTL and shape arguments)
 #     2. sbx_install_traps                  (allocate temp staging and register cleanup traps)
-#     3. sbx_preflight                      (verify sbx CLI + login BEFORE printing "creating ...")
-#     4. sbx_acquire <aot>                  (or sbx_create <aot> for throwaway callers)
-#     5. sbx_upload_tree <commit> <tree>    (archive and upload one or more trees)
-#     6. sbx_setup_sandbox <sdk> <rt> <aot> [extra_setup]
+#     3. sbx_preflight                      (verify sbx CLI + python3 + login before creating)
+#     4. sbx_acquire_lock                   (required for SBX_REUSE=1; released by sbx_cleanup)
+#     5. sbx_acquire <aot>                  (or sbx_create <aot> for throwaway callers)
+#     6. sbx_upload_tree <commit> <tree>    (archive and upload one or more trees)
+#     7. sbx_setup_sandbox <sdk> <rt> <aot> [extra_setup]
 #                                           (untar uploaded trees, install missing apt/dotnet/AOT tools)
-#     7. sbx_mark_ready                     (for SBX_REUSE=1: switch cleanup from rm to stop)
-#     8. sbx_start_detached <run.sh>        (run script MUST end by calling sbx_emit_exit_line)
-#     9. sbx_poll_until_done <poll_s> <exit_file> <progress_cmd>
-#    10. sbx_collect_results <dest> [prepare_cmd]
+#     8. sbx_mark_ready                     (for SBX_REUSE=1: switch cleanup from rm to stop)
+#     9. sbx_start_detached <run.sh>        (run script MUST end by calling sbx_emit_exit_line)
+#    10. sbx_poll_until_done <poll_s> <exit_file> <progress_cmd>
+#    11. sbx_collect_results <dest> [prepare_cmd]
 #
 #   Outputs written by library functions:
 #     sbx_size_shape:       SBX_SHAPE, SBX_CPUS, SBX_MEMORY_MIB
 #     sbx_install_traps:    SBX_STAGING
 #     sbx_preflight:        SBX_PREFLIGHT_DONE
-#     sbx_create:           SBX_DEADLINE, SBX_CREATING, SBX_SANDBOX, SBX_WOKE
-#     sbx_acquire:          SBX_DEADLINE, SBX_CREATING, SBX_SANDBOX, SBX_REUSED, SBX_READY, SBX_WOKE
+#     sbx_acquire_lock:     SBX_LOCK_DIR
+#     sbx_create:           SBX_DEADLINE, SBX_CREATING, SBX_SANDBOX, SBX_OWNS_CREATE, SBX_WOKE
+#     sbx_acquire:          SBX_DEADLINE, SBX_CREATING, SBX_SANDBOX, SBX_OWNS_CREATE,
+#                           SBX_REUSED, SBX_READY, SBX_WOKE
+#     sbx_lookup_sandbox:   SBX_FOUND, SBX_EXISTING_ID, SBX_EXISTING_STATUS, SBX_EXISTING_CPUS,
+#                           SBX_EXISTING_MEMORY_MIB, SBX_EXISTING_HAS_EXPIRY,
+#                           SBX_EXISTING_TTL_PAUSED, SBX_EXISTING_REMAINING, SBX_EXISTING_IMAGE
 #     sbx_upload_tree:      SBX_UPLOADED_TREES
 #     sbx_poll_until_done:  SBX_RUN_STATUS, SBX_RUN_ENDED, SBX_TIMED_OUT
 #     sbx_read_exit_file:   SBX_RUN_STATUS
@@ -53,8 +72,13 @@ SBX_TTL_TOTAL="${SBX_TTL_TOTAL:-0}"
 SBX_NAME="${SBX_NAME:-}"
 SBX_REUSE="${SBX_REUSE:-0}"
 SBX_REUSE_MIN_TTL_SECONDS="${SBX_REUSE_MIN_TTL_SECONDS:-900}"
+SBX_OWNER_FILE="${SBX_OWNER_FILE:-.torpor-reuse-owner}"
+SBX_OWNER_VALUE="${SBX_OWNER_VALUE:-torpor-test-cloud}"
+SBX_REUSE_CLEAN_PATHS=()
+SBX_LOCK_DIR="${SBX_LOCK_DIR:-}"
 SBX_SANDBOX="${SBX_SANDBOX:-}"
 SBX_CREATING="${SBX_CREATING:-0}"
+SBX_OWNS_CREATE="${SBX_OWNS_CREATE:-0}"
 SBX_REUSED="${SBX_REUSED:-0}"
 SBX_READY="${SBX_READY:-0}"
 SBX_WOKE="${SBX_WOKE:-0}"
@@ -155,11 +179,45 @@ sbx_shape_label() {
 }
 
 sbx_validate_sandbox_name() {
-  local name="$1"
+  local name="$1" lower=""
 
-  if [ -z "$name" ] || [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-    sbx_fail "--reuse takes a sandbox name matching ^[A-Za-z0-9][A-Za-z0-9._-]*$." 2
+  lower="$(LC_ALL=C sbx_lowercase "$name")"
+  if [ "$lower" = "default" ]; then
+    sbx_fail "--reuse sandbox name cannot be 'default'." 2
   fi
+
+  if [ "${#name}" -lt 2 ] || [ "${#name}" -gt 63 ] \
+    || ! LC_ALL=C bash -c '[[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,61}[A-Za-z0-9]$ ]]' _ "$name"; then
+    sbx_fail "--reuse takes a sandbox name (length 2..63, ASCII letters/digits/hyphens, no leading/trailing hyphen, not 'default')." 2
+  fi
+}
+
+sbx_acquire_lock() {
+  local lock_base="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}" lock_dir="" owner_pid=""
+
+  lock_base="${lock_base%/}"
+  lock_dir="${lock_base}/torpor-sbx-${SBX_NAME}.lock"
+
+  if mkdir "$lock_dir" 2> /dev/null; then
+    printf '%s\n' "$$" > "$lock_dir/pid"
+    SBX_LOCK_DIR="$lock_dir"
+    return 0
+  fi
+
+  if [ -f "$lock_dir/pid" ]; then
+    owner_pid="$(cat "$lock_dir/pid" 2> /dev/null || true)"
+    if [[ "$owner_pid" =~ ^[0-9]+$ ]] && [ "$owner_pid" -gt 1 ] \
+      && ! kill -0 "$owner_pid" 2> /dev/null; then
+      rm -f "$lock_dir/pid"
+      if rmdir "$lock_dir" 2> /dev/null && mkdir "$lock_dir" 2> /dev/null; then
+        printf '%s\n' "$$" > "$lock_dir/pid"
+        SBX_LOCK_DIR="$lock_dir"
+        return 0
+      fi
+    fi
+  fi
+
+  sbx_fail "reusable sandbox '$SBX_NAME' is already locked (${owner_pid:+PID $owner_pid, }$lock_dir); wait for the other run or remove the stale lock directory." 2
 }
 
 # A value read from a commit that is interpolated into the sandbox's shell: digits, letters, dots
@@ -266,7 +324,7 @@ image = entry.get("image") or ""
 if not isinstance(sid, str) or not re.fullmatch(r"sbx_[a-z0-9]+", sid):
     sys.stderr.write(f"unexpected sandbox id for {name!r}: {sid!r}\n")
     sys.exit(1)
-if not isinstance(status, str) or any(ch in status for ch in "\r\n"):
+if not isinstance(status, str) or not status or any(ch in status for ch in "\r\n"):
     sys.stderr.write(f"unexpected sandbox status for {name!r}: {status!r}\n")
     sys.exit(1)
 if isinstance(cpus, bool) or not isinstance(cpus, int):
@@ -278,17 +336,38 @@ if isinstance(mem, bool) or not isinstance(mem, int):
 if not isinstance(image, str) or any(ch in image for ch in "\r\n"):
     image = ""
 
+def parse_rfc3339(raw):
+    text = raw.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(\d+))?([+-]\d{2}:\d{2})?",
+        text,
+    )
+    if not match:
+        raise ValueError(f"unrecognized timestamp format: {raw!r}")
+    base, frac, tz = match.groups()
+    tz = tz or "+00:00"
+    if frac is not None:
+        frac6 = (frac + "000000")[:6]
+        text = f"{base}.{frac6}{tz}"
+    else:
+        text = f"{base}{tz}"
+    dt = datetime.datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
 has_expiry = 0
 remaining = 0
 if isinstance(expires_raw, str) and expires_raw:
     try:
-        dt = datetime.datetime.fromisoformat(expires_raw.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        dt = parse_rfc3339(expires_raw)
         now = datetime.datetime.now(datetime.timezone.utc)
         remaining = int((dt - now).total_seconds())
         has_expiry = 1
-    except Exception:
+    except Exception as exc:
+        sys.stderr.write(f"warning: could not parse expires_at {expires_raw!r} for {name!r}: {exc}\n")
         has_expiry = 0
         remaining = 0
 
@@ -322,7 +401,10 @@ print(image)
 # shellcheck disable=SC2329 # called through sbx_patiently
 sbx_sandbox_stopping_or_stopped() {
   sbx_lookup_sandbox "$SBX_NAME" 2> /dev/null || return 1
-  [ "$SBX_FOUND" = 1 ] || return 1
+  if [ "$SBX_FOUND" = 0 ]; then
+    echo "$SBX_SCRIPT_NAME: warning: reusable sandbox $SBX_NAME ($SBX_SANDBOX) is already absent; nothing to stop." >&2
+    return 0
+  fi
   [ -z "$SBX_SANDBOX" ] || [ "$SBX_EXISTING_ID" = "$SBX_SANDBOX" ] || return 1
   case "$SBX_EXISTING_STATUS" in
     stopping | stopped) return 0 ;;
@@ -330,104 +412,169 @@ sbx_sandbox_stopping_or_stopped() {
   esac
 }
 
-# Best-effort stop of any lingering ~/run.pid process tree and removal of leftover containers
-# (preserving pulled Docker images such as postgres:18-alpine).
+# Best-effort stop of any lingering ~/run.pid process tree (reading PGID from /proc without procps)
+# and removal of leftover containers with anonymous volumes (preserving pulled Docker images such
+# as postgres:18-alpine).
 sbx_remote_cleanup_run() {
   # shellcheck disable=SC2016 # expands inside the sandbox
   sbx_remote '
+    kill_group() {
+      local sig="$1" target_pgid="$2"
+      case "$target_pgid" in
+        "" | *[!0-9]*) return 0 ;;
+      esac
+      [ "$target_pgid" -gt 1 ] || return 0
+      self_pgid="$(sed "s/^.*) //" "/proc/$$/stat" 2> /dev/null | awk "{print \$3}" || true)"
+      [ "$target_pgid" != "$self_pgid" ] || return 0
+      kill -"$sig" -- "-$target_pgid" 2> /dev/null || true
+    }
+
+    target_pgid=""
+    pid=""
     if [ -f ~/run.pid ]; then
       pid="$(cat ~/run.pid 2> /dev/null || true)"
       case "$pid" in
-        "" | *[!0-9]*) ;;
-        *)
-          if kill -0 "$pid" 2> /dev/null; then
-            pgid="$(ps -o pgid= -p "$pid" 2> /dev/null | tr -d " " || true)"
-            if [ "$pgid" = "$pid" ]; then
-              kill -TERM -- "-$pid" 2> /dev/null || true
-            else
-              if command -v pkill > /dev/null 2>&1; then
-                pkill -TERM -P "$pid" 2> /dev/null || true
-              fi
-              kill -TERM "$pid" 2> /dev/null || true
-            fi
-            sleep 1
-            if kill -0 "$pid" 2> /dev/null; then
-              if [ "$pgid" = "$pid" ]; then
-                kill -KILL -- "-$pid" 2> /dev/null || true
-              else
-                if command -v pkill > /dev/null 2>&1; then
-                  pkill -KILL -P "$pid" 2> /dev/null || true
-                fi
-                kill -KILL "$pid" 2> /dev/null || true
-              fi
-            fi
-          fi
-          ;;
+        "" | *[!0-9]*) pid="" ;;
+        *) [ "$pid" -gt 1 ] || pid="" ;;
       esac
     fi
+    if [ -n "$pid" ] && [ -r "/proc/$pid/stat" ]; then
+      target_pgid="$(sed "s/^.*) //" "/proc/$pid/stat" 2> /dev/null | awk "{print \$3}" || true)"
+    fi
+    if [ -z "$target_pgid" ] && [ -f ~/run.pgid ]; then
+      cand="$(cat ~/run.pgid 2> /dev/null || true)"
+      case "$cand" in
+        "" | *[!0-9]*) ;;
+        *) [ "$cand" -gt 1 ] && target_pgid="$cand" ;;
+      esac
+    fi
+
+    if [ -n "$target_pgid" ]; then
+      kill_group TERM "$target_pgid"
+    elif [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
+      kill -TERM "$pid" 2> /dev/null || true
+    fi
+    if [ -n "$target_pgid" ] || { [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; }; then
+      sleep 1
+    fi
+    if [ -n "$target_pgid" ]; then
+      kill_group KILL "$target_pgid"
+    elif [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
+      kill -KILL "$pid" 2> /dev/null || true
+    fi
+    rm -f ~/run.pid ~/run.pgid
+
     if docker info > /dev/null 2>&1; then
-      docker ps -aq | xargs -r docker rm -f > /dev/null 2>&1 || true
+      docker ps -aq | xargs -r docker rm -fv > /dev/null 2>&1 || true
     fi
   '
 }
 
-# Removal is confirmed only by a listing that succeeds and shows neither the name nor the ID: sbx 0.55
-# reports success when removing an unknown ID, so a successful rm proves nothing.
+# Removal is confirmed only by a listing that succeeds and parses as a JSON array with no exact
+# match for the name or ID: sbx 0.55 reports success when removing an unknown ID.
 # shellcheck disable=SC2329 # called through sbx_patiently
 sbx_sandbox_absent() {
-  local listing json_array='^[[:space:]]*\['
+  local listing=""
 
   listing="$(sbx --cloud ls --format json 2> /dev/null < /dev/null)" || return 1
-  [[ "$listing" =~ $json_array ]] || return 1
 
-  if grep -qF "\"$SBX_NAME\"" <<< "$listing"; then
-    return 1
-  fi
+  python3 -c '
+import json, sys
 
-  ! { [ -n "$SBX_SANDBOX" ] && grep -qF "\"$SBX_SANDBOX\"" <<< "$listing"; }
+name = sys.argv[1]
+sid = sys.argv[2]
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+
+if not isinstance(data, list):
+    sys.exit(1)
+
+for item in data:
+    if not isinstance(item, dict):
+        continue
+    if name and item.get("name") == name:
+        sys.exit(1)
+    if sid and item.get("id") == sid:
+        sys.exit(1)
+
+sys.exit(0)
+' "$SBX_NAME" "$SBX_SANDBOX" <<< "$listing"
 }
 
 # shellcheck disable=SC2329 # installed via sbx_install_traps
 sbx_cleanup() {
-  local status=$? target="$SBX_SANDBOX"
+  local status=$? target="$SBX_SANDBOX" lookup_ok=0
 
   # A second Ctrl+C must not interrupt the cleanup.
   trap '' INT TERM HUP
 
-  # By name when create was interrupted before it reported the ID.
-  if [ -z "$target" ] && [ "$SBX_CREATING" = 1 ]; then
-    target="$SBX_NAME"
+  # A reusable sandbox that became ready/reused is suspended (stopped) so idle compute stops
+  # billing while preserving SDK/NuGet/Docker images and the sandbox ID. A reusable sandbox whose
+  # creation returned an ID but failed before becoming ready is removed by ID only (never blindly
+  # by name). Throwaway sandboxes keep name-fallback removal when create was interrupted.
+  if [ "$SBX_REUSE" = 1 ]; then
+    if [ "$SBX_READY" = 1 ] && [ -n "$target" ]; then
+      if sbx_lookup_sandbox "$SBX_NAME" 2> /dev/null; then
+        lookup_ok=1
+      fi
+
+      if [ "$lookup_ok" = 1 ] && [ "$SBX_FOUND" = 0 ]; then
+        echo "$SBX_SCRIPT_NAME: warning: reusable sandbox $SBX_NAME ($target) is already absent; nothing to stop." >&2
+      elif [ "$lookup_ok" = 1 ] && [ "$SBX_EXISTING_ID" != "$target" ]; then
+        echo "$SBX_SCRIPT_NAME: warning: reusable sandbox '$SBX_NAME' now refers to $SBX_EXISTING_ID (expected $target); leaving it untouched." >&2
+      else
+        if [ "$lookup_ok" = 1 ] && [ "$SBX_EXISTING_STATUS" = "running" ]; then
+          sbx_remote_cleanup_run > /dev/null 2>&1 || true
+        fi
+
+        if [ "$lookup_ok" = 0 ] \
+          || { [ "$SBX_EXISTING_STATUS" != "stopping" ] && [ "$SBX_EXISTING_STATUS" != "stopped" ]; }; then
+          sbx_patiently sbx_stop_sandbox "$target" || true
+        fi
+
+        if ! sbx_patiently sbx_sandbox_stopping_or_stopped; then
+          echo "$SBX_SCRIPT_NAME: could not confirm that sandbox $SBX_NAME ($target) is stopping or stopped; stop it now: sbx --cloud stop $target (or remove: sbx --cloud rm --force $target)" >&2
+          status=4
+        fi
+      fi
+    elif [ "$SBX_OWNS_CREATE" = 1 ] && [ -n "$target" ]; then
+      sbx_patiently sbx_remove_sandbox "$target" || true
+
+      if ! sbx_patiently sbx_sandbox_absent; then
+        echo "$SBX_SCRIPT_NAME: could not confirm the removal of the sandbox $SBX_NAME ($target); its --ttl of $SBX_TTL deletes it at the latest. Remove it now: sbx --cloud rm --force $target" >&2
+        status=4
+      fi
+    elif [ "$SBX_CREATING" = 1 ]; then
+      echo "$SBX_SCRIPT_NAME: warning: creation of reusable sandbox '$SBX_NAME' failed before an ID was returned; run 'sbx --cloud ls' to check for any partial sandbox." >&2
+    fi
+  else
+    # By name when create was interrupted before it reported the ID.
+    if [ -z "$target" ] && [ "$SBX_CREATING" = 1 ]; then
+      target="$SBX_NAME"
+    fi
+
+    if [ -n "$target" ]; then
+      # A sandbox left behind bills until its TTL: exit 4 over any other status, so it is never missed.
+      # Removal by name fails when create never registered it; the listing then decides.
+      sbx_patiently sbx_remove_sandbox "$target" || true
+
+      if [ "$target" != "$SBX_NAME" ] && ! sbx_sandbox_absent; then
+        sbx_patiently sbx_remove_sandbox "$SBX_NAME" || true
+      fi
+
+      if ! sbx_patiently sbx_sandbox_absent; then
+        echo "$SBX_SCRIPT_NAME: could not confirm the removal of the sandbox $SBX_NAME (${SBX_SANDBOX:-no ID reported}); its --ttl of $SBX_TTL deletes it at the latest. Remove it now: sbx --cloud rm --force ${SBX_SANDBOX:-$SBX_NAME}" >&2
+        status=4
+      fi
+    fi
   fi
 
-  # A reusable sandbox that became ready/reused is suspended (stopped) so idle compute stops
-  # billing while preserving SDK/NuGet/Docker images and the sandbox ID. A sandbox that failed
-  # before becoming usable is removed instead.
-  if [ "$SBX_REUSE" = 1 ] && [ "$SBX_READY" = 1 ] && [ -n "$target" ]; then
-    if [ "$SBX_WOKE" = 1 ]; then
-      sbx_remote_cleanup_run > /dev/null 2>&1 || true
-    fi
-
-    if ! sbx_sandbox_stopping_or_stopped; then
-      sbx_patiently sbx_stop_sandbox "$target" || true
-    fi
-
-    if ! sbx_patiently sbx_sandbox_stopping_or_stopped; then
-      echo "$SBX_SCRIPT_NAME: could not confirm that sandbox $SBX_NAME (${SBX_SANDBOX:-no ID reported}) is stopping or stopped; stop it now: sbx --cloud stop ${SBX_SANDBOX:-$SBX_NAME} (or remove: sbx --cloud rm --force ${SBX_SANDBOX:-$SBX_NAME})" >&2
-      status=4
-    fi
-  elif [ -n "$target" ]; then
-    # A sandbox left behind bills until its TTL: exit 4 over any other status, so it is never missed.
-    # Removal by name fails when create never registered it; the listing then decides.
-    sbx_patiently sbx_remove_sandbox "$target" || true
-
-    if [ "$target" != "$SBX_NAME" ] && ! sbx_sandbox_absent; then
-      sbx_patiently sbx_remove_sandbox "$SBX_NAME" || true
-    fi
-
-    if ! sbx_patiently sbx_sandbox_absent; then
-      echo "$SBX_SCRIPT_NAME: could not confirm the removal of the sandbox $SBX_NAME (${SBX_SANDBOX:-no ID reported}); its --ttl of $SBX_TTL deletes it at the latest. Remove it now: sbx --cloud rm --force ${SBX_SANDBOX:-$SBX_NAME}" >&2
-      status=4
-    fi
+  if [ -n "$SBX_LOCK_DIR" ]; then
+    rm -f "$SBX_LOCK_DIR/pid"
+    rmdir "$SBX_LOCK_DIR" 2> /dev/null || true
+    SBX_LOCK_DIR=""
   fi
 
   [ -z "$SBX_STAGING" ] || rm -rf "$SBX_STAGING"
@@ -449,13 +596,24 @@ sbx_remote() {
 
 sbx_preflight() {
   command -v sbx > /dev/null 2>&1 || sbx_fail "sbx is not installed or not on PATH."
+  command -v python3 > /dev/null 2>&1 || sbx_fail "python3 is required for sbx JSON parsing."
   sbx --cloud ls --format json > /dev/null 2>&1 < /dev/null \
     || sbx_fail "could not list cloud sandboxes (check 'sbx login')."
   SBX_PREFLIGHT_DONE=1
 }
 
+sbx_compute_deadline() {
+  local effective_ttl="$1" margin
+
+  margin=$((effective_ttl / 5))
+  if [ "$margin" -gt 120 ]; then
+    margin=120
+  fi
+  SBX_DEADLINE=$(($(date +%s) + effective_ttl - margin))
+}
+
 sbx_create() {
-  local aot="$1" host margin created sandbox_matches
+  local aot="$1" host created sandbox_matches
   local allowed=(
     deb.debian.org security.debian.org
     builds.dotnet.microsoft.com
@@ -488,13 +646,10 @@ sbx_create() {
 
   # Compute the polling deadline before `create` with a margin below TTL so there is time to pull
   # partial logs and results before sbx deletes the sandbox at --ttl.
-  margin=$((SBX_TTL_TOTAL / 5))
-  if [ "$margin" -gt 120 ]; then
-    margin=120
-  fi
-  SBX_DEADLINE=$(($(date +%s) + SBX_TTL_TOTAL - margin))
+  sbx_compute_deadline "$SBX_TTL_TOTAL"
 
   SBX_CREATING=1
+  SBX_OWNS_CREATE=0
   created="$(
     sbx --cloud create --name "$SBX_NAME" --image-ref "$SBX_CLOUD_IMAGE" "${SBX_SHAPE[@]}" \
       --platform linux/amd64 --ttl "$SBX_TTL" --on-timeout delete --no-progress --no-input \
@@ -504,6 +659,7 @@ sbx_create() {
   sandbox_matches="$(grep -oE 'sbx_[a-z0-9]+' <<< "$created" || true)"
   SBX_SANDBOX="${sandbox_matches%%$'\n'*}"
   [ -n "$SBX_SANDBOX" ] || sbx_fail "sbx did not report a sandbox ID."
+  SBX_OWNS_CREATE=1
   SBX_WOKE=1
 }
 
@@ -511,43 +667,170 @@ sbx_mark_ready() {
   SBX_READY=1
 }
 
-sbx_compute_deadline() {
-  local effective_ttl="$1" margin
+sbx_clear_reuse_state() {
+  SBX_SANDBOX=""
+  SBX_REUSED=0
+  SBX_READY=0
+  SBX_WOKE=0
+  SBX_OWNS_CREATE=0
+}
 
-  margin=$((effective_ttl / 5))
-  if [ "$margin" -gt 120 ]; then
-    margin=120
+sbx_write_owner_marker() {
+  sbx_remote "printf '%s\n' '$SBX_OWNER_VALUE' > ~/'$SBX_OWNER_FILE'" \
+    || sbx_fail "could not write ownership marker ~/$SBX_OWNER_FILE in $SBX_SANDBOX."
+}
+
+sbx_validate_reused_entry() {
+  local expected_id="${1:-}" want_label="" got_label=""
+
+  want_label="$(sbx_shape_label "$SBX_CPUS" "$SBX_MEMORY_MIB")"
+  got_label="$(sbx_shape_label "$SBX_EXISTING_CPUS" "$SBX_EXISTING_MEMORY_MIB")"
+
+  if [ -n "$expected_id" ] && [ "$SBX_EXISTING_ID" != "$expected_id" ]; then
+    sbx_clear_reuse_state
+    sbx_fail "reusable sandbox '$SBX_NAME' changed ID from $expected_id to $SBX_EXISTING_ID during acquisition; refusing to modify it." 2
   fi
-  SBX_DEADLINE=$(($(date +%s) + effective_ttl - margin))
+
+  if [ "$SBX_EXISTING_CPUS" != "$SBX_CPUS" ] || [ "$SBX_EXISTING_MEMORY_MIB" != "$SBX_MEMORY_MIB" ]; then
+    sbx_clear_reuse_state
+    sbx_fail "reusable sandbox '$SBX_NAME' ($SBX_EXISTING_ID) is $got_label, not $want_label; remove it first with: sbx --cloud rm --force $SBX_NAME" 2
+  fi
+
+  if [ "$SBX_EXISTING_IMAGE" != "$SBX_CLOUD_IMAGE" ]; then
+    sbx_clear_reuse_state
+    sbx_fail "reusable sandbox '$SBX_NAME' ($SBX_EXISTING_ID) uses image '${SBX_EXISTING_IMAGE:-none}' (expected '$SBX_CLOUD_IMAGE'); remove it first with: sbx --cloud rm --force $SBX_NAME" 2
+  fi
+}
+
+# Ensures a reusable sandbox has enough remaining TTL (capped at SBX_TTL_TOTAL / 2 so short --ttl
+# values never falsely trigger recreation). Returns 0 to continue reusing, or 10 if the sandbox
+# vanished or was removed and must be recreated.
+sbx_ensure_ttl() {
+  local phase="$1" expected_id="${2:-}" min_ttl="$SBX_REUSE_MIN_TTL_SECONDS"
+  local half_ttl=$((SBX_TTL_TOTAL / 2)) poll=0 ttl_go="" ttl_ok=0 expiring_id=""
+
+  if [ "$min_ttl" -gt "$half_ttl" ]; then
+    min_ttl="$half_ttl"
+  fi
+  if [ "$min_ttl" -lt 1 ]; then
+    min_ttl=1
+  fi
+
+  if [ "$phase" = "post-wake" ]; then
+    while [ "$SBX_EXISTING_TTL_PAUSED" = 1 ] || [ "$SBX_EXISTING_HAS_EXPIRY" = 0 ]; do
+      sbx_lookup_sandbox "$SBX_NAME" || sbx_fail "could not re-check TTL for '$SBX_NAME'."
+      if [ "$SBX_FOUND" = 0 ]; then
+        sbx_clear_reuse_state
+        return 10
+      fi
+      sbx_validate_reused_entry "$expected_id"
+      [ "$SBX_EXISTING_TTL_PAUSED" = 0 ] && [ "$SBX_EXISTING_HAS_EXPIRY" = 1 ] && break
+      poll=$((poll + 1))
+      [ "$poll" -lt 6 ] || break
+      sbx_pause 2
+    done
+  fi
+
+  if [ "$SBX_EXISTING_HAS_EXPIRY" = 0 ]; then
+    if [ "$phase" = "post-wake" ] || [ "$SBX_EXISTING_TTL_PAUSED" = 0 ]; then
+      echo "$SBX_SCRIPT_NAME: warning: expires_at is absent or invalid for active sandbox $SBX_NAME ($SBX_EXISTING_ID); using local --ttl deadline." >&2
+    fi
+    return 0
+  fi
+
+  if [ "$SBX_EXISTING_TTL_PAUSED" = 1 ]; then
+    return 0
+  fi
+
+  if [ "$SBX_EXISTING_REMAINING" -ge "$min_ttl" ]; then
+    return 0
+  fi
+
+  ttl_go="$(sbx_lowercase "$SBX_TTL")"
+  echo "$SBX_SCRIPT_NAME: extending TTL of $SBX_NAME ($SBX_EXISTING_ID) by +$ttl_go (${SBX_EXISTING_REMAINING}s left, min ${min_ttl}s)" >&2
+  if sbx --cloud ttl "+$ttl_go" "$SBX_EXISTING_ID" > /dev/null < /dev/null; then
+    ttl_ok=1
+  fi
+
+  sbx_lookup_sandbox "$SBX_NAME" || sbx_fail "could not re-check TTL for '$SBX_NAME'."
+  if [ "$SBX_FOUND" = 0 ]; then
+    sbx_clear_reuse_state
+    return 10
+  fi
+  sbx_validate_reused_entry "$expected_id"
+
+  if [ "$ttl_ok" = 1 ] && { [ "$SBX_EXISTING_HAS_EXPIRY" = 0 ] || [ "$SBX_EXISTING_REMAINING" -ge "$min_ttl" ]; }; then
+    return 0
+  fi
+
+  expiring_id="$SBX_EXISTING_ID"
+  echo "$SBX_SCRIPT_NAME: $SBX_NAME ($expiring_id) could not reach ${min_ttl}s TTL (${SBX_EXISTING_REMAINING}s left); recreating it" >&2
+  sbx_clear_reuse_state
+  SBX_SANDBOX="$expiring_id"
+  sbx_patiently sbx_remove_sandbox "$expiring_id" || true
+  if ! sbx_patiently sbx_sandbox_absent; then
+    echo "$SBX_SCRIPT_NAME: could not confirm removal of expiring sandbox $SBX_NAME ($expiring_id); remove it with: sbx --cloud rm --force $expiring_id" >&2
+    SBX_SANDBOX=""
+    exit 4
+  fi
+  SBX_SANDBOX=""
+  SBX_FOUND=0
+  return 10
 }
 
 sbx_ensure_docker() {
+  # shellcheck disable=SC2016 # expands inside the sandbox
   sbx_remote '
     set -e
+    wait_docker() {
+      local secs="$1" i=0
+      while [ "$i" -lt "$secs" ]; do
+        docker info > /dev/null 2>&1 && return 0
+        sleep 1
+        i=$((i + 1))
+      done
+      docker info > /dev/null 2>&1
+    }
+
     if ! docker info > /dev/null 2>&1; then
       if command -v service > /dev/null 2>&1; then
         sudo service docker start > /dev/null 2>&1 || true
+        wait_docker 5 || true
       fi
       if ! docker info > /dev/null 2>&1 && command -v systemctl > /dev/null 2>&1; then
         sudo systemctl start docker > /dev/null 2>&1 || true
+        wait_docker 5 || true
       fi
       if ! docker info > /dev/null 2>&1 && command -v dockerd > /dev/null 2>&1; then
         sudo sh -c "nohup dockerd > /tmp/torpor-dockerd.log 2>&1 < /dev/null &" || true
+        wait_docker 15 || true
       fi
-      for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-        docker info > /dev/null 2>&1 && break
-        sleep 1
-      done
     fi
     docker info > /dev/null 2>&1
   '
 }
 
+sbx_create_reusable() {
+  local aot="$1" label=""
+  label="$(sbx_shape_label "$SBX_CPUS" "$SBX_MEMORY_MIB")"
+  echo "$SBX_SCRIPT_NAME: creating reusable sandbox $SBX_NAME ($label, linux/amd64, ttl $SBX_TTL)" >&2
+  sbx_create "$aot"
+  sbx_write_owner_marker
+}
+
 # Reuses an existing sandbox named SBX_NAME (when SBX_REUSE=1) or creates a fresh one.
 sbx_acquire() {
-  local aot="$1" size="$2" ttl_go="" attempt=0 effective_ttl=0
+  local aot="$1" attempt=0 effective_ttl=0 expected_id="" prev_status="" prev_ttl_note=""
+  local owner="" ttl_rc=0 active_rc=0 clean_paths_cmd="" entry=""
 
   [ -n "$SBX_NAME" ] || sbx_fail "SBX_NAME must be set before sbx_acquire."
+  if [[ ! "$SBX_TTL_TOTAL" =~ ^[0-9]+$ ]] || [ "$SBX_TTL_TOTAL" -le 0 ]; then
+    sbx_fail "SBX_TTL_TOTAL must be greater than zero before sbx_acquire."
+  fi
+  if [ "${#SBX_SHAPE[@]}" -eq 0 ] || [ "$SBX_CPUS" -le 0 ] || [ "$SBX_MEMORY_MIB" -le 0 ]; then
+    sbx_fail "SBX_SHAPE must be set via sbx_size_shape before sbx_acquire."
+  fi
+
   if [ "$SBX_REUSE" != 1 ]; then
     sbx_create "$aot"
     return 0
@@ -557,13 +840,8 @@ sbx_acquire() {
   sbx_lookup_sandbox "$SBX_NAME" || sbx_fail "could not inspect cloud sandbox '$SBX_NAME'."
 
   if [ "$SBX_FOUND" = 1 ]; then
-    if [ "$SBX_EXISTING_CPUS" != "$SBX_CPUS" ] || [ "$SBX_EXISTING_MEMORY_MIB" != "$SBX_MEMORY_MIB" ]; then
-      sbx_fail "reusable sandbox '$SBX_NAME' ($SBX_EXISTING_ID) is $(sbx_shape_label "$SBX_EXISTING_CPUS" "$SBX_EXISTING_MEMORY_MIB"), not $size ($(sbx_shape_label "$SBX_CPUS" "$SBX_MEMORY_MIB")); remove it first with: sbx --cloud rm --force $SBX_NAME" 2
-    fi
-
-    if [ -n "$SBX_EXISTING_IMAGE" ] && [ "$SBX_EXISTING_IMAGE" != "$SBX_CLOUD_IMAGE" ]; then
-      echo "$SBX_SCRIPT_NAME: warning: reusable sandbox '$SBX_NAME' ($SBX_EXISTING_ID) uses image $SBX_EXISTING_IMAGE (current pin: $SBX_CLOUD_IMAGE)." >&2
-    fi
+    expected_id="$SBX_EXISTING_ID"
+    sbx_validate_reused_entry "$expected_id"
 
     # Wait briefly if a previous run just requested stop/start.
     while [ "$SBX_EXISTING_STATUS" = "stopping" ] || [ "$SBX_EXISTING_STATUS" = "starting" ]; do
@@ -574,6 +852,7 @@ sbx_acquire() {
       sbx_pause 5
       sbx_lookup_sandbox "$SBX_NAME" || sbx_fail "could not inspect cloud sandbox '$SBX_NAME'."
       [ "$SBX_FOUND" = 1 ] || break
+      sbx_validate_reused_entry "$expected_id"
     done
   fi
 
@@ -585,75 +864,51 @@ sbx_acquire() {
         ;;
     esac
 
-    # A stopped sandbox reports ttl_paused=true with no expires_at until woken; check/extend TTL
-    # before waking when already running, and right after waking when paused.
-    if [ "$SBX_EXISTING_TTL_PAUSED" = 0 ] && [ "$SBX_EXISTING_HAS_EXPIRY" = 1 ] \
-      && [ "$SBX_EXISTING_REMAINING" -lt "$SBX_REUSE_MIN_TTL_SECONDS" ]; then
-      ttl_go="$(sbx_lowercase "$SBX_TTL")"
-      echo "$SBX_SCRIPT_NAME: extending TTL of $SBX_NAME ($SBX_EXISTING_ID) by +$ttl_go (${SBX_EXISTING_REMAINING}s left)" >&2
-      sbx --cloud ttl "+$ttl_go" "$SBX_EXISTING_ID" > /dev/null < /dev/null || true
-      sbx_lookup_sandbox "$SBX_NAME" || sbx_fail "could not re-check TTL for '$SBX_NAME'."
-    fi
-
-    if [ "$SBX_FOUND" = 1 ] && [ "$SBX_EXISTING_TTL_PAUSED" = 0 ] \
-      && [ "$SBX_EXISTING_HAS_EXPIRY" = 1 ] \
-      && [ "$SBX_EXISTING_REMAINING" -lt "$SBX_REUSE_MIN_TTL_SECONDS" ]; then
-      echo "$SBX_SCRIPT_NAME: $SBX_NAME ($SBX_EXISTING_ID) has ${SBX_EXISTING_REMAINING}s left (near 24h ceiling); recreating it" >&2
-      SBX_SANDBOX="$SBX_EXISTING_ID"
-      sbx_patiently sbx_remove_sandbox "$SBX_EXISTING_ID" || true
-      if ! sbx_patiently sbx_sandbox_absent; then
-        echo "$SBX_SCRIPT_NAME: could not confirm removal of expiring sandbox $SBX_NAME ($SBX_EXISTING_ID); remove it with: sbx --cloud rm --force $SBX_EXISTING_ID" >&2
-        SBX_SANDBOX=""
-        exit 4
-      fi
-      SBX_SANDBOX=""
-      SBX_FOUND=0
+    ttl_rc=0
+    sbx_ensure_ttl "pre-wake" "$expected_id" || ttl_rc=$?
+    if [ "$ttl_rc" -eq 10 ]; then
+      sbx_create_reusable "$aot"
+      return 0
+    elif [ "$ttl_rc" -ne 0 ]; then
+      exit "$ttl_rc"
     fi
   fi
 
   if [ "$SBX_FOUND" = 1 ]; then
-    local prev_status="$SBX_EXISTING_STATUS" prev_ttl_note="TTL paused"
+    prev_status="$SBX_EXISTING_STATUS"
+    prev_ttl_note="TTL paused"
     if [ "$SBX_EXISTING_HAS_EXPIRY" = 1 ]; then
       prev_ttl_note="${SBX_EXISTING_REMAINING}s TTL left"
     fi
 
-    SBX_SANDBOX="$SBX_EXISTING_ID"
+    # Set SBX_REUSED and SBX_READY before SBX_SANDBOX so a signal in this window stops rather
+    # than removes the reused sandbox.
     SBX_REUSED=1
     SBX_READY=1
+    SBX_SANDBOX="$expected_id"
 
     echo "$SBX_SCRIPT_NAME: reusing $SBX_NAME ($SBX_SANDBOX, was $prev_status, $prev_ttl_note)" >&2
     sbx_remote "true" || sbx_fail "could not wake reusable sandbox $SBX_NAME ($SBX_SANDBOX)."
     SBX_WOKE=1
 
-    # Re-read TTL after waking a paused sandbox (expires_at is omitted while stopped).
-    if [ "$SBX_EXISTING_TTL_PAUSED" = 1 ] || [ "$SBX_EXISTING_HAS_EXPIRY" = 0 ]; then
-      sbx_lookup_sandbox "$SBX_NAME" || sbx_fail "could not re-check TTL for '$SBX_NAME'."
-      if [ "$SBX_FOUND" = 1 ] && [ "$SBX_EXISTING_HAS_EXPIRY" = 1 ] \
-        && [ "$SBX_EXISTING_REMAINING" -lt "$SBX_REUSE_MIN_TTL_SECONDS" ]; then
-        ttl_go="$(sbx_lowercase "$SBX_TTL")"
-        echo "$SBX_SCRIPT_NAME: extending TTL of $SBX_NAME ($SBX_SANDBOX) by +$ttl_go (${SBX_EXISTING_REMAINING}s left)" >&2
-        sbx --cloud ttl "+$ttl_go" "$SBX_SANDBOX" > /dev/null < /dev/null || true
-        sbx_lookup_sandbox "$SBX_NAME" || sbx_fail "could not re-check TTL for '$SBX_NAME'."
+    # Verify ownership before touching Docker, processes, or any files under $HOME.
+    owner="$(sbx_remote "if [ -f ~/'$SBX_OWNER_FILE' ]; then cat ~/'$SBX_OWNER_FILE'; fi" 2> /dev/null || true)"
+    owner="${owner%%$'\n'*}"
+    if [ "$owner" != "$SBX_OWNER_VALUE" ]; then
+      sbx_clear_reuse_state
+      if [ "$prev_status" = "stopped" ]; then
+        sbx_fail "reusable sandbox '$SBX_NAME' ($expected_id) lacks expected ownership marker ~/$SBX_OWNER_FILE (got '${owner:-missing}'); refusing to modify it. Stop it with 'sbx --cloud stop $expected_id' or remove it with 'sbx --cloud rm --force $SBX_NAME'." 2
       fi
+      sbx_fail "reusable sandbox '$SBX_NAME' ($expected_id) lacks expected ownership marker ~/$SBX_OWNER_FILE (got '${owner:-missing}'); refusing to modify it. Remove it first with: sbx --cloud rm --force $SBX_NAME" 2
+    fi
 
-      if [ "$SBX_FOUND" = 1 ] && [ "$SBX_EXISTING_HAS_EXPIRY" = 1 ] \
-        && [ "$SBX_EXISTING_REMAINING" -lt "$SBX_REUSE_MIN_TTL_SECONDS" ]; then
-        echo "$SBX_SCRIPT_NAME: $SBX_NAME ($SBX_SANDBOX) has ${SBX_EXISTING_REMAINING}s left (near 24h ceiling); recreating it" >&2
-        local expiring_id="$SBX_SANDBOX"
-        SBX_REUSED=0
-        SBX_READY=0
-        SBX_WOKE=0
-        sbx_patiently sbx_remove_sandbox "$expiring_id" || true
-        if ! sbx_patiently sbx_sandbox_absent; then
-          echo "$SBX_SCRIPT_NAME: could not confirm removal of expiring sandbox $SBX_NAME ($expiring_id); remove it with: sbx --cloud rm --force $expiring_id" >&2
-          SBX_SANDBOX=""
-          exit 4
-        fi
-        SBX_SANDBOX=""
-        echo "$SBX_SCRIPT_NAME: creating reusable sandbox $SBX_NAME ($size, linux/amd64, ttl $SBX_TTL)" >&2
-        sbx_create "$aot"
-        return 0
-      fi
+    ttl_rc=0
+    sbx_ensure_ttl "post-wake" "$expected_id" || ttl_rc=$?
+    if [ "$ttl_rc" -eq 10 ]; then
+      sbx_create_reusable "$aot"
+      return 0
+    elif [ "$ttl_rc" -ne 0 ]; then
+      exit "$ttl_rc"
     fi
 
     effective_ttl="$SBX_TTL_TOTAL"
@@ -662,19 +917,50 @@ sbx_acquire() {
     fi
     sbx_compute_deadline "$effective_ttl"
 
+    # Refuse to disturb a sandbox that still has an active run (e.g. from another host).
+    active_rc=0
+    # shellcheck disable=SC2016 # expands inside the sandbox
+    sbx_remote '
+      if [ -f ~/run.pid ]; then
+        pid="$(cat ~/run.pid 2> /dev/null || true)"
+        case "$pid" in
+          "" | *[!0-9]*) exit 0 ;;
+          *)
+            if [ "$pid" -gt 1 ] && kill -0 "$pid" 2> /dev/null; then
+              exit 10
+            fi
+            ;;
+        esac
+      fi
+    ' || active_rc=$?
+    if [ "$active_rc" -eq 10 ]; then
+      sbx_clear_reuse_state
+      sbx_fail "reusable sandbox '$SBX_NAME' ($expected_id) already has an active run (~/run.pid is alive); refusing to kill it. Wait for it to finish before reusing." 2
+    elif [ "$active_rc" -ne 0 ]; then
+      sbx_fail "could not check ~/run.pid in reusable sandbox '$SBX_NAME' ($SBX_SANDBOX)."
+    fi
+
     if ! sbx_ensure_docker; then
       sbx_fail "Docker is unavailable in reused sandbox $SBX_NAME ($SBX_SANDBOX) after restart; remove it with: sbx --cloud rm --force $SBX_NAME"
     fi
 
     sbx_remote_cleanup_run \
       || sbx_fail "could not clean lingering run state in $SBX_NAME ($SBX_SANDBOX)."
-    sbx_remote 'rm -rf ~/torpor ~/results ~/results.tar.gz ~/test.exit ~/test.exit.tmp ~/run.sh ~/run.pid' \
-      || sbx_fail "could not clean previous run files in $SBX_NAME ($SBX_SANDBOX)."
+
+    for entry in ${SBX_REUSE_CLEAN_PATHS[@]+"${SBX_REUSE_CLEAN_PATHS[@]}"}; do
+      if [ "$entry" = "." ] || [ "$entry" = ".." ] || [[ ! "$entry" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        sbx_fail "invalid SBX_REUSE_CLEAN_PATHS entry '$entry'." 2
+      fi
+      clean_paths_cmd+=" ~/$entry"
+    done
+    if [ -n "$clean_paths_cmd" ]; then
+      sbx_remote "rm -rf$clean_paths_cmd" \
+        || sbx_fail "could not clean previous run files in $SBX_NAME ($SBX_SANDBOX)."
+    fi
     return 0
   fi
 
-  echo "$SBX_SCRIPT_NAME: creating reusable sandbox $SBX_NAME ($size, linux/amd64, ttl $SBX_TTL)" >&2
-  sbx_create "$aot"
+  sbx_create_reusable "$aot"
 }
 
 sbx_upload_tree() {
@@ -715,7 +1001,7 @@ sbx_setup_sandbox() {
         command -v hostname > /dev/null 2>&1 || have_base=0
         command -v logger > /dev/null 2>&1 || have_base=0
         command -v curl > /dev/null 2>&1 || have_base=0
-        dpkg -s ca-certificates > /dev/null 2>&1 || have_base=0
+        dpkg-query -W -f='\${Status}\n' ca-certificates 2> /dev/null | grep -qx 'install ok installed' || have_base=0
         dpkg-query -W -f='\${Package} \${Status}\n' 2> /dev/null | grep -Eq '^libicu[0-9]+ install ok installed\$' || have_base=0
         if [ \"\$have_base\" = 0 ]; then
           sudo apt-get update -qq || true
@@ -765,8 +1051,8 @@ sbx_setup_sandbox() {
         fi
         if [ '$aot' = 1 ]; then
           have_aot=1
-          dpkg -s clang > /dev/null 2>&1 || have_aot=0
-          dpkg -s zlib1g-dev > /dev/null 2>&1 || have_aot=0
+          dpkg-query -W -f='\${Status}\n' clang 2> /dev/null | grep -qx 'install ok installed' || have_aot=0
+          dpkg-query -W -f='\${Status}\n' zlib1g-dev 2> /dev/null | grep -qx 'install ok installed' || have_aot=0
           if [ \"\$have_aot\" = 0 ]; then
             if [ \"\$apt_updated\" = 0 ]; then
               sudo apt-get update -qq || true
@@ -813,12 +1099,15 @@ sbx_start_detached() {
     || sbx_fail "could not upload the run script to $SBX_SANDBOX."
   sbx_remote "
     chmod +x ~/run.sh
+    rm -f ~/run.pgid
     if command -v setsid > /dev/null 2>&1; then
       setsid nohup ~/run.sh > /dev/null 2>&1 < /dev/null &
+      pid=\$!
+      echo \"\$pid\" > ~/run.pgid
     else
       nohup ~/run.sh > /dev/null 2>&1 < /dev/null &
+      pid=\$!
     fi
-    pid=\$!
     echo \"\$pid\" > ~/run.pid
     disown \"\$pid\" 2> /dev/null || disown || true
   " || sbx_fail "could not start the run on $SBX_SANDBOX."

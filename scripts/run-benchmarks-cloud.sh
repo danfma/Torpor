@@ -57,6 +57,14 @@ SBX_ROOT="$(cd "$script_dir/.." && pwd)"
 # shellcheck source=scripts/lib/sbx-cloud.sh
 source "$script_dir/lib/sbx-cloud.sh"
 
+# Explicitly reset lifecycle flags so inherited environment variables cannot hijack this script.
+SBX_REUSE=0
+SBX_READY=0
+SBX_REUSED=0
+SBX_WOKE=0
+SBX_OWNS_CREATE=0
+SBX_LOCK_DIR=""
+
 size="medium"
 SBX_TTL=""
 ttl_given=0

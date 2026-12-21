@@ -57,25 +57,28 @@ docker rm -f torpor-sample
 `scripts/test-cloud.sh` runs the Release solution suite (`dotnet build` and
 `dotnet test --solution Torpor.slnx -c Release`, including `Torpor.Allocations.Tests` on `net10.0`
 and `net11.0` and the PostgreSQL Testcontainers suites) and optional Native AOT suites
-(`scripts/test-npgsql-aot.sh` and `scripts/test-aot-spikes.sh`) on a throwaway Docker cloud sandbox
-(`sbx`, signed in via `sbx login`), avoiding local Docker and full suite runs. Native AOT
-compilation is covered routinely by CI's `npgsql-aot` and `aot-spikes` jobs, so `--no-aot` is the
-normal option for verification runs and running the AOT steps in the script is optional.
+(`scripts/test-npgsql-aot.sh` and `scripts/test-aot-spikes.sh`) in a throwaway Docker cloud sandbox
+(default) or a reusable named sandbox (`--reuse NAME`, signed in via `sbx login`), avoiding local
+Docker and full suite runs. Native AOT compilation is covered routinely by CI's `npgsql-aot` and
+`aot-spikes` jobs, so `--no-aot` is the normal option for verification runs and running the AOT
+steps in the script is optional.
 
 - **Tests committed `HEAD` only:** the sandbox receives a `git archive` of `HEAD` (pass
   `--repo PATH` for another worktree); uncommitted working-tree edits are ignored.
 - **Spends sandbox credits:** each run bills cloud compute for the `--size` shape (default
   `medium`: 4 vCPU / 8 GiB) until the sandbox is deleted (or stopped with `--reuse`) on exit,
   Ctrl+C/TERM/HUP, or `--ttl` (default `1h`).
-- **Reusable sandboxes (`--reuse NAME`):** keeps a named sandbox across consecutive test runs
-  instead of paying cold bootstrap every time. On reuse it checks that CPU and memory match
-  `--size` (exits `2` if mismatched), extends TTL when under 15 minutes remain (or recreates near
-  the 24h ceiling), wakes a stopped sandbox with the same ID, skips `apt-get` and
-  `dotnet-install.sh` when the required SDK, runtime, and (for AOT) `clang`/`zlib1g-dev` are
-  already installed, and includes `dhi.io` upfront so one sandbox handles both `--no-aot` and AOT
-  runs. Each run cleans lingering `~/run.pid` and Docker containers (preserving pulled images) and
-  suspends the sandbox via `sbx --cloud stop` when finished so idle compute stops billing. Remove
-  it when you are done with `sbx --cloud rm --force NAME`.
+- **Reusable sandboxes (`--reuse NAME`):** keeps a named sandbox for **sequential** test runs
+  (guarded by a local per-name lock and a remote `~/run.pid` check) instead of paying cold
+  bootstrap every time. On reuse it checks CPU, memory, pinned image, and the
+  `~/.torpor-reuse-owner` marker (exits `2` on mismatch or active run), extends TTL when under
+  `15m` (capped at `TTL/2`) remain (or recreates if TTL cannot be extended), wakes a stopped
+  sandbox with the same ID, skips `apt-get` and `dotnet-install.sh` when the required SDK,
+  runtime, and (for AOT) `clang`/`zlib1g-dev` are already installed, and includes `dhi.io` upfront
+  so one sandbox handles both `--no-aot` and AOT runs. Each run cleans lingering `~/run.pid` and
+  Docker containers/volumes (preserving pulled images) and suspends the sandbox via
+  `sbx --cloud stop` when finished (if it was already deleted externally, cleanup warns and keeps
+  the original exit status). Remove it when you are done with `sbx --cloud rm --force NAME`.
 - **Results location:** logs (`test.log`) and `TestResults` land in
   `TestResults/cloud/<sandbox name>/` (or `<name>-<timestamp>-<pid>/` with `--reuse`) under the
   target repository (git-ignored).

@@ -7,8 +7,9 @@ Creating and deleting throwaway `large` (8 vCPU / 16 GiB) sandboxes for every
 risked wasting compute when left running between rounds.
 
 **Rules:**
-- Default `scripts/test-cloud.sh` to `--size medium` (4 vCPU / 8 GiB); keep `--size large` for
-  `scripts/run-benchmarks-cloud.sh` runs (never mix sandbox sizes or compare across sandboxes).
+- Default `scripts/test-cloud.sh` to `--size medium` (4 vCPU / 8 GiB); keep
+  `scripts/run-benchmarks-cloud.sh`'s script default at `medium`, and pass `--size large`
+  explicitly as our operational choice for benchmarks (never mix sizes or compare across sandboxes).
 - Pass `--reuse NAME` across consecutive test rounds so the sandbox suspends (`sbx --cloud stop`)
   between runs, preserves SDK/NuGet/Docker images under the same ID, and skips redundant installs.
 - Remove the reusable sandbox (`sbx --cloud rm --force NAME`) once the wave or task is finished.

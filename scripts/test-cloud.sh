@@ -8,20 +8,23 @@
 #
 # Options:
 #   --size micro|small|medium|large|xl  sandbox shape (default medium: 4 vCPU / 8 GiB).
-#   --reuse NAME                        reuse a named cloud sandbox across runs: wakes a stopped
-#                                       sandbox (keeping the same ID), skips apt/dotnet install
-#                                       when already present, allows dhi.io upfront when created,
-#                                       and stops (suspends) it after each run instead of deleting
-#                                       it. Remove it manually with `sbx --cloud rm --force NAME`
-#                                       when finished. Fails (exit 2) if an existing sandbox has a
-#                                       different CPU/memory shape.
+#   --reuse NAME                        reuse a named cloud sandbox sequentially across runs:
+#                                       acquires a local per-name lock, checks image/shape/owner
+#                                       marker and live ~/run.pid, wakes a stopped sandbox (same
+#                                       ID), skips apt/dotnet install when already present, allows
+#                                       dhi.io upfront when created, and stops (suspends) it after
+#                                       each run instead of deleting it. Remove it manually with
+#                                       `sbx --cloud rm --force NAME` when finished. Fails (exit 2)
+#                                       on invalid names, concurrent use, or shape/image/owner
+#                                       mismatch.
 #   --ttl DURATION                      hard deadline of the sandbox (default 1h); deleted on
 #                                       timeout as a safety net. With --reuse, extends TTL when
-#                                       under 15m remain (or recreates if near the 24h ceiling).
+#                                       under 15m (capped at TTL/2) remain, or recreates it if
+#                                       TTL cannot be extended.
 #   --repo PATH                         git worktree whose HEAD to test (default this script's
 #                                       repository); results go into <PATH>/TestResults/cloud/.
-#   --no-aot                            skip the Native AOT suites (and clang/zlib1g-dev/dhi.io
-#                                       on throwaway sandboxes).
+#   --no-aot                            skip the Native AOT suites and clang/zlib1g-dev (and
+#                                       dhi.io on throwaway sandboxes).
 #   --aot-only                          run only scripts/test-npgsql-aot.sh and scripts/test-aot-spikes.sh.
 #   --project PATH                      run `dotnet test --project PATH -c Release` instead of
 #                                       building and testing `Torpor.slnx`. Arguments after -- are
@@ -56,6 +59,16 @@ SBX_TTL="1h"
 
 # shellcheck source=scripts/lib/sbx-cloud.sh
 source "$script_dir/lib/sbx-cloud.sh"
+
+# Explicitly reset lifecycle flags so inherited environment variables cannot hijack this script.
+SBX_REUSE=0
+SBX_READY=0
+SBX_REUSED=0
+SBX_WOKE=0
+SBX_OWNS_CREATE=0
+SBX_LOCK_DIR=""
+SBX_OWNER_VALUE="torpor-test-cloud"
+SBX_REUSE_CLEAN_PATHS=(torpor results results.tar.gz test.exit test.exit.tmp run.sh run.pid run.pgid)
 
 # Derives the secondary .NET runtime channel from the same explicit source CI uses
 # (.github/workflows/ci.yml's SECONDARY_DOTNET_VERSION, falling back to dotnet-version on older refs).
@@ -186,12 +199,13 @@ sbx_install_traps
 sbx_preflight
 
 if [ "$SBX_REUSE" = 1 ]; then
+  sbx_acquire_lock
   echo "test-cloud: acquiring reusable sandbox $SBX_NAME ($size, linux/amd64, ttl $SBX_TTL) for HEAD ${head_commit:0:12}" >&2
 else
   echo "test-cloud: creating $SBX_NAME ($size, linux/amd64, ttl $SBX_TTL) for HEAD ${head_commit:0:12}" >&2
 fi
 
-sbx_acquire "$aot" "$size"
+sbx_acquire "$aot"
 sbx_upload_tree "$head_commit" "torpor"
 sbx_setup_sandbox "$sdk_version" "$runtime_channel" "$aot"
 sbx_mark_ready
