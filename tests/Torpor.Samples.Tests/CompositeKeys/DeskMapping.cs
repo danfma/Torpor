@@ -4,7 +4,7 @@ using Torpor.Testing.Publishing.Classes;
 
 namespace Torpor.Samples.Tests.CompositeKeys;
 
-/// <summary>A full reference to a composite key (ADR-0022, ADR-0026): generated, refused by the catalog.</summary>
+/// <summary>A full reference to a composite key (ADR-0022, ADR-0026).</summary>
 internal sealed class DeskMapping : ClassMapping<Desk>
 {
     public DeskMapping()

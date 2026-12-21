@@ -120,6 +120,29 @@ internal sealed class EntityStatementSyntax
     /// <returns>The select of every column, in ordinal order; the arrays are the first parameters in key order, the tenant (if any) follows.</returns>
     public SelectStatement SelectByKeys() => SelectByColumnsIn(_shape.KeyColumns);
 
+    /// <summary>
+    /// Builds the statement that loads the rows whose key equals any of the given keys, adding
+    /// database-type casts for text-backed composite key leaves (such as native enums) described by
+    /// <paramref name="definitions"/>.
+    /// </summary>
+    internal SelectStatement SelectByKeys(IReadOnlyList<ColumnDefinition>? definitions)
+    {
+        var keyTypes = KeyValueTypes(_shape, definitions);
+
+        if (keyTypes is null)
+        {
+            return SelectByColumnsIn(_shape.KeyColumns);
+        }
+
+        var columns = _shape.KeyColumns;
+
+        return SelectStatement.From(
+            _shape.Table,
+            SelectedColumns(columns),
+            WithTenant(KeyPredicate.In(columns, 0, keyTypes), columns.Count)
+        );
+    }
+
     /// <summary>Builds the statement that inserts one row with every column.</summary>
     /// <returns>
     /// The insert of every column, in ordinal order; for a generated version (ADR-0016) every column
@@ -513,5 +536,36 @@ internal sealed class EntityStatementSyntax
         }
 
         return columns;
+    }
+
+    /// <summary>
+    /// Returns per-key-leaf database type casts when <paramref name="shape"/> has a composite key
+    /// and <paramref name="definitions"/> describes every column of the shape with at least one
+    /// database-typed key leaf; otherwise <see langword="null"/>.
+    /// </summary>
+    internal static DatabaseTypeName?[]? KeyValueTypes(
+        EntityShape shape,
+        IReadOnlyList<ColumnDefinition>? definitions
+    )
+    {
+        var keys = shape.KeyOrdinals;
+
+        if (definitions is null || keys.Length < 2 || definitions.Count != shape.ColumnCount)
+        {
+            return null;
+        }
+
+        DatabaseTypeName?[]? valueTypes = null;
+
+        for (var i = 0; i < keys.Length; i++)
+        {
+            if (definitions[keys[i]].DatabaseType is { } databaseType)
+            {
+                valueTypes ??= new DatabaseTypeName?[keys.Length];
+                valueTypes[i] = databaseType;
+            }
+        }
+
+        return valueTypes;
     }
 }
