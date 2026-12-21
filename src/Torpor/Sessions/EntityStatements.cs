@@ -61,6 +61,7 @@ internal sealed class EntityStatements
 
         HasDatabaseTypedKeys =
             EntityStatementSyntax.KeyValueTypes(shape, _columnDefinitions) is not null;
+
         _syntax = new EntityStatementSyntax(shape);
         _renderer = new SqlRenderer(dialect, placeholders);
         SelectById = _renderer.Render(_syntax.SelectById());

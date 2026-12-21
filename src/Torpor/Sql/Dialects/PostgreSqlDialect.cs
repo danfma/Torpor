@@ -344,57 +344,19 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect
         var valueTypes = expression.ValueTypes;
         var values = expression.Values;
 
+        writer.Write(") IN (");
+
         if (valueTypes.IsEmpty)
         {
-            writer.Write(") IN (SELECT * FROM unnest(");
-
-            for (var i = 0; i < values.Length; i++)
-            {
-                WriteSeparator(i, writer);
-                values[i].Accept(writer);
-            }
-
-            writer.Write("))");
-
-            return;
+            writer.Write("SELECT *");
+            WriteUnnestArguments(values, writer);
         }
-
-        WriteCastUnnest(valueTypes, values, writer);
-    }
-
-    private static void WriteCastUnnest(
-        ReadOnlySpan<DatabaseTypeName?> valueTypes,
-        ReadOnlySpan<ParameterReference> values,
-        SqlTextWriter writer
-    )
-    {
-        writer.Write(") IN (SELECT ");
-
-        for (var i = 0; i < valueTypes.Length; i++)
+        else
         {
-            WriteSeparator(i, writer);
-            WriteCastSliceReference(i, valueTypes[i], writer);
+            WriteCastUnnest(valueTypes, values, writer);
         }
 
-        writer.Write(" FROM unnest(");
-
-        for (var i = 0; i < values.Length; i++)
-        {
-            WriteSeparator(i, writer);
-            values[i].Accept(writer);
-        }
-
-        writer.Write(") AS ");
-        writer.WriteIdentifier(UnnestValuesAlias);
-        writer.Write('(');
-
-        for (var i = 0; i < values.Length; i++)
-        {
-            WriteSeparator(i, writer);
-            writer.WriteIdentifier(SliceAlias(i));
-        }
-
-        writer.Write("))");
+        writer.Write(')');
     }
 
     /// <inheritdoc />
@@ -732,6 +694,50 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect
             writer.Write("::");
             WriteDatabaseType(castType, writer);
         }
+    }
+
+    private static void WriteCastUnnest(
+        ReadOnlySpan<DatabaseTypeName?> valueTypes,
+        ReadOnlySpan<ParameterReference> values,
+        SqlTextWriter writer
+    )
+    {
+        writer.Write("SELECT ");
+
+        for (var i = 0; i < valueTypes.Length; i++)
+        {
+            WriteSeparator(i, writer);
+            WriteCastSliceReference(i, valueTypes[i], writer);
+        }
+
+        WriteUnnestArguments(values, writer);
+        writer.Write(" AS ");
+        writer.WriteIdentifier(UnnestValuesAlias);
+        writer.Write('(');
+
+        for (var i = 0; i < values.Length; i++)
+        {
+            WriteSeparator(i, writer);
+            writer.WriteIdentifier(SliceAlias(i));
+        }
+
+        writer.Write(')');
+    }
+
+    private static void WriteUnnestArguments(
+        ReadOnlySpan<ParameterReference> values,
+        SqlTextWriter writer
+    )
+    {
+        writer.Write(" FROM unnest(");
+
+        for (var i = 0; i < values.Length; i++)
+        {
+            WriteSeparator(i, writer);
+            values[i].Accept(writer);
+        }
+
+        writer.Write(')');
     }
 
     /// <summary>The table, each part quoted on its own: <c>"schema"."table"</c>, or <c>"table"</c>.</summary>

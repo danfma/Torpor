@@ -202,19 +202,21 @@ while it is collected, by the batch or by the collector (a NULL, a null
 database-typed value when enabled, or a database-typed value when the batch disallows them), is
 dropped whole (`Abandon`), so the arrays stay aligned: a NULL or null database-typed leaf throws
 `MissingValue`, while a database-typed leaf on a batch that disallows it throws `DatabaseTyped`.
-`KeyCollector` rejects `width == 1` with `allowDatabaseTypes: true` and keeps no field for the
-flag (it lives on `CompositeKeyBatch`, keeping single-column `KeyCollector` at 32 bytes).
-`KeyCollector` only creates the batch and delegates to it (a single-column key's values go to its
-typed batch directly), and `GroupedEntityList` takes no per-row decision; the allocation reports of
-the single-column path are the same as before. `EntityStatements.SelectByKeys` calls
+`KeyCollector.AddWithDatabaseType` and `AddNullWithDatabaseType` call `Abandon` and throw
+`ArgumentException` for null, empty, or whitespace `databaseType`. `KeyCollector` rejects
+`width == 1` with `allowDatabaseTypes: true` and keeps no field for the flag (it lives on
+`CompositeKeyBatch`, keeping single-column `KeyCollector` at 32 bytes). `KeyCollector` only creates
+the batch and delegates to it (a single-column key's values go to its typed batch directly), and
+`GroupedEntityList` takes no per-row decision; the allocation reports of the single-column path
+are the same as before. `EntityStatements.SelectByKeys` calls
 `EntityStatementSyntax.SelectByKeys(definitions)` and renders the unnest form when the shape has
 more than one key ordinal and the `ANY` form otherwise. `EntityStatementSyntax.KeyValueTypes`
 attaches per-leaf `DatabaseTypeName?[]?` through `KeyPredicate.In` and the internal
-`InKeysPredicate.ValueTypes` property only when `keys.Length >= 2` and
-`definitions.Count == shape.ColumnCount` (so if a key-owning collection's `OwnerKey` widens
-`shape.ColumnCount` beyond `model.ColumnDefinitions.Count`, casts are disabled). `InKeysPredicate`
-validates every element against `default(DatabaseTypeName)`, and an unqualified `DatabaseTypeName`
-omits the schema prefix. Single-column keys remain uncast in `SelectByKeys`. External `ISqlDialect`
+`InKeysPredicate.ValueTypes` property only when `definitions` is non-null, `keys.Length >= 2`, and
+`definitions.Count == shape.ColumnCount` (so casts are disabled when no column definitions are
+supplied, or when a caller passes a mismatched list). `InKeysPredicate` validates every element
+against `default(DatabaseTypeName)`, and an unqualified `DatabaseTypeName` omits the schema prefix.
+Single-column keys remain uncast in `SelectByKeys`. External `ISqlDialect`
 implementations cannot inspect `InKeysPredicate.ValueTypes` because it is `internal` (preserving the
 public AST contract). `CollectionBatchQuery` still constructs `KeyCollector` with
 `allowDatabaseTypes: false`, so database-typed leaves in composite collection owner keys remain a

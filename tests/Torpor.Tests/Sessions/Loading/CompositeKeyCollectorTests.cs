@@ -268,15 +268,55 @@ public sealed class CompositeKeyCollectorTests
     }
 
     [Test]
+    [Arguments(null)]
     [Arguments("")]
     [Arguments(" ")]
-    public async Task RejectsEmptyDatabaseTypeName(string databaseType)
+    public async Task RejectsEmptyDatabaseTypeName(string? databaseType)
     {
-        var collector = new KeyCollector(new RecordingBinder(), width: 2, allowDatabaseTypes: true);
+        var binder = new RecordingBinder();
+        var collector = new KeyCollector(binder, width: 2, allowDatabaseTypes: true);
+        var sink = collector.Sink();
+
+        sink.Add(Tenant);
 
         await Assert
-            .That(() => collector.Sink().AddWithDatabaseType("Calm", databaseType))
+            .That(() => sink.AddWithDatabaseType("Calm", databaseType!))
             .Throws<ArgumentException>();
+
+        await Assert.That(collector.Count).IsEqualTo(0);
+
+        BindKey(collector, OtherTenant, "b");
+        collector.BindArray(new InertParameters());
+
+        await Assert.That(collector.Count).IsEqualTo(1);
+        await Assert.That(binder.Calls[0]).IsEqualTo($"AddArray<Guid>({OtherTenant})");
+        await Assert.That(binder.Calls[1]).IsEqualTo("AddArray<String>(b)");
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments(" ")]
+    public async Task RejectsEmptyDatabaseTypeNameForNullValue(string? databaseType)
+    {
+        var binder = new RecordingBinder();
+        var collector = new KeyCollector(binder, width: 2, allowDatabaseTypes: true);
+        var sink = collector.Sink();
+
+        sink.Add(Tenant);
+
+        await Assert
+            .That(() => sink.AddNullWithDatabaseType(databaseType!))
+            .Throws<ArgumentException>();
+
+        await Assert.That(collector.Count).IsEqualTo(0);
+
+        BindKey(collector, OtherTenant, "b");
+        collector.BindArray(new InertParameters());
+
+        await Assert.That(collector.Count).IsEqualTo(1);
+        await Assert.That(binder.Calls[0]).IsEqualTo($"AddArray<Guid>({OtherTenant})");
+        await Assert.That(binder.Calls[1]).IsEqualTo("AddArray<String>(b)");
     }
 
     private static void BindKey<TFirst, TSecond>(

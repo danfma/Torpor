@@ -9,6 +9,7 @@ using Torpor.Diagnostics;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Testing.Sessions;
 
 namespace Torpor.Npgsql.Scenarios.CompositeKeys;
@@ -199,6 +200,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                 [desks[1], desks[2]],
                 CompRefDeskAssociations.SecondaryGroup
             );
+
             await Assert.That(statements.ExecutedCommands("SELECT")).IsEmpty();
 
             await session.Initialize(api, desks, CompRefDeskAssociations.SecondaryGroup);
@@ -380,7 +382,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             var query = session
                 .Query<CompRefScopedOwner>()
                 .Where(
-                    Torpor.Sessions.Queries.Criteria.Restrictions.Or(
+                    Restrictions.Or(
                         CompRefScopedOwnerColumns.Id.Eq(ownerMine1),
                         CompRefScopedOwnerColumns.Id.Eq(ownerMine2)
                     )
@@ -413,7 +415,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             var query = session
                 .Query<CompRefScopedOwner>()
                 .Where(
-                    Torpor.Sessions.Queries.Criteria.Restrictions.Or(
+                    Restrictions.Or(
                         CompRefScopedOwnerColumns.Id.Eq(ownerMine1),
                         CompRefScopedOwnerColumns.Id.Eq(ownerLeak)
                     )
@@ -427,7 +429,8 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                 )
                 .Throws<ObjectNotFoundException>()
                 .WithMessageContaining("visible to this session (tenant '")
-                .And.WithMessageContaining(mine.ToString());
+                .And.WithMessageContaining(mine.ToString())
+                .And.WithMessageContaining("Region = eu, Seq = 9");
 
             await Assert.That(owners.All(owner => !owner.Target.IsLoaded)).IsTrue();
         }
@@ -437,7 +440,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             var visible = stateless
                 .Query<CompRefScopedOwner>()
                 .Where(
-                    Torpor.Sessions.Queries.Criteria.Restrictions.Or(
+                    Restrictions.Or(
                         CompRefScopedOwnerColumns.Id.Eq(ownerMine1),
                         CompRefScopedOwnerColumns.Id.Eq(ownerMine2)
                     )
@@ -453,7 +456,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             var mixed = stateless
                 .Query<CompRefScopedOwner>()
                 .Where(
-                    Torpor.Sessions.Queries.Criteria.Restrictions.Or(
+                    Restrictions.Or(
                         CompRefScopedOwnerColumns.Id.Eq(ownerMine1),
                         CompRefScopedOwnerColumns.Id.Eq(ownerLeak)
                     )
@@ -464,7 +467,8 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                 .That(async () => api == SessionApi.Async ? await mixed.ListAsync() : mixed.List())
                 .Throws<ObjectNotFoundException>()
                 .WithMessageContaining("visible to this session (tenant '")
-                .And.WithMessageContaining(mine.ToString());
+                .And.WithMessageContaining(mine.ToString())
+                .And.WithMessageContaining("Region = eu, Seq = 9");
 
             var hidden = stateless
                 .Query<CompRefScopedOwner>()
@@ -878,6 +882,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
         await using var schema = await CompositeRefSchema.CreateAsync(database, MultiEnumDdl);
         await using var dataSource = schema.OpenSlimWithArrays();
         var statements = new CapturedStatements();
+
         var factory = SessionFactory.Create(
             NpgsqlProvider.Create(dataSource),
             static catalog =>
@@ -960,6 +965,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
         await using var schema = await CompositeRefSchema.CreateAsync(database, EnumScopedDdl);
         await using var dataSource = schema.OpenSlimWithArrays();
         var statements = new CapturedStatements();
+
         var factory = SessionFactory.Create(
             NpgsqlProvider.Create(dataSource),
             static catalog =>
@@ -1014,6 +1020,15 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             await insertOwners.ExecuteNonQueryAsync();
         }
 
+        // Positive load of a visible target succeeds under tenant isolation.
+        await using (var session = factory.OpenSession(TenantIdentifier.From(mine)))
+        {
+            var mineOwner = (await session.Get<CompRefEnumScopedOwner, Guid>(api, ownerMine))!;
+
+            await session.Initialize(api, mineOwner, CompRefEnumScopedOwnerAssociations.Target);
+            await Assert.That(mineOwner.Target.Target.Note).IsEqualTo("Mine");
+        }
+
         // Mixed visible + cross-tenant owners fail with tenant-scoped ObjectNotFoundException.
         await using (var session = factory.OpenSession(TenantIdentifier.From(mine)))
         {
@@ -1022,7 +1037,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             var query = session
                 .Query<CompRefEnumScopedOwner>()
                 .Where(
-                    Torpor.Sessions.Queries.Criteria.Restrictions.Or(
+                    Restrictions.Or(
                         CompRefEnumScopedOwnerColumns.Id.Eq(ownerMine),
                         CompRefEnumScopedOwnerColumns.Id.Eq(ownerLeak)
                     )
@@ -1033,11 +1048,16 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                 .That(async () => api == SessionApi.Async ? await query.ListAsync() : query.List())
                 .Throws<ObjectNotFoundException>()
                 .WithMessageContaining("visible to this session (tenant '")
-                .And.WithMessageContaining(mine.ToString());
+                .And.WithMessageContaining(mine.ToString())
+                .And.WithMessageContaining("Status = Active, Seq = 2");
 
             await Assert
                 .That(statements.ExecutedCommands("SELECT")[1])
                 .Contains("SELECT \"v\".\"c0\"::\"comp_ref_enum_schema\".\"OrderStatus\"");
+
+            await Assert
+                .That(statements.ExecutedCommands("SELECT")[1])
+                .Contains("AND \"tenant_id\" = $3");
         }
 
         // Missing target row throws ObjectNotFoundException without loading any owner.
@@ -1046,7 +1066,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             var query = session
                 .Query<CompRefEnumScopedOwner>()
                 .Where(
-                    Torpor.Sessions.Queries.Criteria.Restrictions.Or(
+                    Restrictions.Or(
                         CompRefEnumScopedOwnerColumns.Id.Eq(ownerMine),
                         CompRefEnumScopedOwnerColumns.Id.Eq(ownerMissing)
                     )
@@ -1058,9 +1078,51 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                 .That(async () =>
                     await session.Initialize(api, owners, CompRefEnumScopedOwnerAssociations.Target)
                 )
-                .Throws<ObjectNotFoundException>();
+                .Throws<ObjectNotFoundException>()
+                .WithMessageContaining("Status = Closed, Seq = 99");
 
             await Assert.That(owners.All(owner => !owner.Target.IsLoaded)).IsTrue();
+        }
+
+        // Stateless Fetch respects tenant isolation on cast unnest batches as well.
+        await using (var stateless = factory.OpenStatelessSession(TenantIdentifier.From(mine)))
+        {
+            var visible = stateless
+                .Query<CompRefEnumScopedOwner>()
+                .Where(CompRefEnumScopedOwnerColumns.Id.Eq(ownerMine))
+                .Fetch(CompRefEnumScopedOwnerAssociations.Target);
+
+            var loaded = api == SessionApi.Async ? await visible.ListAsync() : visible.List();
+
+            await Assert.That(loaded).Count().IsEqualTo(1);
+            await Assert.That(loaded[0].Target.Target.Note).IsEqualTo("Mine");
+
+            statements.Clear();
+
+            var mixed = stateless
+                .Query<CompRefEnumScopedOwner>()
+                .Where(
+                    Restrictions.Or(
+                        CompRefEnumScopedOwnerColumns.Id.Eq(ownerMine),
+                        CompRefEnumScopedOwnerColumns.Id.Eq(ownerLeak)
+                    )
+                )
+                .Fetch(CompRefEnumScopedOwnerAssociations.Target);
+
+            await Assert
+                .That(async () => api == SessionApi.Async ? await mixed.ListAsync() : mixed.List())
+                .Throws<ObjectNotFoundException>()
+                .WithMessageContaining("visible to this session (tenant '")
+                .And.WithMessageContaining(mine.ToString())
+                .And.WithMessageContaining("Status = Active, Seq = 2");
+
+            await Assert
+                .That(statements.ExecutedCommands("SELECT")[1])
+                .Contains("SELECT \"v\".\"c0\"::\"comp_ref_enum_schema\".\"OrderStatus\"");
+
+            await Assert
+                .That(statements.ExecutedCommands("SELECT")[1])
+                .Contains("AND \"tenant_id\" = $3");
         }
     }
 

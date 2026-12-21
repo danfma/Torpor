@@ -122,7 +122,7 @@ internal sealed class KeyCollector : IParameterBinder
         string databaseType
     )
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
+        RequireDatabaseType(databaseType);
 
         if (_batch is CompositeKeyBatch { AllowDatabaseTypes: true } composite)
         {
@@ -142,12 +142,23 @@ internal sealed class KeyCollector : IParameterBinder
     /// <inheritdoc />
     public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType)
     {
+        RequireDatabaseType(databaseType);
+
         if (_batch is CompositeKeyBatch { AllowDatabaseTypes: true })
         {
             throw Abandon(MissingValue());
         }
 
         throw Abandon(DatabaseTyped());
+    }
+
+    private void RequireDatabaseType(string databaseType)
+    {
+        if (string.IsNullOrWhiteSpace(databaseType))
+        {
+            _batch?.Abandon();
+            ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
+        }
     }
 
     /// <summary>Drops the key being collected before its refusal is thrown, so the batch keeps whole keys only.</summary>
