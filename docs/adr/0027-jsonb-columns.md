@@ -123,8 +123,9 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    `IEquatable<JsonbSnapshot>`, `==`, `!=`, and `GetHashCode` with byte-for-byte UTF-8 equality
    (`default == default` is `true`, `new JsonbSnapshot([]) != default`). Re-entrancy is safe: taking
    the `[ThreadStatic]` scratch clears the slot into a local, so a nested `JsonConverter` allocates
-   a fresh writer without corrupting the outer buffer, and returning resets and drops buffers larger
-   than 64 KiB (`64 * 1024` bytes) so oversized documents are never pinned per thread.
+   a fresh writer without corrupting the outer buffer, and returning disposes (without retaining)
+   buffers larger than 64 KiB (`64 * 1024` bytes) so oversized documents are never pinned per
+   thread.
    Cost: on a clean flush or `IsDirty()`, zero heap allocations per document (one UTF-8
    serialization into the thread buffer) when the document fits in 64 KiB and `JsonWriterOptions`
    stays unchanged; alternating `JsonWriterOptions` reallocates `Utf8JsonWriter`, documents larger

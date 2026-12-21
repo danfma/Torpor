@@ -101,15 +101,16 @@ for `index = 10..99` (`"Document 10"`) at `revision = 1`:
 - Head UTF-8 `byte[]` snapshot at `revision = 1`: `(24 + 392 + 7) & ~7 = 416 B` (`−392 B`) for
   `index = 0..9`, and `(24 + 393 + 7) & ~7 = 424 B` (`−384 B`) for `index = 10..99`.
 - Head dirty check (`Matches` / `MatchesOrNull`): `0 B` (`−808 B` at `revision = 1`, `−816 B` once
-  mutated `revision >= 10` pushes `index = 10..99` to `394 B` or `revision >= 1000` pushes
-  `index = 0..9` to `395 B`).
+  `revision >= 10` pushes `index = 10..99` to `394 B` or `revision >= 100` pushes `index = 0..9`
+  to `394 B`).
 - `LoadAndCleanFlushWithJsonb` savings: `1,200 B` at `N=1`, `12,000 B` at `N=10`, and
   `10 * 1,200 + 90 * 1,192 = 119,280 B` theoretical (`119,281 B` measured) at `N=100`.
-- `LoadMutateAndFlushWithJsonb` savings (mutated `revision >= 10` gives `392`/`384 B` initial
-  capture + `816 B` check + `392 B` recapture): `1,600 B` measured at `N=1`; `16,816 B` measured
-  at `N=10` (`10 * 1,600 + 816`, because `Session.ProfileOf` calls `HasNext()` on entity 1 when
-  `N > 1`, running one extra `Changes` check); `160,762 B` measured at `N=100` (`160,096 B`
-  theoretical plus `~666 B` GC/Npgsql variance across rounds).
+- `LoadMutateAndFlushWithJsonb` savings (in steady state after warmup/pilot, loaded and mutated
+  rows have `revision >= 100`, giving `392 B` initial capture + `816 B` check + `392 B`
+  recapture = `1,600 B` per entity): `1,600 B` measured at `N=1`; `16,816 B` measured at `N=10`
+  (`10 * 1,600 + 816`, because `Session.ProfileOf` calls `HasNext()` on entity 1 when `N > 1`,
+  running one extra `Changes` check); `160,762 B` measured at `N=100` (`160,816 B` theoretical,
+  within 54 B BDN rounding over 64 operations).
 
 ## Design note
 

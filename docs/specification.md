@@ -726,7 +726,7 @@ corresponding feature is implemented.
    - **Dirty checking.** The snapshot keeps the serialized UTF-8 bytes in `JsonbSnapshot`,
      compared byte-for-byte at flush via a pooled per-thread writer (`0 B` allocated up to 64 KiB),
      so an in-place edit is written and a reverted one is not. Avoiding serialization itself at
-     every flush remains open in issue #97.
+     every flush is outside #97 and remains open if ever needed.
    - **Use cases:**
      - collections of value objects instead of a child table;
      - polymorphism via `[JsonDerivedType]`;
