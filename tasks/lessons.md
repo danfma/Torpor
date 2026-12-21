@@ -1,5 +1,18 @@
 # Lessons
 
+## 2026-12-21 — Size cloud test sandboxes at medium and reuse across rounds
+
+Creating and deleting throwaway `large` (8 vCPU / 16 GiB) sandboxes for every
+`scripts/test-cloud.sh` run paid ~1-2 min of cold apt/.NET bootstrap for ~1 min of tests and
+risked wasting compute when left running between rounds.
+
+**Rules:**
+- Default `scripts/test-cloud.sh` to `--size medium` (4 vCPU / 8 GiB); keep `--size large` for
+  `scripts/run-benchmarks-cloud.sh` runs (never mix sandbox sizes or compare across sandboxes).
+- Pass `--reuse NAME` across consecutive test rounds so the sandbox suspends (`sbx --cloud stop`)
+  between runs, preserves SDK/NuGet/Docker images under the same ID, and skips redundant installs.
+- Remove the reusable sandbox (`sbx --cloud rm --force NAME`) once the wave or task is finished.
+
 ## 2026-12-07 — Validate the dependency actually resolved, and memoize only success
 
 The third Phase 6 review found that snapshotting resolver descriptors protected validation but not
