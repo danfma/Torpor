@@ -109,10 +109,37 @@ public sealed class RuntimeContractTests
         var persistence = output.GetTypeByMetadataName("Shop.Persistence.OrderPersistence")!;
         var contract = persistence.AllInterfaces.Single();
 
+        string[] tphDefaultMembers =
+        [
+            "ConcreteTypeCount",
+            "get_ConcreteTypeCount",
+            "TypeTagOf",
+            "UpdatableColumnsFor",
+            "BindInsertFor",
+            "IsInstanceOfTag",
+            "SupportsUpdateSlicesFor",
+            "BindUpdateSlicesFor",
+        ];
+
+        var inheritedDefaults = contract
+            .GetMembers()
+            .Where(member =>
+                persistence.FindImplementationForInterfaceMember(member) is not { } implementation
+                || !SymbolEqualityComparer.Default.Equals(
+                    implementation.ContainingType,
+                    persistence
+                )
+            )
+            .ToList();
+
         var explicitMembers = contract
             .GetMembers()
             .Select(persistence.FindImplementationForInterfaceMember)
-            .Count(implementation => IsExplicit(implementation));
+            .Where(implementation =>
+                implementation is not null
+                && SymbolEqualityComparer.Default.Equals(implementation.ContainingType, persistence)
+            )
+            .Count(IsExplicit);
 
         var publicMembers = persistence
             .GetMembers()
@@ -126,7 +153,19 @@ public sealed class RuntimeContractTests
             .That(contract.ToDisplayString())
             .StartsWith("Torpor.Sessions.IEntityPersistence<");
 
-        await Assert.That(explicitMembers).IsEqualTo(contract.GetMembers().Length);
+        await Assert
+            .That(
+                inheritedDefaults.All(member =>
+                    member.IsVirtual && tphDefaultMembers.Contains(member.Name)
+                )
+            )
+            .IsTrue();
+
+        await Assert.That(inheritedDefaults.Count).IsEqualTo(tphDefaultMembers.Length);
+
+        await Assert
+            .That(explicitMembers)
+            .IsEqualTo(contract.GetMembers().Length - inheritedDefaults.Count);
         await Assert.That(publicMembers).IsEmpty();
 
         await Assert
