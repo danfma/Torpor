@@ -69,6 +69,16 @@ internal abstract class EntityModel
                 );
             }
         }
+
+        foreach (var edge in associations.ElementCollections)
+        {
+            if (edge.OwnerType != entityType)
+            {
+                throw new InvalidOperationException(
+                    $"The element collection '{edge.Collection}' of entity '{entityName}' belongs to '{edge.OwnerType}', not '{entityType}'."
+                );
+            }
+        }
     }
 
     /// <summary>The entity type; the references of other models name their targets by it.</summary>
