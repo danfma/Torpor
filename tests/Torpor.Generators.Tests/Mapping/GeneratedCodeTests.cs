@@ -91,6 +91,38 @@ public sealed class GeneratedCodeTests
     }
 
     [Test]
+    public async Task ConverterWithIEnumerableProviderTypeDisablesUpdateSlices()
+    {
+        const string converter = """
+            namespace Shop.Persistence;
+
+            public sealed class ItemsConverter
+                : Torpor.Conversion.IValueConverter<string, System.Collections.IEnumerable>
+            {
+                public static System.Collections.IEnumerable ToProvider(string value) => value;
+
+                public static string FromProvider(System.Collections.IEnumerable value) =>
+                    value.ToString() ?? string.Empty;
+            }
+            """;
+
+        const string body = """
+            Table("orders");
+            Id<Guid>("_id");
+            Field<string>("_notes").ConvertedBy<ItemsConverter, System.Collections.IEnumerable>();
+            """;
+
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body), converter);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
+        var generated = string.Join("\n", run.GeneratedTrees.Select(tree => tree.ToString()));
+
+        await Assert.That(generated).DoesNotContain("SupportsUpdateSlices => true");
+    }
+
+    [Test]
     public async Task InstanceConverterOnNullableValueTypeFieldRaisesConstraintError()
     {
         const string body = """

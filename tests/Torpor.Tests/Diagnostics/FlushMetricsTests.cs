@@ -104,6 +104,68 @@ public sealed class FlushMetricsTests
     }
 
     [Test]
+    public async Task SessionObservationCancelReversesSingleAndBatchFlushCountsWhenOnlyMetricsListen()
+    {
+        using var meter = new MeasurementCapture();
+        var observation = new SessionObservation(StatementObserver.Off);
+        var driver = new Torpor.Tests.Sessions.Fakes.ScriptedDriver { SupportsBatches = true };
+        using var connection = new Torpor.Tests.Sessions.Fakes.ScriptedConnection(driver);
+        using var keptCommand = connection.CreateCommand();
+        using var canceledCommand = connection.CreateCommand();
+        using var canceledBatch = connection.CreateBatch();
+
+        canceledBatch.BatchCommands.Add(canceledBatch.CreateBatchCommand());
+        canceledBatch.BatchCommands.Add(canceledBatch.CreateBatchCommand());
+        canceledBatch.BatchCommands.Add(canceledBatch.CreateBatchCommand());
+
+        observation.BeginFlush();
+        observation.Begin(keptCommand, inTransaction: true);
+        observation.EndAffected(1, inTransaction: true);
+        observation.Begin(canceledCommand, inTransaction: true);
+        observation.Cancel();
+        observation.Begin(canceledBatch, inTransaction: true);
+        observation.Cancel();
+        observation.EndFlush(trackedEntities: 1, failure: null);
+
+        await Assert
+            .That(meter.Of(TorporDiagnostics.FlushStatementsInstrument))
+            .IsEquivalentTo(new long[] { 1 }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task SessionObservationCancelReversesCountEvenAfterAnAbandonedStatement()
+    {
+        using var meter = new MeasurementCapture();
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == TorporDiagnostics.ActivitySourceName,
+            Sample = (ref _) => System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
+        };
+
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+
+        var observation = new SessionObservation(StatementObserver.Off);
+        var driver = new Torpor.Tests.Sessions.Fakes.ScriptedDriver { SupportsBatches = true };
+        using var connection = new Torpor.Tests.Sessions.Fakes.ScriptedConnection(driver);
+        using var abandonedCommand = connection.CreateCommand();
+        using var canceledBatch = connection.CreateBatch();
+
+        canceledBatch.BatchCommands.Add(canceledBatch.CreateBatchCommand());
+        canceledBatch.BatchCommands.Add(canceledBatch.CreateBatchCommand());
+        canceledBatch.BatchCommands.Add(canceledBatch.CreateBatchCommand());
+
+        observation.BeginFlush();
+        observation.Begin(abandonedCommand, inTransaction: true);
+        observation.Begin(canceledBatch, inTransaction: true);
+        observation.Cancel();
+        observation.EndFlush(trackedEntities: 1, failure: null);
+
+        await Assert
+            .That(meter.Of(TorporDiagnostics.FlushStatementsInstrument))
+            .IsEquivalentTo(new long[] { 1 }, CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task AStaleLockOfALoadedEntityIsCounted()
     {
         using var meter = new MeasurementCapture();

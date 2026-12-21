@@ -618,7 +618,9 @@ internal sealed record MappedColumn(
     ColumnConversion? Conversion,
     TypedGetter Getter,
     bool ValueIsPublic,
-    bool ProviderIsText
+    bool ProviderIsText,
+    bool ProviderIsReference = false,
+    bool SupportsColumnSlice = true
 )
 {
     /// <summary>The type exchanged with the provider: read from the reader and bound as a parameter.</summary>

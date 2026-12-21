@@ -90,6 +90,7 @@ public sealed class PublicSyntaxContractTests
         "ISqlDialect.abstract Void Write(ParameterReference, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(SelectStatement, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(UpdateStatement, SqlTextWriter)",
+        "IColumnArrayUpdateDialect.abstract Void Write(ColumnArrayUpdateStatement, SqlTextWriter)",
         "InsertStatement.ReadOnlySpan<ColumnReference> Columns { get; }",
         "InsertStatement.ReadOnlySpan<SqlExpression> Values { get; }",
         "InsertStatement.TableName Table { get; }",
@@ -108,6 +109,7 @@ public sealed class PublicSyntaxContractTests
         "PostgreSqlDialect.Void Write(ParameterReference, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(SelectStatement, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(UpdateStatement, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(ColumnArrayUpdateStatement, SqlTextWriter)",
         "PostgreSqlDialect.static PostgreSqlDialect Instance { get; }",
         "SelectStatement.ReadOnlySpan<ColumnReference> Columns { get; }",
         "SelectStatement.SqlExpression? Where { get; }",
@@ -129,6 +131,23 @@ public sealed class PublicSyntaxContractTests
         "UpdateStatement.override Void Accept(SqlTextWriter)",
         "UpdateStatement.ReadOnlySpan<ColumnReference> Returning { get; }",
         "UpdateStatement.static UpdateStatement Of(TableName, ReadOnlySpan<Assignment>, SqlExpression, ReadOnlySpan<ColumnReference>)",
+        "ColumnArrayUpdateColumn.Boolean Equals(ColumnArrayUpdateColumn)",
+        "ColumnArrayUpdateColumn.ColumnReference Column { get; }",
+        "ColumnArrayUpdateColumn.Nullable<> DatabaseType { get; }",
+        "ColumnArrayUpdateColumn.override Boolean Equals(Object)",
+        "ColumnArrayUpdateColumn.override Int32 GetHashCode()",
+        "ColumnArrayUpdateColumn.override String ToString()",
+        "ColumnArrayUpdateColumn.static ColumnArrayUpdateColumn Of(ColumnReference, Nullable<>)",
+        "ColumnArrayUpdateStatement.Boolean ReturnsVersion { get; }",
+        "ColumnArrayUpdateStatement.ColumnReference? NextVersionColumn { get; }",
+        "ColumnArrayUpdateStatement.ColumnReference? TenantColumn { get; }",
+        "ColumnArrayUpdateStatement.ColumnReference? TouchedKeyColumn { get; }",
+        "ColumnArrayUpdateStatement.ColumnReference? VersionColumn { get; }",
+        "ColumnArrayUpdateStatement.ReadOnlySpan<ColumnArrayUpdateColumn> Assignments { get; }",
+        "ColumnArrayUpdateStatement.ReadOnlySpan<ColumnArrayUpdateColumn> Keys { get; }",
+        "ColumnArrayUpdateStatement.TableName Table { get; }",
+        "ColumnArrayUpdateStatement.override Void Accept(SqlTextWriter)",
+        "ColumnArrayUpdateStatement.static ColumnArrayUpdateStatement Of(TableName, ReadOnlySpan<ColumnArrayUpdateColumn>, ReadOnlySpan<ColumnArrayUpdateColumn>, ColumnReference?, ColumnReference?, ColumnReference?, ColumnReference?, Boolean)",
     ];
 
     /// <summary>The lock nodes (ADR-0020, Decision 6): one per clause a lock mode offers.</summary>
@@ -145,9 +164,9 @@ public sealed class PublicSyntaxContractTests
         await Assert
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
-                "AddEnumCheckConstraintStatement, AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
+                "AddEnumCheckConstraintStatement, AscendingOrder, Assignment, ColumnArrayUpdateColumn, ColumnArrayUpdateStatement, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
                     + "DeleteStatement, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
-                    + "ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
+                    + "IColumnArrayUpdateDialect, ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
                     + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, "
                     + "SelectStatement, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, TextEnumCheck, UpdateLock, "
                     + "UpdateLockNoWait, UpdateStatement"
@@ -193,8 +212,10 @@ public sealed class PublicSyntaxContractTests
             .Select(type => type.Name)
             .Order(StringComparer.Ordinal);
 
-        var writes = typeof(ISqlDialect)
-            .GetMethods()
+        var dialectInterfaces = new[] { typeof(ISqlDialect), typeof(IColumnArrayUpdateDialect) };
+
+        var writes = dialectInterfaces
+            .SelectMany(dialect => dialect.GetMethods())
             .Where(method => method.Name == nameof(ISqlDialect.Write))
             .ToArray();
 
@@ -210,7 +231,11 @@ public sealed class PublicSyntaxContractTests
         await Assert.That(written.Count()).IsEqualTo(writes.Length);
 
         await Assert
-            .That(typeof(ISqlDialect).GetMethods().All(method => method.IsAbstract))
+            .That(
+                dialectInterfaces
+                    .SelectMany(dialect => dialect.GetMethods())
+                    .All(method => method.IsAbstract)
+            )
             .IsTrue();
     }
 

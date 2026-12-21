@@ -58,7 +58,7 @@ internal static class ColumnBinding
     private static string Bound(MappedColumn column, string value) =>
         column.BindValue(column.ToProviderValue(value));
 
-    private static string NullFieldError(MappedColumn column, string table)
+    internal static string NullFieldError(MappedColumn column, string table)
     {
         var message =
             $"Column {column.ColumnName} of {table} cannot be written: {column.Description} is null but not nullable";
