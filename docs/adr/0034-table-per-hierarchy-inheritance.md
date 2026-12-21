@@ -1,0 +1,826 @@
+# ADR-0034: Table-per-hierarchy inheritance
+
+- **Status:** Proposed (R2 — revised after R1 review)
+- **Date:** 2026-12-21
+- **Issue:** [#93](https://github.com/danfma/torpor/issues/93) (milestone `Mapping breadth`)
+- **Diagnostics:** `TORP0150` to `TORP0169` (reserved; `TORP0150`–`TORP0165` assigned in this ADR,
+  `TORP0166`–`TORP0169` held spare; none exists in the repository at `72d3fbb`)
+- **Builds on:**
+  [ADR-0001](0001-aot-member-access.md) (Native AOT member access),
+  [ADR-0002](0002-mapping-dsl.md) (static mapping DSL),
+  [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (dialect, binding and contract),
+  [ADR-0006](0006-query-runtime-contract.md) (native SQL and neutral AST),
+  [ADR-0007](0007-session-delete.md) (delete and flush ordering),
+  [ADR-0008](0008-many-to-one.md) (many-to-one associations),
+  [ADR-0009](0009-one-to-many.md) (one-to-many collections),
+  [ADR-0010](0010-optimistic-concurrency.md) (version columns),
+  [ADR-0011](0011-criteria-queries.md) (typed criteria queries),
+  [ADR-0013](0013-multi-tenancy.md) (multi-tenancy),
+  [ADR-0016](0016-database-generated-version.md) (`xmin` versions),
+  [ADR-0017](0017-fetch-strategies.md) (batched loading and `Fetch`),
+  [ADR-0019](0019-unidirectional-one-to-many.md) (key-owning collections),
+  [ADR-0021](0021-enum-mappings.md) (enum storage and DDL),
+  [ADR-0022](0022-explicit-reference-state.md) (explicit `Reference<T, TId>`),
+  [ADR-0023](0023-session-context-and-repositories.md) (`SessionContext`, `[Aggregate]`, `[Sql]`),
+  [ADR-0024](0024-owner-version-on-collection-change.md) (owner version guards),
+  [ADR-0026](0026-composite-keys.md) (composite keys),
+  [ADR-0027](0027-jsonb-columns.md) (`jsonb` columns),
+  [ADR-0029](0029-schema-validation.md) (schema validation),
+  [ADR-0031](0031-evict-clear-contains.md) (`Evict`, `Clear`, `Contains`),
+  [ADR-0032](0032-read-only-entities.md) (read-only entities and `Mutable(false)`),
+  [ADR-0033](0033-stateless-session.md) (stateless session and slice `#142` `unnest` updates).
+- **Evidence:** the code at `72d3fbb` (`origin/main` on branch `docs/93-tph-inheritance-adr`).
+  NHibernate behaviour mentioned below is **documented** from NHibernate mapping-by-code unless
+  explicitly marked **to be pinned** by Slice 0 reference tests in
+  `tests/Torpor.Reference.NHibernate/Inheritance/`.
+
+## Context
+
+Torpor today maps every entity as a flat, single-class table. Inherited members can be reused on
+one concrete class through `DeclaredOn<TBase>()`, as documented in
+`src/Torpor/Mapping/ClassMapping.cs:L96-L103` and implemented in
+`src/Torpor.Generators/Mapping/Reading/MappingReader.cs:L1718-L1762`, but there is no
+polymorphic mapping: a session cannot store `CardPayment` and `WirePayment` in one `payments`
+table, hydrate the right runtime subtype from a discriminator column, or query `Payment`
+polymorphically.
+
+The current architecture at `72d3fbb` encodes the single-class assumption in ten places:
+
+1. **Generator reading and emission.** `MappingGenerator`
+   (`src/Torpor.Generators/MappingGenerator.cs:L13-L23`) composes `MappingPipeline` and
+   `ContextPipeline`. `MappingPipeline.Register`
+   (`src/Torpor.Generators/Mapping/MappingPipeline.cs:L49-L166`) and
+   `MappingPipeline.IsMappingCandidate` (`MappingPipeline.cs:L259-L264`, also called by
+   `MappedFields.Candidates` at `src/Torpor.Generators/Mapping/MappedFields.cs:L128-L133`) read
+   only `ClassMapping<TEntity>` candidates, require `Table` and `Id` on every mapping
+   (`src/Torpor.Generators/Mapping/Reading/MappingReader.cs:L122-L137`), store a flat
+   value-equal `EntityMap` (`src/Torpor.Generators/Mapping/EntityMap.cs:L22-L38`), and emit one
+   `<Stem>Snapshot` / `<Stem>Persistence` pair
+   (`src/Torpor.Generators/Mapping/Emission/PersistenceEmitter.cs:L16-L119`), one
+   `<Stem>Columns` class (`src/Torpor.Generators/Mapping/Emission/ColumnsEmitter.cs:L7-L132`), and
+   one `TorporMappings` registry
+   (`src/Torpor.Generators/Mapping/Emission/MappingRegistryEmitter.cs:L23-L120`).
+   `MappingDiagnostics` (`src/Torpor.Generators/Mapping/Reading/MappingDiagnostics.cs:L693-L710`)
+   currently ends at `TORP0136`; ADR-0033 reserved `TORP0140`–`TORP0144`.
+   `TorporNames.IsClassMapping` (`src/Torpor.Generators/Mapping/Reading/TorporNames.cs:L98-L99`)
+   recognizes only ``ClassMapping`1``.
+2. **Catalog, slots and shapes.** `EntitySlot<TEntity>`
+   (`src/Torpor/Sessions/EntitySlot.cs:L14-L18`) assigns one process-global array index per CLR
+   type. `MappingCatalog.Add<TPersistence, TEntity, TId, TSnapshot>`
+   (`src/Torpor/Sessions/MappingCatalog.cs:L198-L223`) stores one `EntityModel` per slot.
+   `CompiledCatalog` (`src/Torpor/Sessions/CompiledCatalog.cs:L23-L48`, `L316-L324`, `L364-L400`)
+   assumes one `CompiledEntity` per slot. `EntityShape` (`src/Torpor/Sql/EntityShape.cs:L18-L45`,
+   `L98`) describes one table, one ordered column array, one key, one optional version, one
+   optional tenant and at most one `OwnerKeyColumns`.
+3. **Statements and updates.** `EntityStatements`
+   (`src/Torpor/Sessions/EntityStatements.cs:L27-L145`, `L202-L209`, `L244-L261`) renders one
+   `SelectById`, one `Insert`, one `Delete`, one `FullUpdate` (excluding key, version and tenant
+   via `UpdatableColumnsOf`), on-demand `SelectByIdLocked`, and up to `MaxCachedUpdates = 64`
+   partial `UPDATE` texts. `EntityStatementSyntax.ValidateUpdatableOrdinal`
+   (`src/Torpor/Sql/Syntax/EntityStatementSyntax.cs:L204`, `L271`, `L313-L346`) guards key,
+   version and tenant ordinals only.
+4. **Identity map and tracker.** `EntityTrackers`
+   (`src/Torpor/Sessions/Tracking/EntityTrackers.cs:L17-L78`) indexes `_bySlot` directly by
+   `EntitySlot<TEntity>.Index`, creating an independent `EntityTracker` and
+   `EntityEntryTable<TEntity, TId, TSnapshot>`
+   (`src/Torpor/Sessions/Tracking/EntityEntryTable.cs:L21-L65`) per CLR type. If `Payment` and
+   `CardPayment` got separate entry tables, loading the same row through both would create two
+   tracked instances for one row and break unit-of-work identity.
+5. **Session entry points.** `Session.Get`, `Session.Add`, `Session.Delete`, `Session.Contains`,
+   `Session.Evict`, `Session.IsReadOnly`, `Session.SetReadOnly`, and `Session.Query`
+   (`src/Torpor/Sessions/Session.cs:L195-L215`, `L230-L265`, `L494-L556`, `L758-L767`) call
+   `_trackers.For<TEntity>()` or `_trackers.ExistingFor<TEntity>()`. `Session.Clear`
+   (`src/Torpor/Sessions/Session.cs:L558-L567`) calls `_trackers.Clear()`, which walks
+   `_flushOrder`. `EntityTracker.ReadOnly.cs`
+   (`src/Torpor/Sessions/Tracking/EntityTracker.ReadOnly.cs:L84-L100`, `L162-L212`) and
+   `EntityTracker.Evict` (`src/Torpor/Sessions/Tracking/EntityTracker.cs:L1175-L1201`) operate
+   on one tracker's entry table.
+6. **Stateless session and `unnest` updates.** `StatelessSession`
+   (`src/Torpor/Sessions/Stateless/StatelessSession.cs:L175-L268`) writes directly via
+   `StatelessWrites<TEntity, ...>`
+   (`src/Torpor/Sessions/Stateless/StatelessWritesOfEntity.cs:L21-L100`, `L361-L378`). Slice 8
+   (`#142`) of ADR-0033 added `IEntityPersistence.SupportsUpdateSlices` and `BindUpdateSlices`
+   (`src/Torpor/Sessions/IEntityPersistence.cs:L183-L207`), emitted once per mapping
+   (`src/Torpor.Generators/Mapping/Emission/PersistenceEmitter.cs:L1211-L1242`) and executed via
+   `ColumnArrayUpdateStatement` (`src/Torpor/Sql/Syntax/ColumnArrayUpdateStatement.cs:L19-L65`)
+   and `ColumnArrayUpdateExecution`
+   (`src/Torpor/Sessions/Stateless/ColumnArrayUpdateExecution.cs:L35-L100`).
+   `StatelessWriteSender.TryColumnArrayUpdate`
+   (`src/Torpor/Sessions/Stateless/StatelessWriteSender.cs:L272-L297`) requires `Count >= 2`.
+   A single `ColumnArrayFullUpdate` SQL cannot update mixed concrete subtypes without overwriting
+   sibling columns or mismatching slice layouts.
+7. **Criteria and native SQL.** `CriteriaDefinition<TEntity>`
+   (`src/Torpor/Sessions/Queries/Criteria/CriteriaDefinition.cs:L11-L55`),
+   `CriteriaCommandShape` (`src/Torpor/Sessions/Queries/Criteria/CriteriaCommandShape.cs:L12-L36`),
+   `CriteriaRenderContext` (`src/Torpor/Sessions/Queries/Criteria/CriteriaRenderContext.cs:L9-L45`),
+   `CriteriaCommandBuilder.Fill`
+   (`src/Torpor/Sessions/Queries/Criteria/CriteriaCommandBuilder.cs:L119-L143`), and
+   `SelectShape<TEntity>` (`src/Torpor/Sessions/Queries/Criteria/SelectShape.cs:L11-L40`) select
+   every column of `EntityShape` with no discriminator predicate. `Column<TEntity, TValue>`
+   (`src/Torpor/Sessions/Queries/Criteria/Column.cs:L13-L35`), `Association<TEntity>`
+   (`src/Torpor/Sessions/Associations/Association.cs:L13-L53`), and `IdentifierCriteria.Eq`
+   (`src/Torpor/Sessions/Queries/Criteria/IdentifierCriteria.cs:L27-L32`) are invariant in
+   `TEntity`. `Criterion.ValidateShape`
+   (`src/Torpor/Sessions/Queries/Criteria/Criterion.cs:L19-L25`)
+   and `Order.Validate` (`src/Torpor/Sessions/Queries/Criteria/Order.cs:L23`) require
+   `ReferenceEquals(owner, shape)`. `SqlQuery.AddEntity<TEntity>`
+   (`src/Torpor/Sessions/Queries/SqlQuery.cs:L110-L139`) and `SqlEntityQuery<TEntity, TRows>`
+   (`src/Torpor/Sessions/Queries/SqlEntityQuery.cs:L28-L55`) bind rows directly through one
+   entity's tracker or untracked row reader.
+8. **Associations and guards.** `FlushRanks`
+   (`src/Torpor/Sessions/Tracking/FlushRanks.cs:L17-L78`) and `CollectionEdges`
+   (`src/Torpor/Sessions/Associations/CollectionEdges.cs:L25-L60`, `L93-L213`, `L316-L329`) key
+   lookup dictionaries by exact `EntityModel.EntityType`. `ReferenceFetch`
+   (`src/Torpor/Sessions/Loading/ReferenceFetch.cs:L21-L55`) reads targets through
+   `_scope.Targets.Read<TTarget, TId>`. `CollectionFetch<TChild>.TryAddOwner`
+   (`src/Torpor/Sessions/Loading/CollectionFetchOfT.cs:L113-L126`) reads the owner's collection
+   field directly. `SessionCollectionLoader`
+   (`src/Torpor/Sessions/Loading/SessionCollectionLoader.cs:L19-L55`) loads children via
+   `CollectionSelects` / `CollectionArraySelects` with no discriminator filter. `OwnerGuards`
+   (`src/Torpor/Sessions/Tracking/OwnerGuards.cs:L18-L60`) tracks `VersionDue` on one entry table.
+9. **Multi-tenancy and schema validation.** `ColumnOwnership`
+   (`src/Torpor/Sessions/Tracking/EntityOwnership.cs:L50-L98`) verifies the tenant column before
+   reading the key, and `SessionOpeningPolicy`
+   (`src/Torpor/Sessions/MultiTenancy/SessionOpeningPolicy.cs:L35-L55`) routes one provider per
+   database. `CompiledCatalog.ExpectedTables`
+   (`src/Torpor/Sessions/CompiledCatalog.cs:L118-L202`) marks every shape column with
+   `ComparesNullability: true`, and `SchemaComparer.CompareColumn`
+   (`src/Torpor/Sql/Schema/SchemaComparer.cs:L278-L299`) flags both `ColumnAllowsNull` and
+   `ColumnRejectsNull` symmetrically. Under TPH, a non-nullable C# member on a subclass maps to a
+   database column that **must** accept `NULL` for rows of sibling types.
+10. **Session contexts.** `AggregateAttribute`
+    (`src/Torpor/Contexts/AggregateAttribute.cs:L12-L29`),
+    `AggregateRules` (`src/Torpor.Generators/Contexts/Binding/AggregateRules.cs:L13-L70`),
+    `KnownEntity.Of` (`src/Torpor.Generators/Contexts/KnownEntity.cs:L12-L13`),
+    `ContextEntity.Of` (`src/Torpor.Generators/Contexts/ContextEntity.cs:L55-L81`),
+    `RepositoryForwarders.Of`
+    (`src/Torpor.Generators/Contexts/Binding/RepositoryForwarders.cs:L20-L99`),
+    `ContextBinder.BindRepository`
+    (`src/Torpor.Generators/Contexts/Binding/ContextBinder.cs:L123-L148`), and `BoundRepository`
+    (`src/Torpor.Generators/Contexts/Binding/BoundRepository.cs:L14-L41`) derive everything
+    strictly from `EntityMap`.
+
+This ADR specifies **table-per-hierarchy (TPH)** inheritance — NHibernate's single-table
+`ClassMapping<T>` + `Discriminator` + `SubclassMapping<T>` strategy — with zero runtime
+reflection, full Native AOT support, a single identity map per hierarchy root, and clean
+composition with every existing ADR listed above.
+
+## Decisions
+
+### 1. Mapping DSL: `Discriminator`, `DiscriminatorValue`, and `SubclassMapping<TSub>`
+
+#### 1.1 Evaluating `SubclassMapping<TSub>` vs inline `Subclass<TSub>(...)`
+
+| Criterion | Separate `SubclassMapping<TSub>` (chosen) | Inline `Subclass<TSub>(...)` in `ClassMapping<TRoot>` |
+|---|---|---|
+| NHibernate familiarity | Exact match to NHibernate mapping-by-code `SubclassMapping<T>` | Departs from NHibernate's class-per-entity mapping style |
+| Incremental Roslyn caching | Editing one subtype re-reads only that subtype's syntax node in `ReadMappings`; unchanged siblings stay cached (`MappingPipeline.cs:L52-L60`) | Editing any subtype invalidates the entire root mapping and re-reads every subtype |
+| Generator pipeline fit | Mirrors `ReferenceResolver.Resolve` (`MappingPipeline.cs:L62-L98`): read independently, then join in one deterministic `ResolveHierarchies` step | Simpler read step, no cross-file join needed |
+| Source organization | Subtypes live in cohesive, small files alongside or separate from the root mapping | Wide hierarchies bloat one constructor body |
+| Native AOT / closure | Closed at compile time within the **same assembly** as `ClassMapping<TRoot>` | Closed at compile time within one file |
+
+**Decision:** Use **separate `SubclassMapping<TSub>`** classes, matching NHibernate
+mapping-by-code. All mappings of a hierarchy must reside in the **same mapping assembly** as
+`ClassMapping<TRoot>`, because the generated root persistence compiles a closed discriminator
+`switch` with zero reflection. Cross-assembly subclassing is rejected (`TORP0153`).
+
+#### 1.2 Root and subclass syntax
+
+```csharp
+public sealed class PaymentMapping : ClassMapping<Payment>
+{
+    public PaymentMapping()
+    {
+        Schema("billing");
+        Table("payments");
+        Id<PaymentId>("_id").Column("id").ConvertedBy<PaymentIdConverter, Guid>();
+        Discriminator<PaymentKind>("payment_kind").AsString(EnumNaming.SnakeCase);
+        Version<uint>("_xmin").Column("xmin").Generated(VersionGeneration.Always);
+        TenantId<TenantId>("_tenantId").ConvertedBy<TenantIdConverter, Guid>();
+        Property(p => p.Amount);
+        // Required whenever Payment is concrete (even with zero subclasses):
+        // DiscriminatorValue(PaymentKind.Generic);
+    }
+}
+
+public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+{
+    public CardPaymentMapping()
+    {
+        DiscriminatorValue(PaymentKind.Card);
+        Field<string>("_lastFour").Column("last_four");
+        ManyToOne<CardNetwork, CardNetworkId>("_network").Column("card_network_id");
+    }
+}
+
+public sealed class CreditCardPaymentMapping : SubclassMapping<CreditCardPayment>
+{
+    public CreditCardPaymentMapping()
+    {
+        DiscriminatorValue(PaymentKind.CreditCard);
+        Field<int>("_installments").Column("installments");
+    }
+}
+
+public sealed class WirePaymentMapping : SubclassMapping<WirePayment>
+{
+    public WirePaymentMapping()
+    {
+        DiscriminatorValue(PaymentKind.Wire);
+        Field<string>("_iban").Column("iban");
+    }
+}
+```
+
+- **Parent resolution without an extra type argument:** `SubclassMapping<TSub>` takes only
+  `TSub`, identical to NHibernate's `SubclassMapping<T>`. During `ResolveHierarchies`, the
+  generator walks `TSub.BaseType` across all mappings in the compilation to attach `TSub` to its
+  nearest mapped ancestor (`TParent`) and root (`TRoot`).
+  - Zero mapped `ClassMapping<TRoot>` ancestor: `TORP0150`.
+  - Root `ClassMapping<TRoot>` lacks `Discriminator`: `TORP0151`.
+  - An entity has both `ClassMapping<T>` and `SubclassMapping<T>`, or multiple
+    `SubclassMapping<T>`: `TORP0156`.
+  - A `SubclassMapping<TSub>` calls `Table`, `Schema`, `Id`, `ComponentAsId`, `Version`,
+    `TenantId`, `Mutable` or `Discriminator`: `TORP0157`. Those belong solely to the root.
+- **Cross-assembly detection (`TORP0153`):** when `ResolveHierarchies` finds no in-assembly
+  `ClassMapping<TRoot>` ancestor for `TSub` (and no rejected root matching an ancestor), it runs
+  a fallback lookup against the compilation's referenced assemblies via `CompilationProvider` to
+  check whether an ancestor type is mapped by a `ClassMapping<T>` in a referenced assembly. If
+  found, it emits `TORP0153` instead of `TORP0150`. Valid in-assembly hierarchies never run this
+  referenced-assembly scan.
+- **Pipeline ordering and rejected roots:** `MappingPipeline` runs
+  `ReadMappings -> ResolveHierarchies -> ResolveReferences`. Both
+  `MappingPipeline.IsMappingCandidate`
+  (`MappingPipeline.cs:L259-L264`) and `MappedFields.Candidates` (`MappedFields.cs:L128-L133`)
+  recognize `SubclassMapping` alongside `ClassMapping` so subclass mappings are discovered and
+  their backing fields participate in unused-field suppression. Like `rejected` in
+  `MappingPipeline.cs:L70-L78`, a rejected root `ClassMapping<TRoot>` stays in a `rejectedRoots`
+  set passed into `ResolveHierarchies`, suppressing cascading `TORP0150`/`TORP0151` on its
+  subclasses.
+- **Incremental caching equality:** `SubclassMap` is a value-equal record containing only
+  strings, primitives, enums, and `EquatableArray` — zero `Location` or Roslyn `ISymbol`
+  references. Editing `WirePaymentMapping` re-reads only `WirePaymentMapping` (siblings stay
+  cached in `ReadMappings`). Note that because canonical subtype ordering groups columns by
+  metadata name, adding or removing a column in `WirePaymentMapping` can shift ordinals of
+  later-ordered sibling subtypes and re-emit their `<SubStem>Columns`; editing the root
+  `PaymentMapping` re-emits every `<SubStem>Columns` because inherited columns are re-emitted on
+  each.
+- **Discriminator column is persistence-only (shadow column):** it is not mapped to a CLR field
+  or property on `TRoot`, holds no snapshot slot, and is never mutated. The CLR runtime type is
+  already the discriminator in memory; storing a second copy would risk disagreement (the same
+  principle as ADR-0022).
+- **Supported discriminator types (`TDisc`):** `string`, `int`, `char`, and enums stored via
+  ADR-0021 (`AsInteger()` default, `AsString(EnumNaming)` / custom names, and
+  `AsNativeEnum(typeName, ...)` reusing `EnumStorageReader`). Other types (`bool`, `Guid`,
+  `decimal`, `byte[]`, custom classes, etc.) are rejected (`TORP0152`). `DiscriminatorValue` must
+  be a compile-time constant assignable to `TDisc` (`TORP0160`), and unique among all concrete
+  types in the hierarchy (`TORP0161`).
+- **Abstract vs concrete, sealed vs unsealed:**
+  - **Abstract root** (`abstract class Payment`): must **not** call `DiscriminatorValue`
+    (`TORP0155`); cannot be inserted directly.
+  - **Concrete root with `Discriminator`** (`class Payment`, even with zero mapped subclasses):
+    **must** call `DiscriminatorValue` (`TORP0154`); may be unsealed and inserted directly.
+  - **Abstract intermediate** (`abstract class ElectronicPayment : Payment`): mapped with
+    `SubclassMapping<ElectronicPayment>`, must **not** call `DiscriminatorValue` (`TORP0155`).
+    Shared mapped columns/associations live here; `Query<ElectronicPayment>()` filters
+    `WHERE disc IN (<concrete descendant values>)`.
+  - **Concrete intermediate** (`class CardPayment : Payment` with `CreditCardPayment` deriving
+    from it): unsealed, **must** call `DiscriminatorValue` (`TORP0154`). May be inserted directly;
+    `Query<CardPayment>()` filters `WHERE disc IN ('card', 'credit_card')`.
+  - **Sealed leaf** (`sealed class WirePayment : Payment`): **must** call `DiscriminatorValue`
+    (`TORP0154`). `Query<WirePayment>()` filters `WHERE disc = 'wire'`.
+  - **Hierarchy with no concrete mapped type** (abstract root, zero concrete subclasses): rejected
+    (`TORP0162`).
+  - **Unmapped CLR subclasses:** allowed in C#, but passing an unmapped CLR subtype to `Add`,
+    `Delete`, `SetReadOnly`, `Insert`, `Update`, or `AttachLoaders` throws
+    `InvalidOperationException` via `TypeTagOf(entity)` rather than silently slicing it to its
+    base class.
+  - **Non-TPH unsealed entities:** unchanged. Existing flat `ClassMapping<T>` with no
+    `Discriminator` keeps working with `DeclaredOn<TBase>()`.
+- **Naming and duplicate members:** `SubclassMapping<TSub>` enforces the same `Mapping` suffix
+  (`TORP0011`), non-generic non-partial non-nested class rules, and parameterless constructor
+  rules as `ClassMapping<T>`. It emits `<SubStem>Columns.g.cs` and `<SubStem>Associations.g.cs`
+  (when associations exist), with no separate persistence or snapshot file. `TORP0008`
+  (`MappingDiagnostics.cs:L73-L80`) is checked **per inheritance chain** (root + ancestors +
+  `TSub`), so sibling subtypes may independently declare private `_code` fields mapped to
+  distinct columns (e.g. `card_code` vs `wire_code`).
+- **Mapping `Mutable(false)`:** declared on the root only (`ADR-0032`); applies to the entire
+  hierarchy (every subtype is immutable, keeps an empty snapshot, and refuses `SetReadOnly(false)`).
+- **Discriminator column naming:** `Discriminator<TDisc>("payment_kind")` requires an explicit
+  column name so SQL stays visible, matching `Column("...")`. It may not collide with any mapped
+  column (`TORP0158`).
+- **Duplicate columns across subclasses:** two sibling subclasses mapping the same physical column
+  name are rejected (`TORP0158`). Shared columns belong on the common ancestor mapping, keeping
+  `EntityShape` 1-to-1 with physical columns.
+
+### 2. Schema and nullability (ADR-0029)
+
+All classes in a hierarchy share the root's single `Schema` and `Table`.
+
+| Column origin | C# member nullability | Required database nullability | ADR-0029 check |
+|---|---|---|---|
+| Root (`TRoot`) | non-nullable | `NOT NULL` | `ColumnAllowsNull` if DB allows `NULL` |
+| Root (`TRoot`) | nullable | `NULL` allowed | `ColumnRejectsNull` if DB is `NOT NULL` |
+| Discriminator | persistence-only | `NOT NULL` | `ColumnAllowsNull` if DB allows `NULL` |
+| Subtype (`TSub`, incl. intermediate) | non-nullable | **`NULL` allowed** | `ColumnRejectsNull` if DB is `NOT NULL`; **`NULL` passes** |
+| Subtype (`TSub`, incl. intermediate) | nullable | `NULL` allowed | `ColumnRejectsNull` if DB is `NOT NULL`; `NULL` passes |
+
+Why subtype columns must be DB-nullable even when the C# field is non-nullable: inserting a
+`WirePayment` writes no value for `CardPayment.last_four`, so a `NOT NULL` constraint on
+`last_four` rejects every sibling `INSERT`.
+
+**Explicit layer decision (`PersistenceEmitter.cs:L301-L316` vs
+`CompiledCatalog.cs:L118-L202`):**
+
+- **Generated `ColumnDefinitions`** (`IEntityPersistence.ColumnDefinitions`) retain each C#
+  member's declared nullability (faithful to `ColumnDefinition.cs:L24`) and mark the
+  discriminator column `isNullable: false`.
+- **`CompiledCatalog.ExpectedTables()`** applies the relational TPH nullability contract using
+  `EntityShape.RootColumnCount` and `EntityShape.DiscriminatorOrdinal`:
+  - `ordinal < shape.RootColumnCount`: keep `definitions[ordinal]` unchanged
+    (`ComparesNullability: true`).
+  - `ordinal == shape.DiscriminatorOrdinal`: emit `definitions[ordinal].For(name, isNullable:
+    false)` (`ComparesNullability: true`).
+  - `ordinal > shape.DiscriminatorOrdinal`: emit `definitions[ordinal].For(name, isNullable:
+    true)` (`ColumnDefinition.cs:L90`, `ComparesNullability: true`).
+- Thus, a `NOT NULL` subtype column in PostgreSQL triggers `ColumnRejectsNull`, while a nullable
+  subtype column passes — **never** flagged as `ColumnAllowsNull`, even when the C# member on
+  `TSub` is non-nullable.
+- If a row whose discriminator matches `CardPayment` nevertheless contains SQL `NULL` in a
+  non-nullable `CardPayment` member, hydration throws `InvalidOperationException` immediately
+  (same runtime contract as any corrupt `NULL` in a non-nullable column today).
+- `UnmappedRequiredColumn` (`SchemaComparer.cs:L231-L241`) works automatically because the single
+  `ExpectedTable` holds the union of root, discriminator, and subtype columns.
+- Enum discriminators reuse `MappingCatalog.EnumColumns` and ADR-0021's `MissingEnumType`,
+  `EnumTypeLabels`, `MissingEnumConstraint` and `EnumConstraintValues` checks unchanged,
+  attached to the root table.
+- Optional PostgreSQL conditional constraints such as
+  `CHECK ((payment_kind <> 'card') OR (last_four IS NOT NULL))` are left to application
+  migrations and are not required or parsed by `ValidateSchemaAsync`.
+
+### 3. Hydration, writes, and Native AOT (zero reflection)
+
+The generator emits **one** `<RootStem>Persistence` implementing
+`IEntityPersistence<TRoot, TId, <RootStem>Snapshot>` (zero reflection, zero `Activator`, zero
+expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
+
+#### 3.1 Shape, type tags, and snapshot
+
+- **Public `EntityShape` additions:**
+  - `public int RootColumnCount { get; }` (equals `ColumnCount` for flat entities; equals `R` for
+    a TPH hierarchy).
+  - `public int DiscriminatorOrdinal { get; }` (`-1` for flat entities; equals `R` for a TPH
+    hierarchy).
+- **Shape column order:**
+  1. Root columns (identifier, tenant, version, root fields/components/references): `0 .. R-1`.
+  2. Discriminator column: `D = R`.
+  3. Subtype columns grouped by subtype in canonical metadata-name order: `D+1 .. N-1`.
+- **Type tags:** the generator assigns a `byte` constant `TypeTag` to each concrete mapped type
+  (`0` for concrete root or first concrete subclass, `1..K-1` for the rest; max 255 concrete
+  types per hierarchy, refused above that with `TORP0163`). `TypeTagOf(TRoot entity)` switches on
+  runtime type **most-derived first** (e.g. `CreditCardPayment` before `CardPayment` before
+  `Payment`), throwing `InvalidOperationException` for an unmapped CLR subtype.
+- **Snapshot (`<RootStem>Snapshot`) and member disambiguation:**
+  - If `Mutable(false)` on root: empty struct (same as `PersistenceEmitter.cs:L97-L102`).
+  - Otherwise: a `readonly struct` containing `byte TypeTag`, root member fields (unchanged
+    names), and flattened fields for every subtype member **qualified by a reserved prefix plus
+    `TypeTag`** (e.g. `__s{typeTag}_{member.Name}`, checking explicitly against root snapshot
+    field names so a root member such as `_s0_code` or `S0_code` can never collide). Qualifying
+    subtype fields prevents `CS0100`/`CS0102` when two sibling subtypes declare `_code` or a
+    subclass uses `new` shadowing.
+  - **Do not use `[StructLayout(LayoutKind.Explicit)]`** to overlap subtype fields: CoreCLR and
+    Native AOT reject overlapping object references with value types or mismatched offsets. Flat
+    fields are GC-safe, zero-allocation, and trivial to compare.
+
+#### 3.2 `Hydrate`, `WrongClassException`, and `Refresh`
+
+- **`WrongClassException`** (`Torpor.Sessions.WrongClassException : InvalidOperationException`):
+  new public sealed exception (named after NHibernate's `WrongClassException`, inheriting
+  `InvalidOperationException` just like `ObjectNotFoundException` at
+  `src/Torpor/Sessions/ObjectNotFoundException.cs:L10` because Torpor has no
+  `HibernateException` base class). Properties: `Type RootType`, `Type? ExpectedType`,
+  `object Identifier`, `object? DiscriminatorValue`.
+- **`ReadId(reader, columns)`:** reads only the root's key columns (unchanged).
+- **`Hydrate(reader, columns, id)`:** reads the discriminator at `columns[D]` using the typed
+  getter (or ADR-0021 `EnumConversion.ReadCall` for enum discriminators; throws
+  `WrongClassException` on `NULL` or unknown value), switches on compile-time constants, creates
+  the concrete instance with `new` (via `[UnsafeAccessor]` constructor helper emitted in
+  `WriteAccessors` at `PersistenceEmitter.cs:L1458-L1475`), fills root members then **only** that
+  concrete type's own and inherited members, and returns it as `TRoot`. Sibling columns are never
+  read.
+- **`Refresh(entity, reader, columns)`:** reads the discriminator and verifies it equals the
+  constant for `TypeTagOf(entity)`. A mismatch throws `WrongClassException` (an external writer
+  mutated the immutable discriminator; NHibernate behaviour **to be pinned** in Slice 0).
+  Otherwise refreshes root members plus that concrete type's chain only.
+- **`Capture(entity)` and `Changes(entity, in snapshot)`:** switch on runtime type
+  **most-derived first**, capturing/comparing only root members plus that subtype's chain.
+  `Changes` returns a `ColumnSet` containing only those ordinals — never the discriminator
+  ordinal. If `snapshot.TypeTag != TypeTagOf(entity)`, throws `InvalidOperationException`.
+
+#### 3.3 `INSERT`, `UPDATE`, `DELETE`, `EntityStatements`, and `IEntityPersistence`
+
+`EntityStatements` (internal) adds per-`TypeTag` statement slots when a hierarchy is registered
+(flat entities keep their single slot unchanged):
+
+- **`InsertFor(byte typeTag)`:** pre-rendered `INSERT` listing only `root columns + discriminator
+  + concrete subtype chain columns`. The discriminator is bound as a parameter carrying the
+  subtype's compile-time constant (reusing the exact same binder path for `string`, `int`, `char`,
+  and ADR-0021 native enums). For a key-owning child (ADR-0019), the owner key columns append
+  **only on `TypeTag`s inside `edge.Child`'s subtree** (see §4.2), and
+  `StatelessWritesOfEntity.RefuseInsert` (`StatelessWritesOfEntity.cs:L349-L359`) checks membership
+  in `edge.Child`'s subtree per `TypeTag` so siblings are not refused.
+- **`Update(ColumnSet changes, VersionWrite version)`:** already keyed by `ColumnSet`
+  (`EntityStatements.cs:L35-L36`). `EntityStatements.UpdatableColumnsOf`
+  (`EntityStatements.cs:L244-L261`) and `EntityStatementSyntax.ValidateUpdatableOrdinal`
+  (`EntityStatementSyntax.cs:L204`, `L271`, `L313-L346`) exclude `shape.DiscriminatorOrdinal`,
+  so no tracked or stateless `UPDATE` ever mutates the discriminator.
+- **`FullUpdateFor(byte typeTag)`:** rendered on first use per concrete `typeTag` (outside the
+  `MaxCachedUpdates = 64` cache). Sets only that concrete type's updatable columns (never
+  sibling columns, never the discriminator).
+- **`Delete` / `SelectById` / `SelectByKeys` / `SelectByIdLocked`:** single root statement
+  shared by every subtype (`SelectByIdLocked` at `EntityStatements.cs:L202-L209`) because key,
+  version, and tenant live on `TRoot`.
+- **`IEntityPersistence` member split:**
+  - **Root-only members (unchanged, operate on `TRoot` fields):** `BindId`, `BindVersion`,
+    `RefreshVersion`, `MatchesRowVersion`, `AdvanceVersion`, `AcceptGeneratedVersion`,
+    `AcceptInsertedVersion`, `VerifyGeneratedVersion`, and `FillTenant`.
+  - **Polymorphic members (switch most-derived-first over the concrete subtype chain):**
+    `AttachLoaders` (`WriteAttachLoaders`, `WriteCollectionChecks`, `WriteCollectionAttachments`
+    at `PersistenceEmitter.cs:L1140-L1190`), `BindUpdate` (validates every ordinal in `changes`
+    belongs to `TypeTagOf(entity)` — rejecting sibling ordinals with
+    `ArgumentOutOfRangeException`), `Verify` (`MappingVerificationWriter.WriteVerify` /
+    `WriteProbes` at `MappingVerificationWriter.cs:L47-L112`, called from
+    `PersistenceEmitter.cs:L1421-L1436`), `EnsureTenant`, and `CascadeCollections`.
+  - **Additive `static virtual` members (safe defaults for flat entities, zero emission overhead
+    when unused):**
+    - `static virtual int ConcreteTypeCount => 1;`
+    - `static virtual byte TypeTagOf(TEntity entity) => 0;`
+    - `static virtual ColumnSet UpdatableColumnsFor(byte typeTag) => default;`
+      (callers branch on `shape.DiscriminatorOrdinal >= 0`, using
+      `EntityStatements.UpdatableColumns`
+      for flat entities; generated TPH persistences override this and preserve the invariant
+      `UpdatableColumns == UpdatableColumnsFor(0)` when `ConcreteTypeCount == 1`).
+    - `static virtual void BindInsertFor(byte typeTag, TEntity entity, ParameterSink sink) =>
+      throw new NotSupportedException(...);`
+      (avoids `CS8926`, because `BindInsert` is `static abstract` at
+      `IEntityPersistence.cs:L151`; callers call `TPersistence.BindInsert(entity, sink)` when
+      `ConcreteTypeCount == 1`, or generated TPH persistences override both).
+    - `static virtual bool IsInstanceOfTag(TEntity entity, byte expectedTag) => true;`
+    - `static virtual bool SupportsUpdateSlicesFor(byte typeTag) => false;`
+      (avoids `CS8926`: callers branch on `shape.DiscriminatorOrdinal >= 0` or check
+      `TPersistence.SupportsUpdateSlices` when `ConcreteTypeCount == 1`; generated TPH
+      persistences override both and preserve the invariant
+      `SupportsUpdateSlices == SupportsUpdateSlicesFor(0)` when `ConcreteTypeCount == 1`).
+    - `static virtual ColumnSliceLease BindUpdateSlicesFor(byte typeTag, ReadOnlySpan<TEntity>
+      entities, Guid? tenant, DbParameterCollection parameters, IColumnArrayBinder binder) =>
+      throw new NotSupportedException(...);`
+  - **`DiscriminatorFilter` lives exclusively on `SubclassModel`**, never as a `System.Type`
+    dispatch method on `IEntityPersistence`.
+
+#### 3.4 `IStatelessSession` writes, `UpdateMultiple` (`unnest`), and `InsertMultiple`
+
+- **Unmapped CLR subtype guard:** `StatelessWritesOfEntity.Begin` and `TryBeginMany` call
+  `TPersistence.TypeTagOf(entity)` for **every** `WriteKind` (`Insert`, `Update`, `Delete`)
+  before any statement executes.
+- **Per-`TypeTag` `RefuseUpdate`:** `StatelessWritesOfEntity.RefuseUpdate`
+  (`StatelessWritesOfEntity.cs:L361-L378`) runs **per `TypeTag` present in the batch** rather
+  than on the root alone. A concrete root with no updatable columns (and no version) does not
+  block a batch whose rows are all subtypes that have updatable columns.
+  `ColumnArrayUpdateStatement.Of` (`EntityStatementSyntax.cs:L301`) is guarded against empty
+  assignments with no version.
+- **Disabled column-array cache:** `_disabledColumnArraySources`
+  (`EntityStatements.cs:L37-L38`) is keyed by `(DbDataSource, TypeTag)` (inside each
+  `ConditionalWeakTable<DbDataSource, FallbackState>` entry, holding one bitset/`bool[]` per
+  `TypeTag`), so an array rejection on one subtype never disables `unnest` on other subtypes.
+- **Homogeneous `UpdateMultiple` batch** (all elements share one `TypeTag`, including any
+  `UpdateMultiple<TLeaf>(leaves)`): runs **one** PostgreSQL `unnest` `ColumnArrayUpdateStatement`
+  for that `TypeTag` (`ColumnArrayFullUpdateFor(typeTag)`), bound by
+  `BindUpdateSlicesFor(typeTag, ...)`.
+- **Mixed concrete subtypes in `UpdateMultiple<TRoot>(entities)`:**
+  - All elements are validated and tenant-filled first, identically to
+    `StatelessWritesOfEntity.cs:L155-L175`.
+  - Elements are partitioned into per-`TypeTag` buckets, each storing `int[] originalIndices`
+    alongside its entities.
+  - Inside **one transaction** (the caller's transaction, or one implicit transaction started
+    before the first bucket executes):
+    - **Bucket size `1`:** `TryColumnArrayUpdate` (`StatelessWriteSender.cs:L272-L297`) requires
+      `Count >= 2`, so a single-element bucket runs one `FullUpdateFor(typeTag)` command inside
+      the shared transaction rather than `unnest`.
+    - **Bucket size `>= 2`:** runs one `unnest` `ColumnArrayUpdate` for that `TypeTag`.
+    - **Fallback:** when `SupportsUpdateSlicesFor(typeTag)` is `false` or the driver rejects
+      array binding locally, that bucket falls back to `BatchInTransaction` (or
+      `StatementsInTransaction` when batching is disabled, per ADR-0033), passing
+      `InTransaction: _transactions.Current is not null || _implicitTransaction.IsActive` so it
+      stays inside the already-active implicit or user transaction.
+  - **Multi-bucket `TryExecuteReader` caveat:** if bucket 1 already succeeded inside the
+    transaction and bucket 2 throws `InvalidCastException` / `NotSupportedException` locally
+    before writing to the wire (e.g. missing `EnableArrays()` on a subtype column type), bucket
+    2 falls back cleanly inside the same transaction; pre-probing array support per
+    `(DbDataSource, TypeTag)` avoids partial execution altogether if a custom `DbCommand` wrapper
+    throws after sending bytes.
+  - **Attribution:** bucket ordinal `k` maps through `originalIndices[k]` so
+    `StaleAt(originalIndex)` and returned `xmin` versions always identify the exact input element.
+    Across buckets, the session collects the **minimum stale `originalIndex`** (or raises each
+    bucket's first stale index only after scanning all buckets) before throwing
+    `StaleObjectStateException`, preserving `ColumnArrayUpdateExecution.VerifyOutcome`'s
+    lowest-input-index promise instead of throwing in `TypeTag` bucket order.
+- **Mixed `InsertMultiple<TRoot>`:** because `InsertFor(typeTag)` differs per `TypeTag`, mixed
+  inserts run inside one transaction using `BatchInTransaction` (or `StatementsInTransaction`
+  when batching is disabled), binding each element with `BindInsertFor(typeTag, entity, sink)`.
+- **`SubtypeStatelessWrites<TRoot, TSub>` and `SubtypeUntrackedEntities<TRoot, TSub, TId>`:**
+  thin adapters (see §4.1) satisfy invariant `StatelessWrites<TSub>` and
+  `UntrackedEntities<TSub, TId>` while delegating to the root persistence and checking
+  `entity is TSub` / `WrongClassException`.
+
+### 4. Session identity map and associations
+
+#### 4.1 Single identity map, `SubtypeTracker`, and root `EntityShape` reuse
+
+`EntitySlot<TSub>` stays a process-global index for O(1) lookup, **but a subclass owns no
+`EntityEntryTable` and no second root tracker**:
+
+- **`MappingCatalog.AddSubclass<TRoot, TSub>(...)`** registers a `SubclassModel` at
+  `EntitySlot<TSub>.Index` (calling `_conversions.AddEntity<TSub>()`) pointing to
+  `RootSlot = EntitySlot<TRoot>.Index`.
+- **Exact root `EntityShape` reuse:** `SubclassModel` reuses the **exact root `EntityShape`
+  instance** (no separate shape view) and stores `DiscriminatorFilter` separately. That
+  preserves `ReferenceEquals(owner, shape)` required by `Criterion.ValidateShape`
+  (`src/Torpor/Sessions/Queries/Criteria/Criterion.cs:L19-L25`), `Order.Validate`
+  (`src/Torpor/Sessions/Queries/Criteria/Order.cs:L23`), `IdentifierCriterion.Validate`
+  (`src/Torpor/Sessions/Queries/Criteria/IdentifierCriteria.cs:L42`), and
+  `Association.SameEdge`.
+- **Thin adapters for type invariance:** because `EntityTracker<TSub>`,
+  `EntityTracker<TSub, TId>`, `ICascadeMembers<TSub>`, `IOwnerLinks<TSub>`,
+  `UntrackedEntities<TSub, TId>`, and `StatelessWrites<TSub>` are invariant, returning
+  `EntityTracker<TRoot, ...>` directly does not compile. Instead:
+  - `EntityTrackers._bySlot[EntitySlot<TRoot>.Index]` holds the **one**
+    `EntityTracker<TRoot, TId, <RootStem>Snapshot, <RootStem>Persistence, TOwnership>`.
+  - `EntityTrackers._bySlot[EntitySlot<TSub>.Index]` holds a thin
+    `SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId>` (also implementing
+    `ICascadeMembers<TSub>` and `IOwnerLinks<TSub>`), created lazily on first `TSub` access.
+  - **`SubtypeTracker` is excluded from `FlushOrder`**, so `Flush`, `TrackedCount`, `Clear`,
+    `CompactIfSparse`, `BeginFlush`, `VerifyOwnership`, and `IsWriting` never double-count or
+    double-visit the hierarchy.
+  - **`CallStaging` delegation:** add a virtual `StagingTarget` property on `EntityTracker`
+    (returning `this` by default, overridden on `SubtypeTracker` to return the root tracker) and
+    pass `StagingTarget` at all three `CallStaging.Open` sites (`EntityRows.cs:L102`,
+    `CollectionChildrenReader.cs:L247-L258`, and `ReferenceTargetsReader.cs:L86-L97`).
+    `CallStaging.Open` (`src/Torpor/Sessions/Tracking/CallStaging.cs:L17-L31`,
+    `EntityTracker.cs:L491`, `L987`) then deduplicates under `ReferenceEquals` and never calls
+    `OpenStaging()` twice (pinned by a `CallStagingTests` unit test opening root and
+    `SubtypeTracker` together).
+  - Every typed method on `SubtypeTracker` checks `entity is TSub` (and throws
+    `WrongClassException` on mismatch) before returning or mutating any tracker state.
+
+#### 4.2 Hot-path ordering and step-by-step composition proof
+
+**Pre-mutation subtype guard:** on every `TSub` load/get/fetch/lock path, the discriminator check
+and `entity is TSub` verification run **before** `Hit` (`EntityTracker.ReadOnly.cs:L162-L179`),
+`Promote` (`EntityTracker.ReadOnly.cs:L189-L212`), `RefreshTracked`
+(`EntityTracker.cs:L1421-L1453`), `TrackLoaded`, `Stage`, `TryFindStaged`, locking a tracked
+entry (`LockMode`), `Admits`, and `Admit` (`EntityTracker.cs:L2222-L2232`). Thus
+`Get<WirePayment>(cardId)` can never promote a read-only `CardPayment`, refresh it, stage it, or
+send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
+
+| Operation | Execution path | Identity / safety guarantee |
+|---|---|---|
+| `Get<TRoot>(id)` then `Get<TSub>(id)` | First call loads row via `SelectById`, switches on disc, stores `CardPayment` in root `_entries[id]`. Second call goes through `SubtypeTracker`, hits root `_entries[id]`, checks `entity is CardPayment` (`true`). | Exact same reference (`ReferenceEquals`); 1 SQL total. |
+| `Get<TSub>(id)` then `Get<TRoot>(id)` | First call loads row via `SelectById`, sees `'card'`, stores `CardPayment` in root `_entries[id]`, returns as `CardPayment`. Second call hits root `_entries[id]`. | Exact same reference; 1 SQL total. |
+| `Get<TOtherSub>(id)` (cold session) | Queries `SelectById` (no disc filter), sees `'card'`, fails `is WirePayment`, throws `WrongClassException` **before** `TrackLoaded` / `Stage`. | Session stays clean; cold and warm sessions agree. |
+| `Get<TOtherSub>(id)` (warm session, live entry) | Hits root `_entries[id]` holding `CardPayment`, fails `is WirePayment`, throws `WrongClassException` **before** `Hit` / `Promote` / lock / refresh. | No side effect on tracked `CardPayment`; cold/warm parity. |
+| `Get<TOtherSub>(id)` (warm session, `EntryState.Removed`) | Matches `TryFind` / `Tracked(index, mode)` behaviour: returns `null` before checking subtype because the row is deleted in this unit of work. | Consistent with `Delete<Payment>(c)` hiding `c` everywhere. |
+| `LoadLocked` precedence (`EntityTracker.cs:L828-L840`) | Discriminator + `is TSub` (`WrongClassException`) runs **before** `IsStaleRow` (`StaleObjectStateException`). | Wrong-subtype row never raises a misleading stale error. |
+| `TryFindEntryOfRow` (`EntityTracker.cs:L1400-L1413`) | On non-binary collation collision where DB returns a row whose decoded `id` matches a different tracked entry, verifies `is TSub` on that collided entry before returning, promoting, or refreshing it. | Prevents silent cross-subtype aliasing. |
+| `Add<TSub>(e)` / `Delete<TSub>(e)` | Calls `TPersistence.TypeTagOf(e)` (including `TrackUnseenRemoved` at `EntityTracker.cs:L2185-L2208` and `Add` at `EntityTracker.cs:L1061-L1112`) and forwards to root tracker. | Unmapped CLR subtype throws; one entry, one `EntryState`, one flush rank. |
+| `Contains<T>(e)` / `Evict<T>(e)` | Forwards to root tracker. `Contains<T>(e)` requires tracked (not `Removed`) **and** `e is T`. `Evict<T>(e)` forgets the single entry, detaches root + subtype collections, and cascades through concrete subtype's collections. | No ghost entry under another CLR type. |
+| `IsReadOnly<T>(e)` / `SetReadOnly<T>(e, flag)` | Calls `TypeTagOf(e)` and forwards to root tracker; flips `EntryFlags` / snapshot on the single entry. | `SetReadOnly<Payment>(c, true)` makes `IsReadOnly<CardPayment>(c) == true`. |
+| `Reference<TRoot, TId>` & `Reference<TSub, TId>` (ADR-0022, `#96`) | Target slot redirects to `RootSlot`. `Targets.Read<TSub, TId>` probes root `_entries` and root `StagedEntities<TRoot, TId, TSnapshot>`. Dangling key throws `ObjectNotFoundException`; wrong-subtype row throws `WrongClassException`. | Single and composite keys (`#96`) share one identity map. |
+| `FlushRanks` (`FlushRanks.cs:L17-L78`) | Both outgoing `ManyToOne` declared on `TSub` and owner edges targeting `TSub` resolve to `RootSlot`. Cycles through a subtype are caught by `TORP0031` and `FlushRanks`. | One canonical flush rank per hierarchy. |
+| `CollectionEdges.Of` (`CollectionEdges.cs:L25-L60`, `L93-L213`, `L316-L329`) | `byType`, `owners.TryAdd`, `ReferenceColumns`, `RequireNewBackReference`, and `VerifyKeyOwningChildren` all redirect subtype keys to `RootSlot`. Sharing one back-reference FK across `OneToMany<TRoot>` and `OneToMany<TSub>` is refused in v1 by `RequireNewBackReference` (`TORP0037`). | No ambiguous dual collection over one FK. |
+| `CompiledCatalog` redirections | `ExpectedTables` (`ModelOf(edge.Child)` at `CompiledCatalog.cs:L169`), `VerifyAssociationOwnership` (`L432-L474`), `VerifyReferenceIdentifier` (`L480-L505`), `VerifyGlobalTarget` (`L507-L522`), and `EntityStatements` `edges.OwnerKeys[index]` (`L382`, `L386`, `L423`) resolve subtype types to `RootSlot`. | Consistent catalog checks across hierarchy. |
+| `EntityModel` & collection owner guards | `EntityModel` validations (`EntityModel.cs:L39-L72`) accept `ManyToOne`/`OneToMany` declared on subtypes in the hierarchy. `ICollectionOwners.Collect`, `CollectionFetch<TChild>.TryAddOwner` (`CollectionFetchOfT.cs:L113-L126`), and `Association.Validate` guard declaring type (`IsInstanceOfTag` / `is TOwner`). | Collections declared on `CardPayment` never touch `WirePayment`. |
+| `OneToMany<TRoot>` / `OneToMany<TSub>` (`BatchSize` / `Fetch`, ADR-0017) | `TRoot` collection selects have no disc filter; `TSub` collection selects append `AND disc = @p` (or `IN (...)`) with parameter order **ownerKey -> discriminator -> tenant**. Rows probe root `_entries`. | Sibling subtypes coexist in `PersistentBag<Payment>`; batched loads work. |
+| Unidirectional key-owning `OneToMany` (ADR-0019) | Owner key columns live on the root table (`TORP0159` allows at most one key-owning edge per hierarchy). `OwnerKeyColumns` append on `INSERT`, `VerifyOwnerLinks` runs, and `StatelessWritesOfEntity.RefuseInsert` (`StatelessWritesOfEntity.cs:L349-L359`) refuses inserts **only** for `TypeTag`s inside `edge.Child`'s subtree, so sibling `WirePayment` neither hits `UnownedChild` (`EntityTracker.cs:L1359-L1380`, `L1804-L1810`) nor fails stateless insert. | Preserves `EntityShape.OwnerKeyColumns` (`EntityShape.cs:L98`). |
+| `OwnerGuards` (ADR-0024) | Lives on the single root tracker. Changes on root or subclass collections set `VersionDue.Due` on that entry, sending one version-only `UPDATE` first and alone, then switching the column update to `VersionWrite.AlreadyWritten`. | Single guard, single row version. |
+| `MultiTenancy` (ADR-0013) | `TenantId` lives only on `TRoot` (`TORP0157` on subclasses). `ColumnOwnership.VerifyRow` runs **before** `ReadId` and **before** discriminator switching, so a foreign tenant row throws `TenantMismatchException` without leaking its subtype via `WrongClassException`. `EnsureTenant` switches most-derived first. | No cross-tenant subtype oracle. |
+| `SessionContext` `[Aggregate]` / `[Sql]` (ADR-0023) | `ContextPipeline` receives both root and subclass entries. `[Aggregate(typeof(Payment))]` and `[Aggregate(typeof(CardPayment))]` may appear on one context as distinct repositories (`SameEntity` compares CLR types); both delegate to the same root identity map. | Zero duplicate instances across repositories. |
+
+### 5. Polymorphic queries, criteria, and native SQL
+
+- **`Query<TRoot>()`:** emits `SELECT <all shape columns> FROM payments` with no discriminator
+  predicate (plus tenant predicate if scoped). Uses `<RootStem>Columns`.
+- **`Query<TSub>()`:** `SelectShape<TSub>` and `CountShape` apply a **parameterized**
+  discriminator predicate from `SubclassModel.DiscriminatorFilter`:
+  - Leaf subtype: `AND "payment_kind" = @p_disc`.
+  - Non-leaf subtype (abstract intermediate or concrete base with descendants):
+    `AND "payment_kind" IN (@p_disc_0, @p_disc_1, ...)` listing every concrete discriminator value
+    in `TSub`'s subtree (including `TSub` itself when concrete).
+  - **Parameter order and cache key:** `CriteriaCommandShape.Render`
+    (`CriteriaCommandShape.cs:L21-L26`) and `CriteriaCommandBuilder.Fill`
+    (`CriteriaCommandBuilder.cs:L119-L143`) coordinate `ref int parameter` strictly as:
+    **predicate -> discriminator -> tenant -> limit/offset**. `CriteriaRenderContext`
+    (`CriteriaRenderContext.cs:L9-L45`) carries `DiscriminatorFilter` (column ordinal, constant
+    values, optional `databaseType`) in `Equals` and `GetHashCode`, so
+    `CriteriaCommandShape._cached`
+    never collides across `TRoot` and different `TSub` queries on the shared `EntityShape`.
+  - **Native enum binding:** `AsNativeEnum` discriminator parameters bind via
+    `ParameterSink.AddWithDatabaseType` (`src/Torpor/Sql/Binding/ParameterSink.cs:L47-L48`,
+    `src/Torpor/Sql/Binding/IParameterBinder.cs:L71`), matching ADR-0021.
+  - `Count()` / `CountAsync()`, `Skip`, `Take`, `OrderBy`, `Fetch`, `LockMode`, and `SetReadOnly`
+    apply unchanged.
+- **`<SubStem>Columns`, `TextColumn`, `IdentifierCriteria.Eq`, and `<SubStem>Associations`:**
+  - Because `Column<TEntity, TValue>` (`Column.cs:L13`) is an invariant class, `<SubStem>Columns`
+    re-emits inherited root/ancestor columns typed as `Column<TSub, TValue>` — **preserving
+    `TextColumn<TSub, TValue>`** for text columns — alongside `TSub`'s own columns, all sharing
+    `<RootStem>Persistence.CriteriaShape`.
+  - `ColumnsEmitter.WriteIdentifierEquality` emits a root-backed overload (e.g.
+    `IdentifierCriteria.RootEq<TSub, TRoot, TId, TSnapshot, TPersistence>(id)` where
+    `TSub : TRoot`) returning `Criterion<TSub>` validated against the root `EntityShape`, since
+    `TSub` has no persistence or snapshot type of its own (`IdentifierCriteria.cs:L27-L32`).
+  - Because `Association<TEntity>` (`Association.cs:L13`) is an invariant abstract class, the
+    generator emits `<SubStem>Associations` mapping association indices to the root
+    `EntityAssociations`, with runtime validation of declaring type (`is TOwner`).
+- **Filtering `Query<TRoot>()` on subtype columns:** **not offered in v1.** Callers use
+  `Query<TSub>()` with `<SubStem>Columns` when filtering on subtype-only columns (see Question 7).
+- **`ISQLQuery.AddEntity<TRoot>()` and `AddEntity<TSub>()`:**
+  - `AddEntity<TRoot>()` resolves the root `EntityShape` through `EntityColumnMapCache`, hydrates
+    via the discriminator switch, and deduplicates in the root tracker (or returns untracked rows
+    on `IStatelessSession`).
+  - `AddEntity<TSub>()` requires the discriminator column in the result set, checks the
+    discriminator **before** mutating tracker state, and throws `WrongClassException` if any
+    returned row's discriminator is not in `TSub`'s concrete subtree (NHibernate behaviour **to be
+    pinned** in Slice 0). It never silently drops rows.
+  - `<RootStem>Columns.All()` / `All(alias)` and `<SubStem>Columns.All()` / `All(alias)` emit
+    the full root shape column list in v1 (see Question 9).
+- **`IStatelessSession.Query<T>()` and `AddEntity<T>()`:** apply the exact same parameterized
+  discriminator filter, subtype check, and hydration switch through `UntrackedRows`.
+
+### 6. NHibernate comparison and deviations
+
+| Area | NHibernate mapping-by-code | Torpor ADR-0034 | Reason for deviation |
+|---|---|---|---|
+| Root discriminator | `Discriminator(x => { x.Column("..."); x.Type(...); })` | `Discriminator<TDisc>("col")` (+ ADR-0021 enum modifiers) | Matches Torpor's `Id<T>`, `Field<T>`, `Version<T>`, `TenantId<T>` DSL style and reuses ADR-0021 enum storage directly |
+| Subclass mapping | `SubclassMapping<TSub>` + `DiscriminatorValue(...)` | `SubclassMapping<TSub>` + `DiscriminatorValue(...)` | Exact match (same class name, same single type parameter) |
+| Cross-assembly subclasses | Supported at runtime via `AddAssembly` | Same mapping assembly as `ClassMapping<TRoot>` (`TORP0153`) | Zero reflection / Native AOT requires a closed compile-time discriminator `switch` |
+| Virtual members & proxies | Required for lazy loading; `Load<T>` returns proxy | Not required; no proxies (`ADR-0022`) | Torpor accesses fields via `[UnsafeAccessor]` and models unloaded state explicitly via `Reference<T, TId>` |
+| Discriminator mutability | Read-only by default (`update="false"`) | Always persistence-only and immutable | Prevents in-place CLR type change and duplicate-state disagreement |
+| Wrong-class exception | `WrongClassException : HibernateException` | `WrongClassException : InvalidOperationException` | Matches `ObjectNotFoundException`; Torpor has no `HibernateException` base class |
+| `Get<TOtherSub>(id)` | **To be pinned** in Slice 0 | `WrongClassException` in cold/warm live sessions; `null` for `EntryState.Removed` | Loud mismatch and cold/warm parity; owner may choose `null` (Question 1) |
+| `Refresh` discriminator mismatch | **To be pinned** in Slice 0 | Throws `WrongClassException` | Discriminator is immutable; prevents corrupting instance state |
+| `AddEntity<TSub>()` wrong row | **To be pinned** in Slice 0 | Throws `WrongClassException` | Never silently drops rows from user-authored SQL |
+| Subtype column DB nullability | Implicitly nullable in `SchemaExport` | Validated DB-nullable by ADR-0029 in `CompiledCatalog.ExpectedTables()` | Catches broken sibling inserts at startup without falsely flagging non-nullable C# subtype members |
+| Bulk `UpdateMultiple<TRoot>` | Not available via `unnest` | Homogeneous `unnest` fast path; mixed subtypes bucketed per `TypeTag` in one transaction | Preserves ADR-0033 `#142` single-statement performance without overwriting sibling columns |
+| Inherited criteria columns | N/A (HQL / LINQ / ICriteria strings) | Re-emitted on `<SubStem>Columns` as `Column<TSub, TValue>` / `TextColumn<TSub, TValue>` | `Column<TEntity, TValue>` is a class and therefore invariant in `TEntity` |
+
+### 7. Diagnostics (`TORP0150`–`TORP0169`)
+
+Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the highest code in
+`MappingDiagnostics.cs`; `TORP0140`–`TORP0144` are reserved by ADR-0033). Codes
+`TORP0166`–`TORP0169` stay spare for follow-up slices.
+
+| Code | Severity | Trigger | Fix |
+|---|---|---|---|
+| `TORP0150` | Error | `SubclassMapping<TSub>` has no mapped `ClassMapping<TRoot>` ancestor in the compilation | Map the base type with `ClassMapping<TRoot>` in the same assembly |
+| `TORP0151` | Error | `SubclassMapping<TSub>` inherits from a `ClassMapping<TRoot>` that declares no `Discriminator` | Add `Discriminator<TDisc>("column")` to the root mapping |
+| `TORP0152` | Error | `Discriminator<TDisc>` uses an unsupported type (not `string`, `int`, `char`, or enum) | Use `string`, `int`, `char`, or an enum with ADR-0021 storage |
+| `TORP0153` | Error | `SubclassMapping<TSub>` lives in a different assembly than its root `ClassMapping<TRoot>` | Move the subclass mapping into the root's mapping assembly |
+| `TORP0154` | Error | Concrete root with `Discriminator` (even with zero subclasses) or concrete subclass omits `DiscriminatorValue` | Call `DiscriminatorValue(value)` in the constructor |
+| `TORP0155` | Error | Abstract root or abstract intermediate subclass calls `DiscriminatorValue` | Remove `DiscriminatorValue`; only concrete types have rows |
+| `TORP0156` | Error | Entity has both `ClassMapping<T>` and `SubclassMapping<T>`, or multiple `SubclassMapping<T>` | Keep exactly one mapping per entity type |
+| `TORP0157` | Error | `SubclassMapping<TSub>` calls `Table`, `Schema`, `Id`, `ComponentAsId`, `Version`, `TenantId`, `Mutable`, or `Discriminator` | Declare table, identity, version, tenant, mutability, and discriminator on the root only |
+| `TORP0158` | Error | Duplicate column name across discriminator, root, and subclass mappings (including sibling subclasses) | Rename the column, or lift a genuinely shared member to the common ancestor |
+| `TORP0159` | Error | More than one key-owning `OneToMany` edge (ADR-0019) targets types in the same TPH hierarchy | Keep at most one key-owning collection per hierarchy |
+| `TORP0160` | Error | `DiscriminatorValue` is not a compile-time constant assignable to `TDisc` (or is `null`) | Pass a non-null constant matching the discriminator type |
+| `TORP0161` | Error | Two concrete types in the same hierarchy declare the same `DiscriminatorValue` | Assign a unique discriminator value per concrete type |
+| `TORP0162` | Error | TPH hierarchy declares no concrete mapped type (abstract root only) | Map at least one concrete subclass with `SubclassMapping<TSub>` |
+| `TORP0163` | Error | Hierarchy exceeds 255 concrete mapped types (`byte` `TypeTag` limit) | Split the model or raise the `TypeTag` width in a future ADR |
+| `TORP0164` | Error | Root `ClassMapping<TRoot>` declares `Discriminator` or `DiscriminatorValue` more than once, or `SubclassMapping<TSub>` declares `DiscriminatorValue` more than once | Keep one `Discriminator` on the root and one `DiscriminatorValue` per concrete type |
+| `TORP0165` | Error | Discriminator column uses enum storage that conflicts with ADR-0021 rules or combines `ConvertedBy` | Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone |
+
+### 8. Implementation slices and verification gates
+
+- **Slice 0 (reference baseline):** Pin NHibernate 5.7.1 behaviour in
+  `tests/Torpor.Reference.NHibernate/Inheritance/` covering `Get<TOtherSub>`, `WrongClassException`,
+  `Refresh` discriminator mismatch, `AddEntity<TSub>()` wrong-subtype rows, `Query<TSub>` (leaf
+  and intermediate), polymorphic `OneToMany`, and DB-nullable subclass columns.
+- **Slice 1 (DSL, generator reading, diagnostics):** Add `Discriminator`, `DiscriminatorValue`,
+  and `SubclassMapping<TSub>` to `Torpor.Mapping`. Update `MappingPipeline.IsMappingCandidate`
+  and `MappedFields.Candidates`; wire `ReadMappings -> ResolveHierarchies -> ResolveReferences`
+  with `rejectedRoots`, value-equal `SubclassMap`, per-chain `TORP0008`, `TORP0153` fallback
+  lookup, and diagnostics `TORP0150`–`TORP0165`. Gate: generator tests including incremental
+  caching tests proving sibling reads stay cached when one subclass changes.
+- **Slice 2 (schema, ADR-0029, catalog, statements):** Add `RootColumnCount` and
+  `DiscriminatorOrdinal` to `EntityShape`; reject `DiscriminatorOrdinal` in
+  `EntityStatementSyntax.ValidateUpdatableOrdinal` and `EntityStatements.UpdatableColumnsOf`.
+  Add `MappingCatalog.AddSubclass<TRoot, TSub>` (`_conversions.AddEntity<TSub>()`) and
+  `SubclassModel` (reusing exact root `EntityShape`). Implement ADR-0029 nullability flipping in
+  `CompiledCatalog.ExpectedTables()`, and per-`TypeTag` `InsertFor` / `FullUpdateFor` in
+  `EntityStatements`. Gate: PostgreSQL schema-validation tests cover `ColumnRejectsNull` on
+  `NOT NULL` subtype columns and green pass on nullable DB columns with non-nullable C# members.
+- **Slice 3 (hydration, writes, root identity map):** Emit `TypeTag`-qualified snapshot fields,
+  discriminator-switched `Hydrate`, `Refresh`, `Capture`, `Changes`, `TypeTagOf`,
+  `WriteAccessors` (`Instantiate` per concrete type), `WriteVerify` / `WriteProbes`, and
+  `WrongClassException`. Implement `SubtypeTracker<TRoot, TSub, TId>` (excluded from
+  `FlushOrder`, overriding `StagingTarget` to return root at `EntityRows.cs:L102`,
+  `CollectionChildrenReader.cs:L247-L258`, and `ReferenceTargetsReader.cs:L86-L97`, with a
+  `CallStagingTests` test opening root + `SubtypeTracker` together), pre-mutation subtype checks
+  (`Hit`,
+  `Promote`, `RefreshTracked`, `LockMode`, `LoadLocked`, `TryFindEntryOfRow`, `Removed`), and
+  `TypeTagOf` guards in `Add`, `Delete` (`TrackUnseenRemoved`), and `SetReadOnly`. Gate:
+  PostgreSQL tests prove `ReferenceEquals` identity, cold/warm `WrongClassException` parity, and
+  `Refresh` mismatch refusal.
+- **Slice 4 (criteria, native SQL, Native AOT):** Emit `<SubStem>Columns` (preserving
+  `TextColumn<TSub, TValue>`), `IdentifierCriteria.RootEq`, and `<SubStem>Associations`. Add
+  `DiscriminatorFilter` to `CriteriaRenderContext` (`Equals`/`GetHashCode`) with parameter order
+  `predicate -> discriminator -> tenant -> limit/offset` and `AddWithDatabaseType` for native
+  enum discriminators, plus `AddEntity<TSub>()` enforcement. Gate: Native AOT publish probe
+  hydrates, queries, inserts, updates, and deletes a multi-level TPH hierarchy with zero
+  reflection warnings.
+- **Slice 5 (associations, guards, tenancy):** Emit `AttachLoaders` (`WriteAttachLoaders`,
+  `WriteCollectionChecks`, `WriteCollectionAttachments`), `EnsureTenant`, and
+  `CascadeCollections` switching most-derived-first. Apply all `RootSlot` redirections across
+  `FlushRanks`, `CollectionEdges`, `CompiledCatalog`, `EntityModel`, `CollectionFetch.TryAddOwner`,
+  and `Association.Validate`. Append `OwnerKeyColumns` only inside `edge.Child`'s subtree. Gate:
+  PostgreSQL tests cover `Reference<TRoot>` + `Reference<TSub>` (single and composite keys),
+  `OneToMany<TRoot>` + `OneToMany<TSub>` with `BatchSize`/`Fetch`, ADR-0019 `TORP0159` and
+  sibling inserts, ADR-0024 `OwnerGuards`, and ADR-0013 tenant isolation (`TenantMismatchException`
+  before `WrongClassException`).
+- **Slice 6 (`IStatelessSession` and benchmarks):** Add `SubtypeStatelessWrites` /
+  `SubtypeUntrackedEntities`, `TypeTagOf` guards for all `WriteKind`s, per-`TypeTag`
+  `RefuseUpdate` and `(DbDataSource, TypeTag)` array-disable keying, homogeneous `unnest`
+  `UpdateMultiple`, mixed-subtype bucketed `unnest` (bucket size `1` single `FullUpdateFor`,
+  `InTransaction` fallback to `BatchInTransaction` / `StatementsInTransaction`, `originalIndices`
+  attribution), and mixed `InsertMultiple`. Gate: stale-row attribution tests and
+  BenchmarkDotNet comparison vs flat entities in `docs/benchmarks/` covering `Get`, `Query`,
+  `Flush`, and `UpdateMultiple` (recording zero regression on flat entities).
+- **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
+  `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
+  `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`
+  subtree** (so a key-owning `OneToMany<CardPayment>` omits `Add` on `CardPayment` and its
+  descendants only — never stripping `Add` from sibling `WirePayment` or leaving `Add` on
+  `CardPayment`). Expose `[Aggregate]` and `[Sql]` for `TRoot` and `TSub` over the single root
+  identity map. Gate: context generator tests and end-to-end repository tests green.
+
+## Consequences and not built
+
+**Positive:**
+- Zero runtime reflection, zero proxies, zero boxing in discriminator dispatch; full Native AOT.
+- Single identity map per hierarchy root (with zero-duplication `SubtypeTracker` adapters)
+  eliminates duplicate tracked instances across `Get`, `Query`, `AddEntity`, `Reference<T, TId>`,
+  `OneToMany`, `OwnerGuards`, and `[Aggregate]`.
+- Per-`TypeTag` `INSERT` / `FullUpdate` avoids wide `NULL`-filled SQL and preserves ADR-0033
+  `#142` `unnest` throughput.
+- Incremental Roslyn caching stays localized to edited subclasses (subject to canonical ordinal
+  shifts in `<SubStem>Columns`).
+
+**Negative / trade-offs:**
+- Breaking pre-1.0 public/binary additions (`!`): `IEntityPersistence` (`static virtual` members
+  with defaults for flat entities), `MappingCatalog.AddSubclass`, `IdentifierCriteria.RootEq`,
+  and `EntityShape` (`RootColumnCount`, `DiscriminatorOrdinal`); user assemblies rebuild.
+  (`EntityStatements` is `internal` and not part of the public contract.)
+- Flat `TypeTag`-qualified snapshot struct carries slots for all subtype members on every tracked
+  instance in the hierarchy (bounded, GC-safe, no overlapping layout).
+- Wide hierarchies may hit `EntityStatements.MaxCachedUpdates = 64` faster, falling back to
+  uncached `UPDATE` rendering (already safe).
+- Filtering on subtype columns from `Query<TRoot>()` is unavailable in v1.
+
+**Explicitly not built:**
+- Table-per-subclass / joined inheritance (TPT, `JoinedSubclassMapping<T>`).
+- Table-per-concrete-class inheritance (TPC, `UnionSubclassMapping<T>`).
+- Mutable discriminators (changing an entity's CLR type in place).
+- Formula-based discriminators or catch-all fallback discriminators for unknown values.
+- Cross-assembly subclass mappings.
+- Sharing a single back-reference foreign key across `OneToMany<TRoot>` and `OneToMany<TSub>`.
+- Automatic DDL emission for non-enum discriminator `CHECK` constraints or conditional subtype
+  `NOT NULL` `CHECK` constraints.
+- Filtering directly on subtype columns from `Query<TRoot>()`.
+
+## Open questions for the owner
+
+1. **`Get<TOtherSub>(id)` when the row belongs to a sibling subtype:** throw `WrongClassException`
+   in cold and warm live sessions (and `null` for `EntryState.Removed`) (**recommended** — loud
+   mismatch, cold/warm parity, reuses `SelectById`), or filter by discriminator and return `null`
+   in both?
+2. **Subclass DSL shape:** separate `SubclassMapping<TSub>` (**recommended** — NHibernate parity,
+   best incremental generator caching), or inline `Subclass<TSub>(...)` inside
+   `ClassMapping<TRoot>`?
+3. **Duplicate column names across sibling subclasses:** reject with `TORP0158` (**recommended** —
+   keeps `EntityShape` 1-to-1 and unambiguous), or allow when provider type and nullability match?
+4. **Discriminator member visibility:** persistence-only shadow column (**recommended** — avoids
+   duplicate truth beside the CLR type), or optional read-only CLR property/field mapping?
+5. **Mixed subtypes in `IStatelessSession.UpdateMultiple<TRoot>`:** bucket by `TypeTag` and run
+   one `unnest` per subtype inside one transaction (**recommended** — keeps bulk speed), or fall
+   back directly to `BatchInTransaction` (or `StatementsInTransaction` when batching is disabled,
+   per ADR-0033)?
+6. **`[Aggregate(typeof(TSub))]` in `SessionContext`:** allow both `TRoot` and `TSub` repositories
+   backed by the shared root identity map (**recommended**), or allow `[Aggregate(typeof(TRoot))]`
+   only?
+7. **Subtype predicates on `Query<TRoot>()`:** defer to a follow-up ADR such as `OfType<TSub>()`
+   (**recommended**), or design a root subtype-filter API now?
+8. **Non-enum discriminator `CHECK` constraint DDL helper:** defer (**recommended**), or extend
+   ADR-0021's DDL helper to emit `CHECK (col IN (...))` for `string`/`int`/`char` discriminators?
+9. **`<SubStem>Columns.All()` column list:** emit the full root shape column list in v1
+   (**recommended** — reuses one `EntityColumnMapCache`), or emit only `root + disc + subtype`
+   columns with optional-sibling column resolution?
+10. **Conditional `CHECK ((disc <> 'card') OR (last_four IS NOT NULL))`:** leave to application
+    migrations outside ADR-0029 (**recommended**), or validate it in `ValidateSchemaAsync`?
