@@ -2016,9 +2016,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         };
 
     /// <summary>
-    /// Finds the next dirty loaded entry without dispatching on write kind or re-reading
-    /// <see cref="EntityEntryTable{TEntity, TId, TSnapshot}.ReadOnlyCount"/> per entry, since a
-    /// clean flush scans only updates.
+    /// Finds the next dirty loaded entry without dispatching on write kind or calling
+    /// <c>IsReadOnly</c> per entry in the writable-only case, since a clean flush scans only
+    /// updates.
     /// </summary>
     private PendingWrite NextUpdate(int start)
     {
@@ -2034,11 +2034,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     }
 
     /// <summary>
-    /// Finds the next dirty loaded entry without dispatching on write kind or re-reading
-    /// <see cref="EntityEntryTable{TEntity, TId, TSnapshot}.ReadOnlyCount"/> per entry in the
-    /// writable-only case. The two-loop split is intentional to avoid a per-entry read-only branch
-    /// on the clean-flush hot path while switching to the checked loop if user code calls
-    /// <c>SetReadOnly</c> re-entrantly from <c>Changes</c> (ADR-0032).
+    /// Finds the next dirty loaded entry without dispatching on write kind or calling
+    /// <c>IsReadOnly</c> per entry in the writable-only case. The two-loop split is intentional
+    /// to avoid a per-entry <c>IsReadOnly</c> check while <c>ReadOnlyCount == 0</c>, checking
+    /// <c>ReadOnlyCount != 0</c> after <c>Changes</c> to switch to the checked loop if user code
+    /// calls <c>SetReadOnly</c> re-entrantly (ADR-0032).
     /// </summary>
     private bool FindUpdate(int start, out PendingWrite write)
     {

@@ -227,6 +227,7 @@ columns to 4 significant digits (`%.4g`).
   `Torpor.Samples.Tests` 1,659/1,659, `Torpor.Generators.Tests` 1,324/1,324,
   `Torpor.Reference.NHibernate` 146/146, `Torpor.Hosting.Tests` 124/124 on net10/net11,
   `Torpor.Spikes.AotAccess` 21/21, `Torpor.Npgsql.AotTests` 8 passed / 750 skipped without AOT).
-- A follow-up commit after `c1ebd19` restored re-entrant `SetReadOnly` safety during `FindUpdate`
-  and `CascadeCollections` (zero-cost unless `ReadOnlyCount` transitions `0 -> >0`) and moved
-  sparse compaction for cancelled adds into `Session.Delete`.
+- A follow-up commit (`5db78aa`) restored re-entrant `SetReadOnly` safety during `FindUpdate` and
+  `CascadeCollections` (checking `ReadOnlyCount != 0` per entry and falling back only if it
+  transitions `0 -> >0`; not re-benchmarked) and added sparse compaction for cancelled adds in
+  `Session.Delete` (outside an entry walk or statement).
