@@ -60,15 +60,11 @@ SBX_TTL="1h"
 # shellcheck source=scripts/lib/sbx-cloud.sh
 source "$script_dir/lib/sbx-cloud.sh"
 
-# Explicitly reset lifecycle flags so inherited environment variables cannot hijack this script.
-SBX_REUSE=0
-SBX_READY=0
-SBX_REUSED=0
-SBX_WOKE=0
-SBX_OWNS_CREATE=0
-SBX_LOCK_DIR=""
+# Caller-owned reuse settings (internal state is unconditionally reset inside sbx-cloud.sh).
+# shellcheck disable=SC2034 # read by scripts/lib/sbx-cloud.sh
 SBX_OWNER_VALUE="torpor-test-cloud"
-SBX_REUSE_CLEAN_PATHS=(torpor results results.tar.gz test.exit test.exit.tmp run.sh run.pid run.pgid)
+# shellcheck disable=SC2034 # read by scripts/lib/sbx-cloud.sh
+SBX_REUSE_CLEAN_PATHS=(torpor test.exit test.exit.tmp)
 
 # Derives the secondary .NET runtime channel from the same explicit source CI uses
 # (.github/workflows/ci.yml's SECONDARY_DOTNET_VERSION, falling back to dotnet-version on older refs).

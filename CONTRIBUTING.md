@@ -71,14 +71,15 @@ steps in the script is optional.
 - **Reusable sandboxes (`--reuse NAME`):** keeps a named sandbox for **sequential** test runs
   (guarded by a local per-name lock and a remote `~/run.pid` check) instead of paying cold
   bootstrap every time. On reuse it checks CPU, memory, pinned image, and the
-  `~/.torpor-reuse-owner` marker (exits `2` on mismatch or active run), extends TTL when under
-  `15m` (capped at `TTL/2`) remain (or recreates if TTL cannot be extended), wakes a stopped
-  sandbox with the same ID, skips `apt-get` and `dotnet-install.sh` when the required SDK,
-  runtime, and (for AOT) `clang`/`zlib1g-dev` are already installed, and includes `dhi.io` upfront
-  so one sandbox handles both `--no-aot` and AOT runs. Each run cleans lingering `~/run.pid` and
-  Docker containers/volumes (preserving pulled images) and suspends the sandbox via
-  `sbx --cloud stop` when finished (if it was already deleted externally, cleanup warns and keeps
-  the original exit status). Remove it when you are done with `sbx --cloud rm --force NAME`.
+  `~/.torpor-reuse-owner` marker (exits `2` on invalid name, occupied lock, active run, or
+  shape/image/owner mismatch), extends TTL when under `15m` (capped at `TTL/2`) remain (or
+  recreates if TTL cannot be extended), wakes a stopped sandbox with the same ID, skips `apt-get`
+  and `dotnet-install.sh` when the required SDK, runtime, and (for AOT) `clang`/`zlib1g-dev` are
+  already installed, and includes `dhi.io` upfront so one sandbox handles both `--no-aot` and AOT
+  runs. Each run cleans lingering `~/run.pid` and Docker containers/volumes (preserving pulled
+  images) and suspends the sandbox via `sbx --cloud stop` when finished (if it was already deleted
+  externally, cleanup warns and keeps the original exit status). Remove it when you are done with
+  `sbx --cloud rm --force NAME`.
 - **Results location:** logs (`test.log`) and `TestResults` land in
   `TestResults/cloud/<sandbox name>/` (or `<name>-<timestamp>-<pid>/` with `--reuse`) under the
   target repository (git-ignored).
@@ -103,7 +104,7 @@ sandbox runner and exit codes:
 | --- | --- |
 | 0 | All selected tests passed, or `run-benchmarks.sh` exited with 0 in the sandbox. |
 | 1 | A local or sandbox runner failure (see the causes below). |
-| 2 | A bad argument (plus `--no-aot`/`--aot-only`/`--project`/`--reuse` validation or shape mismatches, or missing AOT scripts on `HEAD` in `test-cloud.sh`, and invalid `--compare`/`--rounds`/`--artifacts` or mismatched SDK/runtime refs in `run-benchmarks-cloud.sh`). |
+| 2 | A bad argument (plus `--no-aot`/`--aot-only`/`--project`/`--reuse` validation, concurrent use, or shape/image/owner mismatches, or missing AOT scripts on `HEAD` in `test-cloud.sh`, and invalid `--compare`/`--rounds`/`--artifacts` or mismatched SDK/runtime refs in `run-benchmarks-cloud.sh`). |
 | 3 | Benchmark runner only: `run-benchmarks.sh` exited with 3 in the sandbox (NA, failed benchmark, or nothing ran); with `--compare`, in any run of either side, and the remaining runs still ran. |
 | 4 | The sandbox's removal (or stop with `--reuse`) could not be confirmed: the action failed, or listing the sandboxes failed or still shows it running/unexpected. It overrides any other code; the message names the sandbox and the command to stop/remove it, and `--ttl` deletes it at the latest. |
 | 5 | The test or benchmark run failed inside the sandbox, or stopped without writing an exit status (killed, e.g., out of memory). With `--compare`, the first such run stops the remaining ones. Results and logs are downloaded before exiting when reachable. |
