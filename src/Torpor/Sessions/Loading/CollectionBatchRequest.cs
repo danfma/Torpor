@@ -19,13 +19,15 @@ namespace Torpor.Sessions.Loading;
 /// <param name="Touched">The owner whose collection was read.</param>
 /// <param name="Candidates">The other owners, verified by the scan.</param>
 /// <param name="ScalarSelect">The scalar select for a fetch with one owner.</param>
+/// <param name="AllowDatabaseTypes">Whether the owner's composite key has any database-typed leaf (such as a native enum).</param>
 internal readonly record struct CollectionBatchRequest(
     string Select,
     KeyColumns ForeignKey,
     ICollectionOwnerKey OwnerKey,
     object Touched,
     List<object> Candidates,
-    string? ScalarSelect = null
+    string? ScalarSelect = null,
+    bool AllowDatabaseTypes = false
 )
 {
     internal bool UsesArray => Candidates.Count > 0;

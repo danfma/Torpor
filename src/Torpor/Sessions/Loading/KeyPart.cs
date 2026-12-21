@@ -59,3 +59,32 @@ internal sealed class KeyPart<T> : KeyPart
     public override bool Matches(int slot, DbDataReader reader, int ordinal) =>
         EqualityComparer<T>.Default.Equals(_values[slot], reader.GetFieldValue<T>(ordinal));
 }
+
+/// <summary>
+/// The values of one database-typed text leaf (such as an unmapped native enum) of a composite key:
+/// binds as <c>string[]</c> and reads back via <see cref="DbDataReader.GetString(int)"/> rather than
+/// <see cref="DbDataReader.GetFieldValue{T}(int)"/> (ADR-0021, Decision 4).
+/// </summary>
+internal sealed class DatabaseTypedKeyPart : KeyPart
+{
+    private readonly List<string> _values = [];
+
+    public void Add(string value) => _values.Add(value);
+
+    public override void RemoveLast() => _values.RemoveAt(_values.Count - 1);
+
+    public override void Bind(IParameterBinder binder, DbParameterCollection parameters) =>
+        binder.AddArray(parameters, _values.ToArray());
+
+    public override void AddHash(ref HashCode hash, int slot) =>
+        hash.Add(_values[slot], StringComparer.Ordinal);
+
+    public override void AddHash(ref HashCode hash, DbDataReader reader, int ordinal) =>
+        hash.Add(reader.GetString(ordinal), StringComparer.Ordinal);
+
+    public override bool Equal(int slot, int other) =>
+        StringComparer.Ordinal.Equals(_values[slot], _values[other]);
+
+    public override bool Matches(int slot, DbDataReader reader, int ordinal) =>
+        StringComparer.Ordinal.Equals(_values[slot], reader.GetString(ordinal));
+}

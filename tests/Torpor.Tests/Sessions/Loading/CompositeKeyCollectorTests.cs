@@ -244,6 +244,39 @@ public sealed class CompositeKeyCollectorTests
     }
 
     [Test]
+    public async Task DatabaseTypedLeavesReadViaGetStringAndRefuseMixingWithPlainStrings()
+    {
+        var binder = new RecordingBinder();
+        var collector = new KeyCollector(binder, width: 2, allowDatabaseTypes: true);
+        var first = collector.Sink();
+
+        first.AddWithDatabaseType("Calm", "mood");
+        first.Add(1);
+        collector.EndKey();
+
+        var second = collector.Sink();
+
+        second.AddWithDatabaseType("Focused", "mood");
+        second.Add(2);
+        collector.EndKey();
+
+        var mixed = collector.Sink();
+
+        await Assert
+            .That(() => mixed.Add("Calm"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("more than one provider type");
+
+        using var reader = new GetStringOnlyReader(("Focused", 2), ("Calm", 1));
+
+        collector.Keys.ReadKeysFrom(reader, KeyColumns.Of("mood", "seq"));
+
+        await Assert.That(collector.Keys.SlotOf(reader)).IsEqualTo(1);
+        reader.Read();
+        await Assert.That(collector.Keys.SlotOf(reader)).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task RejectsNullDatabaseTypedLeafEvenWhenEnabled()
     {
         var collector = new KeyCollector(new RecordingBinder(), width: 2, allowDatabaseTypes: true);
@@ -357,5 +390,113 @@ public sealed class CompositeKeyCollectorTests
     private readonly record struct Colliding(int Value)
     {
         public override int GetHashCode() => 42;
+    }
+
+    /// <summary>
+    /// Simulates an unmapped native-enum column: <see cref="GetFieldValue{T}(int)"/> throws
+    /// <see cref="InvalidCastException"/> for <see cref="string"/> while <see cref="GetString(int)"/>
+    /// returns the label (ADR-0021, Decision 4).
+    /// </summary>
+    private sealed class GetStringOnlyReader(params (string Mood, int Seq)[] rows)
+        : System.Data.Common.DbDataReader
+    {
+        private int _index;
+
+        public override int FieldCount => 2;
+
+        public override int Depth => 0;
+
+        public override bool HasRows => rows.Length > 0;
+
+        public override bool IsClosed => false;
+
+        public override int RecordsAffected => -1;
+
+        public override object this[int ordinal] => GetValue(ordinal);
+
+        public override object this[string name] => throw new NotSupportedException();
+
+        public override bool Read()
+        {
+            if (_index + 1 >= rows.Length)
+            {
+                return false;
+            }
+
+            _index++;
+
+            return true;
+        }
+
+        public override bool NextResult() => false;
+
+        public override int GetOrdinal(string name) => name == "mood" ? 0 : 1;
+
+        public override string GetString(int ordinal) =>
+            ordinal == 0 ? rows[_index].Mood : throw new NotSupportedException();
+
+        public override int GetInt32(int ordinal) =>
+            ordinal == 1 ? rows[_index].Seq : throw new NotSupportedException();
+
+        public override T GetFieldValue<T>(int ordinal) =>
+            typeof(T) == typeof(string)
+                ? throw new InvalidCastException(
+                    "Unmapped enum cannot be read via GetFieldValue<string>."
+                )
+            : ordinal == 1 && typeof(T) == typeof(int) ? (T)(object)rows[_index].Seq
+            : throw new NotSupportedException();
+
+        public override bool GetBoolean(int ordinal) => throw new NotSupportedException();
+
+        public override byte GetByte(int ordinal) => throw new NotSupportedException();
+
+        public override long GetBytes(
+            int ordinal,
+            long dataOffset,
+            byte[]? buffer,
+            int bufferOffset,
+            int length
+        ) => throw new NotSupportedException();
+
+        public override char GetChar(int ordinal) => throw new NotSupportedException();
+
+        public override long GetChars(
+            int ordinal,
+            long dataOffset,
+            char[]? buffer,
+            int bufferOffset,
+            int length
+        ) => throw new NotSupportedException();
+
+        public override string GetDataTypeName(int ordinal) => throw new NotSupportedException();
+
+        public override DateTime GetDateTime(int ordinal) => throw new NotSupportedException();
+
+        public override decimal GetDecimal(int ordinal) => throw new NotSupportedException();
+
+        public override double GetDouble(int ordinal) => throw new NotSupportedException();
+
+        public override Type GetFieldType(int ordinal) =>
+            ordinal == 0 ? typeof(string) : typeof(int);
+
+        public override float GetFloat(int ordinal) => throw new NotSupportedException();
+
+        public override Guid GetGuid(int ordinal) => throw new NotSupportedException();
+
+        public override short GetInt16(int ordinal) => throw new NotSupportedException();
+
+        public override long GetInt64(int ordinal) => throw new NotSupportedException();
+
+        public override string GetName(int ordinal) => ordinal == 0 ? "mood" : "seq";
+
+        public override object GetValue(int ordinal) =>
+            ordinal == 0 ? rows[_index].Mood : rows[_index].Seq;
+
+        public override int GetValues(object[] values) => throw new NotSupportedException();
+
+        public override bool IsDBNull(int ordinal) => false;
+
+        public override System.Collections.IEnumerator GetEnumerator() =>
+            throw new NotSupportedException();
     }
 }

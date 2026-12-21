@@ -87,6 +87,23 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
         );
         """;
 
+    private const string EnumCollectionDdl = """
+        CREATE TABLE comp_ref_enum_parents (
+            status comp_ref_enum_schema."OrderStatus" NOT NULL,
+            seq integer NOT NULL,
+            note text NOT NULL,
+            PRIMARY KEY (status, seq)
+        );
+        CREATE TABLE comp_ref_enum_items (
+            id uuid PRIMARY KEY,
+            parent_status comp_ref_enum_schema."OrderStatus" NOT NULL,
+            parent_seq integer NOT NULL,
+            label text NOT NULL,
+            FOREIGN KEY (parent_status, parent_seq)
+                REFERENCES comp_ref_enum_parents (status, seq)
+        );
+        """;
+
     private const string ScopedDdl = """
         CREATE TABLE comp_ref_scoped_targets (
             region text NOT NULL,
@@ -1042,6 +1059,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                         CompRefEnumScopedOwnerColumns.Id.Eq(ownerLeak)
                     )
                 )
+                .OrderBy(CompRefEnumScopedOwnerColumns.Id)
                 .Fetch(CompRefEnumScopedOwnerAssociations.Target);
 
             await Assert
@@ -1070,7 +1088,8 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                         CompRefEnumScopedOwnerColumns.Id.Eq(ownerMine),
                         CompRefEnumScopedOwnerColumns.Id.Eq(ownerMissing)
                     )
-                );
+                )
+                .OrderBy(CompRefEnumScopedOwnerColumns.Id);
 
             var owners = api == SessionApi.Async ? await query.ListAsync() : query.List();
 
@@ -1107,6 +1126,7 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
                         CompRefEnumScopedOwnerColumns.Id.Eq(ownerLeak)
                     )
                 )
+                .OrderBy(CompRefEnumScopedOwnerColumns.Id)
                 .Fetch(CompRefEnumScopedOwnerAssociations.Target);
 
             await Assert
@@ -1123,6 +1143,144 @@ public abstract class CompositeReferenceLoadingScenarios(ScenarioDatabase databa
             await Assert
                 .That(statements.ExecutedCommands("SELECT")[1])
                 .Contains("AND \"tenant_id\" = $3");
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task NativeEnumLeafCompositeOwnerLoadsBatchedAndFetchedCollections(SessionApi api)
+    {
+        await EnsureEnumSchemaAsync(database);
+        await using var schema = await CompositeRefSchema.CreateAsync(database, EnumCollectionDdl);
+        await using var dataSource = schema.OpenSlimWithArrays();
+        var statements = new CapturedStatements();
+
+        var factory = SessionFactory.Create(
+            NpgsqlProvider.Create(dataSource),
+            static catalog =>
+            {
+                catalog.Add<
+                    CompRefEnumParentPersistence,
+                    CompRefEnumParent,
+                    CompRefEnumKey,
+                    CompRefEnumParentSnapshot
+                >();
+                catalog.Add<
+                    CompRefEnumItemPersistence,
+                    CompRefEnumItem,
+                    Guid,
+                    CompRefEnumItemSnapshot
+                >();
+            },
+            TenantIsolation.None,
+            new SessionDiagnostics { LoggerFactory = statements }
+        );
+
+        var (item1, item2, item3) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+
+        await using (
+            var insertParents = dataSource.CreateCommand(
+                """
+                INSERT INTO comp_ref_enum_parents (status, seq, note)
+                VALUES ('Pending', 1, 'A'), ('Active', 2, 'B')
+                """
+            )
+        )
+        {
+            await insertParents.ExecuteNonQueryAsync();
+        }
+
+        await using (
+            var insertItems = dataSource.CreateCommand(
+                """
+                INSERT INTO comp_ref_enum_items (id, parent_status, parent_seq, label)
+                VALUES ($1, 'Pending', 1, 'p1'), ($2, 'Pending', 1, 'p2'), ($3, 'Active', 2, 'a1')
+                """
+            )
+        )
+        {
+            insertItems.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = item1 });
+            insertItems.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = item2 });
+            insertItems.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = item3 });
+            await insertItems.ExecuteNonQueryAsync();
+        }
+
+        // BatchSize(4) lazy initialization loads both parents' collections in one cast-unnest SELECT.
+        await using (var session = factory.OpenSession())
+        {
+            var query = session.Query<CompRefEnumParent>().OrderBy(CompRefEnumParentColumns.Note);
+
+            var parents = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+            statements.Clear();
+            await session.Initialize(api, parents[0].Items);
+
+            var selects = statements.ExecutedCommands("SELECT");
+
+            await Assert.That(selects).HasSingleItem();
+
+            await Assert
+                .That(selects[0])
+                .Contains("SELECT \"v\".\"c0\"::\"comp_ref_enum_schema\".\"OrderStatus\"");
+
+            await Assert
+                .That(string.Join(",", parents[0].Items.Select(item => item.Label).Order()))
+                .IsEqualTo("p1,p2");
+
+            await Assert
+                .That(string.Join(",", parents[1].Items.Select(item => item.Label)))
+                .IsEqualTo("a1");
+        }
+
+        // Tracked criteria Fetch uses cast unnest and reads native-enum FK columns back via GetString.
+        await using (var session = factory.OpenSession())
+        {
+            statements.Clear();
+
+            var query = session
+                .Query<CompRefEnumParent>()
+                .OrderBy(CompRefEnumParentColumns.Note)
+                .Fetch(CompRefEnumParentAssociations.Items);
+
+            var parents = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+            await Assert
+                .That(statements.ExecutedCommands("SELECT")[1])
+                .Contains("SELECT \"v\".\"c0\"::\"comp_ref_enum_schema\".\"OrderStatus\"");
+
+            await Assert
+                .That(string.Join(",", parents[0].Items.Select(item => item.Label).Order()))
+                .IsEqualTo("p1,p2");
+
+            await Assert
+                .That(string.Join(",", parents[1].Items.Select(item => item.Label)))
+                .IsEqualTo("a1");
+        }
+
+        // Stateless criteria Fetch also uses cast unnest and reads native-enum FK columns cleanly.
+        await using (var stateless = factory.OpenStatelessSession())
+        {
+            statements.Clear();
+
+            var query = stateless
+                .Query<CompRefEnumParent>()
+                .OrderBy(CompRefEnumParentColumns.Note)
+                .Fetch(CompRefEnumParentAssociations.Items);
+
+            var parents = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+            await Assert
+                .That(statements.ExecutedCommands("SELECT")[1])
+                .Contains("SELECT \"v\".\"c0\"::\"comp_ref_enum_schema\".\"OrderStatus\"");
+
+            await Assert
+                .That(string.Join(",", parents[0].Items.Select(item => item.Label).Order()))
+                .IsEqualTo("p1,p2");
+
+            await Assert
+                .That(string.Join(",", parents[1].Items.Select(item => item.Label)))
+                .IsEqualTo("a1");
         }
     }
 

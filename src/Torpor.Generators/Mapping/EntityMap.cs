@@ -330,7 +330,7 @@ internal sealed record MemberMap(
     /// <summary>
     /// The type of the member's property in the snapshot struct. A component or a reference keeps
     /// its own value (a component leaf is never a JSON document, TORP0120); a scalar's single column
-    /// decides it, so a JSON document keeps its serialized text.
+    /// decides it, so a JSON document keeps its <c>JsonbSnapshot</c> UTF-8 bytes.
     /// </summary>
     public string SnapshotType =>
         IsComponent || IsReference ? FieldType : Columns[0].SnapshotType(FieldType);
@@ -379,7 +379,9 @@ internal sealed record MemberMap(
 
     /// <summary>How the member is named in <c>Verify()</c> messages.</summary>
     public string Description =>
-        IsComponent ? $"field {FieldName} ({FieldTypeDisplay})" : Columns[0].Description;
+        IsComponent || IsReference
+            ? $"field {FieldName} ({FieldTypeDisplay})"
+            : Columns[0].Description;
 
     /// <summary>Accessor of a component field: <c>Total</c> + <c>Amount</c> gives <c>TotalAmount</c>.</summary>
     public string AccessorOf(MappedColumn column) => AccessorName + column.Name;

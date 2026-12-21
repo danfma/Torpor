@@ -32,6 +32,7 @@ internal sealed class EntityStatements
     private readonly EntityStatementSyntax _syntax;
     private readonly SqlRenderer _renderer;
     private readonly IReadOnlyList<ColumnDefinition> _columnDefinitions;
+    private readonly DatabaseTypeName?[]? _keyValueTypes;
     private readonly ConcurrentDictionary<ColumnSet, string> _updates = new();
     private readonly ConcurrentDictionary<ColumnSet, string> _updatesAfterVersionWrite = new();
     private readonly ConditionalWeakTable<DbDataSource, FallbackState> _disabledColumnArraySources =
@@ -59,8 +60,7 @@ internal sealed class EntityStatements
         SupportsColumnArrayUpdate =
             dialect is IColumnArrayUpdateDialect && _columnDefinitions.Count == shape.ColumnCount;
 
-        HasDatabaseTypedKeys =
-            EntityStatementSyntax.KeyValueTypes(shape, _columnDefinitions) is not null;
+        _keyValueTypes = EntityStatementSyntax.KeyValueTypes(shape, _columnDefinitions);
 
         _syntax = new EntityStatementSyntax(shape);
         _renderer = new SqlRenderer(dialect, placeholders);
@@ -81,11 +81,11 @@ internal sealed class EntityStatements
     public string SelectById { get; }
 
     /// <summary>
-    /// Gets whether <see cref="SelectByKeys"/> binds any composite key leaf with a database type
-    /// (such as a native enum), so the key collector accepts its text label and the dialect casts
-    /// the unnested column.
+    /// Gets whether <see cref="SelectByKeys"/> and <see cref="CollectionArraySelects"/> bind any
+    /// composite key leaf with a database type (such as a native enum), so the key collector
+    /// accepts its text label and the dialect casts the unnested column.
     /// </summary>
-    public bool HasDatabaseTypedKeys { get; }
+    public bool HasDatabaseTypedKeys => _keyValueTypes is not null;
 
     /// <summary>
     /// Gets the statement that loads the rows of several keys with one array parameter per key
@@ -234,7 +234,7 @@ internal sealed class EntityStatements
             var key = collections[index].ForeignKey;
 
             selects[index] = _renderer.Render(
-                array ? child.SelectByColumnsIn(key) : child.SelectByColumns(key)
+                array ? child.SelectByColumnsIn(key, _keyValueTypes) : child.SelectByColumns(key)
             );
         }
 

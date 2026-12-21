@@ -323,7 +323,8 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
             ? new CollectionSupport(
                 statements.CollectionSelects,
                 statements.CollectionArraySelects,
-                OwnerKeyOf(ownership)
+                OwnerKeyOf(ownership),
+                statements.HasDatabaseTypedKeys
             )
             : null;
 

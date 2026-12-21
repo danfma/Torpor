@@ -29,6 +29,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     private readonly OwnerReference? _ownerReference;
     private readonly ICollectionOwners? _owners;
     private readonly bool _ownsKey;
+    private readonly bool _allowDatabaseTypes;
 
     private int _mark;
 
@@ -52,6 +53,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         _ownerReference = edge.OwnerReference;
         _owners = owners;
         _ownsKey = edge.OwnsKey;
+        _allowDatabaseTypes = support.HasDatabaseTypedKeys;
     }
 
     internal override ICollectionOwnerKey? OwnedKey => _ownsKey ? _ownerKey : null;
@@ -94,7 +96,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
             _source,
             this,
             _field,
-            new FetchSelects(_select, _arraySelect, _foreignKey, _ownerKey),
+            new FetchSelects(_select, _arraySelect, _foreignKey, _ownerKey, _allowDatabaseTypes),
             mode
         );
 
@@ -228,7 +230,15 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     }
 
     private CollectionBatchRequest Request(object touched, Batch batch) =>
-        new(_arraySelect, _foreignKey, _ownerKey, touched, batch.Owners);
+        new(
+            _arraySelect,
+            _foreignKey,
+            _ownerKey,
+            touched,
+            batch.Owners,
+            ScalarSelect: null,
+            AllowDatabaseTypes: _allowDatabaseTypes
+        );
 
     /// <summary>Gives each other owner's bag its rows, empty when it has none, then the touched owner its own.</summary>
     private List<TChild> Distribute(List<TChild>[] rows, Batch batch)

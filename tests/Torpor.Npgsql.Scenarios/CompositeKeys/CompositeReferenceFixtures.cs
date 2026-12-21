@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Torpor.Conversion;
 using Torpor.Mapping;
 using Torpor.Testing.Kernel;
@@ -535,5 +536,83 @@ internal sealed class CompRefEnumScopedOwnerMapping : ClassMapping<CompRefEnumSc
 
         ManyToOne<CompRefEnumScopedTarget, CompRefEnumKey>("_target")
             .Columns("target_status", "target_seq");
+    }
+}
+
+/// <summary>Composite-key owner with a native-enum leaf and a batched one-to-many collection.</summary>
+public sealed class CompRefEnumParent : IIdentified<CompRefEnumKey>
+{
+    private readonly CompRefEnumKey _id;
+    private string _note = "";
+    private IList<CompRefEnumItem> _items = new List<CompRefEnumItem>();
+
+    private CompRefEnumParent() { }
+
+    public CompRefEnumParent(CompRefEnumKey id, string note)
+    {
+        _id = id;
+        _note = note;
+    }
+
+    public CompRefEnumKey Id => _id;
+
+    public string Note => _note;
+
+    public IList<CompRefEnumItem> Items => _items;
+}
+
+internal sealed class CompRefEnumParentMapping : ClassMapping<CompRefEnumParent>
+{
+    public CompRefEnumParentMapping()
+    {
+        Table("comp_ref_enum_parents");
+
+        ComponentAsId<CompRefEnumKey>("_id", key =>
+        {
+            key.Property(k => k.Status)
+                .Column("status")
+                .AsNativeEnum("comp_ref_enum_schema.OrderStatus");
+            key.Property(k => k.Seq).Column("seq");
+        });
+
+        Field<string>("_note");
+        OneToMany<CompRefEnumItem>("_items").Inverse("_parent").BatchSize(4);
+    }
+}
+
+/// <summary>Child item owned by a <see cref="CompRefEnumParent"/> with a native-enum composite FK.</summary>
+public sealed class CompRefEnumItem : IIdentified<Guid>
+{
+    private readonly Guid _id;
+    private Reference<CompRefEnumParent, CompRefEnumKey> _parent;
+    private string _label = "";
+
+    private CompRefEnumItem() { }
+
+    public CompRefEnumItem(Guid id, CompRefEnumParent parent, string label)
+    {
+        _id = id;
+        _parent = parent;
+        _label = label;
+    }
+
+    public Guid Id => _id;
+
+    public Reference<CompRefEnumParent, CompRefEnumKey> Parent => _parent;
+
+    public string Label => _label;
+}
+
+internal sealed class CompRefEnumItemMapping : ClassMapping<CompRefEnumItem>
+{
+    public CompRefEnumItemMapping()
+    {
+        Table("comp_ref_enum_items");
+        Id<Guid>("_id");
+
+        ManyToOne<CompRefEnumParent, CompRefEnumKey>("_parent")
+            .Columns("parent_status", "parent_seq");
+
+        Field<string>("_label");
     }
 }

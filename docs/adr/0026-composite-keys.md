@@ -218,10 +218,12 @@ supplied, or when a caller passes a mismatched list). `InKeysPredicate` validate
 against `default(DatabaseTypeName)`, and an unqualified `DatabaseTypeName` omits the schema prefix.
 Single-column keys remain uncast in `SelectByKeys`. External `ISqlDialect`
 implementations cannot inspect `InKeysPredicate.ValueTypes` because it is `internal` (preserving the
-public AST contract). `CollectionBatchQuery` still constructs `KeyCollector` with
-`allowDatabaseTypes: false`, so database-typed leaves in composite collection owner keys remain a
-known limitation outside #96. A new `InKeysPredicate` node carries the operand columns and the
-array parameters so the dialect decides the form. `KeyPredicate`, in `Torpor.Sql.Syntax`, builds
+public AST contract). `EntityStatements.CollectionArraySelects` and `CollectionBatchQuery` also
+pass per-leaf `DatabaseTypeName?[]?` casts and enable `allowDatabaseTypes` when an owner's
+composite key has database-typed leaves; `CompositeKeyBatch` stores them in a `DatabaseTypedKeyPart`
+that reads through `DbDataReader.GetString` instead of `GetFieldValue<string>` (ADR-0021, Decision
+4). A new `InKeysPredicate` node carries the operand columns and the array parameters so the dialect
+decides the form. `KeyPredicate`, in `Torpor.Sql.Syntax`, builds
 the equality and the membership of a key's columns for the selects by a key or an owner key and for
 `IdEq`; the row conditions (update, delete, lock, select by id) keep their flat conjunction of the
 key, version and tenant (`EntityStatementSyntax.Condition`); `KeyColumns` lives in `Torpor.Sql`

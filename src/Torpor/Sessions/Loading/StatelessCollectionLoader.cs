@@ -75,7 +75,8 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
                 _support.Selects[_index],
                 _support.ArraySelects[_index],
                 edge.ForeignKey,
-                _support.OwnerKey
+                _support.OwnerKey,
+                _support.HasDatabaseTypedKeys
             ),
             ReadMode.NoPromotion
         );

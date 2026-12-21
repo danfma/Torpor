@@ -42,6 +42,22 @@ internal sealed class CompositeKeyBatch(int width, bool allowDatabaseTypes = fal
         _leaf++;
     }
 
+    public void AddDatabaseTyped(string value)
+    {
+        if (_leaf >= _parts.Length)
+        {
+            throw DropKey("A key binds more values than the key columns the batch loads by.");
+        }
+
+        if ((_parts[_leaf] ??= new DatabaseTypedKeyPart()) is not DatabaseTypedKeyPart part)
+        {
+            throw DropKey("The keys bind more than one provider type.");
+        }
+
+        part.Add(value);
+        _leaf++;
+    }
+
     public override void EndKey()
     {
         if (_leaf != _parts.Length)
