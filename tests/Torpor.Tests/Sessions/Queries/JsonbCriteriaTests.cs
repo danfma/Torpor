@@ -60,7 +60,7 @@ public sealed partial class JsonbCriteriaTests
         Shape,
         1,
         static () => TestJsonContext.Default.DictionaryStringString,
-        static (shape, ordinal, path) => JsonTextPath<object>.Owned(shape, ordinal, path)
+        static (shape, ordinal, path) => JsonTextPath<object>.Generated(shape, ordinal, path)
     );
 
     private static readonly JsonStringArrayColumn<object, string[]> RootArray =
@@ -109,7 +109,7 @@ public sealed partial class JsonbCriteriaTests
             Shape,
             1,
             ["labels"],
-            static (shape, ordinal, path) => JsonTextPath<object>.Owned(shape, ordinal, path)
+            static (shape, ordinal, path) => JsonTextPath<object>.Generated(shape, ordinal, path)
         );
 
     [Test]
@@ -526,7 +526,7 @@ public sealed partial class JsonbCriteriaTests
         var typeInfo = static () => TestJsonContext.Default.TestPayload;
 
         var entryFactory = static (EntityShape shape, int ordinal, string[] path) =>
-            JsonTextPath<object>.Owned(shape, ordinal, path);
+            JsonTextPath<object>.Generated(shape, ordinal, path);
 
         await Assert
             .That(() => JsonColumn<object, TestPayload>.Generated(null!, 0, typeInfo))
@@ -656,33 +656,33 @@ public sealed partial class JsonbCriteriaTests
             .That(new CriteriaDefinition<object>(Shape).Where(copied.Eq("v")).RenderSelect())
             .Contains("\"payload\"->>'a'");
 
-        var owned = JsonObjectPath<object>.Owned(Shape, 1, ["owned"]);
-        var ownedScalar = JsonScalarPath<object, int>.Owned(
+        var generatedObject = JsonObjectPath<object>.Generated(Shape, 1, ["owned"]);
+        var generatedScalar = JsonScalarPath<object, int>.Generated(
             Shape,
             1,
             ["n"],
             JsonScalarType.Int32,
             static (value, sink) => sink.Add(value)
         );
-        var ownedEnum = JsonStringEnumPath<object, TestTier>.Owned(
+        var generatedEnum = JsonStringEnumPath<object, TestTier>.Generated(
             Shape,
             1,
             ["e"],
             static (value, sink) => sink.Add(value.ToString())
         );
-        var ownedArray = JsonStringArrayPath<object>.Owned(Shape, 1, ["arr"]);
-        var ownedDict = JsonDictionaryPath<object, JsonTextPath<object>>.Owned(
+        var generatedArray = JsonStringArrayPath<object>.Generated(Shape, 1, ["arr"]);
+        var generatedDict = JsonDictionaryPath<object, JsonTextPath<object>>.Generated(
             Shape,
             1,
             ["dict"],
-            static (s, o, p) => JsonTextPath<object>.Owned(s, o, p)
+            static (s, o, p) => JsonTextPath<object>.Generated(s, o, p)
         );
 
-        await Assert.That(owned.HasKey("k")).IsNotNull();
-        await Assert.That(ownedScalar.Eq(1)).IsNotNull();
-        await Assert.That(ownedEnum.Eq(TestTier.Gold)).IsNotNull();
-        await Assert.That(ownedArray.HasElement("x")).IsNotNull();
-        await Assert.That(ownedDict.Entry("k").Eq("v")).IsNotNull();
+        await Assert.That(generatedObject.HasKey("k")).IsNotNull();
+        await Assert.That(generatedScalar.Eq(1)).IsNotNull();
+        await Assert.That(generatedEnum.Eq(TestTier.Gold)).IsNotNull();
+        await Assert.That(generatedArray.HasElement("x")).IsNotNull();
+        await Assert.That(generatedDict.Entry("k").Eq("v")).IsNotNull();
 
         var root = new CriteriaDefinition<object>(Shape).Where(Id.Eq(1));
         var branch = root.Where(Attempts.Gt(2)).OrderBy(Attempts.Desc()).Skip(5).Take(10);

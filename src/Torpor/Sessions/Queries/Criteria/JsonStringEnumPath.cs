@@ -25,8 +25,7 @@ public sealed class JsonStringEnumPath<TEntity, TEnum>
         EntityShape shape,
         int ordinal,
         string[] path,
-        Action<TEnum, ParameterSink> bind,
-        bool copy
+        Action<TEnum, ParameterSink> bind
     )
     {
         JsonPathGuard.ValidateDescriptor(shape, ordinal);
@@ -34,7 +33,7 @@ public sealed class JsonStringEnumPath<TEntity, TEnum>
 
         Shape = shape;
         Ordinal = ordinal;
-        _path = copy ? JsonPathGuard.CopyPath(path) : JsonPathGuard.TakeOwnedPath(path);
+        _path = JsonPathGuard.CopyPath(path);
         _bind = bind;
     }
 
@@ -85,13 +84,6 @@ public sealed class JsonStringEnumPath<TEntity, TEnum>
     public Criterion<TEntity> IsNotNull() =>
         JsonPathGuard.IsNotNull<TEntity>(Shape, Ordinal, _path);
 
-    internal static JsonStringEnumPath<TEntity, TEnum> Owned(
-        EntityShape shape,
-        int ordinal,
-        string[] ownedPath,
-        Action<TEnum, ParameterSink> bind
-    ) => new(shape, ordinal, ownedPath, bind, copy: false);
-
     private Criterion<TEntity> Compare(
         TEnum value,
         Func<SqlExpression, SqlExpression, SqlExpression> comparison
@@ -122,5 +114,5 @@ public sealed class JsonStringEnumPath<TEntity, TEnum>
         int ordinal,
         string[] path,
         Action<TEnum, ParameterSink> bind
-    ) => new(shape, ordinal, path, bind, copy: true);
+    ) => new(shape, ordinal, path, bind);
 }

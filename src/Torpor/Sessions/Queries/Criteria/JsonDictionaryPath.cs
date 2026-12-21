@@ -18,8 +18,7 @@ public sealed class JsonDictionaryPath<TEntity, TEntry>
         EntityShape shape,
         int ordinal,
         string[] path,
-        Func<EntityShape, int, string[], TEntry> entryFactory,
-        bool copy
+        Func<EntityShape, int, string[], TEntry> entryFactory
     )
     {
         JsonPathGuard.ValidateDescriptor(shape, ordinal);
@@ -27,7 +26,7 @@ public sealed class JsonDictionaryPath<TEntity, TEntry>
 
         Shape = shape;
         Ordinal = ordinal;
-        _path = copy ? JsonPathGuard.CopyPath(path) : JsonPathGuard.TakeOwnedPath(path);
+        _path = JsonPathGuard.CopyPath(path);
         _entryFactory = entryFactory;
     }
 
@@ -93,13 +92,6 @@ public sealed class JsonDictionaryPath<TEntity, TEntry>
     public Criterion<TEntity> IsNotNull() =>
         JsonPathGuard.IsNotNull<TEntity>(Shape, Ordinal, _path);
 
-    internal static JsonDictionaryPath<TEntity, TEntry> Owned(
-        EntityShape shape,
-        int ordinal,
-        string[] ownedPath,
-        Func<EntityShape, int, string[], TEntry> entryFactory
-    ) => new(shape, ordinal, ownedPath, entryFactory, copy: false);
-
     /// <summary>Creates dictionary-path metadata for generated mappings only.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     [SuppressMessage(
@@ -112,5 +104,5 @@ public sealed class JsonDictionaryPath<TEntity, TEntry>
         int ordinal,
         string[] path,
         Func<EntityShape, int, string[], TEntry> entryFactory
-    ) => new(shape, ordinal, path, entryFactory, copy: true);
+    ) => new(shape, ordinal, path, entryFactory);
 }
