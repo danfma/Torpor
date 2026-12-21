@@ -2021,6 +2021,182 @@ public sealed class TphHierarchyTests
     }
 
     [Test]
+    public async Task OrphanedMultiLevelHierarchyReportsTorp0150InAnyFileOrder()
+    {
+        const string electronic = """
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class ElectronicPaymentMapping : SubclassMapping<ElectronicPayment>
+            {
+                public ElectronicPaymentMapping()
+                {
+                    Field<string>("_provider");
+                }
+            }
+            """;
+
+        const string card = """
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue(PaymentKind.Card);
+                    Field<string>("_lastFour");
+                }
+            }
+            """;
+
+        const string credit = """
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class CreditCardPaymentMapping : SubclassMapping<CreditCardPayment>
+            {
+                public CreditCardPaymentMapping()
+                {
+                    DiscriminatorValue(PaymentKind.CreditCard);
+                    Field<int>("_installments");
+                }
+            }
+            """;
+
+        var (forwardRun, forwardOutput) = Run(PaymentDomain, electronic, card, credit);
+        var (reverseRun, reverseOutput) = Run(PaymentDomain, credit, card, electronic);
+
+        await Assert.That(Ids(forwardRun)).IsEqualTo("TORP0150,TORP0150,TORP0150");
+        await Assert.That(Ids(reverseRun)).IsEqualTo("TORP0150,TORP0150,TORP0150");
+        await Assert.That(WarningsAndErrors(forwardOutput)).IsEmpty();
+        await Assert.That(WarningsAndErrors(reverseOutput)).IsEmpty();
+    }
+
+    [Test]
+    public async Task RootWithoutDiscriminatorReportsTorp0151InAnyFileOrder()
+    {
+        const string root = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                }
+            }
+            """;
+
+        const string electronic = """
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class ElectronicPaymentMapping : SubclassMapping<ElectronicPayment>
+            {
+                public ElectronicPaymentMapping()
+                {
+                    Field<string>("_provider");
+                }
+            }
+            """;
+
+        const string card = """
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue(PaymentKind.Card);
+                    Field<string>("_lastFour");
+                }
+            }
+            """;
+
+        const string credit = """
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class CreditCardPaymentMapping : SubclassMapping<CreditCardPayment>
+            {
+                public CreditCardPaymentMapping()
+                {
+                    DiscriminatorValue(PaymentKind.CreditCard);
+                    Field<int>("_installments");
+                }
+            }
+            """;
+
+        var (forwardRun, forwardOutput) = Run(PaymentDomain, root, electronic, card, credit);
+        var (reverseRun, reverseOutput) = Run(PaymentDomain, credit, card, electronic, root);
+
+        await Assert.That(Ids(forwardRun)).IsEqualTo("TORP0151,TORP0151,TORP0151");
+        await Assert.That(Ids(reverseRun)).IsEqualTo("TORP0151,TORP0151,TORP0151");
+        await Assert.That(WarningsAndErrors(forwardOutput)).IsEmpty();
+        await Assert.That(WarningsAndErrors(reverseOutput)).IsEmpty();
+    }
+
+    [Test]
+    public async Task DuplicateTphRootStillReportsTorp0023WhenOneFailsReferenceResolver()
+    {
+        const string domain = """
+            using System;
+            namespace Shop;
+            public abstract class Payment
+            {
+                private Guid _id;
+                private Guid _missingId;
+            }
+            public sealed class CardPayment : Payment { }
+            public sealed class Missing { }
+            """;
+
+        const string mappings = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                    Discriminator<string>("kind");
+                    ManyToOne<Missing, Guid>("_missingId").KeyOnly();
+                }
+            }
+            public sealed class PaymentCopyMapping : ClassMapping<Payment>
+            {
+                public PaymentCopyMapping()
+                {
+                    Table("payments_copy");
+                    Id<Guid>("_id");
+                    Discriminator<string>("kind");
+                }
+            }
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                }
+            }
+            """;
+
+        var (run, output) = Run(domain, mappings);
+
+        await Assert.That(RunHasNoException(run)).IsTrue();
+        await Assert.That(Ids(run)).IsEqualTo("TORP0023,TORP0023,TORP0028");
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+    }
+
+    [Test]
     public async Task PostResolveReferenceFailureRejectsEntireHierarchyAndSuppressesNoFields()
     {
         const string domain = """

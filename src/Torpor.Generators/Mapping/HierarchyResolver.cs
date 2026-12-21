@@ -62,6 +62,27 @@ internal static class HierarchyResolver
     }
 
     /// <summary>
+    /// Resolves references for every mapping and propagates any post-resolution rejection across
+    /// its TPH hierarchy in one value-equal pass (avoids chaining Roslyn <c>Combine</c>/<c>Collect</c>
+    /// barriers over wide hierarchies).
+    /// </summary>
+    public static EquatableArray<MappingResult> ResolveReferencesAndPropagate(
+        EquatableArray<MappingResult> hierarchies,
+        ReferenceTypeModel referenceType
+    )
+    {
+        var entities = EntitiesOf(hierarchies);
+        var resolved = new MappingResult[hierarchies.Count];
+
+        for (var i = 0; i < hierarchies.Count; i++)
+        {
+            resolved[i] = ReferenceResolver.Resolve(hierarchies[i], entities, referenceType);
+        }
+
+        return PropagateRejections([.. resolved]);
+    }
+
+    /// <summary>
     /// Propagates any post-<see cref="ReferenceResolver"/> rejection of a TPH root or subclass to
     /// the entire hierarchy so a half-valid hierarchy never reaches emission or field suppression.
     /// </summary>
@@ -237,6 +258,12 @@ internal static class HierarchyResolver
     /// </summary>
     private static void AttachSubclasses(ResolutionState state)
     {
+        // Snapshot Pass-1 rejections so classification never depends on iteration order.
+        var initialRejectedSubclasses = new HashSet<string>(
+            state.RejectedSubclasses,
+            StringComparer.Ordinal
+        );
+
         for (var i = 0; i < state.Results.Length; i++)
         {
             var item = state.Results[i];
@@ -253,11 +280,11 @@ internal static class HierarchyResolver
 
             foreach (var ancestor in sub.AncestorIdentities)
             {
-                if (state.SubclassesByEntity.TryGetValue(ancestor, out var ancestorSubs))
+                if (state.SubclassesByEntity.ContainsKey(ancestor))
                 {
                     nearestParent ??= ancestor;
 
-                    if (ancestorSubs.Any(idx => state.RejectedSubclasses.Contains(ancestor)))
+                    if (initialRejectedSubclasses.Contains(ancestor))
                     {
                         hasRejectedSubAncestor = true;
                     }
@@ -381,13 +408,15 @@ internal static class HierarchyResolver
                 continue;
             }
 
-            state.HierarchyRootByIndex[i] = rootMap.EntityIdentity;
-
-            // Leave duplicate ClassMapping<TRoot> entries intact so TORP0023 still reports on both.
+            // Leave duplicate ClassMapping<TRoot> entries intact (and unlinked from
+            // HierarchyRootByIndex) so a ReferenceResolver failure on one cannot wipe the other
+            // before TORP0023 is reported.
             if (state.ClassesByEntity[rootMap.EntityIdentity].Count > 1)
             {
                 continue;
             }
+
+            state.HierarchyRootByIndex[i] = rootMap.EntityIdentity;
 
             ValidateHierarchy(state, i, item, rootMap);
         }

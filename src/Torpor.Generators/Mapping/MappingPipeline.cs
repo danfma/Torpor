@@ -69,8 +69,11 @@ internal static class MappingPipeline
 
         // Hierarchies attach SubclassMapping<TSub> entries to their nearest mapped ancestor and
         // root ClassMapping<TRoot> deterministically without touching the Compilation.
-        var hierarchies = read.Collect()
-            .SelectMany(static (all, _) => HierarchyResolver.ResolveAll(all).ToImmutableArray())
+        var hierarchySet = read.Collect()
+            .Select(static (all, _) => HierarchyResolver.ResolveAll(all));
+
+        var hierarchies = hierarchySet
+            .SelectMany(static (all, _) => all.ToImmutableArray())
             .WithTrackingName(HierarchyStep);
 
         // Referenced-assembly lookup runs ONLY for orphaned subclasses (TORP0153 vs TORP0150).
@@ -83,13 +86,6 @@ internal static class MappingPipeline
             ReportOrphanedSubclasses
         );
 
-        // A reference needs the identifier column of its target and the graph of references, which
-        // no single mapping sees: every mapped entity is collected, and each mapping is completed
-        // against them (ADR-0008, Decision 1). A mapping without references passes through unchanged.
-        var entities = hierarchies
-            .Collect()
-            .Select(static (all, _) => HierarchyResolver.EntitiesOf(all));
-
         // The reference type is the assembly's, read from the compilation apart from the mappings, so an
         // edit of its declaration alone re-runs the resolution of the mappings that use it (ADR-0022).
         var referenceType = context
@@ -101,17 +97,16 @@ internal static class MappingPipeline
             static (model, _) => model with { Problem = null, Declaration = null }
         );
 
-        var results = hierarchies
-            .Combine(entities)
+        // Resolve references and propagate post-resolution TPH rejections inside one single-value
+        // transform instead of chaining a second Collect()/Combine() barrier over per-item streams
+        // (which triggers severe Roslyn step-tracking overhead on wide hierarchies like TORP0163).
+        var results = hierarchySet
             .Combine(referenceTypeInUse)
             .Select(
                 static (input, _) =>
-                    ReferenceResolver.Resolve(input.Left.Left, input.Left.Right, input.Right)
+                    HierarchyResolver.ResolveReferencesAndPropagate(input.Left, input.Right)
             )
-            .Collect()
-            .SelectMany(
-                static (all, _) => HierarchyResolver.PropagateRejections(all).ToImmutableArray()
-            )
+            .SelectMany(static (all, _) => all.ToImmutableArray())
             .WithTrackingName(ResolveStep);
 
         context.RegisterSourceOutput(results, Produce);
@@ -155,8 +150,18 @@ internal static class MappingPipeline
             .WithTrackingName(RegistryStep);
 
         // Duplicates are found where every mapping is collected, one value per duplicate mapping;
-        // like other diagnostics, only those are paired with the compilation, to locate the class.
-        var duplicates = registry.SelectMany(static (registry, _) => registry.Duplicates);
+        // read from hierarchies so a ReferenceResolver failure on one duplicate TPH root does not
+        // hide TORP0023 on both. Only duplicates are paired with the compilation, to locate them.
+        var duplicates = hierarchies
+            .Where(static result => result.Map is not null)
+            .Select(static (result, _) => result.Map!.RegistryEntry)
+            .Collect()
+            .SelectMany(
+                static (entries, _) =>
+                    DuplicateMapping
+                        .In(entries.OrderBy(entry => entry.Persistence, StringComparer.Ordinal))
+                        .ToImmutableArray()
+            );
 
         context.RegisterSourceOutput(
             duplicates.Combine(context.CompilationProvider).WithTrackingName(DuplicateStep),
