@@ -181,7 +181,7 @@ public sealed class InheritanceReference(InheritanceDatabase database)
     }
 
     [Test]
-    public async Task AddEntityWrongSubtypeRowWarmSessionObservation()
+    public async Task AddEntityWrongSubtypeRowThrowsWrongClassWhenWarm()
     {
         var (_, defaultCardId, _, _) = SeedGraph(database.Sessions);
 
@@ -191,28 +191,15 @@ public sealed class InheritanceReference(InheritanceDatabase database)
 
             await Assert.That(loaded).IsTypeOf<CardPayment>();
 
-            try
-            {
-                var rows = session
+            Assert.Throws<WrongClassException>(() =>
+                session
                     .CreateSQLQuery(
                         $"SELECT * FROM {PaymentVariant.Default.PaymentTable} WHERE id = :id"
                     )
                     .AddEntity(typeof(WirePayment))
                     .SetParameter("id", defaultCardId)
-                    .List<WirePayment>();
-
-                var first = rows.Single();
-
-                Console.WriteLine(
-                    $"NH-INH AddEntity<WirePayment> warm force=false => count={rows.Count}, type={first.GetType().Name}, same={ReferenceEquals(loaded, first)}"
-                );
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(
-                    $"NH-INH AddEntity<WirePayment> warm force=false => threw {ex.GetType().FullName}: {ex.Message}"
-                );
-            }
+                    .List<WirePayment>()
+            );
         }
 
         var (_, forcedCardId, _, _) = SeedGraph(database.ForcedSessions);
@@ -223,28 +210,15 @@ public sealed class InheritanceReference(InheritanceDatabase database)
 
             await Assert.That(loaded).IsTypeOf<CardPayment>();
 
-            try
-            {
-                var rows = session
+            Assert.Throws<WrongClassException>(() =>
+                session
                     .CreateSQLQuery(
                         $"SELECT * FROM {PaymentVariant.Forced.PaymentTable} WHERE id = :id"
                     )
                     .AddEntity(typeof(WirePayment))
                     .SetParameter("id", forcedCardId)
-                    .List<WirePayment>();
-
-                var first = rows.Single();
-
-                Console.WriteLine(
-                    $"NH-INH AddEntity<WirePayment> warm force=true => count={rows.Count}, type={first.GetType().Name}, same={ReferenceEquals(loaded, first)}"
-                );
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(
-                    $"NH-INH AddEntity<WirePayment> warm force=true => threw {ex.GetType().FullName}: {ex.Message}"
-                );
-            }
+                    .List<WirePayment>()
+            );
         }
     }
 
