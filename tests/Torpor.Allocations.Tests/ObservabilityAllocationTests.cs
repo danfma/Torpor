@@ -21,8 +21,8 @@ namespace Torpor.Allocations.Tests;
 /// The zero-cost guarantee of statement observability (ADR-0028, Decision 7): with a logger whose
 /// statement log is off and no activity or meter listener, a read and a flush allocate exactly what
 /// they allocate with a factory that has no logger at all, and the connection's statement calls
-/// allocate nothing. Only the last test attaches a listener, to show the measurement can see one;
-/// every test of this project runs alone.
+/// allocate nothing. The tests that attach an activity or meter listener scope it inside the test
+/// and verify no activity listener remains afterward; every test of this project runs alone.
 /// </summary>
 [NotInParallel]
 public sealed class ObservabilityAllocationTests
@@ -194,7 +194,10 @@ public sealed class ObservabilityAllocationTests
         {
             listener.InstrumentPublished = (instrument, meter) =>
             {
-                if (instrument.Name == TorporDiagnostics.FlushStatementsInstrument)
+                if (
+                    instrument.Meter.Name == TorporDiagnostics.MeterName
+                    && instrument.Name == TorporDiagnostics.FlushStatementsInstrument
+                )
                 {
                     meter.EnableMeasurementEvents(instrument);
                 }
@@ -214,8 +217,57 @@ public sealed class ObservabilityAllocationTests
             session.Flush();
         }
 
-        await Assert.That(TorporTelemetry.Source.HasListeners()).IsFalse();
+        await NoListenerIsAttached();
         await Assert.That(statements).IsEquivalentTo([2], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task SessionObservationCancelReversesSingleAndBatchFlushCountsWhenOnlyMetricsListen()
+    {
+        await NoListenerIsAttached();
+
+        var statements = new List<int>();
+
+        using (var listener = new MeterListener())
+        {
+            listener.InstrumentPublished = (instrument, meter) =>
+            {
+                if (
+                    instrument.Meter.Name == TorporDiagnostics.MeterName
+                    && instrument.Name == TorporDiagnostics.FlushStatementsInstrument
+                )
+                {
+                    meter.EnableMeasurementEvents(instrument);
+                }
+            };
+            listener.SetMeasurementEventCallback<int>((_, value, _, _) => statements.Add(value));
+            listener.Start();
+
+            await NoListenerIsAttached();
+
+            var observation = new SessionObservation(StatementObserver.Off);
+            var driver = new ScriptedDriver { SupportsBatches = true };
+            using var connection = new ScriptedConnection(driver);
+            using var keptCommand = connection.CreateCommand();
+            using var canceledCommand = connection.CreateCommand();
+            using var canceledBatch = connection.CreateBatch();
+
+            canceledBatch.BatchCommands.Add(canceledBatch.CreateBatchCommand());
+            canceledBatch.BatchCommands.Add(canceledBatch.CreateBatchCommand());
+            canceledBatch.BatchCommands.Add(canceledBatch.CreateBatchCommand());
+
+            observation.BeginFlush();
+            observation.Begin(keptCommand, inTransaction: true);
+            observation.EndAffected(1, inTransaction: true);
+            observation.Begin(canceledCommand, inTransaction: true);
+            observation.Cancel();
+            observation.Begin(canceledBatch, inTransaction: true);
+            observation.Cancel();
+            observation.EndFlush(trackedEntities: 1, failure: null);
+        }
+
+        await NoListenerIsAttached();
+        await Assert.That(statements).IsEquivalentTo([1], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -225,47 +277,69 @@ public sealed class ObservabilityAllocationTests
 
         var statements = new List<int>();
 
-        using var listener = new MeterListener();
-
-        listener.InstrumentPublished = (instrument, meter) =>
+        using (var listener = new MeterListener())
         {
-            if (instrument.Name == TorporDiagnostics.FlushStatementsInstrument)
+            listener.InstrumentPublished = (instrument, meter) =>
             {
-                meter.EnableMeasurementEvents(instrument);
-            }
-        };
-        listener.SetMeasurementEventCallback<int>((_, value, _, _) => statements.Add(value));
-        listener.Start();
+                if (
+                    instrument.Meter.Name == TorporDiagnostics.MeterName
+                    && instrument.Name == TorporDiagnostics.FlushStatementsInstrument
+                )
+                {
+                    meter.EnableMeasurementEvents(instrument);
+                }
+            };
+            listener.SetMeasurementEventCallback<int>((_, value, _, _) => statements.Add(value));
+            listener.Start();
 
-        var observation = new SessionObservation(StatementObserver.Off);
-        var driver = new ScriptedDriver { SupportsBatches = true };
-        using var connection = new ScriptedConnection(driver);
-        using var activeCommand = connection.CreateCommand();
-        using var activeBatch = connection.CreateBatch();
-        using var otherBatch = connection.CreateBatch();
+            await NoListenerIsAttached();
 
-        activeBatch.BatchCommands.Add(activeBatch.CreateBatchCommand());
-        activeBatch.BatchCommands.Add(activeBatch.CreateBatchCommand());
-        otherBatch.BatchCommands.Add(otherBatch.CreateBatchCommand());
+            var observation = new SessionObservation(StatementObserver.Off);
+            var driver = new ScriptedDriver { SupportsBatches = true };
+            using var connection = new ScriptedConnection(driver);
+            using var activeCommand = connection.CreateCommand();
+            using var activeBatch = connection.CreateBatch();
+            using var otherBatch = connection.CreateBatch();
 
-        observation.BeginFlush();
-        observation.Begin(activeBatch, inTransaction: true);
-        observation.EndBatch(otherBatch, inTransaction: true);
-        observation.EndRead(inTransaction: true);
-        observation.EndAffected(1, inTransaction: true);
-        observation.Cancel();
-        observation.EndFlush(trackedEntities: 1, failure: null);
+            activeBatch.BatchCommands.Add(activeBatch.CreateBatchCommand());
+            activeBatch.BatchCommands.Add(activeBatch.CreateBatchCommand());
+            otherBatch.BatchCommands.Add(otherBatch.CreateBatchCommand());
 
-        await Assert.That(statements).IsEmpty();
+            observation.BeginFlush();
+            observation.Begin(activeBatch, inTransaction: true);
+            observation.EndBatch(otherBatch, inTransaction: true);
+            observation.EndRead(inTransaction: true);
+            observation.EndAffected(1, inTransaction: true);
+            observation.Cancel();
+            observation.EndFlush(trackedEntities: 1, failure: null);
 
-        observation.BeginFlush();
-        observation.Begin(activeCommand, inTransaction: true);
-        observation.EndBatch(otherBatch, inTransaction: true);
-        observation.Cancel();
-        observation.EndFlush(trackedEntities: 1, failure: null);
+            await Assert.That(statements).IsEmpty();
 
-        await Assert.That(TorporTelemetry.Source.HasListeners()).IsFalse();
-        await Assert.That(statements).IsEmpty();
+            observation.BeginFlush();
+            observation.Begin(activeCommand, inTransaction: true);
+            observation.EndBatch(null!, inTransaction: true);
+            observation.EndBatch(otherBatch, inTransaction: true);
+            observation.Cancel();
+            observation.EndFlush(trackedEntities: 1, failure: null);
+
+            await Assert.That(statements).IsEmpty();
+
+            // Matched closes clear _countedFlushStatements so a subsequent Cancel does not subtract them.
+            observation.BeginFlush();
+            observation.Begin(activeCommand, inTransaction: true);
+            observation.EndRead(inTransaction: true);
+            observation.Cancel();
+            observation.Begin(activeCommand, inTransaction: true);
+            observation.EndAffected(1, inTransaction: true);
+            observation.Cancel();
+            observation.Begin(activeBatch, inTransaction: true);
+            observation.EndBatch(activeBatch, inTransaction: true);
+            observation.Cancel();
+            observation.EndFlush(trackedEntities: 1, failure: null);
+        }
+
+        await NoListenerIsAttached();
+        await Assert.That(statements).IsEquivalentTo([4], CollectionOrdering.Matching);
     }
 
     private static async Task NoListenerIsAttached() =>

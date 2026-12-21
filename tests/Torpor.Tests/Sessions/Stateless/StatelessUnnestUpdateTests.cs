@@ -407,9 +407,11 @@ public sealed class StatelessUnnestUpdateTests
         var outcome = RunThrowingLeaseDispose((0, boom));
 
         await Assert.That(outcome.Thrown).IsSameReferenceAs(boom);
+
         await Assert
             .That(outcome.ReturnedCounts)
             .IsEquivalentTo([1, 1, 1], CollectionOrdering.Matching);
+
         await Assert.That(outcome.SameSlotsReused).IsTrue();
         await Assert.That(outcome.AllCleared).IsTrue();
     }
@@ -425,103 +427,14 @@ public sealed class StatelessUnnestUpdateTests
         await Assert
             .That(aggregate!.InnerExceptions)
             .IsEquivalentTo(new Exception[] { first, second }, CollectionOrdering.Matching);
+
         await Assert
             .That(outcome.ReturnedCounts)
             .IsEquivalentTo([1, 1, 1], CollectionOrdering.Matching);
+
         await Assert.That(outcome.SameSlotsReused).IsTrue();
         await Assert.That(outcome.AllCleared).IsTrue();
     }
-
-    private static LeaseDisposeOutcome RunThrowingLeaseDispose(
-        params (int Index, Exception Failure)[] failures
-    )
-    {
-        var sameSlotsReused = false;
-        var allCleared = false;
-        var returnedCounts = Array.Empty<int>();
-        var thrown = (Exception?)null;
-        var unexpectedFailure = (Exception?)null;
-
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                var slots = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
-                var returned = new int[3];
-
-                for (var index = 0; index < 3; index++)
-                {
-                    var slotIndex = index;
-                    var failure = failures
-                        .FirstOrDefault(entry => entry.Index == slotIndex)
-                        .Failure;
-
-                    slots[index] = (new int[1], (_, _) =>
-                    {
-                        returned[slotIndex]++;
-
-                        if (failure is not null)
-                        {
-                            throw failure;
-                        }
-                    });
-                }
-
-                var lease = new ColumnSliceLease(slots, slotCount: 3, rowCount: 1);
-
-                try
-                {
-                    lease.Dispose();
-                }
-                catch (Exception failure)
-                {
-                    thrown = failure;
-                }
-
-                var reacquired = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(
-                    3
-                );
-
-                try
-                {
-                    sameSlotsReused = ReferenceEquals(reacquired, slots);
-                    allCleared =
-                        reacquired[0] == default
-                        && reacquired[1] == default
-                        && reacquired[2] == default;
-                    returnedCounts = returned;
-                }
-                finally
-                {
-                    ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Return(
-                        reacquired,
-                        clearArray: false
-                    );
-                }
-            }
-            catch (Exception failure)
-            {
-                unexpectedFailure = failure;
-            }
-        });
-
-        thread.Start();
-        thread.Join();
-
-        if (unexpectedFailure is not null)
-        {
-            ExceptionDispatchInfo.Capture(unexpectedFailure).Throw();
-        }
-
-        return new LeaseDisposeOutcome(thrown, returnedCounts, sameSlotsReused, allCleared);
-    }
-
-    private readonly record struct LeaseDisposeOutcome(
-        Exception? Thrown,
-        int[] ReturnedCounts,
-        bool SameSlotsReused,
-        bool AllCleared
-    );
 
     [Test]
     [Arguments(SessionApi.Sync)]
@@ -883,6 +796,110 @@ public sealed class StatelessUnnestUpdateTests
         where TEntity : class
         where TId : notnull, IEquatable<TId>
         where TSnapshot : struct => TPersistence.SupportsUpdateSlices;
+
+    private static LeaseDisposeOutcome RunThrowingLeaseDispose(
+        params (int Index, Exception Failure)[] failures
+    )
+    {
+        var failureBySlot = new Exception?[3];
+
+        foreach (var (index, failure) in failures)
+        {
+            if (failureBySlot[index] is not null)
+            {
+                throw new ArgumentException(
+                    $"Duplicate failure for slot {index}.",
+                    nameof(failures)
+                );
+            }
+
+            failureBySlot[index] = failure;
+        }
+
+        var sameSlotsReused = false;
+        var allCleared = false;
+        var returnedCounts = Array.Empty<int>();
+        var thrown = (Exception?)null;
+        var unexpectedFailure = (Exception?)null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var slots = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(3);
+                var returned = new int[3];
+
+                for (var index = 0; index < 3; index++)
+                {
+                    var slotIndex = index;
+                    var failure = failureBySlot[slotIndex];
+
+                    slots[index] = (new int[1], (_, _) =>
+                    {
+                        returned[slotIndex]++;
+
+                        if (failure is not null)
+                        {
+                            throw failure;
+                        }
+                    });
+                }
+
+                var lease = new ColumnSliceLease(slots, slotCount: 3, rowCount: 1);
+
+                try
+                {
+                    lease.Dispose();
+                }
+                catch (Exception failure)
+                {
+                    thrown = failure;
+                }
+
+                var reacquired = ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(
+                    3
+                );
+
+                try
+                {
+                    sameSlotsReused = ReferenceEquals(reacquired, slots);
+                    allCleared =
+                        reacquired[0] == default
+                        && reacquired[1] == default
+                        && reacquired[2] == default;
+                    returnedCounts = returned;
+                }
+                finally
+                {
+                    ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Return(
+                        reacquired,
+                        clearArray: !allCleared
+                    );
+                }
+            }
+            catch (Exception failure)
+            {
+                unexpectedFailure = failure;
+            }
+        });
+
+        thread.Start();
+        thread.Join();
+
+        if (unexpectedFailure is not null)
+        {
+            ExceptionDispatchInfo.Capture(unexpectedFailure).Throw();
+        }
+
+        return new LeaseDisposeOutcome(thrown, returnedCounts, sameSlotsReused, allCleared);
+    }
+
+    private readonly record struct LeaseDisposeOutcome(
+        Exception? Thrown,
+        int[] ReturnedCounts,
+        bool SameSlotsReused,
+        bool AllCleared
+    );
 
     private sealed class ZeroColumnReader(int rowCount) : DbDataReader
     {
