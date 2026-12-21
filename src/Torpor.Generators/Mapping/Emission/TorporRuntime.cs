@@ -30,6 +30,8 @@ internal static class TorporRuntime
 
     public const string TenantMismatchException = "global::Torpor.Sessions.TenantMismatchException";
 
+    public const string TenantOperations = "global::Torpor.Sessions.TenantOperations";
+
     public const string EntityAssociations =
         "global::Torpor.Sessions.Associations.EntityAssociations";
 
@@ -66,4 +68,10 @@ internal static class TorporRuntime
     public const string VersionWrite = "global::Torpor.Sql.VersionWrite";
 
     public const string ParameterSink = "global::Torpor.Sql.Binding.ParameterSink";
+
+    public const string ColumnArrayBinder = "global::Torpor.Sql.Binding.IColumnArrayBinder";
+
+    public const string ColumnSliceLease = "global::Torpor.Sql.Binding.ColumnSliceLease";
+
+    public const string ColumnSliceRentals = "global::Torpor.Sql.Binding.ColumnSliceRentals";
 }

@@ -492,7 +492,7 @@ pending afterwards.
   | --- | --- | --- |
   | one element | `AutocommitStatement` | `StatementsInTransaction` |
   | `InsertMultiple`, two or more | `AtomicBatch` (Npgsql), or the implicit transaction | `BatchInTransaction` |
-  | `UpdateMultiple`, `DeleteMultiple`, two or more | `BatchInTransaction` in the implicit transaction: a checked write's 0 rows must undo the others (`FlushProfile.HasCheckedWrite`) | `BatchInTransaction` |
+  | `UpdateMultiple`, `DeleteMultiple`, two or more | `BatchInTransaction` in the implicit transaction (for `UpdateMultiple`, one `UPDATE ... FROM unnest(...)` command when eligible, see below): a checked write's 0 rows must undo the others (`FlushProfile.HasCheckedWrite`) | `BatchInTransaction` (or one `unnest` command for `UpdateMultiple`) |
   | any, provider without batches (`WriteBatching.None`) | `StatementsInTransaction` in the implicit transaction | `StatementsInTransaction` |
 
 - **All or nothing outside a transaction**, in memory too: counter versions call
@@ -505,6 +505,22 @@ pending afterwards.
   has no chunk size), and Npgsql takes thousands of statements in one batch. A chunk size (a
   parameter, or Hibernate's JDBC batch size) is not offered (question 2, decided); chunks would
   need the implicit transaction outside a user's transaction to stay all-or-nothing.
+- **Single-statement `UpdateMultiple` via `unnest` (amended 2026-12-21, `#142`).** When
+  `UpdateMultiple` has two or more rows, `WriteBatching != WriteBatching.None`, the dialect
+  implements `IUnnestUpdateDialect` (PostgreSQL), the binder implements `IColumnArrayBinder`
+  (`NpgsqlParameterBinder`), and `TPersistence.SupportsUpdateSlices` is `true`, the sender executes
+  one `UPDATE ... AS "t" SET ... FROM unnest($1, ..., $k) WITH ORDINALITY AS "v"(..., "ord") WHERE
+  ... RETURNING "v"."ord"[, "t"."<version>"]` command inside the transaction (explicit or implicit).
+  Column arrays are rented from `ArrayPool<T>.Shared` as `ArraySegment<T>` slices, text-backed
+  database types (`jsonb`, native enums) are cast explicitly in `SET`, and tenant ownership binds as
+  a trailing scalar parameter outside `unnest(...)`. Returning `v."ord"` attributes missing or stale
+  rows to the first unmatched entity in input order regardless of server return order, and generated
+  versions are verified before commit. Entities with `byte`/`sbyte` or array/collection columns
+  (excluding `byte[]`, which maps to scalar `bytea` and binds as `bytea[]`) stay on
+  `BatchInTransaction`. If `ExecuteReader` throws `InvalidCastException` or `NotSupportedException`
+  before returning a reader (for example, `NpgsqlSlimDataSourceBuilder` without `EnableArrays()`),
+  the unsent statement observation is cancelled, the fallback is memoized on `EntityStatements`, and
+  the call retries immediately through `BatchInTransaction`.
 - **An empty sequence** of an allowed entity type does nothing and opens no connection; entering
   the statement guard and entity-type refusals (such as `InsertMultiple` of a key-owning child or
   `UpdateMultiple` of a `Mutable(false)` entity) run before `GetEnumerator()` and throw even when the

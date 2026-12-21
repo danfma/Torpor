@@ -41,10 +41,12 @@ internal sealed class StatelessWorld
     public StatelessWorld(
         bool tenanted = false,
         bool failsVersions = false,
-        WriteBatching batching = WriteBatching.None
+        WriteBatching batching = WriteBatching.None,
+        bool unnestUpdates = false
     )
     {
         _tenanted = tenanted;
+        SliceBinder = unnestUpdates ? new RecordingSliceBinder(Binder) : null;
         Driver = new ScriptedDriver
         {
             ReaderFor = Read,
@@ -55,7 +57,11 @@ internal sealed class StatelessWorld
         };
 
         Factory = SessionFactory.Create(
-            new DatabaseProvider(PostgreSqlDialect.Instance, Binder, new ScriptedDataSource(Driver))
+            new DatabaseProvider(
+                PostgreSqlDialect.Instance,
+                SliceBinder is not null ? SliceBinder : Binder,
+                new ScriptedDataSource(Driver)
+            )
             {
                 WriteBatching = batching,
             },
@@ -68,6 +74,8 @@ internal sealed class StatelessWorld
     public ScriptedDriver Driver { get; }
 
     public FailingBinder Binder { get; } = new();
+
+    public RecordingSliceBinder? SliceBinder { get; }
 
     public SessionFactory Factory { get; }
 
@@ -337,6 +345,31 @@ internal sealed class StatelessWorld
             table.Rows.Add(count);
         });
 
+    public StatelessWorld ReturnsOrdinals(params long[] ordinals) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("ord", typeof(long));
+
+            foreach (var ordinal in ordinals)
+            {
+                table.Rows.Add(ordinal);
+            }
+        });
+
+    public StatelessWorld ReturnsOrdinalsAndVersions<TVersion>(
+        params (long Ordinal, TVersion Version)[] rows
+    ) =>
+        ReturnsRows(table =>
+        {
+            table.Columns.Add("ord", typeof(long));
+            table.Columns.Add("xmin", typeof(TVersion));
+
+            foreach (var (ordinal, version) in rows)
+            {
+                table.Rows.Add(ordinal, version);
+            }
+        });
+
     private DbDataReader Read(DbCommand command)
     {
         if (Driver.Returned.Count > 0)
@@ -438,6 +471,8 @@ internal sealed class StatelessWorld
         catalog.Add<NoticePersistence, Notice, int, NoticeSnapshot>();
         catalog.Add<NoticeTagPersistence, NoticeTag, int, NoticeTagSnapshot>();
         catalog.Add<TallyPersistence, Tally, int, TallySnapshot>();
+        catalog.Add<ByteTagPersistence, ByteTag, int, ByteTagSnapshot>();
+        catalog.Add<SByteTagPersistence, SByteTag, int, SByteTagSnapshot>();
     }
 
     private static void RegisterTenanted(MappingCatalog catalog)
@@ -446,6 +481,78 @@ internal sealed class StatelessWorld
         catalog.Add<TenantItemPersistence, TenantItem, int, TenantItemSnapshot>();
         catalog.Add<GlobalLookupPersistence, GlobalLookup, int, GlobalLookupSnapshot>();
         catalog.Add<PalletPersistence, Pallet, int, PalletSnapshot>();
+    }
+
+    /// <summary>A binder that wraps <see cref="FailingBinder"/> and records pooled column slices.</summary>
+    internal sealed class RecordingSliceBinder(FailingBinder inner)
+        : IParameterBinder,
+            IColumnArrayBinder
+    {
+        public List<string> SliceCalls { get; } = [];
+
+        public List<Array> CapturedArrays { get; } = [];
+
+        public int FailsOnSlice { get; set; }
+
+        public PlaceholderStyle Placeholders => inner.Placeholders;
+
+        public void Add<T>(DbParameterCollection parameters, T value)
+            where T : notnull => inner.Add(parameters, value);
+
+        public void AddNull<T>(DbParameterCollection parameters)
+            where T : notnull => inner.AddNull<T>(parameters);
+
+        public void AddArray<T>(DbParameterCollection parameters, T[] values)
+            where T : notnull => inner.AddArray(parameters, values);
+
+        public void AddWithDatabaseType(
+            DbParameterCollection parameters,
+            string value,
+            string databaseType
+        ) => inner.AddWithDatabaseType(parameters, value, databaseType);
+
+        public void AddNullWithDatabaseType(
+            DbParameterCollection parameters,
+            string databaseType
+        ) => inner.AddNullWithDatabaseType(parameters, databaseType);
+
+        public void AddSlice<T>(DbParameterCollection parameters, ArraySegment<T> values)
+            where T : notnull
+        {
+            RecordSlice($"AddSlice<{typeof(T).Name}>({values.Count})", values.Array!);
+        }
+
+        public void AddNullableValueSlice<T>(
+            DbParameterCollection parameters,
+            ArraySegment<T?> values
+        )
+            where T : struct
+        {
+            RecordSlice($"AddNullableValueSlice<{typeof(T).Name}>({values.Count})", values.Array!);
+        }
+
+        public void AddNullableReferenceSlice<T>(
+            DbParameterCollection parameters,
+            ArraySegment<T?> values
+        )
+            where T : class
+        {
+            RecordSlice(
+                $"AddNullableReferenceSlice<{typeof(T).Name}>({values.Count})",
+                values.Array!
+            );
+        }
+
+        private void RecordSlice(string call, Array backingArray)
+        {
+            SliceCalls.Add(call);
+            CapturedArrays.Add(backingArray);
+
+            if (FailsOnSlice > 0 && SliceCalls.Count == FailsOnSlice)
+            {
+                throw new FormatException("A slice binding failed.");
+            }
+        }
     }
 
     /// <summary>A binder that records what it binds and can fail the next parameter, as a converter would.</summary>

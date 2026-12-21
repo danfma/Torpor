@@ -440,11 +440,16 @@ await session.Update(api, note);
 `InsertMultiple`, `UpdateMultiple` and `DeleteMultiple` (and their async forms) take an
 `IEnumerable<TEntity>` of **one** type (so `IList<T>` properties such as `parent.Children` and
 lazy sequences work directly without casting), enumerate it once, and send its rows together, in
-the sequence's order, as one `DbBatch` where the provider has one. Outside a transaction, a call of
-two rows or more sends an insert in one atomic batch or an implicit transaction, and an update or a
-delete in a transaction of the call's own, because a row that affects nothing must undo the others; a
-call of one row is a single write, one autocommit statement. A mixed import calls once per type,
-parents first, because the foreign keys decide the order:
+the sequence's order, as one `DbBatch` where the provider has one. On PostgreSQL, `UpdateMultiple`
+of two or more rows sends a single `UPDATE ... FROM unnest(...) WITH ORDINALITY ... RETURNING`
+command when `NpgsqlSlimDataSourceBuilder` calls `EnableArrays()` (keeping the same all-or-nothing
+transaction, stale-row attribution in input order, and pre-commit version checks); without
+`EnableArrays()`, or for entities with `byte`, `sbyte`, or array/collection columns, it falls back
+automatically to `NpgsqlBatch`. Outside a transaction, a call of two rows or more sends an insert
+in one atomic batch or an implicit transaction, and an update or a delete in a transaction of the
+call's own, because a row that affects nothing must undo the others; a call of one row is a single
+write, one autocommit statement. A mixed import calls once per type, parents first, because the
+foreign keys decide the order:
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/Stateless/StatelessTenantScenarios.cs

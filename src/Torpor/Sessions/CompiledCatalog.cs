@@ -383,7 +383,8 @@ internal sealed class CompiledCatalog
                         provider.Dialect,
                         provider.Binder.Placeholders,
                         edges.Selections[index],
-                        edges.OwnerKeys[index]
+                        edges.OwnerKeys[index],
+                        model.ColumnDefinitions
                     ),
                     ranks[index]
                 );

@@ -26,6 +26,8 @@ internal sealed class StatelessWriteSender : IWriteTarget
     private readonly ImplicitTransaction _implicitTransaction;
     private readonly AutocommitOutcome _autocommit;
     private readonly IUserTransactionSource _transactions;
+    private readonly bool _batchesEnabled;
+    private readonly Action _markSent;
 
     private bool _sent;
 
@@ -52,6 +54,8 @@ internal sealed class StatelessWriteSender : IWriteTarget
         _implicitTransaction = new ImplicitTransaction(connection, discard);
         _autocommit = new AutocommitOutcome(connection, provider.FailureClassifier, discard);
         _transactions = transactions;
+        _batchesEnabled = provider.WriteBatching != WriteBatching.None;
+        _markSent = () => _sent = true;
     }
 
     SessionConnection IWriteTarget.Connection => _connection;
@@ -154,11 +158,24 @@ internal sealed class StatelessWriteSender : IWriteTarget
 
         try
         {
-            var writes = new StatelessWriteCursor(source);
+            if (
+                !TryUnnestUpdate(source, out var arrayBinder)
+                || !UnnestUpdateExecution.TryExecute(
+                    _connection,
+                    _implicitTransaction,
+                    _binder,
+                    arrayBinder,
+                    _markSent,
+                    source
+                )
+            )
+            {
+                var writes = new StatelessWriteCursor(source);
 
-            _writeExecutions
-                .For<StatelessWriteCursor>(ProfileOf(source))
-                .Execute(this, ref writes, first);
+                _writeExecutions
+                    .For<StatelessWriteCursor>(ProfileOf(source))
+                    .Execute(this, ref writes, first);
+            }
 
             _implicitTransaction.Commit();
 
@@ -199,12 +216,28 @@ internal sealed class StatelessWriteSender : IWriteTarget
 
         try
         {
-            var writes = new StatelessWriteCursor(source);
+            if (
+                !TryUnnestUpdate(source, out var arrayBinder)
+                || !await UnnestUpdateExecution
+                    .TryExecuteAsync(
+                        _connection,
+                        _implicitTransaction,
+                        _binder,
+                        arrayBinder,
+                        _markSent,
+                        source,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+            )
+            {
+                var writes = new StatelessWriteCursor(source);
 
-            await _writeExecutions
-                .For<StatelessWriteCursor>(ProfileOf(source))
-                .ExecuteAsync(this, writes, first, cancellationToken)
-                .ConfigureAwait(false);
+                await _writeExecutions
+                    .For<StatelessWriteCursor>(ProfileOf(source))
+                    .ExecuteAsync(this, writes, first, cancellationToken)
+                    .ConfigureAwait(false);
+            }
 
             await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
@@ -243,6 +276,26 @@ internal sealed class StatelessWriteSender : IWriteTarget
         {
             throw AcceptanceFailure.ForStatelessSession(failure, _transactions.Current is not null);
         }
+    }
+
+    private bool TryUnnestUpdate(StatelessWrites source, out IColumnArrayBinder arrayBinder)
+    {
+        if (
+            _batchesEnabled
+            && source.Kind == WriteKind.Update
+            && source.Count >= 2
+            && _binder is IColumnArrayBinder supported
+            && source.CanExecuteUnnestUpdate
+        )
+        {
+            arrayBinder = supported;
+
+            return true;
+        }
+
+        arrayBinder = null!;
+
+        return false;
     }
 
     private FlushProfile ProfileOf(StatelessWrites source) =>

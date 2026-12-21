@@ -12,6 +12,9 @@ internal interface IEntityOwnership<TEntity>
     /// <summary>Gets whether the type carries a tenant predicate, so its writes name the tenant and its members are verified.</summary>
     bool HasTenantPredicate { get; }
 
+    /// <summary>Gets the session's tenant identifier when tenant-scoped, or <see langword="null"/> otherwise.</summary>
+    Guid? TenantGuid { get; }
+
     void Ensure(TEntity entity, TenantAssignment assignment, string operation);
 
     /// <summary>The non-throwing twin of verifying <paramref name="entity"/>'s tenant: whether it belongs to the session's tenant.</summary>
@@ -29,6 +32,8 @@ internal readonly struct NoOwnership<TEntity> : IEntityOwnership<TEntity>
     where TEntity : class
 {
     public bool HasTenantPredicate => false;
+
+    public Guid? TenantGuid => null;
 
     public void Ensure(TEntity entity, TenantAssignment assignment, string operation) { }
 
@@ -50,6 +55,8 @@ internal readonly struct ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
 {
     public bool HasTenantPredicate => true;
+
+    public Guid? TenantGuid => tenant;
 
     public void Ensure(TEntity entity, TenantAssignment assignment, string operation) =>
         TPersistence.EnsureTenant(entity, tenant, assignment, operation);

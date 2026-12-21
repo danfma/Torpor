@@ -275,6 +275,12 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
     public void EndStatement(DbBatch batch) => _observation?.EndBatch(batch, InTransaction);
 
     /// <summary>
+    /// Cancels the running statement when the driver rejected it locally before sending (for
+    /// example, a column-array update falling back to a batch), leaving no error status or log.
+    /// </summary>
+    public void CancelUnsentStatement() => _observation?.Cancel();
+
+    /// <summary>
     /// Ends the running read as executed when something other than the driver failed after it ran
     /// (the materializer, a conversion): the statement itself succeeded (ADR-0028, Decision 4). A
     /// driver failure has already ended it, so this does nothing then. Returns

@@ -94,6 +94,20 @@ internal sealed class VersionFailingPersistence<TInner, TEntity, TId, TSnapshot>
         TInner.BindUpdate(entity, changes, version, sink);
     }
 
+    public static bool SupportsUpdateSlices => TInner.SupportsUpdateSlices;
+
+    public static ColumnSliceLease BindUpdateSlices(
+        ReadOnlySpan<TEntity> entities,
+        Guid? tenant,
+        DbParameterCollection parameters,
+        IColumnArrayBinder binder
+    )
+    {
+        VersionFailures.Reach(VersionStep.NextCounter);
+
+        return TInner.BindUpdateSlices(entities, tenant, parameters, binder);
+    }
+
     public static void BindVersion(TEntity entity, ParameterSink sink) =>
         TInner.BindVersion(entity, sink);
 

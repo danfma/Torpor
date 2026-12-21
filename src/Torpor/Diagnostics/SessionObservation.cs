@@ -143,6 +143,36 @@ internal sealed class SessionObservation
         }
     }
 
+    /// <summary>
+    /// Cancels an observed statement rejected locally before anything was sent (for example, an
+    /// unsupported column-array parameter that falls back to a batch): stops any open activity
+    /// without logging a failure or marking error status, and reverses any flush statement count.
+    /// </summary>
+    public void Cancel()
+    {
+        try
+        {
+            if (!_running)
+            {
+                return;
+            }
+
+            if (_flushing && _flushStatements > 0)
+            {
+                _flushStatements--;
+            }
+
+            var activity = _activity;
+
+            Clear();
+            Stop(activity);
+        }
+        catch (Exception failure)
+        {
+            Bug(failure);
+        }
+    }
+
     /// <summary>Ends the running command as executed: the rows it affected.</summary>
     /// <param name="affected">The rows the driver reported.</param>
     /// <param name="inTransaction">Whether it ran in a transaction.</param>

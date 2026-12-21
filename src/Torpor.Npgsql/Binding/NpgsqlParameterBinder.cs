@@ -20,7 +20,7 @@ namespace Torpor.Npgsql.Binding;
 /// one as <c>xid[]</c> (ADR-0030, Decision 2): Npgsql refuses a bare <see cref="uint"/>, which it
 /// only reads (from <c>oid</c>, <c>xid</c> or <c>cid</c>).
 /// </remarks>
-public sealed class NpgsqlParameterBinder : IParameterBinder
+public sealed class NpgsqlParameterBinder : IParameterBinder, IColumnArrayBinder
 {
     private NpgsqlParameterBinder() { }
 
@@ -175,6 +175,63 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
 
         NpgsqlParametersOf(parameters)
             .Add(new NpgsqlParameter<string> { DataTypeName = databaseType });
+    }
+
+    /// <inheritdoc />
+    public void AddSlice<T>(DbParameterCollection parameters, ArraySegment<T> values)
+        where T : notnull
+    {
+        ThrowIfNullable<T>();
+        ArgumentNullException.ThrowIfNull(values.Array, nameof(values));
+        ThrowIfByteOrSByte<T>();
+
+        NpgsqlParametersOf(parameters)
+            .Add(
+                Typed(
+                    new NpgsqlParameter<ArraySegment<T>> { TypedValue = values },
+                    TransactionIdTypes.OfArray<T>()
+                )
+            );
+    }
+
+    /// <inheritdoc />
+    public void AddNullableValueSlice<T>(DbParameterCollection parameters, ArraySegment<T?> values)
+        where T : struct
+    {
+        ArgumentNullException.ThrowIfNull(values.Array, nameof(values));
+        ThrowIfByteOrSByte<T>();
+
+        NpgsqlParametersOf(parameters)
+            .Add(
+                Typed(
+                    new NpgsqlParameter<ArraySegment<T?>> { TypedValue = values },
+                    TransactionIdTypes.OfArray<T>()
+                )
+            );
+    }
+
+    /// <inheritdoc />
+    public void AddNullableReferenceSlice<T>(
+        DbParameterCollection parameters,
+        ArraySegment<T?> values
+    )
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(values.Array, nameof(values));
+
+        NpgsqlParametersOf(parameters)
+            .Add(new NpgsqlParameter<ArraySegment<T?>> { TypedValue = values });
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ThrowIfByteOrSByte<T>()
+    {
+        if (typeof(T) == typeof(byte) || typeof(T) == typeof(sbyte))
+        {
+            throw new NotSupportedException(
+                $"Column slice binding does not support element type '{typeof(T).Name}': Npgsql maps byte[] to scalar bytea, which PostgreSQL cannot unnest."
+            );
+        }
     }
 
     private static NpgsqlParameter NullParameter<T>()

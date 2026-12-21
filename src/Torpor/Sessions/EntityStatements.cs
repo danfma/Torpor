@@ -29,12 +29,15 @@ internal sealed class EntityStatements
 
     private readonly EntityStatementSyntax _syntax;
     private readonly SqlRenderer _renderer;
+    private readonly IReadOnlyList<ColumnDefinition> _columnDefinitions;
     private readonly ConcurrentDictionary<ColumnSet, string> _updates = new();
     private readonly ConcurrentDictionary<ColumnSet, string> _updatesAfterVersionWrite = new();
 
     private int _cachedUpdates;
+    private int _unnestDisabled;
     private string? _selectByKeys;
     private string? _fullUpdate;
+    private string? _unnestFullUpdate;
     private ConcurrentDictionary<SqlRowLock, string>? _lockedSelects;
     private ConcurrentDictionary<SqlRowLock, string>? _lockVerifications;
 
@@ -43,11 +46,14 @@ internal sealed class EntityStatements
         ISqlDialect dialect,
         PlaceholderStyle placeholders,
         ReadOnlySpan<ChildSelection> collections = default,
-        OwnerKeyEdge? ownerKey = null
+        OwnerKeyEdge? ownerKey = null,
+        IReadOnlyList<ColumnDefinition>? columnDefinitions = null
     )
     {
         OwnerKey = ownerKey;
         UpdatableColumns = UpdatableColumnsOf(shape);
+        SupportsUnnestUpdate = dialect is IUnnestUpdateDialect;
+        _columnDefinitions = columnDefinitions ?? [];
         _syntax = new EntityStatementSyntax(shape);
         _renderer = new SqlRenderer(dialect, placeholders);
         SelectById = _renderer.Render(_syntax.SelectById());
@@ -116,6 +122,34 @@ internal sealed class EntityStatements
     /// </exception>
     public string FullUpdate =>
         _fullUpdate ??= _renderer.Render(_syntax.Update(UpdatableColumns, VersionWrite.Checked));
+
+    /// <summary>
+    /// Gets whether the dialect can render the single-statement multi-row <c>UPDATE</c> over
+    /// parallel column arrays (<see cref="IUnnestUpdateDialect"/>).
+    /// </summary>
+    public bool SupportsUnnestUpdate { get; }
+
+    /// <summary>
+    /// Gets whether the unnest update path was disabled for this entity after the driver rejected
+    /// column array binding locally (for example, <c>NpgsqlSlimDataSourceBuilder</c> without
+    /// <c>EnableArrays()</c>).
+    /// </summary>
+    public bool IsUnnestUpdateDisabled => Volatile.Read(ref _unnestDisabled) != 0;
+
+    /// <summary>
+    /// Gets the single-statement multi-row <c>UPDATE</c> over parallel column arrays, rendered on
+    /// first use and cached outside <see cref="MaxCachedUpdates"/>.
+    /// </summary>
+    public string UnnestFullUpdate =>
+        _unnestFullUpdate ??= _renderer.Render(
+            _syntax.UnnestUpdate(UpdatableColumns, _columnDefinitions)
+        );
+
+    /// <summary>
+    /// Disables the unnest update path for this entity on this session factory so subsequent calls
+    /// go straight to the batch execution.
+    /// </summary>
+    public void DisableUnnestUpdate() => Volatile.Write(ref _unnestDisabled, 1);
 
     /// <summary>
     /// Gets the <c>UPDATE</c> that sets exactly the changed columns and writes the version as

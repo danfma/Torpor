@@ -200,6 +200,7 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteAttachLoaders();
         WriteCascadeCollections();
+        WriteUpdateSlices();
         _code.Line();
         WriteVerification();
         _code.Line();
@@ -1041,6 +1042,16 @@ internal sealed class PersistenceEmitter
             $"static void {Contract}.EnsureTenant({_map.EntityType} entity, global::System.Guid tenant, {TorporRuntime.TenantAssignment} assignment, string operation)"
         );
 
+        if (_map.Tenant is not null && SupportsUpdateSlices())
+        {
+            _code.Line("EnsureTenantCore(entity, tenant, assignment, operation);");
+            _code.Close();
+            _code.Line();
+            _code.Open(
+                $"private static void EnsureTenantCore({_map.EntityType} entity, global::System.Guid tenant, {TorporRuntime.TenantAssignment} assignment, string operation)"
+            );
+        }
+
         if (_map.Tenant is { } member)
         {
             WriteOwnTenant(member);
@@ -1197,6 +1208,216 @@ internal sealed class PersistenceEmitter
         _code.Close();
     }
 
+    private bool SupportsUpdateSlices()
+    {
+        if (!_map.IsMutable)
+        {
+            return false;
+        }
+
+        var updatable = Columns.Where(IsUpdatable).ToList();
+
+        if (updatable.Count == 0 && _versionColumn is null)
+        {
+            return false;
+        }
+
+        foreach (var column in updatable)
+        {
+            if (!column.Map.SupportsUnnestSlice)
+            {
+                return false;
+            }
+        }
+
+        foreach (var key in _identity.Columns)
+        {
+            if (!key.Map.SupportsUnnestSlice)
+            {
+                return false;
+            }
+        }
+
+        return _versionColumn is not { } version || version.Map.SupportsUnnestSlice;
+    }
+
+    private void WriteUpdateSlices()
+    {
+        if (!SupportsUpdateSlices())
+        {
+            return;
+        }
+
+        var updatable = Columns.Where(IsUpdatable).ToList();
+        var counterVersion = _versionColumn is { IsGenerated: false } counter ? counter : null;
+        var keys = _identity.Columns.ToList();
+        var expectedVersion = _versionColumn;
+        var slices = new List<SliceColumn>(
+            updatable.Count
+                + (counterVersion is not null ? 1 : 0)
+                + keys.Count
+                + (expectedVersion is not null ? 1 : 0)
+        );
+
+        var nextIndex = 0;
+
+        foreach (var column in updatable)
+        {
+            slices.Add(SliceColumn.ForValue(nextIndex++, column, "value" + column.Ordinal));
+        }
+
+        if (counterVersion is not null)
+        {
+            slices.Add(
+                SliceColumn.ForNextCounter(
+                    nextIndex++,
+                    counterVersion,
+                    "next" + counterVersion.Ordinal
+                )
+            );
+        }
+
+        foreach (var key in keys)
+        {
+            slices.Add(SliceColumn.ForValue(nextIndex++, key, "key" + key.Ordinal));
+        }
+
+        if (expectedVersion is not null)
+        {
+            slices.Add(
+                SliceColumn.ForValue(nextIndex++, expectedVersion, "exp" + expectedVersion.Ordinal)
+            );
+        }
+
+        _code.Line();
+        _code.Line(InheritDoc);
+        _code.Line($"static bool {Contract}.SupportsUpdateSlices => true;");
+        _code.Line();
+        _code.Line(InheritDoc);
+        _code.Open(
+            $"static {TorporRuntime.ColumnSliceLease} {Contract}.BindUpdateSlices(global::System.ReadOnlySpan<{_map.EntityType}> entities, global::System.Guid? tenant, global::System.Data.Common.DbParameterCollection parameters, {TorporRuntime.ColumnArrayBinder} binder)"
+        );
+        _code.Line("var count = entities.Length;");
+        _code.Line($"var rentals = new {TorporRuntime.ColumnSliceRentals}({slices.Count}, count);");
+        _code.Line();
+        _code.Open("try");
+
+        foreach (var slice in slices)
+        {
+            _code.Line($"var {slice.Local} = rentals.Rent<{slice.ArrayElementType}>(count);");
+        }
+
+        _code.Line();
+        _code.Open("for (var i = 0; i < count; i++)");
+        _code.Line("var entity = entities[i];");
+
+        if (_map.Tenant is not null)
+        {
+            _code.Line();
+            _code.Open("if (tenant is { } expectedTenant)");
+            _code.Line(
+                $"EnsureTenantCore(entity, expectedTenant, {TorporRuntime.TenantAssignment}.Verify, {TorporRuntime.TenantOperations}.WriteBinding);"
+            );
+            _code.Close();
+        }
+
+        _code.Line();
+
+        foreach (var slice in slices)
+        {
+            WriteSliceAssignment(slice);
+        }
+
+        _code.Close();
+        _code.Line();
+
+        foreach (var slice in slices)
+        {
+            _code.Line(
+                $"binder.{slice.BindMethod}<{slice.BareProviderType}>(parameters, new global::System.ArraySegment<{slice.ArrayElementType}>({slice.Local}, 0, count));"
+            );
+        }
+
+        _code.Line();
+        _code.Line("return rentals.BuildLease();");
+        _code.Close();
+        _code.Open("catch");
+        _code.Line("rentals.Dispose();");
+        _code.Line();
+        _code.Line("throw;");
+        _code.Close();
+        _code.Close();
+    }
+
+    private void WriteSliceAssignment(SliceColumn slice)
+    {
+        var column = slice.Column;
+
+        if (slice.IsNextCounter)
+        {
+            if (column.Map.NullHandling == NullHandling.ReadAsNull)
+            {
+                _code.Open($"if ({column.Value} is {{ }} {slice.ValueLocal})");
+                WriteNextCounterSliceAssignment(slice, slice.ValueLocal);
+                _code.Close();
+                _code.Open("else");
+                _code.Line($"{slice.Local}[i] = null;");
+                _code.Close();
+
+                return;
+            }
+
+            WriteNextCounterSliceAssignment(slice, column.Value);
+
+            return;
+        }
+
+        switch (column.Map.NullHandling)
+        {
+            case NullHandling.ReadAsNull:
+                _code.Open($"if ({column.Value} is {{ }} {slice.ValueLocal})");
+                _code.Line($"{slice.Local}[i] = {column.Map.ToProviderValue(slice.ValueLocal)};");
+                _code.Close();
+                _code.Open("else");
+                _code.Line($"{slice.Local}[i] = null;");
+                _code.Close();
+
+                break;
+
+            case NullHandling.Reject:
+                var checkedValue =
+                    $"{column.Value} ?? throw {ColumnBinding.NullFieldError(column.Map, _map.Table.Display)}";
+
+                _code.Line($"{slice.Local}[i] = {column.Map.ToProviderValue(checkedValue)};");
+
+                break;
+
+            default:
+                _code.Line($"{slice.Local}[i] = {column.Map.ToProviderValue(column.Value)};");
+
+                break;
+        }
+    }
+
+    private void WriteNextCounterSliceAssignment(SliceColumn slice, string currentValue)
+    {
+        var column = slice.Column;
+        var next = $"unchecked({column.Map.ToProviderValue(currentValue)} + 1)";
+
+        if (column.Map.Conversion is not null)
+        {
+            var nextValue = "nextValue" + column.Ordinal;
+
+            _code.Line($"var {nextValue} = {next};");
+            _code.Line($"_ = {column.Map.ReadValue(nextValue, _map.Table.Display)};");
+            _code.Line($"{slice.Local}[i] = {nextValue};");
+
+            return;
+        }
+
+        _code.Line($"{slice.Local}[i] = {next};");
+    }
+
     private void WriteVerification()
     {
         var writers = _members.Select(member => member.Writer).ToList();
@@ -1312,5 +1533,35 @@ internal sealed class PersistenceEmitter
         public bool IsGenerated { get; init; }
 
         public BoundColumn WithGeneration(bool generated) => this with { IsGenerated = generated };
+    }
+
+    private sealed record SliceColumn(
+        int Index,
+        BoundColumn Column,
+        string ValueLocal,
+        bool IsNextCounter
+    )
+    {
+        public string Local => "slice" + Index;
+
+        public string BareProviderType => Column.Map.ProviderType.Replace("?", "");
+
+        public bool IsNullable => Column.Map.NullHandling == NullHandling.ReadAsNull;
+
+        public string ArrayElementType => IsNullable ? BareProviderType + "?" : BareProviderType;
+
+        public string BindMethod =>
+            !IsNullable ? "AddSlice"
+            : Column.Map.ProviderIsReference ? "AddNullableReferenceSlice"
+            : "AddNullableValueSlice";
+
+        public static SliceColumn ForValue(int index, BoundColumn column, string valueLocal) =>
+            new(index, column, valueLocal, IsNextCounter: false);
+
+        public static SliceColumn ForNextCounter(
+            int index,
+            BoundColumn column,
+            string valueLocal
+        ) => new(index, column, valueLocal, IsNextCounter: true);
     }
 }

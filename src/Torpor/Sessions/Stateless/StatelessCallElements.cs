@@ -2,6 +2,8 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Torpor.Sessions.Stateless;
 
@@ -147,6 +149,16 @@ internal struct StatelessCallElements<TEntity>
 
         return _rented is { } rented ? rented[index] : _single!;
     }
+
+    /// <summary>
+    /// Gets a read-only span over the held elements. Must only be called on the owning field of a
+    /// heap-allocated write source, never on a copied struct value, because a single-element span
+    /// points into <see cref="_single"/>.
+    /// </summary>
+    public readonly ReadOnlySpan<TEntity> AsSpan() =>
+        _count == 0 ? default
+        : _rented is { } rented ? rented.AsSpan(0, _count)
+        : MemoryMarshal.CreateReadOnlySpan(ref Unsafe.AsRef(in _single!), 1);
 
     /// <summary>Forgets every element and gives back, cleared, what was rented; nothing is held afterwards.</summary>
     public void Release()

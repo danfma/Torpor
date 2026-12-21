@@ -43,6 +43,25 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
         _ownership = ownership;
     }
 
+    /// <summary>Gets whether the dialect supports single-statement unnest updates.</summary>
+    public bool SupportsUnnestUpdate => _statements.SupportsUnnestUpdate;
+
+    /// <summary>Gets whether unnest updates were disabled after a local driver rejection.</summary>
+    public bool IsUnnestUpdateDisabled => _statements.IsUnnestUpdateDisabled;
+
+    /// <summary>Gets the SQL text of the full unnest update statement.</summary>
+    public string UnnestFullUpdate => _statements.UnnestFullUpdate;
+
+    /// <summary>Gets the session's tenant identifier when tenant-scoped, or <see langword="null"/> otherwise.</summary>
+    public Guid? TenantGuid => _ownership.TenantGuid;
+
+    /// <summary>Disables unnest updates for this entity on this session factory.</summary>
+    public void DisableUnnestUpdate() => _statements.DisableUnnestUpdate();
+
+    /// <summary>Appends the trailing scalar tenant parameter when the entity is tenant-scoped.</summary>
+    /// <param name="sink">The command's parameter sink.</param>
+    public void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
+
     /// <summary>
     /// Tells whether a write returns the generated version it stored (<c>RETURNING</c>): an insert or
     /// an update of a type with a generated version. A delete returns nothing.

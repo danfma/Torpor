@@ -1,11 +1,21 @@
 using System;
+using System.Collections;
+using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Ordering.Domain.Orders;
+using Ordering.Persistence;
 using Ordering.Persistence.Orders;
 using Torpor.Sessions;
+using Torpor.Sql;
+using Torpor.Sql.Binding;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Providers;
 using Torpor.Tests.Sessions.Fakes;
+using Torpor.Tests.Sql.Providers;
 
 namespace Torpor.Allocations.Tests;
 
@@ -132,6 +142,251 @@ public sealed partial class StatelessAllocationTests
             .IsEqualTo(InsertManyStampsBytesPerStamp)
             .Within(OwnTolerance)
             .Because(WhenItFailsForAGoodReason);
+    }
+
+    [Test]
+    public async Task UpdateMultipleViaUnnestAllocatesNoEntryOrColumnArrayPerRow()
+    {
+        var reader = new OrdinalSequenceReader();
+        var driver = new ScriptedDriver
+        {
+            SupportsBatches = true,
+            RecordsEvents = false,
+            ReaderFor = _ => reader.Reset(),
+        };
+        var factory = SessionFactory.Create(
+            new DatabaseProvider(
+                PostgreSqlDialect.Instance,
+                new NoopColumnArrayBinder(),
+                new ScriptedDataSource(driver)
+            )
+            {
+                WriteBatching = WriteBatching.Atomic,
+            },
+            OrderingMappings.AddTo
+        );
+
+        ProveItSendsOneUnnestUpdate(Many);
+
+        var slope = Slope(count =>
+        {
+            var orders = WriteShape.CreateOrders(count);
+
+            reader.Configure(count);
+
+            using var session = factory.OpenStatelessSession();
+
+            return FlushMeter.BytesAllocatedBy(() => session.UpdateMultiple(orders));
+        });
+
+        await Assert
+            .That(slope)
+            .IsEqualTo(0)
+            .Within(OwnTolerance)
+            .Because(WhenItFailsForAGoodReason);
+    }
+
+    private static void ProveItSendsOneUnnestUpdate(int count)
+    {
+        var reader = new OrdinalSequenceReader();
+        var sql = "";
+        var driver = new ScriptedDriver
+        {
+            SupportsBatches = true,
+            ReaderFor = command =>
+            {
+                sql = command.CommandText;
+
+                return reader.Reset();
+            },
+        };
+        var factory = SessionFactory.Create(
+            new DatabaseProvider(
+                PostgreSqlDialect.Instance,
+                new NoopColumnArrayBinder(),
+                new ScriptedDataSource(driver)
+            )
+            {
+                WriteBatching = WriteBatching.Atomic,
+            },
+            OrderingMappings.AddTo
+        );
+
+        var orders = WriteShape.CreateOrders(count);
+
+        reader.Configure(count);
+
+        using var session = factory.OpenStatelessSession();
+
+        session.UpdateMultiple(orders);
+
+        if (
+            driver.ReaderCalls != 1
+            || driver.BatchSizes.Count != 0
+            || !sql.StartsWith("UPDATE \"orders\" AS \"t\" SET ", StringComparison.Ordinal)
+            || orders.Any(order => order.Version != 1)
+        )
+        {
+            throw new InvalidOperationException(
+                $"Expected one unnest UPDATE of {count} orders advancing every version to 1; saw readerCalls={driver.ReaderCalls}, batches={driver.BatchSizes.Count}, sql={sql}."
+            );
+        }
+    }
+
+    private sealed class NoopColumnArrayBinder : IParameterBinder, IColumnArrayBinder
+    {
+        public PlaceholderStyle Placeholders => PlaceholderStyle.Positional;
+
+        public void Add<T>(DbParameterCollection parameters, T value)
+            where T : notnull { }
+
+        public void AddNull<T>(DbParameterCollection parameters)
+            where T : notnull { }
+
+        public void AddArray<T>(DbParameterCollection parameters, T[] values)
+            where T : notnull { }
+
+        public void AddWithDatabaseType(
+            DbParameterCollection parameters,
+            string value,
+            string databaseType
+        ) { }
+
+        public void AddNullWithDatabaseType(
+            DbParameterCollection parameters,
+            string databaseType
+        ) { }
+
+        public void AddSlice<T>(DbParameterCollection parameters, ArraySegment<T> values)
+            where T : notnull
+        {
+            ArgumentNullException.ThrowIfNull(values.Array, nameof(values));
+        }
+
+        public void AddNullableValueSlice<T>(
+            DbParameterCollection parameters,
+            ArraySegment<T?> values
+        )
+            where T : struct
+        {
+            ArgumentNullException.ThrowIfNull(values.Array, nameof(values));
+        }
+
+        public void AddNullableReferenceSlice<T>(
+            DbParameterCollection parameters,
+            ArraySegment<T?> values
+        )
+            where T : class
+        {
+            ArgumentNullException.ThrowIfNull(values.Array, nameof(values));
+        }
+    }
+
+    private sealed class OrdinalSequenceReader : DbDataReader
+    {
+        private int _count;
+        private int _index;
+
+        public void Configure(int count)
+        {
+            _count = count;
+            _index = 0;
+        }
+
+        public OrdinalSequenceReader Reset()
+        {
+            _index = 0;
+
+            return this;
+        }
+
+        public override int FieldCount => 1;
+
+        public override bool HasRows => _count > 0;
+
+        public override bool IsClosed => false;
+
+        public override int Depth => 0;
+
+        public override int RecordsAffected => _count;
+
+        public override object this[int ordinal] => (long)_index;
+
+        public override object this[string name] => (long)_index;
+
+        public override bool Read()
+        {
+            if (_index >= _count)
+            {
+                return false;
+            }
+
+            _index++;
+
+            return true;
+        }
+
+        public override long GetInt64(int ordinal) => _index;
+
+        [return: DynamicallyAccessedMembers(
+            DynamicallyAccessedMemberTypes.PublicFields
+                | DynamicallyAccessedMemberTypes.PublicProperties
+        )]
+        public override Type GetFieldType(int ordinal) => typeof(long);
+
+        public override bool IsDBNull(int ordinal) => false;
+
+        public override bool NextResult() => false;
+
+        public override object GetValue(int ordinal) => throw new NotSupportedException();
+
+        public override string GetName(int ordinal) => "ord";
+
+        public override int GetOrdinal(string name) => 0;
+
+        public override string GetDataTypeName(int ordinal) => "bigint";
+
+        public override int GetValues(object[] values) => throw new NotSupportedException();
+
+        public override bool GetBoolean(int ordinal) => throw new NotSupportedException();
+
+        public override byte GetByte(int ordinal) => throw new NotSupportedException();
+
+        public override long GetBytes(
+            int ordinal,
+            long dataOffset,
+            byte[]? buffer,
+            int bufferOffset,
+            int length
+        ) => throw new NotSupportedException();
+
+        public override char GetChar(int ordinal) => throw new NotSupportedException();
+
+        public override long GetChars(
+            int ordinal,
+            long dataOffset,
+            char[]? buffer,
+            int bufferOffset,
+            int length
+        ) => throw new NotSupportedException();
+
+        public override DateTime GetDateTime(int ordinal) => throw new NotSupportedException();
+
+        public override decimal GetDecimal(int ordinal) => throw new NotSupportedException();
+
+        public override double GetDouble(int ordinal) => throw new NotSupportedException();
+
+        public override float GetFloat(int ordinal) => throw new NotSupportedException();
+
+        public override Guid GetGuid(int ordinal) => throw new NotSupportedException();
+
+        public override short GetInt16(int ordinal) => throw new NotSupportedException();
+
+        public override int GetInt32(int ordinal) => throw new NotSupportedException();
+
+        public override string GetString(int ordinal) => throw new NotSupportedException();
+
+        public override IEnumerator GetEnumerator() => throw new NotSupportedException();
     }
 
     /// <summary>

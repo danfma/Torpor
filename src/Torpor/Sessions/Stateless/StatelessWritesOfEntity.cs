@@ -59,6 +59,60 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     public override bool OutcomeUnknown => _outcomeUnknown;
 
     /// <inheritdoc />
+    public override bool CanExecuteUnnestUpdate =>
+        TPersistence.SupportsUpdateSlices
+        && _writer.SupportsUnnestUpdate
+        && !_writer.IsUnnestUpdateDisabled;
+
+    /// <inheritdoc />
+    public override void DisableUnnestUpdate() => _writer.DisableUnnestUpdate();
+
+    /// <inheritdoc />
+    public override ColumnSliceLease PrepareUnnestUpdate(
+        DbCommand command,
+        IColumnArrayBinder arrayBinder,
+        IParameterBinder binder
+    )
+    {
+        command.CommandText = _writer.UnnestFullUpdate;
+
+        var lease = TPersistence.BindUpdateSlices(
+            _elements.AsSpan(),
+            _writer.TenantGuid,
+            command.Parameters,
+            arrayBinder
+        );
+
+        try
+        {
+            _writer.BindTenant(new ParameterSink(command.Parameters, binder));
+
+            return lease;
+        }
+        catch
+        {
+            lease.Dispose();
+
+            throw;
+        }
+    }
+
+    /// <inheritdoc />
+    public override void RecordUnnestReturnedVersion(int index, uint version)
+    {
+        TPersistence.VerifyGeneratedVersion(version);
+        Keep(index, version);
+    }
+
+    /// <inheritdoc />
+    public override Exception MissingUnnestVersion(int affected) =>
+        _writer.NoReturnedVersion(affected);
+
+    /// <inheritdoc />
+    public override Exception StaleAt(int index) =>
+        TorporTelemetry.Raised(_writer.Stale(IdAt(index)), typeof(TEntity));
+
+    /// <inheritdoc />
     public override PendingWrite Begin(WriteKind kind, TEntity entity)
     {
         var operation = Refuse(kind);

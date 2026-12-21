@@ -100,6 +100,15 @@ internal sealed class CountingPersistence<TInner, TEntity, TId, TSnapshot>
         ParameterSink sink
     ) => TInner.BindUpdate(entity, changes, version, sink);
 
+    public static bool SupportsUpdateSlices => TInner.SupportsUpdateSlices;
+
+    public static ColumnSliceLease BindUpdateSlices(
+        ReadOnlySpan<TEntity> entities,
+        Guid? tenant,
+        DbParameterCollection parameters,
+        IColumnArrayBinder binder
+    ) => TInner.BindUpdateSlices(entities, tenant, parameters, binder);
+
     public static void BindVersion(TEntity entity, ParameterSink sink) =>
         TInner.BindVersion(entity, sink);
 
