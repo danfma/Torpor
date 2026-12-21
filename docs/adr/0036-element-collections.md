@@ -330,10 +330,10 @@ internal enum StoredRowsState : byte
   - Loaded from DB (`Fill`): `_items = rows`, `_storedRows = rows.Count > 0 ? NonEmpty : Empty`.
     `IsInitialized => _items is not null` is `true` even for an empty loaded bag (never reloads).
   - Newly added owner (`EntityOrigin.Added`): starts initialized with `_modified = true` and
-    `_storedRows = Empty` (never queries the database). If the domain field holds a fixed-size or
-    read-only `IList<TElement>` such as `new[] { ... }` or `Array.Empty<TElement>()`, copy it into
-    a new `List<TElement>(field)` so later `Add`/`Remove` calls work without mutating caller arrays
-    or throwing `NotSupportedException`.
+    `_storedRows = Empty` (never queries the database). `CopyAndValidate` always copies any
+    non-empty `IList<TElement>` (mutable, fixed-size, or read-only) into a new `List<TElement>`
+    and rejects `null` elements via `ArgumentNullException` (`EnsureAdoptable` also rejects
+    `null` on `Add`).
   - `EntityOrigin.Unseen` (deleted by identifier without loading): never loads and never inserts;
     on flush, step 4 emits `ElementDelete` unconditionally (never gated on `_storedRows`).
   - Field replaced with a plain `IList<TElement>` over an **unloaded** bag on a loaded owner:
@@ -348,12 +348,13 @@ internal enum StoredRowsState : byte
 - **Unordered, duplicates allowed:** matching NHibernate `<bag>`. **Warning:** placing a
   `UNIQUE(<owner_fk>, <element_cols>)` constraint on a bag child table fails if duplicates are
   stored (use a non-unique table for bags, or wait for `<set>`).
-- **Dirty flag (`_modified`):** mutating an initialized bag sets `_modified = true` — **except**
-  no-op mutations: `Clear()` on an already empty loaded bag (`items.Count == 0`) and
+- **Dirty flag and mutator guard order:** mutating an initialized bag sets `_modified = true` —
+  **except** no-op mutations: `Clear()` on an already empty loaded bag (`items.Count == 0`) and
   `Remove(item)` returning `false` leave `_modified` unchanged, preventing spurious ADR-0024 owner
   version bumps. Clean flushes check `!bag.Modified` in O(1) with zero snapshot scans or
   allocations, matching `PersistentBag<T>` and ADR-0024 (`H8`, where removing an existing element
-  and re-adding it still marks the bag modified and bumps the owner's version).
+  and re-adding it still marks the bag modified and bumps the owner's version). Mutators on
+  `PersistentElementBag<TElement>` check `ThrowIfReadOnly` before `ThrowIfNull` and `Loaded()`.
 - **Shared bag refusal:** reusing the same `PersistentElementBag<TElement>` instance on two
   different owners is refused via an `IsShared` check (matching `CollectionField.IsShared` at
   `CollectionField.cs:L48-L49`) during both flush and `IsDirty()` inspection.
@@ -370,9 +371,10 @@ internal enum StoredRowsState : byte
   is unmodified, `Rebaseline()` is a no-op and preserves `_items` and `_storedRows`.
 - **`IsDirty()` integration:** `ICollectionInspection` / `CollectionWriteInspection`
   (`CollectionWriteInspection.cs:L8-L166`) visits element collections without loading or
-  allocating: reporting `HasWrites = true` for shared element bags, changed element bags on
-  read-only owners, dirty element bags on writable owners, and ADR-0024 owner version bumps via
-  `CountOwnerVersionWrite`. Add a sibling `OwnerVersionChange.IsElementDue<TElement>` (no `class`
+  allocating: reporting `HasWrites = true` for shared, detached, or foreign-loader unmodified
+  element bags, changed element bags on read-only owners, dirty element bags on writable owners,
+  and ADR-0024 owner version bumps via `CountOwnerVersionWrite`. Add a sibling
+  `OwnerVersionChange.IsElementDue<TElement>` (no `class`
   constraint; `OwnerVersionChange.IsDue` at `OwnerVersionChange.cs:L27-L36` requires `class`) so
   flush and `IsDirty()` share one guard predicate.
 
@@ -448,20 +450,21 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
 
 - Add a dedicated `ElementCollectionWriteSource` (inheriting `WriteSource`) per owner entity
   tracker that owns element collections. After the cascade pass finishes, it materializes flat
-  lists of `ElementWriteItem(int EntryIndex, int EdgeIndex, int ElementIndex)` for
-  `ElementDelete` and `ElementInsert`.
+  lists of `ElementWriteItem(int EntryIndex, int EdgeIndex, int ElementIndex, bool OwnerIsAdded)`
+  for `ElementDelete` and `ElementInsert` (replacing `IElementWriteHost.IsNewAt`).
 - `PendingWrite.Index` indexes directly into that flat list, so `_nextEntry = write.Index + 1`
   works unchanged.
 - `PrepareWrite` (or `HasWrite`/`NextWrite`) checks `ReadOnlyAt(item.EntryIndex)` so a re-entrant
   `SetReadOnly(owner, true)` during step 1 or step 3 cannot emit element writes for an owner that
-  became read-only mid-flush.
+  became read-only mid-flush. `EntityTracker.ReadOnly.cs` also checks
+  `_loaders.ElementWrites?.IsWriting(index) == true` and throws `BeingWritten`.
 - `ElementCollectionWriteSource.ReturnsVersion(WriteKind)` always returns `false`.
-- Settlement is centralized exclusively in `CollectionCascadePass` (`Accepted`, `Rejected`,
-  `Clear`, and catch paths calling `_trackers.AcceptElementWrites()` /
-  `_trackers.RejectElementWrites()`, backed by `ElementCollectionWriteSource._pendingBags`; no
-  redundant calls remain in `EntityTracker.AcceptWrites` / `RejectWrites`). That settles every
-  touched bag — including empty bags on `EntityOrigin.Added` owners that emitted `0` commands —
-  even when `_pendingWrites == 0`.
+- Settlement is centralized exclusively in `CollectionCascadePass`: `Accepted`, `Rejected`,
+  `Clear`, and `Run`/`RunAsync` `catch` call `_trackers.AcceptElementWrites()` /
+  `_trackers.RejectElementWrites()` (backed by `ElementCollectionWriteSource._pendingBags`), and
+  `Session.RejectFlush()` calls `_cascade?.Rejected()`. No redundant calls remain in
+  `EntityTracker.AcceptWrites` / `RejectWrites`, so every touched bag — including empty bags on
+  `EntityOrigin.Added` owners that emitted `0` commands — settles even when `_pendingWrites == 0`.
 - `ElementCollectionWriteSource.RejectWrites()` clears its work lists only, preserving every bag's
   `_modified` and `_storedRows`.
 
@@ -521,7 +524,9 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
 - Include element collections in `EntityAssociations.HasCollections` (`EntityAssociations.cs:L42`)
   and `AssociationLoaders.HasCollections` (`AssociationLoaders.cs:L51`) so `FlushOrder.Place`
   (`FlushOrder.cs:L83`) registers element-only owners and `EntityTracker.Evict`/`Clear` detach
-  their `PersistentElementBag<TElement>` instances (`_detached = true`).
+  their `PersistentElementBag<TElement>` instances (`_detached = true`). Delete acceptance on
+  `EntryState.Deleting` also runs `ElementBagDetacher.Instance` so re-adding a previously deleted
+  owner re-wraps its list with `StoredRowsState.Empty` and `Modified = true`.
 - An initialized detached bag remains readable in memory as an ordinary list; an uninitialized
   detached bag throws `LazyInitializationException` on read or mutation.
 - No recursive element eviction occurs (elements are values) and `QueuedRowRegistry` receives zero
@@ -634,7 +639,9 @@ Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch.
   `ColumnDefinition[]`).
 - `Torpor.Sessions.Associations`: `ElementCollectionEdge` (plus typed read/bind descriptors).
 - `Torpor.Sessions.Collections`: `PersistentElementBag<TElement>`,
-  `ElementCollectionLoader<TElement>`, `StoredRowsState`, and `OwnerVersionChange.IsElementDue`.
+  `ElementCollectionLoader<TElement>`, `StoredRowsState`, `ElementBagDetacher`,
+  `OwnerVersionChange.IsElementDue`, and internal layer-cycle interfaces
+  `IElementList<out TElement>`, `IElementCollectionLoaders`, and `IElementWriteRecorder`.
 - `Torpor.Sessions.Loading`: `SessionElementCollectionLoader<TElement>`,
   `StatelessElementCollectionLoader<TElement>`, `ElementCollectionFetch<TElement>`,
   `IElementCollectionFetchSource`.
@@ -733,9 +740,10 @@ as-is: `TORP0026` (case-only duplicate), `TORP0044` (multiple `Schema`), `TORP00
    on stale owner delete in user tx, eviction registry-count assertion, and tenant isolation tests.
 4. **Slice 4 — Batching, fetch, stateless read-only fetch, and `Initialize` break.**
    Drop `where TElement : class` on `ISession.Initialize` / `InitializeAsync` / `PersistentOf`
-   (`!`), updating `RoutingSession`, `RecordingSession`, and `SessionCalls`; add
-   `HasDatabaseTypedKeys` on `CollectionBatchRequest` (reusing/completing the parallel composite
-   `AsNativeEnum` fix); add `ElementCollectionFetch<TElement>`, `IElementCollectionFetchSource`,
+   (`!`), updating `RoutingSession`, `RecordingSession`, and `SessionCalls`; reuse
+   `AllowDatabaseTypes` on `CollectionBatchRequest` (`L30`, sourced from
+   `EntityStatements.HasDatabaseTypedKeys` at `L94`); add `ElementCollectionFetch<TElement>`,
+   `IElementCollectionFetchSource`, `IElementCollectionSource` (implemented directly by `Session`),
    `StatelessElementCollectionLoader<TElement>`, `StatelessElementCollectionSource`, and key-based
    owner deduplication. *Gate:* statement-count tests (no N+1), composite native-enum owner fetch
    tests, duplicate-owner fetch test, and stateless read-only refusal tests.
