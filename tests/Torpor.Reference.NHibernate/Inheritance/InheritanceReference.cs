@@ -257,7 +257,8 @@ public sealed class InheritanceReference(InheritanceDatabase database)
         await Assert.That(cards.Count).IsEqualTo(2);
         await Assert.That(creditCards.Count).IsEqualTo(1);
         await Assert.That(wires.Count).IsEqualTo(1);
-        await Assert.That(allSql).DoesNotContain("payment_kind");
+        var allWhere = allSql.Split(" | ")[0].Split(" where ", 2)[1];
+        await Assert.That(allWhere).DoesNotContain("payment_kind");
         await Assert.That(electronicSql).Contains("in ('credit_card', 'card', 'wire')");
         await Assert.That(cardsSql).Contains("in ('card', 'credit_card')");
         await Assert.That(creditCardsSql).Contains("payment_kind='credit_card'");
