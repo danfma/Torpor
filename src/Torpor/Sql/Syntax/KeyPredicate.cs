@@ -13,18 +13,25 @@ internal static class KeyPredicate
     /// <param name="columns">The key columns, in key order.</param>
     /// <param name="firstParameter">The ordinal of the parameter of the first column.</param>
     /// <returns>One equality, or their conjunction.</returns>
-    public static SqlExpression Equal(KeyColumns columns, int firstParameter)
+    public static SqlExpression Equal(KeyColumns columns, int firstParameter) =>
+        Equal(tableAlias: null, columns, firstParameter);
+
+    /// <summary>
+    /// Each column qualified by <paramref name="tableAlias"/> equal to the parameter at its
+    /// position, from <paramref name="firstParameter"/> on, in key order.
+    /// </summary>
+    public static SqlExpression Equal(string? tableAlias, KeyColumns columns, int firstParameter)
     {
         if (columns.Count == 1)
         {
-            return Term(columns, 0, firstParameter);
+            return Term(tableAlias, columns, 0, firstParameter);
         }
 
         var terms = new SqlExpression[columns.Count];
 
         for (var i = 0; i < terms.Length; i++)
         {
-            terms[i] = Term(columns, i, firstParameter);
+            terms[i] = Term(tableAlias, columns, i, firstParameter);
         }
 
         return Conjunction.Of(terms);
@@ -36,6 +43,17 @@ internal static class KeyPredicate
     /// <param name="valueTypes">Optional database type casts per key column for text-backed types such as native enums.</param>
     /// <returns>The membership predicate.</returns>
     public static SqlExpression In(
+        KeyColumns columns,
+        int firstParameter,
+        DatabaseTypeName?[]? valueTypes = null
+    ) => In(tableAlias: null, columns, firstParameter, valueTypes);
+
+    /// <summary>
+    /// One column qualified by <paramref name="tableAlias"/> in one array parameter, or several
+    /// qualified columns in their arrays taken together (ADR-0026, Decision 5; ADR-0035, Decision 4).
+    /// </summary>
+    public static SqlExpression In(
+        string? tableAlias,
         KeyColumns columns,
         int firstParameter,
         DatabaseTypeName?[]? valueTypes = null
@@ -52,7 +70,7 @@ internal static class KeyPredicate
             }
 
             return InArrayPredicate.Of(
-                ColumnReference.Named(columns[0]),
+                ColumnOf(tableAlias, columns[0]),
                 ParameterReference.At(firstParameter)
             );
         }
@@ -62,16 +80,26 @@ internal static class KeyPredicate
 
         for (var i = 0; i < operands.Length; i++)
         {
-            operands[i] = ColumnReference.Named(columns[i]);
+            operands[i] = ColumnOf(tableAlias, columns[i]);
             values[i] = ParameterReference.At(firstParameter + i);
         }
 
         return InKeysPredicate.Of(operands, values, valueTypes);
     }
 
-    private static Equality Term(KeyColumns columns, int index, int firstParameter) =>
+    private static Equality Term(
+        string? tableAlias,
+        KeyColumns columns,
+        int index,
+        int firstParameter
+    ) =>
         Equality.Of(
-            ColumnReference.Named(columns[index]),
+            ColumnOf(tableAlias, columns[index]),
             ParameterReference.At(firstParameter + index)
         );
+
+    private static SqlExpression ColumnOf(string? tableAlias, string name) =>
+        tableAlias is null
+            ? ColumnReference.Named(name)
+            : QualifiedColumnReference.Of(tableAlias, name);
 }

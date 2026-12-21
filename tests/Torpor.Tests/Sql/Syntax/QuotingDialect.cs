@@ -96,6 +96,21 @@ internal sealed class QuotingDialect(Func<string, string> quote) : ISqlDialect
     public void Write(DeleteStatement statement, SqlTextWriter writer) =>
         throw new NotSupportedException();
 
+    public void Write(JoinSelectStatement statement, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(TableAlias tableAlias, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(InnerJoinClause clause, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(AliasedColumn expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(QualifiedColumnReference expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
     public void Write(ColumnReference expression, SqlTextWriter writer) =>
         throw new NotSupportedException();
 

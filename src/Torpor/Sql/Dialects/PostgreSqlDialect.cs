@@ -142,6 +142,74 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
     }
 
     /// <inheritdoc />
+    public void Write(JoinSelectStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.Write("SELECT ");
+        WriteList(statement.Columns, writer);
+        writer.Write(" FROM ");
+        statement.Table.Accept(writer);
+
+        var joins = statement.Joins;
+
+        for (var i = 0; i < joins.Length; i++)
+        {
+            writer.Write(' ');
+            joins[i].Accept(writer);
+        }
+
+        if (statement.Where is { } where)
+        {
+            WriteWhere(where, writer);
+        }
+    }
+
+    /// <inheritdoc />
+    public void Write(TableAlias tableAlias, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(tableAlias);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        WriteTable(tableAlias.Table, writer);
+        writer.Write(" AS ");
+        writer.WriteIdentifier(tableAlias.Alias);
+    }
+
+    /// <inheritdoc />
+    public void Write(InnerJoinClause clause, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(clause);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.Write("INNER JOIN ");
+        clause.Table.Accept(writer);
+        writer.Write(" ON ");
+        clause.On.Accept(writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(AliasedColumn expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        expression.Expression.Accept(writer);
+        writer.Write(" AS ");
+        writer.WriteIdentifier(expression.Alias);
+    }
+
+    /// <inheritdoc />
+    public void Write(QualifiedColumnReference expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        WriteAliasedColumn(expression.Alias, expression.Name, writer);
+    }
+
+    /// <inheritdoc />
     public void Write(ColumnReference expression, SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(expression);
@@ -714,7 +782,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
     /// </summary>
     private static void WriteOperand(SqlExpression operand, SqlTextWriter writer)
     {
-        if (operand is ColumnReference or ParameterReference)
+        if (operand is ColumnReference or QualifiedColumnReference or ParameterReference)
         {
             operand.Accept(writer);
 
