@@ -1,18 +1,30 @@
 #!/usr/bin/env bash
 # Runs the Torpor Release test suites (including Torpor.Allocations.Tests on net10.0 and net11.0,
-# PostgreSQL Testcontainers integration suites) and Native AOT suites inside a throwaway Docker
-# cloud sandbox (sbx --cloud).
+# PostgreSQL Testcontainers integration suites) and Native AOT suites inside a Docker cloud sandbox
+# (sbx --cloud).
 #
 # Usage:
 #   scripts/test-cloud.sh [options] [-- <dotnet test arguments>]
 #
 # Options:
-#   --size micro|small|medium|large|xl  sandbox shape (default large: 8 vCPU / 16 GiB).
+#   --size micro|small|medium|large|xl  sandbox shape (default medium: 4 vCPU / 8 GiB).
+#   --reuse NAME                        reuse a named cloud sandbox sequentially across runs:
+#                                       acquires a local per-name lock, checks image/shape/owner
+#                                       marker and live ~/run.pid, wakes a stopped sandbox (same
+#                                       ID), skips apt/dotnet install when already present, allows
+#                                       dhi.io upfront when created, and stops (suspends) it after
+#                                       each run instead of deleting it. Remove it manually with
+#                                       `sbx --cloud rm --force NAME` when finished. Fails (exit 2)
+#                                       on invalid names, concurrent use, or shape/image/owner
+#                                       mismatch.
 #   --ttl DURATION                      hard deadline of the sandbox (default 1h); deleted on
-#                                       timeout as a safety net.
+#                                       timeout as a safety net. With --reuse, extends TTL when
+#                                       under 15m (capped at TTL/2) remain, or recreates it if
+#                                       TTL cannot be extended.
 #   --repo PATH                         git worktree whose HEAD to test (default this script's
 #                                       repository); results go into <PATH>/TestResults/cloud/.
-#   --no-aot                            skip the Native AOT suites (and clang/zlib1g-dev/dhi.io).
+#   --no-aot                            skip the Native AOT suites and clang/zlib1g-dev (and
+#                                       dhi.io on throwaway sandboxes).
 #   --aot-only                          run only scripts/test-npgsql-aot.sh and scripts/test-aot-spikes.sh.
 #   --project PATH                      run `dotnet test --project PATH -c Release` instead of
 #                                       building and testing `Torpor.slnx`. Arguments after -- are
@@ -29,13 +41,15 @@
 #             SECONDARY_DOTNET_VERSION), and NuGet packages from Directory.Packages.props.
 #
 # Requires a signed-in sbx ("sbx login"). The sandbox runs on linux/amd64, receives committed HEAD
-# via `git archive`, installs HEAD's SDK and CI secondary runtime, runs Docker for PostgreSQL
-# inside the sandbox, copies logs and TestResults back into TestResults/cloud/<sandbox name>/
-# (git-ignored), and removes the sandbox on exit, failure, Ctrl+C or hang-up.
+# via `git archive`, installs HEAD's SDK and CI secondary runtime (when missing), runs Docker for
+# PostgreSQL inside the sandbox, and copies logs and TestResults back into
+# TestResults/cloud/<sandbox name>/ (or <name>-<timestamp>-<pid>/ with --reuse; git-ignored).
+# Throwaway sandboxes are removed on exit, failure, Ctrl+C or hang-up; reusable sandboxes are
+# stopped once ready/reused (or removed if initial creation/setup fails).
 #
 # Exit status: 0 all selected suites passed, 1 local or sandbox failure, 2 bad argument,
-# 4 sandbox not removed (overrides any other status), 5 suite failed inside the sandbox,
-# 129/130/143 hang-up, Ctrl+C or TERM.
+# 4 sandbox removal (or stop with --reuse) not confirmed (overrides any other status), 5 suite
+# failed inside the sandbox, 129/130/143 hang-up, Ctrl+C or TERM.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -45,6 +59,12 @@ SBX_TTL="1h"
 
 # shellcheck source=scripts/lib/sbx-cloud.sh
 source "$script_dir/lib/sbx-cloud.sh"
+
+# Caller-owned reuse settings (internal state is unconditionally reset inside sbx-cloud.sh).
+# shellcheck disable=SC2034 # read by scripts/lib/sbx-cloud.sh
+SBX_OWNER_VALUE="torpor-test-cloud"
+# shellcheck disable=SC2034 # read by scripts/lib/sbx-cloud.sh
+SBX_REUSE_CLEAN_PATHS=(torpor test.exit test.exit.tmp)
 
 # Derives the secondary .NET runtime channel from the same explicit source CI uses
 # (.github/workflows/ci.yml's SECONDARY_DOTNET_VERSION, falling back to dotnet-version on older refs).
@@ -70,7 +90,8 @@ ci_runtime_channel_of() {
 }
 
 repo=""
-size="large"
+size="medium"
+reuse_name=""
 aot=1
 aot_only=0
 project=""
@@ -79,11 +100,15 @@ poll_seconds=15
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --size | --ttl | --repo | --project)
+    --size | --reuse | --ttl | --repo | --project)
       [ $# -ge 2 ] || sbx_usage 2
 
       case "$1" in
         --size) size="$2" ;;
+        --reuse)
+          reuse_name="$2"
+          SBX_REUSE=1
+          ;;
         --ttl) SBX_TTL="$2" ;;
         --repo) repo="$2" ;;
         --project) project="$2" ;;
@@ -122,6 +147,10 @@ fi
 git -C "$SBX_ROOT" rev-parse --is-inside-work-tree > /dev/null 2>&1 \
   || sbx_fail "--repo: '$SBX_ROOT' is not inside a git worktree." 2
 
+if [ "$SBX_REUSE" = 1 ]; then
+  sbx_validate_sandbox_name "$reuse_name"
+fi
+
 sbx_size_shape "$size"
 
 if [ "$aot_only" = 1 ]; then
@@ -154,15 +183,28 @@ fi
 sdk_version="$(sbx_sdk_version_of "$head_commit")"
 runtime_channel="$(ci_runtime_channel_of "$head_commit")"
 
-SBX_NAME="torpor-test-$(date -u +%Y%m%d-%H%M%S)-$$-$RANDOM"
+if [ "$SBX_REUSE" = 1 ]; then
+  SBX_NAME="$reuse_name"
+  run_dir_name="${SBX_NAME}-$(date -u +%Y%m%d-%H%M%S)-$$"
+else
+  SBX_NAME="torpor-test-$(date -u +%Y%m%d-%H%M%S)-$$-$RANDOM"
+  run_dir_name="$SBX_NAME"
+fi
+
 sbx_install_traps
 sbx_preflight
 
-echo "test-cloud: creating $SBX_NAME ($size, linux/amd64, ttl $SBX_TTL) for HEAD ${head_commit:0:12}" >&2
+if [ "$SBX_REUSE" = 1 ]; then
+  sbx_acquire_lock
+  echo "test-cloud: acquiring reusable sandbox $SBX_NAME ($size, linux/amd64, ttl $SBX_TTL) for HEAD ${head_commit:0:12}" >&2
+else
+  echo "test-cloud: creating $SBX_NAME ($size, linux/amd64, ttl $SBX_TTL) for HEAD ${head_commit:0:12}" >&2
+fi
 
-sbx_create "$aot"
+sbx_acquire "$aot"
 sbx_upload_tree "$head_commit" "torpor"
 sbx_setup_sandbox "$sdk_version" "$runtime_channel" "$aot"
+sbx_mark_ready
 
 # shellcheck disable=SC2016 # runs inside the sandbox
 copy_results_helper='
@@ -253,7 +295,7 @@ echo "test-cloud: running on $SBX_SANDBOX; polling every ${poll_seconds}s" >&2
 # shellcheck disable=SC2016 # expands inside the sandbox
 sbx_poll_until_done "$poll_seconds" '$HOME/test.exit' 'tail -n 1 ~/results/test.log 2> /dev/null'
 
-destination="$SBX_ROOT/TestResults/cloud/$SBX_NAME"
+destination="$SBX_ROOT/TestResults/cloud/$run_dir_name"
 logs="$destination/test.log"
 prepare_cmd="
   if [ ! -d ~/results/TestResults ]; then
