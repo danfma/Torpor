@@ -1,10 +1,15 @@
 # ADR-0036: Element collections (value-object and scalar bags)
 
-- **Status:** Proposed
+- **Status:** Proposed (R2, revised after R1 Architecture, Blind, and Consistency review)
 - **Date:** 2026-12-21
 - **Issue:** [#95](https://github.com/danfma/torpor/issues/95) (milestone "Mapping breadth")
 - **Diagnostics:** TORP0190 to TORP0209 (reserved; TORP0190 to TORP0202 assigned below,
   TORP0203 to TORP0209 held for future element-collection shapes)
+- **Amends:** [ADR-0019](0019-unidirectional-one-to-many.md) (Decision 6: set-based
+  `WriteKind.ElementDelete` is excluded from affected-row checks; `ElementInsert` stays checked);
+  pre-1.0 breaking surface changes on `ISession.Initialize<TElement>` / `InitializeAsync<TElement>`,
+  `EntityAssociations.Create`, `IEntityPersistence`, and `AssociationLoaders` (commits marked `!`;
+  see Decision 5 and `tests/Torpor.Tests/Sessions/PublicAssociationContractTests.cs:L14-L38`).
 - **Builds on:** [ADR-0002](0002-mapping-dsl.md) (mapping DSL and `ComponentMapping<T>`),
   [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (dialect binding, `WriteBatching`,
   runtime contract), [ADR-0006](0006-query-runtime-contract.md) (query runtime and value
@@ -39,7 +44,7 @@ Torpor supports two ways to persist a collection owned by an entity today:
    element to be a mapped entity with its own class, table, primary key, identity-map slot, and
    `ClassMapping<TChild>`.
 2. **A `jsonb` column** via `JsonbColumnMapping.AsJsonb<TDocument>`
-   (`src/Torpor/Mapping/JsonbColumnMapping.cs:L30-L43`, ADR-0027), which stores a serialized
+   (`src/Torpor/Mapping/JsonbColumnMapping.cs:L30-L44`, ADR-0027), which stores a serialized
    `IList<T>` inside one column of the owner's table with no child-table SQL, foreign keys,
    `CHECK` constraints, or per-value indexing.
 
@@ -60,7 +65,7 @@ collections fit or diverge from entity collections:
   constrained to `where T : class` and implements `IQueuedRowBag<T>`. It tracks
   `_unwrittenCount` (line `43`), `_holdsDomainMembers` (line `33`), entity standing via
   `HasRow`/`StandingOf` (lines `443, 508`), instance-equality orphan checks (`ContainsInstance`),
-  and `QueuedItems` for unloaded entity additions (lines `150-163`). None of those mechanisms
+  and `QueuedItems` for unloaded entity additions (lines `151-159`). None of those mechanisms
   applies to value-type or non-entity elements, and `where T : class` blocks `int`, `Guid`,
   enums, and `readonly record struct` elements directly.
 - **`CollectionLoader<TChild>`** (`src/Torpor/Sessions/Collections/CollectionLoader.cs:L17-L147`):
@@ -69,56 +74,85 @@ collections fit or diverge from entity collections:
   `StandingOf`.
 - **`CollectionCascadePass`** (`src/Torpor/Sessions/Collections/CollectionCascadePass.cs:L24-L937`):
   walks entity collections for `Persist`/`Remove`/`DeleteOrphans`, back-reference checks,
-  `ReadOnlyOwnerChanged` (lines `225-237`), and `RecordOwnerWhenVersionDue` (lines `382-394`).
+  `ReadOnlyOwnerChanged` (lines `225-236`), and `RecordOwnerWhenVersionDue` (lines `382-394`).
   `VerifyThenMakeGuardsDue` (lines `401-422`) verifies owner links and then marks versioned owners
   due via `ICascadeTrackers.MarkVersionDue`.
+- **`CollectionField`**, **`CollectionBaseline`**, and **`CollectionWriteInspection`**
+  (`src/Torpor/Sessions/Collections/CollectionField.cs:L9-L49`,
+  `CollectionBaseline.cs:L17-L45`, `CollectionWriteInspection.cs:L8-L166`): classify shared bags
+  (`IsShared`), run `Rebaseline()` on read-only promotion, and implement `IsDirty()` inspection
+  via `ICollectionInspection`.
 - **`OwnerGuards<TEntity, TId, TSnapshot>`** (`src/Torpor/Sessions/Tracking/OwnerGuards.cs:L18-L91`)
   and **`OwnerVersionChange`** (`src/Torpor/Sessions/Collections/OwnerVersionChange.cs:L13-L36`):
-  already decouple the ADR-0024 guard flag (`VersionDue.Due` / `Writing`) from what kind of
-  collection became dirty. `EntityTracker.MarkVersionDue`
-  (`src/Torpor/Sessions/Tracking/EntityTracker.cs:L1642-L1658`) accepts any loaded, versioned,
-  writable owner.
-- **`FlushOrder`** (`src/Torpor/Sessions/Tracking/FlushOrder.cs:L32-L122`) and **`WriteKind`**
-  (`src/Torpor/Sessions/Writes/WriteKind.cs:L7-L26`): walk `VersionOnly` (index `0`, with
-  `StepAfterGuards = 1` at line `64`), `Insert` (ascending rank), `Update` (ascending rank), and
-  `Delete` (descending rank). `EndsGuardPhase` (`src/Torpor/Sessions/Writes/WriteExecution.cs:L126`)
-  flushes owner guards alone before any other write proceeds.
+  decouple the ADR-0024 guard flag (`VersionDue.Due` / `Writing`) from the collection kind, though
+  `OwnerVersionChange.IsDue` (lines `27-36`) is constrained to `where TChild : class`.
+  `EntityTracker.MarkVersionDue` (`src/Torpor/Sessions/Tracking/EntityTracker.cs:L1642-L1658`)
+  accepts any loaded, versioned, writable owner.
+- **`FlushOrder`**, **`WriteKind`**, **`WriteKindExtensions`**, **`PendingWrite`**, and
+  **`PendingWriteCursor`** (`src/Torpor/Sessions/Tracking/FlushOrder.cs:L32-L122`,
+  `src/Torpor/Sessions/Writes/WriteKind.cs:L7-L26`,
+  `src/Torpor/Sessions/Writes/WriteKindExtensions.cs:L9`,
+  `src/Torpor/Sessions/Writes/PendingWrite.cs:L19-L24`,
+  `src/Torpor/Sessions/Tracking/PendingWriteCursor.cs:L23-L119`): walk `VersionOnly` (index `0`,
+  `StepAfterGuards = 1` at `FlushOrder.cs:L64`), `Insert`, `Update`, and `Delete`.
+  `PendingWrite` holds only `(Source, Index, Kind, Changes)`, and `PendingWriteCursor.Next`
+  (line `66`) advances `_nextEntry = write.Index + 1`. `WriteKindExtensions.ChecksRows` is
+  currently `kind != WriteKind.Insert` (read by `PendingWriteCursor.cs:L105`, `Session.cs:L1194`,
+  `BatchWriteChecks.cs:L44`, `EntityWriter.cs:L167`, and `StatelessWriteSender.cs:L303`).
+  `EntityWriter.ReturnsVersion` (`src/Torpor/Sessions/Tracking/EntityWriter.cs:L74-L75`) is
+  currently `kind != WriteKind.Delete`. `EntityTracker.MayNeed`
+  (`src/Torpor/Sessions/Tracking/EntityTracker.cs:L2009-L2016`) defaults `_ => true`.
+- **`EntityAssociations`** (`src/Torpor/Sessions/Associations/EntityAssociations.cs:L15-L55`) and
+  **`AssociationLoaders`** (`src/Torpor/Sessions/Loading/AssociationLoaders.cs:L25-L55`): expose
+  `HasCollections` (lines `42` and `51`), which `FlushOrder.Place` (`FlushOrder.cs:L83`) uses to
+  register collection-owning trackers.
 - **`QueuedRowRegistry`** (`src/Torpor/Sessions/Collections/QueuedRowRegistry.cs:L13-L268`):
-  weakly tracks unloaded `IQueuedRowBag` instances whose queues contain tracked child entities so
-  evicting a child strips it from unloaded bags. Element collections hold no tracked entities and
-  must not register there.
+  weakly tracks unloaded `IQueuedRowBag` instances whose queues contain tracked child entities.
+  Element collections hold no tracked entities and must not register there.
 - **`EntityTracker.Evict` / `Clear`**
   (`src/Torpor/Sessions/Tracking/EntityTracker.cs:L1175-L1225`) and **`EntityEviction`**
   (`src/Torpor/Sessions/Collections/EntityEviction.cs:L16-L117`): detach owned bags on eviction or
   clear when `_hasCollections` is true.
 - **`CollectionBatchQuery`** (`src/Torpor/Sessions/Queries/CollectionBatchQuery.cs:L42-L408`):
-  constrained to `where TChild : class` and `IEntityRows<TChild>`. It calls
+  static helper whose generic methods and executor interfaces (`lines 18-35, 81-162`) constrain
+  `where TChild : class` and `IEntityRows<TChild>`. It calls
   `new KeyCollector(binder, request.ForeignKey.Count)` (line `262`) without enabling
-  `allowDatabaseTypes` on `KeyCollector` (`src/Torpor/Sessions/Loading/KeyCollector.cs:L32`).
+  `allowDatabaseTypes` on `KeyCollector` (`src/Torpor/Sessions/Loading/KeyCollector.cs:L32-L42`,
+  which also throws if `width == 1 && allowDatabaseTypes`). `CollectionBatchRequest`
+  (`src/Torpor/Sessions/Loading/CollectionBatchRequest.cs:L22-L29`) carries no
+  `HasDatabaseTypedKeys` flag yet.
 - **`EntityStatements`** (`src/Torpor/Sessions/EntityStatements.cs:L47-L293`) and
-  **`EntityStatementSyntax`** (`src/Torpor/Sql/Syntax/EntityStatementSyntax.cs:L94-L144`):
+  **`EntityStatementSyntax`** (`src/Torpor/Sql/Syntax/EntityStatementSyntax.cs:L95-L144`):
   `SelectByKeys(IReadOnlyList<ColumnDefinition>?)` (lines `128-144`) passes
   `KeyValueTypes(_shape, definitions)` (lines `546-570`) to `KeyPredicate.In`
-  (`src/Torpor/Sql/Syntax/KeyPredicate.cs:L36-L61`) so composite keys with database-typed leaves
+  (`src/Torpor/Sql/Syntax/KeyPredicate.cs:L36-L60`) so composite keys with database-typed leaves
   (such as native PostgreSQL enums) emit casts on `unnest`. However,
-  `SelectByColumnsIn(KeyColumns)` (lines `112-117`) and `EntityStatements.RenderCollections`
-  (lines `229-246`) do not yet pass `valueTypes`.
+  `SelectByColumnsIn(KeyColumns)` (`EntityStatementSyntax.cs:L112-L117`) and
+  `EntityStatements.RenderCollections` (`EntityStatements.cs:L226-L242`) do not yet pass
+  `valueTypes`.
 - **`StatelessCollectionLoader<TChild>`**
   (`src/Torpor/Sessions/Loading/StatelessCollectionLoader.cs:L21-L103`) and
   **`StatelessCollectionSource`**
   (`src/Torpor/Sessions/Stateless/StatelessCollectionSource.cs:L19-L73`): implement ADR-0033
   `#140` read-only collection fetching on `IStatelessSession.Query().Fetch(...)`, constrained to
   `where TChild : class`.
-- **`CompiledCatalog`** (`src/Torpor/Sessions/CompiledCatalog.cs:L86-L205`): `NamedSchemas()`
-  collects explicit table and native enum schemas; `ExpectedTables()` builds `ExpectedTable`
+- **`ISession.Initialize<TElement>` / `InitializeAsync<TElement>`**
+  (`src/Torpor/Sessions/ISession.cs:L657-L678`) and **`Session.Initialize` / `PersistentOf`**
+  (`src/Torpor/Sessions/Session.cs:L616-L643,L1401-L1419`): constrained to `where TElement : class`.
+- **`CompiledCatalog`** (`src/Torpor/Sessions/CompiledCatalog.cs:L86-L205`) and **`SchemaComparer`**
+  (`src/Torpor/Sql/Schema/SchemaComparer.cs:L35-L95`): `NamedSchemas()` collects explicit table
+  and native enum schemas; `ExpectedTables()` builds `ExpectedTable`
   (`src/Torpor/Sql/Schema/ExpectedTable.cs:L11-L39`) and `ExpectedColumn`
-  (`src/Torpor/Sql/Schema/ExpectedColumn.cs:L7-L11`) entries for every mapped entity table and
-  for key-owning `OneToMany` FK columns (setting `ComparesNullability: false` at line `196`).
-- **`JsonbConversion`** (`src/Torpor.Generators/Mapping/Documents/JsonbConversion.cs:L14-L60`):
+  (`src/Torpor/Sql/Schema/ExpectedColumn.cs:L6-L11`) entries (setting
+  `ComparesNullability: false` on key-owning `OneToMany` FK columns at
+  `CompiledCatalog.cs:L196`). `SchemaComparer.Compare` (lines `45-49, 86`) compares native enums
+  only for tables already in `_expected`. `MappingCatalog.AddEnumColumn`
+  (`src/Torpor/Sessions/MappingCatalog.cs:L112-L117`) already exists for enum DDL/validation.
+- **`JsonbConversion`** (`src/Torpor.Generators/Mapping/Documents/JsonbConversion.cs:L14-L74`):
   source-generator conversion record backing ADR-0027 (with runtime helpers `JsonbDocuments`,
   `JsonbSnapshot`, `JsonbClassConversion`, `JsonbStructConversion`, and
-  `NullableJsonbStructConversion`). It explicitly sets `AllowsCriteria => false` and forbids
-  component leaves (`JsonbColumnMapping.cs:L15-L17`, `TORP0120`).
+  `NullableJsonbStructConversion`). It sets `AllowsCriteria => false` and forbids component leaves
+  (`JsonbColumnMapping.cs:L15-L17`, `TORP0120`).
 - **Diagnostic headroom:** the highest implemented mapping diagnostic is `TORP0136`
   (`src/Torpor.Generators/Mapping/Reading/MappingDiagnostics.cs:L703`, non-blocking warning for
   orphan deletion on `Mutable(false)` owners). ADR-0033 reserves `TORP0140` to `TORP0144`.
@@ -150,7 +184,7 @@ Bag<TagCode>("_codes")
     .Key("order_id")
     .Element(e => e.Column("code").ConvertedBy<TagCodeConverter, string>());
 
-// Component / value-object element collection (reuses ComponentMapping<T>)
+// Component / value-object element collection (extension method; TElement : struct)
 Bag<OrderAllocation>("_allocations")
     .Schema("billing")
     .Table("order_allocations")
@@ -171,68 +205,95 @@ Proposed public surface in `Torpor.Mapping`:
   `OneToMany<TChild>` is untouched, avoiding overload ambiguity and keeping entity collections
   distinct from element collections.
 - `BagMapping<TElement>` fluent modifiers (all read statically by the source generator, never run):
-  - `Schema(string name)` — optional schema for the child table. If omitted, the table name is
+  - `Schema(string name)` — optional schema for the child table. Calling it more than once reuses
+    `TORP0044`; empty or non-constant values report `TORP0191`. If omitted, the table name is
     unqualified and resolved via search path, matching `ClassMapping.Schema` (ADR-0002).
   - `Table(string name)` — required owning child table name. Must be a non-empty compile-time
     constant (`TORP0191`). It must not collide with any mapped entity table or any other element
-    collection's table (`TORP0192`).
+    collection's table (`TORP0192`, keyed by `(schema ?? "", table)` with `StringComparer.Ordinal`;
+    case-only differences reuse `TORP0026`).
   - `Key(params string[] columns)` — required foreign key column(s) referencing the owner's key,
-    in owner key leaf order. Reuses ADR-0019 and ADR-0026 rules and diagnostics (`TORP0112`,
-    `TORP0113`): single-column owner keys take one column, composite owner keys take one column
-    per key leaf (including a shared `tenant_id` leaf under ADR-0026). Foreign key columns are
-    always `NOT NULL` and never updated.
+    in owner key leaf order. Missing `.Key(...)` reports `TORP0201`; wrong leaf count reuses
+    `TORP0112`; empty, duplicate, or non-constant column arguments reuse `TORP0113`. Supports
+    single-column and composite owner keys (including a plain `tenant_id` leaf under ADR-0026).
+    Foreign key columns are always `NOT NULL` and never updated.
   - `TenantColumn(string name)` — optional override for the tenant discriminator column on the
     child table when the owner uses ADR-0013 `TenantIsolation.Column` (see Decision 6). Defaults to
-    the owner's tenant column name; refused on non-tenant-scoped owners (`TORP0199`).
+    the owner's `TenantId` column name. Refused when the owner has no `TenantId(...)` mapping
+    (including ADR-0026 RLS-only composite keys), when non-constant or empty, or when colliding with
+    any `.Key(...)`, element, or component-leaf column (`TORP0199`).
   - `Element(Action<ColumnMapping<TElement>> map)` — declares a single-column scalar, enum, or
     converted element. Reuses `ColumnMapping<TElement>` (`.Column(...)`, `.ConvertedBy<T, P>()`)
     and `EnumColumnMapping` extensions (`.AsInteger()`, `.AsString(...)`, `.AsNativeEnum(...)`).
     Explicit `.Column("...")` is required (`TORP0198`), matching `.Key(...)`'s explicitness in
-    ADR-0019. `.DeclaredOn<TDeclaring>()` and `.AsJsonb(...)` are refused (`TORP0196`).
-  - `Component(Action<ComponentMapping<TElement>> map)` — declares a multi-column value-object
-    element reusing `ComponentMapping<TComponent>` (`where TComponent : struct`, ADR-0002).
-    `.Element(...)` and `.Component(...)` are mutually exclusive and exactly one is required
-    (`TORP0197`).
-  - `BatchSize(int size)` — compile-time constant `>= 1`, default `1`, same contract as
-    `OneToManyMapping<TChild>.BatchSize` (ADR-0017).
-  - `OptimisticLock(bool enabled)` — compile-time constant `bool`, default `true` (`TORP0101`
-    reused), same contract as `OneToManyMapping<TChild>.OptimisticLock` (ADR-0024).
+    ADR-0019. Repeated/conflicting storage or collision with `.Key(...)` / tenant column is
+    `TORP0198`. `.DeclaredOn<TDeclaring>()` and scalar `.AsJsonb(...)` are refused (`TORP0196`).
+  - `BatchSize(int size)` — compile-time constant `>= 1`, default `1`, reusing `TORP0059`
+    (`MappingDiagnostics.cs:L487`), same contract as `OneToManyMapping<TChild>.BatchSize`
+    (ADR-0017).
+  - `OptimisticLock(bool enabled)` — compile-time constant `bool`, default `true`, reusing
+    `TORP0101`, same contract as `OneToManyMapping<TChild>.OptimisticLock` (ADR-0024).
+- **`Component` as an extension method** (because `ComponentMapping<TComponent>` requires
+  `where TComponent : struct`, `ComponentMapping.cs:L7-L8`; mirrors `JsonbColumnMapping.AsJsonb`
+  and `EnumColumnMapping`):
+  ```csharp
+  public static class BagMappingExtensions
+  {
+      public static BagMapping<TElement> Component<TElement>(
+          this BagMapping<TElement> bag,
+          Action<ComponentMapping<TElement>> map
+      )
+          where TElement : struct => throw MappingIsCompiled.Error();
+  }
+  ```
+  `.Element(...)` and `.Component(...)` are mutually exclusive and exactly one is required
+  (`TORP0197`).
 
 **Nullability rules:**
 
 - **Element itself (`TElement`):** always non-nullable (`NOT NULL`), matching NHibernate's
   `<element not-null="true"/>`. Nullable element types (`string?`, `int?`, `Tag?`) are refused
   (`TORP0193`) because an unkeyed bag has no surrogate identity to distinguish NULL rows reliably.
+  For reference-type elements such as `string`, `Add(null!)`, `Insert(_, null!)`, and the indexer
+  setter throw `ArgumentNullException` at runtime before flush.
 - **Component leaves:** individual fields/properties inside `.Component(...)` may be nullable
   (for example `string? Note` or `decimal? Discount`), unlike `ComponentAsId` leaves (ADR-0026,
   `TORP0111`). However, **at least one leaf must be non-nullable** (`TORP0195`), preventing
   degenerate all-NULL rows whose hydration produces ambiguous default structs.
-- **Column collisions:** no element or component-leaf column may collide with any `.Key(...)`
-  column or with the tenant column (`TORP0195` / `TORP0199`, ordinal comparison; case-only
-  differences remain `TORP0026`).
+- **Column collisions:** scalar `.Element(...)` collisions with `.Key(...)` or tenant column
+  report `TORP0198`; component-leaf collisions with `.Key(...)`, tenant column, or another leaf
+  report `TORP0195`. Comparisons are ordinal; case-only differences reuse `TORP0026`.
 
-**Disallowed leaves inside element components (`TORP0196`):**
+**Disallowed leaves inside element components:**
 
-- **`AsJsonb` leaves and scalar `AsJsonb` elements:** refused. `JsonbColumnMapping` already forbids
-  `AsJsonb` on component leaves (`TORP0120`, ADR-0027 Decision 3); storing JSONB blobs as child
-  table rows also defeats the reason to choose a normalized child table over an `AsJsonb`
-  `IList<T>` column on the owner.
-- **`ManyToOne` / `.KeyOnly()` reference leaves:** refused in v1. `ComponentMapping<T>` only
-  exposes `Field` and `Property` (`ComponentMapping.cs:L16-L23`). Storing a plain FK value such as
-  `Guid TagId` works today without changing `ComponentMapping<T>` or `FlushRanks`.
-- **Nested collections (`OneToMany` or `Bag`), `Id`, `Version`, and `DeclaredOn`:** refused.
+- **`AsJsonb` on a component leaf:** emits the existing `TORP0120` (`JsonbColumnMapping.cs:L15-L17`,
+  ADR-0027 Decision 3) — no duplicate `TORP0196`. Scalar `AsJsonb` directly inside `.Element(...)`
+  reports `TORP0196`.
+- **`ManyToOne` / `.KeyOnly()` reference leaves:** refused in v1 (`TORP0196`).
+  `ComponentMapping<T>` only exposes `Field` and `Property` (`ComponentMapping.cs:L16-L23`).
+  Storing a plain FK value such as `Guid TagId` works today without changing `ComponentMapping<T>`
+  or `FlushRanks`.
+- **Nested collections (`OneToMany` or `Bag`), `Id`, `Version`, and `DeclaredOn`:** refused
+  (`TORP0196`).
 
 ### 2. Element equality, collection representation, and dirty checking
 
 **Element type requirements (`TORP0194`):**
 
-- Scalar/converted elements must be a provider value type, an enum, `string`, or a type
-  implementing `IEquatable<TElement>`. Mutable reference types, `object`, `byte[]` (reference
-  equality in `EqualityComparer<byte[]>.Default`), and non-`IEquatable<T>` structs are refused.
-- Component elements must be `readonly struct` types implementing `IEquatable<TElement>` (matching
-  `ComponentAsId`, ADR-0026 Decision 1). Requiring `readonly struct` prevents silent in-place
-  mutation bugs where mutating an element copy inside a list or holding a mutable reference escapes
-  dirty tracking.
+- **Scalar / converted elements:** accept primitive/provider value types, enums, `string`,
+  `readonly struct` types implementing `IEquatable<TElement>`, and `sealed` classes implementing
+  `IEquatable<TElement>` whose instance fields are `readonly` (e.g. `sealed record` with
+  `init`-only properties and no mutable setters). Refuse `object`, `byte[]` (reference equality in
+  `EqualityComparer<byte[]>.Default`), non-`readonly` structs, non-`sealed` or mutable classes,
+  and types missing `IEquatable<TElement>` (other than provider value types and enums).
+- **Component elements:** must be `readonly struct` types implementing `IEquatable<TElement>`
+  (matching `ComponentAsId`, ADR-0026 Decision 1), with all instance fields mapped (ADR-0002).
+- **Shallow-immutability limit:** `readonly struct` + `IEquatable<T>` and `init`-only sealed
+  classes guarantee only **shallow** immutability — a field holding a mutable reference object
+  (for example `string[]` or `List<T>` inside a `readonly struct` or passed through
+  `ConvertedBy<TConverter, TProvider>()`) can still be mutated in place without tripping
+  `_modified`. The generator does not recursively inspect arbitrary object graphs; deep
+  immutability of nested reference fields is the caller's contract.
 - **No reflection, no boxing:** equality uses `EqualityComparer<TElement>.Default` (zero-cost
   intrinsic dispatch for `IEquatable<T>` value types and enums on modern .NET).
 
@@ -245,46 +306,86 @@ Rather than loosening `where T : class` on `PersistentBag<T>` and `CollectionLoa
 - `PersistentElementBag<TElement> : IList<TElement>, IPersistentCollection` — no
   `where TElement : class`, no `IQueuedRowBag<T>`, no `QueuedItems`, no `StandingOf`, no
   `_unwrittenCount`, and no `TElement[]` snapshot copy. Stores only `_owner`, `_loader`, `_items`
-  (`IList<TElement>?`), `_hasStoredRows`, `_modified`, and `_detached`.
+  (`IList<TElement>?`), `_storedRows` (`StoredRowsState`), `_modified`, and `_detached`.
 - `ElementCollectionLoader<TElement>` (abstract), with `SessionElementCollectionLoader<TElement>`
   and `StatelessElementCollectionLoader<TElement>`.
 - **Zero `QueuedRowRegistry` registration:** element values are never tracked entities and cannot
   be individually evicted, so `QueuedRowRegistry` (`QueuedRowRegistry.cs:L13-L268`) is untouched.
 
+**Ternary stored-row state (`StoredRowsState`):**
+
+```csharp
+internal enum StoredRowsState : byte
+{
+    Unknown = 0,   // unloaded, or replaced over an unloaded bag: DELETE must run
+    Empty = 1,     // confirmed 0 rows by load or accepted empty flush: DELETE may be skipped
+    NonEmpty = 2,  // confirmed >= 1 row in database: DELETE must run
+}
+```
+
+- **State transitions:**
+  - Hydrated unloaded bag (`EntityOrigin.Loaded`): `_items = null`, `_storedRows = Unknown`.
+  - Loaded from DB (`Fill`): `_items = rows`, `_storedRows = rows.Count > 0 ? NonEmpty : Empty`.
+    `IsInitialized => _items is not null` is `true` even for an empty loaded bag (never reloads).
+  - Newly added owner (`EntityOrigin.Added`): starts initialized with `_modified = true` and
+    `_storedRows = Empty` (never queries the database). If the domain field holds a fixed-size or
+    read-only `IList<TElement>` such as `new[] { ... }` or `Array.Empty<TElement>()`, copy it into
+    a new `List<TElement>(field)` so later `Add`/`Remove` calls work without mutating caller arrays
+    or throwing `NotSupportedException`.
+  - `EntityOrigin.Unseen` (deleted by identifier without loading): never loads and never inserts;
+    on flush, step 4 emits `ElementDelete` unconditionally (never gated on `_storedRows`).
+  - Field replaced with a plain `IList<TElement>` over an **unloaded** bag on a loaded owner:
+    wraps it with `_modified = true` and `_storedRows = Unknown`, forcing `DELETE` before `INSERT`.
+  - `AcceptWrites()` (after successful flush): sets `_modified = false` and, for non-removed
+    initialized owners, `_storedRows = items.Count > 0 ? NonEmpty : Empty`.
+  - `RejectWrites()` (after failed flush): does **not** mutate `_storedRows` or `_modified`, so
+    the next flush attempt retries with the exact pre-failure state.
+
 **Bag semantics and mutation rules:**
 
-- **Unordered, duplicates allowed:** matching NHibernate `<bag>`. Indexed lists (`ListIndex`) and
-  maps/dictionaries are deferred (see *Not built*).
-- **Dirty flag (`_modified`):** mutating an initialized bag (`Add`, `Insert`, `Remove`, `RemoveAt`,
-  `Clear`, indexer setter) or replacing the field with another `IList<TElement>` sets
-  `_modified = true`. Clean flushes check `!bag.Modified` in O(1) with zero snapshot scans or
-  allocations, matching `PersistentBag<T>` and ADR-0024 (`H8`, where removing and re-adding a
-  member still marks the bag modified and bumps the owner's version).
-- **Empty baseline tracking:** `_hasStoredRows` is set to `rows.Count > 0` on load and
-  `items.Count > 0` on flush acceptance (`false` for an unloaded bag or a newly added owner). That
-  lets the flush skip `DELETE` when the database holds zero rows without issuing a probe `SELECT`
-  and without allocating a `TElement[]` snapshot on every load (see Decision 3 and Open Question
-  6).
+- **Unordered, duplicates allowed:** matching NHibernate `<bag>`. **Warning:** placing a
+  `UNIQUE(<owner_fk>, <element_cols>)` constraint on a bag child table fails if duplicates are
+  stored (use a non-unique table for bags, or wait for `<set>`).
+- **Dirty flag (`_modified`):** mutating an initialized bag sets `_modified = true` — **except**
+  no-op mutations: `Clear()` on an already empty loaded bag (`items.Count == 0`) and
+  `Remove(item)` returning `false` leave `_modified` unchanged, preventing spurious ADR-0024 owner
+  version bumps. Clean flushes check `!bag.Modified` in O(1) with zero snapshot scans or
+  allocations, matching `PersistentBag<T>` and ADR-0024 (`H8`, where removing an existing element
+  and re-adding it still marks the bag modified and bumps the owner's version).
+- **Shared bag refusal:** reusing the same `PersistentElementBag<TElement>` instance on two
+  different owners is refused via an `IsShared` check (matching `CollectionField.IsShared` at
+  `CollectionField.cs:L48-L49`) during both flush and `IsDirty()` inspection.
 - **`Add` on an uninitialized bag:** initializes (loads) the bag first before appending, matching
   NHibernate's documented behavior for non-inverse collections. This prevents an uninitialized
-  `Add` from accidentally replacing unseen database rows on flush and keeps `_hasStoredRows`
-  accurate. (Append-only queueing without a `SELECT` is deferred as an open question.)
-- **Re-baseline on `SetReadOnly(owner, false)` promotion (ADR-0032, Decision 5):** sets
-  `_modified = false` so edits performed while the owner was read-only are not flushed; if the
-  collection is already loaded, `_hasStoredRows` stays intact from the load so a later writable
-  change still deletes the rows the database actually holds.
+  `Add` from replacing unseen database rows on flush and keeps `_storedRows` accurate.
+- **Re-baseline on `SetReadOnly(owner, false)` promotion (ADR-0032, Decision 5):**
+  `CollectionBaseline` (`CollectionBaseline.cs:L17-L45`) calls `bag.Rebaseline()`. When the bag
+  is modified, `Rebaseline()` sets `_modified = false`, **unloads `_items = null`**, and sets
+  `_storedRows = StoredRowsState.Unknown`. Keeping `_items` while clearing `_modified` would leak
+  pre-promotion edits into a subsequent writable mutation's whole-collection replacement; unloading
+  guarantees the next read or writable mutation starts from the database's true rows. When the bag
+  is unmodified, `Rebaseline()` is a no-op and preserves `_items` and `_storedRows`.
+- **`IsDirty()` integration:** `ICollectionInspection` / `CollectionWriteInspection`
+  (`CollectionWriteInspection.cs:L8-L166`) visits element collections without loading or
+  allocating: reporting `HasWrites = true` for shared element bags, changed element bags on
+  read-only owners, dirty element bags on writable owners, and ADR-0024 owner version bumps via
+  `CountOwnerVersionWrite`. Add a sibling `OwnerVersionChange.IsElementDue<TElement>` (no `class`
+  constraint; `OwnerVersionChange.IsDue` at `OwnerVersionChange.cs:L27-L36` requires `class`) so
+  flush and `IsDirty()` share one guard predicate.
 
 ### 3. Write strategy: whole-collection replacement vs keyed diff
 
 **Decision: whole-collection replacement.** When a bag is dirty at flush:
 
-1. **Delete existing rows** (skipped when the owner is newly inserted, `CascadeMode.Added`, or when
-   `_hasStoredRows` is `false` on a loaded owner):
+1. **Delete existing rows** (skipped **only** when `CascadeMode.Added` or
+   `_storedRows == StoredRowsState.Empty` on a non-removed owner; **never** skipped when
+   `_storedRows == StoredRowsState.Unknown` or when the owner is `Removed` / `Unseen`):
    ```sql
    DELETE FROM <child_table>
    WHERE <owner_fk_predicates> [AND <tenant_col> = $t]
    ```
-2. **Insert current elements** (skipped when the current list has `Count == 0`):
+2. **Insert current elements** (skipped when the current list has `Count == 0` or when the owner
+   is `Removed` / deleting):
    ```sql
    INSERT INTO <child_table> (<owner_fk_cols> [, <tenant_col>], <element_cols>)
    VALUES ($1, ..., $k)
@@ -300,8 +401,13 @@ Rather than loosening `where T : class` on `PersistentBag<T>` and `CollectionLoa
   re-insert. Standard `DELETE FROM t WHERE col = $1` wipes every duplicate copy.
 - Whole-collection replacement is deterministic, AOT-friendly, generates static SQL once per
   edge, and matches NHibernate's documented non-inverse `<bag>` recreate behavior.
-- Under `WriteBatching.Atomic` (Npgsql default, ADR-0004), the `DELETE` and `N INSERT`s batch into
-  the flush's `DbBatch` without extra network round trips.
+- **Batching and implicit transactions:** because `ElementInsert` is row-checked, `ElementDelete`
+  + `ElementInsert` execute in **`BatchInTransaction`** (`BEGIN`, batch, `COMMIT`, verifying
+  affected rows after execution) — **not** `AtomicBatch` (which serves unchecked insert-only
+  batches outside a transaction). Under autocommit, `several == true` and
+  `HasCheckedWrite == true` (`Session.cs:L1172-L1194`) guarantee `ElementDelete` and
+  `ElementInsert` (or `ElementDelete` and owner `Delete`) always share **one implicit
+  transaction**, so a failed `INSERT` or stale owner delete never leaves orphaned empty rows.
 - **Honest trade-off:** changing 1 element in a 50-element bag sends `1 DELETE + 50 INSERT`s and
   fires `DELETE`/`INSERT` row triggers for unchanged rows. If an application needs frequent
   single-element edits on large lists without child-row rewrite triggers, `AsJsonb` `IList<T>`
@@ -313,38 +419,75 @@ Rather than loosening `where T : class` on `PersistentBag<T>` and `CollectionLoa
 
 **Flush order (`FlushOrder.cs:L32-L40`, `WriteKind.cs:L7-L26`):**
 
-Insert element-collection write steps between `Update` and `Delete` so every foreign key
-constraint is satisfied on insert, update, and delete:
-
 1. `WriteKind.VersionOnly` (index `0`, `StepAfterGuards = 1` unchanged) — owner guards for both
    entity collections and element collections (`OptimisticLock(true)` default, ADR-0024). Sent
    and verified alone before step 2 begins (`EndsGuardPhase`, `WriteExecution.cs:L126`).
 2. `WriteKind.Insert` — entity inserts (ascending `FlushRank`).
 3. `WriteKind.Update` — entity updates (ascending `FlushRank`; `VersionWrite.AlreadyWritten`
    when step 1 already bumped the owner).
-4. `WriteKind.ElementDelete` — set-based `DELETE FROM <child_table> WHERE <owner_fk> ...` for
-   loaded owners whose bag is dirty and has stored rows, **and** for removed owners
-   (`Session.Delete(owner)`), **without loading the collection**. Forgotten owners (added then
-   deleted before flush) emit nothing.
-5. `WriteKind.ElementInsert` — element `INSERT`s for added/loaded owners whose bag is dirty and
-   non-empty.
+4. `WriteKind.ElementDelete` — set-based `DELETE FROM <child_table> WHERE <owner_fk> ...
+   [AND <tenant_col> = $t]` for loaded owners whose bag is dirty and `_storedRows != Empty`,
+   **and unconditionally** for removed owners (including `EntityOrigin.Unseen`, `New`-from-`Unseen`,
+   and children deleted via `OneToMany` cascade), **without loading the collection**. Forgotten
+   new owners (added then deleted before flush) emit nothing.
+5. `WriteKind.ElementInsert` — element `INSERT`s for added/loaded non-removed owners whose bag
+   is dirty and non-empty. Never emitted for `Removed` / deleting owners.
 6. `WriteKind.Delete` — entity deletes (descending `FlushRank`).
 
-**Affected-row checks (ADR-0019, Decision 6):**
+**Dedicated `ElementCollectionWriteSource` (no `PendingWrite` / `EntryState` pollution):**
 
-- `ElementDelete` is set-based (`0..K` rows) and **must not** throw `StaleObjectStateException` on
-  `0` affected rows. Owner concurrency is enforced by the owner's `VersionOnly` guard in step 1.
-- `ElementInsert` expects `1` affected row per inserted element row.
+`PendingWrite` (`PendingWrite.cs:L19-L24`) holds only `(Source, Index, Kind, Changes)`, and
+`PendingWriteCursor.Next` (`PendingWriteCursor.cs:L66`) advances `_nextEntry = write.Index + 1`.
+To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely unchanged:
+
+- Add a dedicated `ElementCollectionWriteSource` (inheriting `WriteSource`) per owner entity
+  tracker that owns element collections. After the cascade pass finishes, it materializes flat
+  lists of `ElementWriteItem(int EntryIndex, int EdgeIndex, int ElementIndex)` for
+  `ElementDelete` and `ElementInsert`.
+- `PendingWrite.Index` indexes directly into that flat list, so `_nextEntry = write.Index + 1`
+  works unchanged.
+- `ElementCollectionWriteSource.ReturnsVersion(WriteKind)` always returns `false`.
+- `ElementCollectionWriteSource.AcceptWrites()` clears its work lists and updates every touched
+  bag (`_modified = false`, `_storedRows = items.Count > 0 ? NonEmpty : Empty` for non-removed
+  initialized owners).
+- `ElementCollectionWriteSource.RejectWrites()` clears its work lists only, preserving every bag's
+  `_modified` and `_storedRows`.
+
+**`ChecksRows`, `ReturnsVersion`, and `MayNeed` (amends ADR-0019 Decision 6):**
+
+- Switch `WriteKindExtensions.ChecksRows` (`WriteKindExtensions.cs:L9`, read by
+  `PendingWriteCursor.cs:L105`, `Session.cs:L1194`, `BatchWriteChecks.cs:L44`,
+  `EntityWriter.cs:L167`, and `StatelessWriteSender.cs:L303`) to an **exhaustive `switch`**:
+  - `WriteKind.Insert` or `WriteKind.ElementDelete` => `false` (set-based delete affects `0..K`
+    rows and must not throw `StaleObjectStateException` on `0` rows).
+  - `WriteKind.Update`, `WriteKind.Delete`, `WriteKind.VersionOnly`, or
+    `WriteKind.ElementInsert` => `true` (`ElementInsert` expects `1` affected row per element).
+  - `_ => throw new ArgumentOutOfRangeException(nameof(kind))`.
+- Switch `EntityWriter.ReturnsVersion` (`EntityWriter.cs:L74-L75`) to an explicit allow-list
+  (`WriteKind.Insert or WriteKind.Update or WriteKind.VersionOnly`).
+- Make `EntityTracker.MayNeed` (`EntityTracker.cs:L2009-L2016`) explicit (`WriteKind.Update =>
+  true`, `_ => false`) so element write kinds never fall into the default update scan.
+
+**`Session.Delete(owner)` safety and FK policy:**
+
+- Every `ElementDelete` on a tenant-scoped owner includes `AND <tenant_col> = $t` and runs
+  `TenantAssignment.Verify` / owner ownership verification so deleting an owner cannot delete
+  rows belonging to another tenant.
+- Step 4 (`ElementDelete`) executes **before** step 6's version-checked owner `DELETE`. If step 6
+  throws `StaleObjectStateException`, any **user transaction** MUST be rolled back (consistent with
+  ADR-0007 and ADR-0010); in autocommit mode both share one implicit transaction and roll back
+  automatically.
+- Both `ON DELETE RESTRICT` / `NO ACTION` (step 4 clears children before step 6) and
+  `ON DELETE CASCADE` (step 4 deletes `0..K` unchecked rows, step 6 succeeds) work cleanly.
 
 **Optimistic concurrency (ADR-0024, ADR-0010, ADR-0016):**
 
-- A dirty element bag on a loaded, versioned owner triggers `OwnerVersionChange.IsDue` exactly
-  like a dirty `OneToMany` bag. `OwnerGuards` (`OwnerGuards.cs:L18-L91`) and
+- A dirty element bag on a loaded, versioned owner triggers `OwnerVersionChange.IsElementDue`
+  identically to `OneToMany`. `OwnerGuards` (`OwnerGuards.cs:L18-L91`) and
   `EntityTracker.MarkVersionDue` (`EntityTracker.cs:L1642-L1658`) need no structural change.
 - For counter versions, step 1 increments and checks the version once per flush. For PostgreSQL
   `xmin`, step 1 runs `SET <first_key_col> = <first_key_col> ... RETURNING xmin`, taking
-  `FOR NO KEY UPDATE` and preventing concurrent-edit deadlocks before any element `DELETE` or
-  `INSERT` runs.
+  `FOR NO KEY UPDATE` and preventing concurrent-edit deadlocks before step 4 or step 5 runs.
 - `OptimisticLock(false)` opts a bag out of bumping the owner's version.
 
 **Read-only and `Mutable(false)` owners (ADR-0032):**
@@ -352,7 +495,7 @@ constraint is satisfied on insert, update, and delete:
 - Modifying an element bag of a loaded read-only owner (`SetReadOnly(owner, true)`,
   `DefaultReadOnly`, `ICriteria.SetReadOnly(true)`, or `Mutable(false)`) throws at flush before
   any SQL runs, matching `CollectionCascadePass.ReadOnlyOwnerChanged`
-  (`CollectionCascadePass.cs:L225-L237`).
+  (`CollectionCascadePass.cs:L225-L236`).
 - `Mutable(false)` owners **may** have element collections (inserted with the owner and read back
   later); only post-load mutations are refused. `TORP0200` warns (non-blocking, matching
   `TORP0136`'s tag) only if `.OptimisticLock(true)` is written explicitly on a `Mutable(false)`
@@ -360,22 +503,21 @@ constraint is satisfied on insert, update, and delete:
 
 **`Evict`, `Clear`, and `Contains` (ADR-0031):**
 
-- `EntityEviction` (`EntityEviction.cs:L60-L117`) detaches each `PersistentElementBag<TElement>`
-  belonging to the evicted or cleared owner (`_detached = true`).
+- Include element collections in `EntityAssociations.HasCollections` (`EntityAssociations.cs:L42`)
+  and `AssociationLoaders.HasCollections` (`AssociationLoaders.cs:L51`) so `FlushOrder.Place`
+  (`FlushOrder.cs:L83`) registers element-only owners and `EntityTracker.Evict`/`Clear` detach
+  their `PersistentElementBag<TElement>` instances (`_detached = true`).
 - An initialized detached bag remains readable in memory as an ordinary list; an uninitialized
   detached bag throws `LazyInitializationException` on read or mutation.
 - No recursive element eviction occurs (elements are values) and `QueuedRowRegistry` receives zero
   entries.
-- An entity whose only collections are element collections still sets its tracker's collection
-  flag (or a dedicated `_hasElementCollections` flag) so `Evict`, `Clear`, `FlushOrder`, and
-  `CollectionCascadePass` visit it.
 
 **Observability (ADR-0028):**
 
 - Every element `SELECT`, `DELETE`, and `INSERT` runs through `SessionConnection`, so logging,
   tracing, metrics, and parameter masking apply with zero new observability seam.
 
-### 5. Loading, `BatchSize`, fetch, and stateless sessions
+### 5. Loading, `BatchSize`, fetch, stateless sessions, and binary breaks
 
 Element collections emit generated `Association<TOwner>` descriptors (ADR-0017) so every existing
 eager-load API accepts them uniformly:
@@ -385,32 +527,52 @@ eager-load API accepts them uniformly:
 - **`ICriteria<TEntity>.Fetch(association)`**
   (`src/Torpor/Sessions/Queries/Criteria/ICriteria.cs:L47`), **`ISession.Get` / `GetAsync(id,
   association)`** (`src/Torpor/Sessions/Session.cs:L257,L297`), and **`ISession.Initialize` /
-  `InitializeAsync`** (`Session.cs:L616-L690`).
+  `InitializeAsync`** (`Session.cs:L616-L700`).
+- **Dropping `where TElement : class` on `Initialize(collection)` (declared breaking change):**
+  `ISession.Initialize<TElement>(IEnumerable<TElement>)`, `ISession.InitializeAsync<TElement>`
+  (`ISession.cs:L657-L678`), `Session.Initialize` / `InitializeAsync` (`Session.cs:L616-L643`),
+  and `Session.PersistentOf<TElement>` (`Session.cs:L1401-L1419`) drop `where TElement : class`
+  so value-type element bags work identically with both overloads. Update
+  `tests/Torpor.Npgsql.Scenarios/NativeSql/RoutingSession.cs:L119,L122`,
+  `tests/Torpor.Tests/Contexts/RecordingSession.cs:L148,L151`, and
+  `tests/Torpor.Testing.Sessions/SessionCalls.cs:L70`.
+- **Other declared pre-1.0 binary breaks** (commits marked `!`):
+  `EntityAssociations.Create` (`EntityAssociations.cs:L52-L55`), `IEntityPersistence`, and
+  `AssociationLoaders` (`AssociationLoaders.cs:L25-L55`). Pin updates in
+  `tests/Torpor.Tests/Sessions/PublicAssociationContractTests.cs:L14-L38`.
+- **Value-element fetch plumbing:** add `ElementCollectionFetch<TElement>` and
+  `IElementCollectionFetchSource` (siblings of `CollectionFetch<TChild>` and
+  `ICollectionFetchSource`), with `SessionElementCollectionSource` and
+  `StatelessElementCollectionSource`. Deduplicate duplicate owner instances **by key** before
+  calling `KeyCollector` in stateless `Fetch` (`CompositeKeyBatch.EndKey` / `KeyBatch` throw on
+  duplicate keys when a query returns the same owner row more than once).
 - **`IStatelessSession.Query().Fetch(association)`** (ADR-0033 `#140`,
   `src/Torpor/Sessions/Stateless/StatelessCriteria.cs:L43-L48`): unfetched element bags carry
   `StatelessElementCollectionLoader<TElement>` (`readOnly: true`, throws
-  `LazyInitializationException` on read or mutation). Fetched element bags initialize read-only
-  and throw `NotSupportedException` on mutation, matching `StatelessCollectionLoader<TChild>`
+  `LazyInitializationException` on read or mutation). Fetched element bags initialize with
+  `IsInitialized == true` (even when empty), report `ICollection<TElement>.IsReadOnly => true`,
+  and throw `NotSupportedException` on mutations, matching `StatelessCollectionLoader<TChild>`
   (`StatelessCollectionLoader.cs:L21-L103`). Stateless writes ignore element collections, matching
-  ADR-0033's rule that stateless sessions ignore collections.
+  ADR-0033.
 
 **Required composite-key fix for batched/fetched loads:**
 
 At `72d3fbb`, `EntityStatementSyntax.SelectByKeys(IReadOnlyList<ColumnDefinition>?)`
 (`EntityStatementSyntax.cs:L128-L144`) passes `KeyValueTypes(_shape, definitions)`
-(`EntityStatementSyntax.cs:L546-L570`) to `KeyPredicate.In` (`KeyPredicate.cs:L36-L61`), but
+(`EntityStatementSyntax.cs:L546-L570`) to `KeyPredicate.In` (`KeyPredicate.cs:L36-L60`), but
 `SelectByColumnsIn(KeyColumns)` (`EntityStatementSyntax.cs:L112-L117`) and
-`EntityStatements.RenderCollections` (`EntityStatements.cs:L229-L246`) do not pass `valueTypes`,
+`EntityStatements.RenderCollections` (`EntityStatements.cs:L226-L242`) do not pass `valueTypes`,
 and `CollectionBatchQuery.PrepareBatch` (`CollectionBatchQuery.cs:L262`) constructs `KeyCollector`
 without `allowDatabaseTypes`.
 
-Slice 4 MUST propagate the owner's `KeyValueTypes` into element collection `SelectByColumnsIn`
-calls and pass `allowDatabaseTypes: ownerHasDatabaseTypedKeys` to `KeyCollector` so composite
-owner keys containing database-typed leaves (such as native PostgreSQL enums) stitch and cast
-correctly in `BatchSize`, `ICriteria.Fetch`, `Get(id, association)`, `Initialize`, and
-`IStatelessSession.Query().Fetch`.
+Add `bool HasDatabaseTypedKeys` to `CollectionBatchRequest` (`CollectionBatchRequest.cs:L22-L29`),
+sourced from `ownerStatements.HasDatabaseTypedKeys` (`EntityStatements.cs:L62`, which is always
+`false` when `width == 1` — preserving `KeyCollector`'s guard at `KeyCollector.cs:L37-L42`).
+Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch. A parallel follow-up
+branch is fixing the composite `AsNativeEnum` gap in `CollectionBatchQuery` for entity
+collections; Slice 4 reuses or completes that shared plumbing for element collections.
 
-### 6. Multi-tenancy, schema validation, and Native AOT
+### 6. Multi-tenancy, schema validation, layers, and Native AOT
 
 **Multi-tenancy (ADR-0013 and ADR-0026):**
 
@@ -419,34 +581,47 @@ correctly in `BatchSize`, `ICriteria.Fetch`, `Get(id, association)`, `Initialize
   `.TenantColumn(...)`). Every `SELECT`, `DELETE`, and `INSERT` includes it automatically, bound
   from `Session.TenantIdentifier`.
 - **Composite key `tenant_id` (ADR-0026, RLS or plain column):** `.Key("tenant_id", "order_id")`
-  already includes `tenant_id` in every `SELECT`, `DELETE`, and `INSERT`.
-- **Both `TenantId(...)` and `ComponentAsId` containing `tenant_id`:** the shared column is
-  written once in `INSERT` and filtered once in `WHERE`, matching ADR-0026 Decision 3/4.
+  already includes `tenant_id` in every `SELECT`, `DELETE`, and `INSERT`, and `.TenantColumn(...)`
+  is refused (`TORP0199`).
+- **No `TenantId(...)` + `ComponentAsId` sharing on `tenant_id`:** matching ADR-0026
+  (`docs/adr/0026-composite-keys.md:L139-L141,L341-L343`), the `TenantId(...)` member lends **no**
+  column (sharing a column name with a key leaf is `TORP0006` today). On an element child table
+  too, the tenant column under `TenantIsolation.Column` must be distinct from `.Key(...)` and
+  element/component columns (`TORP0199`). Relaxing that rule requires a separate amendment to
+  ADR-0026.
 - **`TenantIsolation.Database`:** routes automatically through `SessionConnection` with zero SQL
   changes.
 
 **Schema validation (ADR-0029):**
 
 - `CompiledCatalog.ExpectedTables()` (`CompiledCatalog.cs:L118-L205`) emits an `ExpectedTable`
-  (`ExpectedTable.cs:L11-L39`) for each element collection's child table containing:
+  (`ExpectedTable.cs:L11-L39`) for each non-entity element collection table **before**
+  `SchemaComparer.Compare` runs its `enumColumns` loop (`SchemaComparer.cs:L45-L49,L86`, which
+  skips any table absent from `_expected`), containing:
   - each owner FK column (`key.For(column, isNullable: false)`, `ComparesNullability: true`);
-  - the tenant column, if `TenantIsolation.Column` adds one not already in `ForeignKey`
-    (`isNullable: false`, `ComparesNullability: true`);
+  - the tenant column, if `TenantIsolation.Column` adds one (`isNullable: false`,
+    `ComparesNullability: true`);
   - the element column (or component leaf columns) with its `ColumnDefinition` (provider type,
     database type for native enums, and leaf nullability).
+- `ExpectedColumn.ComparesNullability` (`src/Torpor/Sql/Schema/ExpectedColumn.cs:L6`) is `true`
+  for element FK columns (unlike `OneToMany` at `CompiledCatalog.cs:L196`). **Migration note:**
+  existing child tables that define nullable FK columns will fail `ValidateSchemaAsync`.
 - `CompiledCatalog.NamedSchemas()` (`CompiledCatalog.cs:L86-L112`) includes each element table's
-  explicit schema, and `EnumColumns` includes enum element/leaf definitions so ADR-0021 DDL and
-  validation cover child tables automatically.
+  explicit schema, and generated registrations reuse the existing `MappingCatalog.AddEnumColumn`
+  (`MappingCatalog.cs:L112-L117`) for enum elements and component enum leaves.
 
-**Native AOT (zero reflection):**
+**Target namespaces / layers and Native AOT (zero reflection):**
 
-- The source generator emits an `ElementCollectionEdge<TOwner, TElement>` (or typed descriptor
-  plus static read/bind delegates) directly on the owner's generated persistence:
-  - typed element reader `(DbDataReader, int[] ordinals) -> TElement`,
-  - typed element binder `(in TElement, ParameterSink) -> void`,
-  - static `ElementTable` metadata (`TableName`, `ForeignKey`, tenant column, element columns,
-    `ColumnDefinition[]`),
-  - field accessor returning `ref IList<TElement>`.
+- `Torpor.Sql.Syntax`: `ElementTable` (`TableName`, `ForeignKey`, tenant column, element columns,
+  `ColumnDefinition[]`).
+- `Torpor.Sessions.Associations`: `ElementCollectionEdge` (plus typed read/bind descriptors).
+- `Torpor.Sessions.Collections`: `PersistentElementBag<TElement>`,
+  `ElementCollectionLoader<TElement>`, `StoredRowsState`, and `OwnerVersionChange.IsElementDue`.
+- `Torpor.Sessions.Loading`: `SessionElementCollectionLoader<TElement>`,
+  `StatelessElementCollectionLoader<TElement>`, `ElementCollectionFetch<TElement>`,
+  `IElementCollectionFetchSource`.
+- `Torpor.Sessions.Stateless`: `StatelessElementCollectionSource`.
+- `Torpor.Sessions.Tracking`: `ElementCollectionWriteSource`.
 - Zero reflection, zero `MakeGenericType`, zero runtime expression trees, and zero boxing for
   value-type elements.
 
@@ -457,13 +632,13 @@ correctly in `BatchSize`, `ICriteria.Fetch`, `Get(id, association)`, `Initialize
 | SQL joins, `WHERE`, `GROUP BY`, indexes | Native relational rows; standard B-tree/GIN indexes | Requires JSON operators (deferred `#106`) |
 | Foreign keys, `CHECK`, native enums | Full database constraints on child columns | None inside the JSON payload |
 | Read cost with owner | Separate query (or `BatchSize` / `Fetch`) | Loaded inline with owner row (1 query) |
-| Write cost (edit 1 of 50 elements) | `1 DELETE + 50 INSERT`s (batched in `DbBatch`) | `1 UPDATE` rewriting the single `jsonb` column |
+| Write cost (edit 1 of 50 elements) | `1 DELETE + 50 INSERT`s (batched in `BatchInTransaction`) | `1 UPDATE` rewriting the single `jsonb` column |
 | Row triggers on unchanged elements | Fires `DELETE` + `INSERT` for all rows | Fires `UPDATE` on owner row only |
 | Element order | Unordered bag (indexed list deferred) | Preserves JSON array order |
-| Duplicates | Allowed | Allowed |
+| Duplicates | Allowed (do not add `UNIQUE(fk, cols)`) | Allowed |
 | Schema evolution & migrations | Explicit child columns validated by ADR-0029 | Flexible document schema via STJ metadata |
 | AOT metadata required | None beyond mapping (reuses `ColumnMapping`) | Requires `JsonSerializerContext` metadata |
-| Mutable element protection | Enforced (`readonly struct` / `IEquatable<T>`) | Handled by UTF-8 snapshot comparison |
+| Mutable element protection | Shallowly enforced (`TORP0194`) | Handled by UTF-8 snapshot comparison |
 | Best fit | Tags, roles, codes, allocations queried or constrained in SQL | Self-contained document lists read/written as a unit |
 
 ## NHibernate comparison and deviations
@@ -472,68 +647,76 @@ correctly in `BatchSize`, `ICriteria.Fetch`, `Get(id, association)`, `Initialize
 |---|---|---|---|
 | Entry method | `Bag(x => x.Tags, m => ..., r => ...)` | `Bag<TElement>(field)...Element(...)` / `.Component(...)` | Flattened style matching ADR-0009 `OneToMany` |
 | Table / FK config | `m.Table(...)`, `m.Key(k => k.Column(...))` | `.Table(...)`, `.Schema(...)`, `.Key(params string[])` | Same NH names; supports composite keys (ADR-0026) |
-| Element nullability | `<element not-null="true"/>` | Element always `NOT NULL` (`TORP0193`) | Unkeyed bags have no surrogate row identity |
+| Element nullability | `<element not-null="true"/>` | Element always `NOT NULL` (`TORP0193`, runtime `ArgumentNullException`) | Unkeyed bags have no surrogate row identity |
 | Element column default | Defaults to `elt` / `element` | Explicit `.Column("...")` required (`TORP0198`) | Matches ADR-0019 requiring explicit `.Key(...)` |
 | Component elements | Class or struct, mutable allowed | `readonly struct` + `IEquatable<T>` (`TORP0194`) | Prevents silent in-place mutation bugs; reuses ADR-0002 |
 | All-null component row | Allowed (skips or nulls row) | At least one non-nullable leaf (`TORP0195`) | Avoids phantom all-NULL rows in value structs |
-| Write strategy | Non-inverse `<bag>`: `DELETE` + `INSERT` | Whole-collection `DELETE` + `INSERT`; skip `DELETE` on new owner or empty baseline | Same NH strategy, fewer wasted `DELETE`s |
+| Write strategy | Non-inverse `<bag>`: `DELETE` + `INSERT` | Whole-collection `DELETE` + `INSERT`; skip `DELETE` on new or confirmed `Empty` | Same NH strategy, fewer wasted `DELETE`s |
 | Owner version bump | Counter versions only; owner `UPDATE` after child writes | Counter **and** `xmin`; leading guard phase (ADR-0024) | Deadlock prevention and parity with ADR-0024 |
-| Delete owner | Loads elements unless `on-delete="cascade"` | Set-based `DELETE` by FK without loading | Eliminates wasted `SELECT` on delete |
-| `Add` on unloaded bag | Loads for non-inverse collections | Loads first before appending | Matches non-inverse semantics; accurate `_hasStoredRows` |
+| Delete owner | Loads elements unless `on-delete="cascade"` | Unconditional set-based `DELETE` by FK without loading | Eliminates wasted `SELECT` on delete |
+| `Add` on unloaded bag | Loads for non-inverse collections | Loads first before appending | Matches non-inverse semantics; accurate `_storedRows` |
 | Multi-tenancy | Manual filter / `where` clause | Automatic `TenantIsolation.Column` on child table | Parity with ADR-0013 |
 | Schema validation | `SchemaValidator` includes element tables | `CompiledCatalog.ExpectedTables()` with `ComparesNullability: true` | Catches nullable FK mistakes early (ADR-0029) |
 | Indexed lists / maps | `<list>`, `<map>`, `<set>` supported | Deferred (`Not built`) | Keep v1 scope minimal |
 
 ## Diagnostics (`TORP0190` to `TORP0209`)
 
-Confirmed unused across `src/`, `tests/`, and `docs/` at `72d3fbb`. Existing diagnostics `TORP0026`
-(case-only duplicate), `TORP0044` (multiple `Schema`), `TORP0101` (non-constant `OptimisticLock`),
-`TORP0112` (key column count mismatch), and `TORP0113` (invalid column list) are reused as-is.
+Confirmed unused across `src/`, `tests/`, and `docs/` at `72d3fbb`. Existing diagnostics reused
+as-is: `TORP0026` (case-only duplicate), `TORP0044` (multiple `Schema`), `TORP0059` (invalid
+`BatchSize`), `TORP0101` (non-constant `OptimisticLock`), `TORP0112` (key column count mismatch),
+`TORP0113` (invalid column list), and `TORP0120` (`AsJsonb` on a component leaf).
 
 | Code | Severity | Trigger |
 |---|---|---|
 | `TORP0190` | Error | `Bag<TElement>` field is not declared `IList<TElement>` or is inaccessible |
-| `TORP0191` | Error | Missing, empty, non-constant, or repeated `.Table(...)` on `Bag<TElement>` |
-| `TORP0192` | Error | Child table collides with a mapped entity table or another element collection |
+| `TORP0191` | Error | Missing, empty, non-constant, or repeated `.Table(...)`, or invalid `.Schema(...)` value |
+| `TORP0192` | Error | Child `(schema ?? "", table)` collides ordinally with an entity table or another `Bag` |
 | `TORP0193` | Error | Nullable element type (e.g. `string?`, `int?`); bag elements must be non-nullable |
-| `TORP0194` | Error | Invalid element type (mutable class, `byte[]`, `object`, non-`readonly` struct, or missing `IEquatable<T>`) |
-| `TORP0195` | Error | Invalid component element (all leaves nullable, unmapped field, duplicate column, or key/tenant collision) |
-| `TORP0196` | Error | Unsupported leaf/modifier (`AsJsonb`, `DeclaredOn`, `ManyToOne`/`.KeyOnly()`, `Id`, `Version`, nested collection) |
+| `TORP0194` | Error | Invalid element type (mutable/non-sealed class, `byte[]`, `object`, non-`readonly` struct, or missing `IEquatable<T>`) |
+| `TORP0195` | Error | Component element error (all leaves nullable, unmapped field, duplicate leaf column, or key/tenant collision) |
+| `TORP0196` | Error | Disallowed modifier/leaf (scalar `AsJsonb`, `DeclaredOn`, `ManyToOne`/`.KeyOnly()`, `Id`, `Version`, nested collection) |
 | `TORP0197` | Error | Missing both `.Element(...)` and `.Component(...)`, or calling both on one `Bag` |
-| `TORP0198` | Error | Missing/invalid element `.Column(...)`, or repeated/conflicting storage (`ConvertedBy` + enum storage) |
-| `TORP0199` | Error | Invalid `.TenantColumn(...)` (non-constant, empty, collides with key/element, or owner is not tenant-scoped) |
+| `TORP0198` | Error | Scalar `.Element(...)` error (missing/invalid `.Column(...)`, key/tenant collision, or repeated/conflicting storage) |
+| `TORP0199` | Error | Invalid `.TenantColumn(...)` (non-constant, empty, collides with key/element, or owner has no `TenantId`) |
 | `TORP0200` | Warning | Explicit `.OptimisticLock(true)` on a `Mutable(false)` or unversioned owner (non-blocking, like `TORP0136`) |
-| `TORP0201` | Error | Missing or invalid `.Key(...)` on `Bag<TElement>` |
-| `TORP0202` | Error | Unreadable `.Element(...)` / `.Component(...)` lambda or non-constant modifier argument |
+| `TORP0201` | Error | Missing `.Key(...)` on `Bag<TElement>` (count/argument errors reuse `TORP0112`/`TORP0113`) |
+| `TORP0202` | Error | Unreadable `.Element(...)` / `.Component(...)` lambda or non-constant modifier argument inside it |
 | `TORP0203`–`TORP0209` | Reserved | Held for future element-collection shapes (indexed lists, maps, sets, keyed diff) |
 
 ## Implementation slices
 
 1. **Slice 1 — DSL, generator, diagnostics, and schema validation.**
-   Add `Bag<TElement>`, `BagMapping<TElement>`, generator reader/validation (`TORP0190`–`TORP0202`),
-   typed element reader/binder emission, `CompiledCatalog.ExpectedTables()` / `NamedSchemas()` /
-   `EnumColumns` support. *Gate:* generator unit tests for every diagnostic and valid shape,
-   `ValidateSchemaAsync` PostgreSQL tests (including missing table, nullable FK, native enum).
+   Add `Bag<TElement>`, `BagMapping<TElement>`, `BagMappingExtensions.Component`, generator
+   reader/validation (`TORP0190`–`TORP0202`), `ElementTable`, `ElementCollectionEdge`, typed
+   element reader/binder emission, `EntityAssociations.Create` break (`!`), `AddEnumColumn` reuse,
+   and `CompiledCatalog.ExpectedTables()` ordering before `SchemaComparer`'s enum pass. *Gate:*
+   generator unit tests for every diagnostic and valid shape, `PublicAssociationContractTests`
+   update, and `ValidateSchemaAsync` PostgreSQL tests (missing table, nullable FK, native enum).
 2. **Slice 2 — Runtime bag, lazy load, and whole-collection writes.**
-   Add `PersistentElementBag<TElement>`, `ElementCollectionLoader<TElement>`,
-   `SessionElementCollectionLoader<TElement>`, `WriteKind.ElementDelete` / `ElementInsert`,
-   `FlushOrder` integration, set-based delete without loading on owner removal, empty-baseline and
-   new-owner `DELETE` skip, and NHibernate reference tests in `tests/Torpor.Reference.NHibernate`.
-   *Gate:* PostgreSQL integration tests covering scalar, converted, `AsString`, `AsNativeEnum`,
-   component elements with nullable leaves, duplicates, `Clear`, and FK enforcement on owner delete.
-3. **Slice 3 — Concurrency, lifecycle, and multi-tenancy.**
-   Wire ADR-0024 owner guard triggering (counter + `xmin` + `OptimisticLock(false)`), ADR-0032
-   read-only refusal & `Rebaseline`, ADR-0031 `Evict`/`Clear` detachment (verify zero
-   `QueuedRowRegistry` registration), ADR-0013 `TenantIsolation.Column` & `Database`, and ADR-0026
-   composite owner keys with shared `tenant_id`. *Gate:* two-connection concurrency test, eviction
-   registry-count assertion, and tenant isolation tests (column + database routing).
-4. **Slice 4 — Batching, fetch, stateless read-only fetch, and composite enum key casts.**
-   Propagate owner `KeyValueTypes` into `EntityStatementSyntax.SelectByColumnsIn` and
-   `allowDatabaseTypes` into `KeyCollector` inside `CollectionBatchQuery`; add
-   `StatelessElementCollectionLoader<TElement>` and descriptor wiring for `BatchSize(n)`,
-   `ICriteria.Fetch`, `Get`/`GetAsync(id, association)`, `Initialize`/`InitializeAsync`, and
-   `IStatelessSession.Query().Fetch`. *Gate:* statement-count tests (no N+1), composite native-enum
-   owner fetch tests, and stateless read-only refusal tests.
+   Add `PersistentElementBag<TElement>`, `StoredRowsState`, `ElementCollectionLoader<TElement>`,
+   `SessionElementCollectionLoader<TElement>`, `ElementCollectionWriteSource`, exhaustive
+   `WriteKindExtensions.ChecksRows` / `EntityWriter.ReturnsVersion` / `EntityTracker.MayNeed`,
+   `FlushOrder` integration, `BatchInTransaction` implicit-transaction guarantee, unconditional
+   `ElementDelete` on removed/`Unseen` owners, `Add(null!)` refusal, fixed-array copy, and
+   NHibernate reference tests in `tests/Torpor.Reference.NHibernate`. *Gate:* PostgreSQL tests
+   for scalar, converted, `AsString`, `AsNativeEnum`, component elements with nullable leaves,
+   duplicates (no `UNIQUE`), `Clear` on empty, `Remove(absent)`, `RejectWrites`, and FK policies.
+3. **Slice 3 — Concurrency, lifecycle, inspection, and multi-tenancy.**
+   Wire `OwnerVersionChange.IsElementDue`, ADR-0024 owner guard (counter + `xmin` +
+   `OptimisticLock(false)`), ADR-0032 read-only refusal & unloading `Rebaseline`,
+   `ICollectionInspection` / `IsDirty()`, `EntityAssociations`/`AssociationLoaders.HasCollections`,
+   ADR-0031 `Evict`/`Clear` detachment (zero `QueuedRowRegistry` entries), ADR-0013
+   `TenantIsolation.Column` (with `AND <tenant_col> = $t` and `TenantAssignment.Verify`) &
+   `Database`, and ADR-0026 composite owner keys. *Gate:* two-connection concurrency test, rollback
+   on stale owner delete in user tx, eviction registry-count assertion, and tenant isolation tests.
+4. **Slice 4 — Batching, fetch, stateless read-only fetch, and `Initialize` break.**
+   Drop `where TElement : class` on `ISession.Initialize` / `InitializeAsync` / `PersistentOf`
+   (`!`), updating `RoutingSession`, `RecordingSession`, and `SessionCalls`; add
+   `HasDatabaseTypedKeys` on `CollectionBatchRequest` (reusing/completing the parallel composite
+   `AsNativeEnum` fix); add `ElementCollectionFetch<TElement>`, `IElementCollectionFetchSource`,
+   `StatelessElementCollectionLoader<TElement>`, `StatelessElementCollectionSource`, and key-based
+   owner deduplication. *Gate:* statement-count tests (no N+1), composite native-enum owner fetch
+   tests, duplicate-owner fetch test, and stateless read-only refusal tests.
 5. **Slice 5 — Native AOT, benchmarks, and docs.**
    Add Native AOT publish smoke test covering scalar + component + enum element collections,
    BenchmarkDotNet runs for clean-flush overhead (0 B extra on unmodified owners) and replacement vs
@@ -546,11 +729,14 @@ Confirmed unused across `src/`, `tests/`, and `docs/` at `72d3fbb`. Existing dia
 
 - **Positive:** scalar and value-object lists gain real relational tables, FKs, `CHECK` constraints,
   native enums, schema validation, multi-tenancy, batch/fetch loading, and ADR-0024 concurrency
-  without inventing fake entity primary keys or polluting the identity map. `PersistentBag<T>` and
+  without fake entity primary keys or identity-map bloat. `PersistentBag<T>` and
   `QueuedRowRegistry` stay lean and untouched.
 - **Negative:** a second persistent bag hierarchy (`PersistentElementBag<TElement>`) adds parallel
   loader/fetch plumbing. Whole-collection replacement rewrites unchanged sibling rows on every dirty
-  flush and fires row triggers for all rows. `Add` on an unloaded element bag incurs a `SELECT`.
+  flush, fires row triggers for all rows, and forces `BatchInTransaction` instead of `AtomicBatch`.
+  `Add` on an unloaded element bag incurs a `SELECT`. Pre-1.0 binary breaks affect `ISession`
+  implementers and generated association contracts. Existing nullable FK columns fail
+  `ValidateSchemaAsync`.
 
 **Not built:**
 
@@ -561,6 +747,7 @@ Confirmed unused across `src/`, `tests/`, and `docs/` at `72d3fbb`. Existing dia
 - **`AsJsonb` elements or leaves** inside element components (use ADR-0027 directly on the owner).
 - **Keyed incremental / multiset diff** and multi-row `INSERT` / `unnest` write optimization.
 - **Criteria filtering / joins directly on element tables** (use native SQL or follow-up `#106`).
+- **Single-column `AsNativeEnum` primary keys** in batch/fetch (`KeyCollector` width `>= 2`).
 - **Stateless writes of element collections** (consistent with ADR-0033).
 
 ## Open questions for the owner
@@ -571,30 +758,34 @@ Confirmed unused across `src/`, `tests/`, and `docs/` at `72d3fbb`. Existing dia
 2. **Element column name:** require explicit `.Column("...")` inside `.Element(...)`
    (**recommended** — matches `.Key(...)` in ADR-0019) vs defaulting to `"element"`.
 3. **Element type constraints:** require `readonly struct` + `IEquatable<T>` for components and
-   `IEquatable<T>` (or provider/enum type) for scalars/converters (**recommended** — prevents silent
-   in-place mutation and reference-equality bugs) vs allowing mutable classes or arbitrary structs.
+   provider/enum/`string`/immutable `IEquatable<T>` for scalars/converters (**recommended**) vs
+   allowing mutable classes or arbitrary structs.
 4. **Component leaf nullability:** require at least one non-nullable leaf (**recommended** — avoids
    phantom all-NULL rows) vs allowing all leaves to be nullable.
 5. **`Add` on an uninitialized element bag:** initialize (load) first (**recommended** — matches
-   non-inverse NHibernate bags and keeps `_hasStoredRows` exact) vs queueing append-only `INSERT`s
+   non-inverse NHibernate bags and keeps `_storedRows` exact) vs queueing append-only `INSERT`s
    without a `SELECT`.
-6. **Dirty checking after remove-then-re-add:** flag-based `_modified` (**recommended** — O(1)
-   clean flush, matches `PersistentBag<T>` and ADR-0024 `H8`) vs keeping a `TElement[]` snapshot
-   for multiset equality diffing.
-7. **Write strategy in v1:** whole-collection `DELETE` + `INSERT`, skipping `DELETE` on new owners
-   and empty baselines (**recommended**) vs keyed multiset diff.
+6. **Dirty checking after remove-then-re-add:** flag-based `_modified` with ternary
+   `StoredRowsState` (**recommended** — O(1) clean flush, no snapshot allocation, matches
+   `PersistentBag<T>` and ADR-0024 `H8`) vs keeping a `TElement[]` snapshot for multiset diffing.
+7. **Write strategy in v1:** whole-collection `DELETE` + `INSERT`, skipping `DELETE` only on new
+   owners and confirmed `Empty` baselines (**recommended**) vs keyed multiset diff.
 8. **Default tenant column name under `TenantIsolation.Column`:** inherit the owner's tenant
    column name, overridable via `.TenantColumn(...)` (**recommended**) vs requiring
    `.TenantColumn(...)` explicitly.
 9. **`AsJsonb` and `.KeyOnly()` reference leaves inside element components:** refuse both in v1
-   (**recommended**, `TORP0196` / `TORP0120`) vs allowing `.KeyOnly()` reference leaves.
+   (**recommended**, `TORP0120` / `TORP0196`) vs allowing `.KeyOnly()` reference leaves.
 10. **Schema validation `ComparesNullability` on element FK columns:** `true` (**recommended** —
-    element FKs are strictly `NOT NULL`) vs `false` (matching `OneToMany` in
-    `CompiledCatalog.cs:L196`).
+    element FKs are strictly `NOT NULL`, though existing nullable FKs fail validation) vs `false`
+    (matching `OneToMany` in `CompiledCatalog.cs:L196`).
 11. **`TORP0200` warning scope:** warn only when `.OptimisticLock(true)` is written explicitly on
     a `Mutable(false)` or unversioned owner (**recommended** — immutable aggregates may still own
     read-only element collections) vs warning on every `Bag` declared on a `Mutable(false)` owner.
 12. **Default schema when `.Schema(...)` is omitted:** unqualified table name resolved via search
     path, matching `ClassMapping` (**recommended**) vs inheriting the owner's `.Schema(...)`.
-13. **Criteria querying inside element tables:** deferred to `Not built` (**recommended**) vs
+13. **`ISession.Initialize<TElement>(IEnumerable<TElement>)` constraint:** drop
+    `where TElement : class` as a pre-1.0 break updating `RoutingSession`, `RecordingSession`, and
+    `SessionCalls` (**recommended**) vs keeping the constraint and supporting value-type element
+    bags only via `Initialize(owner, association)`.
+14. **Criteria querying inside element tables:** deferred to `Not built` (**recommended**) vs
     adding element join/exists criteria predicates in this ADR.
