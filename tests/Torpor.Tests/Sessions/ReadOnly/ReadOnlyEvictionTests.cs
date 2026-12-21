@@ -240,12 +240,14 @@ public sealed class ReadOnlyEvictionTests
         SessionApi api
     )
     {
-        var world = new ReadOnlyWorld().WithFolio(1, "one");
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithFolio(2, "two");
         await using var session = world.Factory.OpenSession();
 
         var first = (await session.Get<Folio, int>(api, 1))!;
+        var second = (await session.Get<Folio, int>(api, 2))!;
 
         first.Title = "one-changed";
+        second.Title = "two-changed";
 
         PersistenceLog.OnChanges(entity =>
         {
@@ -265,7 +267,59 @@ public sealed class ReadOnlyEvictionTests
         }
 
         await Assert.That(session.IsReadOnly(first)).IsTrue();
-        await Assert.That(world.Writes).IsEmpty();
+        await Assert.That(session.IsReadOnly(second)).IsFalse();
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+        await Assert.That(world.Binder.Calls).Contains("Add<String>(two-changed)");
+        await Assert.That(world.Binder.Calls).DoesNotContain("Add<String>(one-changed)");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AReentrantSetReadOnlyOfTheCurrentEntryInLoopTwoSkipsThatEntry(SessionApi api)
+    {
+        var world = new ReadOnlyWorld()
+            .WithFolio(1, "one")
+            .WithFolio(2, "two")
+            .WithFolio(3, "three");
+
+        await using var session = world.Factory.OpenSession();
+
+        session.DefaultReadOnly = true;
+
+        var existingReadOnly = (await session.Get<Folio, int>(api, 1))!;
+
+        session.DefaultReadOnly = false;
+
+        var second = (await session.Get<Folio, int>(api, 2))!;
+        var third = (await session.Get<Folio, int>(api, 3))!;
+
+        second.Title = "two-changed";
+        third.Title = "three-changed";
+
+        PersistenceLog.OnChanges(entity =>
+        {
+            if (ReferenceEquals(entity, second))
+            {
+                session.SetReadOnly(second, true);
+            }
+        });
+
+        try
+        {
+            await session.Flush(api);
+        }
+        finally
+        {
+            PersistenceLog.OnChanges(null);
+        }
+
+        await Assert.That(session.IsReadOnly(existingReadOnly)).IsTrue();
+        await Assert.That(session.IsReadOnly(second)).IsTrue();
+        await Assert.That(session.IsReadOnly(third)).IsFalse();
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+        await Assert.That(world.Binder.Calls).Contains("Add<String>(three-changed)");
+        await Assert.That(world.Binder.Calls).DoesNotContain("Add<String>(two-changed)");
     }
 
     [Test]
@@ -340,5 +394,52 @@ public sealed class ReadOnlyEvictionTests
         await Assert.That(concrete.FootprintOf<Folio>().EntrySlots).IsEqualTo(4);
         await Assert.That(concrete.FootprintOf<Leaf>().EntrySlots).IsEqualTo(4);
         await Assert.That(world.Writes).IsEmpty();
+    }
+
+    [Test]
+    public async Task DeletingPendingAddOwnersCompactsEvenWhenCascadeForgottenThrows()
+    {
+        var world = new ReadOnlyWorld();
+        await using var session = world.Factory.OpenSession();
+        var folios = new Folio[16];
+
+        for (var id = 1; id <= 16; id++)
+        {
+            folios[id - 1] = new Folio(id, $"folio {id}");
+            session.Add(folios[id - 1]);
+        }
+
+        foreach (var folio in folios.Take(15))
+        {
+            session.Delete(folio);
+        }
+
+        var concrete = (Session)session;
+
+        await Assert.That(concrete.FootprintOf<Folio>().EntrySlots).IsEqualTo(16);
+
+        var boom = new InvalidOperationException("cascade forgotten failed");
+
+        PersistenceLog.OnCascade(entity =>
+        {
+            if (ReferenceEquals(entity, folios[15]))
+            {
+                throw boom;
+            }
+        });
+
+        try
+        {
+            await Assert
+                .That(() => session.Delete(folios[15]))
+                .Throws<InvalidOperationException>()
+                .WithMessageContaining("cascade forgotten failed");
+        }
+        finally
+        {
+            PersistenceLog.OnCascade(null);
+        }
+
+        await Assert.That(concrete.FootprintOf<Folio>().EntrySlots).IsEqualTo(0);
     }
 }
