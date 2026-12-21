@@ -115,6 +115,20 @@ public abstract class CollectionLoader<TChild>
     internal virtual void EnsurePending(IList<TChild>? members) { }
 
     /// <summary>
+    /// Registers an unloaded bag whose queue holds at least one member that had a row, so evicting
+    /// that member removes it from the queue (ADR-0031, Decision 3).
+    /// </summary>
+    /// <param name="bag">The unloaded bag.</param>
+    internal virtual void TrackQueuedWithRow(IQueuedRowBag<TChild> bag) { }
+
+    /// <summary>
+    /// Unregisters an unloaded bag once its queue no longer holds any member with a row, or when it
+    /// loads, settles or detaches.
+    /// </summary>
+    /// <param name="bag">The bag.</param>
+    internal virtual void UntrackQueuedWithRow(IQueuedRowBag<TChild> bag) { }
+
+    /// <summary>
     /// Tells where a member stands with the session: a member it does not track, or tracks as new,
     /// has no row (ADR-0032, Decision 5).
     /// </summary>

@@ -81,6 +81,21 @@ public void AddLine(OrderLine line)
   - Attaching happens **before** the entity is registered with the tracker, because it can refuse the entity (a list shared with another owner): `Add` or `Delete` that throws leaves nothing tracked and sends nothing. Generated `AttachLoaders` checks every collection (`CollectionAttachment.EnsureAdoptable`) before it assigns any, so a refusal also leaves every field of the entity as it was (ADR-0013, Decision 4).
   - An entity with no collection is untouched; `AttachLoaders` stays an inlinable empty body for it (ADR-0008).
 - **What the domain may do** with the field: every `IList<T>` member. Reads (`Count`, enumeration, indexer get, `Contains`, `IndexOf`, `CopyTo`) initialize an uninitialized collection first (Decision 3). Writes (`Add`, `Insert`, `Remove`, `RemoveAt`, `Clear`, indexer set) mark it modified (Decision 6); only `Add` is special-cased: on an uninitialized collection it is **queued without loading** (observed in NHibernate for an inverse bag: `IsInitialized` stays false after `Add`, the row is inserted). Without it, appending a line to a loaded order would run a `SELECT` of all its lines inside a domain method (risk 13). Every other write initializes first. The queued additions stay in the bag until the collection loads or a flush settles them: with `Persist`, an accepted flush drops the queue save unwritten additions from a read-only promotion (ADR-0032), while without `Persist` an accepted flush drops the members the session tracks as having a row or deletes in that flush and keeps only untracked additions queued so the next load still holds them.
+
+  A member queued on an unloaded bag while it had a row (`Loaded` or `Removed`) is removed from
+  the queue immediately when `Evict` runs (regardless of its standing at eviction; ADR-0031,
+  Decision 3) or when an accepted flush deletes it (`EntryState.Deleting`). `AdoptUnseen` wrapping
+  a plain list or initialized bag keeps `_holdsDomainMembers` without marking `WithRow`, whereas
+  `Rebound` of an uninitialized non-domain bag with queued entries recomputes `WithRow` against
+  the target session and registers it when any entry has `WithRow`. Outside `AdoptAdded` (which
+  clears snapshot and unwritten count for foreign bags), `Rebound` drops any queued member promoted
+  to `WithRow` from the unwritten tail. `Rebaseline` (when modified) refreshes flags (clearing
+  `PostBaseline` and recomputing `WithRow`) and tracks or untracks the bag accordingly. Because
+  `QueuedRowRegistry` holds weak handles, no separate owner-untracking on delete, owner-tracking
+  check, or post-hoc reconciliation is needed. When removal leaves no `PostBaseline` entry and `!_holdsDomainMembers`,
+  `modified` returns to `false`; an explicit `Add` of the same instance after eviction queues it
+  normally as an untracked addition. On flush settlement without `Persist`, `KeepOnlyUntracked`
+  drops `null` entries uniformly with `StillUnwritten` and `WithoutRow`.
 - **A bag belongs to the session that loaded it.** Its loader is the session's. When a session meets an entity whose field holds a bag of another session (`Add` of an instance another session loaded, `Delete` of an instance it never saw, `Delete` then `Add`), it replaces the bag with one of its own over the same members: an initialized bag stays initialized, an uninitialized one stays uninitialized and loads through this session. A disposed first session is therefore never asked to load. `ISession.Initialize`/`InitializeAsync` of a collection of another session throws `ArgumentException`; of a disposed session's uninitialized collection, `LazyInitializationException` (the same as reading it), and `InitializeAsync` returns that as a faulted task; a session that must be discarded also faults the task of `InitializeAsync` (as `LoadAsync` does), where `Initialize` throws.
 - **Replacing the whole field** (`_lines = new List<OrderLine>()`) is detected by the flush, which finds a field that is not the entity's own bag (Decision 6): with `DeleteOrphans` it is an error for an owner loaded from the database (the old rows would be unreferenced), but not for a new owner, which has no old rows and whose new list is simply wrapped; otherwise the new list is wrapped and its elements cascade as members (observed in NHibernate: plain cascade accepts it and leaves the old rows). A bag owned by **another** entity (a list shared by two parents) throws `InvalidOperationException` at flush (NHibernate: "Found shared references to a collection").
 - **Equality.** `Contains` and `Remove` use the element's `EqualityComparer<T>.Default`, as a `List<T>` does. Orphan detection and snapshots compare by **reference**, because the identity map keeps one instance per key (ADR-0007).
@@ -134,9 +149,27 @@ Shipped styles: `None` (default), `Persist`, `Remove`, `DeleteOrphans`, and thei
 
 ## Decision 6: membership tracking, flush and ranks
 
-- **Per bag:** a `modified` flag (set by every write, including a queued `Add`, and by wrapping), the queued additions of an uninitialized collection, and, **only for `DeleteOrphans`**, a snapshot (an array of members) taken when the load completes and after each successful flush. Other collections store no snapshot: they need no removal information (`Persist` scans the current members; an unmodified collection is not scanned). Orphans are the snapshot members not in the current set, by reference.
+- **Per bag:** a `modified` flag (set by every write, including a queued `Add`, and by wrapping;
+  cleared if `Evict` or an accepted delete removes the last `PostBaseline` queued entry of an
+  unloaded bag with `!_holdsDomainMembers`), the queued additions of an uninitialized collection
+  (composed in `QueuedItems`, a read-only `IList<T>` view carrying per-entry `WithRow` and
+  `PostBaseline` flags so `PersistentBag<T>` keeps its size when nothing is queued), and a
+  snapshot array taken when the load completes and after each successful flush for writable
+  `DeleteOrphans` bags (read-only `DeleteOrphans` bags store no snapshot) or for `Rebaseline`
+  unwritten members (ADR-0032, Decision 5, stored as the tail counted by `_unwrittenCount`).
+  Otherwise, other collections store no seen-member snapshot: they need no removal information
+  (`Persist` scans the current members; an unmodified collection is not scanned). Orphans are the
+  snapshot members not in the current set, by reference.
 - **The flush:** the cascade pass (Decision 5) turns membership into `Add` and `Delete` calls on the trackers; the rest of the flush is unchanged (ADR-0007's walk: inserts, updates, then deletes in reverse rank). Ranks need nothing new: the child's `ManyToOne` back-reference (a requirement, TORP0035) makes the child rank above the parent, so cascaded inserts follow the parent and cascaded deletes precede it, and a child created by the pass (a type the session had not touched) is ranked because ranks are per type, precomputed at factory build. The factory guard verifies every collection edge names a registered child that has a many-to-one reference to the owner **on exactly the column the collection loads by** (the child's `ManyToOneEdge` carries its column; with two references to the same owner, the collection must name one of them), and that no two collections of one owner name the same child and column (the runtime equivalent of TORP0037), as `FlushRanks` does with `InvalidOperationException`, because a hand-registered catalog skips the build-time diagnostics.
-- **After a successful flush** (`AcceptWrites`): each bag the pass visited clears `modified`, settles its queue (Decision 2), and re-captures its snapshot; a flush that wrote nothing (an auto-flush before a statement over a clean session) settles them too, so a bag is never left modified by a pass that had nothing to write. **After a failed one** (`RejectWrites`) nothing of the bags changes (Decision 7).
+- **After a successful flush** (`AcceptWrites`): the session calls `_cascade?.Accepted()` before
+  `_trackers.AcceptWrites(_queuedRows)`, so each bag the pass visited clears `modified`, settles
+  its queue while entries deleted in that flush still report `EntityStanding.Removed` (Decision 2),
+  and re-captures its snapshot; any entry accepted as `EntryState.Deleting` also calls
+  `RemoveEvicted` on `_queuedRows` before `_entries.Forget(index)`, removing it from any live
+  unloaded bag the cascade pass did not settle (such as a bag on a deleted owner or a replaced
+  bag). A flush that wrote nothing (an auto-flush before a statement over a clean session) settles
+  visited bags too, so a bag is never left modified by a pass that had nothing to write. **After a
+  failed one** (`RejectWrites`) nothing of the bags changes (Decision 7).
 - **A collection of a self-referencing type** (`Category.Children` with `Category.Parent`) is the self-reference ADR-0008 rejects (TORP0031 on the child's `ManyToOne`); it stays unsupported until ADR-0008's Open question 1.
 
 ## Decision 7: failure and rollback

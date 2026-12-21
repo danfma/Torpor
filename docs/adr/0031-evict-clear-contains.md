@@ -95,8 +95,9 @@ Otherwise:
    the database.
 6. **Owner version guards (ADR-0024).** A guard lives only between a flush's cascade pass and its
    writes; `Evict` is refused in that window (Decision 5), so no guard is due when it runs. Evicting
-   a member does not change the membership of its owner's collection, so it makes no guard due
-   either. The evicted entry's flag is cleared with the rest.
+   a member makes no owner version guard due (removing a `WithRow` entry from an unloaded bag's
+   queue can only clear `modified`, never set it). The evicted entry's flag is cleared with the
+   rest.
 7. **Owner links (ADR-0019).** The evicted entry's link is cleared. A key-owned child that stays
    tracked while its owner is evicted (a child loaded by a query; children in the bag, and
    orphans removed from it, are evicted by item 4) keeps its link to the evicted owner,
@@ -129,7 +130,7 @@ instance is **an instance the session does not track**, indistinguishable from o
 | `Lock` (any mode but `None`), `Initialize(entity, association)` | refused: not tracked (unchanged behaviour) |
 | `Initialize(bag)` of one of its bags | refused with `ArgumentException` (Decision 2, item 3) |
 | reading an uninitialized bag of it | `LazyInitializationException` |
-| a member of a tracked owner's collection | as any untracked member: a modified `Persist` collection adds it as new (an `INSERT` that fails on the key while the row exists), and it is never deleted as an orphan, having no tracked row |
+| a member of a tracked owner's collection | as any untracked member: a modified `Persist` collection adds it as new (an `INSERT` that fails on the key while the row exists), and it is never deleted as an orphan, having no tracked row; exception: `Evict` removes from an unloaded bag's queue any entry marked `WithRow` (having `EntityStanding.Loaded` or `EntityStanding.Removed` when queued, when `Rebaseline` ran while modified, or when `Rebound` evaluated `_items is null && !_holdsDomainMembers`), clearing `modified` if no `PostBaseline` entry remains and `!_holdsDomainMembers`; explicitly re-adding the instance after eviction queues it as an untracked addition as above |
 
 Refusals are kept where the session must know the instance (locks, initialization); everywhere
 else the documented untracked rules apply unchanged. The last row is a trap of evicting a member
@@ -178,10 +179,26 @@ pending change is discarded, a `Get` reads the current row, and the next flush w
 
 ## Decision 6: memory is released, and stays bounded
 
-- `Evict` clears the entry's references (instance, snapshot, identifier, owner link) at once, and
-  takes the evicted bags out of the cascade pass's leftovers of a failed flush. Nothing else in the
-  session refers to an entity: the loaders hold no per-entity state, and the cascade pass and the
-  owner-guard list are emptied at the end of every flush.
+- `Evict` clears the entry's references (instance, snapshot, identifier, owner link) at once,
+  detaches every registered unloaded bag owned by the entity (including replaced fields) and
+  removes the evicted instance from every live registered unloaded bag queue of its type via
+  `QueuedRowRegistry`, and takes the evicted bags out of the cascade pass's leftovers of a failed
+  flush. `QueuedRowRegistry` holds weak handles (`_handles` as a `ConditionalWeakTable` mapping
+  each bag to one canonical `WeakReference<IQueuedRowBag>`, `_byChildType` mapping child `Type` to
+  weak-handle sets, and `_byOwner` as a `ConditionalWeakTable` mapping owners to weak-handle sets),
+  giving O(1) untrack and O(1) track below `OwnerPruneThreshold` (8) (scanning the owner's bucket
+  at or above that threshold), with amortized dead-handle sweeping and zero strong retention of
+  owners or replaced bags. Bags unregister on `Fill`, `Accepted`, `Detach`, `AdoptAdded`
+  (domain-held), `Rebaseline` clearing the last `WithRow`, `RemoveEvictedWithRow` removing the
+  last `WithRow`, `DetachOwnedBy` (called by `Evict` to detach live registered bags), and `Clear`
+  (which detaches all live registered bags and empties every bucket directly before
+  `_trackers.Clear()`). `RemoveEvicted` also runs on accepted `EntryState.Deleting` before
+  `_entries.Forget(index)`, so a flush-deleted member is removed from any live unloaded bag the
+  cascade pass did not settle. No separate owner-untracking on delete, owner-tracking check, or
+  post-hoc reconciliation is needed. Nothing else in the session refers to an entity: the loaders
+  hold no per-entity state, the owner-guard list is emptied at the end of every flush, and
+  `CollectionCascadePass.Rejected()` leaves `_touched` leftovers until `Accepted()`, `Clear()`,
+  or the next `Begin()`.
 - **The entry table compacts.** An index used to be valid for the whole session; it is now valid
   until the table compacts, which happens only outside a flush and outside a statement: at the end
   of an `Evict`, and at the end of a flush that accepted its writes (a flushed delete leaves an

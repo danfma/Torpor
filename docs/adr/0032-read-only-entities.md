@@ -502,10 +502,12 @@ The cost is one integer read on an identity-map hit of a type that has read-only
     neither admits nor writes it. One the session tracks, and every other member of the bag, is
     verified as usual.
   - **Bags that keep no snapshot, and unloaded ones.** A bag without `DeleteOrphans` holds only its
-    unwritten members in the snapshot, and so does an unloaded one. Such a bag cannot tell an
-    evicted member that has a row from one never written: if the member was evicted before the
-    promotion and the bag had changed, removing it does not move the owner's version. A test
-    flushes an unloaded bag twice, and `Accepted` asserts the layout in Debug builds.
+    unwritten members in the snapshot, and so does an unloaded one. An initialized bag without
+    `DeleteOrphans` cannot tell an evicted member that has a row from one never written: if the
+    member was evicted before the promotion and the bag had changed, removing it does not move the
+    owner's version. Unloaded bags remove `WithRow` entries immediately on `Evict` (ADR-0031,
+    Decision 3). A test flushes an unloaded bag twice, and `Accepted` asserts the layout in Debug
+    builds.
 - `SetReadOnly` is refused (`InvalidOperationException`) for an entry a flush is writing, the
   version-only update the flush sends for the owner of a changed collection (ADR-0024) included.
   `SetReadOnly(entity, true)` drops the pending changes, and with them an owner's version-only

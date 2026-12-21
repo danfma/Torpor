@@ -22,7 +22,7 @@ namespace Torpor.Sessions.Tracking;
 /// <remarks>
 /// A flush calls <see cref="NextWrite"/> and <see cref="WriteSource.PrepareWrite"/> for each pending write,
 /// kind by kind (inserts, updates, deletes), executes it (alone, or in one batch with the others),
-/// and then calls <see cref="AcceptWrites"/> once every write succeeded, or
+/// and then calls <see cref="AcceptWrites()"/> once every write succeeded, or
 /// <see cref="RejectWrites"/> if one failed, so the same changes are written by the next flush.
 /// After the first write, it calls <see cref="HasWrite"/> to learn, before executing anything,
 /// whether that write is the only one.
@@ -150,6 +150,9 @@ internal abstract class EntityTracker : WriteSource, ICollectionOwnership
 
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public abstract void AcceptWrites();
+
+    /// <summary>Re-captures the snapshot of every entry the flush wrote, removing deleted entities from live unloaded queues.</summary>
+    public virtual void AcceptWrites(IQueuedRowRegistry? queuedRows) => AcceptWrites();
 
     /// <summary>
     /// Gets whether a flush holds entries of this type in a writing state: from the moment it marks
@@ -1182,6 +1185,16 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (_hasCollections)
         {
+            eviction.DetachOwnedQueues(entity);
+        }
+
+        // Cannot merge with the collection visits above/below: owned queues must detach before
+        // child eviction walks them, while the evicted entity itself must still be removed from
+        // every other owner's unloaded queue.
+        eviction.RemoveFromUnloadedQueues(entity);
+
+        if (_hasCollections)
+        {
             TPersistence.CascadeCollections(entity, eviction.Enter(entity, _loaders));
         }
     }
@@ -1774,7 +1787,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         }
     }
 
-    public override void AcceptWrites()
+    public override void AcceptWrites() => AcceptWrites(queuedRows: null);
+
+    public override void AcceptWrites(IQueuedRowRegistry? queuedRows)
     {
         RequireReturnedVersions();
 
@@ -1812,6 +1827,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
                     break;
                 case EntryState.Deleting:
+                    queuedRows?.RemoveEvicted(_entries.EntityAt(index));
                     _entries.Forget(index);
                     _links.Clear(index);
                     _pendingWrites--;

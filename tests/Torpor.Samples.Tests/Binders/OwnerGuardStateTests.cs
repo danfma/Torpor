@@ -419,4 +419,60 @@ public sealed class OwnerGuardStateTests
 
         await Assert.That(second.IsDirty()).IsFalse();
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task EvictingALoadedMemberQueuedOnAVersionedOwnersUnloadedBagLeavesOwnerCleanAndSendsNoGuard(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+        var tagId = Id(1);
+
+        scenario.Database.ReturnsRow(BinderRow(BinderId, 5));
+        scenario.Database.ReturnsRow(TagRow(tagId, "urgent"));
+
+        await using var session = scenario.Factory.OpenSession();
+        var binder = (await session.Get<Binder, Guid>(api, BinderId))!;
+        var tag = (await session.Get<Tag, Guid>(api, tagId))!;
+
+        binder.Tags.Add(tag);
+        session.Evict(tag);
+
+        await Assert.That(session.IsDirty()).IsFalse();
+
+        await session.Flush(api);
+
+        await Assert.That(Written(scenario)).IsEmpty();
+        await Assert.That(binder.Version).IsEqualTo(5);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task EvictingALoadedMemberKeepsVersionedOwnerDirtyWhenADuplicateOfAnUnwrittenMemberWasAddedAfterPromotion(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+        var tagId = Id(1);
+
+        scenario.Database.ReturnsRow(BinderRow(BinderId, 5));
+        scenario.Database.ReturnsRow(TagRow(tagId, "urgent"));
+
+        await using var session = scenario.Factory.OpenSession();
+        var binder = (await session.Get<Binder, Guid>(api, BinderId))!;
+        var tag = (await session.Get<Tag, Guid>(api, tagId))!;
+        var unwritten = new Tag(Id(2), "unwritten");
+
+        session.SetReadOnly(binder, true);
+        binder.Tags.Add(unwritten);
+        session.SetReadOnly(binder, false);
+        binder.Tags.Add(unwritten);
+        binder.Tags.Add(tag);
+        session.Evict(tag);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+    }
 }

@@ -39,7 +39,8 @@ internal sealed class Session
         ITrackedQueryOrigin,
         IEntityRowsSource,
         IRowReaderSource,
-        ILoaderSession
+        ILoaderSession,
+        IQueuedRowRegistry
 {
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
@@ -59,6 +60,7 @@ internal sealed class Session
     private int _walkingEntries;
     private CollectionChildrenReader? _children;
     private ReferenceTargetsReader? _targets;
+    private QueuedRowRegistry? _queuedRows;
     private SessionLifecycle _lifecycle;
     private bool _defaultReadOnly;
 
@@ -548,7 +550,8 @@ internal sealed class Session
             return;
         }
 
-        tracker.Evict(entity, new EntityEviction(_trackers, cascadesMembers: true));
+        tracker.Evict(entity, new EntityEviction(_trackers, cascadesMembers: true, _queuedRows));
+
         _cascade?.ForgetDetached();
         _trackers.CompactSparse();
     }
@@ -559,6 +562,7 @@ internal sealed class Session
         ThrowIfWalkingEntries();
         _connection.Guard.ThrowIfReading();
 
+        _queuedRows?.Clear();
         _trackers.Clear();
         _cascade?.Clear();
     }
@@ -1215,7 +1219,7 @@ internal sealed class Session
             // must still report EntityStanding.Removed so KeepUntrackedQueued drops it instead of
             // keeping it in an unloaded bag as Untracked.
             _cascade?.Accepted();
-            _trackers.AcceptWrites();
+            _trackers.AcceptWrites(_queuedRows);
         }
         catch (Exception failure)
         {
@@ -1278,6 +1282,16 @@ internal sealed class Session
 
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
+
+    void IQueuedRowRegistry.Track<TChild>(IQueuedRowBag<TChild> bag) =>
+        (_queuedRows ??= new QueuedRowRegistry()).Track(bag);
+
+    void IQueuedRowRegistry.Untrack<TChild>(IQueuedRowBag<TChild> bag) => _queuedRows?.Untrack(bag);
+
+    void IQueuedRowRegistry.RemoveEvicted<TEntity>(TEntity entity) =>
+        _queuedRows?.RemoveEvicted(entity);
+
+    void IQueuedRowRegistry.DetachOwnedBy(object owner) => _queuedRows?.DetachOwnedBy(owner);
 
     ValueTask<List<TChild>> ICollectionSource.ReadChildrenAsync<TChild>(
         string select,

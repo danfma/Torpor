@@ -148,6 +148,12 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         }
     }
 
+    internal override void TrackQueuedWithRow(IQueuedRowBag<TChild> bag) =>
+        (_source as IQueuedRowRegistry)?.Track(bag);
+
+    internal override void UntrackQueuedWithRow(IQueuedRowBag<TChild> bag) =>
+        (_source as IQueuedRowRegistry)?.Untrack(bag);
+
     internal override EntityStanding StandingOf(TChild member) => _source.StandingOf(member);
 
     internal override ValueTask<List<TChild>> LoadAsync(
