@@ -545,7 +545,8 @@ pending afterwards.
   `missingVersion` occurred with zero ordinals (`!hasAnyIndex`), `NoReturnedVersionException` is
   thrown with the received row count instead of blaming row `0`; otherwise stale or duplicate-key
   gaps (`matchedCount < count`) throw `StaleObjectStateException` before missing version columns
-  throw `NoReturnedVersionException` with the received row count. Returned generated versions are
+  throw `NoReturnedVersionException` with `matchedCount` (the distinct ordinal count when ordinals
+  are present, or the received row count when none are). Returned generated versions are
   read strictly as `uint` (`GetFieldValue<uint>(1)`) into a pooled `uint[]` buffer and verified via
   `VerifyGeneratedVersion` only after both checks (still before commit). Entities whose
   updatable, key, or version columns

@@ -40,8 +40,10 @@
   `IColumnArrayUpdateDialect`; `Of` throws `ArgumentException` for default tables, empty keys,
   default/duplicate/conflicting columns, default `DatabaseTypeName` casts, any pairwise overlap
   (by `StringComparison.Ordinal`, matching `SyntaxList`) among `assignments`, `keys`,
-  `versionColumn`, and `tenantColumn`, `nextVersionColumn` combined with `returnsVersion`,
-  `returnsVersion` without `versionColumn`, or no `SET` target),
+  `versionColumn`, and `tenantColumn`, `nextVersionColumn` not matching `versionColumn` (by
+  `StringComparison.Ordinal`), `nextVersionColumn` combined with `returnsVersion`,
+  `touchedKeyColumn` combined with `assignments` or `nextVersionColumn`, without `versionColumn`,
+  or absent from `keys`, `returnsVersion` without `versionColumn`, or no `SET` target),
   `IColumnArrayBinder`,
   `ColumnSliceLease`, and `ColumnSliceRentals` (`Torpor.Sql.Binding`; `ColumnSliceLease` and
   `ColumnSliceRentals` carry `[EditorBrowsable(EditorBrowsableState.Never)]` and are regular structs
