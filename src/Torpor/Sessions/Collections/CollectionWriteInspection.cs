@@ -70,14 +70,13 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         // of its own is still a pending write. The tracker knows whether the owner has a version.
         _membershipChanged |= OwnerVersionChange.IsDue(visit.Mode, loader, field);
 
-        var bag = field as PersistentBag<TChild>;
-        var members = bag is not null ? bag.Members : field;
+        var members = field is PersistentBag<TChild> own ? own.Members : field;
         var tracker = trackers.ExistingMembersOf<TChild>();
         var persists = (loader.Cascade & Cascade.Persist) != 0;
 
         if (members is not null)
         {
-            var modified = bag is not { Modified: false };
+            var modified = field is not PersistentBag<TChild> { Modified: false };
             var links = loader.OwnedKey is null ? null : trackers.ExistingOwnerLinksOf<TChild>();
             var unadmitted = CollectionMembership.BagOfUnadmittedMembers(
                 visit.Mode,
@@ -87,11 +86,6 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
             foreach (var member in members)
             {
-                if (CollectionMembership.IsIgnoredEvictedQueueMember(bag, member))
-                {
-                    continue;
-                }
-
                 if (
                     RefusesMember(
                         visit,
@@ -113,14 +107,18 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             }
         }
 
-        if (bag is { Modified: false })
+        if (field is PersistentBag<TChild> { Modified: false })
         {
             return;
         }
 
         if (persists)
         {
-            var candidates = new NewMemberCandidates<TChild>(members, tracker, bag);
+            var candidates = new NewMemberCandidates<TChild>(
+                members,
+                tracker,
+                field as PersistentBag<TChild>
+            );
 
             if (candidates.Next() is not null)
             {
@@ -133,7 +131,7 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         if (
             loader.KeepsSnapshot
             && tracker is not null
-            && bag is not null
+            && field is PersistentBag<TChild> bag
             && !bag.Snapshot().IsEmpty
         )
         {

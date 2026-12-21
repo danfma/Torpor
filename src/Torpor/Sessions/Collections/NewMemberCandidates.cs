@@ -29,7 +29,6 @@ internal ref struct NewMemberCandidates<TChild>(
             if (
                 (tracker is null || tracker.StandingOf(member) == EntityStanding.Untracked)
                 && bag?.IsUnwritten(member) != true
-                && bag?.IsEvictedQueuedWithRow(member) != true
             )
             {
                 return member;

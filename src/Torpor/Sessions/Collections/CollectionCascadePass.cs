@@ -264,14 +264,9 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                 field
             );
 
-            var bag = field as PersistentBag<TChild>;
-
             foreach (var member in members)
             {
-                if (
-                    !CollectionMembership.IsIgnoredEvictedQueueMember(bag, member)
-                    && !CollectionMembership.IsNeverWritten(unadmitted, member, tracker)
-                )
+                if (!CollectionMembership.IsNeverWritten(unadmitted, member, tracker))
                 {
                     tracker.EnsureMembership(member, operation);
                 }
@@ -483,12 +478,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         for (var position = 0; position < members.Count; position++)
         {
             var child = members[position];
-
-            if (CollectionMembership.IsIgnoredEvictedQueueMember(bag, child))
-            {
-                continue;
-            }
-
             var standing = tracker.StandingOf(child);
 
             switch (standing)
@@ -732,11 +721,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         {
             var child = members[position];
 
-            if (CollectionMembership.IsIgnoredEvictedQueueMember(bag, child))
-            {
-                continue;
-            }
-
             if (
                 CollectionMembership.RefusesBackReference(
                     bag.Modified,
@@ -796,11 +780,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         for (var position = 0; position < members.Count; position++)
         {
             var child = members[position];
-
-            if (CollectionMembership.IsIgnoredEvictedQueueMember(bag, child))
-            {
-                continue;
-            }
 
             if (
                 CollectionMembership.RefusesOwnerMember(

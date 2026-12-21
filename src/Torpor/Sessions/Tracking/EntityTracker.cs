@@ -1175,10 +1175,17 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             return;
         }
 
+        var hadRow = StandingAt(index) is EntityStanding.Loaded or EntityStanding.Removed;
+
         // Forgotten before its collections are visited, so a cycle back to it finds nothing to evict.
         _entries.Forget(index);
         _links.Clear(index);
         ForgetReturnedVersion(index);
+
+        if (hadRow)
+        {
+            eviction.RemoveFromUnloadedQueues(entity);
+        }
 
         if (_hasCollections)
         {

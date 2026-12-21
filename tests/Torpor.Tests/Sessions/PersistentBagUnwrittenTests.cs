@@ -36,7 +36,52 @@ public sealed class PersistentBagUnwrittenTests
             ReferenceEqualityComparer.Instance
         );
 
+        private readonly List<PersistentBag<Member>> _queuedWithRowBags = [];
+
         public void Track(Member member, EntityStanding standing) => _standings[member] = standing;
+
+        public void Evict(Member member)
+        {
+            var hadRow = StandingOf(member) is EntityStanding.Loaded or EntityStanding.Removed;
+
+            _standings[member] = EntityStanding.Untracked;
+
+            if (!hadRow)
+            {
+                return;
+            }
+
+            for (var index = _queuedWithRowBags.Count - 1; index >= 0; index--)
+            {
+                _queuedWithRowBags[index].RemoveEvictedWithRow(member);
+            }
+        }
+
+        internal override void TrackQueuedWithRow(PersistentBag<Member> bag)
+        {
+            for (var index = 0; index < _queuedWithRowBags.Count; index++)
+            {
+                if (ReferenceEquals(_queuedWithRowBags[index], bag))
+                {
+                    return;
+                }
+            }
+
+            _queuedWithRowBags.Add(bag);
+        }
+
+        internal override void UntrackQueuedWithRow(PersistentBag<Member> bag)
+        {
+            for (var index = _queuedWithRowBags.Count - 1; index >= 0; index--)
+            {
+                if (ReferenceEquals(_queuedWithRowBags[index], bag))
+                {
+                    _queuedWithRowBags.RemoveAt(index);
+
+                    return;
+                }
+            }
+        }
 
         internal override bool IsLoadedBy(object session) => false;
 
@@ -267,6 +312,7 @@ public sealed class PersistentBagUnwrittenTests
         var loaded = new Member(1);
         var fresh = new Member(1);
         var loadLoader = new StandingLoader(cascade);
+
         var loadBag = new PersistentBag<Member>(
             new Owner(),
             loadLoader,
@@ -276,7 +322,7 @@ public sealed class PersistentBagUnwrittenTests
 
         loadLoader.Track(loaded, EntityStanding.Loaded);
         loadBag.Add(loaded);
-        loadLoader.Track(loaded, EntityStanding.Untracked);
+        loadLoader.Evict(loaded);
 
         await Assert.That(loadBag.Modified).IsFalse();
 
@@ -287,6 +333,7 @@ public sealed class PersistentBagUnwrittenTests
         await Assert.That(loadBag[0]).IsSameReferenceAs(fresh);
 
         var flushLoader = new StandingLoader(cascade);
+
         var flushBag = new PersistentBag<Member>(
             new Owner(),
             flushLoader,
@@ -296,7 +343,7 @@ public sealed class PersistentBagUnwrittenTests
 
         flushLoader.Track(loaded, EntityStanding.Loaded);
         flushBag.Add(loaded);
-        flushLoader.Track(loaded, EntityStanding.Untracked);
+        flushLoader.Evict(loaded);
 
         ((IPersistentCollection)flushBag).Accepted();
 
@@ -324,7 +371,7 @@ public sealed class PersistentBagUnwrittenTests
 
         loader.Track(loaded, EntityStanding.Loaded);
         bag.Add(loaded);
-        loader.Track(loaded, EntityStanding.Untracked);
+        loader.Evict(loaded);
 
         await Assert.That(bag.Modified).IsFalse();
 
@@ -335,6 +382,7 @@ public sealed class PersistentBagUnwrittenTests
         await Assert.That(bag[0]).IsSameReferenceAs(fresh);
 
         var secondLoader = new StandingLoader(cascade);
+
         var secondBag = new PersistentBag<Member>(
             new Owner(),
             secondLoader,
@@ -344,7 +392,7 @@ public sealed class PersistentBagUnwrittenTests
 
         secondLoader.Track(loaded, EntityStanding.Loaded);
         secondBag.Add(loaded);
-        secondLoader.Track(loaded, EntityStanding.Untracked);
+        secondLoader.Evict(loaded);
         secondBag.Add(added);
 
         await Assert.That(secondBag.Modified).IsTrue();
@@ -369,7 +417,7 @@ public sealed class PersistentBagUnwrittenTests
         loader.Track(loaded, EntityStanding.Loaded);
         bag.Add(loaded);
         bag.Add(loaded);
-        loader.Track(loaded, EntityStanding.Untracked);
+        loader.Evict(loaded);
 
         await Assert.That(bag.Modified).IsFalse();
 
@@ -393,7 +441,7 @@ public sealed class PersistentBagUnwrittenTests
         loader.Track(loaded, EntityStanding.Loaded);
         bag.Add(loaded);
         bag.Add(loaded);
-        loader.Track(loaded, EntityStanding.Untracked);
+        loader.Evict(loaded);
 
         await Assert.That(bag.Modified).IsFalse();
 
@@ -419,7 +467,7 @@ public sealed class PersistentBagUnwrittenTests
 
         loader.Track(removed, EntityStanding.Removed);
         bag.Add(removed);
-        loader.Track(removed, EntityStanding.Untracked);
+        loader.Evict(removed);
 
         await Assert.That(bag.Modified).IsFalse();
 
@@ -432,15 +480,16 @@ public sealed class PersistentBagUnwrittenTests
     [Test]
     public async Task RebaselineRecordsQueuedMemberWithARowSoEvictingItStaysClean()
     {
-        var loaded = new Member(1);
+        var member = new Member(1);
         var fresh = new Member(1);
         var loader = new StandingLoader(Cascade.All);
         var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
 
-        loader.Track(loaded, EntityStanding.Loaded);
-        bag.Add(loaded);
+        loader.Track(member, EntityStanding.New);
+        bag.Add(member);
+        loader.Track(member, EntityStanding.Loaded);
         bag.Rebaseline();
-        loader.Track(loaded, EntityStanding.Untracked);
+        loader.Evict(member);
 
         await Assert.That(bag.Modified).IsFalse();
 
@@ -449,5 +498,84 @@ public sealed class PersistentBagUnwrittenTests
         await Assert.That(bag.Modified).IsFalse();
         await Assert.That(bag.Count).IsEqualTo(1);
         await Assert.That(bag[0]).IsSameReferenceAs(fresh);
+    }
+
+    [Test]
+    public async Task EvictingALoadedMemberBeforeRebaselineLeavesNoUnwrittenMemberAndAllowsExplicitReAdd()
+    {
+        var loaded = new Member(1);
+        var fresh = new Member(1);
+        var loader = new StandingLoader(Cascade.All);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        loader.Track(loaded, EntityStanding.Loaded);
+        bag.Add(loaded);
+        loader.Evict(loaded);
+        bag.Rebaseline();
+
+        await Assert.That(bag.Modified).IsFalse();
+        await Assert.That(bag.HoldsUnwritten).IsFalse();
+
+        ((IPersistentCollection)bag).Accepted();
+        bag.FillLoaded([fresh]);
+
+        await Assert.That(bag.Count).IsEqualTo(1);
+        await Assert.That(bag[0]).IsSameReferenceAs(fresh);
+
+        var reAddedLoader = new StandingLoader(Cascade.All);
+
+        var reAddedBag = new PersistentBag<Member>(
+            new Owner(),
+            reAddedLoader,
+            items: null,
+            modified: false
+        );
+
+        reAddedLoader.Track(loaded, EntityStanding.Loaded);
+        reAddedBag.Add(loaded);
+        reAddedLoader.Evict(loaded);
+        reAddedBag.Rebaseline();
+        reAddedBag.Add(loaded);
+
+        await Assert.That(reAddedBag.Modified).IsTrue();
+
+        reAddedBag.FillLoaded([]);
+
+        await Assert.That(reAddedBag.Count).IsEqualTo(1);
+        await Assert.That(reAddedBag[0]).IsSameReferenceAs(loaded);
+    }
+
+    [Test]
+    public async Task EvictingALoadedMemberKeepsBagModifiedWhenADuplicateOfAnUnwrittenMemberWasAddedAfterBaseline()
+    {
+        var unwritten = new Member(1);
+        var loaded = new Member(2);
+        var loader = new StandingLoader(Cascade.All);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        bag.Add(unwritten);
+        bag.Rebaseline();
+        bag.Add(unwritten);
+        loader.Track(loaded, EntityStanding.Loaded);
+        bag.Add(loaded);
+        loader.Evict(loaded);
+
+        await Assert.That(bag.Modified).IsTrue();
+    }
+
+    [Test]
+    public async Task DetachingAfterEvictionLeavesBagClean()
+    {
+        var loaded = new Member(1);
+        var loader = new StandingLoader(Cascade.All);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        loader.Track(loaded, EntityStanding.Loaded);
+        bag.Add(loaded);
+        loader.Evict(loaded);
+        bag.Detach();
+
+        await Assert.That(bag.Modified).IsFalse();
+        await Assert.That(bag.IsDetached).IsTrue();
     }
 }

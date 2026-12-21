@@ -59,6 +59,7 @@ internal sealed class Session
     private int _walkingEntries;
     private CollectionChildrenReader? _children;
     private ReferenceTargetsReader? _targets;
+    private List<object>? _queuedWithRowBags;
     private SessionLifecycle _lifecycle;
     private bool _defaultReadOnly;
 
@@ -548,7 +549,11 @@ internal sealed class Session
             return;
         }
 
-        tracker.Evict(entity, new EntityEviction(_trackers, cascadesMembers: true));
+        tracker.Evict(
+            entity,
+            new EntityEviction(_trackers, cascadesMembers: true, _queuedWithRowBags)
+        );
+
         _cascade?.ForgetDetached();
         _trackers.CompactSparse();
     }
@@ -560,6 +565,7 @@ internal sealed class Session
         _connection.Guard.ThrowIfReading();
 
         _trackers.Clear();
+        _queuedWithRowBags?.Clear();
         _cascade?.Clear();
     }
 
@@ -1278,6 +1284,39 @@ internal sealed class Session
 
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
+
+    void ICollectionSource.TrackQueuedWithRow<TChild>(PersistentBag<TChild> bag)
+    {
+        var bags = _queuedWithRowBags ??= [];
+
+        for (var index = 0; index < bags.Count; index++)
+        {
+            if (ReferenceEquals(bags[index], bag))
+            {
+                return;
+            }
+        }
+
+        bags.Add(bag);
+    }
+
+    void ICollectionSource.UntrackQueuedWithRow<TChild>(PersistentBag<TChild> bag)
+    {
+        if (_queuedWithRowBags is not { } bags)
+        {
+            return;
+        }
+
+        for (var index = bags.Count - 1; index >= 0; index--)
+        {
+            if (ReferenceEquals(bags[index], bag))
+            {
+                bags.RemoveAt(index);
+
+                return;
+            }
+        }
+    }
 
     ValueTask<List<TChild>> ICollectionSource.ReadChildrenAsync<TChild>(
         string select,

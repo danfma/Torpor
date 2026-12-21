@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Torpor.Samples.Tests.Sessions;
 using Torpor.Samples.Tests.Sessions.Fakes;
@@ -1428,7 +1429,6 @@ public sealed class CollectionCascadeTests
         session.Evict(mark);
 
         await Assert.That(session.IsDirty()).IsFalse();
-        await Assert.That(session.IsDirty()).IsFalse();
 
         await session.Flush(api);
 
@@ -1558,5 +1558,158 @@ public sealed class CollectionCascadeTests
         await session.Flush(api);
 
         await Assert.That(Written(scenario).SequenceEqual([InsertBookmark])).IsTrue();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task EvictingALoadedMemberBeforeReadOnlyPromotionDropsItAndAllowsExplicitReAdd(
+        SessionApi api
+    )
+    {
+        var dropScenario = Open();
+        var markId = Id(1);
+
+        dropScenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Late night"));
+        dropScenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+
+        await using (var session = dropScenario.Factory.OpenSession())
+        {
+            var playlist = (await session.Get<Playlist, Guid>(api, PlaylistId))!;
+            var mark = (await session.Get<Bookmark, Guid>(api, markId))!;
+
+            session.SetReadOnly(playlist, true);
+            playlist.AddBookmark(mark);
+            session.Evict(mark);
+            session.SetReadOnly(playlist, false);
+
+            await Assert.That(session.IsDirty()).IsFalse();
+
+            await session.Flush(api);
+
+            dropScenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+            await session.Initialize(api, playlist.Bookmarks);
+
+            await Assert.That(Written(dropScenario)).IsEmpty();
+            await Assert.That(playlist.Bookmarks).Count().IsEqualTo(1);
+            await Assert.That(playlist.Bookmarks.Single()).IsNotSameReferenceAs(mark);
+        }
+
+        var reAddScenario = Open();
+
+        reAddScenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Late night"));
+        reAddScenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+
+        await using (var session = reAddScenario.Factory.OpenSession())
+        {
+            var playlist = (await session.Get<Playlist, Guid>(api, PlaylistId))!;
+            var mark = (await session.Get<Bookmark, Guid>(api, markId))!;
+
+            session.SetReadOnly(playlist, true);
+            playlist.AddBookmark(mark);
+            session.Evict(mark);
+            session.SetReadOnly(playlist, false);
+            playlist.AddBookmark(mark);
+
+            await Assert.That(session.IsDirty()).IsTrue();
+
+            await session.Flush(api);
+
+            await Assert.That(Written(reAddScenario).SequenceEqual([InsertBookmark])).IsTrue();
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingOrAddingAnEvictedMemberAfterQueuingOnAnUnloadedPersistBagLeavesTheBagUnaffected(
+        SessionApi api
+    )
+    {
+        var deleteScenario = Open();
+        var markId = Id(1);
+
+        deleteScenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Late night"));
+        deleteScenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+
+        await using (var session = deleteScenario.Factory.OpenSession())
+        {
+            var playlist = (await session.Get<Playlist, Guid>(api, PlaylistId))!;
+            var mark = (await session.Get<Bookmark, Guid>(api, markId))!;
+
+            playlist.AddBookmark(mark);
+            session.Evict(mark);
+            session.Delete(mark);
+            await session.Flush(api);
+
+            deleteScenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+            await session.Initialize(api, playlist.Bookmarks);
+
+            await Assert.That(Written(deleteScenario).SequenceEqual([DeleteBookmark])).IsTrue();
+            await Assert.That(playlist.Bookmarks).Count().IsEqualTo(1);
+            await Assert.That(playlist.Bookmarks.Single()).IsNotSameReferenceAs(mark);
+        }
+
+        var addScenario = Open();
+
+        addScenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Late night"));
+        addScenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+
+        await using (var session = addScenario.Factory.OpenSession())
+        {
+            var playlist = (await session.Get<Playlist, Guid>(api, PlaylistId))!;
+            var mark = (await session.Get<Bookmark, Guid>(api, markId))!;
+
+            playlist.AddBookmark(mark);
+            session.Evict(mark);
+            session.Add(mark);
+            await session.Flush(api);
+
+            addScenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+            await session.Initialize(api, playlist.Bookmarks);
+
+            await Assert.That(Written(addScenario).SequenceEqual([InsertBookmark])).IsTrue();
+            await Assert.That(playlist.Bookmarks).Count().IsEqualTo(1);
+            await Assert.That(playlist.Bookmarks.Single()).IsSameReferenceAs(mark);
+        }
+    }
+
+    [Test]
+    public async Task EvictingAQueuedLoadedMemberReleasesItForCollectionWhileTheOwnerStaysTracked()
+    {
+        var scenario = Open();
+        var markId = Id(1);
+
+        scenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Late night"));
+        scenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var playlist = session.Get<Playlist, Guid>(PlaylistId)!;
+        var reference = QueueAndEvictLoadedBookmark(session, playlist, markId);
+
+        for (var attempt = 0; attempt < 5 && reference.IsAlive; attempt++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+
+        await Assert.That(reference.IsAlive).IsFalse();
+        await Assert.That(session.Contains(playlist)).IsTrue();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference QueueAndEvictLoadedBookmark(
+        ISession session,
+        Playlist playlist,
+        Guid markId
+    )
+    {
+        var mark = session.Get<Bookmark, Guid>(markId)!;
+
+        playlist.AddBookmark(mark);
+        session.Evict(mark);
+
+        return new WeakReference(mark);
     }
 }

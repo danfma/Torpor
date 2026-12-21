@@ -28,6 +28,12 @@ internal sealed class NoLoaderSession : ILoaderSession
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
 
+    public void TrackQueuedWithRow<TChild>(PersistentBag<TChild> bag)
+        where TChild : class { }
+
+    public void UntrackQueuedWithRow<TChild>(PersistentBag<TChild> bag)
+        where TChild : class { }
+
     public EntityStanding StandingOf<TChild>(TChild child)
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");

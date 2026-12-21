@@ -129,7 +129,7 @@ instance is **an instance the session does not track**, indistinguishable from o
 | `Lock` (any mode but `None`), `Initialize(entity, association)` | refused: not tracked (unchanged behaviour) |
 | `Initialize(bag)` of one of its bags | refused with `ArgumentException` (Decision 2, item 3) |
 | reading an uninitialized bag of it | `LazyInitializationException` |
-| a member of a tracked owner's collection | as any untracked member: a modified `Persist` collection adds it as new (an `INSERT` that fails on the key while the row exists), and it is never deleted as an orphan, having no tracked row; exception: a member queued on an unloaded bag while it had a row (`Loaded` or `Removed`) and evicted before load or flush is ignored and dropped rather than duplicated on load or re-inserted on flush, unless explicitly added again after eviction |
+| a member of a tracked owner's collection | as any untracked member: a modified `Persist` collection adds it as new (an `INSERT` that fails on the key while the row exists), and it is never deleted as an orphan, having no tracked row; exception: `Evict` removes from an unloaded bag's queue any entry that had a row (`Loaded` or `Removed`) when queued or rebaselined, clearing `modified` if no post-baseline entry remains (unless explicitly added again after eviction, which queues it as an untracked addition as above) |
 
 Refusals are kept where the session must know the instance (locks, initialization); everywhere
 else the documented untracked rules apply unchanged. The last row is a trap of evicting a member
@@ -178,10 +178,12 @@ pending change is discarded, a `Get` reads the current row, and the next flush w
 
 ## Decision 6: memory is released, and stays bounded
 
-- `Evict` clears the entry's references (instance, snapshot, identifier, owner link) at once, and
+- `Evict` clears the entry's references (instance, snapshot, identifier, owner link) at once,
+  removes the evicted instance from every registered unloaded bag queue where it had a row, and
   takes the evicted bags out of the cascade pass's leftovers of a failed flush. Nothing else in the
-  session refers to an entity: the loaders hold no per-entity state, and the cascade pass and the
-  owner-guard list are emptied at the end of every flush.
+  session refers to an entity: the loaders hold no per-entity state, the queue registry clears on
+  load, settle, detach or `Clear`, and the cascade pass and the owner-guard list are emptied at the
+  end of every flush.
 - **The entry table compacts.** An index used to be valid for the whole session; it is now valid
   until the table compacts, which happens only outside a flush and outside a statement: at the end
   of an `Evict`, and at the end of a flush that accepted its writes (a flushed delete leaves an
