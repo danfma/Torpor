@@ -37,14 +37,13 @@ internal static class ColumnArrayUpdateExecution
         IWriteTarget target,
         DbDataSource dataSource,
         IColumnArrayBinder arrayBinder,
-        StatelessWrites source
+        IColumnArrayUpdateSource source
     )
     {
         var count = source.Count;
         var returnsVersion = source.ReturnsVersion(WriteKind.Update);
         var connection = target.Connection;
-
-        ColumnSliceLease lease = default;
+        var lease = default(ColumnSliceLease);
 
         try
         {
@@ -78,14 +77,14 @@ internal static class ColumnArrayUpdateExecution
         IWriteTarget target,
         DbDataSource dataSource,
         IColumnArrayBinder arrayBinder,
-        StatelessWrites source,
+        IColumnArrayUpdateSource source,
         CancellationToken cancellationToken
     )
     {
         var count = source.Count;
         var returnsVersion = source.ReturnsVersion(WriteKind.Update);
         var connection = target.Connection;
-        ColumnSliceLease lease = default;
+        var lease = default(ColumnSliceLease);
 
         try
         {
@@ -142,7 +141,7 @@ internal static class ColumnArrayUpdateExecution
         IWriteTarget target,
         DbDataSource dataSource,
         DbCommand command,
-        StatelessWrites source
+        IColumnArrayUpdateSource source
     )
     {
         try
@@ -166,7 +165,7 @@ internal static class ColumnArrayUpdateExecution
         IWriteTarget target,
         DbDataSource dataSource,
         DbCommand command,
-        StatelessWrites source,
+        IColumnArrayUpdateSource source,
         CancellationToken cancellationToken
     )
     {
@@ -191,7 +190,7 @@ internal static class ColumnArrayUpdateExecution
         SessionConnection connection,
         DbCommand command,
         DbDataReader reader,
-        StatelessWrites source,
+        IColumnArrayUpdateSource source,
         int count,
         bool returnsVersion
     )
@@ -231,6 +230,11 @@ internal static class ColumnArrayUpdateExecution
 
                     hasAnyIndex = true;
 
+                    if (!row.MissingVersion && versions is not null && matched[row.Index] != 0)
+                    {
+                        ThrowDuplicateOrdinal(connection, command, row.Index + 1);
+                    }
+
                     if (matched[row.Index] == 0)
                     {
                         matched[row.Index] = 1;
@@ -260,6 +264,7 @@ internal static class ColumnArrayUpdateExecution
             }
 
             connection.EndStatement(matchedCount);
+
             VerifyOutcome(
                 source,
                 matched,
@@ -285,7 +290,7 @@ internal static class ColumnArrayUpdateExecution
         SessionConnection connection,
         DbCommand command,
         DbDataReader reader,
-        StatelessWrites source,
+        IColumnArrayUpdateSource source,
         int count,
         bool returnsVersion,
         CancellationToken cancellationToken
@@ -334,6 +339,11 @@ internal static class ColumnArrayUpdateExecution
 
                     hasAnyIndex = true;
 
+                    if (!row.MissingVersion && versions is not null && matched[row.Index] != 0)
+                    {
+                        ThrowDuplicateOrdinal(connection, command, row.Index + 1);
+                    }
+
                     if (matched[row.Index] == 0)
                     {
                         matched[row.Index] = 1;
@@ -363,6 +373,7 @@ internal static class ColumnArrayUpdateExecution
             }
 
             connection.EndStatement(matchedCount);
+
             VerifyOutcome(
                 source,
                 matched,
@@ -459,7 +470,7 @@ internal static class ColumnArrayUpdateExecution
     }
 
     private static void VerifyOutcome(
-        StatelessWrites source,
+        IColumnArrayUpdateSource source,
         byte[] matched,
         uint[]? versions,
         int count,
@@ -516,6 +527,21 @@ internal static class ColumnArrayUpdateExecution
         }
 
         return (int)(ordinal - 1);
+    }
+
+    private static void ThrowDuplicateOrdinal(
+        SessionConnection connection,
+        DbCommand command,
+        int ordinal
+    )
+    {
+        var failure = new InvalidOperationException(
+            $"The column-array update returned duplicate ordinal {ordinal}."
+        );
+
+        connection.FailStatement(command, failure);
+
+        throw failure;
     }
 
     private static bool FailAfterMarkSent(IWriteTarget target, DbCommand command, Exception failure)

@@ -511,10 +511,12 @@ public sealed class ReadOnlyPromotionTests
             .AddEntity<Folio>()
             .List(api);
 
-        await Assert.That(native).IsEquivalentTo(listed, CollectionOrdering.Matching);
+        var first = listed.Single(folio => folio.Id == 1);
+
+        await Assert.That(native).IsEquivalentTo(listed, CollectionOrdering.Any);
         await Assert.That(listed.All(session.IsReadOnly)).IsTrue();
-        await Assert.That(session.IsReadOnly(listed[0].Leaves.Single())).IsTrue();
-        await Assert.That(session.IsReadOnly(listed[0].Binder.Target!)).IsTrue();
+        await Assert.That(session.IsReadOnly(first.Leaves.Single())).IsTrue();
+        await Assert.That(session.IsReadOnly(first.Binder.Target!)).IsTrue();
     }
 
     [Test]

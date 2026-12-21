@@ -218,6 +218,56 @@ public sealed class ObservabilityAllocationTests
         await Assert.That(statements).IsEquivalentTo([2], CollectionOrdering.Matching);
     }
 
+    [Test]
+    public async Task SessionObservationMismatchedClosesKeepActiveStatementCountForCancelWhenOnlyMetricsListen()
+    {
+        await NoListenerIsAttached();
+
+        var statements = new List<int>();
+
+        using var listener = new MeterListener();
+
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Name == TorporDiagnostics.FlushStatementsInstrument)
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<int>((_, value, _, _) => statements.Add(value));
+        listener.Start();
+
+        var observation = new SessionObservation(StatementObserver.Off);
+        var driver = new ScriptedDriver { SupportsBatches = true };
+        using var connection = new ScriptedConnection(driver);
+        using var activeCommand = connection.CreateCommand();
+        using var activeBatch = connection.CreateBatch();
+        using var otherBatch = connection.CreateBatch();
+
+        activeBatch.BatchCommands.Add(activeBatch.CreateBatchCommand());
+        activeBatch.BatchCommands.Add(activeBatch.CreateBatchCommand());
+        otherBatch.BatchCommands.Add(otherBatch.CreateBatchCommand());
+
+        observation.BeginFlush();
+        observation.Begin(activeBatch, inTransaction: true);
+        observation.EndBatch(otherBatch, inTransaction: true);
+        observation.EndRead(inTransaction: true);
+        observation.EndAffected(1, inTransaction: true);
+        observation.Cancel();
+        observation.EndFlush(trackedEntities: 1, failure: null);
+
+        await Assert.That(statements).IsEmpty();
+
+        observation.BeginFlush();
+        observation.Begin(activeCommand, inTransaction: true);
+        observation.EndBatch(otherBatch, inTransaction: true);
+        observation.Cancel();
+        observation.EndFlush(trackedEntities: 1, failure: null);
+
+        await Assert.That(TorporTelemetry.Source.HasListeners()).IsFalse();
+        await Assert.That(statements).IsEmpty();
+    }
+
     private static async Task NoListenerIsAttached() =>
         // The precondition of every measurement here (see NoReporterListener).
         await Assert.That(TorporTelemetry.Source.HasListeners()).IsFalse();

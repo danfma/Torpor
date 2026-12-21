@@ -18,7 +18,8 @@ namespace Torpor.Sessions.Stateless;
 /// given, the version the statement returned, and what to accept once it succeeded.
 /// </summary>
 internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>
-    : StatelessWrites<TEntity>
+    : StatelessWrites<TEntity>,
+        IColumnArrayUpdateSource
     where TEntity : class
     where TId : notnull, IEquatable<TId>
     where TSnapshot : struct
@@ -59,17 +60,17 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     public override bool OutcomeUnknown => _outcomeUnknown;
 
     /// <inheritdoc />
-    public override bool CanExecuteColumnArrayUpdate(DbDataSource dataSource) =>
+    public bool CanExecuteColumnArrayUpdate(DbDataSource dataSource) =>
         TPersistence.SupportsUpdateSlices
         && _writer.SupportsColumnArrayUpdate
         && !_writer.IsColumnArrayUpdateDisabledFor(dataSource);
 
     /// <inheritdoc />
-    public override void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
+    public void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
         _writer.DisableColumnArrayUpdateFor(dataSource);
 
     /// <inheritdoc />
-    public override ColumnSliceLease PrepareColumnArrayUpdate(
+    public ColumnSliceLease PrepareColumnArrayUpdate(
         DbCommand command,
         IColumnArrayBinder arrayBinder,
         IParameterBinder binder
@@ -99,18 +100,17 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     }
 
     /// <inheritdoc />
-    public override void RecordColumnArrayReturnedVersion(int index, uint version)
+    public void RecordColumnArrayReturnedVersion(int index, uint version)
     {
         TPersistence.VerifyGeneratedVersion(version);
         Keep(index, version);
     }
 
     /// <inheritdoc />
-    public override Exception MissingColumnArrayVersion(int affected) =>
-        _writer.NoReturnedVersion(affected);
+    public Exception MissingColumnArrayVersion(int affected) => _writer.NoReturnedVersion(affected);
 
     /// <inheritdoc />
-    public override Exception StaleAt(int index) =>
+    public Exception StaleAt(int index) =>
         TorporTelemetry.Raised(_writer.Stale(IdAt(index)), typeof(TEntity));
 
     /// <inheritdoc />
