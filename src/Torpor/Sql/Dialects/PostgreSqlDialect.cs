@@ -503,6 +503,27 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect
         writer.Write(") = 0");
     }
 
+    /// <inheritdoc />
+    public void Write(ColumnArrayUpdateStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.Write("UPDATE ");
+        WriteTable(statement.Table, writer);
+        writer.Write(" AS ");
+        writer.WriteIdentifier(UnnestTargetAlias);
+
+        var assignedCount = WriteSetClause(statement, writer);
+
+        var sliceCount =
+            assignedCount + statement.Keys.Length + (statement.VersionColumn is not null ? 1 : 0);
+
+        WriteUnnestFromClause(sliceCount, writer);
+        WriteWhereClause(statement, assignedCount, writer);
+        WriteReturningClause(statement, writer);
+    }
+
     /// <summary>Single-quoted text literals, each with its quotes doubled.</summary>
     private static void WriteLiterals(IEnumerable<string> labels, SqlTextWriter writer) =>
         writer.Write(
@@ -542,26 +563,6 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect
         writer.Write('(');
         operand.Accept(writer);
         writer.Write(')');
-    }
-
-    /// <inheritdoc />
-    public void Write(ColumnArrayUpdateStatement statement, SqlTextWriter writer)
-    {
-        ArgumentNullException.ThrowIfNull(statement);
-        ArgumentNullException.ThrowIfNull(writer);
-
-        writer.Write("UPDATE ");
-        WriteTable(statement.Table, writer);
-        writer.Write(" AS ");
-        writer.WriteIdentifier(UnnestTargetAlias);
-
-        var assignedCount = WriteSetClause(statement, writer);
-        var sliceCount =
-            assignedCount + statement.Keys.Length + (statement.VersionColumn is not null ? 1 : 0);
-
-        WriteUnnestFromClause(sliceCount, writer);
-        WriteWhereClause(statement, assignedCount, writer);
-        WriteReturningClause(statement, writer);
     }
 
     private static int WriteSetClause(ColumnArrayUpdateStatement statement, SqlTextWriter writer)

@@ -1,9 +1,14 @@
 using System;
 using System.Buffers;
+using System.Collections;
+using System.Data;
+using System.Data.Common;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Torpor.Diagnostics;
 using Torpor.Sessions;
 using Torpor.Sessions.Writes;
 using Torpor.Sql;
@@ -226,10 +231,12 @@ public sealed class StatelessUnnestUpdateTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task MissingReturnedVersionColumnReportsReceivedRowCount(SessionApi api)
+    public async Task MissingReturnedVersionColumnDrainsAllRowsAndReportsDistinctRowCount(
+        SessionApi api
+    )
     {
         var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
-        world.ReturnsOrdinals(1);
+        world.ReturnsOrdinals(2, 1);
 
         await using var session = world.Open();
         var totes = new[]
@@ -242,7 +249,63 @@ public sealed class StatelessUnnestUpdateTests
             .That(async () => await session.UpdateMultiple(api, totes))
             .Throws<NoReturnedVersionException>();
 
-        await Assert.That(failure!.Message).Contains("affected rows: 1");
+        await Assert.That(failure!.Message).Contains("affected rows: 2");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task MissingReturnedVersionColumnWithFewerOrDuplicateRowsThrowsStaleFirst(
+        SessionApi api
+    )
+    {
+        var fewer = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+        fewer.ReturnsOrdinals(1);
+
+        await using var fewerSession = fewer.Open();
+        var totes = new[]
+        {
+            new Tote(1, "one") { RowVersion = 1 },
+            new Tote(2, "two") { RowVersion = 2 },
+        };
+
+        var fewerFailure = await Assert
+            .That(async () => await fewerSession.UpdateMultiple(api, totes))
+            .Throws<StaleObjectStateException>();
+
+        await Assert.That(fewerFailure!.Identifier).IsEqualTo(totes[1].Id);
+
+        var duplicate = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+        duplicate.ReturnsOrdinals(1, 1);
+
+        await using var duplicateSession = duplicate.Open();
+        var duplicateFailure = await Assert
+            .That(async () => await duplicateSession.UpdateMultiple(api, totes))
+            .Throws<StaleObjectStateException>();
+
+        await Assert.That(duplicateFailure!.Identifier).IsEqualTo(totes[1].Id);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ZeroColumnReturnedReaderDrainsAllRowsAndReportsReceivedCount(SessionApi api)
+    {
+        var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+        world.Driver.ReaderFor = _ => new ZeroColumnReader(2);
+
+        await using var session = world.Open();
+        var totes = new[]
+        {
+            new Tote(1, "one") { RowVersion = 1 },
+            new Tote(2, "two") { RowVersion = 2 },
+        };
+
+        var failure = await Assert
+            .That(async () => await session.UpdateMultiple(api, totes))
+            .Throws<NoReturnedVersionException>();
+
+        await Assert.That(failure!.Message).Contains("affected rows: 2");
     }
 
     [Test]
@@ -315,7 +378,12 @@ public sealed class StatelessUnnestUpdateTests
     )
     {
         using var capture = new ActivityCapture();
-        var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+        var log = new CapturedLog();
+        var world = new StatelessWorld(
+            batching: WriteBatching.Atomic,
+            unnestUpdates: true,
+            diagnostics: new SessionDiagnostics { LoggerFactory = log }
+        );
 
         world.Driver.ReaderFor = _ =>
         {
@@ -359,6 +427,14 @@ public sealed class StatelessUnnestUpdateTests
             .Satisfy(status => status.IsNotEqualTo(ActivityStatusCode.Error));
         await Assert.That(capture.Statements[1].GetTagItem("db.operation.batch.size")).IsEqualTo(2);
         await Assert.That(capture.Statements[2].GetTagItem("db.operation.batch.size")).IsEqualTo(2);
+
+        // Zero error log entries for the cancelled attempt; only the 4 fallback batch statements log.
+        await Assert.That(log.Entries.Where(entry => entry.Level >= LogLevel.Error)).IsEmpty();
+        await Assert
+            .That(log.WithEvent(TorporDiagnostics.BatchStatementExecutedEventId))
+            .Count()
+            .IsEqualTo(4);
+        await Assert.That(log.WithEvent(TorporDiagnostics.StatementExecutedEventId)).IsEmpty();
     }
 
     [Test]
@@ -470,7 +546,7 @@ public sealed class StatelessUnnestUpdateTests
         var thread = new Thread(() =>
         {
             var rentals = new ColumnSliceRentals(sliceCount: 2, rowCount: 3);
-            string?[] rented = [];
+            var rented = Array.Empty<string?>();
 
             try
             {
@@ -510,9 +586,203 @@ public sealed class StatelessUnnestUpdateTests
         await Assert.That(allCleared).IsTrue();
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task SliceBindingFailureDisposesPartialRentalsBeforeSendAndClearsBuffers(
+        SessionApi api
+    )
+    {
+        var sameBufferReused = false;
+        var allCleared = false;
+        Exception? thrown = null;
+        var readerCalls = -1;
+        var commits = -1;
+
+        var thread = new Thread(() =>
+        {
+            var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+
+            world.SliceBinder!.FailsOnSlice = 2;
+
+            using var session = world.Open();
+            var crates = StatelessInventory.Crates(3);
+
+            try
+            {
+                session.UpdateMultiple(api, crates).AsTask().GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                thrown = ex;
+            }
+
+            readerCalls = world.Driver.ReaderCalls;
+            commits = world.Driver.Commits;
+
+            var capturedStrings = (string?[])world.SliceBinder.CapturedArrays[0];
+            var reacquired = ArrayPool<string?>.Shared.Rent(3);
+
+            try
+            {
+                sameBufferReused = ReferenceEquals(reacquired, capturedStrings);
+                allCleared =
+                    reacquired[0] is null && reacquired[1] is null && reacquired[2] is null;
+            }
+            finally
+            {
+                ArrayPool<string?>.Shared.Return(reacquired, clearArray: false);
+            }
+        });
+
+        thread.Start();
+        thread.Join();
+
+        await Assert.That(thrown).IsTypeOf<FormatException>();
+        await Assert.That(readerCalls).IsEqualTo(0);
+        await Assert.That(commits).IsEqualTo(0);
+        await Assert.That(sameBufferReused).IsTrue();
+        await Assert.That(allCleared).IsTrue();
+    }
+
+    [Test]
+    public async Task CompletedColumnArrayUpdateClearsAndReturnsRentedReferenceSlice()
+    {
+        var sameBufferReused = false;
+        var allCleared = false;
+
+        // Run synchronously on a dedicated thread so TLS ArrayPool re-acquisition sees the exact
+        // buffer returned by ColumnSliceLease.Dispose() (async ConfigureAwait(false) may dispose on
+        // a different thread-pool thread).
+        var thread = new Thread(() =>
+        {
+            var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+
+            world.ReturnsOrdinals(1, 2, 3);
+
+            using var session = world.Open();
+
+            session.UpdateMultiple(StatelessInventory.Crates(3));
+
+            var capturedStrings = (string?[])world.SliceBinder!.CapturedArrays[0];
+            var reacquired = ArrayPool<string?>.Shared.Rent(3);
+
+            try
+            {
+                sameBufferReused = ReferenceEquals(reacquired, capturedStrings);
+                allCleared =
+                    reacquired[0] is null && reacquired[1] is null && reacquired[2] is null;
+            }
+            finally
+            {
+                ArrayPool<string?>.Shared.Return(reacquired, clearArray: false);
+            }
+        });
+
+        thread.Start();
+        thread.Join();
+
+        await Assert.That(sameBufferReused).IsTrue();
+        await Assert.That(allCleared).IsTrue();
+    }
+
     private static bool SupportsSlices<TPersistence, TEntity, TId, TSnapshot>()
         where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
         where TEntity : class
         where TId : notnull, IEquatable<TId>
         where TSnapshot : struct => TPersistence.SupportsUpdateSlices;
+
+    private sealed class ZeroColumnReader(int rowCount) : DbDataReader
+    {
+        private readonly int _total = rowCount;
+
+        private int _remaining = rowCount;
+
+        public override int FieldCount => 0;
+
+        public override int Depth => 0;
+
+        public override bool HasRows => _total > 0;
+
+        public override bool IsClosed => false;
+
+        public override int RecordsAffected => -1;
+
+        public override object this[int ordinal] => throw new NotSupportedException();
+
+        public override object this[string name] => throw new NotSupportedException();
+
+        public override bool Read()
+        {
+            if (_remaining <= 0)
+            {
+                return false;
+            }
+
+            _remaining--;
+
+            return true;
+        }
+
+        public override Task<bool> ReadAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Read());
+
+        public override bool NextResult() => false;
+
+        public override bool GetBoolean(int ordinal) => throw new NotSupportedException();
+
+        public override byte GetByte(int ordinal) => throw new NotSupportedException();
+
+        public override long GetBytes(
+            int ordinal,
+            long dataOffset,
+            byte[]? buffer,
+            int bufferOffset,
+            int length
+        ) => throw new NotSupportedException();
+
+        public override char GetChar(int ordinal) => throw new NotSupportedException();
+
+        public override long GetChars(
+            int ordinal,
+            long dataOffset,
+            char[]? buffer,
+            int bufferOffset,
+            int length
+        ) => throw new NotSupportedException();
+
+        public override string GetDataTypeName(int ordinal) => throw new NotSupportedException();
+
+        public override DateTime GetDateTime(int ordinal) => throw new NotSupportedException();
+
+        public override decimal GetDecimal(int ordinal) => throw new NotSupportedException();
+
+        public override double GetDouble(int ordinal) => throw new NotSupportedException();
+
+        public override Type GetFieldType(int ordinal) => throw new NotSupportedException();
+
+        public override float GetFloat(int ordinal) => throw new NotSupportedException();
+
+        public override Guid GetGuid(int ordinal) => throw new NotSupportedException();
+
+        public override short GetInt16(int ordinal) => throw new NotSupportedException();
+
+        public override int GetInt32(int ordinal) => throw new NotSupportedException();
+
+        public override long GetInt64(int ordinal) => throw new NotSupportedException();
+
+        public override string GetName(int ordinal) => throw new NotSupportedException();
+
+        public override int GetOrdinal(string name) => throw new NotSupportedException();
+
+        public override string GetString(int ordinal) => throw new NotSupportedException();
+
+        public override object GetValue(int ordinal) => throw new NotSupportedException();
+
+        public override int GetValues(object[] values) => 0;
+
+        public override bool IsDBNull(int ordinal) => throw new NotSupportedException();
+
+        public override IEnumerator GetEnumerator() => new DbEnumerator(this);
+    }
 }

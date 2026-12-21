@@ -2665,7 +2665,7 @@ internal sealed class MappingReader
         );
     }
 
-    private static (bool ProviderIsReference, bool SupportsUnnestSlice) SliceCapabilitiesOf(
+    private static (bool ProviderIsReference, bool SupportsColumnSlice) SliceCapabilitiesOf(
         ITypeSymbol fieldType,
         ColumnSettings settings
     )
@@ -2682,10 +2682,10 @@ internal sealed class MappingReader
 
         var provider = settings.ProviderSymbol ?? ReadValueType(fieldType);
 
-        return (provider.IsReferenceType, SupportsUnnestSlice(provider));
+        return (provider.IsReferenceType, SupportsColumnSlice(provider));
     }
 
-    private static bool SupportsUnnestSlice(ITypeSymbol type)
+    private static bool SupportsColumnSlice(ITypeSymbol type)
     {
         if (type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
         {
@@ -2705,6 +2705,11 @@ internal sealed class MappingReader
         if (type.SpecialType == SpecialType.System_String)
         {
             return true;
+        }
+
+        if (type.SpecialType == SpecialType.System_Collections_IEnumerable)
+        {
+            return false;
         }
 
         return !type.AllInterfaces.Any(iface =>

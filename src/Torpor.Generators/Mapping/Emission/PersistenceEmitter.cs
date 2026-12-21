@@ -1224,7 +1224,7 @@ internal sealed class PersistenceEmitter
 
         foreach (var column in updatable)
         {
-            if (!column.Map.SupportsUnnestSlice)
+            if (!column.Map.SupportsColumnSlice)
             {
                 return false;
             }
@@ -1232,13 +1232,13 @@ internal sealed class PersistenceEmitter
 
         foreach (var key in _identity.Columns)
         {
-            if (!key.Map.SupportsUnnestSlice)
+            if (!key.Map.SupportsColumnSlice)
             {
                 return false;
             }
         }
 
-        return _versionColumn is not { } version || version.Map.SupportsUnnestSlice;
+        return _versionColumn is not { } version || version.Map.SupportsColumnSlice;
     }
 
     private void WriteUpdateSlices()

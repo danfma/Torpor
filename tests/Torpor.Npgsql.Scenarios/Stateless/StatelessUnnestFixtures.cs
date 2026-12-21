@@ -55,17 +55,16 @@ public enum UnnestOrderStatus
     Closed,
 }
 
-/// <summary>Counter-versioned row including a nullable counter version.</summary>
+/// <summary>Counter-versioned row used by <c>StatelessUnnestUpdateScenarios</c>.</summary>
 public sealed class UnnestCounterRow
 {
     private UnnestCounterRow() { }
 
-    public UnnestCounterRow(Guid id, string? notes, int version, long? nullableVersion)
+    public UnnestCounterRow(Guid id, string? notes, int version)
     {
         Id = id;
         Notes = notes;
         Version = version;
-        NullableVersion = nullableVersion;
     }
 
     public Guid Id { get; private set; }
@@ -73,8 +72,6 @@ public sealed class UnnestCounterRow
     public string? Notes { get; set; }
 
     public int Version { get; private set; }
-
-    public long? NullableVersion { get; private set; }
 }
 
 internal sealed class UnnestCounterRowMapping : ClassMapping<UnnestCounterRow>

@@ -519,24 +519,33 @@ pending afterwards.
   `UPDATE ... AS "t" SET ... FROM unnest($1, ..., $k) WITH ORDINALITY AS "v"(..., "ord") WHERE ...`
   `RETURNING "v"."ord"[, "t"."<version>"]` command inside the transaction (explicit or implicit).
   Column arrays are rented from `ArrayPool<T>.Shared` as `ArraySegment<T>` slices via
-  `ColumnSliceRentals` and `ColumnSliceLease` (single-owner, disposed idempotently with pooled
-  buffers cleared on reference types); text-backed database types (`jsonb`, native enums) are cast
-  explicitly in both `SET` and key predicates in `WHERE`; tenant ownership binds as a trailing
-  scalar parameter outside `unnest(...)`. Returning `"v"."ord"` matches rows by input position
-  regardless of server return order: out-of-range ordinals throw `InvalidOperationException`,
-  duplicate keys leave another input position unmatched and throw `StaleObjectStateException`,
-  missing version columns throw `NoReturnedVersionException` with the received row count, and
-  returned generated versions are read strictly as `uint` (`GetFieldValue<uint>(1)`) into a pooled
-  `uint[]` buffer and verified via `VerifyGeneratedVersion` only after `EndStatement(matchedCount)`
-  and stale checks run in input order (still before commit). Entities with `byte`, `sbyte`, or
-  array/collection provider types (other than `byte[]`, which maps to scalar `bytea` and binds
-  across rows as `bytea[]`) stay on `BatchInTransaction`. If `ExecuteReader` throws
-  `InvalidCastException` or `NotSupportedException` before returning a reader (for example,
-  `NpgsqlSlimDataSourceBuilder` without `EnableArrays()`), `CancelUnsentStatement()` /
-  `SessionObservation.Cancel()` unwinds the unsent observation (decrementing any flush count even
-  when only metrics listen and stopping any active span with `ActivityStatusCode.Unset` and no
-  error log), `DisableColumnArrayUpdateFor` memoizes the fallback per `DbDataSource` instance, and
-  the call retries immediately through `BatchInTransaction`.
+  `ColumnSliceRentals` and `ColumnSliceLease` (`[EditorBrowsable(EditorBrowsableState.Never)]`,
+  single-owner, non-copyable, disposed idempotently on the same variable; clearing the populated
+  prefix when `RuntimeHelpers.IsReferenceOrContainsReferences<T>()`). Text-backed database types
+  (`jsonb`, native enums) are cast explicitly in both `SET` and key predicates in `WHERE`; tenant
+  ownership binds as a trailing scalar parameter outside `unnest(...)`. `NpgsqlParameterBinder`
+  throws `NotSupportedException` for `byte`/`sbyte` in `AddSlice`/`AddNullableValueSlice` (and
+  `ArgumentException` for `Nullable<T>` in `AddSlice`), and `ColumnArrayUpdateStatement.Accept`
+  throws `NotSupportedException` for dialects without `IColumnArrayUpdateDialect`. Returning
+  `"v"."ord"` matches rows by input position regardless of server return order: out-of-range
+  ordinals throw `InvalidOperationException`, all remaining rows are drained before
+  `EndStatement(matchedCount)` (deduplicating distinct ordinals when `FieldCount >= 1`, or
+  counting rows when `FieldCount == 0`), stale or duplicate-key gaps (`matchedCount < count`) throw
+  `StaleObjectStateException` before missing version columns throw `NoReturnedVersionException`
+  with the received row count, and returned generated versions are read strictly as `uint`
+  (`GetFieldValue<uint>(1)`) into a pooled `uint[]` buffer and verified via `VerifyGeneratedVersion`
+  only after both checks (still before commit). Entities whose updatable, key, or version columns
+  have provider type `byte`, `byte?`, `sbyte`, `sbyte?`, or an array/collection type (other than
+  `byte[]`, while `string` and `jsonb`/enum-converted columns remain eligible) stay on
+  `BatchInTransaction`. If `ExecuteReader` or `ExecuteReaderAsync` throws `InvalidCastException` or
+  `NotSupportedException` before returning a reader (for example, `NpgsqlSlimDataSourceBuilder`
+  without `EnableArrays()`), `IWriteTarget.BeforeSend()` is intentionally withheld (caveat: a
+  custom `DbCommand` wrapper throwing either exception post-send would trigger re-execution),
+  `CancelUnsentStatement()` / `SessionObservation.Cancel()` unwinds the unsent observation
+  (decrementing `_countedFlushStatements` even when only metrics listen and stopping any active
+  span with `ActivityStatusCode.Unset` and no error log), `DisableColumnArrayUpdateFor` memoizes the
+  fallback per entity and per `DbDataSource` instance, and the call retries immediately through
+  `BatchInTransaction`.
 - **An empty sequence** of an allowed entity type does nothing and opens no connection; entering
   the statement guard and entity-type refusals (such as `InsertMultiple` of a key-owning child or
   `UpdateMultiple` of a `Mutable(false)` entity) run before `GetEnumerator()` and throw even when the
@@ -548,7 +557,8 @@ pending afterwards.
   inserts fail on the key, two updates of a versioned entity fail stale, and the call is undone.
 - **One type per call.** A mixed import calls `InsertMultiple` once per type, parents first.
 - **Observed as one statement** (ADR-0028): a batch is one `torpor.statement` activity with
-  `db.operation.batch.size`, and one log event per statement of the batch.
+  `db.operation.batch.size` and one log event per statement of the batch; a column-array
+  `UpdateMultiple` is one `torpor.statement` activity without `db.operation.batch.size`.
 
 **The write executions needed a seam (a refactor, no behaviour change; built in slice 1).** They
 were typed on the flush: `WriteExecution.Execute` took a `PendingWriteCursor`, and a `PendingWrite`
@@ -756,10 +766,11 @@ the text above left open:
   statement is one activity each; and a column-array `UpdateMultiple` dispatched by
   `StatelessWriteSender` to `ColumnArrayUpdateExecution` is one `UPDATE` `torpor.statement` activity
   without `db.operation.batch.size`, reporting matched rows via `EndStatement(matchedCount)` before
-  post-read stale checks and returned-version converters (local driver rejection before send calls
-  `SessionObservation.Cancel()`, leaving an `ActivityStatusCode.Unset` span with no error log).
-  No flush activity is recorded (pinned by `StatelessMultipleWriteTests` and
-  `StatelessUnnestUpdateTests`).
+  post-read stale checks, missing-version checks, and returned-version converters (local driver
+  rejection before send calls `SessionObservation.Cancel()`, leaving an `ActivityStatusCode.Unset`
+  span with no error log). `StatelessMultipleWriteTests` pins the absence of flush activities;
+  `StatelessUnnestUpdateTests` pins the fallback activity sequence (`"UPDATE"`, `"BATCH UPDATE"`,
+  `"BATCH UPDATE"`), zero `ActivityStatusCode.Error` statuses, and zero error log events.
 - **#123 (ADR-0030).** `VerifyGeneratedVersion` has its one place in `VerifyReturnedVersion`, called for
   the version each element's statement returned while the statements run, and `AcceptInsertedVersion`
   in `AcceptInserted`, called per element after the commit. Every returned version is therefore verified
@@ -788,11 +799,11 @@ built. Two deviations from the test plan:
   `adonet.batch_size` and `adonet.batch_versioned_data`, which NHibernate needs to batch the updates of
   a versioned entity), and the host's `StatelessWriteVerification` proves, before anything is measured
   and only when a run selects these benchmarks, that every contender commits once and checks the
-  version, writes the same row for an insert, sends `ExpectedUpdates = 1` for Torpor stateless
-  `UpdateMultiple` (amended in `#142`, 2026-12-21), and sends one statement per row for the
-  remaining update contenders and for load, change, and update (the columns of an update differ by
-  API: a stateless session and NHibernate send every updatable one, the tracked session the ones
-  that changed).
+  version, writes the same row for an insert, sends `ExpectedUpdates = 1` in both
+  `VerifyUpdateAsync` and `VerifyLoadAndUpdateAsync` for Torpor stateless `UpdateMultiple` (amended
+  in `#142`, 2026-12-21), and sends one statement per row for the remaining update contenders and
+  for load, change, and update (the columns of an update differ by API: a stateless session and
+  NHibernate send every updatable one, the tracked session the ones that changed).
 - **The update benchmarks are split across two classes.** Instead of measuring load, change, and
   write inside `StatelessUpdateBenchmarks`, that class isolates only the flush/write phase
   (`ISession` opens, loads, and changes its orders before the clock starts, as the stateless
@@ -1226,10 +1237,13 @@ where there is one):
 - A new public interface and new public members on `SessionFactory`, `SessionBuilder` and
   `SqlQueryHandler`; nothing existing changes shape, so no commit needs `!`.
   Slice 8 (`#142`) also adds public `IColumnArrayUpdateDialect`, `ColumnArrayUpdateColumn`, and
-  `ColumnArrayUpdateStatement` (`Torpor.Sql.Syntax`), public `IColumnArrayBinder`,
-  `ColumnSliceLease`, and `ColumnSliceRentals` (`Torpor.Sql.Binding`), and `static virtual`
-  `SupportsUpdateSlices` and `BindUpdateSlices` on `IEntityPersistence` (defaults return `false` /
-  throw `NotSupportedException` so existing implementations keep compiling). `ITransactionOwner`'s
+  `ColumnArrayUpdateStatement` (`Torpor.Sql.Syntax`; `Accept` throws `NotSupportedException` for
+  dialects without `IColumnArrayUpdateDialect`), public `IColumnArrayBinder`, `ColumnSliceLease`,
+  and `ColumnSliceRentals` (`Torpor.Sql.Binding`; the lease and tracker are
+  `[EditorBrowsable(EditorBrowsableState.Never)]`, single-owner, and non-copyable), and
+  `static virtual` `SupportsUpdateSlices` and `BindUpdateSlices` on `IEntityPersistence` (defaults
+  return `false` / throw `NotSupportedException` so existing implementations keep compiling).
+  `ITransactionOwner`'s
   outcome, the write executions' seam, `EntityWriter`, `ColumnArrayUpdateExecution`, the untracked
   reader and rows, `IEntityRowsSource`'s new shape, `EntityStatements.FullUpdate`, and
   `EntityStatements.ColumnArrayFullUpdate` are internal.

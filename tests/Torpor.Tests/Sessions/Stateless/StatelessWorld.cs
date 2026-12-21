@@ -6,6 +6,7 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Diagnostics;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql;
@@ -42,7 +43,8 @@ internal sealed class StatelessWorld
         bool tenanted = false,
         bool failsVersions = false,
         WriteBatching batching = WriteBatching.None,
-        bool unnestUpdates = false
+        bool unnestUpdates = false,
+        SessionDiagnostics? diagnostics = null
     )
     {
         _tenanted = tenanted;
@@ -67,7 +69,9 @@ internal sealed class StatelessWorld
             },
             tenanted ? RegisterTenanted
                 : failsVersions ? RegisterFailingVersions
-                : RegisterGlobal
+                : RegisterGlobal,
+            TenantIsolation.None,
+            diagnostics ?? SessionDiagnostics.None
         );
     }
 

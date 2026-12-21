@@ -16,6 +16,21 @@ namespace Torpor.Sessions.Stateless;
 /// by returning <see langword="false"/> when the driver rejects column-array binding locally before
 /// returning a reader.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <see cref="IWriteTarget.BeforeSend"/> is intentionally withheld while catching
+/// <see cref="InvalidCastException"/> and <see cref="NotSupportedException"/> from
+/// <see cref="DbCommand.ExecuteReader()"/> / <see cref="DbCommand.ExecuteReaderAsync(CancellationToken)"/>,
+/// because Npgsql raises <see cref="InvalidCastException"/> locally during parameter serialization
+/// (before writing anything to the wire) when <c>EnableArrays()</c> is missing, and
+/// <see cref="Torpor"/> stays decoupled from Npgsql without scraping exception messages.
+/// </para>
+/// <para>
+/// Residual caveat: a custom <see cref="DbCommand"/> wrapper or interceptor that throws
+/// <see cref="InvalidCastException"/> or <see cref="NotSupportedException"/> <em>after</em> sending
+/// bytes to the server would trigger fallback and re-execution.
+/// </para>
+/// </remarks>
 internal static class ColumnArrayUpdateExecution
 {
     public static bool TryExecute(
@@ -88,6 +103,7 @@ internal static class ColumnArrayUpdateExecution
             }
 
             target.BeforeSend();
+
             await ReadAndVerifyAsync(
                     connection,
                     command,
@@ -183,10 +199,14 @@ internal static class ColumnArrayUpdateExecution
 
                     if (row.MissingVersion)
                     {
-                        matchedCount++;
                         missingVersion = true;
 
-                        break;
+                        if (!row.HasIndex)
+                        {
+                            matchedCount++;
+
+                            continue;
+                        }
                     }
 
                     if (matched[row.Index] == 0)
@@ -195,7 +215,7 @@ internal static class ColumnArrayUpdateExecution
                         matchedCount++;
                     }
 
-                    if (versions is not null)
+                    if (!row.MissingVersion && versions is not null)
                     {
                         versions[row.Index] = row.Version;
                     }
@@ -271,10 +291,14 @@ internal static class ColumnArrayUpdateExecution
 
                     if (row.MissingVersion)
                     {
-                        matchedCount++;
                         missingVersion = true;
 
-                        break;
+                        if (!row.HasIndex)
+                        {
+                            matchedCount++;
+
+                            continue;
+                        }
                     }
 
                     if (matched[row.Index] == 0)
@@ -283,7 +307,7 @@ internal static class ColumnArrayUpdateExecution
                         matchedCount++;
                     }
 
-                    if (versions is not null)
+                    if (!row.MissingVersion && versions is not null)
                     {
                         versions[row.Index] = row.Version;
                     }
@@ -370,13 +394,27 @@ internal static class ColumnArrayUpdateExecution
     {
         if (returnsVersion && reader.FieldCount < 2)
         {
-            return new ReturnedRow(HasRow: true, MissingVersion: true, Index: 0, Version: 0u);
+            return reader.FieldCount >= 1
+                ? new ReturnedRow(
+                    HasRow: true,
+                    MissingVersion: true,
+                    HasIndex: true,
+                    ReadOrdinalIndex(reader, count),
+                    Version: 0u
+                )
+                : new ReturnedRow(
+                    HasRow: true,
+                    MissingVersion: true,
+                    HasIndex: false,
+                    Index: 0,
+                    Version: 0u
+                );
         }
 
         var index = ReadOrdinalIndex(reader, count);
         var version = returnsVersion ? reader.GetFieldValue<uint>(1) : 0u;
 
-        return new ReturnedRow(HasRow: true, MissingVersion: false, index, version);
+        return new ReturnedRow(HasRow: true, MissingVersion: false, HasIndex: true, index, version);
     }
 
     private static void VerifyOutcome(
@@ -388,13 +426,8 @@ internal static class ColumnArrayUpdateExecution
         bool missingVersion
     )
     {
-        if (missingVersion)
-        {
-            throw source.MissingColumnArrayVersion(matchedCount);
-        }
-
-        // Attribute stale rows in input order before running returned-version converters, matching
-        // BatchWriteChecks.Verify().
+        // Attribute stale rows in input order before missing-version checks or returned-version
+        // converters, matching BatchWriteChecks.Verify().
         if (matchedCount < count)
         {
             for (var index = 0; index < count; index++)
@@ -404,6 +437,11 @@ internal static class ColumnArrayUpdateExecution
                     throw source.StaleAt(index);
                 }
             }
+        }
+
+        if (missingVersion)
+        {
+            throw source.MissingColumnArrayVersion(matchedCount);
         }
 
         if (versions is null)
@@ -465,6 +503,7 @@ internal static class ColumnArrayUpdateExecution
     private readonly record struct ReturnedRow(
         bool HasRow,
         bool MissingVersion,
+        bool HasIndex,
         int Index,
         uint Version
     );

@@ -158,15 +158,6 @@ internal sealed class EntityStatements
     public void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
         _disabledColumnArraySources.GetOrCreateValue(dataSource).Disable();
 
-    private sealed class FallbackState
-    {
-        private int _disabled;
-
-        public bool Disabled => Volatile.Read(ref _disabled) != 0;
-
-        public void Disable() => Volatile.Write(ref _disabled, 1);
-    }
-
     /// <summary>
     /// Gets the <c>UPDATE</c> that sets exactly the changed columns and writes the version as
     /// <paramref name="version"/> says (ADR-0024), cached per set and mode while the cache has room.
@@ -280,4 +271,13 @@ internal sealed class EntityStatements
         Volatile.Read(ref texts)
         ?? Interlocked.CompareExchange(ref texts, new(ReferenceEqualityComparer.Instance), null)
         ?? texts;
+
+    private sealed class FallbackState
+    {
+        private int _disabled;
+
+        public bool Disabled => Volatile.Read(ref _disabled) != 0;
+
+        public void Disable() => Volatile.Write(ref _disabled, 1);
+    }
 }

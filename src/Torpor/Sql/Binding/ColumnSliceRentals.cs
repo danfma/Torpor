@@ -34,6 +34,7 @@ public struct ColumnSliceRentals : IDisposable
             sliceCount == 0
                 ? null
                 : ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Rent(sliceCount);
+
         _count = 0;
         _rowCount = rowCount;
     }

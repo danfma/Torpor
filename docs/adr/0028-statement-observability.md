@@ -13,11 +13,12 @@
 - **Amended by [ADR-0033](0033-stateless-session.md), Decision 4 (`#142`, 2026-12-21):**
   `ColumnArrayUpdateExecution` adds one more `SessionConnection` execution site for stateless
   `UpdateMultiple` (observed as one `UPDATE` statement activity without `db.operation.batch.size`,
-  reporting matched rows via `EndStatement(matchedCount)` before post-read stale checks and
-  returned-version converters). `SessionConnection.CancelUnsentStatement()` /
-  `SessionObservation.Cancel()` handles local driver rejection before send (reversing any flush
-  count even when only metrics listen, stopping any active span with `ActivityStatusCode.Unset`
-  and no error log, followed by the fallback execution's own activity).
+  reporting matched rows via `EndStatement(matchedCount)` before post-read stale checks,
+  missing-version checks, and returned-version converters).
+  `SessionConnection.CancelUnsentStatement()` / `SessionObservation.Cancel()` handles local driver
+  rejection before send (reversing `_countedFlushStatements` — `1` for a command or
+  `BatchSize(batch)` for a batch — even when only metrics listen, stopping any active span with
+  `ActivityStatusCode.Unset` and no error log, followed by the fallback execution's own activity).
 - **Issues:** [#82](https://github.com/danfma/torpor/issues/82) (logging),
   [#83](https://github.com/danfma/torpor/issues/83) (tracing and metrics).
 

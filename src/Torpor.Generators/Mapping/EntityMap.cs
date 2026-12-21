@@ -620,7 +620,7 @@ internal sealed record MappedColumn(
     bool ValueIsPublic,
     bool ProviderIsText,
     bool ProviderIsReference = false,
-    bool SupportsUnnestSlice = true
+    bool SupportsColumnSlice = true
 )
 {
     /// <summary>The type exchanged with the provider: read from the reader and bound as a parameter.</summary>

@@ -36,7 +36,7 @@ internal sealed class SessionObservation
 
     // The running statement.
     private bool _running;
-    private bool _countedInFlush;
+    private int _countedFlushStatements;
     private bool _logs;
     private long _started;
     private Activity? _activity;
@@ -80,15 +80,15 @@ internal sealed class SessionObservation
     {
         try
         {
-            _countedInFlush = false;
+            var started = Start();
 
             if (_flushing)
             {
                 _flushStatements++;
-                _countedInFlush = true;
+                _countedFlushStatements = 1;
             }
 
-            if (!Start())
+            if (!started)
             {
                 return;
             }
@@ -110,15 +110,17 @@ internal sealed class SessionObservation
     {
         try
         {
-            _countedInFlush = false;
+            var started = Start();
 
             if (_flushing)
             {
-                _flushStatements += BatchSize(batch);
-                _countedInFlush = true;
+                var batchSize = BatchSize(batch);
+
+                _flushStatements += batchSize;
+                _countedFlushStatements = batchSize;
             }
 
-            if (!Start())
+            if (!started)
             {
                 return;
             }
@@ -162,15 +164,15 @@ internal sealed class SessionObservation
     {
         try
         {
-            if (_flushing && _countedInFlush)
+            if (_flushing && _countedFlushStatements > 0)
             {
-                _flushStatements = Math.Max(0, _flushStatements - 1);
+                _flushStatements = Math.Max(0, _flushStatements - _countedFlushStatements);
             }
+
+            _countedFlushStatements = 0;
 
             if (!_running)
             {
-                _countedInFlush = false;
-
                 return;
             }
 
@@ -659,7 +661,7 @@ internal sealed class SessionObservation
     private void Clear()
     {
         _running = false;
-        _countedInFlush = false;
+        _countedFlushStatements = 0;
         _logs = false;
         _activity = null;
         _command = null;

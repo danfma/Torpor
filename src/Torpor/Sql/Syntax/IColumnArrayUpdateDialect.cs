@@ -11,7 +11,7 @@ namespace Torpor.Sql.Syntax;
 /// unchanged and continue to compile without implementing it.
 /// </para>
 /// <para>
-/// A dialect that aliases the target table and the unnested row source writes those qualified
+/// A dialect that aliases the target table and the column-array row source writes those qualified
 /// column identifiers through <see cref="SqlTextWriter.WriteIdentifier"/> rather than through
 /// <see cref="ColumnReference.Accept"/>, because <see cref="ColumnReference"/> models an unaliased
 /// column name and a decorator would otherwise see bare names without their qualifiers.

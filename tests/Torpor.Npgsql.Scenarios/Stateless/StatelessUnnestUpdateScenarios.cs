@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Npgsql;
+using Torpor.Diagnostics;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
@@ -45,7 +48,7 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
 
         var rows = Enumerable
             .Range(0, 5)
-            .Select(i => new UnnestCounterRow(Guid.NewGuid(), $"init-{i}", 0, 1L))
+            .Select(i => new UnnestCounterRow(Guid.NewGuid(), $"init-{i}", 0))
             .ToList();
 
         var nullableRows = Enumerable
@@ -468,14 +471,7 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
 
         var mixedNull = await GetMatrixAsync(session, api, 2);
 
-        await Assert.That(mixedNull!.CText).IsNull();
-        await Assert.That(mixedNull.CMood).IsNull();
-        await Assert.That(mixedNull.CQualifiedEnum).IsNull();
-        await Assert.That(mixedNull.CJsonb).IsNull();
-        await Assert.That(mixedNull.CBytea).IsNull();
-        await Assert.That(mixedNull.CTimestampTz).IsNull();
-        await Assert.That(mixedNull.CTimestamp).IsNull();
-        await Assert.That(mixedNull.Version).IsEqualTo(2);
+        await AssertAllMatrixColumnsNullAsync(mixedNull!, expectedVersion: 2);
 
         // All null across every nullable column.
         foreach (var row in rows)
@@ -489,14 +485,7 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
         {
             var empty = await GetMatrixAsync(session, api, id);
 
-            await Assert.That(empty!.CText).IsNull();
-            await Assert.That(empty.CMood).IsNull();
-            await Assert.That(empty.CQualifiedEnum).IsNull();
-            await Assert.That(empty.CJsonb).IsNull();
-            await Assert.That(empty.CBytea).IsNull();
-            await Assert.That(empty.CTimestampTz).IsNull();
-            await Assert.That(empty.CTimestamp).IsNull();
-            await Assert.That(empty.Version).IsEqualTo(3);
+            await AssertAllMatrixColumnsNullAsync(empty!, expectedVersion: 3);
         }
     }
 
@@ -583,13 +572,20 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
             """
         );
         await using var dataSource = schema.OpenSlimWithArrays();
-        var factory = SessionFactory.Create(NpgsqlProvider.Create(dataSource), catalog =>
-            catalog.Add<
-                UnnestEnumKeyDocPersistence,
-                UnnestEnumKeyDoc,
-                UnnestEnumKey,
-                UnnestEnumKeyDocSnapshot
-            >()
+        var statements = new CapturedStatements();
+        var diagnostics = new SessionDiagnostics { LoggerFactory = statements };
+
+        var factory = SessionFactory.Create(
+            NpgsqlProvider.Create(dataSource),
+            catalog =>
+                catalog.Add<
+                    UnnestEnumKeyDocPersistence,
+                    UnnestEnumKeyDoc,
+                    UnnestEnumKey,
+                    UnnestEnumKeyDocSnapshot
+                >(),
+            TenantIsolation.None,
+            diagnostics
         );
 
         var docs = new List<UnnestEnumKeyDoc>
@@ -606,6 +602,12 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
 
         await UpdateMultiple(session, api, docs);
 
+        var updateCommands = statements.ExecutedCommands("UPDATE");
+
+        await Assert.That(updateCommands).HasSingleItem();
+        await Assert.That(updateCommands[0]).Contains("FROM unnest(");
+        await Assert.That(updateCommands[0]).Contains("::\"unnest_mood\"");
+        await Assert.That(statements.ExecutedBatchStatements("UPDATE")).IsEmpty();
         await Assert.That(docs.Select(doc => doc.Version).SequenceEqual([1, 1])).IsTrue();
 
         foreach (var doc in docs)
@@ -710,7 +712,9 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
         );
         await using var dataSource = schema.OpenSlimWithoutArrays();
 
-        // Observe the exact exception thrown when arrays are not enabled on a slim data source.
+        // Fail explicitly unless the slim data source rejects array binding as expected.
+        Exception? probeFailure = null;
+
         try
         {
             await using var probe = dataSource.CreateCommand("SELECT unnest($1)");
@@ -726,14 +730,19 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"NO_ENABLE_ARRAYS_EX: {ex.GetType().FullName}: {ex.Message}");
-            await Assert.That(ex is InvalidCastException or NotSupportedException).IsTrue();
+            probeFailure = ex;
         }
 
-        var factory = CounterFactory(dataSource);
+        await Assert.That(probeFailure is InvalidCastException or NotSupportedException).IsTrue();
+
+        var statements = new CapturedStatements();
+        var factory = CounterFactory(
+            dataSource,
+            new SessionDiagnostics { LoggerFactory = statements }
+        );
         var rows = Enumerable
             .Range(0, 3)
-            .Select(i => new UnnestCounterRow(Guid.NewGuid(), $"plain-{i}", 0, null))
+            .Select(i => new UnnestCounterRow(Guid.NewGuid(), $"plain-{i}", 0))
             .ToList();
 
         await using var session = factory.OpenStatelessSession();
@@ -752,6 +761,10 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
             }
 
             await UpdateMultiple(session, api, rows);
+
+            await Assert.That(statements.ExecutedBatchStatements("UPDATE")).Count().IsEqualTo(3);
+            await Assert.That(statements.ExecutedCommands("UPDATE")).IsEmpty();
+            await Assert.That(statements.Errors).IsEmpty();
 
             foreach (var row in rows)
             {
@@ -778,6 +791,10 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
 
             await UpdateMultiple(session, api, rows);
 
+            await Assert.That(statements.ExecutedBatchStatements("UPDATE")).Count().IsEqualTo(3);
+            await Assert.That(statements.ExecutedCommands("UPDATE")).IsEmpty();
+            await Assert.That(statements.Errors).IsEmpty();
+
             foreach (var row in rows)
             {
                 row.Notes += "-u2";
@@ -786,6 +803,9 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
             await UpdateMultiple(session, api, rows);
         }
 
+        await Assert.That(statements.ExecutedBatchStatements("UPDATE")).Count().IsEqualTo(6);
+        await Assert.That(statements.ExecutedCommands("UPDATE")).IsEmpty();
+        await Assert.That(statements.Errors).IsEmpty();
         await Assert.That(rows.Select(row => row.Version).SequenceEqual([2, 2, 2])).IsTrue();
 
         var expectedSuffix = insideTransaction ? "-tx1-tx2" : "-u1-u2";
@@ -887,22 +907,62 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
         where TId : notnull, IEquatable<TId>
         where TSnapshot : struct => TPersistence.SupportsUpdateSlices;
 
-    private static SessionFactory CounterFactory(NpgsqlDataSource dataSource) =>
-        SessionFactory.Create(NpgsqlProvider.Create(dataSource), catalog =>
-        {
-            catalog.Add<
-                UnnestCounterRowPersistence,
-                UnnestCounterRow,
-                Guid,
-                UnnestCounterRowSnapshot
-            >();
-            catalog.Add<
-                UnnestNullableCounterRowPersistence,
-                UnnestNullableCounterRow,
-                Guid,
-                UnnestNullableCounterRowSnapshot
-            >();
-        });
+    private static async Task AssertAllMatrixColumnsNullAsync(
+        UnnestMatrixRow row,
+        int expectedVersion
+    )
+    {
+        await Assert.That(row.CBool).IsNull();
+        await Assert.That(row.CShort).IsNull();
+        await Assert.That(row.CInt).IsNull();
+        await Assert.That(row.CLong).IsNull();
+        await Assert.That(row.CFloat).IsNull();
+        await Assert.That(row.CDouble).IsNull();
+        await Assert.That(row.CDecimal).IsNull();
+        await Assert.That(row.CChar).IsNull();
+        await Assert.That(row.CText).IsNull();
+        await Assert.That(row.CGuid).IsNull();
+        await Assert.That(row.CTimestampTz).IsNull();
+        await Assert.That(row.CTimestamp).IsNull();
+        await Assert.That(row.CDateTimeOffset).IsNull();
+        await Assert.That(row.CDateOnly).IsNull();
+        await Assert.That(row.CTimeOnly).IsNull();
+        await Assert.That(row.CTimeSpan).IsNull();
+        await Assert.That(row.CBytea).IsNull();
+        await Assert.That(row.CTag).IsNull();
+        await Assert.That(row.CIntEnum).IsNull();
+        await Assert.That(row.CFlagsEnum).IsNull();
+        await Assert.That(row.CTextEnum).IsNull();
+        await Assert.That(row.CMood).IsNull();
+        await Assert.That(row.CQualifiedEnum).IsNull();
+        await Assert.That(row.CJsonb).IsNull();
+        await Assert.That(row.Version).IsEqualTo(expectedVersion);
+    }
+
+    private static SessionFactory CounterFactory(
+        NpgsqlDataSource dataSource,
+        SessionDiagnostics? diagnostics = null
+    ) =>
+        SessionFactory.Create(
+            NpgsqlProvider.Create(dataSource),
+            catalog =>
+            {
+                catalog.Add<
+                    UnnestCounterRowPersistence,
+                    UnnestCounterRow,
+                    Guid,
+                    UnnestCounterRowSnapshot
+                >();
+                catalog.Add<
+                    UnnestNullableCounterRowPersistence,
+                    UnnestNullableCounterRow,
+                    Guid,
+                    UnnestNullableCounterRowSnapshot
+                >();
+            },
+            TenantIsolation.None,
+            diagnostics ?? SessionDiagnostics.None
+        );
 
     private static SessionFactory XminFactory(NpgsqlDataSource dataSource) =>
         SessionFactory.Create(NpgsqlProvider.Create(dataSource), catalog =>
@@ -1102,5 +1162,78 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
             {
                 SearchPath = $"{name},public",
             }.ConnectionString;
+    }
+
+    private sealed class CapturedStatements : ILoggerFactory
+    {
+        private readonly ConcurrentQueue<(LogLevel Level, int EventId, string Statement)> _entries =
+            new();
+
+        public IReadOnlyList<string> ExecutedCommands(string prefix) =>
+            [
+                .. _entries
+                    .Where(entry =>
+                        entry.EventId == TorporDiagnostics.StatementExecutedEventId
+                        && entry.Statement.StartsWith(prefix, StringComparison.Ordinal)
+                    )
+                    .Select(entry => entry.Statement),
+            ];
+
+        public IReadOnlyList<string> ExecutedBatchStatements(string prefix) =>
+            [
+                .. _entries
+                    .Where(entry =>
+                        entry.EventId == TorporDiagnostics.BatchStatementExecutedEventId
+                        && entry.Statement.StartsWith(prefix, StringComparison.Ordinal)
+                    )
+                    .Select(entry => entry.Statement),
+            ];
+
+        public IReadOnlyList<string> Errors =>
+            [
+                .. _entries
+                    .Where(entry => entry.Level >= LogLevel.Error)
+                    .Select(entry => entry.Statement),
+            ];
+
+        public ILogger CreateLogger(string categoryName) => new Logger(this);
+
+        public void AddProvider(ILoggerProvider provider) { }
+
+        public void Dispose() { }
+
+        private sealed class Logger(CapturedStatements owner) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Debug;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter
+            )
+            {
+                var statement = string.Empty;
+
+                if (state is IReadOnlyList<KeyValuePair<string, object?>> pairs)
+                {
+                    foreach (var pair in pairs)
+                    {
+                        if (pair.Key == "Statement" && pair.Value is string text)
+                        {
+                            statement = text;
+
+                            break;
+                        }
+                    }
+                }
+
+                owner._entries.Enqueue((logLevel, eventId.Id, statement));
+            }
+        }
     }
 }
