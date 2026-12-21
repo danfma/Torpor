@@ -113,10 +113,12 @@ public sealed class ColumnArrayUpdateStatement : SqlStatement
     /// <exception cref="ArgumentException">
     /// <paramref name="table"/> is default, <paramref name="keys"/> is empty or contains default or
     /// duplicate columns, <paramref name="assignments"/> contains default or duplicate columns,
-    /// there is no <c>SET</c> target, <paramref name="touchedKeyColumn"/> conflicts with other
-    /// targets or is not in <paramref name="keys"/>, <paramref name="nextVersionColumn"/> does not
-    /// match <paramref name="versionColumn"/>, or <paramref name="returnsVersion"/> is set without
-    /// <paramref name="versionColumn"/>.
+    /// <paramref name="assignments"/>, <paramref name="keys"/>, <paramref name="versionColumn"/>,
+    /// and <paramref name="tenantColumn"/> are not pairwise disjoint, there is no <c>SET</c>
+    /// target, <paramref name="touchedKeyColumn"/> conflicts with other targets or is not in
+    /// <paramref name="keys"/>, <paramref name="nextVersionColumn"/> does not match
+    /// <paramref name="versionColumn"/> or is combined with <paramref name="returnsVersion"/>, or
+    /// <paramref name="returnsVersion"/> is set without <paramref name="versionColumn"/>.
     /// </exception>
     public static ColumnArrayUpdateStatement Of(
         TableName table,
@@ -194,6 +196,16 @@ public sealed class ColumnArrayUpdateStatement : SqlStatement
             );
         }
 
+        if (nextVersionColumn is not null && returnsVersion)
+        {
+            throw new ArgumentException(
+                "A column-array UPDATE cannot both assign a next counter version and return a generated version.",
+                nameof(returnsVersion)
+            );
+        }
+
+        ValidateDisjointness(assignments, keys, versionColumn, tenantColumn);
+
         return new ColumnArrayUpdateStatement(
             table,
             assignments.ToArray(),
@@ -240,6 +252,77 @@ public sealed class ColumnArrayUpdateStatement : SqlStatement
         }
 
         SyntaxList.ThrowIfColumnRepeated(columns, static entry => entry.Column, paramName);
+    }
+
+    private static void ValidateDisjointness(
+        ReadOnlySpan<ColumnArrayUpdateColumn> assignments,
+        ReadOnlySpan<ColumnArrayUpdateColumn> keys,
+        ColumnReference? versionColumn,
+        ColumnReference? tenantColumn
+    )
+    {
+        foreach (var assignment in assignments)
+        {
+            var name = assignment.Column.Name;
+
+            if (ContainsColumn(keys, assignment.Column))
+            {
+                throw new ArgumentException(
+                    $"Assigned column '{name}' cannot also be a key column.",
+                    nameof(assignments)
+                );
+            }
+
+            if (
+                versionColumn is not null
+                && string.Equals(name, versionColumn.Name, StringComparison.Ordinal)
+            )
+            {
+                throw new ArgumentException(
+                    $"Assigned column '{name}' cannot also be the version column.",
+                    nameof(assignments)
+                );
+            }
+
+            if (
+                tenantColumn is not null
+                && string.Equals(name, tenantColumn.Name, StringComparison.Ordinal)
+            )
+            {
+                throw new ArgumentException(
+                    $"Assigned column '{name}' cannot also be the tenant column.",
+                    nameof(assignments)
+                );
+            }
+        }
+
+        if (versionColumn is not null && ContainsColumn(keys, versionColumn))
+        {
+            throw new ArgumentException(
+                $"Version column '{versionColumn.Name}' cannot also be a key column.",
+                nameof(versionColumn)
+            );
+        }
+
+        if (tenantColumn is not null && ContainsColumn(keys, tenantColumn))
+        {
+            throw new ArgumentException(
+                $"Tenant column '{tenantColumn.Name}' cannot also be a key column.",
+                nameof(tenantColumn)
+            );
+        }
+
+        if (
+            versionColumn is not null
+            && tenantColumn is not null
+            && string.Equals(versionColumn.Name, tenantColumn.Name, StringComparison.Ordinal)
+        )
+        {
+            throw new ArgumentException(
+                $"Tenant column '{tenantColumn.Name}' cannot also be the version column.",
+                nameof(tenantColumn)
+            );
+        }
     }
 
     private static bool ContainsColumn(

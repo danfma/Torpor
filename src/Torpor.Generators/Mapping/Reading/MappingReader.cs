@@ -2641,6 +2641,7 @@ internal sealed class MappingReader
     )
     {
         var valueType = ColumnValueType.Of(target.FieldType);
+
         var (providerIsReference, supportsColumnSlice) = SliceCapabilitiesOf(
             target.FieldType,
             settings

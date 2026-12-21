@@ -1,6 +1,8 @@
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Runtime.ExceptionServices;
 
 namespace Torpor.Sql.Binding;
 
@@ -48,17 +50,42 @@ public struct ColumnSliceLease : IDisposable
         _slots = null;
         _slotCount = 0;
 
-        for (var i = 0; i < slotCount; i++)
-        {
-            var (buffer, returner) = slots[i];
+        var failures = (List<Exception>?)null;
 
-            slots[i] = default;
-            returner?.Invoke(buffer, _rowCount);
+        try
+        {
+            for (var i = 0; i < slotCount; i++)
+            {
+                var (buffer, returner) = slots[i];
+
+                slots[i] = default;
+
+                try
+                {
+                    returner?.Invoke(buffer, _rowCount);
+                }
+                catch (Exception failure)
+                {
+                    (failures ??= []).Add(failure);
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Return(
+                slots,
+                clearArray: false
+            );
         }
 
-        ArrayPool<(Array Buffer, Action<Array, int> Returner)>.Shared.Return(
-            slots,
-            clearArray: false
-        );
+        if (failures is { Count: 1 })
+        {
+            ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        }
+
+        if (failures is not null)
+        {
+            throw new AggregateException(failures);
+        }
     }
 }
