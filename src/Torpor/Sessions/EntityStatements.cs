@@ -58,6 +58,7 @@ internal sealed class EntityStatements
         _columnDefinitions = columnDefinitions ?? [];
         SupportsColumnArrayUpdate =
             dialect is IColumnArrayUpdateDialect && _columnDefinitions.Count == shape.ColumnCount;
+        HasDatabaseTypedKeys = HasDatabaseTypedKeyColumns(shape, _columnDefinitions);
         _syntax = new EntityStatementSyntax(shape);
         _renderer = new SqlRenderer(dialect, placeholders);
         SelectById = _renderer.Render(_syntax.SelectById());
@@ -77,12 +78,18 @@ internal sealed class EntityStatements
     public string SelectById { get; }
 
     /// <summary>
-    /// Gets the statement that loads the rows of several keys with one array parameter, the tenant (if
-    /// any) the second (ADR-0022, Decision 4): rendered on first use, because only a single-column key
-    /// has one.
+    /// Gets whether <see cref="SelectByKeys"/> binds any composite key leaf with a database type
+    /// (such as a native enum), so the key collector accepts its text label and the dialect casts
+    /// the unnested column.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The key has more than one column.</exception>
-    public string SelectByKeys => _selectByKeys ??= _renderer.Render(_syntax.SelectByKeys());
+    public bool HasDatabaseTypedKeys { get; }
+
+    /// <summary>
+    /// Gets the statement that loads the rows of several keys with one array parameter per key
+    /// column, followed by the tenant (if any) (ADR-0022, Decision 4; ADR-0026, Decision 5).
+    /// </summary>
+    public string SelectByKeys =>
+        _selectByKeys ??= _renderer.Render(_syntax.SelectByKeys(_columnDefinitions));
 
     /// <summary>Gets the statement that inserts one row with every column.</summary>
     public string Insert { get; }
@@ -229,6 +236,29 @@ internal sealed class EntityStatements
         }
 
         return selects;
+    }
+
+    private static bool HasDatabaseTypedKeyColumns(
+        EntityShape shape,
+        IReadOnlyList<ColumnDefinition> definitions
+    )
+    {
+        var keys = shape.KeyOrdinals;
+
+        if (keys.Length < 2 || definitions.Count != shape.ColumnCount)
+        {
+            return false;
+        }
+
+        foreach (var ordinal in keys)
+        {
+            if (definitions[ordinal].DatabaseType is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static ColumnSet UpdatableColumnsOf(EntityShape shape)

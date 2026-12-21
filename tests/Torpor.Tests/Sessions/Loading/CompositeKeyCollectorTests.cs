@@ -206,6 +206,59 @@ public sealed class CompositeKeyCollectorTests
         await Assert.That(binder.Calls[1]).IsEqualTo("AddArray<String>(b)");
     }
 
+    [Test]
+    public async Task RefusesADatabaseTypedLeafUnlessExplicitlyEnabled()
+    {
+        var collector = new KeyCollector(new RecordingBinder(), width: 2);
+        var sink = collector.Sink();
+
+        await Assert
+            .That(() => sink.AddWithDatabaseType("Calm", "mood"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("database-typed value");
+    }
+
+    [Test]
+    public async Task CollectsDatabaseTypedLeavesAsStringsWhenEnabled()
+    {
+        var binder = new RecordingBinder();
+        var collector = new KeyCollector(binder, width: 2, allowDatabaseTypes: true);
+        var first = collector.Sink();
+
+        first.AddWithDatabaseType("Calm", "mood");
+        first.Add(1);
+        collector.EndKey();
+
+        var second = collector.Sink();
+
+        second.AddWithDatabaseType("Focused", "mood");
+        second.Add(2);
+        collector.EndKey();
+
+        collector.BindArray(new InertParameters());
+
+        await Assert.That(collector.Count).IsEqualTo(2);
+        await Assert.That(binder.Calls).Count().IsEqualTo(2);
+        await Assert.That(binder.Calls[0]).IsEqualTo("AddArray<String>(Calm,Focused)");
+        await Assert.That(binder.Calls[1]).IsEqualTo("AddArray<Int32>(1,2)");
+    }
+
+    [Test]
+    public async Task RejectsNullDatabaseTypedLeafEvenWhenEnabled()
+    {
+        var collector = new KeyCollector(new RecordingBinder(), width: 2, allowDatabaseTypes: true);
+
+        await Assert
+            .That(() => collector.Sink().AddWithDatabaseType(null!, "mood"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("every column");
+
+        await Assert
+            .That(() => collector.Sink().AddNullWithDatabaseType("mood"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("database-typed value");
+    }
+
     private static void BindKey<TFirst, TSecond>(
         KeyCollector collector,
         TFirst first,

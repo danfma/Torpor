@@ -341,18 +341,48 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect
             WriteOperand(operands[i], writer);
         }
 
-        writer.Write(") IN (SELECT * FROM unnest(");
-
+        var valueTypes = expression.ValueTypes;
         var values = expression.Values;
+
+        if (valueTypes.IsEmpty)
+        {
+            writer.Write(") IN (SELECT * FROM unnest(");
+
+            for (var i = 0; i < values.Length; i++)
+            {
+                WriteSeparator(i, writer);
+                values[i].Accept(writer);
+            }
+
+            writer.Write("))");
+
+            return;
+        }
+
+        writer.Write(") IN (SELECT ");
+
+        for (var i = 0; i < valueTypes.Length; i++)
+        {
+            WriteSeparator(i, writer);
+            WriteCastSliceReference(i, valueTypes[i], writer);
+        }
+
+        writer.Write(" FROM unnest(");
 
         for (var i = 0; i < values.Length; i++)
         {
-            if (i > 0)
-            {
-                writer.Write(", ");
-            }
-
+            WriteSeparator(i, writer);
             values[i].Accept(writer);
+        }
+
+        writer.Write(") AS ");
+        writer.WriteIdentifier(UnnestValuesAlias);
+        writer.Write('(');
+
+        for (var i = 0; i < values.Length; i++)
+        {
+            WriteSeparator(i, writer);
+            writer.WriteIdentifier(SliceAlias(i));
         }
 
         writer.Write("))");

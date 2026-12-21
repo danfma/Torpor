@@ -4,7 +4,8 @@
 - **Date:** 2026-12-10
 - **Amends:** ADR-0002 (identifiers), ADR-0008 (foreign keys), ADR-0009 and ADR-0019
   (collection keys), ADR-0011 (identifier criteria), ADR-0017 (key batches). **Composes with**
-  ADR-0022, which keeps refusing a full reference to a composite-key target (see Decision 3).
+  ADR-0022: full references to composite-key targets are supported (issue #96, 2026-12-21; see
+  Decision 3).
 - **Composed with** [ADR-0029](0029-schema-validation.md) (schema validation): generated
   `ColumnDefinitions` describe each key leaf and foreign key column, and a key-owning
   collection's `ForeignKey` columns pair with the owner's key columns by position in
@@ -89,12 +90,11 @@ and some not is refused at hydration with an `InvalidOperationException` that na
 key-only member (`.KeyOnly()`) is a field of the key struct itself (`ClassGroupKey` or
 `ClassGroupKey?`), and a full reference keys its `Unloaded` state with the whole key.
 `ManyToOneEdge` carries the columns as `KeyColumns` and is built only through its `Reference` and
-`KeyOnly` factories (the one-string overloads stay: the coordinator's recommendation, pending the owner). ADR-0022
-refuses a full reference to a composite-key target when the catalog builds; #96 lifts it once
-`Initialize` and a query's fetch of such a reference are built and tested. Their statement is
-ready: `PrepareSelectByKeys` collects a key with one value per key column and `SelectByKeys`
-renders the unnest form. The generator still emits the full form, so the refusal is the
-catalog's alone, and a domain uses a key-only member and `Get` meanwhile.
+`KeyOnly` factories (the one-string overloads stay: the coordinator's recommendation, pending the
+owner). Issue #96 (2026-12-21) lifted ADR-0022's catalog refusal of a full reference to a
+composite-key target: `Initialize`, `InitializeAsync`, `ICriteria.Fetch`, `Get(id, association)`,
+and `IStatelessSession.Query().Fetch` load one distinct key with `SelectById` and two or more with
+`SelectByKeys` (`unnest`, casting any database-typed leaf such as a native PostgreSQL enum).
 
 A FK column of a composite reference is very often a column the entity already maps, because
 `tenant_id` is a leaf of the child's own key. NHibernate spells that `insert="false"
@@ -299,9 +299,6 @@ Public contract changes, which must use breaking Conventional Commits:
 
 ## Not built
 
-- **`Initialize` and a fetch of a full reference to a composite-key target.** The statement is
-  ready (`PrepareSelectByKeys` collects one value per key column, `SelectByKeys` renders the unnest
-  form), but ADR-0022's catalog refusal stays until #96 builds and tests the reference half.
 - **Shared columns for a single-column reference.**
 - **A shared column lent by a plain field or a version.** Refused (TORP0117) by the coordinator's
   decision. Lending it again needs the UPDATE of the lending member to check, or rewrite, every

@@ -120,6 +120,52 @@ internal sealed class EntityStatementSyntax
     /// <returns>The select of every column, in ordinal order; the arrays are the first parameters in key order, the tenant (if any) follows.</returns>
     public SelectStatement SelectByKeys() => SelectByColumnsIn(_shape.KeyColumns);
 
+    /// <summary>
+    /// Builds the statement that loads the rows whose key equals any of the given keys, adding
+    /// database-type casts for text-backed composite key leaves (such as native enums) described by
+    /// <paramref name="definitions"/>.
+    /// </summary>
+    internal SelectStatement SelectByKeys(IReadOnlyList<ColumnDefinition>? definitions)
+    {
+        var keyTypes = KeyValueTypes(definitions);
+
+        if (keyTypes is null)
+        {
+            return SelectByColumnsIn(_shape.KeyColumns);
+        }
+
+        var columns = _shape.KeyColumns;
+
+        return SelectStatement.From(
+            _shape.Table,
+            SelectedColumns(columns),
+            WithTenant(KeyPredicate.In(columns, 0, keyTypes), columns.Count)
+        );
+    }
+
+    private DatabaseTypeName?[]? KeyValueTypes(IReadOnlyList<ColumnDefinition>? definitions)
+    {
+        var keys = _shape.KeyOrdinals;
+
+        if (definitions is null || keys.Length < 2 || definitions.Count != _shape.ColumnCount)
+        {
+            return null;
+        }
+
+        DatabaseTypeName?[]? valueTypes = null;
+
+        for (var i = 0; i < keys.Length; i++)
+        {
+            if (definitions[keys[i]].DatabaseType is { } databaseType)
+            {
+                valueTypes ??= new DatabaseTypeName?[keys.Length];
+                valueTypes[i] = databaseType;
+            }
+        }
+
+        return valueTypes;
+    }
+
     /// <summary>Builds the statement that inserts one row with every column.</summary>
     /// <returns>
     /// The insert of every column, in ordinal order; for a generated version (ADR-0016) every column

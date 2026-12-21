@@ -4,8 +4,7 @@ using Torpor.Testing.Kernel;
 namespace Torpor.Testing.Publishing.Classes;
 
 /// <summary>
-/// A desk with a full reference to a class group, whose key is composite: the generator accepts it,
-/// and the catalog refuses it until a reference to a composite key can be loaded (ADR-0022, ADR-0026).
+/// A desk with a full reference to a class group, whose key is composite (ADR-0022, ADR-0026).
 /// </summary>
 public sealed class Desk
 {
@@ -21,6 +20,8 @@ public sealed class Desk
     }
 
     public Guid Id => _id;
+
+    public Reference<ClassGroup, ClassGroupKey> Group => _group;
 
     public ClassGroupKey GroupId => _group.Key;
 }

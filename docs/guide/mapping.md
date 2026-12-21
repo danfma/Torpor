@@ -357,9 +357,11 @@ ManyToOne<Subject?, SubjectKey>("_subject").Columns("tenant_id", "subject_code")
 - Here `tenant_id` is also a leaf of the seat's own key. A column may be shared that way only with
   a leaf of the entity's key, which never changes while the entity is tracked (TORP0117). The flush
   writes it once, and refuses a reference whose shared leaf holds another value than the key's.
-- A reference to a composite-key entity is key-only for now: a full `Reference<T, TId>` to such a
-  target is refused when the factory is built, until its loading is built
-  ([ADR-0026](../adr/0026-composite-keys.md), "References and shared columns").
+- Full `Reference<T, TId>` (and nullable `Reference<T, TId>?`) members to composite-key entities
+  work with `Initialize`, `InitializeAsync`, `ICriteria<T>.Fetch`, `Get(id, association)`, and
+  `IStatelessSession.Query<T>().Fetch`, including shared key leaves, converted leaves, and
+  native-enum leaves (two or more distinct keys use `unnest` arrays, so
+  `NpgsqlSlimDataSourceBuilder` needs `EnableArrays()`).
 - `Get<ClassGroup, ClassGroupKey>(key)` works as for any key. Criteria get a generated
   `ClassGroupColumns.IdEq(key)` ([queries](queries.md#criteria)).
 

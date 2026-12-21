@@ -95,7 +95,7 @@ public sealed class TenantCatalogGuardsTests
     }
 
     [Test]
-    public async Task AFullReferenceToATargetWithACompositeKeyIsRefusedWhenTheCatalogBuilds()
+    public async Task AFullReferenceToATargetWithACompositeKeyIsAllowedWhenTheCatalogBuilds()
     {
         var provider = new DatabaseProvider(
             PostgreSqlDialect.Instance,
@@ -114,9 +114,7 @@ public sealed class TenantCatalogGuardsTests
                     >();
                     catalog.Add<CompositeTargetPersistence, Widget, string, WidgetSnapshot>();
                 }))
-            .ThrowsExactly<InvalidOperationException>()
-            .WithMessageContaining("has a composite key")
-            .And.WithMessageContaining("InitializeAsync");
+            .ThrowsNothing();
     }
 
     [Test]

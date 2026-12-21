@@ -92,24 +92,148 @@ public sealed class CompositeAssociationSessionTests
     }
 
     [Test]
-    public async Task AFullReferenceToACompositeKeyIsGeneratedButRefusedWhenTheCatalogBuilds() =>
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFullReferenceToACompositeKeyInitializesOneAndSeveralTargets(SessionApi api)
+    {
+        var otherGroupId = Guid.Parse("a0000000-0000-0000-0000-00000000000f");
+        var firstDeskId = Guid.Parse("d0000000-0000-0000-0000-000000000001");
+        var secondDeskId = Guid.Parse("d0000000-0000-0000-0000-000000000002");
+        var thirdDeskId = Guid.Parse("d0000000-0000-0000-0000-000000000003");
+        var scenario = DeskScenario();
+
+        // One distinct missing key uses SelectById.
+        scenario.Database.ReturnsRow(DeskRow(firstDeskId, Tenant, GroupId));
+        scenario.Database.ReturnsRow(GroupRow("Class A"));
+
+        await using (var session = scenario.Factory.OpenSession())
+        {
+            var desk = (await session.Get<Desk, Guid>(api, firstDeskId))!;
+
+            await Assert.That(desk.Group.IsLoaded).IsFalse();
+            await session.Initialize(api, desk, DeskAssociations.Group);
+            await Assert.That(desk.Group.IsLoaded).IsTrue();
+            await Assert.That(desk.Group.Target.Name).IsEqualTo("Class A");
+            await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+            await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(SelectGroup);
+
+            // Already tracked: zero statements.
+            await session.Initialize(api, desk, DeskAssociations.Group);
+            await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        }
+
+        // Two distinct missing keys (across three owners) deduplicate and use unnest SelectByKeys.
+        var multi = DeskScenario();
+
+        multi.Database.ReturnsRows(
+            DeskRow(firstDeskId, Tenant, GroupId),
+            [
+                [secondDeskId, Tenant, GroupId],
+                [thirdDeskId, Tenant, otherGroupId],
+            ]
+        );
+        multi.Database.ReturnsRows(
+            GroupRow("Class A"),
+            [
+                [Tenant, otherGroupId, "Class B", 2u],
+            ]
+        );
+
+        await using (var session = multi.Factory.OpenSession())
+        {
+            var query = session.Query<Desk>();
+            var desks = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+            await session.Initialize(api, desks, DeskAssociations.Group);
+
+            await Assert.That(multi.Database.Commands).Count().IsEqualTo(2);
+            await Assert
+                .That(multi.Database.Commands[1].Sql)
+                .IsEqualTo(
+                    "SELECT \"tenant_id\", \"id\", \"name\", \"xmin\" FROM \"campus\".\"class_groups\" WHERE (\"tenant_id\", \"id\") IN (SELECT * FROM unnest($1, $2))"
+                );
+            await Assert
+                .That(multi.Database.Commands[1].ParameterText)
+                .IsEqualTo($"Guid[]:{Tenant},{Tenant} | Guid[]:{GroupId},{otherGroupId}");
+            await Assert.That(desks[0].Group.Target.Name).IsEqualTo("Class A");
+            await Assert
+                .That(ReferenceEquals(desks[0].Group.Target, desks[1].Group.Target))
+                .IsTrue();
+            await Assert.That(desks[2].Group.Target.Name).IsEqualTo("Class B");
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFullReferenceToACompositeKeyFetchesWithCriteriaAndGet(SessionApi api)
+    {
+        var firstDeskId = Guid.Parse("d0000000-0000-0000-0000-000000000001");
+        var criteriaScenario = DeskScenario();
+
+        criteriaScenario.Database.ReturnsRow(DeskRow(firstDeskId, Tenant, GroupId));
+        criteriaScenario.Database.ReturnsRow(GroupRow("Class A"));
+
+        await using (var session = criteriaScenario.Factory.OpenSession())
+        {
+            var query = session.Query<Desk>().Fetch(DeskAssociations.Group);
+            var desks = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+            await Assert.That(criteriaScenario.Database.Commands).Count().IsEqualTo(2);
+            await Assert.That(criteriaScenario.Database.Commands[1].Sql).IsEqualTo(SelectGroup);
+            await Assert.That(desks.Single().Group.Target.Name).IsEqualTo("Class A");
+        }
+
+        var getScenario = DeskScenario();
+
+        getScenario.Database.ReturnsRow(DeskRow(firstDeskId, Tenant, GroupId));
+        getScenario.Database.ReturnsRow(GroupRow("Class A"));
+
+        await using (var session = getScenario.Factory.OpenSession())
+        {
+            var desk = (await session.Get(api, firstDeskId, DeskAssociations.Group))!;
+
+            await Assert.That(getScenario.Database.Commands).Count().IsEqualTo(2);
+            await Assert.That(getScenario.Database.Commands[1].Sql).IsEqualTo(SelectGroup);
+            await Assert.That(desk.Group.Target.Name).IsEqualTo("Class A");
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AMissingCompositeTargetThrowsWithoutWritingFieldsOrStagingRows(SessionApi api)
+    {
+        var otherGroupId = Guid.Parse("a0000000-0000-0000-0000-00000000000f");
+        var firstDeskId = Guid.Parse("d0000000-0000-0000-0000-000000000001");
+        var secondDeskId = Guid.Parse("d0000000-0000-0000-0000-000000000002");
+        var scenario = DeskScenario();
+
+        scenario.Database.ReturnsRows(
+            DeskRow(firstDeskId, Tenant, GroupId),
+            [
+                [secondDeskId, Tenant, otherGroupId],
+            ]
+        );
+        scenario.Database.ReturnsRow(GroupRow("Class A"));
+
+        await using var session = scenario.Factory.OpenSession();
+        var query = session.Query<Desk>();
+        var desks = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
         await Assert
-            .That(() =>
-                new SessionScenario(catalog =>
-                {
-                    catalog.Add<
-                        ClassGroupPersistence,
-                        ClassGroup,
-                        ClassGroupKey,
-                        ClassGroupSnapshot
-                    >();
-                    catalog.Add<SeatPersistence, Seat, SeatKey, SeatSnapshot>();
-                    catalog.Add<StaffLinkPersistence, StaffLink, StaffLinkKey, StaffLinkSnapshot>();
-                    catalog.Add<DeskPersistence, Desk, Guid, DeskSnapshot>();
-                })
-            )
-            .ThrowsExactly<InvalidOperationException>()
-            .WithMessageContaining("has a composite key");
+            .That(async () => await session.Initialize(api, desks, DeskAssociations.Group))
+            .Throws<ObjectNotFoundException>();
+
+        await Assert.That(desks[0].Group.IsLoaded).IsFalse();
+        await Assert.That(desks[1].Group.IsLoaded).IsFalse();
+
+        // Confirm staging was dropped: initializing desk 0 must send a SELECT instead of hitting the identity map.
+        scenario.Database.ReturnsRow(GroupRow("Class A"));
+        await session.Initialize(api, desks[0], DeskAssociations.Group);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
+        await Assert.That(desks[0].Group.Target.Name).IsEqualTo("Class A");
+    }
 
     [Test]
     [Arguments(SessionApi.Sync)]
@@ -303,6 +427,19 @@ public sealed class CompositeAssociationSessionTests
             catalog.Add<StaffLinkPersistence, StaffLink, StaffLinkKey, StaffLinkSnapshot>();
             catalog.Add<NotePersistence, Note, Guid, NoteSnapshot>();
         });
+
+    private static SessionScenario DeskScenario() =>
+        new(catalog =>
+        {
+            catalog.Add<ClassGroupPersistence, ClassGroup, ClassGroupKey, ClassGroupSnapshot>();
+            catalog.Add<SubjectPersistence, Subject, SubjectKey, SubjectSnapshot>();
+            catalog.Add<SeatPersistence, Seat, SeatKey, SeatSnapshot>();
+            catalog.Add<StaffLinkPersistence, StaffLink, StaffLinkKey, StaffLinkSnapshot>();
+            catalog.Add<DeskPersistence, Desk, Guid, DeskSnapshot>();
+        });
+
+    private static (string Name, object? Value)[] DeskRow(Guid id, Guid tenant, Guid groupId) =>
+        [("id", id), ("group_tenant_id", tenant), ("group_id", groupId)];
 
     private static (string Name, object? Value)[] SeatRow(Guid id, string label, string? subject) =>
         [
