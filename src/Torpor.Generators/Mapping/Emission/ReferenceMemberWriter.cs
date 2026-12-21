@@ -129,6 +129,8 @@ internal sealed class ReferenceMemberWriter(
 
     public string SnapshotValue() => $"{Accessor(ReferenceKey)}(entity)";
 
+    public string? SnapshotChanged(string snapshot) => null;
+
     public string Edge() =>
         IsKeyOnly
             ? $"{TorporRuntime.ManyToOneEdge}.KeyOnly(typeof({Reference.TargetType}), {KeyColumnsExpression()})"

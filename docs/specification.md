@@ -132,13 +132,14 @@ Property(profile => profile.Settings).Column("settings").AsJsonb(AppJsonContext.
   generator reads it from syntax and never runs it.
 - A nullable member maps SQL NULL to null. The JSON `null` in a column is refused, naming the
   column (the document type in a projection); malformed JSON throws `JsonException`.
-- Documents may be mutable. The snapshot of a document is its serialized text, so an edit inside a
-  loaded document is written, and a reverted edit is not. Cost: one serialization per document at
-  each load, each flush check and each write; equality is equality of the serializer's output, not
-  PostgreSQL's canonical JSON (a `[JsonIgnore]` member is not part of the document). A full refresh
-  (`EntityRefresh.Full`) takes the row's document and recaptures its snapshot. A JSON property the
-  document type does not declare is dropped when the document is written back; keep such
-  properties with `[JsonExtensionData]`.
+- Documents may be mutable. The snapshot of a document keeps its serialized UTF-8 bytes in
+  `JsonbSnapshot`, so an edit inside a loaded document is written, and a reverted edit is not.
+  Clean dirty checks use a pooled per-thread writer (`0 B` allocated up to 64 KiB), while still
+  serializing at load, dirty check, and write; equality is byte-for-byte UTF-8 equality of the
+  serializer's output, not PostgreSQL's canonical JSON (a `[JsonIgnore]` member is not part of the
+  document). A full refresh (`EntityRefresh.Full`) takes the row's document and recaptures its
+  snapshot. A JSON property the document type does not declare is dropped when the document is
+  written back; keep such properties with `[JsonExtensionData]`.
 - A DTO projection reads a registered document type, and a native SQL hole binds one as `jsonb`
   (`canvas @> {document}`), through the registry the generated `AddTo` fills. Two different
   metadata instances for one document type make it ambiguous there, naming both contexts.
@@ -722,9 +723,10 @@ corresponding feature is implemented.
      distinct. A non-nullable member rejects SQL `NULL` at hydration, every member rejects the JSON
      `null` naming the column (the document type in a projection), and a nullable one maps SQL
      `NULL` to `null`.
-   - **Dirty checking.** The snapshot is the serialized text, compared ordinally at flush, so an
-     in-place edit is written and a reverted one is not. Avoiding the serialization at every flush
-     is issue #97.
+   - **Dirty checking.** The snapshot keeps the serialized UTF-8 bytes in `JsonbSnapshot`,
+     compared byte-for-byte at flush via a pooled per-thread writer (`0 B` allocated up to 64 KiB),
+     so an in-place edit is written and a reverted one is not. Avoiding serialization itself at
+     every flush is outside #97 and remains open if ever needed.
    - **Use cases:**
      - collections of value objects instead of a child table;
      - polymorphism via `[JsonDerivedType]`;

@@ -93,13 +93,14 @@ public sealed class ReadOnlyAllocationTests
         var tracked = Smallest(() => ListMemos(readOnly: false));
         var readOnly = Smallest(() => ListMemos(readOnly: true));
 
-        // A tracked read serializes each document into a new string of the snapshot, besides the
-        // snapshot slot itself; a read-only read does neither.
-        var texts = Rows * StringBytes(MemoRowSet.Document.Length);
+        // A tracked read serializes each document into a UTF-8 byte array of the snapshot, besides
+        // the snapshot slot itself; a read-only read does neither.
+        var snapshots =
+            Rows * (Utf8ArrayBytes(MemoRowSet.Document) + Unsafe.SizeOf<MemoSnapshot>());
 
         await Assert
             .That(tracked - readOnly)
-            .IsGreaterThanOrEqualTo(texts + (Rows * Unsafe.SizeOf<MemoSnapshot>()))
+            .IsGreaterThanOrEqualTo(snapshots)
             .Because(
                 $"a read-only read of {Rows} memos allocated {readOnly} B against {tracked} B tracked"
             );
@@ -213,8 +214,9 @@ public sealed class ReadOnlyAllocationTests
         }
     }
 
-    /// <summary>The bytes of a string of <paramref name="length"/> characters on a 64-bit runtime.</summary>
-    private static int StringBytes(int length) => (22 + (2 * length) + 7) & ~7;
+    /// <summary>The bytes of the UTF-8 <c>byte[]</c> snapshot on a 64-bit runtime.</summary>
+    private static int Utf8ArrayBytes(string text) =>
+        (24 + System.Text.Encoding.UTF8.GetByteCount(text) + 7) & ~7;
 
     private static long Smallest(Func<long> run)
     {

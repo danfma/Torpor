@@ -244,38 +244,67 @@ public sealed class JsonbMappingTests
     }
 
     [Test]
-    public async Task ADocumentsSnapshotIsItsSerializedTextNotTheDocument()
+    public async Task ADocumentsSnapshotIsItsCapturedUtf8BytesNotTheDocument()
     {
         var persistence = PersistenceOf(AllKinds);
         var snapshot = Between(persistence, "struct ProfileSnapshot", "class ProfilePersistence");
 
-        await Assert.That(snapshot).Contains("public string? Preferences { get; }");
-        await Assert.That(snapshot).Contains("public string? Draft { get; }");
-        await Assert.That(snapshot).Contains("public string? Pin { get; }");
-        await Assert.That(snapshot).Contains("public string? LastPin { get; }");
+        await Assert
+            .That(snapshot)
+            .Contains("public global::Torpor.Conversion.JsonbSnapshot Preferences { get; }");
+        await Assert
+            .That(snapshot)
+            .Contains("public global::Torpor.Conversion.JsonbSnapshot Draft { get; }");
+        await Assert
+            .That(snapshot)
+            .Contains("public global::Torpor.Conversion.JsonbSnapshot Pin { get; }");
+        await Assert
+            .That(snapshot)
+            .Contains("public global::Torpor.Conversion.JsonbSnapshot LastPin { get; }");
         await Assert.That(snapshot).DoesNotContain("global::Shop.Preferences Preferences");
 
         var capture = Between(persistence, ".Capture(", ".IdOf(");
 
         await Assert
             .That(capture)
-            .Contains("JsonbDocuments.SerializeOrNull(Accessors.Draft(entity)");
-        await Assert.That(capture).Contains("JsonbDocuments.Serialize(Accessors.Pin(entity)");
+            .Contains("JsonbDocuments.CaptureOrNull(Accessors.Preferences(entity)");
+        await Assert.That(capture).Contains("JsonbDocuments.CaptureOrNull(Accessors.Draft(entity)");
+        await Assert.That(capture).Contains("JsonbDocuments.Capture(Accessors.Pin(entity)");
+        await Assert
+            .That(capture)
+            .Contains("JsonbDocuments.CaptureOrNull(Accessors.LastPin(entity)");
     }
 
     [Test]
-    public async Task TheDirtyCheckComparesTheSerializedTextOrdinally()
+    public async Task TheDirtyCheckComparesTheCapturedUtf8Bytes()
     {
         var changes = Between(PersistenceOf(AllKinds), ".Changes(", ".BindId(");
 
         await Assert
             .That(changes)
             .Contains(
-                "!global::System.Collections.Generic.EqualityComparer<string?>.Default.Equals("
-                    + "global::Torpor.Conversion.JsonbDocuments.SerializeOrNull(Accessors.Draft(entity), "
+                "!global::Torpor.Conversion.JsonbDocuments.MatchesOrNull("
+                    + "Accessors.Preferences(entity), "
             );
-
+        await Assert
+            .That(changes)
+            .Contains(
+                "!global::Torpor.Conversion.JsonbDocuments.MatchesOrNull("
+                    + "Accessors.Draft(entity), "
+            );
+        await Assert
+            .That(changes)
+            .Contains("!global::Torpor.Conversion.JsonbDocuments.Matches(Accessors.Pin(entity), ");
+        await Assert
+            .That(changes)
+            .Contains(
+                "!global::Torpor.Conversion.JsonbDocuments.MatchesOrNull("
+                    + "Accessors.LastPin(entity), "
+            );
         await Assert.That(changes).DoesNotContain("EqualityComparer<global::Shop.Preferences");
+        await Assert
+            .That(changes)
+            .DoesNotContain("EqualityComparer<global::Torpor.Conversion.JsonbSnapshot");
     }
 
     [Test]

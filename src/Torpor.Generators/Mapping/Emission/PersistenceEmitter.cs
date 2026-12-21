@@ -1501,9 +1501,16 @@ internal sealed class PersistenceEmitter
 
     private static string Changed(MemberEmission member)
     {
+        var snapshot = $"snapshot.{member.Map.Name}";
+
+        if (member.Writer.SnapshotChanged(snapshot) is { } changed)
+        {
+            return changed;
+        }
+
         var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.Map.SnapshotType}>.Default";
 
-        return $"!{comparer}.Equals({member.Writer.SnapshotValue()}, snapshot.{member.Map.Name})";
+        return $"!{comparer}.Equals({member.Writer.SnapshotValue()}, {snapshot})";
     }
 
     private static string Parameter(MemberMap member) =>

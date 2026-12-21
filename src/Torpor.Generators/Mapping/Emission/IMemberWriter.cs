@@ -37,6 +37,13 @@ internal interface IMemberWriter
     /// </summary>
     string SnapshotValue();
 
+    /// <summary>
+    /// The expression, over the local <c>entity</c>, that evaluates whether the member changed
+    /// relative to <paramref name="snapshot"/>, or null to use the default equality comparer on
+    /// <see cref="SnapshotValue"/>.
+    /// </summary>
+    string? SnapshotChanged(string snapshot);
+
     void WriteVerification(CodeWriter code);
 
     void WriteAccessors(CodeWriter code);

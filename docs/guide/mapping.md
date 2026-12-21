@@ -141,9 +141,9 @@ Property(dossier => dossier.Frame).AsJsonb(DocumentsJsonContext.Default.Geometry
 
 - A nullable member (`Canvas? Draft`) takes the metadata of the non-nullable type. SQL NULL is
   `null`; a JSON `null` in the column is refused.
-- A document may be mutable. Its snapshot is its serialized text, so an edit inside a loaded
-  document is written at the next flush. That costs one serialization per document at each load,
-  each dirty check and each write.
+- A document may be mutable. Its snapshot keeps serialized UTF-8 bytes in `JsonbSnapshot`, so an
+  edit inside a loaded document is written at the next flush. That still serializes at load, dirty
+  check, and write; dirty checks use a pooled per-thread writer allocating `0 B` up to 64 KiB.
 - A JSON property the type does not declare is dropped when the document is written back. Keep
   such properties with `[JsonExtensionData]`.
 - No `EnableDynamicJson` is needed on the data source.
