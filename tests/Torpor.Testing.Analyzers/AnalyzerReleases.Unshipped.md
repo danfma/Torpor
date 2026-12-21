@@ -5,4 +5,4 @@
 
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
-TORPT0001 | Testing | Warning | Specify CollectionOrdering explicitly on IsEquivalentTo
+TORPT0001 | Testing | Warning | Specify CollectionOrdering explicitly on IsEquivalentTo and IsNotEquivalentTo

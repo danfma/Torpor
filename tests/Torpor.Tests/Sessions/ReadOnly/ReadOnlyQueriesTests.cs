@@ -352,10 +352,10 @@ public sealed class ReadOnlyQueriesTests
         await Assert.That(listed).Count().IsEqualTo(2);
         await Assert.That(listed.All(session.IsReadOnly)).IsTrue();
 
-        // The writable criteria made from the read-only one promotes what it read.
+        // The writable criteria made from the read-only one keeps no OrderBy, so compare as a set.
         var promoted = await writable.List(api);
 
-        await Assert.That(promoted).IsEquivalentTo(listed, CollectionOrdering.Matching);
+        await Assert.That(promoted).IsEquivalentTo(listed, CollectionOrdering.Any);
         await Assert.That(promoted.Any(session.IsReadOnly)).IsFalse();
     }
 

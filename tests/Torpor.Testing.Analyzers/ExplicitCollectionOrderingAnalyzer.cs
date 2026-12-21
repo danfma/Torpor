@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -7,8 +8,9 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Torpor.Testing.Analyzers;
 
 /// <summary>
-/// Requires every TUnit <c>IsEquivalentTo</c> call with a <c>CollectionOrdering</c> parameter to
-/// pass <c>CollectionOrdering.Matching</c> or <c>CollectionOrdering.Any</c> explicitly.
+/// Requires every TUnit <c>IsEquivalentTo</c> or <c>IsNotEquivalentTo</c> call with a
+/// <c>CollectionOrdering</c> parameter to pass <c>CollectionOrdering.Matching</c> or
+/// <c>CollectionOrdering.Any</c> explicitly (and rejects <c>default</c>).
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
@@ -20,8 +22,8 @@ public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
 
     public static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
-        title: "Specify CollectionOrdering explicitly on IsEquivalentTo",
-        messageFormat: "Pass CollectionOrdering.Matching or CollectionOrdering.Any to 'IsEquivalentTo' so element ordering is explicit",
+        title: "Specify CollectionOrdering explicitly on IsEquivalentTo and IsNotEquivalentTo",
+        messageFormat: "Pass CollectionOrdering.Matching or CollectionOrdering.Any to '{0}' so element ordering is explicit",
         category: "Testing",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true
@@ -60,7 +62,7 @@ public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
         var invocation = (IInvocationOperation)context.Operation;
 
         if (
-            invocation.TargetMethod.Name != "IsEquivalentTo"
+            invocation.TargetMethod.Name is not ("IsEquivalentTo" or "IsNotEquivalentTo")
             || !IsInTUnitAssertions(invocation.TargetMethod.ContainingNamespace)
         )
         {
@@ -79,20 +81,50 @@ public sealed class ExplicitCollectionOrderingAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
-            if (argument.ArgumentKind == ArgumentKind.DefaultValue)
+            if (IsDefaultOrderingArgument(argument))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Rule, DiagnosticLocation(invocation)));
+                context.ReportDiagnostic(
+                    Diagnostic.Create(
+                        Rule,
+                        DiagnosticLocation(invocation),
+                        invocation.TargetMethod.Name
+                    )
+                );
             }
 
             return;
         }
     }
 
+    private static bool IsDefaultOrderingArgument(IArgumentOperation argument)
+    {
+        if (argument.ArgumentKind == ArgumentKind.DefaultValue)
+        {
+            return true;
+        }
+
+        var value = argument.Value;
+
+        while (value is IConversionOperation { IsImplicit: true } conversion)
+        {
+            value = conversion.Operand;
+        }
+
+        return value is IDefaultValueOperation
+            || value.Syntax.IsKind(SyntaxKind.DefaultLiteralExpression);
+    }
+
     private static Location DiagnosticLocation(IInvocationOperation invocation) =>
-        invocation.Syntax
-            is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax memberAccess }
-            ? memberAccess.Name.GetLocation()
-            : invocation.Syntax.GetLocation();
+        invocation.Syntax switch
+        {
+            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax memberAccess } =>
+                memberAccess.Name.GetLocation(),
+            InvocationExpressionSyntax
+            {
+                Expression: MemberBindingExpressionSyntax memberBinding,
+            } => memberBinding.Name.GetLocation(),
+            _ => invocation.Syntax.GetLocation(),
+        };
 
     private static bool IsInTUnitAssertions(INamespaceSymbol? containingNamespace)
     {

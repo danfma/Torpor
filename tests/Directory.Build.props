@@ -3,7 +3,7 @@
 
   <ItemGroup Condition="'$(MSBuildProjectName)' != 'Torpor.Testing.Analyzers'">
     <ProjectReference
-      Include="$(MSBuildThisFileDirectory)Torpor.Testing.Analyzers/Torpor.Testing.Analyzers.csproj"
+      Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'Torpor.Testing.Analyzers', 'Torpor.Testing.Analyzers.csproj'))"
       OutputItemType="Analyzer"
       ReferenceOutputAssembly="false"
     />

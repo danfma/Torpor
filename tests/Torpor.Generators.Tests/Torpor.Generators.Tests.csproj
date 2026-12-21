@@ -28,7 +28,11 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj" />
     <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
-    <ProjectReference Include="..\Torpor.Testing.Analyzers\Torpor.Testing.Analyzers.csproj" />
+    <!-- Dual role: stays OutputItemType="Analyzer" from tests/Directory.Build.props and is also referenced directly by Analyzers/ExplicitCollectionOrderingAnalyzerTests. -->
+    <ProjectReference
+      Update="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'Torpor.Testing.Analyzers', 'Torpor.Testing.Analyzers.csproj'))"
+      ReferenceOutputAssembly="true"
+    />
   </ItemGroup>
 
   <ItemGroup>
