@@ -157,7 +157,10 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         if (fieldState == CollectionFieldState.Untouched)
         {
-            SettlePendingOfReadOnlyOwner(visit.Mode, field);
+            if (visit.Mode == CascadeMode.ReadOnly)
+            {
+                SettlePendingOfReadOnlyOwner(field);
+            }
 
             return;
         }
@@ -209,10 +212,10 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// them since. Nothing is cascaded, linked or refused, because a read-only owner writes
     /// nothing, and a bag with neither pays only these checks.
     /// </summary>
-    private void SettlePendingOfReadOnlyOwner<TChild>(CascadeMode mode, IList<TChild> field)
+    private void SettlePendingOfReadOnlyOwner<TChild>(IList<TChild> field)
         where TChild : class
     {
-        if (mode == CascadeMode.ReadOnly && field is PersistentBag<TChild> bag && bag.NeedsSettling)
+        if (field is PersistentBag<TChild> { NeedsSettling: true } bag)
         {
             Touch(bag);
         }
@@ -402,6 +405,13 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// </summary>
     private void VerifyThenMakeGuardsDue()
     {
+        if (!_recordedOwners)
+        {
+            _trackers.VerifyOwnerLinks();
+
+            return;
+        }
+
         try
         {
             _trackers.VerifyOwnerLinks();
@@ -413,10 +423,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             throw;
         }
 
-        if (_recordedOwners)
-        {
-            MakeGuardsDue();
-        }
+        MakeGuardsDue();
     }
 
     /// <summary>

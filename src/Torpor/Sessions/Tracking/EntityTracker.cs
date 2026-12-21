@@ -1599,6 +1599,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     {
         // This hot loop deliberately stays separate: a write pass visits every live owner and
         // verifies ownership directly, without inspection dispatch per entry.
+        var hasReadOnly = _entries.ReadOnlyCount != 0;
+
         for (var index = 0; index < _entries.Count; index++)
         {
             var state = _entries.StateAt(index);
@@ -1619,7 +1621,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             {
                 EntryState.Removed => CascadeMode.Removed,
                 EntryState.New => CascadeMode.Added,
-                _ => LoadedMode(index),
+                _ => hasReadOnly && _entries.IsReadOnly(index)
+                    ? CascadeMode.ReadOnly
+                    : CascadeMode.Loaded,
             };
 
             VerifyOwnershipThrough(index + 1);
@@ -1647,6 +1651,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     public override PendingWrite NextWrite(WriteKind kind, int start)
     {
+        if (kind == WriteKind.Update)
+        {
+            return NextUpdate(start);
+        }
+
         if (!MayNeed(kind))
         {
             return default;
@@ -1672,6 +1681,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     public override bool HasWrite(WriteKind kind, int start)
     {
+        if (kind == WriteKind.Update)
+        {
+            return FindUpdate(start, out _);
+        }
+
         if (!MayNeed(kind))
         {
             return false;
@@ -1994,9 +2008,83 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         };
 
     /// <summary>
-    /// Decides whether an entry needs a write of a kind, without marking it: the one decision behind
-    /// both <see cref="NextWrite"/> and the lookahead of <see cref="HasWrite"/>, so they cannot
-    /// diverge.
+    /// Finds the next dirty loaded entry without dispatching on write kind or re-reading
+    /// <see cref="EntityEntryTable{TEntity, TId, TSnapshot}.ReadOnlyCount"/> per entry, since a
+    /// clean flush scans only updates.
+    /// </summary>
+    private PendingWrite NextUpdate(int start)
+    {
+        if (!FindUpdate(start, out var write))
+        {
+            return default;
+        }
+
+        ThrowIfIdentifierAltered(write.Index);
+        Mark(write.Index, EntryState.Updating);
+
+        return write;
+    }
+
+    private bool FindUpdate(int start, out PendingWrite write)
+    {
+        var count = _entries.Count;
+
+        if (_entries.ReadOnlyCount == 0)
+        {
+            for (var index = start; index < count; index++)
+            {
+                if (_entries.StateAt(index) != EntryState.Loaded)
+                {
+                    continue;
+                }
+
+                var changes = TPersistence.Changes(
+                    _entries.EntityAt(index),
+                    in _entries.SnapshotAt(index)
+                );
+
+                if (!changes.IsEmpty)
+                {
+                    write = new PendingWrite(this, index, WriteKind.Update, changes);
+
+                    return true;
+                }
+            }
+
+            write = default;
+
+            return false;
+        }
+
+        for (var index = start; index < count; index++)
+        {
+            if (_entries.StateAt(index) != EntryState.Loaded || _entries.IsReadOnly(index))
+            {
+                continue;
+            }
+
+            var changes = TPersistence.Changes(
+                _entries.EntityAt(index),
+                in _entries.SnapshotAt(index)
+            );
+
+            if (!changes.IsEmpty)
+            {
+                write = new PendingWrite(this, index, WriteKind.Update, changes);
+
+                return true;
+            }
+        }
+
+        write = default;
+
+        return false;
+    }
+
+    /// <summary>
+    /// Decides whether an entry needs a write of a non-update kind, without marking it: the one
+    /// decision behind both <see cref="NextWrite"/> and the lookahead of <see cref="HasWrite"/>, so
+    /// they cannot diverge. Updates use <see cref="FindUpdate"/> directly.
     /// </summary>
     private bool NeedsWrite(WriteKind kind, int index, out PendingWrite write)
     {
@@ -2008,15 +2096,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 write = new PendingWrite(this, index, WriteKind.Insert, default);
 
                 return true;
-            case WriteKind.Update when state == EntryState.Loaded && !ReadOnlyAt(index):
-                var changes = TPersistence.Changes(
-                    _entries.EntityAt(index),
-                    in _entries.SnapshotAt(index)
-                );
-
-                write = new PendingWrite(this, index, WriteKind.Update, changes);
-
-                return !changes.IsEmpty;
             case WriteKind.Delete when state == EntryState.Removed:
                 write = new PendingWrite(this, index, WriteKind.Delete, default);
 

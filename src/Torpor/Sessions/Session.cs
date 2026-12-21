@@ -590,9 +590,12 @@ internal sealed class Session
     {
         ThrowIfUnusable();
         _connection.Guard.ThrowIfReading();
-        WriteAll(intoImplicitTransaction: false);
-        _implicitTransaction.Commit();
-        AcceptWrites();
+
+        if (WriteAll(intoImplicitTransaction: false))
+        {
+            _implicitTransaction.Commit();
+            AcceptWrites();
+        }
     }
 
     public async ValueTask FlushAsync(CancellationToken cancellationToken = default)
@@ -601,11 +604,14 @@ internal sealed class Session
         _connection.Guard.ThrowIfReading();
         cancellationToken.ThrowIfCancellationRequested();
 
-        await WriteAllAsync(intoImplicitTransaction: false, cancellationToken)
-            .ConfigureAwait(false);
-
-        await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        AcceptWrites();
+        if (
+            await WriteAllAsync(intoImplicitTransaction: false, cancellationToken)
+                .ConfigureAwait(false)
+        )
+        {
+            await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            AcceptWrites();
+        }
     }
 
     public void Initialize<TElement>(IEnumerable<TElement> collection)
