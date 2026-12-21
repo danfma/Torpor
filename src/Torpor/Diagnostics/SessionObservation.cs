@@ -145,6 +145,8 @@ internal sealed class SessionObservation
             {
                 End(_rows, read: true, inTransaction);
             }
+
+            _countedFlushStatements = 0;
         }
         catch (Exception failure)
         {
@@ -198,6 +200,8 @@ internal sealed class SessionObservation
             {
                 End(affected, read: false, inTransaction);
             }
+
+            _countedFlushStatements = 0;
         }
         catch (Exception failure)
         {
@@ -214,6 +218,8 @@ internal sealed class SessionObservation
         {
             if (!_running || !ReferenceEquals(_batch, batch))
             {
+                _countedFlushStatements = 0;
+
                 return;
             }
 
@@ -672,6 +678,7 @@ internal sealed class SessionObservation
     private void ClearFlush()
     {
         _flushing = false;
+        _countedFlushStatements = 0;
         _flushActivity = null;
         _flushStatements = 0;
     }

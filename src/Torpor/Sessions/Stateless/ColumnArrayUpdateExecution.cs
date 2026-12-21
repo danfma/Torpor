@@ -44,24 +44,34 @@ internal static class ColumnArrayUpdateExecution
         var returnsVersion = source.ReturnsVersion(WriteKind.Update);
         var connection = target.Connection;
 
-        using var command = connection.CreateCommand();
-        using var lease = source.PrepareColumnArrayUpdate(command, arrayBinder, target.Binder);
+        ColumnSliceLease lease = default;
 
-        target.ImplicitTransaction.EnsureStarted();
-        connection.OpenFor(command);
-        connection.BeginStatement(command);
-
-        var reader = TryExecuteReader(target, dataSource, command, source);
-
-        if (reader is null)
+        try
         {
-            return false;
+            using var command = connection.CreateCommand();
+
+            lease = source.PrepareColumnArrayUpdate(command, arrayBinder, target.Binder);
+
+            target.ImplicitTransaction.EnsureStarted();
+            connection.OpenFor(command);
+            connection.BeginStatement(command);
+
+            var reader = TryExecuteReader(target, dataSource, command, source);
+
+            if (reader is null)
+            {
+                return false;
+            }
+
+            target.BeforeSend();
+            ReadAndVerify(connection, command, reader, source, count, returnsVersion);
+
+            return true;
         }
-
-        target.BeforeSend();
-        ReadAndVerify(connection, command, reader, source, count, returnsVersion);
-
-        return true;
+        finally
+        {
+            lease.Dispose();
+        }
     }
 
     public static async ValueTask<bool> TryExecuteAsync(
@@ -75,47 +85,56 @@ internal static class ColumnArrayUpdateExecution
         var count = source.Count;
         var returnsVersion = source.ReturnsVersion(WriteKind.Update);
         var connection = target.Connection;
-        var command = connection.CreateCommand();
+        ColumnSliceLease lease = default;
 
-        await using (command.ConfigureAwait(false))
+        try
         {
-            using var lease = source.PrepareColumnArrayUpdate(command, arrayBinder, target.Binder);
+            var command = connection.CreateCommand();
 
-            await target
-                .ImplicitTransaction.EnsureStartedAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-            await connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
-            connection.BeginStatement(command);
-
-            var reader = await TryExecuteReaderAsync(
-                    target,
-                    dataSource,
-                    command,
-                    source,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-
-            if (reader is null)
+            await using (command.ConfigureAwait(false))
             {
-                return false;
+                lease = source.PrepareColumnArrayUpdate(command, arrayBinder, target.Binder);
+
+                await target
+                    .ImplicitTransaction.EnsureStartedAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                await connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
+                connection.BeginStatement(command);
+
+                var reader = await TryExecuteReaderAsync(
+                        target,
+                        dataSource,
+                        command,
+                        source,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+
+                if (reader is null)
+                {
+                    return false;
+                }
+
+                target.BeforeSend();
+
+                await ReadAndVerifyAsync(
+                        connection,
+                        command,
+                        reader,
+                        source,
+                        count,
+                        returnsVersion,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+
+                return true;
             }
-
-            target.BeforeSend();
-
-            await ReadAndVerifyAsync(
-                    connection,
-                    command,
-                    reader,
-                    source,
-                    count,
-                    returnsVersion,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-
-            return true;
+        }
+        finally
+        {
+            lease.Dispose();
         }
     }
 
@@ -181,6 +200,7 @@ internal static class ColumnArrayUpdateExecution
         var versions = returnsVersion ? ArrayPool<uint>.Shared.Rent(count) : null;
         var matchedCount = 0;
         var missingVersion = false;
+        var hasAnyIndex = false;
 
         matched.AsSpan(0, count).Clear();
 
@@ -208,6 +228,8 @@ internal static class ColumnArrayUpdateExecution
                             continue;
                         }
                     }
+
+                    hasAnyIndex = true;
 
                     if (matched[row.Index] == 0)
                     {
@@ -238,7 +260,15 @@ internal static class ColumnArrayUpdateExecution
             }
 
             connection.EndStatement(matchedCount);
-            VerifyOutcome(source, matched, versions, count, matchedCount, missingVersion);
+            VerifyOutcome(
+                source,
+                matched,
+                versions,
+                count,
+                matchedCount,
+                missingVersion,
+                hasAnyIndex
+            );
         }
         finally
         {
@@ -265,6 +295,7 @@ internal static class ColumnArrayUpdateExecution
         var versions = returnsVersion ? ArrayPool<uint>.Shared.Rent(count) : null;
         var matchedCount = 0;
         var missingVersion = false;
+        var hasAnyIndex = false;
 
         matched.AsSpan(0, count).Clear();
 
@@ -301,6 +332,8 @@ internal static class ColumnArrayUpdateExecution
                         }
                     }
 
+                    hasAnyIndex = true;
+
                     if (matched[row.Index] == 0)
                     {
                         matched[row.Index] = 1;
@@ -330,7 +363,15 @@ internal static class ColumnArrayUpdateExecution
             }
 
             connection.EndStatement(matchedCount);
-            VerifyOutcome(source, matched, versions, count, matchedCount, missingVersion);
+            VerifyOutcome(
+                source,
+                matched,
+                versions,
+                count,
+                matchedCount,
+                missingVersion,
+                hasAnyIndex
+            );
         }
         finally
         {
@@ -423,9 +464,17 @@ internal static class ColumnArrayUpdateExecution
         uint[]? versions,
         int count,
         int matchedCount,
-        bool missingVersion
+        bool missingVersion,
+        bool hasAnyIndex
     )
     {
+        // When FieldCount == 0 there are no ordinals at all, so report the missing version instead
+        // of fabricating a stale failure for input position 0.
+        if (missingVersion && !hasAnyIndex)
+        {
+            throw source.MissingColumnArrayVersion(matchedCount);
+        }
+
         // Attribute stale rows in input order before missing-version checks or returned-version
         // converters, matching BatchWriteChecks.Verify().
         if (matchedCount < count)

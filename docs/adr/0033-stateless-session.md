@@ -11,7 +11,8 @@
   for the owner*), and confirmed two defaults that had no question of their own: `Insert` admits the
   tenant with `AcceptUnset` only (Decision 2) and `Update` of an entity mapped `Mutable(false)` is
   refused (Decision 2, item 8). On 2026-12-17 (`#139`), the owner amended Question 4 and Decision 4
-  as recorded below.
+  as recorded below. On 2026-12-21 (`#142`), Decision 4 was amended again for single-statement
+  `UpdateMultiple` via column arrays and PostgreSQL `unnest`.
 - **Date:** 2026-12-11 (amended 2026-12-17, 2026-12-21)
 - **Issue:** [#89](https://github.com/danfma/torpor/issues/89) (milestone MVP 2, "Session
   usability"), [#139](https://github.com/danfma/torpor/issues/139),
@@ -92,7 +93,9 @@ track, whose lazy associations are not loaded. It leaves three questions for thi
 - whether explicit batching is offered on top of immediate execution;
 - how lazy references behave on detached entities.
 
-What Torpor already has that a stateless session reuses, with no generated-code change:
+What Torpor already had when this ADR was first written, with no generated-code change (slice 8
+`#142` later amended `IEntityPersistence` with `static virtual` `SupportsUpdateSlices` and
+`BindUpdateSlices`):
 
 - **Binding and hydration.** `IEntityPersistence` has every CPU-only piece a stateless write or
   read needs: `ReadId` and `Hydrate`, `Refresh` (every member but the key, from a row), `IdOf`,
@@ -528,13 +531,16 @@ pending afterwards.
   `ArgumentException` for `Nullable<T>` in `AddSlice`), and `ColumnArrayUpdateStatement.Accept`
   throws `NotSupportedException` for dialects without `IColumnArrayUpdateDialect`. Returning
   `"v"."ord"` matches rows by input position regardless of server return order: out-of-range
-  ordinals throw `InvalidOperationException`, all remaining rows are drained before
-  `EndStatement(matchedCount)` (deduplicating distinct ordinals when `FieldCount >= 1`, or
-  counting rows when `FieldCount == 0`), stale or duplicate-key gaps (`matchedCount < count`) throw
-  `StaleObjectStateException` before missing version columns throw `NoReturnedVersionException`
-  with the received row count, and returned generated versions are read strictly as `uint`
-  (`GetFieldValue<uint>(1)`) into a pooled `uint[]` buffer and verified via `VerifyGeneratedVersion`
-  only after both checks (still before commit). Entities whose updatable, key, or version columns
+  ordinals fail immediately with `InvalidOperationException` (`FailStatement` without draining).
+  Otherwise all remaining rows are drained before `EndStatement(matchedCount)` (deduplicating
+  distinct ordinals when `FieldCount >= 1`, or counting rows when `FieldCount == 0`). If
+  `missingVersion` occurred with zero ordinals (`!hasAnyIndex`), `NoReturnedVersionException` is
+  thrown with the received row count instead of blaming row `0`; otherwise stale or duplicate-key
+  gaps (`matchedCount < count`) throw `StaleObjectStateException` before missing version columns
+  throw `NoReturnedVersionException` with the received row count. Returned generated versions are
+  read strictly as `uint` (`GetFieldValue<uint>(1)`) into a pooled `uint[]` buffer and verified via
+  `VerifyGeneratedVersion` only after both checks (still before commit). Entities whose
+  updatable, key, or version columns
   have provider type `byte`, `byte?`, `sbyte`, `sbyte?`, or an array/collection type (other than
   `byte[]`, while `string` and `jsonb`/enum-converted columns remain eligible) stay on
   `BatchInTransaction`. If `ExecuteReader` or `ExecuteReaderAsync` throws `InvalidCastException` or
@@ -799,11 +805,11 @@ built. Two deviations from the test plan:
   `adonet.batch_size` and `adonet.batch_versioned_data`, which NHibernate needs to batch the updates of
   a versioned entity), and the host's `StatelessWriteVerification` proves, before anything is measured
   and only when a run selects these benchmarks, that every contender commits once and checks the
-  version, writes the same row for an insert, sends `ExpectedUpdates = 1` in both
+  version, writes the same row for an insert, expects `ExpectedUpdates = 1` in both
   `VerifyUpdateAsync` and `VerifyLoadAndUpdateAsync` for Torpor stateless `UpdateMultiple` (amended
-  in `#142`, 2026-12-21), and sends one statement per row for the remaining update contenders and
-  for load, change, and update (the columns of an update differ by API: a stateless session and
-  NHibernate send every updatable one, the tracked session the ones that changed).
+  in `#142`, 2026-12-21), and expects one statement per row for the remaining update contenders in
+  both update and load, change, and update (the columns of an update differ by API: a stateless
+  session and NHibernate send every updatable one, the tracked session the ones that changed).
 - **The update benchmarks are split across two classes.** Instead of measuring load, change, and
   write inside `StatelessUpdateBenchmarks`, that class isolates only the flush/write phase
   (`ISession` opens, loads, and changes its orders before the clock starts, as the stateless
@@ -1484,6 +1490,6 @@ This ADR landed after #87 (the internal messages of `LazyInitializationException
    `ColumnArrayUpdateStatement`, `PostgreSqlDialect` `unnest(...) WITH ORDINALITY ... RETURNING`,
    `IColumnArrayBinder`, `ColumnSliceRentals`, `ColumnSliceLease`, `NpgsqlParameterBinder` slice
    binding, `IEntityPersistence` `static virtual` slice members emitted by `PersistenceEmitter`,
-   `ColumnArrayUpdateExecution` with per-`DbDataSource` fallback memoization and
+   `ColumnArrayUpdateExecution` with per-entity, per-`DbDataSource` fallback memoization and
    `SessionObservation.Cancel()`, `StatelessWriteVerification` `ExpectedUpdates = 1`, unit tests,
    allocation pin, and PG 18 JIT/AOT scenarios.

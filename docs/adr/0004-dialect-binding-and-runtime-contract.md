@@ -35,14 +35,19 @@
 - **Amended by [ADR-0033](0033-stateless-session.md), Decision 4 (`#142`, 2026-12-21):**
   adds optional `IColumnArrayUpdateDialect` (`Torpor.Sql.Syntax`), `ColumnArrayUpdateColumn`,
   `ColumnArrayUpdateStatement` (`Accept` throws `NotSupportedException` when the dialect does not
-  implement `IColumnArrayUpdateDialect`), `IColumnArrayBinder`, `ColumnSliceLease`,
-  `ColumnSliceRentals` (`Torpor.Sql.Binding`; `[EditorBrowsable(EditorBrowsableState.Never)]`,
-  single-owner, non-copyable), and `static virtual` `SupportsUpdateSlices` / `BindUpdateSlices` on
-  `IEntityPersistence` (defaults return `false` / throw `NotSupportedException`; the generator
-  tracks eligibility via internal `SupportsColumnSlice`). `NpgsqlParameterBinder` throws
-  `NotSupportedException` for `byte`/`sbyte` in `AddSlice`/`AddNullableValueSlice` and
-  `ArgumentException` for `Nullable<T>` in `AddSlice`. `ISqlDialect` and `IParameterBinder` stay
-  unchanged so existing dialects, binders, and custom persistences continue to compile.
+  implement `IColumnArrayUpdateDialect`; factories throw `ArgumentException` for default/duplicate/
+  conflicting arguments), `IColumnArrayBinder`, `ColumnSliceLease`, and `ColumnSliceRentals`
+  (`Torpor.Sql.Binding`; `ColumnSliceLease` and `ColumnSliceRentals` carry
+  `[EditorBrowsable(EditorBrowsableState.Never)]` and are regular structs whose single-owner,
+  non-copyable contract is enforced by caller discipline, throwing `ArgumentOutOfRangeException` /
+  `InvalidOperationException` on bad counts or exhausted slots), and `static virtual`
+  `SupportsUpdateSlices` / `BindUpdateSlices` on `IEntityPersistence` (defaults return `false` /
+  throw `NotSupportedException`; the generator tracks eligibility via internal
+  `SupportsColumnSlice`). `NpgsqlParameterBinder` throws `ArgumentNullException` for null
+  parameters or backing arrays, `ArgumentException` for non-Npgsql collections or `Nullable<T>` in
+  `AddSlice`, and `NotSupportedException` for `byte`/`sbyte` in `AddSlice`/`AddNullableValueSlice`.
+  `ISqlDialect` and `IParameterBinder` stay unchanged so existing dialects, binders, and custom
+  persistences continue to compile.
 - **Risks addressed:** specification §7 risks 11 and 12; risk 13 only as a constraint (no lazy
   loading here)
 - **Closes ADR-0002 open items:** the provisional read path, NULL and converters, the

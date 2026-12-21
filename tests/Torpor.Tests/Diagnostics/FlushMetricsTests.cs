@@ -136,6 +136,14 @@ public sealed class FlushMetricsTests
     public async Task SessionObservationCancelReversesCountEvenAfterAnAbandonedStatement()
     {
         using var meter = new MeasurementCapture();
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == TorporDiagnostics.ActivitySourceName,
+            Sample = (ref _) => System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
+        };
+
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+
         var observation = new SessionObservation(StatementObserver.Off);
         var driver = new Torpor.Tests.Sessions.Fakes.ScriptedDriver { SupportsBatches = true };
         using var connection = new Torpor.Tests.Sessions.Fakes.ScriptedConnection(driver);

@@ -311,6 +311,30 @@ public sealed class StatelessUnnestUpdateTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task ZeroColumnReturnedReaderWithFewerRowsReportsMissingVersionNotStale(
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+        world.Driver.ReaderFor = _ => new ZeroColumnReader(1);
+
+        await using var session = world.Open();
+        var totes = new[]
+        {
+            new Tote(1, "one") { RowVersion = 1 },
+            new Tote(2, "two") { RowVersion = 2 },
+        };
+
+        var failure = await Assert
+            .That(async () => await session.UpdateMultiple(api, totes))
+            .Throws<NoReturnedVersionException>();
+
+        await Assert.That(failure!.Message).Contains("affected rows: 1");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task OutOfOrderGeneratedVersionsAreWrittenBackToMatchingInputRows(SessionApi api)
     {
         var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);

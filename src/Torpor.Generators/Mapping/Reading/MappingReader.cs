@@ -2641,7 +2641,7 @@ internal sealed class MappingReader
     )
     {
         var valueType = ColumnValueType.Of(target.FieldType);
-        var (providerIsReference, supportsUnnestSlice) = SliceCapabilitiesOf(
+        var (providerIsReference, supportsColumnSlice) = SliceCapabilitiesOf(
             target.FieldType,
             settings
         );
@@ -2661,7 +2661,7 @@ internal sealed class MappingReader
             settings.ProviderIsText
                 ?? ReadValueType(target.FieldType).SpecialType == SpecialType.System_String,
             providerIsReference,
-            supportsUnnestSlice
+            supportsColumnSlice
         );
     }
 
@@ -2699,7 +2699,7 @@ internal sealed class MappingReader
 
         if (type is IArrayTypeSymbol array)
         {
-            return array.ElementType.SpecialType == SpecialType.System_Byte;
+            return array.IsSZArray && array.ElementType.SpecialType == SpecialType.System_Byte;
         }
 
         if (type.SpecialType == SpecialType.System_String)
