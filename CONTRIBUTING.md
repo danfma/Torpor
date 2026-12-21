@@ -118,7 +118,9 @@ Causes of exit code `1`:
   (packages, `dotnet-install.sh` SHA-256 check, .NET, Docker);
 - starting or polling the run (five failed polls in a row), `--ttl` deadline reached (after
   attempting to pull partial logs), packaging, downloading, or safely unpacking the archive, or
-  an unreadable exit file.
+  an unreadable exit file;
+- with `--reuse`: lock root/directory errors, waking or inspecting the sandbox, reading or writing
+  `~/.torpor-reuse-owner`, checking `~/run.pid`, re-checking TTL, or cleaning prior run state.
 
 ### Pinned sandbox and test dependencies
 
