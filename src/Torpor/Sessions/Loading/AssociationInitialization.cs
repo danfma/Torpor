@@ -27,6 +27,15 @@ internal sealed class AssociationInitialization<TEntity>(
 
         return true;
     }
+
+    public bool ElementCollection<TElement>(
+        ElementCollectionAssociation<TEntity, TElement> association
+    )
+    {
+        session.Initialize(association.CollectionOf(entity, associations));
+
+        return true;
+    }
 }
 
 /// <summary>The asynchronous initializer of a tracked owner's association.</summary>
@@ -44,4 +53,8 @@ internal sealed class AsyncAssociationInitialization<TEntity>(
 
     public ValueTask ManyToOne<TTarget>(ManyToOneAssociation<TEntity, TTarget> association)
         where TTarget : class => session.InitializeAsync(entity, association, cancellationToken);
+
+    public ValueTask ElementCollection<TElement>(
+        ElementCollectionAssociation<TEntity, TElement> association
+    ) => session.InitializeAsync(association.CollectionOf(entity, associations), cancellationToken);
 }

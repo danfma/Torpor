@@ -18,4 +18,8 @@ internal sealed class AssociationFetch<TEntity>(AssociationLoadScope scope, Read
     public FetchedAssociation ManyToOne<TTarget>(ManyToOneAssociation<TEntity, TTarget> association)
         where TTarget : class =>
         association.FieldOf(scope.Associations).Accept(new ReferenceFetches(scope, mode));
+
+    public FetchedAssociation ElementCollection<TElement>(
+        ElementCollectionAssociation<TEntity, TElement> association
+    ) => scope.Loaders.FetchElement<TElement>(association.Index);
 }

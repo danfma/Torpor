@@ -114,4 +114,26 @@ internal sealed class EntityEviction : ICollectionVisitor
             }
         }
     }
+
+    public void VisitElement<TElement, TOwnerId>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TElement> field,
+        TOwnerId ownerId
+    )
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        if (field is not PersistentElementBag<TElement> bag)
+        {
+            return;
+        }
+
+        if (
+            visit.Loaders is IElementCollectionLoaders elementLoaders
+            && elementLoaders.HoldsElement(index, bag.Loader)
+        )
+        {
+            bag.Detach();
+        }
+    }
 }

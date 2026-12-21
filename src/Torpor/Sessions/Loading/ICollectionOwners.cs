@@ -30,4 +30,14 @@ internal interface ICollectionOwners
         List<object> owners
     )
         where TChild : class;
+
+    /// <summary>Collects tracked owners whose element collection bag for <paramref name="edge"/> is uninitialized.</summary>
+    int CollectElements<TElement>(
+        ElementCollectionEdge edge,
+        ElementCollectionLoader<TElement> loader,
+        object touched,
+        int mark,
+        int limit,
+        List<object> owners
+    );
 }

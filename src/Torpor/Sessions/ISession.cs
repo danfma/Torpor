@@ -654,11 +654,10 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </exception>
     /// <exception cref="LazyInitializationException">The session is disposed and the collection is not loaded, as reading it would throw.</exception>
     /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
-    void Initialize<TElement>(IEnumerable<TElement> collection)
-        where TElement : class;
+    void Initialize<TElement>(IEnumerable<TElement> collection);
 
     /// <summary>Loads a lazy collection asynchronously; see <see cref="Initialize{TElement}(IEnumerable{TElement})"/>.</summary>
-    /// <typeparam name="TElement">The member entity.</typeparam>
+    /// <typeparam name="TElement">The member entity or element value.</typeparam>
     /// <param name="collection">The collection of an entity this session loaded.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>
@@ -673,8 +672,7 @@ public interface ISession : IDisposable, IAsyncDisposable
     ValueTask InitializeAsync<TElement>(
         IEnumerable<TElement> collection,
         CancellationToken cancellationToken = default
-    )
-        where TElement : class;
+    );
 
     /// <summary>
     /// Loads an association of an entity now (ADR-0022, Decision 4): the target of a many-to-one

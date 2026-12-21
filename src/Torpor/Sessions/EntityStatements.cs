@@ -51,7 +51,8 @@ internal sealed class EntityStatements
         PlaceholderStyle placeholders,
         ReadOnlySpan<ChildSelection> collections = default,
         OwnerKeyEdge? ownerKey = null,
-        IReadOnlyList<ColumnDefinition>? columnDefinitions = null
+        IReadOnlyList<ColumnDefinition>? columnDefinitions = null,
+        ReadOnlySpan<ElementTable> elementTables = default
     )
     {
         OwnerKey = ownerKey;
@@ -69,6 +70,11 @@ internal sealed class EntityStatements
         Delete = _renderer.Render(_syntax.Delete());
         CollectionSelects = RenderCollections(collections, array: false);
         CollectionArraySelects = RenderCollections(collections, array: true);
+        ElementTables = elementTables.IsEmpty ? [] : elementTables.ToArray();
+        ElementSelects = RenderElementSelects(ElementTables, array: false);
+        ElementArraySelects = RenderElementSelects(ElementTables, array: true);
+        ElementDeletes = RenderElementDeletes(ElementTables);
+        ElementInserts = RenderElementInserts(ElementTables);
     }
 
     /// <summary>
@@ -111,6 +117,21 @@ internal sealed class EntityStatements
     /// declaration order: the array is the first parameter, the tenant (if any) the second.
     /// </summary>
     public string[] CollectionArraySelects { get; }
+
+    /// <summary>Gets the resolved element collection tables of the entity, in declaration order.</summary>
+    internal ElementTable[] ElementTables { get; }
+
+    /// <summary>Gets the single-owner element collection selects, in declaration order.</summary>
+    public string[] ElementSelects { get; }
+
+    /// <summary>Gets the array-keyed element collection selects, in declaration order.</summary>
+    public string[] ElementArraySelects { get; }
+
+    /// <summary>Gets the set-based element collection delete statements, in declaration order.</summary>
+    public string[] ElementDeletes { get; }
+
+    /// <summary>Gets the element collection insert statements, in declaration order.</summary>
+    public string[] ElementInserts { get; }
 
     /// <summary>Gets the <c>UPDATE</c> that sets exactly the changed columns, cached while the cache has room.</summary>
     /// <param name="changes">The changed columns; never empty for an unversioned shape and never a key column.</param>
@@ -247,6 +268,73 @@ internal sealed class EntityStatements
         }
 
         return selects;
+    }
+
+    private string[] RenderElementSelects(ElementTable[] tables, bool array)
+    {
+        if (tables.Length == 0)
+        {
+            return [];
+        }
+
+        var selects = new string[tables.Length];
+
+        for (var index = 0; index < tables.Length; index++)
+        {
+            var table = tables[index];
+
+            if (
+                array
+                && _keyValueTypes is not null
+                && table.ForeignKey.Count != _keyValueTypes.Length
+            )
+            {
+                throw new ArgumentException(
+                    $"Element collection foreign key has {table.ForeignKey.Count} column(s), but the owner key has {_keyValueTypes.Length}.",
+                    nameof(tables)
+                );
+            }
+
+            selects[index] = _renderer.Render(
+                array ? table.SelectByOwnersIn(_keyValueTypes) : table.SelectByOwner()
+            );
+        }
+
+        return selects;
+    }
+
+    private string[] RenderElementDeletes(ElementTable[] tables)
+    {
+        if (tables.Length == 0)
+        {
+            return [];
+        }
+
+        var deletes = new string[tables.Length];
+
+        for (var index = 0; index < tables.Length; index++)
+        {
+            deletes[index] = _renderer.Render(tables[index].DeleteByOwner());
+        }
+
+        return deletes;
+    }
+
+    private string[] RenderElementInserts(ElementTable[] tables)
+    {
+        if (tables.Length == 0)
+        {
+            return [];
+        }
+
+        var inserts = new string[tables.Length];
+
+        for (var index = 0; index < tables.Length; index++)
+        {
+            inserts[index] = _renderer.Render(tables[index].Insert());
+        }
+
+        return inserts;
     }
 
     private static ColumnSet UpdatableColumnsOf(EntityShape shape)

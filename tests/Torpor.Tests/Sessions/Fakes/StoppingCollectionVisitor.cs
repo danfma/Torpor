@@ -27,6 +27,14 @@ internal sealed class StoppingCollectionVisitor(bool stopsAfterFirst = true) : I
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId> => Owners++;
 
+    public void VisitElement<TElement, TOwnerId>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TElement> field,
+        TOwnerId ownerId
+    )
+        where TOwnerId : notnull, IEquatable<TOwnerId> => Owners++;
+
     public static void AddNewOwner(ISession session) => session.Add(NewOwner());
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]

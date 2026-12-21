@@ -42,4 +42,21 @@ internal sealed class CollectionBaseline : ICollectionVisitor
             bag.Rebaseline();
         }
     }
+
+    public void VisitElement<TElement, TOwnerId>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TElement> field,
+        TOwnerId ownerId
+    )
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        if (
+            field is PersistentElementBag<TElement> bag
+            && !PersistentElementBag<TElement>.IsShared(bag, visit.Owner)
+        )
+        {
+            bag.Rebaseline();
+        }
+    }
 }

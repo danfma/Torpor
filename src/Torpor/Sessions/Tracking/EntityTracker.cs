@@ -178,6 +178,15 @@ internal abstract class EntityTracker : WriteSource, ICollectionOwnership
 
     /// <summary>Returns every entry the failed flush wrote to the state it had before.</summary>
     public abstract void RejectWrites();
+
+    /// <summary>Clears staged element collection writes before a cascade round (ADR-0036).</summary>
+    public virtual void ResetElementWrites() { }
+
+    /// <summary>Settles touched element collection bags after a successful flush (ADR-0036).</summary>
+    public virtual void AcceptElementWrites() { }
+
+    /// <summary>Clears staged element collection writes after a failed flush or clear (ADR-0036).</summary>
+    public virtual void RejectElementWrites() { }
 }
 
 /// <summary>The per-session state of one entity type, as <c>Add</c> sees it.</summary>
@@ -642,7 +651,8 @@ internal abstract class EntityTracker<TEntity, TId>
 /// </summary>
 internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
     : EntityTracker<TEntity, TId>,
-        ICollectionOwners
+        ICollectionOwners,
+        IElementWriteHost
     where TEntity : class
     where TId : notnull, IEquatable<TId>
     where TSnapshot : struct
@@ -688,6 +698,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         if (loaders.HasCollections)
         {
             loaders.BindOwners(this);
+        }
+
+        if (TPersistence.Associations.HasElementCollections)
+        {
+            loaders.AttachElementWrites(new ElementCollectionWriteSource(this));
         }
 
         if (TPersistence.Shape.IsTenantScoped != ownership.HasTenantPredicate)
@@ -1635,9 +1650,42 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             };
 
             VerifyOwnershipThrough(index + 1);
-            TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
+            TPersistence.CascadeCollections(
+                entity,
+                new CollectionCascade(pass, entity, mode, _loaders, index, _loaders.ElementWrites)
+            );
         }
     }
+
+    public override void ResetElementWrites() => _loaders.ElementWrites?.Reset();
+
+    public override void AcceptElementWrites() => _loaders.ElementWrites?.AcceptWrites();
+
+    public override void RejectElementWrites() => _loaders.ElementWrites?.RejectWrites();
+
+    EntityAssociations IElementWriteHost.Associations => TPersistence.Associations;
+
+    EntityStatements IElementWriteHost.Statements => _statements;
+
+    ICollectionOwnerKey IElementWriteHost.OwnerKey => _loaders.ElementOwnerKey!;
+
+    bool IElementWriteHost.IsRemovedAt(int entryIndex) => IsRemoved(_entries.StateAt(entryIndex));
+
+    bool IElementWriteHost.IsReadOnlyAt(int entryIndex) => ReadOnlyAt(entryIndex);
+
+    void IElementWriteHost.ThrowIfIdentifierAltered(int entryIndex) =>
+        ThrowIfIdentifierAltered(entryIndex);
+
+    void IElementWriteHost.EnsureOwnership(int entryIndex) =>
+        _ownership.Ensure(
+            _entries.EntityAt(entryIndex),
+            TenantAssignment.Verify,
+            TenantOperations.WriteBinding
+        );
+
+    void IElementWriteHost.BindTenant(ParameterSink sink) => _ownership.Bind(sink);
+
+    object IElementWriteHost.EntityAt(int entryIndex) => _entries.EntityAt(entryIndex);
 
     public override bool MarkVersionDue(object owner)
     {
@@ -1662,6 +1710,13 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         if (kind == WriteKind.Update)
         {
             return NextUpdate(start);
+        }
+
+        if (kind is WriteKind.ElementDelete or WriteKind.ElementInsert)
+        {
+            return _loaders.ElementWrites is { } elements
+                ? elements.NextWrite(kind, start)
+                : default;
         }
 
         if (!MayNeed(kind))
@@ -1692,6 +1747,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         if (kind == WriteKind.Update)
         {
             return FindUpdate(start, out _);
+        }
+
+        if (kind is WriteKind.ElementDelete or WriteKind.ElementInsert)
+        {
+            return _loaders.ElementWrites is { } elements && elements.HasWrite(kind, start);
         }
 
         if (!MayNeed(kind))
@@ -1849,7 +1909,22 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
                     break;
                 case EntryState.Deleting:
-                    queuedRows?.RemoveEvicted(_entries.EntityAt(index));
+                    var deleted = _entries.EntityAt(index);
+
+                    if (TPersistence.Associations.HasElementCollections)
+                    {
+                        TPersistence.CascadeCollections(
+                            deleted,
+                            new CollectionCascade(
+                                ElementBagDetacher.Instance,
+                                deleted,
+                                CascadeMode.Loaded,
+                                _loaders
+                            )
+                        );
+                    }
+
+                    queuedRows?.RemoveEvicted(deleted);
                     _entries.Forget(index);
                     _links.Clear(index);
                     _pendingWrites--;
@@ -1888,6 +1963,45 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 ReferenceEquals(entity, touched)
                 || !_entries.IdAt(index).Equals(TPersistence.IdOf(entity))
                 || field.Read(entity) is not PersistentBag<TChild> { IsInitialized: false } bag
+                || !ReferenceEquals(bag.Loader, loader)
+                || !ReferenceEquals(bag.Owner, entity)
+                || !_ownership.IsOwned(entity)
+            )
+            {
+                continue;
+            }
+
+            owners.Add(entity);
+        }
+
+        return index;
+    }
+
+    int ICollectionOwners.CollectElements<TElement>(
+        ElementCollectionEdge edge,
+        ElementCollectionLoader<TElement> loader,
+        object touched,
+        int mark,
+        int limit,
+        List<object> owners
+    )
+    {
+        var index = mark;
+
+        for (; index < _entries.Count && owners.Count < limit; index++)
+        {
+            if (_entries.StateAt(index) == EntryState.Gone)
+            {
+                continue;
+            }
+
+            var entity = _entries.EntityAt(index);
+
+            if (
+                ReferenceEquals(entity, touched)
+                || !_entries.IdAt(index).Equals(TPersistence.IdOf(entity))
+                || edge.ReadField(entity)
+                    is not PersistentElementBag<TElement> { IsInitialized: false } bag
                 || !ReferenceEquals(bag.Loader, loader)
                 || !ReferenceEquals(bag.Owner, entity)
                 || !_ownership.IsOwned(entity)
@@ -2012,7 +2126,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             WriteKind.Insert => _entries.NewCount > 0,
             WriteKind.Delete => _entries.RemovedCount > 0,
             WriteKind.VersionOnly => _guards.AnyDue,
-            _ => true,
+            WriteKind.Update => true,
+            _ => false,
         };
 
     /// <summary>
