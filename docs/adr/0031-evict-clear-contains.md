@@ -186,17 +186,19 @@ pending change is discarded, a `Get` reads the current row, and the next flush w
   flush. `QueuedRowRegistry` holds weak handles (`_handles` as a `ConditionalWeakTable` mapping
   each bag to one canonical `WeakReference<IQueuedRowBag>`, `_byChildType` mapping child `Type` to
   weak-handle sets, and `_byOwner` as a `ConditionalWeakTable` mapping owners to weak-handle sets),
-  giving O(1) track/untrack with amortized dead-handle sweeping and zero strong retention of owners
-  or replaced bags. Bags unregister on `Fill`, `Accepted`, `Detach`, `AdoptAdded` (domain-held),
-  `Rebaseline` clearing the last `WithRow`, `RemoveEvictedWithRow` removing the last `WithRow`,
-  `DetachOwnedBy` (called by `Evict` to detach live registered bags), and `Clear` (which detaches
-  all live registered bags and empties every bucket directly before `_trackers.Clear()`).
-  `RemoveEvicted` also runs on accepted `EntryState.Deleting` before `_entries.Forget(index)`, so a
-  flush-deleted member is removed from any live unloaded bag the cascade pass did not settle. No
-  `UntrackOwnedBy`, owner-tracking check, or post-hoc reconciliation is needed. Nothing else in
-  the session refers to an entity: the loaders hold no per-entity state, the owner-guard list is
-  emptied at the end of every flush, and `CollectionCascadePass.Rejected()` leaves `_touched`
-  leftovers until `Accepted()`, `Clear()`, or the next `Begin()`.
+  giving O(1) untrack and O(1) track below `OwnerPruneThreshold` (8) (scanning the owner's bucket
+  at or above that threshold), with amortized dead-handle sweeping and zero strong retention of
+  owners or replaced bags. Bags unregister on `Fill`, `Accepted`, `Detach`, `AdoptAdded`
+  (domain-held), `Rebaseline` clearing the last `WithRow`, `RemoveEvictedWithRow` removing the
+  last `WithRow`, `DetachOwnedBy` (called by `Evict` to detach live registered bags), and `Clear`
+  (which detaches all live registered bags and empties every bucket directly before
+  `_trackers.Clear()`). `RemoveEvicted` also runs on accepted `EntryState.Deleting` before
+  `_entries.Forget(index)`, so a flush-deleted member is removed from any live unloaded bag the
+  cascade pass did not settle. No separate owner-untracking on delete, owner-tracking check, or
+  post-hoc reconciliation is needed. Nothing else in the session refers to an entity: the loaders
+  hold no per-entity state, the owner-guard list is emptied at the end of every flush, and
+  `CollectionCascadePass.Rejected()` leaves `_touched` leftovers until `Accepted()`, `Clear()`,
+  or the next `Begin()`.
 - **The entry table compacts.** An index used to be valid for the whole session; it is now valid
   until the table compacts, which happens only outside a flush and outside a statement: at the end
   of an `Evict`, and at the end of a flush that accepted its writes (a flushed delete leaves an

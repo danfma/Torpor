@@ -91,8 +91,8 @@ public void AddLine(OrderLine line)
   clears snapshot and unwritten count for foreign bags), `Rebound` drops any queued member promoted
   to `WithRow` from the unwritten tail. `Rebaseline` (when modified) refreshes flags (clearing
   `PostBaseline` and recomputing `WithRow`) and tracks or untracks the bag accordingly. Because
-  `QueuedRowRegistry` holds weak handles, no `UntrackOwnedBy`, owner-tracking check, or post-hoc
-  reconciliation is needed. When removal leaves no `PostBaseline` entry and `!_holdsDomainMembers`,
+  `QueuedRowRegistry` holds weak handles, no separate owner-untracking on delete, owner-tracking
+  check, or post-hoc reconciliation is needed. When removal leaves no `PostBaseline` entry and `!_holdsDomainMembers`,
   `modified` returns to `false`; an explicit `Add` of the same instance after eviction queues it
   normally as an untracked addition. On flush settlement without `Persist`, `KeepOnlyUntracked`
   drops `null` entries uniformly with `StillUnwritten` and `WithoutRow`.
