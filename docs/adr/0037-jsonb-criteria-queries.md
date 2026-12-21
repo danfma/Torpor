@@ -224,8 +224,9 @@ members matching `System.Text.Json` serialization rules:
   or wholly `private` properties even with `[JsonInclude]`, so Torpor skips them rather than
   pretending they exist on the wire.
 - **Excluded members:** indexers (`property.IsIndexer`), explicit interface implementations
-  (`ExplicitInterfaceImplementations.Length > 0`), write-only properties (`GetMethod is null`),
-  and `static` members.
+  (`ExplicitInterfaceImplementations.Length > 0`), write-only properties
+  (`GetMethod is null || (GetMethod.DeclaredAccessibility != Public && !hasJsonInclude)`), and
+  `static` members.
 - **Inheritance, `override`, and `new`:** walk base classes (stopping at `object`/value types)
   for inherited serializable members. Deduplicate `override` chains to the most-derived
   declaration. If a `new`-shadowing member and its hidden base member both serialize under the
@@ -261,10 +262,11 @@ For each surviving member:
      `TORP0065`) report `TORP0215`. `[Flags]` enums serialize as comma-separated strings and
      dynamic naming-policy arguments to `JsonStringEnumConverter` cannot be evaluated
      statically — both emit non-blocking `TORP0216` with no typed scalar descriptor.
-   - String-backed enums emit `JsonStringEnumPath<TEntity, TEnum>` (Decision 2), exposing `Eq`,
-     `Ne`, `In`, `Like(string rawPattern)`, `IsNull`, and `IsNotNull` — intentionally **no**
-     `Lt`/`Le`/`Gt`/`Ge` or `Asc`/`Desc` because lexicographic wire order does not match CLR
-     enum declaration order.
+   - String-backed enums emit `JsonStringEnumPath<TEntity, TEnum>` (`where TEnum : struct, Enum`;
+     Decision 2), exposing `Eq`, `Ne`, `In`, `Like(string rawPattern)`, `IsNull`, and
+     `IsNotNull` — intentionally **no** `Lt`/`Le`/`Gt`/`Ge` or `Asc`/`Desc` because
+     lexicographic wire order does not match CLR enum declaration order. Undefined enum values
+     (e.g., `(Status)999`) throw `ArgumentOutOfRangeException` before binding.
 5. **Custom `[JsonConverter(typeof(...))]`:** if a converter (other than the recognized
    `JsonStringEnumConverter` forms above) applies to a member or nested type, its wire shape
    cannot be inferred statically. The generator emits **no** nested path descriptors for that
@@ -297,12 +299,22 @@ For each surviving member:
       (e.g., `Node.Parent` or `Node.Children`), expansion stops, the member still offers
       `IsNull` / `IsNotNull` / `ContainsJson` (and parent `HasKey`), and non-blocking
       `TORP0212` is reported.
-    - To prevent acyclic-DAG class explosion (`4^8 = 65,536` nested classes for diamond DTOs),
-      the generator emits **one sealed descriptor class per distinct CLR object subtype** per
-      `jsonb` column, parameterized at construction by its path prefix (`string[]`). In
-      addition, a hard depth cap (default: `8`) and a total expanded-instance cap (default:
-      `256` descriptor instances per `jsonb` column) bound static initialization work; hitting
-      either emits non-blocking `TORP0212`.
+    - **Bottom-up structural deduplication (strict DAG, zero `.cctor` cycles, no `CS0101`):**
+      emitting one class per CLR subtype alone breaks when the same type appears at different
+      depths (depth `1` vs depth `7`), when the `256`-instance cap truncates a second branch
+      mid-way (leaving non-null fields uninitialized), on mutual cycles across roots
+      (`A -> B -> C -> A` causing cyclic `.cctor` / `TypeInitializationException`), or when
+      two namespaces share a simple name (`Billing.Address` vs `Shipping.Address`, `CS0101`).
+      Instead, expand each path with an ancestor stack (breaking back-edges), depth cap (`8`),
+      and total expanded-instance cap (`256` per `jsonb` column); truncated or cyclic branches
+      simply omit the omitted member fields (zero `null!`) and emit non-blocking `TORP0212`
+      once. Then deduplicate descriptor classes **bottom-up**, keying each emitted `sealed
+      class` by `(columnName, fullyQualifiedClrType, ordered (memberName, emittedChildType))`.
+      Class names are deterministic and collision-free (column name + sanitized
+      fully-qualified CLR type name + ordinal suffix when multiple structural shapes exist,
+      never matching any root field on `<Entity>Columns`). Identical emitted shapes still
+      share one class, and because every class references only child classes emitted strictly
+      below it, the emitted class graph is strictly acyclic.
 11. **Duplicate wire names and descriptor collisions:**
     - Descriptor member names derive from the **CLR member name** (matching ADR-0011 Decision 1,
       where SQL column overrides do not rename descriptors), **not** from `[JsonPropertyName]`.
@@ -315,9 +327,11 @@ For each surviving member:
       `HasAnyElement`, `HasAllElements`, `Entry`, `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`, `In`,
       `Like`, `IsNull`, `IsNotNull`, `Asc`, `Desc`, `Name`, `Of`, `Generated`, `Shape`,
       `Ordinal`, all `object` members (`Equals`, `GetHashCode`, `GetType`, `ToString`,
-      `MemberwiseClone`, `Finalize`, `ReferenceEquals`), the enclosing descriptor class name
-      (avoiding `CS0542`), and sibling root-field names on `<Entity>Columns` (avoiding
-      `CS0102`).
+      `MemberwiseClone`, `Finalize`, `ReferenceEquals`), and the enclosing descriptor class
+      name (avoiding `CS0542`). Colliding with a root field of `<Entity>Columns` (`CS0102`)
+      applies to the **generated descriptor class names** declared directly inside
+      `<Entity>Columns` and is prevented automatically by the column-qualified class-naming
+      scheme above (while `TORP0214` covers member names inside each descriptor class).
 12. **Visibility of nested exposed types:**
     `EntityMap.CriteriaIsPublic` (`EntityMap.cs`, L70–L74) and `MappingReader.Jsonb`
     (`MappingReader.cs`, L1864) currently check only the root document type. `JsonbConversion`
@@ -373,37 +387,44 @@ member-path API", zero reflection, generated typed descriptors beside `<Stem>Per
 ```csharp
 // Emitted inside OrderColumns (OrderMapping.Columns.g.cs):
 // Nested fields are `public readonly` INSTANCE fields (never `static readonly`, which triggers
-// CS0176 when accessed via OrderColumns.Payload.Customer.Tier). Each subtype class is emitted
-// once per distinct CLR subtype and initialized with its path prefix on the singleton Payload.
-public static readonly OrderPayloadJsonColumn Payload =
-    OrderPayloadJsonColumn.Generated(
+// CS0176 when accessed via OrderColumns.Payload.Customer.Tier). Descriptor classes are
+// deduplicated bottom-up by (column, qualified CLR type, emitted member shapes) so the class
+// graph is a strict DAG with deterministic, collision-free names (no CS0101 / CS0102).
+public static readonly Payload_Shop_OrderPayloadJsonColumn Payload =
+    Payload_Shop_OrderPayloadJsonColumn.Generated(
         OrderPersistence.CriteriaShape,
         4,
         static () => global::Shop.AppJsonContext.Default.OrderPayload
     );
 
-public sealed class OrderPayloadJsonColumn
+public sealed class Payload_Shop_OrderPayloadJsonColumn
     : global::Torpor.Sessions.Queries.Criteria.JsonColumn<global::Shop.Order, global::Shop.OrderPayload>
 {
-    private OrderPayloadJsonColumn(
+    private Payload_Shop_OrderPayloadJsonColumn(
         global::Torpor.Sql.EntityShape shape,
         int ordinal,
         global::System.Func<global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<global::Shop.OrderPayload>> typeInfo
     ) : base(shape, ordinal, typeInfo)
     {
-        Customer = CustomerInfoJsonPath.Generated(shape, ordinal, ["customer"]);
+        Customer = Payload_Shop_CustomerInfoJsonPath.Generated(shape, ordinal, ["customer"]);
         Attempts = global::Torpor.Sessions.Queries.Criteria.JsonScalarPath<global::Shop.Order, int>
-            .Generated(shape, ordinal, ["attempts"], global::Torpor.Sql.Syntax.JsonScalarType.Int32);
+            .Generated(
+                shape,
+                ordinal,
+                ["attempts"],
+                global::Torpor.Sql.Syntax.JsonScalarType.Int32,
+                static (value, sink) => sink.Add<int>(value)
+            );
         Tags = global::Torpor.Sessions.Queries.Criteria.JsonStringArrayPath<global::Shop.Order>
             .Generated(shape, ordinal, ["tags"]);
     }
 
-    public readonly CustomerInfoJsonPath Customer;
+    public readonly Payload_Shop_CustomerInfoJsonPath Customer;
     public readonly global::Torpor.Sessions.Queries.Criteria.JsonScalarPath<global::Shop.Order, int> Attempts;
     public readonly global::Torpor.Sessions.Queries.Criteria.JsonStringArrayPath<global::Shop.Order> Tags;
 
     [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
-    public static OrderPayloadJsonColumn Generated(...) => new(...);
+    public static Payload_Shop_OrderPayloadJsonColumn Generated(...) => new(...);
 }
 
 // Consumer usage:
@@ -457,22 +478,34 @@ Decision 1 (no external subclassing or construction seam):
   `IsNull()`, `IsNotNull()`, `Name`, and `Of(string alias)`.
   - Object-root subclasses add `HasKey(string)`, `HasAnyKey(params ReadOnlySpan<string>)`, and
     `HasAllKeys(params ReadOnlySpan<string>)`.
-  - String-collection roots (`List<string>`, `string[]`) add `HasElement*` instead of
-    `HasKey*`.
+  - Dictionary roots (`Dictionary<string, TValue>`, `IReadOnlyDictionary<string, TValue>`, etc.
+    — valid `AsJsonb` roots per ADR-0027 D3; `JsonbStorageReader.cs:L112-L114` rejects only
+    collections of provider types, not `KeyValuePair<string, TValue>`): expose `HasKey*` and
+    `Entry(string key)` when `TKey == string`; when `TKey != string`, emit only `Contains`,
+    `ContainsJson`, `IsNull`, and `IsNotNull` plus non-blocking `TORP0218`.
+  - String-collection roots (`List<string>`, `string[]`) — if ever accepted by storage —
+    add `HasElement*` instead of `HasKey*`.
   - Non-string-collection roots (e.g., `List<Pin>`) and unknown-shape static `JsonTypeInfo<T>`
     roots (`TORP0211`) omit `HasKey*` and `HasElement*`.
-- **Generated nested object descriptor** (sealed class per distinct CLR object subtype inside
-  `<Entity>Columns`, exposing child descriptors as `public readonly` **instance** fields
+- **Generated nested object descriptor** (sealed class emitted inside `<Entity>Columns` via
+  bottom-up structural deduplication keyed by `(columnName, fullyQualifiedClrType, ordered
+  emitted member shapes)`, exposing child descriptors as `public readonly` **instance** fields
   initialized once with extended `string[]` path prefixes; offers `IsNull()`, `IsNotNull()`,
   `ContainsJson(string)`, `HasKey(string)`, `HasAnyKey(...)`, `HasAllKeys(...)`).
 - **`JsonScalarPath<TEntity, TValue>`** (non-nullable `TValue`, matching ADR-0011 Decision 1
-  so `Eq(null)` fails to compile): `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`,
-  `In(params ReadOnlySpan<TValue>)`, `IsNull`, `IsNotNull`, `Asc`, `Desc`.
+  so `Eq(null)` fails to compile): `Generated(...)` takes `Action<TValue, ParameterSink>`
+  (mirroring `Column.cs:L17`) so widening (`byte`/`sbyte`/`short` -> `sink.Add<short>`,
+  `ushort`/`int` -> `int`, `uint`/`long` -> `long`) runs without boxing or reflection.
+  Exposes `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`, `In(params ReadOnlySpan<TValue>)`, `IsNull`,
+  `IsNotNull`, `Asc`, `Desc`.
 - **`JsonTextPath<TEntity>`** (string leaves): extends scalar operators with `Like(string)`
   (raw provider pattern).
-- **`JsonStringEnumPath<TEntity, TEnum>`** (string-backed enum leaves): exposes `Eq(TEnum)`,
-  `Ne(TEnum)`, `In(params ReadOnlySpan<TEnum>)`, `Like(string rawPattern)`, `IsNull()`, and
-  `IsNotNull()` — no `Lt`/`Le`/`Gt`/`Ge` or `Asc`/`Desc`.
+- **`JsonStringEnumPath<TEntity, TEnum>`** (`where TEnum : struct, Enum`, string-backed enum
+  leaves): `Generated(...)` takes `Action<TEnum, ParameterSink>` (mapping enum values to wire
+  labels, honoring `[JsonStringEnumMemberName]`, and throwing `ArgumentOutOfRangeException` on
+  undefined enum values such as `(Status)999`). Exposes `Eq(TEnum)`, `Ne(TEnum)`,
+  `In(params ReadOnlySpan<TEnum>)`, `Like(string rawPattern)`, `IsNull()`, and `IsNotNull()` —
+  no `Lt`/`Le`/`Gt`/`Ge` or `Asc`/`Desc`.
 - **`JsonStringArrayPath<TEntity>`** (`string[]` / string collection leaves): `HasElement`,
   `HasAnyElement`, `HasAllElements`, `IsNull`, `IsNotNull`, `ContainsJson`.
 - **`JsonDictionaryPath<TEntity, TEntry>`** (`Dictionary<string, TValue>`): `HasKey`,
@@ -824,7 +857,7 @@ Confirmed unused on `72d3fbb` (highest allocated in `AnalyzerReleases.Unshipped.
 | `TORP0211` | Info (non-blocking) | Non-context static `JsonTypeInfo<T>` metadata; naming policy and options cannot be read statically, so only root `Contains` / `ContainsJson` / `IsNull` / `IsNotNull` are emitted. |
 | `TORP0212` | Info (non-blocking) | Recursive/cyclic document type, depth limit (default `8`), or expanded-instance cap (default `256` per column) reached; descriptor expansion stops at the back-edge/limit. |
 | `TORP0213` | Error | Unreadable or invalid JSON attribute argument on context or document (non-constant `[JsonPropertyName]` / `[JsonStringEnumMemberName]`, NUL in property name, unknown `JsonKnownNamingPolicy` integer value, unreadable `[JsonSourceGenerationOptions]` argument). |
-| `TORP0214` | Error | Generated nested JSON path descriptor name collides with another member, a reserved descriptor member (incl. `Of`, `Generated`, `object` members), the enclosing class name (`CS0542`), or a sibling root field (`CS0102`); root-level collisions keep `TORP0040`. |
+| `TORP0214` | Error | Generated nested JSON path descriptor member name collides with another member, a reserved descriptor member (incl. `Of`, `Generated`, `object` members), or the enclosing class name (`CS0542`). Root-level field collisions keep `TORP0040`; descriptor-class vs root-field collisions (`CS0102`) are prevented by column-qualified class naming. |
 | `TORP0215` | Error | Two serializable members on a document type (incl. `new`-shadowing) or two enum members (`[JsonStringEnumMemberName]`) resolve to the same JSON wire name. |
 | `TORP0216` | Info (non-blocking) | Enum uses `[Flags]` string representation or dynamic `JsonStringEnumConverter` naming policy that cannot be evaluated statically; no typed scalar comparison descriptor emitted. |
 | `TORP0217` | Info (non-blocking) | Document or member uses `[JsonPolymorphic]` / `[JsonDerivedType]` or `[JsonExtensionData]`; derived/extension keys are not statically enumerated (use `HasKey`, `Contains`, or `ContainsJson`). |
@@ -861,8 +894,9 @@ Each behavioral test is written and observed failing before implementation.
    `IStatelessSession`, tenant predicate composition, and 0 B static navigation allocation test.
 3. **Generator schema extraction & emission (`feat(mapping)`):** extend `JsonbStorageReader`
    (or sibling `JsonbSchemaReader`), `JsonbConversion` (nested visibility flag),
-   `CriteriaDescriptor`, `CriteriaColumn`, `ColumnsEmitter` (one sealed descriptor class per
-   distinct CLR subtype, `public readonly` instance fields), `GeneratedNameConflicts`,
+   `CriteriaDescriptor`, `CriteriaColumn`, `ColumnsEmitter` (bottom-up structurally
+   deduplicated descriptor classes with column-qualified names, `public readonly` instance
+   fields, and typed `Action<TValue, ParameterSink>` delegates), `GeneratedNameConflicts`,
    `ContextEntity.Of` (L71 `IsComparable` guard), `SignatureQueryBinder` (`TORP0082`), and
    `ColumnsShapeTests` (L52). Gate: naming-policy parity tests against
    `System.Text.Json.JsonNamingPolicy.*`, golden generated code tests (verifying no `CS0176`,
@@ -894,8 +928,8 @@ Each behavioral test is written and observed failing before implementation.
 - Additive public types in `Torpor.Sql.Syntax` (`IJsonSqlDialect`, `JsonScalarType`, and 7
   nodes) and `Torpor.Sessions.Queries.Criteria` (JSON descriptor types).
 - `MappingGenerator` gains document-graph analysis for `AsJsonb` columns, increasing work
-  only for assemblies with `AsJsonb` mappings; per-subtype descriptor classes and equatable
-  models keep generated output compact and incremental builds cached.
+  only for assemblies with `AsJsonb` mappings; bottom-up deduplicated descriptor classes and
+  equatable models keep generated output compact, acyclic, and incrementally cached.
 - Generated `<Entity>Columns` becomes a larger source contract when documents contain deeply
   nested types; renaming a CLR document property renames the corresponding descriptor
   (intentional compile-time safety).
@@ -939,7 +973,7 @@ Each behavioral test is written and observed failing before implementation.
    column with a `JsonSerializerContext`, or require opting in (e.g., `AsJsonb(...).Queryable()`)
    to avoid emitting large `<Entity>Columns` files for storage-only documents?
    *Recommended default:* **always generate** (zero ceremony, matches `Column<T, V>`), keeping
-   per-subtype descriptor reuse, the cycle breaker, and the depth/instance caps.
+   bottom-up descriptor deduplication, the cycle breaker, and the depth/instance caps.
 6. **`DateTime` cast (`::timestamptz` vs omitting `DateTime`):** cast `DateTime` to
    `::timestamptz` (UTC expected; `Unspecified` has session `TimeZone` hazard), or omit
    `DateTime` from typed comparisons and encourage `DateTimeOffset`?
