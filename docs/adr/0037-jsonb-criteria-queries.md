@@ -1,6 +1,6 @@
 # ADR-0037: Querying inside `jsonb` documents through generated criteria
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** #106 (Milestone `Mapping breadth`)
 - **Diagnostics:** TORP0210 to TORP0229 (reserved; TORP0210 to TORP0219 assigned below,
@@ -18,7 +18,7 @@
   `CriteriaColumns`, `TORP0082`), [ADR-0027](0027-jsonb-columns.md) (`AsJsonb`,
   `JsonbDocuments`, UTF-8 snapshots), and [ADR-0033](0033-stateless-session.md)
   (`IStatelessSession.Query<T>()` and `StatelessCriteria<TEntity>`).
-- **Amends (upon acceptance):** ADR-0027 Decision 8 (replaces empty criteria exclusion with
+- **Amends:** ADR-0027 Decision 8 (replaces empty criteria exclusion with
   typed JSONB path, containment, existence, and ordering descriptors); ADR-0011 Decisions 1, 2,
   and 5 (adds JSON descriptor types and JSON `SqlOrder` nodes); ADR-0023 (keeps
   `ContextColumn.IsComparable` false for `jsonb` columns and gives `TORP0082` a

@@ -1,6 +1,6 @@
 # ADR-0036: Element collections (value-object and scalar bags)
 
-- **Status:** Proposed (R2, revised after R1 Architecture, Blind, and Consistency review)
+- **Status:** Accepted (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** [#95](https://github.com/danfma/torpor/issues/95) (milestone "Mapping breadth")
 - **Diagnostics:** TORP0190 to TORP0209 (reserved; TORP0190 to TORP0202 assigned below,
@@ -32,10 +32,9 @@
   [ADR-0032](0032-read-only-entities.md) (read-only queries, read-only entities, `Mutable(false)`),
   [ADR-0033](0033-stateless-session.md) (stateless session and read-only collection fetch `#140`).
 - **Evidence:** the codebase at `72d3fbb` (branch `docs/95-element-collections-adr`). NHibernate
-  mapping-by-code names follow NHibernate's documented API (`Bag`, `Table`, `Key`, `Element`,
-  `Component`, `BatchSize`, `OptimisticLock`); collection behavior statements for NHibernate are
-  marked **documented** because no reference test for element collections exists in
-  `tests/Torpor.Reference.NHibernate` yet (adding one is part of Slice 2).
+  5.7.1 mapping-by-code behaviors cited below are **pinned** by executable PostgreSQL probes in
+  `tests/Torpor.Reference.NHibernate/ElementCollections/` (`ElementCollectionsReference.cs` and
+  `WorkOrderMapping.cs`) unless marked otherwise.
 
 ## Context
 
@@ -359,8 +358,9 @@ internal enum StoredRowsState : byte
   different owners is refused via an `IsShared` check (matching `CollectionField.IsShared` at
   `CollectionField.cs:L48-L49`) during both flush and `IsDirty()` inspection.
 - **`Add` on an uninitialized bag:** initializes (loads) the bag first before appending, matching
-  NHibernate's documented behavior for non-inverse collections. This prevents an uninitialized
-  `Add` from replacing unseen database rows on flush and keeps `_storedRows` accurate.
+  NHibernate's pinned behavior for non-inverse collections
+  (`ElementCollectionsReference.OwnerVersionBumpUnloadedAddAndDelete`). This prevents an
+  uninitialized `Add` from replacing unseen database rows on flush and keeps `_storedRows` accurate.
 - **Re-baseline on `SetReadOnly(owner, false)` promotion (ADR-0032, Decision 5):**
   `CollectionBaseline` (`CollectionBaseline.cs:L17-L45`) calls `bag.Rebaseline()`. When the bag
   is modified, `Rebaseline()` sets `_modified = false`, **unloads `_items = null`**, and sets
@@ -403,7 +403,8 @@ internal enum StoredRowsState : byte
   leaves), database-type casts for enums/converted values, and either `ctid` or a counted
   re-insert. Standard `DELETE FROM t WHERE col = $1` wipes every duplicate copy.
 - Whole-collection replacement is deterministic, AOT-friendly, generates static SQL once per
-  edge, and matches NHibernate's documented non-inverse `<bag>` recreate behavior.
+  edge, and matches NHibernate's pinned non-inverse `<bag>` recreate behavior
+  (`ElementCollectionsReference.WholeCollectionDeleteAndInsertOnScalarEnumAndComponentMutation`).
 - **Batching and implicit transactions:** because `ElementInsert` is row-checked, `ElementDelete`
   + `ElementInsert` execute in **`BatchInTransaction`** (`BEGIN`, batch, `COMMIT`, verifying
   affected rows after execution) — or `StatementsInTransaction` when `WriteBatching.None` /
@@ -661,21 +662,21 @@ collections; Slice 4 reuses or completes that shared plumbing for element collec
 
 ## NHibernate comparison and deviations
 
-| Aspect | NHibernate (5.7.1, documented) | Torpor (this ADR) | Reason |
+| Aspect | NHibernate 5.7.1 (pinned) | Torpor (this ADR) | Reason |
 |---|---|---|---|
-| Entry method | `Bag(x => x.Tags, m => ..., r => ...)` | `Bag<TElement>(field)...Element(...)` / `.Component(...)` | Flattened style matching ADR-0009 `OneToMany` |
-| Table / FK config | `m.Table(...)`, `m.Key(k => k.Column(...))` | `.Table(...)`, `.Schema(...)`, `.Key(params string[])` | Same NH names; supports composite keys (ADR-0026) |
-| Element nullability | `<element not-null="true"/>` | Element always `NOT NULL` (`TORP0193`, runtime `ArgumentNullException`) | Unkeyed bags have no surrogate row identity |
-| Element column default | Defaults to `elt` / `element` | Explicit `.Column("...")` required (`TORP0198`) | Matches ADR-0019 requiring explicit `.Key(...)` |
-| Component elements | Class or struct, mutable allowed | `readonly struct` + `IEquatable<T>` (`TORP0194`) | Prevents silent in-place mutation bugs; reuses ADR-0002 |
-| All-null component row | Allowed (skips or nulls row) | At least one non-nullable leaf (`TORP0195`) | Avoids phantom all-NULL rows in value structs |
-| Write strategy | Non-inverse `<bag>`: `DELETE` + `INSERT` | Whole-collection `DELETE` + `INSERT`; skip `DELETE` on new or confirmed `Empty` | Same NH strategy, fewer wasted `DELETE`s |
-| Owner version bump | Counter versions only; owner `UPDATE` after child writes | Counter **and** `xmin`; leading guard phase (ADR-0024) | Deadlock prevention and parity with ADR-0024 |
-| Delete owner | Loads elements unless `on-delete="cascade"` | Unconditional set-based `DELETE` by FK without loading | Eliminates wasted `SELECT` on delete |
-| `Add` on unloaded bag | Loads for non-inverse collections | Loads first before appending | Matches non-inverse semantics; accurate `_storedRows` |
-| Multi-tenancy | Manual filter / `where` clause | Automatic `TenantIsolation.Column` on child table | Parity with ADR-0013 |
-| Schema validation | `SchemaValidator` includes element tables | `CompiledCatalog.ExpectedTables()` with `ComparesNullability: true` | Catches nullable FK mistakes early (ADR-0029) |
-| Indexed lists / maps | `<list>`, `<map>`, `<set>` supported | Deferred (`Not built`) | Keep v1 scope minimal |
+| Entry method | `Bag(x => x.Tags, m => ..., r => ...)` (`WorkOrderMapping.cs`) | `Bag<TElement>(field)...Element(...)` / `.Component(...)` | Flattened style matching ADR-0009 `OneToMany` |
+| Table / FK config | `m.Table(...)`, `m.Key(k => k.Column(...))` (`WorkOrderMapping.cs`) | `.Table(...)`, `.Schema(...)`, `.Key(params string[])` | Same NH names; supports composite keys (ADR-0026) |
+| Element nullability | `NotNullable(true)` creates `NOT NULL` (`hasPK=False`; enum defaults to `integer`; nullable component leaf creates `NULL`, `ElementCollectionsReference.SchemaExportShapeAndEnumStorage`) | Element always `NOT NULL` (`TORP0193`, runtime `ArgumentNullException`) | Unkeyed bags have no surrogate row identity |
+| Element column default | Defaults to `elt` / `element` (documented) | Explicit `.Column("...")` required (`TORP0198`) | Matches ADR-0019 requiring explicit `.Key(...)` |
+| Component elements | Class or struct, mutable allowed (class observed in `WorkOrderModels.cs`) | `readonly struct` + `IEquatable<T>` (`TORP0194`) | Prevents silent in-place mutation bugs; reuses ADR-0002 |
+| All-null component row | Allowed (documented) | At least one non-nullable leaf (`TORP0195`) | Avoids phantom all-NULL rows in value structs |
+| Write strategy | Non-inverse `<bag>`: `DELETE` + `INSERT` on scalar/enum/component edits, duplicate removal, and remove+re-add; empty new bag emits owner `INSERT` only; `Clear()` on empty and `Remove(absent)` emit zero SQL (`ElementCollectionsReference.WholeCollectionDeleteAndInsertOnScalarEnumAndComponentMutation`, `EmptyBagFlushAndNoOpMutations`) | Whole-collection `DELETE` + `INSERT`; skip `DELETE` on new or confirmed `Empty` | Parity with NH strategy and empty/no-op behavior |
+| Owner version bump | Counter version `UPDATE` runs **before** child `DELETE`+`INSERT` (`OptimisticLock(false)` skips it; `ElementCollectionsReference.OwnerVersionBumpUnloadedAddAndDelete`) | Counter **and** `xmin`; leading guard phase (ADR-0024) | Deadlock prevention and parity with ADR-0024 |
+| Delete owner | Direct `DELETE FROM child WHERE work_order_id = ?` with **zero `SELECT`s** even without `on-delete="cascade"`, then deletes owner (`ElementCollectionsReference.OwnerVersionBumpUnloadedAddAndDelete`) | Unconditional set-based `DELETE` by FK without loading | Parity; eliminates wasted `SELECT` on delete |
+| `Add` on unloaded bag | Loads immediately via `SELECT` during `Add`, then recreates on commit (`ElementCollectionsReference.OwnerVersionBumpUnloadedAddAndDelete`) | Loads first before appending | Matches non-inverse semantics; accurate `_storedRows` |
+| Multi-tenancy | Manual filter / `where` clause (documented) | Automatic `TenantIsolation.Column` on child table | Parity with ADR-0013 |
+| Schema validation | `SchemaValidator` includes element tables (documented) | `CompiledCatalog.ExpectedTables()` with `ComparesNullability: true` | Catches nullable FK mistakes early (ADR-0029) |
+| Indexed lists / maps | `<list>`, `<map>`, `<set>` supported (documented) | Deferred (`Not built`) | Keep v1 scope minimal |
 
 ## Diagnostics (`TORP0190` to `TORP0209`)
 
@@ -716,8 +717,10 @@ as-is: `TORP0026` (case-only duplicate), `TORP0044` (multiple `Schema`), `TORP00
    `SessionElementCollectionLoader<TElement>`, `ElementCollectionWriteSource`, exhaustive
    `WriteKindExtensions.ChecksRows` / `EntityWriter.ReturnsVersion` / `EntityTracker.MayNeed`,
    `FlushOrder` integration, `BatchInTransaction` implicit-transaction guarantee, unconditional
-   `ElementDelete` on removed/`Unseen` owners, `Add(null!)` refusal, fixed-array copy, and
-   NHibernate reference tests in `tests/Torpor.Reference.NHibernate`. *Gate:* PostgreSQL tests
+   `ElementDelete` on removed/`Unseen` owners, `Add(null!)` refusal, fixed-array copy (NHibernate
+   5.7.1 probes already pinned in
+   `tests/Torpor.Reference.NHibernate/ElementCollections/ElementCollectionsReference.cs`). *Gate:*
+   PostgreSQL tests
    for scalar, converted, `AsString`, `AsNativeEnum`, component elements with nullable leaves,
    duplicates (no `UNIQUE`), `Clear` on empty, `Remove(absent)`, `RejectWrites`, and FK policies.
 3. **Slice 3 — Concurrency, lifecycle, inspection, and multi-tenancy.**

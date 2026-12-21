@@ -1,6 +1,6 @@
 # ADR-0034: Table-per-hierarchy inheritance
 
-- **Status:** Proposed (R2 — revised after R1 review)
+- **Status:** Accepted (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** [#93](https://github.com/danfma/torpor/issues/93) (milestone `Mapping breadth`)
 - **Diagnostics:** `TORP0150` to `TORP0169` (reserved; `TORP0150`–`TORP0165` assigned in this ADR,
@@ -30,9 +30,9 @@
   [ADR-0032](0032-read-only-entities.md) (read-only entities and `Mutable(false)`),
   [ADR-0033](0033-stateless-session.md) (stateless session and slice `#142` `unnest` updates).
 - **Evidence:** the code at `72d3fbb` (`origin/main` on branch `docs/93-tph-inheritance-adr`).
-  NHibernate behaviour mentioned below is **documented** from NHibernate mapping-by-code unless
-  explicitly marked **to be pinned** by Slice 0 reference tests in
-  `tests/Torpor.Reference.NHibernate/Inheritance/`.
+  NHibernate 5.7.1 behaviours marked **pinned** below are verified by executable PostgreSQL probes
+  in `tests/Torpor.Reference.NHibernate/Inheritance/` (`InheritanceReference.cs` and
+  `PaymentMapping.cs`).
 
 ## Context
 
@@ -410,7 +410,9 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   read.
 - **`Refresh(entity, reader, columns)`:** reads the discriminator and verifies it equals the
   constant for `TypeTagOf(entity)`. A mismatch throws `WrongClassException` (an external writer
-  mutated the immutable discriminator; NHibernate behaviour **to be pinned** in Slice 0).
+  mutated the immutable discriminator; NHibernate 5.7.1 instead filters by discriminator and
+  leaves the instance unchanged — **pinned** in
+  `InheritanceReference.RefreshAfterExternalDiscriminatorChangeLeavesInstanceUnchanged`).
   Otherwise refreshes root members plus that concrete type's chain only.
 - **`Capture(entity)` and `Changes(entity, in snapshot)`:** switch on runtime type
   **most-derived first**, capturing/comparing only root members plus that subtype's chain.
@@ -648,8 +650,10 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
     on `IStatelessSession`).
   - `AddEntity<TSub>()` requires the discriminator column in the result set, checks the
     discriminator **before** mutating tracker state, and throws `WrongClassException` if any
-    returned row's discriminator is not in `TSub`'s concrete subtree (NHibernate behaviour **to be
-    pinned** in Slice 0). It never silently drops rows.
+    returned row's discriminator is not in `TSub`'s concrete subtree (NHibernate 5.7.1 instead
+    hydrates the requested subtype with `null` sibling columns when cold — **pinned** in
+    `InheritanceReference.AddEntityWrongSubtypeRowHydratesRequestedSubtypeWhenCold`). It never
+    silently drops rows.
   - `<RootStem>Columns.All()` / `All(alias)` and `<SubStem>Columns.All()` / `All(alias)` emit
     the full root shape column list in v1 (see Question 9).
 - **`IStatelessSession.Query<T>()` and `AddEntity<T>()`:** apply the exact same parameterized
@@ -665,10 +669,11 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 | Virtual members & proxies | Required for lazy loading; `Load<T>` returns proxy | Not required; no proxies (`ADR-0022`) | Torpor accesses fields via `[UnsafeAccessor]` and models unloaded state explicitly via `Reference<T, TId>` |
 | Discriminator mutability | Read-only by default (`update="false"`) | Always persistence-only and immutable | Prevents in-place CLR type change and duplicate-state disagreement |
 | Wrong-class exception | `WrongClassException : HibernateException` | `WrongClassException : InvalidOperationException` | Matches `ObjectNotFoundException`; Torpor has no `HibernateException` base class |
-| `Get<TOtherSub>(id)` | **To be pinned** in Slice 0 | `WrongClassException` in cold/warm live sessions; `null` for `EntryState.Removed` | Loud mismatch and cold/warm parity; owner may choose `null` (Question 1) |
-| `Refresh` discriminator mismatch | **To be pinned** in Slice 0 | Throws `WrongClassException` | Discriminator is immutable; prevents corrupting instance state |
-| `AddEntity<TSub>()` wrong row | **To be pinned** in Slice 0 | Throws `WrongClassException` | Never silently drops rows from user-authored SQL |
-| Subtype column DB nullability | Implicitly nullable in `SchemaExport` | Validated DB-nullable by ADR-0029 in `CompiledCatalog.ExpectedTables()` | Catches broken sibling inserts at startup without falsely flagging non-nullable C# subtype members |
+| `Get<TOtherSub>(id)` | Returns `null` in both cold (adds `AND payment_kind = 'wire'`) and warm (0 SQL) sessions for `force=false` and `force=true` (`InheritanceReference.GetOtherSubColdSessionReturnsNullWithDiscriminatorFilter`, `GetOtherSubWarmSessionReturnsNullWithoutSql`) | `WrongClassException` in cold/warm live sessions; `null` for `EntryState.Removed` | Loud mismatch and cold/warm parity (deliberate deviation; owner approved Question 1 default) |
+| `Refresh` discriminator mismatch | Silently leaves the instance unchanged (0 rows from `AND payment_kind IN (...)`, `force=false` and `force=true`; `InheritanceReference.RefreshAfterExternalDiscriminatorChangeLeavesInstanceUnchanged`) | Throws `WrongClassException` | Discriminator is immutable; prevents leaving stale instance state silently |
+| `AddEntity<TSub>()` wrong row | Cold query silently hydrates the requested subtype (`WirePayment` with `Iban = null`); warm sibling collision throws `WrongClassException` (`InheritanceReference.AddEntityWrongSubtypeRowHydratesRequestedSubtypeWhenCold`, `PolymorphicOneToManyRequiresForceTrueToFilterSubtypeBag`) | Throws `WrongClassException` | Never silently hydrates wrong-subtype rows from user-authored SQL |
+| Subtype column DB nullability | Nullable by default in `SchemaExport`; explicit `NotNullable(true)` emits `NOT NULL` (not suppressed, `InheritanceReference.SchemaExportSubclassColumnNullability`) | Validated DB-nullable by ADR-0029 in `CompiledCatalog.ExpectedTables()` | Catches broken sibling inserts at startup without falsely flagging non-nullable C# subtype members |
+| Polymorphic `OneToMany<TSub>` | Default `force=false` omits discriminator filter and throws `WrongClassException` on warm sibling rows; `force=true` filters via `IN (...)` (`InheritanceReference.PolymorphicOneToManyRequiresForceTrueToFilterSubtypeBag`) | Always appends parameterized discriminator filter on `OneToMany<TSub>` | Avoids the `force=false` trap without extra mapping knobs |
 | Bulk `UpdateMultiple<TRoot>` | Not available via `unnest` | Homogeneous `unnest` fast path; mixed subtypes bucketed per `TypeTag` in one transaction | Preserves ADR-0033 `#142` single-statement performance without overwriting sibling columns |
 | Inherited criteria columns | N/A (HQL / LINQ / ICriteria strings) | Re-emitted on `<SubStem>Columns` as `Column<TSub, TValue>` / `TextColumn<TSub, TValue>` | `Column<TEntity, TValue>` is a class and therefore invariant in `TEntity` |
 
@@ -699,10 +704,12 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
 
 ### 8. Implementation slices and verification gates
 
-- **Slice 0 (reference baseline):** Pin NHibernate 5.7.1 behaviour in
-  `tests/Torpor.Reference.NHibernate/Inheritance/` covering `Get<TOtherSub>`, `WrongClassException`,
-  `Refresh` discriminator mismatch, `AddEntity<TSub>()` wrong-subtype rows, `Query<TSub>` (leaf
-  and intermediate), polymorphic `OneToMany`, and DB-nullable subclass columns.
+- **Slice 0 (reference baseline — complete):** Pinned NHibernate 5.7.1 behaviour in
+  `tests/Torpor.Reference.NHibernate/Inheritance/InheritanceReference.cs` covering `Get<TOtherSub>`
+  (cold and warm, `force=false`/`true`), identity sharing, `Refresh` discriminator mismatch,
+  `AddEntity<TSub>()` wrong-subtype rows, `Query<TSub>` (leaf, concrete and abstract intermediate),
+  polymorphic `OneToMany` (`force=false` vs `force=true`), and `SchemaExport` subclass column
+  nullability.
 - **Slice 1 (DSL, generator reading, diagnostics):** Add `Discriminator`, `DiscriminatorValue`,
   and `SubclassMapping<TSub>` to `Torpor.Mapping`. Update `MappingPipeline.IsMappingCandidate`
   and `MappedFields.Candidates`; wire `ReadMappings -> ResolveHierarchies -> ResolveReferences`
