@@ -623,6 +623,19 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
 
     private static void WriteLiteral(string value, SqlTextWriter writer)
     {
+        if (value.Contains('\\', StringComparison.Ordinal))
+        {
+            writer.Write("E'");
+            writer.Write(
+                value
+                    .Replace("\\", "\\\\", StringComparison.Ordinal)
+                    .Replace("'", "''", StringComparison.Ordinal)
+            );
+            writer.Write('\'');
+
+            return;
+        }
+
         writer.Write('\'');
 
         if (value.Contains('\'', StringComparison.Ordinal))

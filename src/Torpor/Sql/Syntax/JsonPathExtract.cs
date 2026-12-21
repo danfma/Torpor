@@ -62,7 +62,8 @@ public sealed class JsonPathExtract : SqlExpression
     )
     {
         ArgumentNullException.ThrowIfNull(column);
-        JsonSyntax.ValidatePath(path, nameof(path));
+        var segments = path.ToArray();
+        JsonSyntax.ValidatePath(segments, nameof(path));
 
         if (scalarType is { } scalar)
         {
@@ -84,6 +85,6 @@ public sealed class JsonPathExtract : SqlExpression
             }
         }
 
-        return new(column, path.ToArray(), asText, scalarType);
+        return new(column, segments, asText, scalarType);
     }
 }

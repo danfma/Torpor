@@ -48,6 +48,12 @@ public sealed class JsonSyntaxTests
         var depthTwoText = JsonPathExtract.Of(column, ["customer", "tier"], asText: true);
         var depthTwoJson = JsonPathExtract.Of(column, ["customer", "meta"], asText: false);
         var specialKeys = JsonPathExtract.Of(column, ["", "   ", "o'brien"], asText: true);
+        var backslashKey = JsonPathExtract.Of(column, [@"a\b"], asText: true);
+        var injectionKey = JsonPathExtract.Of(
+            column,
+            [@"x\'); DROP TABLE orders; --"],
+            asText: true
+        );
 
         await Assert
             .That(Render(Equality.Of(depthOneText, ParameterReference.At(0))))
@@ -62,6 +68,14 @@ public sealed class JsonSyntaxTests
         await Assert
             .That(Render(Equality.Of(specialKeys, ParameterReference.At(0))))
             .IsEqualTo("(\"pay\"\"load\"->''->'   '->>'o''brien') = $1");
+
+        await Assert
+            .That(Render(Equality.Of(backslashKey, ParameterReference.At(0))))
+            .IsEqualTo("(\"pay\"\"load\"->>E'a\\\\b') = $1");
+
+        await Assert
+            .That(Render(Equality.Of(injectionKey, ParameterReference.At(0))))
+            .IsEqualTo("(\"pay\"\"load\"->>E'x\\\\''); DROP TABLE orders; --') = $1");
 
         await Assert
             .That(
