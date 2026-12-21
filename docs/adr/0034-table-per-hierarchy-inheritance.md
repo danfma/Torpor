@@ -333,7 +333,7 @@ Why subtype columns must be DB-nullable even when the C# field is non-nullable: 
 `CompiledCatalog.cs:L118-L202`):**
 
 - **Generated `ColumnDefinitions`** (`IEntityPersistence.ColumnDefinitions`) retain each C#
-  member's declared nullability (faithful to `ColumnDefinition.cs:L25`) and mark the
+  member's declared nullability (faithful to `ColumnDefinition.cs:L24`) and mark the
   discriminator column `isNullable: false`.
 - **`CompiledCatalog.ExpectedTables()`** applies the relational TPH nullability contract using
   `EntityShape.RootColumnCount` and `EntityShape.DiscriminatorOrdinal`:
@@ -383,9 +383,11 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
 - **Snapshot (`<RootStem>Snapshot`) and member disambiguation:**
   - If `Mutable(false)` on root: empty struct (same as `PersistenceEmitter.cs:L97-L102`).
   - Otherwise: a `readonly struct` containing `byte TypeTag`, root member fields (unchanged
-    names), and flattened fields for every subtype member **qualified by `TypeTag`** (e.g.
-    `S{typeTag}_{member.Name}`). Qualifying subtype fields prevents `CS0100`/`CS0102` when two
-    sibling subtypes declare `_code` or a subclass uses `new` shadowing.
+    names), and flattened fields for every subtype member **qualified by a reserved prefix plus
+    `TypeTag`** (e.g. `__s{typeTag}_{member.Name}`, checking explicitly against root snapshot
+    field names so a root member such as `_s0_code` or `S0_code` can never collide). Qualifying
+    subtype fields prevents `CS0100`/`CS0102` when two sibling subtypes declare `_code` or a
+    subclass uses `new` shadowing.
   - **Do not use `[StructLayout(LayoutKind.Explicit)]`** to overlap subtype fields: CoreCLR and
     Native AOT reject overlapping object references with value types or mismatched offsets. Flat
     fields are GC-safe, zero-allocation, and trivial to compare.
@@ -424,7 +426,9 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   + concrete subtype chain columns`. The discriminator is bound as a parameter carrying the
   subtype's compile-time constant (reusing the exact same binder path for `string`, `int`, `char`,
   and ADR-0021 native enums). For a key-owning child (ADR-0019), the owner key columns append
-  **only on `TypeTag`s inside `edge.Child`'s subtree** (see §4.2).
+  **only on `TypeTag`s inside `edge.Child`'s subtree** (see §4.2), and
+  `StatelessWritesOfEntity.RefuseInsert` (`StatelessWritesOfEntity.cs:L349-L359`) checks membership
+  in `edge.Child`'s subtree per `TypeTag` so siblings are not refused.
 - **`Update(ColumnSet changes, VersionWrite version)`:** already keyed by `ColumnSet`
   (`EntityStatements.cs:L35-L36`). `EntityStatements.UpdatableColumnsOf`
   (`EntityStatements.cs:L244-L261`) and `EntityStatementSyntax.ValidateUpdatableOrdinal`
@@ -452,14 +456,21 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     - `static virtual int ConcreteTypeCount => 1;`
     - `static virtual byte TypeTagOf(TEntity entity) => 0;`
     - `static virtual ColumnSet UpdatableColumnsFor(byte typeTag) => default;`
-      (callers use `EntityStatements.UpdatableColumns` when `ConcreteTypeCount == 1`; generated
-      TPH persistences override this per `TypeTag`).
+      (callers branch on `shape.DiscriminatorOrdinal >= 0`, using
+      `EntityStatements.UpdatableColumns`
+      for flat entities; generated TPH persistences override this and preserve the invariant
+      `UpdatableColumns == UpdatableColumnsFor(0)` when `ConcreteTypeCount == 1`).
     - `static virtual void BindInsertFor(byte typeTag, TEntity entity, ParameterSink sink) =>
-      BindInsert(entity, sink);`
+      throw new NotSupportedException(...);`
+      (avoids `CS8926`, because `BindInsert` is `static abstract` at
+      `IEntityPersistence.cs:L151`; callers call `TPersistence.BindInsert(entity, sink)` when
+      `ConcreteTypeCount == 1`, or generated TPH persistences override both).
     - `static virtual bool IsInstanceOfTag(TEntity entity, byte expectedTag) => true;`
     - `static virtual bool SupportsUpdateSlicesFor(byte typeTag) => false;`
-      (avoids `CS8926`: callers check `TPersistence.SupportsUpdateSlices` when
-      `ConcreteTypeCount == 1`, or generated TPH persistences override both).
+      (avoids `CS8926`: callers branch on `shape.DiscriminatorOrdinal >= 0` or check
+      `TPersistence.SupportsUpdateSlices` when `ConcreteTypeCount == 1`; generated TPH
+      persistences override both and preserve the invariant
+      `SupportsUpdateSlices == SupportsUpdateSlicesFor(0)` when `ConcreteTypeCount == 1`).
     - `static virtual ColumnSliceLease BindUpdateSlicesFor(byte typeTag, ReadOnlySpan<TEntity>
       entities, Guid? tenant, DbParameterCollection parameters, IColumnArrayBinder binder) =>
       throw new NotSupportedException(...);`
@@ -509,6 +520,10 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     throws after sending bytes.
   - **Attribution:** bucket ordinal `k` maps through `originalIndices[k]` so
     `StaleAt(originalIndex)` and returned `xmin` versions always identify the exact input element.
+    Across buckets, the session collects the **minimum stale `originalIndex`** (or raises each
+    bucket's first stale index only after scanning all buckets) before throwing
+    `StaleObjectStateException`, preserving `ColumnArrayUpdateExecution.VerifyOutcome`'s
+    lowest-input-index promise instead of throwing in `TypeTag` bucket order.
 - **Mixed `InsertMultiple<TRoot>`:** because `InsertFor(typeTag)` differs per `TypeTag`, mixed
   inserts run inside one transaction using `BatchInTransaction` (or `StatementsInTransaction`
   when batching is disabled), binding each element with `BindInsertFor(typeTag, entity, sink)`.
@@ -546,11 +561,14 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   - **`SubtypeTracker` is excluded from `FlushOrder`**, so `Flush`, `TrackedCount`, `Clear`,
     `CompactIfSparse`, `BeginFlush`, `VerifyOwnership`, and `IsWriting` never double-count or
     double-visit the hierarchy.
-  - **`CallStaging` delegation:** `SubtypeTracker` delegates `IEntityStaging` directly to the
-    root tracker (exposing the root's `IEntityStaging` instance rather than itself), so
+  - **`CallStaging` delegation:** add a virtual `StagingTarget` property on `EntityTracker`
+    (returning `this` by default, overridden on `SubtypeTracker` to return the root tracker) and
+    pass `StagingTarget` at all three `CallStaging.Open` sites (`EntityRows.cs:L102`,
+    `CollectionChildrenReader.cs:L247-L258`, and `ReferenceTargetsReader.cs:L86-L97`).
     `CallStaging.Open` (`src/Torpor/Sessions/Tracking/CallStaging.cs:L17-L31`,
-    `EntityTracker.cs:L491`, `L987`) deduplicates under `ReferenceEquals` and never calls
-    `OpenStaging()` twice.
+    `EntityTracker.cs:L491`, `L987`) then deduplicates under `ReferenceEquals` and never calls
+    `OpenStaging()` twice (pinned by a `CallStagingTests` unit test opening root and
+    `SubtypeTracker` together).
   - Every typed method on `SubtypeTracker` checks `entity is TSub` (and throws
     `WrongClassException` on mismatch) before returning or mutating any tracker state.
 
@@ -579,10 +597,10 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 | `Reference<TRoot, TId>` & `Reference<TSub, TId>` (ADR-0022, `#96`) | Target slot redirects to `RootSlot`. `Targets.Read<TSub, TId>` probes root `_entries` and root `StagedEntities<TRoot, TId, TSnapshot>`. Dangling key throws `ObjectNotFoundException`; wrong-subtype row throws `WrongClassException`. | Single and composite keys (`#96`) share one identity map. |
 | `FlushRanks` (`FlushRanks.cs:L17-L78`) | Both outgoing `ManyToOne` declared on `TSub` and owner edges targeting `TSub` resolve to `RootSlot`. Cycles through a subtype are caught by `TORP0031` and `FlushRanks`. | One canonical flush rank per hierarchy. |
 | `CollectionEdges.Of` (`CollectionEdges.cs:L25-L60`, `L93-L213`, `L316-L329`) | `byType`, `owners.TryAdd`, `ReferenceColumns`, `RequireNewBackReference`, and `VerifyKeyOwningChildren` all redirect subtype keys to `RootSlot`. Sharing one back-reference FK across `OneToMany<TRoot>` and `OneToMany<TSub>` is refused in v1 by `RequireNewBackReference` (`TORP0037`). | No ambiguous dual collection over one FK. |
-| `CompiledCatalog` redirections | `ExpectedTables` (`ModelOf(edge.Child)` at `CompiledCatalog.cs:L170`), `VerifyAssociationOwnership` (`L432-L474`), `VerifyReferenceIdentifier` (`L480-L505`), `VerifyGlobalTarget` (`L507-L522`), and `EntityStatements` `edges.OwnerKeys[index]` (`L382`, `L386`, `L423`) resolve subtype types to `RootSlot`. | Consistent catalog checks across hierarchy. |
+| `CompiledCatalog` redirections | `ExpectedTables` (`ModelOf(edge.Child)` at `CompiledCatalog.cs:L169`), `VerifyAssociationOwnership` (`L432-L474`), `VerifyReferenceIdentifier` (`L480-L505`), `VerifyGlobalTarget` (`L507-L522`), and `EntityStatements` `edges.OwnerKeys[index]` (`L382`, `L386`, `L423`) resolve subtype types to `RootSlot`. | Consistent catalog checks across hierarchy. |
 | `EntityModel` & collection owner guards | `EntityModel` validations (`EntityModel.cs:L39-L72`) accept `ManyToOne`/`OneToMany` declared on subtypes in the hierarchy. `ICollectionOwners.Collect`, `CollectionFetch<TChild>.TryAddOwner` (`CollectionFetchOfT.cs:L113-L126`), and `Association.Validate` guard declaring type (`IsInstanceOfTag` / `is TOwner`). | Collections declared on `CardPayment` never touch `WirePayment`. |
 | `OneToMany<TRoot>` / `OneToMany<TSub>` (`BatchSize` / `Fetch`, ADR-0017) | `TRoot` collection selects have no disc filter; `TSub` collection selects append `AND disc = @p` (or `IN (...)`) with parameter order **ownerKey -> discriminator -> tenant**. Rows probe root `_entries`. | Sibling subtypes coexist in `PersistentBag<Payment>`; batched loads work. |
-| Unidirectional key-owning `OneToMany` (ADR-0019) | Owner key columns live on the root table (`TORP0159` allows at most one key-owning edge per hierarchy). `OwnerKeyColumns` append on `INSERT` and `VerifyOwnerLinks` runs **only** for `TypeTag`s inside `edge.Child`'s subtree, so sibling `WirePayment` never hits `UnownedChild` (`EntityTracker.cs:L1359-L1380`, `L1804-L1810`). | Preserves `EntityShape.OwnerKeyColumns` (`EntityShape.cs:L98`). |
+| Unidirectional key-owning `OneToMany` (ADR-0019) | Owner key columns live on the root table (`TORP0159` allows at most one key-owning edge per hierarchy). `OwnerKeyColumns` append on `INSERT`, `VerifyOwnerLinks` runs, and `StatelessWritesOfEntity.RefuseInsert` (`StatelessWritesOfEntity.cs:L349-L359`) refuses inserts **only** for `TypeTag`s inside `edge.Child`'s subtree, so sibling `WirePayment` neither hits `UnownedChild` (`EntityTracker.cs:L1359-L1380`, `L1804-L1810`) nor fails stateless insert. | Preserves `EntityShape.OwnerKeyColumns` (`EntityShape.cs:L98`). |
 | `OwnerGuards` (ADR-0024) | Lives on the single root tracker. Changes on root or subclass collections set `VersionDue.Due` on that entry, sending one version-only `UPDATE` first and alone, then switching the column update to `VersionWrite.AlreadyWritten`. | Single guard, single row version. |
 | `MultiTenancy` (ADR-0013) | `TenantId` lives only on `TRoot` (`TORP0157` on subclasses). `ColumnOwnership.VerifyRow` runs **before** `ReadId` and **before** discriminator switching, so a foreign tenant row throws `TenantMismatchException` without leaking its subtype via `WrongClassException`. `EnsureTenant` switches most-derived first. | No cross-tenant subtype oracle. |
 | `SessionContext` `[Aggregate]` / `[Sql]` (ADR-0023) | `ContextPipeline` receives both root and subclass entries. `[Aggregate(typeof(Payment))]` and `[Aggregate(typeof(CardPayment))]` may appear on one context as distinct repositories (`SameEntity` compares CLR types); both delegate to the same root identity map. | Zero duplicate instances across repositories. |
@@ -703,7 +721,10 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
   discriminator-switched `Hydrate`, `Refresh`, `Capture`, `Changes`, `TypeTagOf`,
   `WriteAccessors` (`Instantiate` per concrete type), `WriteVerify` / `WriteProbes`, and
   `WrongClassException`. Implement `SubtypeTracker<TRoot, TSub, TId>` (excluded from
-  `FlushOrder`, delegating `IEntityStaging` to root), pre-mutation subtype checks (`Hit`,
+  `FlushOrder`, overriding `StagingTarget` to return root at `EntityRows.cs:L102`,
+  `CollectionChildrenReader.cs:L247-L258`, and `ReferenceTargetsReader.cs:L86-L97`, with a
+  `CallStagingTests` test opening root + `SubtypeTracker` together), pre-mutation subtype checks
+  (`Hit`,
   `Promote`, `RefreshTracked`, `LockMode`, `LoadLocked`, `TryFindEntryOfRow`, `Removed`), and
   `TypeTagOf` guards in `Add`, `Delete` (`TrackUnseenRemoved`), and `SetReadOnly`. Gate:
   PostgreSQL tests prove `ReferenceEquals` identity, cold/warm `WrongClassException` parity, and
@@ -734,9 +755,11 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
   `Flush`, and `UpdateMultiple` (recording zero regression on flat entities).
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
-  `Collections`, `Components`, and `ChildOwnership` (so `RepositoryForwarders.Of` omits `Add` on
-  key-owning children). Expose `[Aggregate]` and `[Sql]` for `TRoot` and `TSub` over the single
-  root identity map. Gate: context generator tests and end-to-end repository tests green.
+  `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`
+  subtree** (so a key-owning `OneToMany<CardPayment>` omits `Add` on `CardPayment` and its
+  descendants only — never stripping `Add` from sibling `WirePayment` or leaving `Add` on
+  `CardPayment`). Expose `[Aggregate]` and `[Sql]` for `TRoot` and `TSub` over the single root
+  identity map. Gate: context generator tests and end-to-end repository tests green.
 
 ## Consequences and not built
 
