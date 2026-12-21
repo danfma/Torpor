@@ -48,6 +48,8 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
         _index = index;
     }
 
+    internal override bool AllowDatabaseTypes => _support.HasDatabaseTypedKeys;
+
     internal override bool IsLoadedBy(object session) => false;
 
     internal override void LinkLoaded(IList<TChild> members, object owner)

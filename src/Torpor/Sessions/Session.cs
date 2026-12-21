@@ -507,11 +507,37 @@ internal sealed class Session
         ArgumentNullException.ThrowIfNull(entity);
 
         var tracker = _trackers.For<TEntity>();
-        var forgotten = tracker.HasCollections
-            ? CascadePass.Delete(tracker, entity)
-            : tracker.Delete(entity);
 
-        if (forgotten && _walkingEntries == 0 && !_connection.Guard.IsExecuting)
+        if (!tracker.HasCollections)
+        {
+            CompactIfAllowed(tracker.Delete(entity));
+
+            return;
+        }
+
+        var forgotten = false;
+
+        _walkingEntries++;
+
+        try
+        {
+            CascadePass.Delete(tracker, entity, out forgotten);
+        }
+        finally
+        {
+            _walkingEntries--;
+            CompactIfAllowed(forgotten);
+        }
+    }
+
+    private void CompactIfAllowed(bool forgotten)
+    {
+        if (
+            forgotten
+            && _walkingEntries == 0
+            && !_connection.Guard.IsExecuting
+            && !_trackers.IsWriting
+        )
         {
             _trackers.CompactSparse();
         }

@@ -94,6 +94,7 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
     [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)0m")]
     [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)(nint)0")]
     [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)(nuint)0")]
+    [Arguments("(TUnit.Assertions.Enums.CollectionOrdering)(System.DayOfWeek)0")]
     [Arguments("0")]
     public async Task DefaultCollectionOrderingReportsTorpt0001(string ordering)
     {
@@ -186,6 +187,49 @@ public sealed class ExplicitCollectionOrderingAnalyzerTests
             }
             """
         );
+
+        await Assert.That(diagnostics).IsEmpty();
+    }
+
+    [Test]
+    public async Task UserDefinedConversionToCollectionOrderingAnyReportsNoDiagnostic()
+    {
+        const string source = """
+            using System.Threading.Tasks;
+            using TUnit.Assertions;
+            using TUnit.Assertions.Enums;
+            using TUnit.Assertions.Extensions;
+
+            public readonly struct ImplicitAny
+            {
+                public static implicit operator ImplicitAny(int _) => default;
+
+                public static implicit operator CollectionOrdering(ImplicitAny _) =>
+                    CollectionOrdering.Any;
+            }
+
+            public readonly struct ExplicitAny
+            {
+                public static explicit operator CollectionOrdering(ExplicitAny _) =>
+                    CollectionOrdering.Any;
+            }
+
+            public static class Sample
+            {
+                public static async Task Run()
+                {
+                    await Assert.That(new[] { 1, 2 }).IsEquivalentTo([1, 2], new ImplicitAny());
+                    await Assert
+                        .That(new[] { 1, 2 })
+                        .IsEquivalentTo([1, 2], (CollectionOrdering)(ImplicitAny)0);
+                    await Assert
+                        .That(new[] { 1, 2 })
+                        .IsEquivalentTo([1, 2], (CollectionOrdering)new ExplicitAny());
+                }
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(source);
 
         await Assert.That(diagnostics).IsEmpty();
     }

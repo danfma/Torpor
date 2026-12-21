@@ -128,6 +128,31 @@ public sealed class CompositeStatementSyntaxTests
     }
 
     [Test]
+    public async Task SelectByColumnsInCastsDatabaseTypedLeavesAndLeavesNullUnchanged()
+    {
+        var columns = KeyColumns.Of("status", "seq");
+
+        await Assert
+            .That(
+                Render(
+                    new EntityStatementSyntax(Child).SelectByColumnsIn(
+                        columns,
+                        [DatabaseTypeName.From("enums.OrderStatus"), null]
+                    )
+                )
+            )
+            .IsEqualTo(
+                "SELECT \"tenant_id\", \"id\", \"role\" FROM \"staff\" WHERE (\"status\", \"seq\") IN (SELECT \"v\".\"c0\"::\"enums\".\"OrderStatus\", \"v\".\"c1\" FROM unnest($1, $2) AS \"v\"(\"c0\", \"c1\"))"
+            );
+
+        await Assert
+            .That(Render(new EntityStatementSyntax(Child).SelectByColumnsIn(columns, null)))
+            .IsEqualTo(
+                "SELECT \"tenant_id\", \"id\", \"role\" FROM \"staff\" WHERE (\"status\", \"seq\") IN (SELECT * FROM unnest($1, $2))"
+            );
+    }
+
+    [Test]
     public async Task SelectByKeysKeepsPlainUnnestWhenNoKeyLeafHasADatabaseType()
     {
         var shape = EntityShape.Create(

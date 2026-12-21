@@ -467,16 +467,19 @@ public sealed class JsonbConversionTests
         // Execute all [ThreadStatic] capacity checks synchronously on one thread before any await.
         var small = SampleGallery();
         var smallSnapshot = JsonbDocuments.Capture(small, DocumentsJsonContext.Default.Gallery);
+
         var smallMatches = JsonbDocuments.Matches(
             small,
             DocumentsJsonContext.Default.Gallery,
             smallSnapshot
         );
+
         var warmedCapacity = JsonbDocuments.RetainedBufferCapacityForTests;
 
         var large = new Gallery { Title = new string('x', 80 * 1024) };
         var largeSnapshot = JsonbDocuments.Capture(large, DocumentsJsonContext.Default.Gallery);
         var capacityAfterLargeCapture = JsonbDocuments.RetainedBufferCapacityForTests;
+
         var largeMatchesInitial = JsonbDocuments.Matches(
             large,
             DocumentsJsonContext.Default.Gallery,
@@ -498,6 +501,7 @@ public sealed class JsonbConversionTests
             DocumentsJsonContext.Default.Gallery,
             largeSnapshot
         );
+
         var capacityAfterLargeMatches = JsonbDocuments.RetainedBufferCapacityForTests;
 
         await Assert.That(smallMatches).IsTrue();
@@ -566,6 +570,7 @@ public sealed class JsonbConversionTests
 
         // Capture [ThreadStatic] capacity synchronously before any await.
         var capacityAfterOversizedThrow = JsonbDocuments.RetainedBufferCapacityForTests;
+
         var matchesAfterOversizedThrow = JsonbDocuments.Matches(
             gallery,
             DocumentsJsonContext.Default.Gallery,

@@ -131,7 +131,7 @@ internal sealed class KeyCollector : IParameterBinder
                 throw Abandon(MissingValue());
             }
 
-            composite.Add(value);
+            composite.AddDatabaseTyped(value);
 
             return;
         }

@@ -259,7 +259,11 @@ internal static class CollectionBatchQuery
     )
         where TGuard : struct, IPrepareGuard
     {
-        var collector = new KeyCollector(binder, request.ForeignKey.Count);
+        var collector = new KeyCollector(
+            binder,
+            request.ForeignKey.Count,
+            request.AllowDatabaseTypes
+        );
 
         TGuard.Enter(connection);
 

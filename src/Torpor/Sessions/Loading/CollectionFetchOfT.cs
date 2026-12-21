@@ -133,7 +133,8 @@ internal sealed class CollectionFetch<TChild> : FetchedAssociation
             _selects.OwnerKey,
             _owners[0],
             _owners.GetRange(1, _owners.Count - 1),
-            _selects.Single
+            _selects.Single,
+            _loader.AllowDatabaseTypes
         );
 
     private PersistentBag<TChild> BagOf(object owner) => (PersistentBag<TChild>)_field.Read(owner)!;

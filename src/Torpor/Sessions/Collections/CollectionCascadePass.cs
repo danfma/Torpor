@@ -133,18 +133,20 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <typeparam name="TEntity">The entity.</typeparam>
     /// <param name="members">The entity's tracker.</param>
     /// <param name="entity">The entity.</param>
-    /// <returns><see langword="true"/> when a pending add was forgotten from the entry table.</returns>
-    public bool Delete<TEntity>(ICascadeMembers<TEntity> members, TEntity entity)
+    /// <param name="forgotten">Set to <see langword="true"/> when a pending add was forgotten from the entry table, even if <c>CascadeForgotten</c> throws.</param>
+    public void Delete<TEntity>(
+        ICascadeMembers<TEntity> members,
+        TEntity entity,
+        out bool forgotten
+    )
         where TEntity : class
     {
-        var forgotten = members.Delete(entity);
+        forgotten = members.Delete(entity);
 
         if (forgotten)
         {
             members.CascadeForgotten(entity, this);
         }
-
-        return forgotten;
     }
 
     /// <summary>Applies one collection's cascade to its owner; see <c>CollectionCascade.Visit</c>.</summary>
@@ -681,7 +683,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             return;
         }
 
-        Delete(tracker, child);
+        Delete(tracker, child, out _);
         _changed = true;
     }
 

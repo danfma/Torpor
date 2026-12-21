@@ -116,6 +116,41 @@ public sealed class CompositeAssociationTests
     }
 
     [Test]
+    public async Task VerifyDescribesACompositeReferenceByItsOwnFieldRatherThanATargetKeyLeaf()
+    {
+        var (run, output) = Run(
+            SeatMapping(
+                """
+                ManyToOne<Section, SectionKey>("_section").Columns("tenant_id", "section_id");
+                ManyToOne<Section?, SectionKey>("_other").Columns("other_tenant_id", "other_section_id");
+                """
+            )
+        );
+
+        await Assert.That(run.Results.Single().Exception).IsNull();
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+
+        var source = Generated(run, "SeatMapping");
+
+        await Assert
+            .That(source)
+            .Contains("ProbeField(problems, \"field _section (Shop.Section)\"");
+
+        await Assert.That(source).Contains("ProbeField(problems, \"field _other (Shop.Section?)\"");
+
+        await Assert.That(source).Contains("a key leaf of field _section (Shop.Section)");
+        await Assert.That(source).Contains("a key leaf of field _other (Shop.Section?)");
+        await Assert
+            .That(source)
+            .DoesNotContain("ProbeField(problems, \"auto-property TenantId (System.Guid)\",");
+
+        await Assert
+            .That(source)
+            .DoesNotContain("ProbeField(problems, \"auto-property Id (System.Guid)\",");
+    }
+
+    [Test]
     [Arguments("\"section_id\"", "TORP0112")]
     [Arguments("\"tenant_id\", \"section_id\", \"extra\"", "TORP0112")]
     [Arguments("\"section_id\", \"section_id\"", "TORP0113")]

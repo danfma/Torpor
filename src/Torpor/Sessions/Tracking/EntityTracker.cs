@@ -2102,7 +2102,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 in _entries.SnapshotAt(index)
             );
 
-            if (!changes.IsEmpty)
+            // A mapped getter may call SetReadOnly on this entry re-entrantly (ADR-0032).
+            if (!_entries.IsReadOnly(index) && !changes.IsEmpty)
             {
                 write = new PendingWrite(this, index, WriteKind.Update, changes);
 

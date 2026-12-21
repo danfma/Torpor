@@ -110,10 +110,26 @@ internal sealed class EntityStatementSyntax
     /// arrays are the first parameters, one per column, the tenant (if any) follows.
     /// </returns>
     public SelectStatement SelectByColumnsIn(KeyColumns columns) =>
+        SelectByColumnsIn(columns, valueTypes: null);
+
+    /// <summary>
+    /// Builds the statement that loads the rows whose values in <paramref name="columns"/> equal
+    /// any of the given tuples, casting database-typed array leaves (such as native enums) listed
+    /// in <paramref name="valueTypes"/>.
+    /// </summary>
+    internal SelectStatement SelectByColumnsIn(
+        KeyColumns columns,
+        DatabaseTypeName?[]? valueTypes
+    ) =>
         SelectStatement.From(
             _shape.Table,
             SelectedColumns(columns),
-            WithTenant(KeyPredicate.In(columns, 0), columns.Count)
+            WithTenant(
+                valueTypes is null
+                    ? KeyPredicate.In(columns, 0)
+                    : KeyPredicate.In(columns, 0, valueTypes),
+                columns.Count
+            )
         );
 
     /// <summary>Builds the statement that loads the rows whose key equals any of the given keys, by one array parameter per key column.</summary>
@@ -125,23 +141,8 @@ internal sealed class EntityStatementSyntax
     /// database-type casts for text-backed composite key leaves (such as native enums) described by
     /// <paramref name="definitions"/>.
     /// </summary>
-    internal SelectStatement SelectByKeys(IReadOnlyList<ColumnDefinition>? definitions)
-    {
-        var keyTypes = KeyValueTypes(_shape, definitions);
-
-        if (keyTypes is null)
-        {
-            return SelectByColumnsIn(_shape.KeyColumns);
-        }
-
-        var columns = _shape.KeyColumns;
-
-        return SelectStatement.From(
-            _shape.Table,
-            SelectedColumns(columns),
-            WithTenant(KeyPredicate.In(columns, 0, keyTypes), columns.Count)
-        );
-    }
+    internal SelectStatement SelectByKeys(IReadOnlyList<ColumnDefinition>? definitions) =>
+        SelectByColumnsIn(_shape.KeyColumns, KeyValueTypes(_shape, definitions));
 
     /// <summary>Builds the statement that inserts one row with every column.</summary>
     /// <returns>

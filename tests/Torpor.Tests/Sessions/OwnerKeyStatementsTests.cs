@@ -91,6 +91,52 @@ public sealed class OwnerKeyStatementsTests
     }
 
     [Test]
+    public async Task TheCollectionArraySelectCastsDatabaseTypedCompositeOwnerKeyLeaves()
+    {
+        var ownerShape = EntityShape.Create(
+            TableName.From("parents"),
+            ["status", "seq", "note"],
+            ["status", "seq"]
+        );
+
+        var childShape = EntityShape.Create(
+            TableName.From("items"),
+            ["id", "parent_status", "parent_seq", "label"],
+            ["id"]
+        );
+
+        ColumnDefinition[] ownerDefinitions =
+        [
+            new("status", typeof(string), false, "enums.OrderStatus"),
+            new("seq", typeof(int), false),
+            new("note", typeof(string), false),
+        ];
+
+        var owner = new EntityStatements(
+            ownerShape,
+            PostgreSqlDialect.Instance,
+            PlaceholderStyle.Positional,
+            [new ChildSelection(childShape, KeyColumns.Of("parent_status", "parent_seq"))],
+            ownerKey: null,
+            ownerDefinitions
+        );
+
+        await Assert.That(owner.HasDatabaseTypedKeys).IsTrue();
+
+        await Assert
+            .That(owner.CollectionArraySelects[0])
+            .IsEqualTo(
+                "SELECT \"id\", \"parent_status\", \"parent_seq\", \"label\" FROM \"items\" WHERE (\"parent_status\", \"parent_seq\") IN (SELECT \"v\".\"c0\"::\"enums\".\"OrderStatus\", \"v\".\"c1\" FROM unnest($1, $2) AS \"v\"(\"c0\", \"c1\"))"
+            );
+
+        await Assert
+            .That(owner.CollectionSelects[0])
+            .IsEqualTo(
+                "SELECT \"id\", \"parent_status\", \"parent_seq\", \"label\" FROM \"items\" WHERE \"parent_status\" = $1 AND \"parent_seq\" = $2"
+            );
+    }
+
+    [Test]
     public async Task UpdateDeleteAndSelectByIdNeverNameTheKey()
     {
         var statements = StatementsOf(Line.WithOwnerKey("invoice_id"));
