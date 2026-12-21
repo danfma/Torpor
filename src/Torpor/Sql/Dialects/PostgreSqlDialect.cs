@@ -10,7 +10,7 @@ namespace Torpor.Sql.Dialects;
 /// The PostgreSQL dialect. It always quotes identifiers, which is safe because column names follow
 /// the snake_case schema contract and quoting can never change their meaning.
 /// </summary>
-public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect
+public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, IJsonSqlDialect
 {
     private const string UnnestTargetAlias = "t";
     private const string UnnestValuesAlias = "v";
@@ -524,6 +524,166 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect
         WriteWhereClause(statement, assignedCount, writer);
         WriteReturningClause(statement, writer);
     }
+
+    /// <inheritdoc />
+    public void Write(JsonPathExtract expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        var scalarType = expression.ScalarType;
+
+        if (scalarType is not null)
+        {
+            writer.Write('(');
+        }
+
+        expression.Column.Accept(writer);
+
+        var path = expression.Path;
+
+        for (var i = 0; i < path.Length; i++)
+        {
+            var isFinalTextStep = expression.AsText && i == path.Length - 1;
+
+            writer.Write(isFinalTextStep ? "->>" : "->");
+            WriteLiteral(path[i], writer);
+        }
+
+        if (scalarType is { } cast)
+        {
+            writer.Write(")::");
+            writer.Write(CastKeyword(cast));
+        }
+    }
+
+    /// <inheritdoc />
+    public void Write(JsonContains expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        WriteOperand(expression.Target, writer);
+        writer.Write(" @> ");
+        expression.Probe.Accept(writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(JsonHasKey expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        WriteOperand(expression.Target, writer);
+        writer.Write(" ? ");
+        expression.Key.Accept(writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(JsonHasAnyKey expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        WriteOperand(expression.Target, writer);
+        writer.Write(" ?| ");
+        WriteTextArray(expression.Keys, writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(JsonHasAllKeys expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        WriteOperand(expression.Target, writer);
+        writer.Write(" ?& ");
+        WriteTextArray(expression.Keys, writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(AscendingJsonOrder order, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        WriteOperand(order.Expression, writer);
+        writer.Write(" ASC");
+    }
+
+    /// <inheritdoc />
+    public void Write(DescendingJsonOrder order, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        WriteOperand(order.Expression, writer);
+        writer.Write(" DESC");
+    }
+
+    private static void WriteLiteral(string value, SqlTextWriter writer)
+    {
+        if (value.Contains('\\', StringComparison.Ordinal))
+        {
+            writer.Write("E'");
+            writer.Write(
+                value
+                    .Replace("\\", "\\\\", StringComparison.Ordinal)
+                    .Replace("'", "''", StringComparison.Ordinal)
+            );
+            writer.Write('\'');
+
+            return;
+        }
+
+        writer.Write('\'');
+
+        if (value.Contains('\'', StringComparison.Ordinal))
+        {
+            writer.Write(value.Replace("'", "''", StringComparison.Ordinal));
+        }
+        else
+        {
+            writer.Write(value);
+        }
+
+        writer.Write('\'');
+    }
+
+    private static void WriteTextArray(ReadOnlySpan<ParameterReference> keys, SqlTextWriter writer)
+    {
+        writer.Write("ARRAY[");
+
+        for (var i = 0; i < keys.Length; i++)
+        {
+            WriteSeparator(i, writer);
+            keys[i].Accept(writer);
+        }
+
+        writer.Write("]::text[]");
+    }
+
+    private static string CastKeyword(JsonScalarType scalarType) =>
+        scalarType switch
+        {
+            JsonScalarType.Int16 => "smallint",
+            JsonScalarType.Int32 => "integer",
+            JsonScalarType.Int64 => "bigint",
+            JsonScalarType.Decimal => "numeric",
+            JsonScalarType.Float32 => "real",
+            JsonScalarType.Float64 => "double precision",
+            JsonScalarType.Boolean => "boolean",
+            JsonScalarType.Guid => "uuid",
+            JsonScalarType.DateTimeOffset => "timestamptz",
+            JsonScalarType.DateTime => "timestamptz",
+            JsonScalarType.DateOnly => "date",
+            JsonScalarType.TimeOnly => "time",
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(scalarType),
+                scalarType,
+                "The JSON scalar type is not supported."
+            ),
+        };
 
     /// <summary>Single-quoted text literals, each with its quotes doubled.</summary>
     private static void WriteLiterals(IEnumerable<string> labels, SqlTextWriter writer) =>
