@@ -23,4 +23,16 @@ internal enum WriteKind : byte
     /// (ADR-0024): the owner guard, sent before every other write.
     /// </summary>
     VersionOnly = 4,
+
+    /// <summary>
+    /// A set-based <c>DELETE</c> clearing an element collection's rows for an owner (ADR-0036);
+    /// unchecked because it may affect zero rows.
+    /// </summary>
+    ElementDelete = 5,
+
+    /// <summary>
+    /// A single-row <c>INSERT</c> of one element into an element collection's child table
+    /// (ADR-0036); checked to affect exactly one row.
+    /// </summary>
+    ElementInsert = 6,
 }

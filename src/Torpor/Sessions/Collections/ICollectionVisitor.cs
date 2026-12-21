@@ -18,4 +18,12 @@ internal interface ICollectionVisitor
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>;
+
+    void VisitElement<TElement, TOwnerId>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TElement> field,
+        TOwnerId ownerId
+    )
+        where TOwnerId : notnull, IEquatable<TOwnerId>;
 }

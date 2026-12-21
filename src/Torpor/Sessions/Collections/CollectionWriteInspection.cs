@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Torpor.Mapping;
+using Torpor.Sessions.Loading;
 
 namespace Torpor.Sessions.Collections;
 
@@ -138,6 +139,64 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             var orphans = new OrphanCandidates<TChild>(bag, tracker);
 
             HasWrites = orphans.Next() is not null;
+        }
+    }
+
+    public void VisitElement<TElement, TOwnerId>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TElement> field,
+        TOwnerId ownerId
+    )
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        if (HasWrites)
+        {
+            return;
+        }
+
+        if (
+            field is PersistentElementBag<TElement> shared
+            && PersistentElementBag<TElement>.IsShared(shared, visit.Owner)
+        )
+        {
+            HasWrites = true;
+
+            return;
+        }
+
+        if (visit.Mode == CascadeMode.ReadOnly)
+        {
+            if (field is not PersistentElementBag<TElement> { Modified: false })
+            {
+                HasWrites = true;
+            }
+
+            return;
+        }
+
+        if (field is PersistentElementBag<TElement> { Modified: false })
+        {
+            return;
+        }
+
+        var loader = ((AssociationLoaders)visit.Loaders).ElementCollection<TElement>(index);
+
+        _membershipChanged |= OwnerVersionChange.IsElementDue(visit.Mode, loader, field);
+
+        if (field is not PersistentElementBag<TElement> bag)
+        {
+            HasWrites = true;
+
+            return;
+        }
+
+        if (
+            (visit.Mode == CascadeMode.Loaded && bag.StoredRows != StoredRowsState.Empty)
+            || bag.LoadedCount > 0
+        )
+        {
+            HasWrites = true;
         }
     }
 

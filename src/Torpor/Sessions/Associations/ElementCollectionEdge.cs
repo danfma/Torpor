@@ -87,12 +87,27 @@ public abstract class ElementCollectionEdge
     internal abstract object? ReadField(object owner);
 
     internal abstract void BindElementAt(object owner, int elementIndex, ParameterSink sink);
+
+    internal IElementRowReader<TElement> AsRowReader<TElement>() =>
+        this as IElementRowReader<TElement>
+        ?? throw new InvalidOperationException(
+            $"The element collection '{Collection}' of '{OwnerType.FullName}' holds '{ElementType}', not '{typeof(TElement)}'."
+        );
+}
+
+internal interface IElementRowReader<out TElement>
+{
+    IReadOnlyList<ColumnDefinition> ElementColumns { get; }
+
+    TElement ReadElement(DbDataReader reader, int[] ordinals);
 }
 
 /// <summary>Typed element collection edge closed over owner and element types.</summary>
 /// <typeparam name="TOwner">The entity that owns the bag.</typeparam>
 /// <typeparam name="TElement">The scalar, converted, enum, or component element type.</typeparam>
-public sealed class ElementCollectionEdge<TOwner, TElement> : ElementCollectionEdge
+public sealed class ElementCollectionEdge<TOwner, TElement>
+    : ElementCollectionEdge,
+        IElementRowReader<TElement>
     where TOwner : class
 {
     private readonly Func<TOwner, IList<TElement>> _readField;
@@ -146,6 +161,9 @@ public sealed class ElementCollectionEdge<TOwner, TElement> : ElementCollectionE
     internal override object? ReadField(object owner) => _readField((TOwner)owner);
 
     internal TElement ReadElement(DbDataReader reader, int[] ordinals) =>
+        _readElement(reader, ordinals);
+
+    TElement IElementRowReader<TElement>.ReadElement(DbDataReader reader, int[] ordinals) =>
         _readElement(reader, ordinals);
 
     internal override void BindElementAt(object owner, int elementIndex, ParameterSink sink)

@@ -26,6 +26,7 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
     IParameterBinder binder,
     StatelessReferenceTargets targets,
     StatelessCollectionSource collections,
+    StatelessElementCollectionSource elementCollections,
     StatelessReaders readers,
     TenantIdentifier? tenant
 )
@@ -60,6 +61,7 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
                         reader,
                         targets,
                         collections,
+                        elementCollections,
                         readers,
                         tenant
                     )

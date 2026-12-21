@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Collections;
 
@@ -21,13 +22,17 @@ public readonly struct CollectionCascade
         ICollectionVisitor visitor,
         object owner,
         CascadeMode mode,
-        ICollectionLoaders loaders
+        ICollectionLoaders loaders,
+        int entryIndex = -1,
+        ElementCollectionWriteSource? elementWrites = null
     )
     {
         _visitor = visitor;
         Owner = owner;
         Mode = mode;
         Loaders = loaders;
+        EntryIndex = entryIndex;
+        ElementWrites = elementWrites;
     }
 
     internal object Owner { get; }
@@ -35,6 +40,10 @@ public readonly struct CollectionCascade
     internal CascadeMode Mode { get; }
 
     internal ICollectionLoaders Loaders { get; }
+
+    internal int EntryIndex { get; }
+
+    internal ElementCollectionWriteSource? ElementWrites { get; }
 
     /// <summary>
     /// Applies the collection's cascade to its owner's current state: persists, orphans and
@@ -73,6 +82,32 @@ public readonly struct CollectionCascade
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId> =>
         VisitCollection(index, ref field, ownerId, backReference: null);
+
+    /// <summary>
+    /// Visits an element collection field of the owner (ADR-0036). Called by generated persistence
+    /// for each <c>Bag&lt;TElement&gt;</c> field.
+    /// </summary>
+    /// <typeparam name="TElement">The scalar, converted, enum, or component element type.</typeparam>
+    /// <typeparam name="TOwnerId">The identifier type of the owner.</typeparam>
+    /// <param name="index">The position of the edge among the owner's element collections.</param>
+    /// <param name="field">The collection field of the owner.</param>
+    /// <param name="ownerId">The key of the owner.</param>
+    public void VisitElement<TElement, TOwnerId>(
+        int index,
+        ref IList<TElement> field,
+        TOwnerId ownerId
+    )
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        if (_visitor is CollectionCascadePass pass)
+        {
+            pass.VisitElement(in this, index, ref field, ownerId);
+        }
+        else
+        {
+            _visitor.VisitElement(in this, index, ref field, ownerId);
+        }
+    }
 
     // Keep the sealed write pass out of generic virtual dispatch. Only inspection uses the port.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

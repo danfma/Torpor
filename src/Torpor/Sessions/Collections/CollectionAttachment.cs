@@ -85,4 +85,71 @@ public static class CollectionAttachment
                 throw new ArgumentOutOfRangeException(nameof(origin), origin, null);
         }
     }
+
+    /// <summary>
+    /// Refuses an element collection field that <see cref="AttachElement{TElement}"/> would refuse,
+    /// without mutating it (ADR-0036).
+    /// </summary>
+    /// <typeparam name="TElement">The scalar, converted, enum, or component element type.</typeparam>
+    /// <param name="field">The collection field of the entity.</param>
+    /// <param name="owner">The entity that owns the field.</param>
+    /// <param name="loader">The session's loader of the element collection edge.</param>
+    /// <param name="origin">Whether the entity was loaded, added, or unseen.</param>
+    public static void EnsureElementAdoptable<TElement>(
+        IList<TElement> field,
+        object owner,
+        ElementCollectionLoader<TElement> loader,
+        EntityOrigin origin
+    )
+    {
+        switch (origin)
+        {
+            case EntityOrigin.Loaded:
+                break;
+            case EntityOrigin.Unseen or EntityOrigin.Added:
+                PersistentElementBag<TElement>.EnsureNotShared(field, owner, loader);
+
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(origin), origin, null);
+        }
+    }
+
+    /// <summary>
+    /// Wires an element collection field to a <see cref="PersistentElementBag{TElement}"/> according
+    /// to <paramref name="origin"/> (ADR-0036): <see cref="EntityOrigin.Loaded"/> starts unloaded
+    /// with <c>Unknown</c> stored rows; <see cref="EntityOrigin.Added"/> starts initialized with
+    /// <c>Empty</c> stored rows (copying fixed/read-only arrays); <see cref="EntityOrigin.Unseen"/>
+    /// leaves the field untouched so delete never loads or inserts.
+    /// </summary>
+    /// <typeparam name="TElement">The scalar, converted, enum, or component element type.</typeparam>
+    /// <param name="field">The collection field of the entity.</param>
+    /// <param name="owner">The entity that owns the field.</param>
+    /// <param name="loader">The session's loader of the element collection edge.</param>
+    /// <param name="origin">Whether the entity was loaded, added, or unseen.</param>
+    public static void AttachElement<TElement>(
+        ref IList<TElement> field,
+        object owner,
+        ElementCollectionLoader<TElement> loader,
+        EntityOrigin origin
+    )
+    {
+        switch (origin)
+        {
+            case EntityOrigin.Loaded:
+                field = PersistentElementBag<TElement>.Hydrated(owner, loader);
+
+                break;
+            case EntityOrigin.Unseen:
+                PersistentElementBag<TElement>.EnsureNotShared(field, owner, loader);
+
+                break;
+            case EntityOrigin.Added:
+                PersistentElementBag<TElement>.AdoptAdded(ref field, owner, loader);
+
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(origin), origin, null);
+        }
+    }
 }

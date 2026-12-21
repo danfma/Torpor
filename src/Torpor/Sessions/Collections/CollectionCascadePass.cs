@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
+using Torpor.Sessions.Loading;
 
 namespace Torpor.Sessions.Collections;
 
@@ -84,6 +85,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     public void Accepted()
     {
         ForgetDueOwners();
+        _trackers.AcceptElementWrites();
 
         foreach (var collection in _touched)
         {
@@ -95,7 +97,11 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     }
 
     /// <summary>Lets go of the owners recorded by a flush that failed.</summary>
-    public void Rejected() => ForgetDueOwners();
+    public void Rejected()
+    {
+        ForgetDueOwners();
+        _trackers.RejectElementWrites();
+    }
 
     /// <summary>
     /// Drops the detached bags from what a failed flush left touched, so the pass keeps no reference
@@ -115,6 +121,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     public void Clear()
     {
         ForgetDueOwners();
+        _trackers.RejectElementWrites();
 
         foreach (var collection in _touched)
         {
@@ -218,6 +225,66 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         }
     }
 
+    /// <summary>Visits an element collection field of an owner (ADR-0036).</summary>
+    public void VisitElement<TElement, TOwnerId>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TElement> field,
+        TOwnerId ownerId
+    )
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        if (visit.Mode == CascadeMode.Forgotten)
+        {
+            return;
+        }
+
+        var loader = ((AssociationLoaders)visit.Loaders).ElementCollection<TElement>(index);
+
+        if (visit.Mode == CascadeMode.ReadOnly)
+        {
+            PersistentElementBag<TElement>.EnsureNotShared(field, visit.Owner, loader);
+
+            if (field is not PersistentElementBag<TElement> { Modified: false })
+            {
+                throw ReadOnlyOwnerChanged(loader.Collection, loader.OwnerType, ownerId);
+            }
+
+            return;
+        }
+
+        if (visit.Mode == CascadeMode.Removed)
+        {
+            PersistentElementBag<TElement>.EnsureNotShared(field, visit.Owner, loader);
+            visit.ElementWrites!.RecordDelete(visit.EntryIndex, index);
+
+            return;
+        }
+
+        var bag =
+            visit.Mode == CascadeMode.Added
+                ? PersistentElementBag<TElement>.AdoptAdded(ref field, visit.Owner, loader)
+                : PersistentElementBag<TElement>.Adopt(ref field, visit.Owner, loader);
+
+        if (!bag.Modified)
+        {
+            return;
+        }
+
+        if (OwnerVersionChange.IsElementDue(visit.Mode, loader, field) && _dueSeen.Add(visit.Owner))
+        {
+            _dueOwners.Add(visit.Owner);
+            _recordedOwners = true;
+        }
+
+        visit.ElementWrites!.RecordMembership(
+            visit.EntryIndex,
+            index,
+            bag,
+            ownerIsAdded: visit.Mode == CascadeMode.Added
+        );
+    }
+
     /// <summary>
     /// The refusal of a changed collection of a read-only owner (ADR-0032, Decision 4): the change
     /// would be lost, so the flush fails before it writes anything. A promotion takes the change as
@@ -230,8 +297,16 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     )
         where TChild : class
         where TOwnerId : notnull =>
+        ReadOnlyOwnerChanged(loader.Collection, loader.OwnerType, ownerId);
+
+    private static InvalidOperationException ReadOnlyOwnerChanged<TOwnerId>(
+        string collection,
+        Type ownerType,
+        TOwnerId ownerId
+    )
+        where TOwnerId : notnull =>
         new(
-            $"The collection '{loader.Collection}' of the read-only '{loader.OwnerType.FullName}' with identifier '{ownerId}' was changed, but a read-only entity is never written, "
+            $"The collection '{collection}' of the read-only '{ownerType.FullName}' with identifier '{ownerId}' was changed, but a read-only entity is never written, "
                 + "and a change made while it is read-only is not written once it becomes writable either. "
                 + "To write a change to its collections, make the owner writable first (ISession.SetReadOnly(owner, false), or a writable read of it), then make the change; "
                 + "an owner mapped Mutable(false) is always read-only, so its collections change only before its insert."
@@ -294,6 +369,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     {
         _changed = false;
         _toLoad.Clear();
+        _trackers.ResetElementWrites();
         _trackers.CascadeCollections(this);
 
         var pending = _toLoad.ToArray();

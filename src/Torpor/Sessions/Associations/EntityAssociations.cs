@@ -43,7 +43,7 @@ public sealed class EntityAssociations
 
     /// <summary>
     /// Gets the element collection edges, in declaration order: the position of an edge is the index
-    /// its loader is asked for (<c>AssociationLoaders.ElementCollection&lt;TElement&gt;</c>).
+    /// its loader is asked for (<see cref="Loading.AssociationLoaders.ElementCollection{TElement}"/>).
     /// </summary>
     public ReadOnlySpan<ElementCollectionEdge> ElementCollections => _elementCollections;
 

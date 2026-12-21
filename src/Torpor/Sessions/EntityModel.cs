@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
+using Torpor.Sql.Binding;
 
 namespace Torpor.Sessions;
 
@@ -328,15 +330,42 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
         EntityStatements statements,
         TOwnership ownership
     )
-        where TOwnership : struct, IEntityOwnership<TEntity> =>
-        Associations.HasCollections
-            ? CollectionSupport.For(
+        where TOwnership : struct, IEntityOwnership<TEntity>
+    {
+        if (!Associations.HasCollections)
+        {
+            return null;
+        }
+
+        if (!Associations.HasElementCollections)
+        {
+            return CollectionSupport.For(
                 statements.CollectionSelects,
                 statements.CollectionArraySelects,
                 OwnerKeyOf(ownership),
                 statements.HasDatabaseTypedKeys
-            )
-            : null;
+            );
+        }
+
+        var ownerTenant = ownership.TenantGuid is { } tenant
+            ? (ITenantBinder)new ColumnTenantBinder(tenant)
+            : NoTenantBinder.Instance;
+
+        return CollectionSupport.ForElements(
+            statements.CollectionSelects,
+            statements.CollectionArraySelects,
+            OwnerKeyOf(ownership),
+            statements.HasDatabaseTypedKeys,
+            statements.ElementSelects,
+            statements.ElementArraySelects,
+            ownerTenant
+        );
+    }
+
+    private sealed class ColumnTenantBinder(Guid tenant) : ITenantBinder
+    {
+        public void BindTenant(ParameterSink sink) => sink.Add(tenant);
+    }
 
     private UntrackedEntities<TEntity, TId> CreateUntrackedWith<TOwnership>(
         EntityStatements statements,

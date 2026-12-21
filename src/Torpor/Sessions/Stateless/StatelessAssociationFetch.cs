@@ -15,6 +15,7 @@ internal sealed class StatelessAssociationFetch<TEntity>(
     UntrackedEntities<TEntity> reader,
     StatelessReferenceTargets targets,
     StatelessCollectionSource collections,
+    StatelessElementCollectionSource elementCollections,
     StatelessReaders readers,
     TenantIdentifier? tenant
 ) : IAssociationVisitor<TEntity, FetchedAssociation>
@@ -35,4 +36,11 @@ internal sealed class StatelessAssociationFetch<TEntity>(
         association
             .FieldOf(reader.Loaders.Associations)
             .Accept(new StatelessReferenceFetches(targets, readers, tenant));
+
+    public FetchedAssociation ElementCollection<TElement>(
+        ElementCollectionAssociation<TEntity, TElement> association
+    ) =>
+        reader
+            .Loaders.StatelessElementCollection<TElement>(association.Index)
+            .Fetch(elementCollections);
 }

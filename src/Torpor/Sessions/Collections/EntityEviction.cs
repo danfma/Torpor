@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Torpor.Mapping;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Collections;
@@ -112,6 +113,25 @@ internal sealed class EntityEviction : ICollectionVisitor
             {
                 tracker.Evict(row, this);
             }
+        }
+    }
+
+    public void VisitElement<TElement, TOwnerId>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TElement> field,
+        TOwnerId ownerId
+    )
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        if (field is not PersistentElementBag<TElement> bag)
+        {
+            return;
+        }
+
+        if (((AssociationLoaders)visit.Loaders).HoldsElement(index, bag.Loader))
+        {
+            bag.Detach();
         }
     }
 }

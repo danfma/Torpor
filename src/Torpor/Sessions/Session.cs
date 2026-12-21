@@ -40,6 +40,7 @@ internal sealed class Session
         IEntityRowsSource,
         IRowReaderSource,
         ILoaderSession,
+        IElementCollectionSource,
         IQueuedRowRegistry
 {
     private readonly WriteExecutionFactory _writeExecutions;
@@ -59,6 +60,7 @@ internal sealed class Session
     // not run inside (ADR-0031). A depth, because an IsDirty or an automatic flush can nest.
     private int _walkingEntries;
     private CollectionChildrenReader? _children;
+    private ElementCollectionReader? _elementChildren;
     private ReferenceTargetsReader? _targets;
     private QueuedRowRegistry? _queuedRows;
     private SessionLifecycle _lifecycle;
@@ -92,6 +94,8 @@ internal sealed class Session
     public SessionState State => _lifecycle.State;
 
     bool ICollectionSource.IsDisposed => _lifecycle.IsDisposed;
+
+    bool IElementCollectionSource.IsDisposed => _lifecycle.IsDisposed;
 
     SessionConnection IWriteTarget.Connection => _connection;
 
@@ -147,6 +151,10 @@ internal sealed class Session
     /// <summary>Gets what reads the children of a collection, created when the first collection loads.</summary>
     private CollectionChildrenReader Children =>
         _children ??= new CollectionChildrenReader(this, _trackers, _binder);
+
+    /// <summary>Gets what reads element collection rows, created when the first element bag loads.</summary>
+    private ElementCollectionReader ElementChildren =>
+        _elementChildren ??= new ElementCollectionReader(this, _binder);
 
     /// <summary>Gets what reads the targets of references, created when the first reference initializes.</summary>
     private ReferenceTargetsReader Targets =>
@@ -640,7 +648,6 @@ internal sealed class Session
     }
 
     public void Initialize<TElement>(IEnumerable<TElement> collection)
-        where TElement : class
     {
         var persistent = PersistentOf(collection);
 
@@ -652,7 +659,6 @@ internal sealed class Session
         IEnumerable<TElement> collection,
         CancellationToken cancellationToken = default
     )
-        where TElement : class
     {
         var persistent = PersistentOf(collection);
 
@@ -1285,6 +1291,66 @@ internal sealed class Session
 
     void ICollectionSource.ThrowIfCannotLoad() => Children.ThrowIfCannotLoad();
 
+    void IElementCollectionSource.ThrowIfCannotLoad() => ElementChildren.ThrowIfCannotLoad();
+
+    List<TElement> IElementCollectionSource.ReadElements<TElement>(
+        string select,
+        ICollectionOwnerKey ownerKey,
+        object owner,
+        ElementCollectionEdge edge,
+        ITenantBinder ownerTenant
+    ) => ElementChildren.ReadElements<TElement>(select, ownerKey, owner, edge, ownerTenant);
+
+    ValueTask<List<TElement>> IElementCollectionSource.ReadElementsAsync<TElement>(
+        string select,
+        ICollectionOwnerKey ownerKey,
+        object owner,
+        ElementCollectionEdge edge,
+        ITenantBinder ownerTenant,
+        CancellationToken cancellationToken
+    ) =>
+        ElementChildren.ReadElementsAsync<TElement>(
+            select,
+            ownerKey,
+            owner,
+            edge,
+            ownerTenant,
+            cancellationToken
+        );
+
+    List<TElement>[] IElementCollectionSource.ReadElementsBatch<TElement>(
+        CollectionBatchRequest request,
+        ElementCollectionEdge edge,
+        ITenantBinder ownerTenant
+    ) => ElementChildren.ReadElementsBatch<TElement>(request, edge, ownerTenant);
+
+    ValueTask<List<TElement>[]> IElementCollectionSource.ReadElementsBatchAsync<TElement>(
+        CollectionBatchRequest request,
+        ElementCollectionEdge edge,
+        ITenantBinder ownerTenant,
+        CancellationToken cancellationToken
+    ) =>
+        ElementChildren.ReadElementsBatchAsync<TElement>(
+            request,
+            edge,
+            ownerTenant,
+            cancellationToken
+        );
+
+    List<TElement>[] IElementCollectionFetchSource.FetchElements<TElement>(
+        CollectionBatchRequest request,
+        ElementCollectionEdge edge,
+        ITenantBinder ownerTenant
+    ) => ElementChildren.FetchElements<TElement>(request, edge, ownerTenant);
+
+    ValueTask<List<TElement>[]> IElementCollectionFetchSource.FetchElementsAsync<TElement>(
+        CollectionBatchRequest request,
+        ElementCollectionEdge edge,
+        ITenantBinder ownerTenant,
+        CancellationToken cancellationToken
+    ) =>
+        ElementChildren.FetchElementsAsync<TElement>(request, edge, ownerTenant, cancellationToken);
+
     List<TChild>[] ICollectionSource.ReadChildrenBatch<TChild>(CollectionBatchRequest request) =>
         Children.ReadChildrenBatch<TChild>(request);
 
@@ -1425,7 +1491,6 @@ internal sealed class Session
 
     /// <summary>Finds the collection Torpor manages behind what the caller passed, which must be this session's.</summary>
     private IPersistentCollection PersistentOf<TElement>(IEnumerable<TElement> collection)
-        where TElement : class
     {
         ArgumentNullException.ThrowIfNull(collection);
 

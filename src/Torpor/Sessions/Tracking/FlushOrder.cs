@@ -36,6 +36,8 @@ internal sealed class FlushOrder
         WriteKind.VersionOnly,
         WriteKind.Insert,
         WriteKind.Update,
+        WriteKind.ElementDelete,
+        WriteKind.ElementInsert,
         WriteKind.Delete,
     ];
 

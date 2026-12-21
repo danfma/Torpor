@@ -55,4 +55,13 @@ internal interface ICascadeTrackers
     /// <summary>Runs a write round without inspection's per-entry visitor callbacks.</summary>
     void CascadeCollections(CollectionCascadePass pass) =>
         CascadeCollections((ICollectionVisitor)pass);
+
+    /// <summary>Clears staged element collection write lists before a cascade round (ADR-0036).</summary>
+    void ResetElementWrites();
+
+    /// <summary>Settles touched element collection bags after a successful flush (ADR-0036).</summary>
+    void AcceptElementWrites();
+
+    /// <summary>Clears staged element collection write lists after a failed flush or clear (ADR-0036).</summary>
+    void RejectElementWrites();
 }
