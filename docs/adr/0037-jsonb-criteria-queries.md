@@ -3,8 +3,8 @@
 - **Status:** Proposed
 - **Date:** 2026-12-21
 - **Issue:** #106 (Milestone `Mapping breadth`)
-- **Diagnostics:** TORP0210 to TORP0229 (reserved; TORP0210 to TORP0218 assigned below,
-  TORP0219 to TORP0229 held for follow-up JSON slices)
+- **Diagnostics:** TORP0210 to TORP0229 (reserved; TORP0210 to TORP0219 assigned below,
+  TORP0220 to TORP0229 held for follow-up JSON slices)
 - **Builds on:** [ADR-0002](0002-mapping-dsl.md) (mapping DSL),
   [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (dialect/binding contract and
   `IColumnArrayUpdateDialect` capability-interface precedent, `#142`),
@@ -20,7 +20,8 @@
   (`IStatelessSession.Query<T>()` and `StatelessCriteria<TEntity>`).
 - **Amends (upon acceptance):** ADR-0027 Decision 8 (replaces empty criteria exclusion with
   typed JSONB path, containment, existence, and ordering descriptors); ADR-0011 Decisions 1, 2,
-  and 5 (adds JSON descriptor types and JSON `SqlOrder` nodes); ADR-0023 (gives `TORP0082` a
+  and 5 (adds JSON descriptor types and JSON `SqlOrder` nodes); ADR-0023 (keeps
+  `ContextColumn.IsComparable` false for `jsonb` columns and gives `TORP0082` a
   conversion-supplied refusal reason for non-comparable columns).
 
 ## Context
@@ -36,12 +37,13 @@ On `main` (`72d3fbb`), the current seams are:
   `src/Torpor.Generators/Mapping/Documents/JsonbStorageReader.cs` (L11–L21) reads the metadata
   argument of `AsJsonb` from syntax because source generators do not see each other's output.
   `ContextMemberOf` (L213) accepts `Context.Default.Member` for a visible
-  `JsonSerializerContext`; `HiddenContextOf` (L250) diagnoses inaccessible contexts
-  (`TORP0121`); `StaticMemberOf` (L267) accepts any accessible static field or property typed
-  `JsonTypeInfo<T>`. `AttributedTypeOf` (L339) and `SerializableTypeOf` (L365) inspect
-  `[JsonSerializable]` attributes only to check `TypeInfoPropertyName` / default names against
-  the document type. Nothing reads `[JsonSourceGenerationOptions]`, `[JsonPropertyName]`,
-  `[JsonIgnore]`, nested member schemas, or converters.
+  `JsonSerializerContext`; `HiddenContextOf` (L250) identifies inaccessible contexts so
+  `MetadataOf` (L195–L201) and `Unreadable` (L424–L438) report `TORP0121`; `StaticMemberOf`
+  (L267) accepts any accessible static field or property typed `JsonTypeInfo<T>`.
+  `AttributedTypeOf` (L339) and `SerializableTypeOf` (L365) inspect `[JsonSerializable]`
+  attributes only to check `TypeInfoPropertyName` / default names against the document type.
+  Nothing reads `[JsonSourceGenerationOptions]`, `[JsonPropertyName]`, `[JsonIgnore]`, nested
+  member schemas, or converters.
 - **Conversion model (`JsonbConversion.cs`).**
   `src/Torpor.Generators/Mapping/Documents/JsonbConversion.cs` (L14–L15) stores
   `(Metadata, Document, IsStruct)`, sets `DatabaseTypeExpression` to
@@ -51,7 +53,7 @@ On `main` (`72d3fbb`), the current seams are:
 - **Runtime serialization (`JsonbDocuments.cs`).**
   `src/Torpor/Conversion/JsonbDocuments.cs` exposes `public const string DatabaseType = "jsonb"`
   (L23) and `Serialize<T>(T document, JsonTypeInfo<T> typeInfo)` (L35), plus `SerializeOrNull`
-  (L46, L55) and UTF-8 snapshot helpers (`Capture` / `Matches`).
+  (L46, L54) and UTF-8 snapshot helpers (`Capture` / `Matches`).
 - **Criteria model and emission.**
   `ColumnConversion.AllowsCriteria` (`src/Torpor.Generators/Mapping/EntityMap.cs`, L737)
   defaults to `true`, forwarded by `MappedColumn.AllowsCriteria` (L674).
@@ -61,14 +63,28 @@ On `main` (`72d3fbb`), the current seams are:
   `Column` and `TextColumn`. `ColumnsEmitter`
   (`src/Torpor.Generators/Mapping/Emission/ColumnsEmitter.cs`, L7–L132) skips `null`
   descriptors and is invoked from `MappingPipeline.cs` (L242). `GeneratedNameConflicts`
-  (`src/Torpor.Generators/Mapping/GeneratedNameConflicts.cs`, L16–L61) and `ContextEntity.Of`
-  (`src/Torpor.Generators/Contexts/ContextEntity.cs`, L68–L77) both consume
+  (`src/Torpor.Generators/Mapping/GeneratedNameConflicts.cs`, L16–L63) and `ContextEntity.Of`
+  (`src/Torpor.Generators/Contexts/ContextEntity.cs`, L68–L76) both consume
   `EntityMap.CriteriaColumns` (`EntityMap.cs`, L87–L88).
-  Note that `SignatureQueryBinder`
-  (`src/Torpor.Generators/Contexts/Queries/Signatures/SignatureQueryBinder.cs`, L171–L180)
+  `ContextEntity.Of` (L71) currently computes `IsComparable` as
+  `column.Descriptor is not null`, and `SignatureQueryBinder`
+  (`src/Torpor.Generators/Contexts/Queries/Signatures/SignatureQueryBinder.cs`, L173–L182)
   hardcodes `"it is a database-generated version (ADR-0016)"` for `TORP0082` whenever
-  `!column.IsComparable`, so referencing a `jsonb` column in a signature query currently emits
-  a misleading reason.
+  `!column.IsComparable`. `ColumnsShapeTests`
+  (`tests/Torpor.Generators.Tests/Contexts/ColumnsShapeTests.cs`, L52) asserts that every
+  emitted `<Entity>Columns` field matches `column.IsComparable`.
+  `SqlTemplateBinder` (`src/Torpor.Generators/Contexts/Queries/Sql/SqlTemplateBinder.cs`,
+  L225–L246) resolves `{Entity.Member}` against `entity.Columns` by `Path`/`Name` without
+  checking `IsComparable`, so `{Entity.Payload}` works in native `[Sql]` templates.
+- **Visibility and blocking tags.**
+  `EntityMap.CriteriaIsPublic` (`EntityMap.cs`, L70–L74) and `MappingReader.Jsonb`
+  (`src/Torpor.Generators/Mapping/Reading/MappingReader.cs`, L1864) check only the root
+  document type (`PublicType(document)`). `MappingReader` (`MappingReader.cs`, L2508–L2511)
+  tracks blocking diagnostics via `diagnostic.IsBlocking`, which checks
+  `!Descriptor.CustomTags.Contains(PipelineDiagnostic.NonBlockingTag)`
+  (`src/Torpor.Generators/Pipeline/PipelineDiagnostic.cs`, L14, L37–L38) — **not**
+  `DiagnosticSeverity`. `TORP0136` (`MappingDiagnostics.cs`, L702–L710) is the repo
+  precedent for non-blocking diagnostics (`customTags: [PipelineDiagnostic.NonBlockingTag]`).
 - **Criteria runtime.**
   `Column<TEntity, TValue>` (`src/Torpor/Sessions/Queries/Criteria/Column.cs`, L13–L116)
   exposes `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`, `In`, `IsNull`, `IsNotNull`, `Asc`, and `Desc`.
@@ -87,13 +103,14 @@ On `main` (`72d3fbb`), the current seams are:
   (`CriteriaCommandShape.cs`, L8–L36).
 - **Binding and placeholders.**
   `IParameterBinder` (`src/Torpor/Sql/Binding/IParameterBinder.cs`) already exposes
-  `AddArray<T>` (L52), `AddWithDatabaseType` (L70), and `AddNullWithDatabaseType` (L77).
-  `ParameterSink` (`src/Torpor/Sql/Binding/ParameterSink.cs`, L47–L53) wraps `Add`, `AddNull`,
-  `AddWithDatabaseType`, and `AddNullWithDatabaseType` — it does **not** wrap `AddArray<T>`.
+  `AddArray<T>` (L53), `AddWithDatabaseType` (L71), and `AddNullWithDatabaseType` (L78).
+  `ParameterSink` (`src/Torpor/Sql/Binding/ParameterSink.cs`, L33–L53) wraps `Add` (L33),
+  `AddNull` (L38), `AddWithDatabaseType` (L47), and `AddNullWithDatabaseType` (L52) — it does
+  **not** wrap `AddArray<T>`.
   `NpgsqlParameterBinder` (`src/Torpor.Npgsql/Binding/NpgsqlParameterBinder.cs`) uses
-  `PlaceholderStyle.Positional` (`$1`, L28). Its `AddWithDatabaseType` (L146–L157) binds
+  `PlaceholderStyle.Positional` (`$1`, L31). Its `AddWithDatabaseType` (L148–L158) binds
   `NpgsqlParameter<string>` with `DataTypeName = "jsonb"` on a plain slim data source, whereas
-  `AddArray<T>` (L100–L102) **requires `NpgsqlSlimDataSourceBuilder.EnableArrays()`**.
+  `AddArray<T>` (L112; remarks L100–L102) **requires `NpgsqlSlimDataSourceBuilder.EnableArrays()`**.
   `PlaceholderStyle` (`src/Torpor/Sql/PlaceholderStyle.cs`, L7–L14) defines only `Positional`
   (`$1`) and `Named` (`@p0`); `PlaceholderWriter` (`src/Torpor/Sql/PlaceholderWriter.cs`,
   L9–L95) and `SqlTextWriter` (`src/Torpor/Sql/Syntax/SqlTextWriter.cs`, L15–L94) never parse
@@ -110,16 +127,19 @@ On `main` (`72d3fbb`), the current seams are:
   (`ColumnArrayUpdateStatement.Accept`, L89–L101, throws `NotSupportedException` when absent).
   `PostgreSqlDialect` (`src/Torpor/Sql/Dialects/PostgreSqlDialect.cs`, L13) implements both
   `ISqlDialect` and `IColumnArrayUpdateDialect`, and `WriteOperand` (L555–L567) already
-  parenthesizes every operand other than `ColumnReference` and `ParameterReference`.
+  parenthesizes every operand other than `ColumnReference` and `ParameterReference`. Note that
+  `PostgreSqlDialect.WriteDatabaseType` (L755–L764) calls `writer.WriteIdentifier`, so it
+  quotes type names (`::"integer"`) and must **not** be used for built-in cast keywords.
   `PublicSyntaxContractTests` (`tests/Torpor.Tests/Sql/Syntax/PublicSyntaxContractTests.cs`,
   L161–L254) pins the public type/member surface and checks that every method on
   `dialectInterfaces = [typeof(ISqlDialect), typeof(IColumnArrayUpdateDialect)]` (L215) is
   abstract and maps 1:1 to a concrete node.
-  Existing test dialects (`DelegatingDialect.cs:L11`, `QuotingDialect.cs:L7`,
-  `BracketDialect.cs:L13`) implement `ISqlDialect`.
-- **Generator packaging and existing tests.**
+  Existing test dialects (`tests/Torpor.Tests/Sql/Syntax/DelegatingDialect.cs:L11`,
+  `tests/Torpor.Tests/Sql/Syntax/QuotingDialect.cs:L7`, and
+  `tests/Torpor.Samples.Tests/Dialects/BracketDialect.cs:L13`) implement only `ISqlDialect`.
+- **Generator packaging and diagnostic space.**
   `Torpor.Generators` targets `netstandard2.0` (`src/Torpor.Generators/Torpor.Generators.csproj`,
-  L7) with no `System.Text.Json` package reference, so it reads `System.Text.Json` attributes
+  L8) with no `System.Text.Json` package reference, so it reads `System.Text.Json` attributes
   by symbol namespace and name just like `JsonbStorageReader`.
   The highest diagnostic ID in `src/Torpor.Generators/AnalyzerReleases.Unshipped.md` is
   `TORP0136`, and ADR-0033 reserves `TORP0140`–`TORP0144`. No file in `src/` or `docs/`
@@ -154,74 +174,115 @@ class symbol (by namespace `System.Text.Json.Serialization` and attribute name):
   `System.Text.Json.JsonNamingPolicy.*` on the test runtime). Any unknown integer value is
   `TORP0213`.
 - **`DictionaryKeyPolicy`:** reads the same six `JsonKnownNamingPolicy` values. Because
-  dictionary keys are supplied at runtime to `Entry(string key)` / `HasKey(string key)`, the
-  policy is documented and handled explicitly (default: `Entry(key)` takes the wire key as
-  passed; see Open Question 4 on transforming CLR keys automatically).
+  dictionary keys are supplied at runtime to `Entry(string key)` / `HasKey(string key)`,
+  `Entry(key)` and `HasKey(key)` take the **raw wire key** as written (no hidden allocation or
+  runtime policy transform; see Open Question 4).
 - **`DefaultIgnoreCondition`:** `Never`, `WhenWritingNull`, and `WhenWritingDefault` keep all
-  descriptors on the type; omission at write time simply means `->>` returns SQL `NULL` and
-  `?` returns `false` (see Decision 3).
+  descriptors on the type. When `WhenWritingDefault` applies to a **non-nullable value type**
+  (either globally via `DefaultIgnoreCondition` or per-member via `[JsonIgnore(Condition =
+  WhenWritingDefault)]`), the generator emits non-blocking `TORP0219` (`Info`,
+  `NonBlockingTag`) noting that default values (such as `0` or `false`) are omitted from JSON
+  rather than stored: `Attempts.Eq(0)` misses omitted rows, `IsNull()` matches them, and
+  `HasKey("attempts")` returns `false`.
 - **`UseStringEnumConverter`:** when `true`, enums without a conflicting per-property or
-  per-type `[JsonConverter]` are treated as string-serialized enums (member names, unless
-  overridden by a future-supported attribute).
+  per-type `[JsonConverter]` are treated as string-serialized enums (member names, honoring
+  constant `[JsonStringEnumMemberName("...")]` attributes on .NET 9+).
 - **`PropertyNameCaseInsensitive`:** ignored for output naming; PostgreSQL `jsonb` keys are
   always case-sensitive.
 - **`NumberHandling`:** `WriteAsString` does not block typed comparisons (PostgreSQL casts
   `"42"::integer` cleanly, and `@>` probes serialize through `JsonTypeInfo<T>`); numeric
   formatting edge cases are covered in Slice 4 tests.
-- **`Converters` array on `[JsonSourceGenerationOptions]`:** if present and non-empty, any
-  converter matching the document or member type prevents static inference for that type
-  (`TORP0210`).
+- **`ReferenceHandler`:** if `ReferenceHandler.Preserve` is set on
+  `[JsonSourceGenerationOptions]`, `System.Text.Json` wraps objects and arrays in `$id`/`$ref`/
+  `$values` metadata envelopes whose shapes cannot be queried via flat paths. The generator
+  emits no nested path descriptors and reports non-blocking `TORP0210`.
+- **`Converters` array on `[JsonSourceGenerationOptions]`:** each element is checked
+  individually. Recognized `JsonStringEnumConverter` / `JsonStringEnumConverter<TEnum>`
+  entries with no custom naming-policy argument are handled by the enum rule below. Any other
+  custom `JsonConverter<T>` or `JsonConverterFactory` prevents static inference for matching
+  types and reports non-blocking `TORP0210` (for a `JsonConverterFactory`, which can match
+  arbitrary types at runtime, static inference stops for the document root unless scoped to a
+  recognized enum converter).
 - **Non-context static `JsonTypeInfo<T>` (`StaticMemberOf`, L267):** the generator cannot see
-  `JsonSerializerOptions` built in a static initializer at runtime. It emits only root
-  `Contains`, `ContainsJson`, `HasKey`, `HasAnyKey`, `HasAllKeys`, `IsNull`, and `IsNotNull`
-  (since `@>` serializes through the runtime `JsonTypeInfo<T>`) and reports `TORP0211` (`Info`).
+  `JsonSerializerOptions` built in a static initializer at runtime. Because a runtime converter
+  or policy could serialize an object as a JSON array or scalar, only root `Contains`,
+  `ContainsJson`, `IsNull`, and `IsNotNull` are emitted, alongside non-blocking `TORP0211`.
 - **Same CLR document type with two contexts:** because descriptors live on `<Entity>Columns`
   scoped to that column's `JsonbConversion.Metadata`, two entities mapping the same document
   type with `CamelCase` and `SnakeCaseLower` contexts each get their own exact wire names with
   zero collision or ambiguity.
 
-### Member rules, converters, collections, and safety
+### Member scanning, converters, collections, and safety
 
-For each object/record/struct type reachable from the document root, the generator walks
-serializable instance properties (and fields marked `[JsonInclude]` or when
-`IncludeFields = true` on `[JsonSourceGenerationOptions]`):
+For each object/record/struct type reachable from the document root, the generator scans
+members matching `System.Text.Json` serialization rules:
+
+- **Included members:** public readable instance properties, public instance fields when
+  `IncludeFields = true` on `[JsonSourceGenerationOptions]` or when annotated `[JsonInclude]`,
+  and properties with a non-public accessor (`private get`/`private set`/`init`) annotated
+  `[JsonInclude]`. Note: `System.Text.Json` does **not** serialize arbitrary `private` fields
+  or wholly `private` properties even with `[JsonInclude]`, so Torpor skips them rather than
+  pretending they exist on the wire.
+- **Excluded members:** indexers (`property.IsIndexer`), explicit interface implementations
+  (`ExplicitInterfaceImplementations.Length > 0`), write-only properties (`GetMethod is null`),
+  and `static` members.
+- **Inheritance, `override`, and `new`:** walk base classes (stopping at `object`/value types)
+  for inherited serializable members. Deduplicate `override` chains to the most-derived
+  declaration. If a `new`-shadowing member and its hidden base member both serialize under the
+  same wire name, emit `TORP0215` (mirroring `System.Text.Json`'s runtime collision error).
+
+For each surviving member:
 
 1. **`[JsonPropertyName("wire")]`:** overrides `PropertyNamingPolicy` with the exact literal
-   string constant (non-constant or NUL-containing names report `TORP0213`).
+   string constant (non-constant or `\0`-containing names report `TORP0213`).
 2. **`[JsonIgnore]`:** omits the member when `Condition` is omitted or
-   `JsonIgnoreCondition.Always`. `WhenWritingNull` and `WhenWritingDefault` keep the
-   descriptor.
-3. **`[JsonInclude]`:** includes non-public properties and fields. Generated descriptors do
-   not read the CLR member at runtime; they only emit SQL path segments and bind probe values.
-4. **Nested objects and structs (including `Nullable<T>`):** recurse into a nested descriptor
+   `JsonIgnoreCondition.Always`. `WhenWritingNull` keeps the descriptor; `WhenWritingDefault`
+   keeps it and emits `TORP0219` on non-nullable value types.
+3. **Nested objects and structs (including `Nullable<T>`):** recurse into a nested descriptor
    type carrying the extended path prefix. Nullable reference and nullable struct properties
    still expose child descriptors (missing parent or JSON `null` parent evaluates to SQL
    `NULL` in PostgreSQL).
-5. **Enums:**
-   - Default (numeric): emits a typed numeric scalar descriptor using the enum's underlying
-     integral cast (`::integer`, `::bigint`, `::smallint`) or refusing `ulong` if outside
-     signed PostgreSQL range (`TORP0218`).
-   - `JsonStringEnumConverter` / `JsonStringEnumConverter<TEnum>` with no custom naming-policy
-     argument (or `UseStringEnumConverter = true`): emits a string-backed scalar descriptor
-     (`Eq`, `Ne`, `In`, `Like`, `IsNull`, `IsNotNull`, `Asc`, `Desc`) binding the enum member
-     name. `[Flags]` enums serialize as comma-separated strings and are refused for typed
-     scalar comparison (`TORP0216`). Dynamic naming-policy arguments to
-     `JsonStringEnumConverter` cannot be evaluated statically (`TORP0216`).
-   - `[JsonStringEnumMemberName("...")]` (.NET 9+): honored when the argument is a constant
-     string.
-6. **Custom `[JsonConverter(typeof(...))]`:** if a converter (other than the recognized
+4. **Integer and enum types:**
+   - **Narrow/unsigned CLR integers** widen safely to avoid `Npgsql`'s `uint` -> `xid` mapping:
+     `byte`/`sbyte`/`short` -> `JsonScalarType.Int16` (`::smallint`, bind via `sink.Add<short>`);
+     `ushort`/`int` -> `JsonScalarType.Int32` (`::integer`, bind via `sink.Add<int>`);
+     `uint`/`long` -> `JsonScalarType.Int64` (`::bigint`, bind via `sink.Add<long>`).
+     **`ulong` is refused** (`TORP0218`) because no PostgreSQL integer type holds its full
+     range.
+   - **Numeric enums** (default) follow `EnumStorageReader.ProviderOf`
+     (`src/Torpor.Generators/Mapping/Enums/EnumStorageReader.cs`, L450–L459):
+     `byte`/`sbyte`/`short` -> `Int16`, `ushort`/`int` -> `Int32`, `uint`/`long` -> `Int64`,
+     and **all `ulong` enums are refused** (`TORP0218`).
+   - **String-backed enums** (`UseStringEnumConverter = true` or
+     `[JsonConverter(typeof(JsonStringEnumConverter))]` /
+     `[JsonConverter(typeof(JsonStringEnumConverter<TEnum>))]` with no custom naming-policy
+     argument): honor constant `[JsonStringEnumMemberName("...")]` (.NET 9+); non-constant
+     attribute arguments report `TORP0213`. Duplicate serialized enum member names (mirroring
+     `TORP0065`) report `TORP0215`. `[Flags]` enums serialize as comma-separated strings and
+     dynamic naming-policy arguments to `JsonStringEnumConverter` cannot be evaluated
+     statically — both emit non-blocking `TORP0216` with no typed scalar descriptor.
+   - String-backed enums emit `JsonStringEnumPath<TEntity, TEnum>` (Decision 2), exposing `Eq`,
+     `Ne`, `In`, `Like(string rawPattern)`, `IsNull`, and `IsNotNull` — intentionally **no**
+     `Lt`/`Le`/`Gt`/`Ge` or `Asc`/`Desc` because lexicographic wire order does not match CLR
+     enum declaration order.
+5. **Custom `[JsonConverter(typeof(...))]`:** if a converter (other than the recognized
    `JsonStringEnumConverter` forms above) applies to a member or nested type, its wire shape
    cannot be inferred statically. The generator emits **no** nested path descriptors for that
-   member (root `HasKey`/`IsNull`/`IsNotNull` still work on the parent) and reports `TORP0210`
-   at **`Info`** severity — not `Error`, so existing ADR-0027 mappings continue compiling
-   under `TreatWarningsAsErrors`.
+   member (parent `HasKey`/`IsNull`/`IsNotNull` still work) and reports non-blocking
+   `TORP0210` (`Info` with `PipelineDiagnostic.NonBlockingTag`, matching `TORP0136`, so
+   existing ADR-0027 mappings keep compiling under `TreatWarningsAsErrors`).
+6. **Unsupported scalar leaf types:** `TimeSpan` (STJ `"c"` format `"2.03:04:05"` fails
+   PostgreSQL `::interval` with `22007`), `ulong`, `Uri`, `JsonElement`, `JsonNode`, `byte[]`,
+   `Half`, `Int128`, `UInt128`, and non-`string`-key dictionaries emit no typed comparison
+   descriptor and report non-blocking `TORP0218`.
 7. **Arrays and collections (`T[]`, `List<T>`, `IReadOnlyList<T>`, `HashSet<T>`, etc.):**
    - `string[]` / collections of `string` expose `HasElement(string)`,
      `HasAnyElement(params ReadOnlySpan<string>)`, and
      `HasAllElements(params ReadOnlySpan<string>)` (rendering `?`, `?|`, `?&` on the array
      `jsonb` node), plus `IsNull`, `IsNotNull`, and `ContainsJson`.
-   - Other collections expose `IsNull`, `IsNotNull`, and `ContainsJson` (element lambda
-     `Any(...)` is deferred; see Not built).
+   - Other collections (e.g., `List<Pin>`) expose `IsNull`, `IsNotNull`, and `ContainsJson`
+     only — **never** `HasKey`/`HasAnyKey`/`HasAllKeys` (element lambda `Any(...)` is deferred;
+     see Not built).
 8. **Dictionaries (`Dictionary<string, TValue>`, `IReadOnlyDictionary<string, TValue>`, etc.):**
    emit `HasKey(string)`, `HasAnyKey(params ReadOnlySpan<string>)`,
    `HasAllKeys(params ReadOnlySpan<string>)`, `IsNull`, `IsNotNull`, `ContainsJson`, and
@@ -229,37 +290,64 @@ serializable instance properties (and fields marked `[JsonInclude]` or when
    Dictionaries with non-`string` keys emit no `Entry` / `HasKey` descriptor (`TORP0218`).
 9. **Polymorphism and extension data:** `[JsonPolymorphic]` / `[JsonDerivedType]` exposes only
    base-type common members statically (derived-only members are not guaranteed on every row).
-   `[JsonExtensionData]` marks dynamic keys not known at compile time. Both emit `TORP0217`
-   (`Info`); callers use `HasKey`, `Contains`, or `ContainsJson`.
-10. **Cycle detection and safety caps:** the generator tracks an ancestor `ITypeSymbol` stack
-    while expanding a document graph. On a back-edge (e.g., `Node.Parent` or `Node.Children`),
-    expansion stops, the member still offers `IsNull` / `IsNotNull` / `ContainsJson` (and
-    parent `HasKey`), and `TORP0212` (`Info`) is reported. A hard depth cap (default: `8`)
-    prevents runaway generated code size for very deep acyclic graphs (`TORP0212`).
-11. **Duplicate wire names and descriptor collisions:** two serializable members resolving to
-    the same JSON wire key under the active policy report `TORP0215` (`Error`). Two descriptors
-    on the same container normalizing to the same C# identifier, or colliding with reserved
-    descriptor members (`Contains`, `ContainsJson`, `HasKey`, `HasAnyKey`, `HasAllKeys`,
-    `HasElement`, `HasAnyElement`, `HasAllElements`, `Entry`, `Eq`, `Ne`, `Lt`, `Le`, `Gt`,
-    `Ge`, `In`, `Like`, `IsNull`, `IsNotNull`, `Asc`, `Desc`, `Name`, `Shape`, `Ordinal`),
-    report `TORP0214` (`Error`).
-12. **Half-typed code resilience:** every extraction path guards against error types
-    (`TypeKind.Error`), missing attribute arguments, and unbound symbols, never throws from
-    the generator (which would trigger `CS8785` and drop every generated file), and stores
-    only value-equal equatable schema records (`EquatableArray<...>`) in `EntityMap` so
-    Roslyn incremental caching stays exact.
+   `[JsonExtensionData]` marks dynamic keys not known at compile time. Both emit non-blocking
+   `TORP0217`; callers use `HasKey`, `Contains`, or `ContainsJson`.
+10. **Cycle detection, DAG reuse, and safety caps:**
+    - Track an ancestor `ITypeSymbol` stack while expanding a document graph. On a back-edge
+      (e.g., `Node.Parent` or `Node.Children`), expansion stops, the member still offers
+      `IsNull` / `IsNotNull` / `ContainsJson` (and parent `HasKey`), and non-blocking
+      `TORP0212` is reported.
+    - To prevent acyclic-DAG class explosion (`4^8 = 65,536` nested classes for diamond DTOs),
+      the generator emits **one sealed descriptor class per distinct CLR object subtype** per
+      `jsonb` column, parameterized at construction by its path prefix (`string[]`). In
+      addition, a hard depth cap (default: `8`) and a total expanded-instance cap (default:
+      `256` descriptor instances per `jsonb` column) bound static initialization work; hitting
+      either emits non-blocking `TORP0212`.
+11. **Duplicate wire names and descriptor collisions:**
+    - Descriptor member names derive from the **CLR member name** (matching ADR-0011 Decision 1,
+      where SQL column overrides do not rename descriptors), **not** from `[JsonPropertyName]`.
+    - Two serializable members on a type resolving to the same JSON wire key under the active
+      policy report `TORP0215` (`Error`).
+    - Root-level collisions on `<Entity>Columns` keep **`TORP0040`** (ADR-0011 Decision 6).
+      Collisions inside nested JSON descriptor types report **`TORP0214`** (`Error`), naming
+      both sources. The reserved set on every generated descriptor type is:
+      `Contains`, `ContainsJson`, `HasKey`, `HasAnyKey`, `HasAllKeys`, `HasElement`,
+      `HasAnyElement`, `HasAllElements`, `Entry`, `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`, `In`,
+      `Like`, `IsNull`, `IsNotNull`, `Asc`, `Desc`, `Name`, `Of`, `Generated`, `Shape`,
+      `Ordinal`, all `object` members (`Equals`, `GetHashCode`, `GetType`, `ToString`,
+      `MemberwiseClone`, `Finalize`, `ReferenceEquals`), the enclosing descriptor class name
+      (avoiding `CS0542`), and sibling root-field names on `<Entity>Columns` (avoiding
+      `CS0102`).
+12. **Visibility of nested exposed types:**
+    `EntityMap.CriteriaIsPublic` (`EntityMap.cs`, L70–L74) and `MappingReader.Jsonb`
+    (`MappingReader.cs`, L1864) currently check only the root document type. `JsonbConversion`
+    must carry an equatable `bool AllExposedTypesArePublic` covering the root document type
+    and every CLR type named in a public descriptor signature (e.g., enum `TValue` on
+    `JsonScalarPath` / `JsonStringEnumPath` or `JsonDictionaryPath`), so `<Entity>Columns`
+    downgrades to `internal` when any exposed type is `internal`. If a nested member's CLR
+    type is inaccessible even to generated code (`private`, `protected`, `file`, checked via
+    `TypeAccessibility.IsVisibleToGeneratedCode`), omit its typed descriptor and report
+    non-blocking `TORP0218` rather than emitting uncompilable code.
+13. **Half-typed code resilience and non-blocking tag:**
+    Every extraction path guards against error types (`TypeKind.Error`), missing attribute
+    arguments, and unbound symbols, never throws from the generator (which would trigger
+    `CS8785` and drop every generated file), and stores only value-equal equatable schema
+    records (`EquatableArray<...>`) in `EntityMap` so Roslyn incremental caching stays exact.
+    Every `Info` diagnostic (`TORP0210`, `TORP0211`, `TORP0212`, `TORP0216`, `TORP0217`,
+    `TORP0218`, `TORP0219`) **must** set `customTags: [PipelineDiagnostic.NonBlockingTag]` so
+    `MappingReader` (`MappingReader.cs`, L2508–L2511) does not treat it as blocking.
 
 ### Wire-name validation for PostgreSQL literals
 
-A resolved JSON path segment must not contain `\0` (which PostgreSQL forbids in `jsonb` strings
-anyway, `22P05`); `\0` is rejected as `TORP0213`. Single quotes are escaped as `''` when
+A resolved JSON path segment must not be `null` or contain `\0` (which PostgreSQL forbids in
+`jsonb` strings, `22P05`); `\0` is rejected at compile time by `TORP0213` and at runtime by
+`ArgumentException`. Empty string `""` and whitespace `"   "` **are** valid JSON object keys
+and must **not** be rejected via `IsNullOrWhiteSpace`. Single quotes are escaped as `''` when
 rendered (Decision 3).
 
 ## Decision 2: Public criteria DSL on `<Entity>Columns`
 
 ### Alternatives evaluated
-
-Two shapes were compared for expressing typed paths on `<Entity>Columns`:
 
 - **Option A — Generated nested typed path descriptors:**
   `OrderColumns.Payload.Customer.Tier.Eq("gold")`,
@@ -271,7 +359,7 @@ Two shapes were compared for expressing typed paths on `<Entity>Columns`:
 | Criterion | Generated nested descriptors (A) | Lambda path selectors (B) |
 |---|---|---|
 | Compile-time safety | Invalid names fail normal C# member resolution; `[JsonIgnore]` and unsupported leaves simply do not exist. | Needs either runtime `Expression<Func<T, TLeaf>>` (late runtime failures for ignored/unsupported members) or Roslyn interceptors. |
-| Allocation cost | **0 B** to navigate `Payload.Customer.Tier`: `static readonly` fields initialized once with `EntityShape`, ordinal, and prebuilt `string[]` path segments; only the returned `Criterion<TEntity>` allocates (same as `Column<T, V>`). | `Expression<Func<...>>` allocates an expression tree on every call; interceptors avoid runtime trees only at concrete static call sites, failing for generic helpers or stored delegates. |
+| Allocation cost | **0 B** to navigate `Payload.Customer.Tier`: `public readonly` instance fields initialized once inside the singleton `Payload` graph with `EntityShape`, ordinal, and prebuilt `string[]` path segments; only the returned `Criterion<TEntity>` allocates (same as `Column<T, V>`). (`Entry(string key)` allocates a copied path array.) | `Expression<Func<...>>` allocates an expression tree on every call; interceptors avoid runtime trees only at concrete static call sites, failing for generic helpers or stored delegates. |
 | IDE discoverability | Dot-completion lists every valid wire member, its exact operators (`Like` on text, `HasElement` on `string[]`, `Entry` on dicts), and hides ignored members. | IntelliSense shows `[JsonIgnore]` members, methods, casts, and indexers that fail later. |
 | Incremental Roslyn cost | Emitted once per mapped `jsonb` column from equatable schema metadata inside `ColumnsEmitter`; edits outside the document/context hit cache. | Interceptors must scan every call site in every syntax tree of every consumer project on each edit. |
 | Zero-reflection / AOT | 100% static code, zero `Expression<T>`, zero `MethodInfo`, zero trimming warnings. | `Expression<T>` relies on reflection/expression APIs hostile to Native AOT; interceptors are complex and fragile across assemblies. |
@@ -283,10 +371,42 @@ member-path API", zero reflection, generated typed descriptors beside `<Stem>Per
 ### API sketch
 
 ```csharp
-// Root JSONB column descriptor on OrderColumns (emitted in OrderMapping.Columns.g.cs):
-public static readonly OrderPayloadJsonColumn Payload = new(OrderPersistence.CriteriaShape, 4);
+// Emitted inside OrderColumns (OrderMapping.Columns.g.cs):
+// Nested fields are `public readonly` INSTANCE fields (never `static readonly`, which triggers
+// CS0176 when accessed via OrderColumns.Payload.Customer.Tier). Each subtype class is emitted
+// once per distinct CLR subtype and initialized with its path prefix on the singleton Payload.
+public static readonly OrderPayloadJsonColumn Payload =
+    OrderPayloadJsonColumn.Generated(
+        OrderPersistence.CriteriaShape,
+        4,
+        static () => global::Shop.AppJsonContext.Default.OrderPayload
+    );
 
-// Scalar filtering and ordering inside nested objects:
+public sealed class OrderPayloadJsonColumn
+    : global::Torpor.Sessions.Queries.Criteria.JsonColumn<global::Shop.Order, global::Shop.OrderPayload>
+{
+    private OrderPayloadJsonColumn(
+        global::Torpor.Sql.EntityShape shape,
+        int ordinal,
+        global::System.Func<global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<global::Shop.OrderPayload>> typeInfo
+    ) : base(shape, ordinal, typeInfo)
+    {
+        Customer = CustomerInfoJsonPath.Generated(shape, ordinal, ["customer"]);
+        Attempts = global::Torpor.Sessions.Queries.Criteria.JsonScalarPath<global::Shop.Order, int>
+            .Generated(shape, ordinal, ["attempts"], global::Torpor.Sql.Syntax.JsonScalarType.Int32);
+        Tags = global::Torpor.Sessions.Queries.Criteria.JsonStringArrayPath<global::Shop.Order>
+            .Generated(shape, ordinal, ["tags"]);
+    }
+
+    public readonly CustomerInfoJsonPath Customer;
+    public readonly global::Torpor.Sessions.Queries.Criteria.JsonScalarPath<global::Shop.Order, int> Attempts;
+    public readonly global::Torpor.Sessions.Queries.Criteria.JsonStringArrayPath<global::Shop.Order> Tags;
+
+    [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+    public static OrderPayloadJsonColumn Generated(...) => new(...);
+}
+
+// Consumer usage:
 var gold = await session.Query<Order>()
     .Where(OrderColumns.Payload.Customer.Tier.Eq("gold"))
     .Where(OrderColumns.Payload.Attempts.Gt(3))
@@ -302,13 +422,12 @@ var gold = await session.Query<Order>()
     .Take(20)
     .ListAsync(cancellationToken);
 
-// Raw JSON containment probe (useful for partial sub-document probes without
-// constructing full required C# objects):
+// Raw JSON containment probe:
 var tagged = await session.Query<Order>()
     .Where(OrderColumns.Payload.ContainsJson("""{"customer":{"tier":"gold"}}"""))
     .ListAsync(cancellationToken);
 
-// Dynamic dictionary keys:
+// Dynamic dictionary keys (copies path segments; validates non-null and no '\0'):
 var region = await session.Query<Order>()
     .Where(OrderColumns.Payload.Labels.HasKey("region"))
     .Where(OrderColumns.Payload.Labels.Entry("region").Eq("eu"))
@@ -325,29 +444,42 @@ var filtered = session.Query<Order>()
 
 ### Runtime descriptor hierarchy (`Torpor.Sessions.Queries.Criteria`)
 
-Keep the runtime helpers small, sealed, and non-extensible (matching ADR-0011 Decision 1):
+All constructors are closed (`private protected` on `JsonColumn<TEntity, TDocument>`,
+`private` on sealed leaf descriptors) and generated code calls
+`[EditorBrowsable(EditorBrowsableState.Never)] Generated(...)` factories, matching ADR-0011
+Decision 1 (no external subclassing or construction seam):
 
-- **`JsonColumn<TEntity, TDocument>`** (root descriptor base; `Contains(TDocument)` serializes
-  via the column's `JsonTypeInfo<TDocument>` through `JsonbDocuments.Serialize`,
-  `ContainsJson(string)`, `IsNull()`, `IsNotNull()`, `HasKey(string)`,
-  `HasAnyKey(params ReadOnlySpan<string>)`, `HasAllKeys(params ReadOnlySpan<string>)`,
-  `Name`, `Of(string alias)`).
-- **Generated nested object descriptor** (sealed class inside `<Entity>Columns`, exposing
-  nested fields as `public static readonly` descriptors with pre-allocated path segments;
-  offers `IsNull()`, `IsNotNull()`, `ContainsJson(string)`, `HasKey(string)`,
-  `HasAnyKey(...)`, `HasAllKeys(...)`).
+- **`JsonColumn<TEntity, TDocument>`** (root descriptor base): holds `EntityShape`, `Ordinal`,
+  and a `Func<JsonTypeInfo<TDocument>>` (or cached `JsonTypeInfo<TDocument>` resolved lazily on
+  first `Contains` call to avoid static-initializer-order cycles with custom static metadata
+  holders; zero delegate allocation on `Context.Default.Member` when passed as a static method
+  group / lambda with no closure). Exposes `Contains(TDocument)`, `ContainsJson(string)`,
+  `IsNull()`, `IsNotNull()`, `Name`, and `Of(string alias)`.
+  - Object-root subclasses add `HasKey(string)`, `HasAnyKey(params ReadOnlySpan<string>)`, and
+    `HasAllKeys(params ReadOnlySpan<string>)`.
+  - String-collection roots (`List<string>`, `string[]`) add `HasElement*` instead of
+    `HasKey*`.
+  - Non-string-collection roots (e.g., `List<Pin>`) and unknown-shape static `JsonTypeInfo<T>`
+    roots (`TORP0211`) omit `HasKey*` and `HasElement*`.
+- **Generated nested object descriptor** (sealed class per distinct CLR object subtype inside
+  `<Entity>Columns`, exposing child descriptors as `public readonly` **instance** fields
+  initialized once with extended `string[]` path prefixes; offers `IsNull()`, `IsNotNull()`,
+  `ContainsJson(string)`, `HasKey(string)`, `HasAnyKey(...)`, `HasAllKeys(...)`).
 - **`JsonScalarPath<TEntity, TValue>`** (non-nullable `TValue`, matching ADR-0011 Decision 1
   so `Eq(null)` fails to compile): `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`,
   `In(params ReadOnlySpan<TValue>)`, `IsNull`, `IsNotNull`, `Asc`, `Desc`.
-- **`JsonTextPath<TEntity>`** (string and string-backed enum leaves): adds `Like(string)`.
+- **`JsonTextPath<TEntity>`** (string leaves): extends scalar operators with `Like(string)`
+  (raw provider pattern).
+- **`JsonStringEnumPath<TEntity, TEnum>`** (string-backed enum leaves): exposes `Eq(TEnum)`,
+  `Ne(TEnum)`, `In(params ReadOnlySpan<TEnum>)`, `Like(string rawPattern)`, `IsNull()`, and
+  `IsNotNull()` — no `Lt`/`Le`/`Gt`/`Ge` or `Asc`/`Desc`.
 - **`JsonStringArrayPath<TEntity>`** (`string[]` / string collection leaves): `HasElement`,
   `HasAnyElement`, `HasAllElements`, `IsNull`, `IsNotNull`, `ContainsJson`.
 - **`JsonDictionaryPath<TEntity, TEntry>`** (`Dictionary<string, TValue>`): `HasKey`,
   `HasAnyKey`, `HasAllKeys`, `IsNull`, `IsNotNull`, `ContainsJson`, and `Entry(string key)`
-  (returns a lightweight descriptor copying `[.. path, key]` defensively).
-- **Visibility:** follows `EntityMap.CriteriaIsPublic` (`EntityMap.cs`, L70–L74). If any
-  exposed document or nested member type is internal, `<Entity>Columns` becomes `internal`
-  rather than failing compilation.
+  (validates non-null and no `'\0'`; allows `""` and `"   "`; returns a descriptor copying
+  `[.. _path, key]`, so `Entry` allocates a small path array per call — unlike static path
+  navigation).
 - **No `Eq(null)`:** consistent with ADR-0011 Decision 1; defensive runtime null guards still
   reject oblivious callers and null `IN` / `HasKey` / `HasAnyKey` / `HasAllKeys` elements.
 - **Shape ownership check:** every JSON criterion and order validates
@@ -369,10 +501,19 @@ Keep the runtime helpers small, sealed, and non-extensible (matching ADR-0011 De
     `<Entity>Columns.Payload...` directly against `this.<session>.Query<T>()`.
   - Signature queries (`SignatureQueryBinder.cs`) remain flat-column equality filters and do
     **not** infer JSON paths from parameter names.
-  - `ContextColumn` / `SignatureQueryBinder` (L171–L180) must read the refusal reason from the
-    model instead of hardcoding `"it is a database-generated version (ADR-0016)"`, so
-    referencing a `jsonb` column in a signature query emits an accurate `TORP0082` message
-    directing callers to a hand-written repository method using `<Entity>Columns.Payload...`.
+  - **`ContextEntity.Of` (`ContextEntity.cs`, L71)** must change from
+    `column.Descriptor is not null` to
+    `column.Descriptor is CriteriaDescriptor.Column or CriteriaDescriptor.TextColumn` so
+    `IsComparable` stays `false` for `CriteriaDescriptor.JsonColumn`.
+  - Carry the refusal reason on `CriteriaColumn` and `ContextColumn` so `SignatureQueryBinder`
+    (L173–L182) emits an accurate `TORP0082` naming `jsonb` (pointing to a hand-written
+    repository method using `<Entity>Columns.Payload...`) instead of hardcoding
+    `"it is a database-generated version (ADR-0016)"`.
+  - Update `ColumnsShapeTests` (`ColumnsShapeTests.cs`, L52), which currently expects every
+    emitted `<Entity>Columns` field to satisfy `column.IsComparable`.
+  - Native `[Sql]` templates (`SqlTemplateBinder.cs`, L225–L246) keep resolving
+    `{Entity.Payload}` unchanged because placeholder lookup does not gate on `IsComparable`
+    (unlike whole-component refusal at L252–L270).
 
 ## Decision 3: Supported operations and exact PostgreSQL SQL rendering
 
@@ -388,37 +529,60 @@ sub-document extraction) over `#>` / `#>>`:
 Reasons: universally readable, matches EF Core / Npgsql output, keeps B-tree expression index
 definitions intuitive, and avoids PostgreSQL `text[]` literal escaping (`{a,b,"c,d"}`). Each
 path segment is emitted as a single-quoted SQL string literal with `'` doubled to `''`
-(relying on PostgreSQL's default `standard_conforming_strings = on`, default since 9.1; `\0`
-is rejected at compile time by `TORP0213` and at runtime by `ArgumentException`).
+(relying on PostgreSQL's default `standard_conforming_strings = on`, default since 9.1).
+`""` and `"   "` are valid segments; `\0` is rejected at compile time (`TORP0213`) and at
+runtime (`ArgumentException`).
+
+**Plan-cache trade-off for `Entry(string key)`:** because dictionary keys become quoted SQL
+literals inside the path expression, unbounded distinct keys passed to `Entry(key)` produce
+distinct SQL texts and distinct prepared-statement cache entries in PostgreSQL (and miss
+`CriteriaCommandShape`'s single-slot cache). A future overload taking a single-level parameter
+(`-> $1` / `->> $1`) can avoid plan-cache growth if consumers query high-cardinality dynamic
+keys.
 
 `PostgreSqlDialect.WriteOperand` (`PostgreSqlDialect.cs`, L555–L567) already wraps every
 operand other than `ColumnReference` and `ParameterReference` in parentheses, so extraction
-expressions compose safely with `=`, `<>`, `<`, `<=`, `>`, `>=`, `LIKE`, `IN`, `IS NULL`, and
-`IS NOT NULL`.
+expressions compose safely with `=`, `<>`, `<`, `<=`, `>`, `>=`, `LIKE`, `IN`, `IS NULL`,
+`IS NOT NULL`, `@>`, `?`, `?|`, and `?&`.
 
-### Scalar comparisons and type casts
+### Scalar comparisons and neutral `JsonScalarType` casts
 
-| CLR leaf type | PostgreSQL extraction expression | Parameter binding |
-|---|---|---|
-| `string`, string-backed enum | `("payload"->'customer'->>'tier')` | `sink.Add<string>(v)` |
-| `short` | `(("payload"->>'code')::smallint)` | `sink.Add<short>(v)` |
-| `int`, numeric `int` enum | `(("payload"->>'attempts')::integer)` | `sink.Add<int>(v)` |
-| `long`, numeric `long` enum | `(("payload"->>'seq')::bigint)` | `sink.Add<long>(v)` |
-| `decimal` | `(("payload"->>'total')::numeric)` | `sink.Add<decimal>(v)` |
-| `float` | `(("payload"->>'ratio')::real)` | `sink.Add<float>(v)` |
-| `double` | `(("payload"->>'score')::double precision)` | `sink.Add<double>(v)` |
-| `bool` | `(("payload"->>'active')::boolean)` | `sink.Add<bool>(v)` |
-| `Guid` | `(("payload"->>'refId')::uuid)` | `sink.Add<Guid>(v)` |
-| `DateTimeOffset` | `(("payload"->>'createdAt')::timestamptz)` | `sink.Add<DateTimeOffset>(v)` |
-| `DateTime` | `(("payload"->>'when')::timestamptz)` or `::timestamp` (see note) | `sink.Add<DateTime>(v)` |
-| `DateOnly` | `(("payload"->>'dueDate')::date)` | `sink.Add<DateOnly>(v)` |
-| `TimeOnly` | `(("payload"->>'at')::time)` | `sink.Add<TimeOnly>(v)` |
-| `TimeSpan` | `(("payload"->>'duration')::interval)` | `sink.Add<TimeSpan>(v)` |
+`JsonPathExtract` carries a neutral `JsonScalarType?` enum (never `DatabaseTypeName`, because
+`PostgreSqlDialect.WriteDatabaseType` at L755–L764 calls `writer.WriteIdentifier`, which would
+emit invalid `::"integer"` / `::"double precision"` raising `42704`, and leaks provider names
+into the neutral AST). `PostgreSqlDialect` writes each cast keyword raw:
 
-`DateTime` note: Npgsql treats `DateTimeKind.Utc` as `timestamptz` and `Unspecified`/`Local`
-differently; unless the consumer prefers `DateTimeOffset`, `DateTime` predicates should cast to
-`::timestamptz` for `Utc` and reject or document `Local`/`Unspecified` mismatch (Slice 4
-verifies exact behavior on live PostgreSQL 17/18 and Npgsql 11).
+| `JsonScalarType` | CLR leaf types | PostgreSQL cast expression | Parameter binding |
+|---|---|---|---|
+| `null` (`AsText: true`) | `string`, string-backed enum | `("payload"->'customer'->>'tier')` | `sink.Add<string>(v)` |
+| `Int16` | `byte`, `sbyte`, `short`, numeric enum (`byte`/`sbyte`/`short`) | `(("payload"->>'code')::smallint)` | `sink.Add<short>(v)` |
+| `Int32` | `ushort`, `int`, numeric enum (`ushort`/`int`) | `(("payload"->>'attempts')::integer)` | `sink.Add<int>(v)` |
+| `Int64` | `uint`, `long`, numeric enum (`uint`/`long`) | `(("payload"->>'seq')::bigint)` | `sink.Add<long>(v)` |
+| `Decimal` | `decimal` | `(("payload"->>'total')::numeric)` | `sink.Add<decimal>(v)` |
+| `Float32` | `float` | `(("payload"->>'ratio')::real)` | `sink.Add<float>(v)` |
+| `Float64` | `double` | `(("payload"->>'score')::double precision)` | `sink.Add<double>(v)` |
+| `Boolean` | `bool` | `(("payload"->>'active')::boolean)` | `sink.Add<bool>(v)` |
+| `Guid` | `Guid` | `(("payload"->>'refId')::uuid)` | `sink.Add<Guid>(v)` |
+| `DateTimeOffset` | `DateTimeOffset` | `(("payload"->>'createdAt')::timestamptz)` | `sink.Add<DateTimeOffset>(v)` |
+| `DateTime` | `DateTime` | `(("payload"->>'when')::timestamptz)` (see caveat) | `sink.Add<DateTime>(v)` |
+| `DateOnly` | `DateOnly` | `(("payload"->>'dueDate')::date)` | `sink.Add<DateOnly>(v)` |
+| `TimeOnly` | `TimeOnly` | `(("payload"->>'at')::time)` | `sink.Add<TimeOnly>(v)` |
+
+**Precision and `DateTime` caveats:**
+
+- **7-digit vs 6-digit fractional seconds:** `System.Text.Json` serializes `TimeOnly`,
+  `DateTime`, and `DateTimeOffset` with up to 7 fractional digits (100 ns .NET ticks), whereas
+  PostgreSQL `time`, `timestamp`, and `timestamptz` store 6 digits (microseconds) and round on
+  cast. `Eq` against a value with non-zero 100 ns ticks can therefore mismatch or collide after
+  rounding; document this clearly and test it in Slice 4.
+- **`DateTime` `Kind` hazard:** Npgsql maps `DateTimeKind.Utc` to `timestamptz`, and
+  `Unspecified`/`Local` differently. Casting a `jsonb` string without an explicit offset to
+  `::timestamptz` depends on PostgreSQL's session `TimeZone` GUC (`DateTimeKind.Unspecified`
+  hazard), and Npgsql rejects binding `Unspecified` against `timestamptz`. Prefer
+  `DateTimeOffset`; see Open Question 6.
+- **`TimeSpan` dropped (`TORP0218`):** `System.Text.Json` formats `TimeSpan` using `"c"`
+  (e.g., `"2.03:04:05"`), which PostgreSQL rejects in `::interval` with `22007`. Applications
+  that query durations must use a custom ISO-8601 converter or native SQL.
 
 **SQL `NULL`, missing keys, and JSON `null`:**
 
@@ -426,10 +590,12 @@ verifies exact behavior on live PostgreSQL 17/18 and Npgsql 11).
   segment is missing, or the leaf holds JSON `null`.
 - `IsNull()` renders `("payload"->'customer'->>'tier') IS NULL` (matches all three).
 - `IsNotNull()` renders `("payload"->'customer'->>'tier') IS NOT NULL` (present and non-null).
-- `HasKey("tier")` renders `"payload"->'customer' ? $1`, which returns **`true`** even when
-  the stored value is `{"tier": null}`. If an intermediate segment (`'customer'`) is missing
-  or JSON `null`, `"payload"->'customer'` is SQL `NULL`, so `NULL ? $1` yields SQL `NULL`
-  (falsy in `WHERE`; beware `NOT (NULL)` is `NULL`, not `true`).
+- `HasKey("tier")` renders `("payload"->'customer') ? $1`, which returns **`true`** even
+  when the stored value is `{"tier": null}`. If an intermediate segment (`'customer'`) is
+  missing or JSON `null`, `"payload"->'customer'` is SQL `NULL`, so `NULL ? $1` yields SQL
+  `NULL` (falsy in `WHERE`; beware `NOT (NULL)` is `NULL`, not `true`).
+- On dirty rows, PostgreSQL's `?` operator also matches a **JSON string scalar** equal to the
+  key (`'"gold"'::jsonb ? 'gold'` is `true`), not only object keys and string array elements.
 - Distinguishing JSON `null` from a missing key (`jsonb_typeof(...) = 'null'`) is deferred
   (see Not built).
 
@@ -454,35 +620,38 @@ verifies exact behavior on live PostgreSQL 17/18 and Npgsql 11).
 - `ContainsJson(string rawJson)` skips serialization and binds `rawJson` directly with
   `sink.AddWithDatabaseType(rawJson, JsonbDocuments.DatabaseType)`. PostgreSQL rejects invalid
   JSON syntax with `22P02`. Values never enter SQL text.
-- Rendered SQL: `"payload" @> $1` (root) or `"payload"->'customer' @> $1` (nested).
-  Note that PostgreSQL uses a root `GIN` index for `"payload" @> $1`, **not** for
-  `"payload"->'customer' @> $1` (see Decision 5).
+- Rendered SQL (using `WriteOperand` consistently): `"payload" @> $1` (root) and
+  `("payload"->'customer') @> $1` (nested). Note that PostgreSQL uses a root `GIN` index for
+  `"payload" @> $1`, **not** for `("payload"->'customer') @> $1` (see Decision 5).
 - For `Contains(TDocument)` on a C# type with `required` or non-nullable properties that default
   to non-null values, note that `JsonSerializer.Serialize` emits default values too (e.g.,
-  `Attempts = 0` matches only rows where `attempts` is `0`!). Setting
+  `Attempts = 0` matches only rows where `attempts` is `0`). Setting
   `DefaultIgnoreCondition = WhenWritingDefault` or using `ContainsJson` avoids unintentional
-  filters; this must be documented clearly in the guide.
+  filters, with the `TORP0219` caveat on non-nullable value types.
 
 ### Key and string-array element existence (`?`, `?|`, `?&`)
 
-- `HasKey(string key)` / `HasElement(string value)`: `"payload" ? $1` (or on nested
-  `jsonb` expression: `("payload"->'tags') ? $1`).
+- `HasKey(string key)` / `HasElement(string value)`: `"payload" ? $1` (or on a nested
+  `jsonb` expression via `WriteOperand`: `("payload"->'tags') ? $1`).
 - `HasAnyKey(params ReadOnlySpan<string>)` / `HasAnyElement(...)`:
-  - Empty span renders `FALSE` with no parameters (matching `InPredicate` in ADR-0011).
+  - Empty span renders `"payload" ?| ARRAY[]::text[]` (returns `false` on non-null rows and
+    `NULL` on SQL `NULL` / missing paths, matching PostgreSQL semantics).
   - Non-empty span renders `"payload" ?| ARRAY[$1, $2]::text[]`.
 - `HasAllKeys(params ReadOnlySpan<string>)` / `HasAllElements(...)`:
-  - Empty span renders `TRUE` (vacuous truth, matching PostgreSQL
-    `col ?& '{}'::text[]` = `true`).
+  - Empty span renders `"payload" ?& ARRAY[]::text[]` (returns `true` on non-null JSON values
+    and `NULL` on SQL `NULL` / missing paths — faithfully matching PostgreSQL `NULL::jsonb ?&
+    '{}'::text[]` = `NULL`, unlike `NOT (FALSE)` which would return `true` even on SQL `NULL`
+    rows!).
   - Non-empty span renders `"payload" ?& ARRAY[$1, $2]::text[]`.
 
 **Why `ARRAY[$1, $2]::text[]` instead of `AddArray<string>`:**
-`ParameterSink` (`ParameterSink.cs`, L1–L54) does not currently wrap `AddArray<T>`, and
-`NpgsqlParameterBinder.AddArray<T>` (`NpgsqlParameterBinder.cs`, L100–L102) requires
-`NpgsqlSlimDataSourceBuilder.EnableArrays()`. Using `ARRAY[$1, $2]::text[]` binds ordinary
-`string` parameters via `sink.Add<string>(key)`, keeps a plain `NpgsqlSlimDataSourceBuilder`
-working out of the box (matching ADR-0027's zero-setup requirement and ADR-0011's `IN`
-parameter list), and honors PostgreSQL's 65,535-parameter limit. (Open Question 2 asks whether
-to optionally switch to `AddArray<string>`.)
+`ParameterSink` (`ParameterSink.cs`, L33–L53) does not currently wrap `AddArray<T>`, and
+`NpgsqlParameterBinder.AddArray<T>` (`NpgsqlParameterBinder.cs`, L112; remarks L100–L102)
+requires `NpgsqlSlimDataSourceBuilder.EnableArrays()`. Using `ARRAY[$1, $2]::text[]` binds
+ordinary `string` parameters via `sink.Add<string>(key)`, keeps a plain
+`NpgsqlSlimDataSourceBuilder` working out of the box (matching ADR-0027's zero-setup
+requirement and ADR-0011's `IN` parameter list), and honors PostgreSQL's 65,535-parameter
+limit. (Open Question 2 asks whether to optionally switch to `AddArray<string>`.)
 
 **Why `?` does not need escaping:**
 Torpor defines only `PlaceholderStyle.Positional` (`$1`) and `PlaceholderStyle.Named` (`@p0`)
@@ -493,9 +662,9 @@ JDBC-style `?` rewriting. Torpor must **not** emit `jsonb_exists`, `jsonb_exists
 `?|`, and `?&`, **not** those functions. (A future JDBC/ODBC-style `?`-placeholder driver
 would require its own dialect handling.)
 
-### Ordering (`OrderBy` / `OrderByDesc`)
+### Ordering (`OrderBy` with `Asc()` / `Desc()`)
 
-`OrderColumns.Payload.Attempts.Asc()` / `.Desc()` emits:
+`OrderColumns.Payload.Attempts.Asc()` / `.Desc()` passed to `OrderBy(Order<TEntity>)` emits:
 
 ```sql
 ORDER BY (("payload"->>'attempts')::integer) ASC
@@ -514,7 +683,7 @@ collation remain deferred.
 | Existing dialects | Breaks every external dialect, `DelegatingDialect`, `QuotingDialect`, and `BracketDialect` (ADR-0006 requires no defaults). | **Zero break** to `ISqlDialect` or any existing dialect — matches `IColumnArrayUpdateDialect` (ADR-0004 `#142`). |
 | Missing-support behavior | Compile error in every dialect, even databases without JSON operators. | `NotSupportedException` at render time naming the dialect and node (same as `ColumnArrayUpdateStatement.Accept`, L89–L101), before any DB command runs. |
 | Dialect author reminder | Immediate compile error on upgrade. | Opt-in: dialect authors must discover and implement `IJsonSqlDialect` when adding JSON support. |
-| `PublicSyntaxContractTests` | Works unchanged. | Add `typeof(IJsonSqlDialect)` to `dialectInterfaces` (`PublicSyntaxContractTests.cs`, L215): preserves the exact 1:1 abstract-`Write`-per-concrete-node, no-default-implementation invariant. |
+| `PublicSyntaxContractTests` | Works unchanged. | Add `typeof(IJsonSqlDialect)` to `dialectInterfaces` (`PublicSyntaxContractTests.cs`, L215): preserves ADR-0006 Decision 1's exact 1:1 abstract-`Write`-per-concrete-node, no-default-implementation invariant across both interfaces. |
 
 **Recommendation: optional `IJsonSqlDialect` capability interface in `Torpor.Sql.Syntax`**,
 following the exact precedent of `IColumnArrayUpdateDialect` (`IColumnArrayUpdateDialect.cs`,
@@ -523,35 +692,51 @@ L20–L29). Pre-1.0 Torpor already chose a capability interface for PostgreSQL-s
 future SQL Server (`JSON_VALUE`), MySQL (`JSON_EXTRACT`), or SQLite (`json_extract`) dialects
 can opt in cleanly.
 
-### Proposed AST nodes (`Torpor.Sql.Syntax`)
+### Proposed AST types (`Torpor.Sql.Syntax`)
 
 All nodes are `sealed`, have `private` constructors, validating static factories, and
 `Accept(SqlTextWriter)` dispatching to `IJsonSqlDialect` (throwing `NotSupportedException` if
-`writer.Dialect is not IJsonSqlDialect`). Children always dispatch through `Accept(writer)` so
-dialect decorators keep working:
+`writer.Dialect is not IJsonSqlDialect`). Every child node (`Target`, `Column`, `Probe`,
+`Key`, `Keys[i]`, `Expression`) dispatches through `Accept(writer)` (or `WriteOperand`, which
+calls `Accept(writer)`) so dialect decorators observe every nested node:
 
+- **`JsonScalarType` enum:** `Int16`, `Int32`, `Int64`, `Decimal`, `Float32`, `Float64`,
+  `Boolean`, `Guid`, `DateTimeOffset`, `DateTime`, `DateOnly`, `TimeOnly`.
 - **`JsonPathExtract : SqlExpression`** — `(ColumnReference Column, ReadOnlySpan<string> Path,
-  bool AsText, DatabaseTypeName? CastType)`. Composes directly inside existing `Equality`,
-  `Inequality`, `LessThan`, `LessThanOrEqual`, `GreaterThan`, `GreaterThanOrEqual`, `Like`,
-  `InPredicate`, `IsNull`, `IsNotNull`, `Conjunction`, `Disjunction`, and `Negation` — zero
-  duplicated comparison nodes!
+  bool AsText, JsonScalarType? ScalarType)`. Validation: `column` non-null; `path` non-empty
+  and contains no `null` or `'\0'` segment (`""` and `"   "` allowed); if `scalarType` is
+  non-null, `Enum.IsDefined(scalarType)` and `asText == true`. Composes directly inside
+  existing `Equality`, `Inequality`, `LessThan`, `LessThanOrEqual`, `GreaterThan`,
+  `GreaterThanOrEqual`, `Like`, `InPredicate`, `IsNull`, `IsNotNull`, `Conjunction`,
+  `Disjunction`, and `Negation`.
 - **`JsonContains : SqlExpression`** — `(SqlExpression Target, ParameterReference Probe)` for
-  `@>`.
+  `@>`. Validation: non-null operands; if `target is JsonPathExtract extract`,
+  `extract.AsText == false`.
 - **`JsonHasKey : SqlExpression`** — `(SqlExpression Target, ParameterReference Key)` for `?`.
-- **`JsonHasAnyKey : SqlExpression`** —
-  `(SqlExpression Target, ReadOnlySpan<ParameterReference> Keys)` for `?|`.
-- **`JsonHasAllKeys : SqlExpression`** —
-  `(SqlExpression Target, ReadOnlySpan<ParameterReference> Keys)` for `?&`.
+  Validation: non-null operands; if `target is JsonPathExtract extract`,
+  `extract.AsText == false`.
+- **`JsonHasAnyKey : SqlExpression`** and **`JsonHasAllKeys : SqlExpression`** —
+  `(SqlExpression Target, ReadOnlySpan<ParameterReference> Keys)` for `?|`, `?&`. Validation:
+  non-null `target`, no `null` elements in `keys` (empty `keys` allowed to emit
+  `ARRAY[]::text[]`), and if `target is JsonPathExtract extract`, `extract.AsText == false`.
 - **`AscendingJsonOrder : SqlOrder`** and **`DescendingJsonOrder : SqlOrder`** — wrap a
-  `JsonPathExtract` so `AscendingOrder` / `DescendingOrder` (which hold `ColumnReference`) and
-  `ISqlDialect` stay unbroken.
-- **Empty `HasAllKeys` / `HasAllElements`:** represent via `Negation.Of(FalsePredicate.Create())`
-  (`NOT (FALSE)`), avoiding an extra `TruePredicate` AST node.
+  `JsonPathExtract` (`expression` non-null, `expression.AsText == true`) so `AscendingOrder` /
+  `DescendingOrder` (which hold `ColumnReference`) and `ISqlDialect` stay unbroken.
+
+**Decorator contract and test dialects:**
+`DelegatingDialect` (`tests/Torpor.Tests/Sql/Syntax/DelegatingDialect.cs:L11`),
+`QuotingDialect` (`tests/Torpor.Tests/Sql/Syntax/QuotingDialect.cs:L7`), and `BracketDialect`
+(`tests/Torpor.Samples.Tests/Dialects/BracketDialect.cs:L13`) currently implement only
+`ISqlDialect`. Slice 1 adds `IJsonSqlDialect` to `DelegatingDialect` (delegating each node via
+`Inner.Write(node, writer)` — never `node.Accept(writer)`, matching `ISqlDialect`'s decorator
+rule) so tests verify decorator dispatch through every child `Accept(writer)`. `QuotingDialect`
+and `BracketDialect` intentionally remain `ISqlDialect`-only to prove zero breaking change
+and verify `NotSupportedException` at render time.
 
 ### Integration with criteria, rendering cache, and binder
 
-- `CriteriaDescriptor` (`CriteriaDescriptor.cs`, L4–L8) gains `JsonColumn` (or
-  `CriteriaColumn` holds an optional `JsonbSchema` record produced by `JsonbConversion`).
+- `CriteriaDescriptor` (`CriteriaDescriptor.cs`, L4–L8) gains `JsonColumn`; `ContextEntity.Of`
+  (L71) restricts `IsComparable` to `CriteriaDescriptor.Column or CriteriaDescriptor.TextColumn`.
 - `Order<TEntity>` (`Order.cs`, L9–L29) gains an internal JSON path variant so `Syntax()`
   emits `AscendingJsonOrder` / `DescendingJsonOrder`.
 - `CriteriaRenderContext` (`CriteriaRenderContext.cs`, L9–L45) and `CriteriaCommandShape`
@@ -560,14 +745,14 @@ dialect decorators keep working:
   fixed for that definition's cached SQL text.
 - `IParameterBinder` (`IParameterBinder.cs`) and `ParameterSink` (`ParameterSink.cs`) require
   **no new members**: `@>` uses `AddWithDatabaseType(..., JsonbDocuments.DatabaseType)`, keys
-  use `Add<string>`, and typed scalar leaves use `Add<T>`.
+  use `Add<string>`, and typed scalar leaves use `Add<T>` (widened per Decision 3).
 
 ## Decision 5: PostgreSQL 17/18 indexing guide
 
 | Generated SQL form | `GIN jsonb_ops` | `GIN jsonb_path_ops` | B-tree expression index | Notes |
 |---|---|---|---|---|
 | `"payload" @> $1` | Yes | **Yes (smaller/faster)** | No | `$1` bound as `jsonb` (`DataTypeName = "jsonb"`). |
-| `"payload"->'sub' @> $1` | No (root index) | No (root index) | No | Needs an expression GIN index on `("payload"->'sub')`, or rewrite as root `Contains`. |
+| `("payload"->'sub') @> $1` | No (root index) | No (root index) | No | Needs an expression GIN index on `("payload"->'sub')`, or rewrite as root `Contains`. |
 | `"payload" ? $1` | **Yes** | No | No | `jsonb_path_ops` does **not** index `?`, `?|`, or `?&`. |
 | `"payload" ?| ARRAY[$1, $2]::text[]` | **Yes** | No | No | Must use operators, not `jsonb_exists_any(...)`. |
 | `"payload" ?& ARRAY[$1, $2]::text[]` | **Yes** | No | No | Must use operators, not `jsonb_exists_all(...)`. |
@@ -604,10 +789,13 @@ CREATE INDEX ix_orders_attempts
 ```
 
 Slice 4 will execute and `EXPLAIN` every index form above against live PostgreSQL 17/18
-(including prepared-statement generic plans with `$1` and the `STABLE` cast check for
-`::timestamptz`, `::timestamp`, and `::date`). For B-tree indexing timestamps stored in
-`jsonb`, applications should store normalized UTC ISO-8601 strings (fixed precision) and
-compare as text, or use an application-defined `IMMUTABLE` expression wrapper in PostgreSQL.
+(including prepared-statement generic plans with `$1` and volatility checks for
+`::timestamptz`, `::timestamp`, `::date`, `::time`, and `::interval`). For B-tree indexing
+timestamps stored in `jsonb`, applications must **not** rely on variable-width ISO-8601
+lexicographic order (`"2026-01-01T00:00:00Z" > "2026-01-01T00:00:00.5Z"` in ASCII because
+`'Z'` = 90 > `'.'` = 46); instead, format UTC strings with **fixed-width** fractional digits
+(e.g., always 6 digits `yyyy-MM-ddTHH:mm:ss.ffffffZ`) or use an application-defined
+`IMMUTABLE` expression wrapper in PostgreSQL.
 
 ## Deviations from NHibernate (and comparison with EF Core / Npgsql)
 
@@ -625,23 +813,26 @@ compare as text, or use an application-defined `IMMUTABLE` expression wrapper in
 
 Confirmed unused on `72d3fbb` (highest allocated in `AnalyzerReleases.Unshipped.md` is
 `TORP0136`; ADR-0033 holds `TORP0140`–`TORP0144`). All new diagnostics use category
-`Torpor.Mapping`. `Info` is used for uninferable features so existing ADR-0027 mappings keep
-compiling under `TreatWarningsAsErrors`.
+`Torpor.Mapping`. Every `Info` rule **must** declare
+`customTags: [PipelineDiagnostic.NonBlockingTag]` (matching `TORP0136` at
+`MappingDiagnostics.cs:L702-L710`), because `MappingReader` (L2508–L2511) checks
+`NonBlockingTag`, not `DiagnosticSeverity`.
 
 | Code | Severity | Meaning |
 |---|---|---|
-| `TORP0210` | Info | Custom `JsonConverter` (or `[JsonSourceGenerationOptions(Converters = ...)]`) wire shape cannot be inferred statically; no nested path descriptors emitted for the member (root `Contains` / `HasKey` / `IsNull` / `IsNotNull` still work). |
-| `TORP0211` | Info | Non-context static `JsonTypeInfo<T>` metadata; naming policy and options cannot be read statically, so only root `Contains` / `ContainsJson` / `HasKey` / `HasAnyKey` / `HasAllKeys` / `IsNull` / `IsNotNull` are emitted. |
-| `TORP0212` | Info | Recursive/cyclic document type or depth limit (default `8`) reached; descriptor expansion stops at the back-edge/limit. |
-| `TORP0213` | Error | Unreadable or invalid JSON attribute argument on context or document (non-constant `[JsonPropertyName]`, NUL in property name, unknown `JsonKnownNamingPolicy` integer value, unreadable `[JsonSourceGenerationOptions]` argument). |
-| `TORP0214` | Error | Generated JSON path descriptor name collides with another member or a reserved descriptor member (names both sources). |
-| `TORP0215` | Error | Two serializable members on a document type resolve to the same JSON wire property name under the active naming policy / `[JsonPropertyName]`. |
-| `TORP0216` | Info | Enum uses `[Flags]` string representation or dynamic `JsonStringEnumConverter` naming policy that cannot be evaluated statically; no typed scalar comparison descriptor emitted. |
-| `TORP0217` | Info | Document or member uses `[JsonPolymorphic]` / `[JsonDerivedType]` or `[JsonExtensionData]`; derived/extension keys are not statically enumerated (use `HasKey`, `Contains`, or `ContainsJson`). |
-| `TORP0218` | Info | Unsupported nested leaf type for scalar comparison/ordering (e.g., `Uri`, `JsonElement`, `JsonNode`, `byte[]`, `Half`, `Int128`, `ulong` enum, non-`string`-key dictionary); no typed comparison descriptor emitted. |
-| `TORP0219`–`TORP0229` | Reserved | Held for follow-up JSON slices (`jsonpath` `@?`/`@@`, array `Any(...)`, `jsonb_set`, `IsJsonNull`). |
+| `TORP0210` | Info (non-blocking) | Custom `JsonConverter` / `JsonConverterFactory` (not recognized `JsonStringEnumConverter`) or `ReferenceHandler.Preserve` wire shape cannot be inferred statically; no nested path descriptors emitted for the member/document. |
+| `TORP0211` | Info (non-blocking) | Non-context static `JsonTypeInfo<T>` metadata; naming policy and options cannot be read statically, so only root `Contains` / `ContainsJson` / `IsNull` / `IsNotNull` are emitted. |
+| `TORP0212` | Info (non-blocking) | Recursive/cyclic document type, depth limit (default `8`), or expanded-instance cap (default `256` per column) reached; descriptor expansion stops at the back-edge/limit. |
+| `TORP0213` | Error | Unreadable or invalid JSON attribute argument on context or document (non-constant `[JsonPropertyName]` / `[JsonStringEnumMemberName]`, NUL in property name, unknown `JsonKnownNamingPolicy` integer value, unreadable `[JsonSourceGenerationOptions]` argument). |
+| `TORP0214` | Error | Generated nested JSON path descriptor name collides with another member, a reserved descriptor member (incl. `Of`, `Generated`, `object` members), the enclosing class name (`CS0542`), or a sibling root field (`CS0102`); root-level collisions keep `TORP0040`. |
+| `TORP0215` | Error | Two serializable members on a document type (incl. `new`-shadowing) or two enum members (`[JsonStringEnumMemberName]`) resolve to the same JSON wire name. |
+| `TORP0216` | Info (non-blocking) | Enum uses `[Flags]` string representation or dynamic `JsonStringEnumConverter` naming policy that cannot be evaluated statically; no typed scalar comparison descriptor emitted. |
+| `TORP0217` | Info (non-blocking) | Document or member uses `[JsonPolymorphic]` / `[JsonDerivedType]` or `[JsonExtensionData]`; derived/extension keys are not statically enumerated (use `HasKey`, `Contains`, or `ContainsJson`). |
+| `TORP0218` | Info (non-blocking) | Unsupported or inaccessible nested leaf type for scalar comparison/ordering (`TimeSpan`, `ulong`, `ulong` enum, `Uri`, `JsonElement`, `JsonNode`, `byte[]`, `Half`, `Int128`, `UInt128`, non-`string`-key dictionary, or `private`/`protected`/`file` nested type). |
+| `TORP0219` | Info (non-blocking) | `WhenWritingDefault` applies to a non-nullable value type; default values (e.g., `0`, `false`) are omitted from JSON, so `Eq(default)` misses them, `IsNull()` matches them, and `HasKey` returns `false`. |
+| `TORP0220`–`TORP0229` | Reserved | Held for follow-up JSON slices (`jsonpath` `@?`/`@@`, array `Any(...)`, `jsonb_set`, `IsJsonNull`). |
 
-Existing diagnostic updated (no new ID): `TORP0082` in `SignatureQueryBinder.cs` (L171–L180)
+Existing diagnostic updated (no new ID): `TORP0082` in `SignatureQueryBinder.cs` (L173–L182)
 replaces the hardcoded ADR-0016 message with the column's actual non-comparability reason
 (naming `jsonb` documents and pointing to `<Entity>Columns`).
 
@@ -649,33 +840,47 @@ replaces the hardcoded ADR-0016 message with the column's actual non-comparabili
 
 Each behavioral test is written and observed failing before implementation.
 
-1. **Syntax & `IJsonSqlDialect` (`feat(sql)`):** add `IJsonSqlDialect`, `JsonPathExtract`,
-   `JsonContains`, `JsonHasKey`, `JsonHasAnyKey`, `JsonHasAllKeys`, `AscendingJsonOrder`,
-   `DescendingJsonOrder`, and `PostgreSqlDialect` implementations. Gate: unit tests for every
-   node (both `Positional` `$1` and `Named` `@p0`, quoting/escaping, operator precedence,
-   decorator delegation, `NotSupportedException` on non-JSON dialects), and updated
-   `PublicSyntaxContractTests` (no break to `ISqlDialect` or existing test dialects).
-2. **Criteria runtime descriptors (`feat(criteria)`):** add `JsonColumn<TEntity, TDocument>`,
-   `JsonScalarPath<TEntity, TValue>`, `JsonTextPath<TEntity>`, `JsonStringArrayPath<TEntity>`,
+1. **Syntax & `IJsonSqlDialect` (`feat(sql)`):** add `IJsonSqlDialect`, `JsonScalarType`,
+   `JsonPathExtract`, `JsonContains`, `JsonHasKey`, `JsonHasAnyKey`, `JsonHasAllKeys`,
+   `AscendingJsonOrder`, `DescendingJsonOrder`, and `PostgreSqlDialect` implementations (raw
+   cast keywords, never `WriteDatabaseType`; `WriteOperand` parenthesization; factory checks
+   for `\0` / empty path / `AsText` invariants). Gate: unit tests for every node (both
+   `Positional` `$1` and `Named` `@p0`, `""`/`"   "` keys, quoting/escaping, empty
+   `ARRAY[]::text[]`, operator precedence, `DelegatingDialect` implementing `IJsonSqlDialect`
+   and verifying decorator delegation through every child `Accept(writer)`,
+   `NotSupportedException` on `QuotingDialect`/`BracketDialect`), and updated
+   `PublicSyntaxContractTests` (no break to `ISqlDialect`).
+2. **Criteria runtime descriptors (`feat(criteria)`):** add closed `JsonColumn<TEntity,
+   TDocument>` (with `Generated` factory and `Func<JsonTypeInfo<TDocument>>` resolver),
+   `JsonScalarPath<TEntity, TValue>`, `JsonTextPath<TEntity>`,
+   `JsonStringEnumPath<TEntity, TEnum>`, `JsonStringArrayPath<TEntity>`,
    `JsonDictionaryPath<TEntity, TEntry>`, internal JSON `Criterion<TEntity>` nodes, and
    `Order<TEntity>` JSON variant. Gate: fake ADO.NET tests covering SQL text, parameter order,
-   `DataTypeName = "jsonb"`, empty `IN` / `HasAnyKey` / `HasAllKeys`, shape ownership guard,
-   immutable branching, `Count`, `IStatelessSession`, tenant predicate composition, and 0 B
-   navigation allocation test.
+   narrow/unsigned integer widening (no `uint` -> `xid`), `DataTypeName = "jsonb"`, empty
+   `IN` / `HasAnyKey` / `HasAllKeys`, shape ownership guard, immutable branching, `Count`,
+   `IStatelessSession`, tenant predicate composition, and 0 B static navigation allocation test.
 3. **Generator schema extraction & emission (`feat(mapping)`):** extend `JsonbStorageReader`
-   (or sibling `JsonbSchemaReader`), `JsonbConversion`, `CriteriaDescriptor`, `CriteriaColumn`,
-   `ColumnsEmitter`, `GeneratedNameConflicts`, and `SignatureQueryBinder` (`TORP0082`). Gate:
-   naming-policy parity tests against `System.Text.Json.JsonNamingPolicy.*`, golden generated
-   code tests, incremental cache reuse tests, half-typed source resilience tests (no
-   `CS8785`), and every diagnostic `TORP0210`–`TORP0218` + `TORP0082`.
+   (or sibling `JsonbSchemaReader`), `JsonbConversion` (nested visibility flag),
+   `CriteriaDescriptor`, `CriteriaColumn`, `ColumnsEmitter` (one sealed descriptor class per
+   distinct CLR subtype, `public readonly` instance fields), `GeneratedNameConflicts`,
+   `ContextEntity.Of` (L71 `IsComparable` guard), `SignatureQueryBinder` (`TORP0082`), and
+   `ColumnsShapeTests` (L52). Gate: naming-policy parity tests against
+   `System.Text.Json.JsonNamingPolicy.*`, golden generated code tests (verifying no `CS0176`,
+   no `CS0542`, no `CS0102`), diamond-DAG reuse test, incremental cache reuse tests,
+   half-typed source resilience tests (no `CS8785`), and every diagnostic
+   `TORP0210`–`TORP0219` (verifying `NonBlockingTag` on `Info` rules) + `TORP0082`.
 4. **Live PostgreSQL 17/18 scenarios, Native AOT, and benchmarks:** run shared scenarios under
    JIT and Native AOT (zero IL/trimming warnings) on a plain `NpgsqlSlimDataSourceBuilder`
-   (no `EnableDynamicJson`, no `EnableArrays()`): scalar comparisons and casts, missing vs
-   JSON `null` vs SQL `NULL`, `22P02` error propagation, `Contains`/`ContainsJson`,
-   `HasKey`/`HasAnyKey`/`HasAllKeys`, `string[]` elements, dictionaries, `OrderBy` + paging,
-   tenant-scoped queries, `IStatelessSession.Query<T>()`, and `EXPLAIN` verification for every
-   index in Decision 5. Gate: BenchmarkDotNet microbenchmark confirming 0 B descriptor
-   navigation and comparing containment vs expression-indexed scalar queries.
+   (no `EnableDynamicJson`, no `EnableArrays()`): scalar comparisons and casts (incl.
+   7-digit vs 6-digit microsecond rounding on `TimeOnly`/`DateTimeOffset` and `DateTime` `Kind`
+   behavior), missing vs JSON `null` vs SQL `NULL`, empty `HasAllKeys([])` on SQL `NULL` rows,
+   dirty-row `?` on string scalars, `22P02` error propagation, `Contains`/`ContainsJson`,
+   `HasKey`/`HasAnyKey`/`HasAllKeys`, `string[]` elements, dictionaries (incl. `""`/`"   "`
+   keys), `OrderBy` + paging, tenant-scoped queries, `IStatelessSession.Query<T>()`, and
+   `EXPLAIN` + volatility checks (`42P17` for `::timestamptz`, `::timestamp`, `::date`,
+   `::time`, `::interval`) for every index in Decision 5. Gate: BenchmarkDotNet microbenchmark
+   confirming 0 B static descriptor navigation and comparing containment vs expression-indexed
+   scalar queries.
 5. **Docs:** update `docs/specification.md`, `docs/guide/mapping.md`,
    `docs/guide/diagnostics-reference.md` (with `DiagnosticsReferenceTests` passing), and
    `docs/adr/0027-jsonb-columns.md` cross-reference.
@@ -686,12 +891,13 @@ Each behavioral test is written and observed failing before implementation.
 
 - Zero breaking change to `ISqlDialect`, `IParameterBinder`, `ParameterSink`, `ICriteria<T>`,
   or existing `AsJsonb` storage mappings.
-- Additive public types in `Torpor.Sql.Syntax` (`IJsonSqlDialect` and 7 nodes) and
-  `Torpor.Sessions.Queries.Criteria` (JSON descriptor types).
+- Additive public types in `Torpor.Sql.Syntax` (`IJsonSqlDialect`, `JsonScalarType`, and 7
+  nodes) and `Torpor.Sessions.Queries.Criteria` (JSON descriptor types).
 - `MappingGenerator` gains document-graph analysis for `AsJsonb` columns, increasing work
-  only for assemblies with `AsJsonb` mappings; equatable models keep incremental builds cached.
+  only for assemblies with `AsJsonb` mappings; per-subtype descriptor classes and equatable
+  models keep generated output compact and incremental builds cached.
 - Generated `<Entity>Columns` becomes a larger source contract when documents contain deeply
-  nested types; renaming a serialized document property renames the corresponding descriptor
+  nested types; renaming a CLR document property renames the corresponding descriptor
   (intentional compile-time safety).
 
 **Not built in #106:**
@@ -702,6 +908,8 @@ Each behavioral test is written and observed failing before implementation.
 - Array element predicate lambdas (`Tags.Any(...)`, object-array filtering).
 - `jsonb_typeof` / explicit `IsJsonNull()` distinguishing JSON `null` from a missing key.
 - Narrowing `[JsonDerivedType]` subclasses in typed path descriptors.
+- `TimeSpan` (`::interval`) comparisons without an ISO-8601 converter.
+- Parameterized dynamic dictionary key lookup (`-> $1` / `->> $1`).
 - `AsJson` (PostgreSQL `json` column type).
 - Explicit `NULLS FIRST`/`LAST` and custom collation on JSON `OrderBy`.
 - Signature-query (`[Aggregate]`) parameter binding directly into nested JSON paths.
@@ -709,18 +917,21 @@ Each behavioral test is written and observed failing before implementation.
 ## Open questions for the owner
 
 1. **Nested descriptor severity for uninferable custom converters / static `JsonTypeInfo<T>`:**
-   keep `TORP0210`, `TORP0211`, `TORP0212`, `TORP0216`, `TORP0217`, `TORP0218` at `Info` (never
-   breaks existing `TreatWarningsAsErrors` builds), or make them `Warning`?
-   *Recommended default:* **`Info`** (matching `TORP0097`).
+   keep `TORP0210`, `TORP0211`, `TORP0212`, `TORP0216`, `TORP0217`, `TORP0218`, `TORP0219` at
+   non-blocking `Info` (`NonBlockingTag`, never breaks existing `TreatWarningsAsErrors`
+   builds), or make them `Warning`?
+   *Recommended default:* **non-blocking `Info`** (matching `TORP0136`'s `NonBlockingTag`
+   pattern).
 2. **`?|` / `?&` parameter binding:** emit `ARRAY[$1, $2]::text[]` (works on a plain
    `NpgsqlSlimDataSourceBuilder` without `EnableArrays()`) or add `ParameterSink.AddArray<T>`
    and emit `$1::text[]` (one parameter regardless of key count, requires `EnableArrays()`)?
    *Recommended default:* **`ARRAY[$1, $2]::text[]`** so plain slim data sources stay plugin-
    and option-free.
-3. **Max expansion depth for acyclic nested objects:** cap at `8` (default), or expose an
-   optional `AsJsonb(metadata, maxPathDepth: ...)` DSL overload?
-   *Recommended default:* fixed cap of **`8`** in Slice 3; add an overload only if a consumer
-   hits it.
+3. **Max expansion depth / instance cap for acyclic nested objects:** fixed caps (`8` depth,
+   `256` instances per column), or expose an optional `AsJsonb(metadata, maxPathDepth: ...)`
+   DSL overload?
+   *Recommended default:* fixed caps of **`8` depth / `256` instances** in Slice 3; add an
+   overload only if a consumer hits them.
 4. **Dictionary `Entry(string key)` / `HasKey(string key)` with `DictionaryKeyPolicy`:** accept
    the raw wire key as written, or apply `DictionaryKeyPolicy` automatically at runtime?
    *Recommended default:* **raw wire key** (no hidden string allocation or policy surprise).
@@ -728,9 +939,9 @@ Each behavioral test is written and observed failing before implementation.
    column with a `JsonSerializerContext`, or require opting in (e.g., `AsJsonb(...).Queryable()`)
    to avoid emitting large `<Entity>Columns` files for storage-only documents?
    *Recommended default:* **always generate** (zero ceremony, matches `Column<T, V>`), keeping
-   the depth cap of `8` and cycle breaker to bound generated code size.
-6. **`DateTime` cast (`::timestamptz` vs `::timestamp`):** cast `DateTime` to `::timestamptz`
-   only (matching Npgsql's UTC convention), or omit `DateTime` from typed comparisons and
-   encourage `DateTimeOffset`?
+   per-subtype descriptor reuse, the cycle breaker, and the depth/instance caps.
+6. **`DateTime` cast (`::timestamptz` vs omitting `DateTime`):** cast `DateTime` to
+   `::timestamptz` (UTC expected; `Unspecified` has session `TimeZone` hazard), or omit
+   `DateTime` from typed comparisons and encourage `DateTimeOffset`?
    *Recommended default:* **cast to `::timestamptz` for `DateTime`**, document that UTC is
    expected, and verify Npgsql 11 behavior in Slice 4 before freezing.
