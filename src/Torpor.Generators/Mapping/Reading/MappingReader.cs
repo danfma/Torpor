@@ -2553,7 +2553,10 @@ internal sealed class MappingReader
         // The document is the field's type, whose visibility AddMember has checked already.
         var marked = settings with { StorageMethod = JsonbStorageReader.AsJsonb };
 
-        if (_documents.Read(asJsonb.Call, document, target.Description) is not { } conversion)
+        if (
+            _documents.Read(asJsonb.Call, document, target.Description, target.Name)
+            is not { } conversion
+        )
         {
             return marked;
         }
@@ -2562,7 +2565,7 @@ internal sealed class MappingReader
         {
             Conversion = conversion,
             ProviderGetter = TypedGetter.String,
-            ValueIsPublic = PublicType(document),
+            ValueIsPublic = PublicType(document) && conversion.AllExposedTypesArePublic,
             ProviderIsText = false,
         };
     }

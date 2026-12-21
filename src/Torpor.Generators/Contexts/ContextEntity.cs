@@ -68,10 +68,11 @@ internal sealed record ContextEntity(
                 map.CriteriaColumns.Select(column => new ContextColumn(
                     column.Name,
                     column.ValueType,
-                    column.Descriptor is not null,
+                    column.Descriptor is CriteriaDescriptor.Column or CriteriaDescriptor.TextColumn,
                     column.Ordinal,
                     column.Member.IsComponent ? column.Member.Name : null,
-                    column.Member.IsComponent ? column.Column.Name : null
+                    column.Member.IsComponent ? column.Column.Name : null,
+                    column.NonComparabilityReason(map.CriteriaType)
                 ))
             ),
             EquatableArray.From(map.Collections.Select(ChildCollection.Of)),

@@ -14,7 +14,8 @@ internal sealed record ContextColumn(
     bool IsComparable,
     int Ordinal,
     string? ComponentMember,
-    string? ComponentField
+    string? ComponentField,
+    string? NonComparabilityReason = null
 )
 {
     private const string GlobalPrefix = "global::";

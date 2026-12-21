@@ -1,18 +1,21 @@
 using System.Collections.Generic;
 using Torpor.Generators.Emission;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Mapping.Documents;
 
 /// <summary>
-/// A column stored as a <c>jsonb</c> document through System.Text.Json metadata (ADR-0027): the
-/// metadata expression as generated code names it, the document type without its nullability and
-/// whether that type is a struct. The expression is read from syntax and never executed. The
-/// provider value is the serialized text, written with the database type <c>jsonb</c>; the snapshot
-/// keeps the serialized UTF-8 bytes instead of the document the entity holds a reference to; no
-/// criteria descriptor names the column; and the registry registers the document by its metadata.
+/// A column stored as a <c>jsonb</c> document through System.Text.Json metadata (ADR-0027) with an
+/// equatable compile-time wire schema for typed criteria descriptors (ADR-0037). The metadata
+/// expression is read from syntax and never executed.
 /// </summary>
-internal sealed record JsonbConversion(string Metadata, string Document, bool IsStruct)
-    : ColumnConversion(Metadata, Document, "string")
+internal sealed record JsonbConversion(
+    string Metadata,
+    string Document,
+    bool IsStruct,
+    JsonbSchema? Schema = null,
+    bool AllExposedTypesArePublic = true
+) : ColumnConversion(Metadata, Document, "string")
 {
     /// <summary>The runtime calls of a document column; only this conversion writes them.</summary>
     private const string JsonbDocuments = "global::Torpor.Conversion.JsonbDocuments";
@@ -21,7 +24,7 @@ internal sealed record JsonbConversion(string Metadata, string Document, bool Is
 
     public override DomainRegistration Registration => DomainRegistration.None;
 
-    public override bool AllowsCriteria => false;
+    public override bool AllowsCriteria => true;
 
     /// <summary>
     /// Every document is read from text, so SQL NULL in a non-nullable member is refused naming the
@@ -72,3 +75,71 @@ internal sealed record JsonbConversion(string Metadata, string Document, bool Is
     ) =>
         $"!{JsonbDocuments}.{(nulls == NullHandling.None ? "Matches" : "MatchesOrNull")}({value}, {Metadata}, {snapshot})";
 }
+
+/// <summary>Neutral scalar cast kinds matching <c>Torpor.Sql.Syntax.JsonScalarType</c>.</summary>
+internal enum JsonScalarKind
+{
+    Int16,
+    Int32,
+    Int64,
+    Decimal,
+    Float32,
+    Float64,
+    Boolean,
+    Guid,
+    DateTimeOffset,
+    DateTime,
+    DateOnly,
+    TimeOnly,
+}
+
+/// <summary>Root descriptor shape of a mapped <c>jsonb</c> column.</summary>
+internal enum JsonRootKind
+{
+    Opaque,
+    Object,
+    StringArray,
+    StringDictionary,
+}
+
+/// <summary>Equatable compile-time wire schema extracted for a mapped <c>jsonb</c> column.</summary>
+internal sealed record JsonbSchema(
+    JsonRootKind RootKind,
+    JsonObjectShape? RootObject,
+    JsonNodeShape? DictionaryEntry,
+    bool AllExposedTypesArePublic
+)
+{
+    public static JsonbSchema Opaque(bool isDocumentPublic) =>
+        new(JsonRootKind.Opaque, null, null, isDocumentPublic);
+}
+
+/// <summary>Equatable wire shape of a node inside a <c>jsonb</c> document.</summary>
+internal abstract record JsonNodeShape;
+
+internal sealed record JsonTextShape : JsonNodeShape
+{
+    public static JsonTextShape Instance { get; } = new();
+}
+
+internal sealed record JsonScalarShape(string ValueType, JsonScalarKind ScalarKind, string BindType)
+    : JsonNodeShape;
+
+internal sealed record JsonEnumMember(string MemberName, string WireName);
+
+internal sealed record JsonStringEnumShape(string EnumType, EquatableArray<JsonEnumMember> Members)
+    : JsonNodeShape;
+
+internal sealed record JsonStringArrayShape : JsonNodeShape
+{
+    public static JsonStringArrayShape Instance { get; } = new();
+}
+
+internal sealed record JsonDictionaryShape(JsonNodeShape Entry) : JsonNodeShape;
+
+internal sealed record JsonMemberShape(string MemberName, string WireName, JsonNodeShape Shape);
+
+internal sealed record JsonObjectShape(
+    string ClrTypeIdentity,
+    EquatableArray<JsonMemberShape> Members
+) : JsonNodeShape;

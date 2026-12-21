@@ -1,17 +1,160 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
+using System.Text;
 
 namespace Torpor.Generators.Mapping;
 
 /// <summary>
 /// The names generated code gives a mapping's members that would collide: the descriptors of the
-/// columns class (TORP0040) and the accessors (TORP0008). The reader checks them first; a composite
-/// reference's leaves are named after the target's key only by the resolution (ADR-0026), so the
-/// resolution checks the names that involve them, from the same rule.
+/// columns class (TORP0040), the nested JSON path descriptors (TORP0214), and the accessors
+/// (TORP0008). The reader checks them first; a composite reference's leaves are named after the
+/// target's key only by the resolution (ADR-0026), so the resolution checks the names that involve
+/// them, from the same rule.
 /// </summary>
 internal static class GeneratedNameConflicts
 {
+    private static readonly ImmutableHashSet<string> ReservedJsonMembers = ImmutableHashSet.Create(
+        StringComparer.Ordinal,
+        "Contains",
+        "ContainsJson",
+        "HasKey",
+        "HasAnyKey",
+        "HasAllKeys",
+        "HasElement",
+        "HasAnyElement",
+        "HasAllElements",
+        "Entry",
+        "Eq",
+        "Ne",
+        "Lt",
+        "Le",
+        "Gt",
+        "Ge",
+        "In",
+        "Like",
+        "IsNull",
+        "IsNotNull",
+        "Asc",
+        "Desc",
+        "Name",
+        "Of",
+        "Generated",
+        "Shape",
+        "Ordinal",
+        nameof(Equals),
+        nameof(GetHashCode),
+        nameof(GetType),
+        nameof(ToString),
+        nameof(MemberwiseClone),
+        "Finalize",
+        nameof(ReferenceEquals)
+    );
+
+    /// <summary>Deterministic column-qualified class name for a nested JSON descriptor type.</summary>
+    public static string JsonDescriptorBaseClassName(
+        string columnName,
+        string clrTypeIdentity,
+        bool isRoot
+    )
+    {
+        var typePart = clrTypeIdentity.StartsWith("global::", StringComparison.Ordinal)
+            ? clrTypeIdentity.Substring("global::".Length)
+            : clrTypeIdentity;
+
+        var builder = new StringBuilder(columnName.Length + typePart.Length + 12);
+        builder.Append(columnName);
+        builder.Append('_');
+
+        var lastWasUnderscore = true;
+
+        foreach (var ch in typePart)
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                builder.Append(ch);
+                lastWasUnderscore = false;
+            }
+            else if (!lastWasUnderscore)
+            {
+                builder.Append('_');
+                lastWasUnderscore = true;
+            }
+        }
+
+        if (builder[builder.Length - 1] == '_')
+        {
+            builder.Length--;
+        }
+
+        builder.Append(isRoot ? "JsonColumn" : "JsonPath");
+        return builder.ToString();
+    }
+
+    /// <summary>Allocates a collision-free descriptor class name using <paramref name="usedClassNames"/>.</summary>
+    public static string UniqueJsonDescriptorClassName(
+        HashSet<string> usedClassNames,
+        string columnName,
+        string clrTypeIdentity,
+        bool isRoot
+    )
+    {
+        var baseName = JsonDescriptorBaseClassName(columnName, clrTypeIdentity, isRoot);
+
+        if (usedClassNames.Add(baseName))
+        {
+            return baseName;
+        }
+
+        for (var suffix = 2; ; suffix++)
+        {
+            var candidate = $"{baseName}_{suffix}";
+
+            if (usedClassNames.Add(candidate))
+            {
+                return candidate;
+            }
+        }
+    }
+
+    /// <summary>Checks nested JSON descriptor member names for collisions (TORP0214).</summary>
+    public static IEnumerable<JsonMemberConflict> JsonMemberConflicts(
+        string enclosingClassName,
+        IEnumerable<(string MemberName, string Source)> members
+    )
+    {
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        foreach (var (memberName, source) in members)
+        {
+            if (seen.TryGetValue(memberName, out var first))
+            {
+                yield return new JsonMemberConflict(memberName, source, $"'{first}'");
+            }
+            else if (memberName == enclosingClassName)
+            {
+                yield return new JsonMemberConflict(
+                    memberName,
+                    source,
+                    $"the enclosing descriptor class '{enclosingClassName}'"
+                );
+            }
+            else if (ReservedJsonMembers.Contains(memberName))
+            {
+                yield return new JsonMemberConflict(
+                    memberName,
+                    source,
+                    $"the reserved descriptor member '{memberName}'"
+                );
+            }
+            else
+            {
+                seen.Add(memberName, source);
+            }
+        }
+    }
+
     /// <summary>Each descriptor name that is reserved or taken by an earlier column, in physical order.</summary>
     public static IEnumerable<CriteriaConflict> Criteria(EntityMap map) =>
         Criteria(
@@ -106,6 +249,9 @@ internal sealed record CriteriaConflict(
     MemberMap? Other,
     string Against
 );
+
+/// <summary>A nested JSON descriptor member that conflicts with a sibling, reserved name, or class name (TORP0214).</summary>
+internal sealed record JsonMemberConflict(string MemberName, string Source, string Against);
 
 /// <summary>Accessor names equal ignoring case, and the members whose accessors they are.</summary>
 internal sealed record AccessorConflict(

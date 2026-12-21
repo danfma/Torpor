@@ -852,4 +852,101 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor UninferableJsonConverter = new(
+        "TORP0210",
+        "JSON wire shape cannot be inferred statically",
+        "'{0}' cannot have nested JSON path descriptors inferred because {1}; use HasKey, Contains, or ContainsJson",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
+    );
+
+    public static readonly DiagnosticDescriptor StaticJsonTypeInfoMetadata = new(
+        "TORP0211",
+        "Static JsonTypeInfo metadata hides serializer options",
+        "'{0}' uses non-context static metadata '{1}', so only root Contains, ContainsJson, IsNull, and IsNotNull descriptors are emitted",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
+    );
+
+    public static readonly DiagnosticDescriptor JsonSchemaLimitReached = new(
+        "TORP0212",
+        "JSON schema expansion stopped at cycle or limit",
+        "'{0}' stopped expanding nested JSON descriptors at '{1}': {2}",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
+    );
+
+    public static readonly DiagnosticDescriptor InvalidJsonAttributeArgument = new(
+        "TORP0213",
+        "Invalid JSON serialization attribute argument",
+        "'{0}' has an unreadable or invalid JSON attribute argument on '{1}': {2}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor JsonDescriptorMemberConflict = new(
+        "TORP0214",
+        "Nested JSON descriptor member conflicts",
+        "Generated JSON descriptor member '{0}' on '{1}' for '{2}' conflicts with {3}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor DuplicateJsonWireName = new(
+        "TORP0215",
+        "Duplicate JSON wire name",
+        "'{0}' has duplicate JSON wire name '{1}' between {2} and {3}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnsupportedJsonStringEnum = new(
+        "TORP0216",
+        "String enum cannot be queried statically",
+        "'{0}' omits typed scalar comparison for enum '{1}': {2}",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
+    );
+
+    public static readonly DiagnosticDescriptor DynamicJsonShape = new(
+        "TORP0217",
+        "JSON type has polymorphic or extension members",
+        "'{0}' uses {1}; derived or extension keys are not statically enumerated (use HasKey, Contains, or ContainsJson)",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
+    );
+
+    public static readonly DiagnosticDescriptor UnsupportedJsonLeafType = new(
+        "TORP0218",
+        "JSON leaf type has no typed comparison descriptor",
+        "'{0}' omits a typed descriptor for '{1}' ({2}): {3}",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
+    );
+
+    public static readonly DiagnosticDescriptor JsonDefaultValueOmitted = new(
+        "TORP0219",
+        "Default value omitted from JSON",
+        "'{0}' has WhenWritingDefault on non-nullable value type '{1}' ('{2}'): default values are omitted from JSON, so Eq(default) misses them, IsNull() matches them, and HasKey returns false",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
+    );
 }

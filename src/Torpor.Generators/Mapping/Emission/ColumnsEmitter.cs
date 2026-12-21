@@ -1,11 +1,23 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Torpor.Generators.Emission;
+using Torpor.Generators.Mapping.Documents;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>Emits domain-typed metadata using the persistence's exact cached shape.</summary>
 internal static class ColumnsEmitter
 {
+    private const string CriteriaNamespace = "global::Torpor.Sessions.Queries.Criteria";
+    private const string EntityShapeType = "global::Torpor.Sql.EntityShape";
+    private const string MappedNameType = "global::Torpor.Sql.MappedName";
+    private const string JsonScalarTypeName = "global::Torpor.Sql.Syntax.JsonScalarType";
+    private const string ReadOnlySpanString = "global::System.ReadOnlySpan<string>";
+    private const string JsonTypeInfoPrefix =
+        "global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<";
+
     public static string Emit(EntityMap map)
     {
         var code = new CodeWriter();
@@ -18,6 +30,8 @@ internal static class ColumnsEmitter
         }
 
         var visibility = map.CriteriaIsPublic ? "public" : "internal";
+        var usedClassNames = SeedUsedClassNames(map);
+        var jsonClasses = new List<Action<CodeWriter>>();
 
         code.Line("/// <summary>Generated typed physical columns.</summary>");
         code.Line(GeneratedSyntax.Attribute);
@@ -30,10 +44,16 @@ internal static class ColumnsEmitter
                 continue;
             }
 
+            if (kind == CriteriaDescriptor.JsonColumn && criteria.Jsonb is { } jsonb)
+            {
+                EmitJsonColumnField(code, map, criteria, jsonb, usedClassNames, jsonClasses);
+                continue;
+            }
+
             var column = criteria.Column;
 
             var descriptor =
-                $"global::Torpor.Sessions.Queries.Criteria.{DescriptorTypeOf(kind)}<{map.EntityType}, {criteria.ValueType}>";
+                $"{CriteriaNamespace}.{DescriptorTypeOf(kind)}<{map.EntityType}, {criteria.ValueType}>";
 
             var bind = column.BindValue(column.ToProviderValue("value"));
 
@@ -47,6 +67,11 @@ internal static class ColumnsEmitter
 
         WriteIdentifierEquality(code, map);
         WriteMappedNames(code, map);
+
+        foreach (var emitClass in jsonClasses)
+        {
+            emitClass(code);
+        }
 
         code.Line(
             $"private static TProvider {GeneratedCodeNames.ToProvider}<TConverter, TDomain, TProvider>(TDomain value)"
@@ -63,6 +88,57 @@ internal static class ColumnsEmitter
         return code.ToString();
     }
 
+    private static HashSet<string> SeedUsedClassNames(EntityMap map)
+    {
+        var used = new HashSet<string>(
+            GeneratedCodeNames.ReservedCriteriaNames(
+                map.TypeStem,
+                map.Identity.Kind == MemberKind.ComponentId
+            ),
+            StringComparer.Ordinal
+        );
+
+        foreach (var criteria in map.CriteriaColumns)
+        {
+            used.Add(criteria.Name);
+        }
+
+        return used;
+    }
+
+    private static void EmitJsonColumnField(
+        CodeWriter code,
+        EntityMap map,
+        CriteriaColumn criteria,
+        JsonbConversion jsonb,
+        HashSet<string> usedClassNames,
+        List<Action<CodeWriter>> jsonClasses
+    )
+    {
+        var schema = jsonb.Schema ?? JsonbSchema.Opaque(isDocumentPublic: true);
+        var shapeExpr = $"{map.PersistenceType}.CriteriaShape";
+        var metadataFactory = $"static () => {jsonb.Metadata}";
+        var column = criteria.Column;
+
+        var emitter = new JsonDescriptorGraphEmitter(
+            map.EntityType,
+            jsonb.Document,
+            criteria.Name,
+            usedClassNames,
+            jsonClasses
+        );
+
+        var (typeName, initExpr) = emitter.EmitRoot(
+            schema,
+            shapeExpr,
+            criteria.Ordinal,
+            metadataFactory
+        );
+
+        code.Line($"/// <summary>The {column.ColumnName} jsonb column.</summary>");
+        code.Line($"public static readonly {typeName} {criteria.Name} = {initExpr};");
+    }
+
     /// <summary>The whole-key comparison of a composite identifier (ADR-0026, Decision 6).</summary>
     private static void WriteIdentifierEquality(CodeWriter code, EntityMap map)
     {
@@ -71,10 +147,10 @@ internal static class ColumnsEmitter
             return;
         }
 
-        var criterion = $"global::Torpor.Sessions.Queries.Criteria.Criterion<{map.EntityType}>";
+        var criterion = $"{CriteriaNamespace}.Criterion<{map.EntityType}>";
 
         var factory =
-            $"global::Torpor.Sessions.Queries.Criteria.IdentifierCriteria.Eq<{map.EntityType}, {map.Identity.FieldType}, {map.QualifiedSnapshotType}, {map.QualifiedPersistenceType}>(id)";
+            $"{CriteriaNamespace}.IdentifierCriteria.Eq<{map.EntityType}, {map.Identity.FieldType}, {map.QualifiedSnapshotType}, {map.QualifiedPersistenceType}>(id)";
 
         code.Line(
             "/// <summary>Compares every column of the identifier with the key, in key order.</summary>"
@@ -91,7 +167,6 @@ internal static class ColumnsEmitter
     /// </summary>
     private static void WriteMappedNames(CodeWriter code, EntityMap map)
     {
-        var name = "global::Torpor.Sql.MappedName";
         var shape = $"{map.PersistenceType}.CriteriaShape";
 
         code.Line(
@@ -99,7 +174,7 @@ internal static class ColumnsEmitter
         );
 
         code.Line(
-            $"public static {name} {GeneratedCodeNames.MappedTable} => {name}.Table({shape});"
+            $"public static {MappedNameType} {GeneratedCodeNames.MappedTable} => {MappedNameType}.Table({shape});"
         );
 
         code.Line(
@@ -107,7 +182,7 @@ internal static class ColumnsEmitter
         );
 
         code.Line(
-            $"public static {name} {GeneratedCodeNames.MappedColumns}() => {name}.Columns({shape});"
+            $"public static {MappedNameType} {GeneratedCodeNames.MappedColumns}() => {MappedNameType}.Columns({shape});"
         );
 
         code.Line(
@@ -118,7 +193,7 @@ internal static class ColumnsEmitter
         );
 
         code.Line(
-            $"public static {name} {GeneratedCodeNames.MappedColumns}(string alias) => {name}.Columns({shape}, alias);"
+            $"public static {MappedNameType} {GeneratedCodeNames.MappedColumns}(string alias) => {MappedNameType}.Columns({shape}, alias);"
         );
     }
 
@@ -129,4 +204,329 @@ internal static class ColumnsEmitter
             CriteriaDescriptor.TextColumn => "TextColumn",
             _ => throw new ArgumentOutOfRangeException(nameof(descriptor)),
         };
+
+    /// <summary>
+    /// Bottom-up structural deduplicator for one <c>jsonb</c> column's nested descriptor classes:
+    /// every child class is added before its parent, guaranteeing an acyclic class graph and zero
+    /// <c>.cctor</c> cycles, with column-qualified collision-free class names (no <c>CS0101</c> or
+    /// <c>CS0102</c>).
+    /// </summary>
+    private sealed class JsonDescriptorGraphEmitter(
+        string entityType,
+        string documentType,
+        string columnName,
+        HashSet<string> usedClassNames,
+        List<Action<CodeWriter>> emittedWriters
+    )
+    {
+        private readonly Dictionary<StructuralKey, string> _emitted = [];
+
+        public (string TypeName, string InitExpression) EmitRoot(
+            JsonbSchema schema,
+            string shapeExpr,
+            int ordinal,
+            string metadataFactory
+        )
+        {
+            switch (schema.RootKind)
+            {
+                case JsonRootKind.StringArray:
+                {
+                    var type =
+                        $"{CriteriaNamespace}.JsonStringArrayColumn<{entityType}, {documentType}>";
+                    return (type, $"{type}.Generated({shapeExpr}, {ordinal}, {metadataFactory})");
+                }
+
+                case JsonRootKind.StringDictionary when schema.DictionaryEntry is { } entry:
+                {
+                    var (entryType, entryInit) = EmitNode(entry, lambdaDepth: 1);
+                    var type =
+                        $"{CriteriaNamespace}.JsonDictionaryColumn<{entityType}, {documentType}, {entryType}>";
+
+                    return (
+                        type,
+                        $"{type}.Generated({shapeExpr}, {ordinal}, {metadataFactory}, static (s0, o0, p0) => {entryInit("s0", "o0", "p0")})"
+                    );
+                }
+
+                case JsonRootKind.Object
+                    when schema.RootObject is { Members.Count: > 0 } rootObject:
+                {
+                    var className = EmitObjectClass(rootObject, isRoot: true);
+                    return (
+                        className,
+                        $"{className}.Generated({shapeExpr}, {ordinal}, {metadataFactory})"
+                    );
+                }
+
+                case JsonRootKind.Object:
+                {
+                    var type =
+                        $"{CriteriaNamespace}.JsonObjectColumn<{entityType}, {documentType}>";
+                    return (type, $"{type}.Generated({shapeExpr}, {ordinal}, {metadataFactory})");
+                }
+
+                default:
+                {
+                    var type = $"{CriteriaNamespace}.JsonColumn<{entityType}, {documentType}>";
+                    return (type, $"{type}.Generated({shapeExpr}, {ordinal}, {metadataFactory})");
+                }
+            }
+        }
+
+        private (string TypeName, Func<string, string, string, string> InitExpr) EmitNode(
+            JsonNodeShape shape,
+            int lambdaDepth
+        )
+        {
+            switch (shape)
+            {
+                case JsonTextShape:
+                {
+                    var type = $"{CriteriaNamespace}.JsonTextPath<{entityType}>";
+                    return (type, (s, o, p) => $"{type}.Generated({s}, {o}, {p})");
+                }
+
+                case JsonScalarShape scalar:
+                {
+                    var type =
+                        $"{CriteriaNamespace}.JsonScalarPath<{entityType}, {scalar.ValueType}>";
+                    var cast =
+                        scalar.BindType == scalar.ValueType ? "value" : $"({scalar.BindType})value";
+                    var bind = $"static (value, sink) => sink.Add<{scalar.BindType}>({cast})";
+                    var kind = $"{JsonScalarTypeName}.{scalar.ScalarKind}";
+
+                    return (type, (s, o, p) => $"{type}.Generated({s}, {o}, {p}, {kind}, {bind})");
+                }
+
+                case JsonStringEnumShape stringEnum:
+                {
+                    var type =
+                        $"{CriteriaNamespace}.JsonStringEnumPath<{entityType}, {stringEnum.EnumType}>";
+                    var arms = string.Join(
+                        ", ",
+                        stringEnum.Members.Select(member =>
+                            $"{stringEnum.EnumType}.{GeneratedSyntax.Identifier(member.MemberName)} => {GeneratedSyntax.Literal(member.WireName)}"
+                        )
+                    );
+                    var bind =
+                        $"static (value, sink) => sink.Add<string>(value switch {{ {arms}, _ => throw new {GeneratedSyntax.ArgumentOutOfRangeException}(nameof(value), value, null) }})";
+
+                    return (type, (s, o, p) => $"{type}.Generated({s}, {o}, {p}, {bind})");
+                }
+
+                case JsonStringArrayShape:
+                {
+                    var type = $"{CriteriaNamespace}.JsonStringArrayPath<{entityType}>";
+                    return (type, (s, o, p) => $"{type}.Generated({s}, {o}, {p})");
+                }
+
+                case JsonDictionaryShape dict:
+                {
+                    var (entryType, entryInit) = EmitNode(dict.Entry, lambdaDepth + 1);
+                    var type = $"{CriteriaNamespace}.JsonDictionaryPath<{entityType}, {entryType}>";
+                    var ds = $"s{lambdaDepth}";
+                    var do0 = $"o{lambdaDepth}";
+                    var dp = $"p{lambdaDepth}";
+
+                    return (type, (s, o, p) =>
+                        $"{type}.Generated({s}, {o}, {p}, static ({ds}, {do0}, {dp}) => {entryInit(ds, do0, dp)})"
+                    );
+                }
+
+                case JsonObjectShape obj when obj.Members.Count > 0:
+                {
+                    var className = EmitObjectClass(obj, isRoot: false);
+                    return (className, (s, o, p) => $"{className}.Generated({s}, {o}, {p})");
+                }
+
+                default:
+                {
+                    var type = $"{CriteriaNamespace}.JsonObjectPath<{entityType}>";
+                    return (type, (s, o, p) => $"{type}.Generated({s}, {o}, {p})");
+                }
+            }
+        }
+
+        private string EmitObjectClass(JsonObjectShape obj, bool isRoot)
+        {
+            var resolved = new List<ResolvedMember>(obj.Members.Count);
+
+            foreach (var member in obj.Members)
+            {
+                var (childType, childInit) = EmitNode(member.Shape, lambdaDepth: 0);
+                resolved.Add(
+                    new ResolvedMember(member.MemberName, member.WireName, childType, childInit)
+                );
+            }
+
+            var key = new StructuralKey(
+                columnName,
+                obj.ClrTypeIdentity,
+                isRoot,
+                EquatableArray.From(
+                    resolved.Select(m => new MemberSignature(m.MemberName, m.WireName, m.TypeName))
+                )
+            );
+
+            if (_emitted.TryGetValue(key, out var existing))
+            {
+                return existing;
+            }
+
+            var className = GeneratedNameConflicts.UniqueJsonDescriptorClassName(
+                usedClassNames,
+                columnName,
+                obj.ClrTypeIdentity,
+                isRoot
+            );
+            _emitted.Add(key, className);
+
+            emittedWriters.Add(code =>
+            {
+                if (isRoot)
+                {
+                    WriteRootObjectClass(code, className, resolved);
+                }
+                else
+                {
+                    WriteNestedObjectClass(code, className, resolved);
+                }
+            });
+
+            return className;
+        }
+
+        private void WriteRootObjectClass(
+            CodeWriter code,
+            string className,
+            List<ResolvedMember> members
+        )
+        {
+            var columnType = $"{CriteriaNamespace}.JsonObjectColumn<{entityType}, {documentType}>";
+            var typeInfoFunc = $"{GeneratedSyntax.Func}<{JsonTypeInfoPrefix}{documentType}>>";
+            var criterion = $"{CriteriaNamespace}.Criterion<{entityType}>";
+
+            code.Line(GeneratedSyntax.Attribute);
+            code.Open($"public sealed class {className}");
+            code.Line($"private readonly {columnType} _column;");
+
+            code.Open(
+                $"private {className}({EntityShapeType} shape, int ordinal, {typeInfoFunc} typeInfo)"
+            );
+            code.Line($"_column = {columnType}.Generated(shape, ordinal, typeInfo);");
+
+            foreach (var member in members)
+            {
+                var id = GeneratedSyntax.Identifier(member.MemberName);
+                var segment = $"[{GeneratedSyntax.Literal(member.WireName)}]";
+                code.Line($"{id} = {member.InitExpr("shape", "ordinal", segment)};");
+            }
+
+            code.Close();
+
+            foreach (var member in members)
+            {
+                var id = GeneratedSyntax.Identifier(member.MemberName);
+                code.Line($"public readonly {member.TypeName} {id};");
+            }
+
+            code.Line($"public {EntityShapeType} Shape => _column.Shape;");
+            code.Line("public int Ordinal => _column.Ordinal;");
+            code.Line($"public {MappedNameType} Name => _column.Name;");
+            code.Line($"public {MappedNameType} Of(string alias) => _column.Of(alias);");
+            code.Line(
+                $"public {criterion} Contains({documentType} probe) => _column.Contains(probe);"
+            );
+            code.Line(
+                $"public {criterion} ContainsJson(string rawJson) => _column.ContainsJson(rawJson);"
+            );
+            code.Line($"public {criterion} HasKey(string key) => _column.HasKey(key);");
+            code.Line(
+                $"public {criterion} HasAnyKey(params {ReadOnlySpanString} keys) => _column.HasAnyKey(keys);"
+            );
+            code.Line(
+                $"public {criterion} HasAllKeys(params {ReadOnlySpanString} keys) => _column.HasAllKeys(keys);"
+            );
+            code.Line($"public {criterion} IsNull() => _column.IsNull();");
+            code.Line($"public {criterion} IsNotNull() => _column.IsNotNull();");
+            code.Line(
+                "[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]"
+            );
+            code.Line(
+                $"public static {className} Generated({EntityShapeType} shape, int ordinal, {typeInfoFunc} typeInfo) => new(shape, ordinal, typeInfo);"
+            );
+            code.Close();
+        }
+
+        private void WriteNestedObjectClass(
+            CodeWriter code,
+            string className,
+            List<ResolvedMember> members
+        )
+        {
+            var pathType = $"{CriteriaNamespace}.JsonObjectPath<{entityType}>";
+            var criterion = $"{CriteriaNamespace}.Criterion<{entityType}>";
+
+            code.Line(GeneratedSyntax.Attribute);
+            code.Open($"public sealed class {className}");
+            code.Line($"private readonly {pathType} _path;");
+
+            code.Open($"private {className}({EntityShapeType} shape, int ordinal, string[] path)");
+            code.Line($"_path = {pathType}.Generated(shape, ordinal, path);");
+
+            foreach (var member in members)
+            {
+                var id = GeneratedSyntax.Identifier(member.MemberName);
+                var segment = $"[.. path, {GeneratedSyntax.Literal(member.WireName)}]";
+                code.Line($"{id} = {member.InitExpr("shape", "ordinal", segment)};");
+            }
+
+            code.Close();
+
+            foreach (var member in members)
+            {
+                var id = GeneratedSyntax.Identifier(member.MemberName);
+                code.Line($"public readonly {member.TypeName} {id};");
+            }
+
+            code.Line($"public {EntityShapeType} Shape => _path.Shape;");
+            code.Line("public int Ordinal => _path.Ordinal;");
+            code.Line(
+                $"public {criterion} ContainsJson(string rawJson) => _path.ContainsJson(rawJson);"
+            );
+            code.Line($"public {criterion} HasKey(string key) => _path.HasKey(key);");
+            code.Line(
+                $"public {criterion} HasAnyKey(params {ReadOnlySpanString} keys) => _path.HasAnyKey(keys);"
+            );
+            code.Line(
+                $"public {criterion} HasAllKeys(params {ReadOnlySpanString} keys) => _path.HasAllKeys(keys);"
+            );
+            code.Line($"public {criterion} IsNull() => _path.IsNull();");
+            code.Line($"public {criterion} IsNotNull() => _path.IsNotNull();");
+            code.Line(
+                "[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]"
+            );
+            code.Line(
+                $"public static {className} Generated({EntityShapeType} shape, int ordinal, string[] path) => new(shape, ordinal, path);"
+            );
+            code.Close();
+        }
+    }
+
+    private sealed record ResolvedMember(
+        string MemberName,
+        string WireName,
+        string TypeName,
+        Func<string, string, string, string> InitExpr
+    );
+
+    private sealed record MemberSignature(string MemberName, string WireName, string TypeName);
+
+    private sealed record StructuralKey(
+        string ColumnName,
+        string ClrTypeIdentity,
+        bool IsRoot,
+        EquatableArray<MemberSignature> Members
+    );
 }

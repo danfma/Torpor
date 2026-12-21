@@ -153,7 +153,8 @@ internal sealed class JsonbStorageReader
     public JsonbConversion? Read(
         InvocationExpressionSyntax call,
         ITypeSymbol document,
-        string description
+        string description,
+        string criteriaName
     )
     {
         var arguments = call.ArgumentList.Arguments;
@@ -170,26 +171,49 @@ internal sealed class JsonbStorageReader
             expression = parenthesized.Expression;
         }
 
-        var (metadata, reason) = MetadataOf(expression, document);
+        var (member, reason) = MetadataOf(expression, document);
 
-        return metadata is null
-            ? Unreadable(call, description, document, reason)
-            : new JsonbConversion(metadata, TypeDisplay.Qualified(document), document.IsValueType);
+        if (member is null)
+        {
+            return Unreadable(call, description, document, reason);
+        }
+
+        var schema = JsonbSchemaReader.Read(
+            document,
+            member.Context,
+            member.Expression,
+            call,
+            description,
+            criteriaName,
+            _report
+        );
+
+        return new JsonbConversion(
+            member.Expression,
+            TypeDisplay.Qualified(document),
+            document.IsValueType,
+            schema,
+            schema.AllExposedTypesArePublic
+        );
     }
 
-    private (string? Metadata, string Reason) MetadataOf(
+    private (ContextMember? Member, string Reason) MetadataOf(
         ExpressionSyntax expression,
         ITypeSymbol document
     )
     {
         if (ContextMemberOf(expression) is { } member)
         {
-            return CheckedAgainst(member, expression, document);
+            var (metadata, reason) = CheckedAgainst(member, expression, document);
+
+            return (metadata is null ? null : member, reason);
         }
 
         if (StaticMemberOf(expression) is { } owner)
         {
-            return CheckedAgainst(owner, expression, document);
+            var (metadata, reason) = CheckedAgainst(owner, expression, document);
+
+            return (metadata is null ? null : owner, reason);
         }
 
         if (HiddenContextOf(expression) is { } hidden)

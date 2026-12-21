@@ -5,4 +5,5 @@ internal enum CriteriaDescriptor
 {
     Column,
     TextColumn,
+    JsonColumn,
 }

@@ -131,3 +131,13 @@ TORP0162 | Torpor.Mapping | Error | TPH hierarchy has no concrete mapped type
 TORP0163 | Torpor.Mapping | Error | TPH hierarchy exceeds 255 concrete types
 TORP0164 | Torpor.Mapping | Error | Repeated discriminator setting
 TORP0165 | Torpor.Mapping | Error | Invalid discriminator enum storage
+TORP0210 | Torpor.Mapping | Info | JSON wire shape cannot be inferred statically
+TORP0211 | Torpor.Mapping | Info | Static JsonTypeInfo metadata hides serializer options
+TORP0212 | Torpor.Mapping | Info | JSON schema expansion stopped at cycle or limit
+TORP0213 | Torpor.Mapping | Error | Invalid JSON serialization attribute argument
+TORP0214 | Torpor.Mapping | Error | Nested JSON descriptor member conflicts
+TORP0215 | Torpor.Mapping | Error | Duplicate JSON wire name
+TORP0216 | Torpor.Mapping | Info | String enum cannot be queried statically
+TORP0217 | Torpor.Mapping | Info | JSON type has polymorphic or extension members
+TORP0218 | Torpor.Mapping | Info | JSON leaf type has no typed comparison descriptor
+TORP0219 | Torpor.Mapping | Info | Default value omitted from JSON
