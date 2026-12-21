@@ -47,24 +47,29 @@ public sealed class ManyToManyDatabase : IAsyncInitializer, IAsyncDisposable
         await _container.StartAsync();
 
         var connectionString = _container.GetConnectionString();
+
         _dataSource = NpgsqlDataSource.Create(connectionString);
 
         CourseTagMapping.ExportSchema(connectionString, CourseTagVariant.Default);
+
         _defaultSessions = CourseTagMapping.BuildSessionFactory(
             connectionString,
             CourseTagVariant.Default
         );
 
         CourseTagMapping.ExportSchema(connectionString, CourseTagVariant.NoOptLock);
+
         _noOptLockSessions = CourseTagMapping.BuildSessionFactory(
             connectionString,
             CourseTagVariant.NoOptLock
         );
 
         CourseTagMapping.ExportSchema(connectionString, CourseTagVariant.PrimaryKeyed);
+
         await ExecuteAsync(
             $"ALTER TABLE {CourseTagVariant.PrimaryKeyed.JoinTable} ADD PRIMARY KEY (course_id, tag_id)"
         );
+
         _primaryKeySessions = CourseTagMapping.BuildSessionFactory(
             connectionString,
             CourseTagVariant.PrimaryKeyed
@@ -88,6 +93,7 @@ public sealed class ManyToManyDatabase : IAsyncInitializer, IAsyncDisposable
         await using var command = DataSource.CreateCommand(
             $"SELECT count(*) FROM {joinTable} WHERE course_id = $1"
         );
+
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = courseId });
 
         return (long)(await command.ExecuteScalarAsync() ?? 0L);
@@ -101,10 +107,13 @@ public sealed class ManyToManyDatabase : IAsyncInitializer, IAsyncDisposable
         await using var command = DataSource.CreateCommand(
             $"SELECT course_id, tag_id FROM {joinTable} WHERE course_id = $1"
         );
+
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = courseId });
 
         var rows = new List<(Guid, Guid)>();
+
         await using var reader = await command.ExecuteReaderAsync();
+
         while (await reader.ReadAsync())
         {
             rows.Add((reader.GetGuid(0), reader.GetGuid(1)));
@@ -118,6 +127,7 @@ public sealed class ManyToManyDatabase : IAsyncInitializer, IAsyncDisposable
         await using var command = DataSource.CreateCommand(
             $"SELECT \"{column}\" FROM {table} WHERE id = $1"
         );
+
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
 
         return (int)(await command.ExecuteScalarAsync() ?? -1);
@@ -128,6 +138,7 @@ public sealed class ManyToManyDatabase : IAsyncInitializer, IAsyncDisposable
         await using var command = DataSource.CreateCommand(
             $"SELECT count(*) FROM {table} WHERE id = $1"
         );
+
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
 
         return (long)(await command.ExecuteScalarAsync() ?? 0L) > 0;
@@ -139,9 +150,12 @@ public sealed class ManyToManyDatabase : IAsyncInitializer, IAsyncDisposable
             """
             SELECT count(*)
             FROM information_schema.table_constraints
-            WHERE table_name = $1 AND constraint_type = 'PRIMARY KEY'
+            WHERE table_schema = current_schema()
+              AND table_name = $1
+              AND constraint_type = 'PRIMARY KEY'
             """
         );
+
         command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = table });
 
         return (long)(await command.ExecuteScalarAsync() ?? 0L) > 0;

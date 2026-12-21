@@ -58,8 +58,8 @@ public static class WorkOrderMapping
         });
 
         var mapper = new ModelMapper();
-        mapper.AddMapping(new WorkOrderMap(variant));
 
+        mapper.AddMapping(new WorkOrderMap(variant));
         configuration.AddMapping(mapper.CompileMappingForAllExplicitlyAddedEntities());
 
         return configuration;
@@ -71,6 +71,7 @@ public static class WorkOrderMapping
         {
             Table(variant.OrderTable);
             Lazy(false);
+
             Id(
                 x => x.Id,
                 m =>
@@ -79,7 +80,9 @@ public static class WorkOrderMapping
                     m.Generator(Generators.Assigned);
                 }
             );
+
             Version(x => x.Version, m => m.Column("version"));
+
             Property(
                 x => x.Code,
                 m =>
@@ -88,6 +91,7 @@ public static class WorkOrderMapping
                     m.NotNullable(true);
                 }
             );
+
             Bag(
                 x => x.Tags,
                 c =>
@@ -103,6 +107,7 @@ public static class WorkOrderMapping
                         e.NotNullable(true);
                     })
             );
+
             Bag(
                 x => x.Flags,
                 c =>
@@ -118,6 +123,7 @@ public static class WorkOrderMapping
                         e.NotNullable(true);
                     })
             );
+
             Bag(
                 x => x.Allocations,
                 c =>
@@ -137,6 +143,7 @@ public static class WorkOrderMapping
                                 m.NotNullable(true);
                             }
                         );
+
                         comp.Property(
                             a => a.Amount,
                             m =>
@@ -145,6 +152,7 @@ public static class WorkOrderMapping
                                 m.NotNullable(true);
                             }
                         );
+
                         comp.Property(a => a.Note, m => m.Column("note"));
                     })
             );

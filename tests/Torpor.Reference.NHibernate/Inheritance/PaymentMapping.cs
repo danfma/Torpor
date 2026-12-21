@@ -29,7 +29,7 @@ public sealed record PaymentVariant(
         ForceSubclassNotNull: false
     );
 
-    public static readonly PaymentVariant ForcedNotNull = new(
+    public static readonly PaymentVariant SubclassNotNull = new(
         "inh_notnull_accounts",
         "inh_notnull_payments",
         ForceDiscriminator: false,
@@ -43,8 +43,6 @@ public sealed record PaymentVariant(
 /// </summary>
 public static class PaymentMapping
 {
-    public const string AccountTable = "inh_accounts";
-    public const string PaymentTable = "inh_payments";
     public const string DiscriminatorColumn = "payment_kind";
     public const string AccountForeignKey = "account_id";
 
@@ -90,6 +88,7 @@ public static class PaymentMapping
         {
             Table(variant.AccountTable);
             Lazy(false);
+
             Id(
                 x => x.Id,
                 m =>
@@ -98,6 +97,7 @@ public static class PaymentMapping
                     m.Generator(Generators.Assigned);
                 }
             );
+
             Property(
                 x => x.Name,
                 m =>
@@ -106,6 +106,7 @@ public static class PaymentMapping
                     m.NotNullable(true);
                 }
             );
+
             Bag(
                 x => x.Payments,
                 c =>
@@ -115,6 +116,7 @@ public static class PaymentMapping
                 },
                 r => r.OneToMany()
             );
+
             Bag(
                 x => x.CardPayments,
                 c =>
@@ -133,6 +135,7 @@ public static class PaymentMapping
         {
             Table(variant.PaymentTable);
             Lazy(false);
+
             Id(
                 x => x.Id,
                 m =>
@@ -141,6 +144,7 @@ public static class PaymentMapping
                     m.Generator(Generators.Assigned);
                 }
             );
+
             Discriminator(d =>
             {
                 d.Column(DiscriminatorColumn);
@@ -148,6 +152,7 @@ public static class PaymentMapping
                 d.NotNullable(true);
                 d.Force(variant.ForceDiscriminator);
             });
+
             Property(
                 x => x.Amount,
                 m =>
@@ -156,6 +161,7 @@ public static class PaymentMapping
                     m.NotNullable(true);
                 }
             );
+
             ManyToOne(x => x.Account, m => m.Column(AccountForeignKey));
         }
     }
@@ -168,6 +174,7 @@ public static class PaymentMapping
                 m =>
                 {
                     m.Column("provider");
+
                     if (forceNotNull)
                     {
                         m.NotNullable(true);
@@ -181,11 +188,13 @@ public static class PaymentMapping
         public CardPaymentMap(bool forceNotNull)
         {
             DiscriminatorValue("card");
+
             Property(
                 x => x.LastFour,
                 m =>
                 {
                     m.Column("last_four");
+
                     if (forceNotNull)
                     {
                         m.NotNullable(true);
@@ -200,11 +209,13 @@ public static class PaymentMapping
         public CreditCardPaymentMap(bool forceNotNull)
         {
             DiscriminatorValue("credit_card");
+
             Property(
                 x => x.Installments,
                 m =>
                 {
                     m.Column("installments");
+
                     if (forceNotNull)
                     {
                         m.NotNullable(true);
@@ -219,11 +230,13 @@ public static class PaymentMapping
         public WirePaymentMap(bool forceNotNull)
         {
             DiscriminatorValue("wire");
+
             Property(
                 x => x.Iban,
                 m =>
                 {
                     m.Column("iban");
+
                     if (forceNotNull)
                     {
                         m.NotNullable(true);

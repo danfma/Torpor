@@ -62,6 +62,7 @@ public static class CourseTagMapping
         });
 
         var mapper = new ModelMapper();
+
         mapper.AddMapping(new CourseMap(variant));
         mapper.AddMapping(new TagMap(variant));
 
@@ -76,6 +77,7 @@ public static class CourseTagMapping
         {
             Table(variant.CourseTable);
             Lazy(false);
+
             Id(
                 x => x.Id,
                 m =>
@@ -84,7 +86,9 @@ public static class CourseTagMapping
                     m.Generator(Generators.Assigned);
                 }
             );
+
             Version(x => x.Version, m => m.Column("version"));
+
             Property(
                 x => x.Title,
                 m =>
@@ -93,6 +97,7 @@ public static class CourseTagMapping
                     m.NotNullable(true);
                 }
             );
+
             Bag(
                 x => x.Tags,
                 c =>
@@ -114,6 +119,7 @@ public static class CourseTagMapping
         {
             Table(variant.TagTable);
             Lazy(false);
+
             Id(
                 x => x.Id,
                 m =>
@@ -122,7 +128,9 @@ public static class CourseTagMapping
                     m.Generator(Generators.Assigned);
                 }
             );
+
             Version(x => x.Version, m => m.Column("version"));
+
             Property(
                 x => x.Name,
                 m =>
@@ -131,6 +139,7 @@ public static class CourseTagMapping
                     m.NotNullable(true);
                 }
             );
+
             Bag(
                 x => x.Courses,
                 c =>

@@ -40,18 +40,20 @@ public sealed class InheritanceDatabase : IAsyncInitializer, IAsyncDisposable
         await _container.StartAsync();
 
         var connectionString = _container.GetConnectionString();
+
         _dataSource = NpgsqlDataSource.Create(connectionString);
 
         PaymentMapping.ExportSchema(connectionString, PaymentVariant.Default);
         _sessions = PaymentMapping.BuildSessionFactory(connectionString, PaymentVariant.Default);
 
         PaymentMapping.ExportSchema(connectionString, PaymentVariant.Forced);
+
         _forcedSessions = PaymentMapping.BuildSessionFactory(
             connectionString,
             PaymentVariant.Forced
         );
 
-        PaymentMapping.ExportSchema(connectionString, PaymentVariant.ForcedNotNull);
+        PaymentMapping.ExportSchema(connectionString, PaymentVariant.SubclassNotNull);
     }
 
     /// <summary>Executes SQL outside NHibernate using positional parameters <c>$1</c>, <c>$2</c>...</summary>
@@ -74,7 +76,7 @@ public sealed class InheritanceDatabase : IAsyncInitializer, IAsyncDisposable
             """
             SELECT column_name, is_nullable
             FROM information_schema.columns
-            WHERE table_name = $1
+            WHERE table_schema = current_schema() AND table_name = $1
             ORDER BY ordinal_position
             """
         );
