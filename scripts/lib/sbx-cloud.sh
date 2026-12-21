@@ -85,6 +85,7 @@ SBX_OWNER_VALUE=""
 SBX_REUSE_CLEAN_PATHS=()
 SBX_INTERNAL_CLEAN_PATHS=(results results.tar.gz run.sh run.pid run.pgid)
 SBX_LOCK_DIR=""
+SBX_LOCK_PID_PUBLISHED=0
 SBX_SANDBOX=""
 SBX_CREATING=0
 SBX_OWNS_CREATE=0
@@ -237,9 +238,11 @@ sbx_acquire_lock() {
 
   if mkdir -m 0700 "$lock_dir" 2> /dev/null; then
     SBX_LOCK_DIR="$lock_dir"
+    SBX_LOCK_PID_PUBLISHED=0
     tmp_pid="$lock_dir/.pid.$$"
     printf '%s\n' "$$" > "$tmp_pid"
     mv -f "$tmp_pid" "$lock_dir/pid"
+    SBX_LOCK_PID_PUBLISHED=1
     return 0
   fi
 
@@ -445,16 +448,43 @@ print(image)
 
 # shellcheck disable=SC2329 # called through sbx_patiently
 sbx_sandbox_stopping_or_stopped() {
-  sbx_lookup_sandbox "$SBX_NAME" 2> /dev/null || return 1
-  if [ "$SBX_FOUND" = 0 ]; then
-    echo "$SBX_SCRIPT_NAME: warning: reusable sandbox $SBX_NAME ($SBX_SANDBOX) is already absent; nothing to stop." >&2
-    return 0
-  fi
-  if [ -n "$SBX_SANDBOX" ] && [ "$SBX_EXISTING_ID" != "$SBX_SANDBOX" ]; then
-    echo "$SBX_SCRIPT_NAME: warning: reusable sandbox '$SBX_NAME' now refers to $SBX_EXISTING_ID (expected $SBX_SANDBOX); leaving it untouched." >&2
-    return 0
-  fi
-  case "$SBX_EXISTING_STATUS" in
+  local listing="" state=""
+
+  [ -n "$SBX_SANDBOX" ] || return 1
+  listing="$(sbx --cloud ls --format json 2> /dev/null < /dev/null)" || return 1
+
+  state="$(
+    python3 -c '
+import json, sys
+
+sid = sys.argv[1]
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+
+if not isinstance(data, list):
+    sys.exit(1)
+
+matches = [item for item in data if isinstance(item, dict) and item.get("id") == sid]
+if len(matches) > 1:
+    sys.exit(1)
+if not matches:
+    print("absent")
+    sys.exit(0)
+
+status = matches[0].get("status")
+if not isinstance(status, str) or not status or any(ch in status for ch in "\r\n"):
+    sys.exit(1)
+print(status)
+' "$SBX_SANDBOX" <<< "$listing"
+  )" || return 1
+
+  case "$state" in
+    absent)
+      echo "$SBX_SCRIPT_NAME: warning: reusable sandbox $SBX_NAME ($SBX_SANDBOX) is already absent; nothing to stop." >&2
+      return 0
+      ;;
     stopping | stopped) return 0 ;;
     *) return 1 ;;
   esac
@@ -516,7 +546,6 @@ sbx_remote_cleanup_run() {
     live_pgrp=""
     if [ -n "$pid" ]; then
       live_pgrp="$(read_pgrp "$pid" 2> /dev/null || true)"
-      [ -n "$live_pgrp" ] && [ "$live_pgrp" -gt 1 ] || live_pgrp=""
     fi
 
     target_pgid=""
@@ -667,11 +696,14 @@ sbx_cleanup() {
   if [ -n "$SBX_LOCK_DIR" ] && [ ! -L "$SBX_LOCK_DIR" ]; then
     rm -f "$SBX_LOCK_DIR/.pid.$$"
     cur_pid="$(cat "$SBX_LOCK_DIR/pid" 2> /dev/null || true)"
-    if [ "$cur_pid" = "$$" ]; then
+    if [ "$SBX_LOCK_PID_PUBLISHED" = 0 ] && [ ! -e "$SBX_LOCK_DIR/pid" ]; then
+      rmdir "$SBX_LOCK_DIR" 2> /dev/null || true
+    elif [ "$cur_pid" = "$$" ]; then
       rm -f "$SBX_LOCK_DIR/pid"
       rmdir "$SBX_LOCK_DIR" 2> /dev/null || true
     fi
     SBX_LOCK_DIR=""
+    SBX_LOCK_PID_PUBLISHED=0
   fi
 
   [ -z "$SBX_STAGING" ] || rm -rf "$SBX_STAGING"
@@ -779,7 +811,7 @@ sbx_validate_reuse_config() {
   local entry=""
 
   [ -n "$SBX_LOCK_DIR" ] || sbx_fail "sbx_acquire_lock must be called before sbx_acquire when SBX_REUSE=1." 2
-  if [ "$(basename "$SBX_LOCK_DIR")" != "torpor-sbx-${SBX_NAME}.lock" ]; then
+  if [ "$(basename -- "$SBX_LOCK_DIR")" != "torpor-sbx-${SBX_NAME}.lock" ]; then
     sbx_fail "SBX_LOCK_DIR ('$SBX_LOCK_DIR') does not match sandbox '$SBX_NAME'." 2
   fi
 
@@ -788,12 +820,19 @@ sbx_validate_reuse_config() {
     sbx_fail "SBX_OWNER_FILE must be a single-segment basename matching ^[A-Za-z0-9._-]+$." 2
   fi
 
+  for entry in "${SBX_INTERNAL_CLEAN_PATHS[@]}"; do
+    if [ "$SBX_OWNER_FILE" = "$entry" ]; then
+      sbx_fail "SBX_OWNER_FILE must not collide with internal cleanup path '$entry'." 2
+    fi
+  done
+
   [ -n "$SBX_OWNER_VALUE" ] || sbx_fail "SBX_OWNER_VALUE must be non-empty when SBX_REUSE=1." 2
   case "$SBX_OWNER_VALUE" in
     *$'\n'* | *$'\r'*) sbx_fail "SBX_OWNER_VALUE must not contain newlines." 2 ;;
   esac
 
-  if [[ ! "$SBX_REUSE_MIN_TTL_SECONDS" =~ ^[0-9]+$ ]] || [ "$SBX_REUSE_MIN_TTL_SECONDS" -le 0 ]; then
+  if ! LC_ALL=C bash -c '[[ "$1" =~ ^[0-9]+$ ]]' _ "$SBX_REUSE_MIN_TTL_SECONDS" \
+    || [ "$SBX_REUSE_MIN_TTL_SECONDS" -le 0 ]; then
     sbx_fail "SBX_REUSE_MIN_TTL_SECONDS must be a positive integer (got '$SBX_REUSE_MIN_TTL_SECONDS')." 2
   fi
 
@@ -979,6 +1018,7 @@ sbx_create_reusable() {
 sbx_acquire() {
   local aot="$1" attempt=0 effective_ttl=0 expected_id="" prev_status="" prev_ttl_paused=0
   local prev_ttl_note="" owner_file_q="" owner_out="" owner_rc=0 marker_state="" owner_val=""
+  local raw_tail="" raw_val="" owner_diag="missing"
   local ttl_rc=0 active_rc=0 clean_paths_cmd="" entry=""
 
   [ -n "$SBX_NAME" ] || sbx_fail "SBX_NAME must be set before sbx_acquire."
@@ -1049,21 +1089,25 @@ sbx_acquire() {
     # Verify ownership before mutating TTL, Docker, processes, or any files under $HOME.
     # A trailing END sentinel preserves any extra trailing newlines inside the marker file.
     owner_file_q="$(sbx_sh_quote "$SBX_OWNER_FILE")"
-    owner_out="$(sbx_remote "if [ -f ~/$owner_file_q ]; then printf 'PRESENT\n'; cat ~/$owner_file_q; printf 'END'; else printf 'MISSING\n'; fi")" || owner_rc=$?
+    owner_out="$(sbx_remote "if [ -f ~/$owner_file_q ]; then printf 'PRESENT\n'; cat ~/$owner_file_q && printf 'END'; else printf 'MISSING\n'; fi")" || owner_rc=$?
     if [ "$owner_rc" -ne 0 ]; then
       sbx_fail "could not read ownership marker ~/$SBX_OWNER_FILE in reusable sandbox '$SBX_NAME' ($SBX_SANDBOX)." 1
     fi
 
     marker_state="${owner_out%%$'\n'*}"
-    local raw_tail="" raw_val="" owner_diag="missing"
+    raw_tail=""
+    raw_val=""
     owner_val=""
-    if [ "$marker_state" = "PRESENT" ] && [ "$owner_out" != "PRESENT" ]; then
+    owner_diag="missing"
+    if [ "$marker_state" = "PRESENT" ]; then
       raw_tail="${owner_out#*$'\n'}"
-      if [ "${raw_tail%END}" = "$raw_tail" ]; then
+      if [ "$owner_out" = "PRESENT" ] || [ "${raw_tail%END}" = "$raw_tail" ]; then
         sbx_fail "truncated ownership marker response from reusable sandbox '$SBX_NAME' ($SBX_SANDBOX)." 1
       fi
       raw_val="${raw_tail%END}"
       owner_val="${raw_val%$'\n'}"
+    elif [ "$owner_out" != "MISSING" ]; then
+      sbx_fail "unexpected ownership marker response from reusable sandbox '$SBX_NAME' ($SBX_SANDBOX)." 1
     fi
 
     if [ "$marker_state" = "PRESENT" ] && [ -z "$owner_val" ]; then
