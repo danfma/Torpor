@@ -10,4 +10,6 @@ internal interface IQueuedRowRegistry
         where TChild : class;
 
     void DetachOwnedBy(object owner);
+
+    void UntrackOwnedBy(object owner);
 }

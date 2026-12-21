@@ -85,12 +85,14 @@ public void AddLine(OrderLine line)
   A member queued on an unloaded bag while it had a row (`Loaded` or `Removed`) is removed from
   the queue immediately when `Evict` runs (regardless of its standing at eviction; ADR-0031,
   Decision 3). `AdoptUnseen` wrapping a plain list or initialized bag keeps `_holdsDomainMembers`
-  without marking `WithRow`, whereas `Rebound` of an uninitialized non-domain bag recomputes
-  `WithRow` against the target session and registers it. `Rebaseline` (when modified) refreshes
-  flags (clearing `PostBaseline` and recomputing `WithRow`) and tracks or untracks the bag
-  accordingly. When removal leaves no `PostBaseline` entry and `!_holdsDomainMembers`, `modified`
-  returns to `false`; an explicit `Add` of the same instance after eviction queues it normally as
-  an untracked addition.
+  without marking `WithRow`, whereas `Rebound` of an uninitialized non-domain bag with queued
+  entries recomputes `WithRow` against the target session and registers it when any entry has
+  `WithRow`. Outside `AdoptAdded` (which clears snapshot and unwritten count for foreign bags),
+  `Rebound` drops any queued member promoted to `WithRow` from the unwritten tail. `Rebaseline`
+  (when modified) refreshes flags (clearing `PostBaseline` and recomputing `WithRow`) and tracks or
+  untracks the bag accordingly. When removal leaves no `PostBaseline` entry and
+  `!_holdsDomainMembers`, `modified` returns to `false`; an explicit `Add` of the same instance
+  after eviction queues it normally as an untracked addition.
 - **A bag belongs to the session that loaded it.** Its loader is the session's. When a session meets an entity whose field holds a bag of another session (`Add` of an instance another session loaded, `Delete` of an instance it never saw, `Delete` then `Add`), it replaces the bag with one of its own over the same members: an initialized bag stays initialized, an uninitialized one stays uninitialized and loads through this session. A disposed first session is therefore never asked to load. `ISession.Initialize`/`InitializeAsync` of a collection of another session throws `ArgumentException`; of a disposed session's uninitialized collection, `LazyInitializationException` (the same as reading it), and `InitializeAsync` returns that as a faulted task; a session that must be discarded also faults the task of `InitializeAsync` (as `LoadAsync` does), where `Initialize` throws.
 - **Replacing the whole field** (`_lines = new List<OrderLine>()`) is detected by the flush, which finds a field that is not the entity's own bag (Decision 6): with `DeleteOrphans` it is an error for an owner loaded from the database (the old rows would be unreferenced), but not for a new owner, which has no old rows and whose new list is simply wrapped; otherwise the new list is wrapped and its elements cascade as members (observed in NHibernate: plain cascade accepts it and leaves the old rows). A bag owned by **another** entity (a list shared by two parents) throws `InvalidOperationException` at flush (NHibernate: "Found shared references to a collection").
 - **Equality.** `Contains` and `Remove` use the element's `EqualityComparer<T>.Default`, as a `List<T>` does. Orphan detection and snapshots compare by **reference**, because the identity map keeps one instance per key (ADR-0007).
@@ -159,11 +161,11 @@ Shipped styles: `None` (default), `Persist`, `Remove`, `DeleteOrphans`, and thei
 - **After a successful flush** (`AcceptWrites`): the session calls `_cascade?.Accepted()` before
   `_trackers.AcceptWrites(_queuedRows)`, so each bag the pass visited clears `modified`, settles
   its queue while entries deleted in that flush still report `EntityStanding.Removed` (Decision 2),
-  and re-captures its snapshot; deleting an owner detaches its registered bags (`DetachOwnedBy`)
-  as `EntryState.Deleting` is accepted. A flush that wrote nothing (an auto-flush before a statement
-  over a clean session) settles visited bags too, so a bag is never left modified by a pass that
-  had nothing to write. **After a failed one** (`RejectWrites`) nothing of the bags changes
-  (Decision 7).
+  and re-captures its snapshot; deleting an owner untracks its registered bags (`UntrackOwnedBy`)
+  as `EntryState.Deleting` is accepted, leaving `_detached` uniform across registered and
+  unregistered bags. A flush that wrote nothing (an auto-flush before a statement over a clean
+  session) settles visited bags too, so a bag is never left modified by a pass that had nothing to
+  write. **After a failed one** (`RejectWrites`) nothing of the bags changes (Decision 7).
 - **A collection of a self-referencing type** (`Category.Children` with `Category.Parent`) is the self-reference ADR-0008 rejects (TORP0031 on the child's `ManyToOne`); it stays unsupported until ADR-0008's Open question 1.
 
 ## Decision 7: failure and rollback

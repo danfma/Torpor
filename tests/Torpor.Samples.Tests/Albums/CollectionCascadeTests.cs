@@ -2019,7 +2019,7 @@ public sealed class CollectionCascadeTests
     }
 
     [Test]
-    public async Task CancellingANewOwnerWithAReplacedUnloadedQueuedBagReleasesAndDetachesIt()
+    public async Task CancellingANewOwnerWithAReplacedUnloadedQueuedBagReleasesIt()
     {
         var firstScenario = Open();
         var secondScenario = Open();
@@ -2065,10 +2065,54 @@ public sealed class CollectionCascadeTests
         album.ReplaceTracks([]);
         second.Delete(album);
 
-        // Touching the replaced bag must throw because cancelling the New owner detached it.
-        Assert.Throws<LazyInitializationException>(() => _ = replaced.Count);
-
         return new WeakReference(replaced);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAnOwnerWithAQueuedRowBagMatchesAnEmptyBagWithoutThrowingEvicted(
+        SessionApi api
+    )
+    {
+        var withRowScenario = Open();
+        var guestId = Id(1);
+
+        withRowScenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        withRowScenario.Database.ReturnsRow(GuestRow(guestId, "Coltrane", AlbumId));
+        withRowScenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+        withRowScenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+
+        await using var withRowSession = withRowScenario.Factory.OpenSession();
+        var withRowAlbum = (await withRowSession.Get<Album, Guid>(api, AlbumId))!;
+        var guest = (await withRowSession.Get<Guest, Guid>(api, guestId))!;
+
+        withRowAlbum.AddGuestToTheCollectionOnly(guest);
+        withRowSession.Delete(withRowAlbum);
+        await withRowSession.Flush(api);
+
+        withRowScenario.Database.ReturnsRow(GuestRow(guestId, "Coltrane", AlbumId));
+        await withRowSession.Initialize(api, withRowAlbum.Guests);
+
+        await Assert.That(withRowAlbum.Guests).Count().IsEqualTo(1);
+        await Assert.That(withRowAlbum.Guests.Single()).IsSameReferenceAs(guest);
+
+        var emptyScenario = Open();
+
+        emptyScenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        emptyScenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+        emptyScenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+
+        await using var emptySession = emptyScenario.Factory.OpenSession();
+        var emptyAlbum = (await emptySession.Get<Album, Guid>(api, AlbumId))!;
+
+        emptySession.Delete(emptyAlbum);
+        await emptySession.Flush(api);
+
+        emptyScenario.Database.ReturnsNoRow(AlbumScenario.GuestColumns);
+        await emptySession.Initialize(api, emptyAlbum.Guests);
+
+        await Assert.That(emptyAlbum.Guests).IsEmpty();
     }
 
     [Test]
@@ -2081,10 +2125,12 @@ public sealed class CollectionCascadeTests
         var originScenario = Open();
         var firstScenario = Open();
         var secondScenario = Open();
-        var trackId = Id(1);
+        var firstTrackId = Id(1);
+        var secondTrackId = Id(2);
 
         originScenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
-        firstScenario.Database.ReturnsRow(TrackRow(trackId, "So What", AlbumId));
+        secondScenario.Database.ReturnsRow(TrackRow(secondTrackId, "Freddie", AlbumId));
+        firstScenario.Database.ReturnsRow(TrackRow(firstTrackId, "So What", AlbumId));
 
         using var origin = originScenario.Factory.OpenSession();
         var album = (await origin.Get<Album, Guid>(api, AlbumId))!;
@@ -2093,21 +2139,28 @@ public sealed class CollectionCascadeTests
 
         await using var second = secondScenario.Factory.OpenSession();
         await using var first = firstScenario.Factory.OpenSession();
-        var track = (await first.Get<Track, Guid>(api, trackId))!;
+        var secondTrack = (await second.Get<Track, Guid>(api, secondTrackId))!;
+        var firstTrack = (await first.Get<Track, Guid>(api, firstTrackId))!;
 
+        // Populate second's queue registry before first rebinds album.Tracks.
         second.Add(album);
+        album.AddTrackToTheCollectionOnly(secondTrack);
+
         first.Add(album);
-        album.AddTrackToTheCollectionOnly(track);
+        album.AddTrackToTheCollectionOnly(firstTrack);
 
-        // Deleting the New owner in second must not untrack first's bag from first's registry.
+        // Deleting the New owner in second runs UntrackOwnedBy on a non-empty registry,
+        // and must not untrack first's bag from first's registry.
         second.Delete(album);
-        first.Evict(track);
+        first.Evict(firstTrack);
 
-        firstScenario.Database.ReturnsRow(TrackRow(trackId, "So What", AlbumId));
+        firstScenario.Database.ReturnsRow(TrackRow(firstTrackId, "So What", AlbumId));
         await first.Initialize(api, album.Tracks);
 
-        await Assert.That(album.Tracks).Count().IsEqualTo(1);
-        await Assert.That(album.Tracks.Single()).IsNotSameReferenceAs(track);
+        await Assert.That(album.Tracks).Count().IsEqualTo(2);
+        await Assert
+            .That(album.Tracks.Single(track => track.Id == firstTrackId))
+            .IsNotSameReferenceAs(firstTrack);
     }
 
     [Test]

@@ -871,13 +871,12 @@ reference is the explicit `Unloaded(key)` state.
     (the owner is not tracked); `ISession.Add(owner)` rebinds the collection through
     `AdoptAdded`, `Reuse` (or `Wrap`) and `Rebound` into a new writable bag of that `ISession`
     over a copy of the fetched members (`Modified = true`, no snapshot), inserting `owner` as new
-    (and cascading
-    `Persist` along persisting edges); and `ISession.Delete(owner)` runs `AdoptUnseen`, replacing
-    it with an uninitialized bag of that `ISession` so a `Cascade.Remove` flush loads children from
-    the database by the owner's key and deletes them, never deleting untracked fetched instances
-    directly. `Rebound` itself guarantees that a loaded read-only bag leaves modified
-    (`_modified = true`) with no snapshot (`_snapshot = null`), so it can never enter a
-    snapshot-keeping loader in an unmodified, snapshot-less state.
+    (and cascading `Persist` along persisting edges); and `ISession.Delete(owner)` runs
+    `AdoptUnseen`, replacing it with an uninitialized bag of that `ISession` so a `Cascade.Remove`
+    flush loads children from the database by the owner's key and deletes them, never deleting
+    untracked fetched instances directly. `Rebound` itself guarantees that a loaded read-only bag
+    leaves modified (`_modified = true`) with no snapshot (`_snapshot = null`), so it can never enter
+    a snapshot-keeping loader in an unmodified, snapshot-less state.
 
 Rejected: an empty bag that accepts reads for unfetched collections. It would answer "this order has
 no lines" for an order that has some, and an `ISession` that later receives the instance (through

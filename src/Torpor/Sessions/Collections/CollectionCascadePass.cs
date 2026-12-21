@@ -138,7 +138,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     {
         if (members.Delete(entity))
         {
-            _trackers.DetachOwnedQueues(entity);
+            _trackers.UntrackOwnedQueues(entity);
             members.CascadeForgotten(entity, this);
         }
     }

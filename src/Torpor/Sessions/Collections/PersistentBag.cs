@@ -275,7 +275,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
 
     void IQueuedRowBag.DetachFromRegistry() => _detached = true;
 
-    internal void UntrackQueuedWithRow()
+    private void UntrackQueuedWithRow()
     {
         if (_queued is { HasAnyWithRow: true })
         {
@@ -686,7 +686,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
         )
         {
             _snapshot = fromLoadedReadOnly ? null : _snapshot,
-            _unwrittenCount = _unwrittenCount,
+            _unwrittenCount = fromLoadedReadOnly ? 0 : _unwrittenCount,
             _holdsDomainMembers = _holdsDomainMembers,
         };
 
@@ -695,13 +695,13 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
             var evaluateRows = _items is null && !_holdsDomainMembers;
             var cloned = queued.CloneForRebound(
                 evaluateRows ? loader : null,
-                forcePostBaseline || fromLoadedReadOnly,
+                forcePostBaseline,
                 out var promotedWithRow
             );
 
             rebound._queued = cloned;
 
-            if (promotedWithRow is not null && rebound._unwrittenCount > 0)
+            if (!forcePostBaseline && promotedWithRow is not null && rebound._unwrittenCount > 0)
             {
                 rebound.DropFromUnwritten(promotedWithRow);
             }
@@ -730,18 +730,8 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
 
         var kept = remaining?.ToArray();
 
-        if (seen.IsEmpty)
-        {
-            Keep(kept, kept);
-        }
-        else if (kept is null)
-        {
-            Keep(seen.ToArray(), unwritten: null);
-        }
-        else
-        {
-            Keep([.. seen, .. kept], kept);
-        }
+        Debug.Assert(seen.IsEmpty, "An unloaded bag holds only unwritten members in its snapshot.");
+        Keep(kept, kept);
     }
 
     /// <summary>
@@ -806,6 +796,10 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
             bag._modified = true;
             bag._snapshot = null;
             bag._unwrittenCount = 0;
+        }
+        else if (bag is { _items: null, _holdsDomainMembers: false, _queued.HasAnyWithRow: true })
+        {
+            loader.TrackQueuedWithRow(bag);
         }
 
         if (bag is { _items: null, _holdsDomainMembers: true })
@@ -1137,9 +1131,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
             {
                 var member = _items[index];
 
-                if (member is null || loader.StandingOf(member) == EntityStanding.Untracked)
+                if (member is not null && loader.StandingOf(member) == EntityStanding.Untracked)
                 {
-                    _items[kept] = member!;
+                    _items[kept] = member;
                     _flags[kept] = QueuedEntryFlags.None;
                     kept++;
                 }

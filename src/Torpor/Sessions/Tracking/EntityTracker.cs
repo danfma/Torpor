@@ -152,7 +152,7 @@ internal abstract class EntityTracker : WriteSource, ICollectionOwnership
     public abstract void AcceptWrites();
 
     /// <summary>Re-captures the snapshot of every entry the flush wrote, untracking deleted owners' queued bags.</summary>
-    public virtual void AcceptWrites(QueuedRowRegistry? queuedRows) => AcceptWrites();
+    public virtual void AcceptWrites(IQueuedRowRegistry? queuedRows) => AcceptWrites();
 
     /// <summary>
     /// Gets whether a flush holds entries of this type in a writing state: from the moment it marks
@@ -1188,6 +1188,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             eviction.DetachOwnedQueues(entity);
         }
 
+        // Cannot merge with the collection visits above/below: owned queues must detach before
+        // child eviction walks them, while the evicted entity itself must still be removed from
+        // every other owner's unloaded queue.
         eviction.RemoveFromUnloadedQueues(entity);
 
         if (_hasCollections)
@@ -1786,7 +1789,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     public override void AcceptWrites() => AcceptWrites(queuedRows: null);
 
-    public override void AcceptWrites(QueuedRowRegistry? queuedRows)
+    public override void AcceptWrites(IQueuedRowRegistry? queuedRows)
     {
         RequireReturnedVersions();
 
@@ -1826,7 +1829,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 case EntryState.Deleting:
                     if (_hasCollections && queuedRows is not null)
                     {
-                        queuedRows.DetachOwnedBy(_entries.EntityAt(index));
+                        queuedRows.UntrackOwnedBy(_entries.EntityAt(index));
                     }
 
                     _entries.Forget(index);

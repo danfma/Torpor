@@ -56,6 +56,6 @@ internal interface ICascadeTrackers
     void CascadeCollections(CollectionCascadePass pass) =>
         CascadeCollections((ICollectionVisitor)pass);
 
-    /// <summary>Detaches and unregisters every queued-with-row bag owned by <paramref name="owner"/>.</summary>
-    void DetachOwnedQueues(object owner) { }
+    /// <summary>Unregisters every queued-with-row bag owned by <paramref name="owner"/> without detaching it.</summary>
+    void UntrackOwnedQueues(object owner) { }
 }

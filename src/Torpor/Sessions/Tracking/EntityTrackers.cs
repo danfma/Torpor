@@ -190,8 +190,8 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     IOwnerLinks<TChild>? ICascadeTrackers.ExistingOwnerLinksOf<TChild>() =>
         Existing(EntitySlot<TChild>.Index) as IOwnerLinks<TChild>;
 
-    void ICascadeTrackers.DetachOwnedQueues(object owner) =>
-        (_session as IQueuedRowRegistry)?.DetachOwnedBy(owner);
+    void ICascadeTrackers.UntrackOwnedQueues(object owner) =>
+        (_session as IQueuedRowRegistry)?.UntrackOwnedBy(owner);
 
     /// <summary>Makes due the guard of a loaded, versioned owner whose collection changed (ADR-0024).</summary>
     /// <param name="owner">The owner.</param>
@@ -266,11 +266,8 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         }
     }
 
-    /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
-    public void AcceptWrites() => AcceptWrites(queuedRows: null);
-
     /// <summary>Re-captures the snapshot of every entry the flush wrote, untracking deleted owners' queued bags.</summary>
-    public void AcceptWrites(QueuedRowRegistry? queuedRows)
+    public void AcceptWrites(IQueuedRowRegistry? queuedRows)
     {
         foreach (var tracker in _flushOrder)
         {
