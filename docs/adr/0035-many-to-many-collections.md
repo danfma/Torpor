@@ -435,13 +435,16 @@ many-to-many bag:
       `target`'s `TTargetId` in `PendingInsertIds`, keep `_modified = true`, and keep the bag
       registered in `QueuedRowRegistry` so a subsequent `Evict(owner)` detaches it cleanly via
       `DetachOwnedBy(owner)` (a pre-baseline occurrence leaves `PendingInsertIds` and
-      `_modified` untouched). On a later lazy load before flush, `Fill` populates `Snapshot`
-      from DB rows, strips from `UnwrittenIds` any id already present in `Snapshot` (mirroring
-      `PersistentBag.cs:L635-L637`), and drops from `PendingInsertIds` any id already in
-      `Snapshot`; if `PendingInsertIds` still holds evicted ids absent from the DB rows,
-      **`Fill` refuses the lazy load with `InvalidOperationException`** (naming owner and
-      collection, instructing the caller to flush or evict the owner first) rather than hiding
-      a second `SELECT` inside `Fill` or silently losing the pending link. Re-adding a distinct
+      `_modified` untouched). On a later lazy load before flush, **`Fill` checks before mutating
+      `_items`, `_queued`, `Snapshot`, `UnwrittenIds`, or `PendingInsertIds`**: if
+      `PendingInsertIds` still holds evicted ids absent from the DB rows, **`Fill` refuses the
+      lazy load with `InvalidOperationException`** (naming owner and collection, instructing the
+      caller to flush or evict the owner first) rather than hiding a second `SELECT` inside
+      `Fill` or silently losing the pending link, leaving the bag uninitialized and safe to flush
+      or evict. Only when that check passes does `Fill` populate `Snapshot` from DB rows, strip
+      from `UnwrittenIds` any id already present in `Snapshot` (mirroring
+      `PersistentBag.cs:L635-L637`), and drop from `PendingInsertIds` any id already in
+      `Snapshot`. Re-adding a distinct
       instance with the same `TTargetId` before flush is caught as a duplicate key and refused
       before SQL.
   - **Accepted flush delete of `target` (`EntityTracker.cs:L1852`)**: removes `target` from
@@ -599,8 +602,7 @@ To prevent silent misclassification of new `WriteKind` values:
 For single-row commands (default in Slice 3):
 
 ```sql
--- Pair insert (shared columns appear once; tenant column appended when scoped and not
--- already shared by a composite FK leaf)
+-- Pair insert (shared FK columns appear once; tenant column appended when scoped)
 INSERT INTO "schema"."course_tags" ("course_id", "tag_id")
 VALUES ($1, $2)
 
@@ -788,7 +790,8 @@ is refused just like `OneToMany`. For tenant-first composite keys (ADR-0026) und
   `isNullable: false`) expected columns for:
   - each owner FK column (derived from `owner.ColumnDefinitions[owner.Shape.KeyOrdinals[i]]`),
   - each target FK column (derived from `target.ColumnDefinitions[target.Shape.KeyOrdinals[i]]`),
-  - the join tenant column (when tenant-scoped and not already shared with an FK leaf).
+  - the join tenant column (when tenant-scoped; never shared with a `TenantId`-mapped FK leaf
+    per ADR-0026).
 - Shared columns are added once (if both leaves agree, TORP0175). `UnmappedRequiredColumn`
   automatically flags unexpected `NOT NULL` payload columns without defaults.
 - **Current ADR-0029 boundary:** `SchemaComparer`
