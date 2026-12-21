@@ -119,14 +119,14 @@ public abstract class CollectionLoader<TChild>
     /// that member removes it from the queue (ADR-0031, Decision 3).
     /// </summary>
     /// <param name="bag">The unloaded bag.</param>
-    internal virtual void TrackQueuedWithRow(PersistentBag<TChild> bag) { }
+    internal virtual void TrackQueuedWithRow(IQueuedRowBag<TChild> bag) { }
 
     /// <summary>
     /// Unregisters an unloaded bag once its queue no longer holds any member with a row, or when it
     /// loads, settles or detaches.
     /// </summary>
     /// <param name="bag">The bag.</param>
-    internal virtual void UntrackQueuedWithRow(PersistentBag<TChild> bag) { }
+    internal virtual void UntrackQueuedWithRow(IQueuedRowBag<TChild> bag) { }
 
     /// <summary>
     /// Tells where a member stands with the session: a member it does not track, or tracks as new,

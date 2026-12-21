@@ -264,11 +264,14 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     }
 
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
-    public void AcceptWrites()
+    public void AcceptWrites() => AcceptWrites(queuedRows: null);
+
+    /// <summary>Re-captures the snapshot of every entry the flush wrote, untracking deleted owners' queued bags.</summary>
+    public void AcceptWrites(QueuedRowRegistry? queuedRows)
     {
         foreach (var tracker in _flushOrder)
         {
-            tracker.AcceptWrites();
+            tracker.AcceptWrites(queuedRows);
         }
     }
 

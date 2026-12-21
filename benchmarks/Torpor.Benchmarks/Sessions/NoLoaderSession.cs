@@ -23,12 +23,6 @@ internal sealed class NoLoaderSession : ILoaderSession
     public void EnsureChild<TChild>(TChild child)
         where TChild : class => throw new NotSupportedException(Refusal);
 
-    public void TrackQueuedWithRow<TChild>(PersistentBag<TChild> bag)
-        where TChild : class { }
-
-    public void UntrackQueuedWithRow<TChild>(PersistentBag<TChild> bag)
-        where TChild : class { }
-
     public EntityStanding StandingOf<TChild>(TChild child)
         where TChild : class => throw new NotSupportedException(Refusal);
 

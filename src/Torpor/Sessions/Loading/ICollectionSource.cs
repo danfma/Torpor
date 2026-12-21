@@ -18,18 +18,6 @@ internal interface ICollectionSource : ICollectionFetchSource
     void EnsureChild<TChild>(TChild child)
         where TChild : class;
 
-    /// <summary>Registers an unloaded bag whose queue holds at least one member with a row.</summary>
-    /// <typeparam name="TChild">The member entity.</typeparam>
-    /// <param name="bag">The unloaded bag.</param>
-    void TrackQueuedWithRow<TChild>(PersistentBag<TChild> bag)
-        where TChild : class;
-
-    /// <summary>Unregisters an unloaded bag that no longer holds any queued member with a row.</summary>
-    /// <typeparam name="TChild">The member entity.</typeparam>
-    /// <param name="bag">The bag.</param>
-    void UntrackQueuedWithRow<TChild>(PersistentBag<TChild> bag)
-        where TChild : class;
-
     /// <summary>Tells where a member stands with the session: untracked, new, loaded or marked for deletion.</summary>
     /// <typeparam name="TChild">The member entity.</typeparam>
     /// <param name="child">The member.</param>

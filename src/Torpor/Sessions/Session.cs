@@ -39,7 +39,8 @@ internal sealed class Session
         ITrackedQueryOrigin,
         IEntityRowsSource,
         IRowReaderSource,
-        ILoaderSession
+        ILoaderSession,
+        IQueuedRowRegistry
 {
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
@@ -59,7 +60,7 @@ internal sealed class Session
     private int _walkingEntries;
     private CollectionChildrenReader? _children;
     private ReferenceTargetsReader? _targets;
-    private List<object>? _queuedWithRowBags;
+    private QueuedRowRegistry? _queuedRows;
     private SessionLifecycle _lifecycle;
     private bool _defaultReadOnly;
 
@@ -549,10 +550,7 @@ internal sealed class Session
             return;
         }
 
-        tracker.Evict(
-            entity,
-            new EntityEviction(_trackers, cascadesMembers: true, _queuedWithRowBags)
-        );
+        tracker.Evict(entity, new EntityEviction(_trackers, cascadesMembers: true, _queuedRows));
 
         _cascade?.ForgetDetached();
         _trackers.CompactSparse();
@@ -564,8 +562,8 @@ internal sealed class Session
         ThrowIfWalkingEntries();
         _connection.Guard.ThrowIfReading();
 
+        _queuedRows?.Clear();
         _trackers.Clear();
-        _queuedWithRowBags?.Clear();
         _cascade?.Clear();
     }
 
@@ -1221,7 +1219,7 @@ internal sealed class Session
             // must still report EntityStanding.Removed so KeepUntrackedQueued drops it instead of
             // keeping it in an unloaded bag as Untracked.
             _cascade?.Accepted();
-            _trackers.AcceptWrites();
+            _trackers.AcceptWrites(_queuedRows);
         }
         catch (Exception failure)
         {
@@ -1285,38 +1283,10 @@ internal sealed class Session
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
 
-    void ICollectionSource.TrackQueuedWithRow<TChild>(PersistentBag<TChild> bag)
-    {
-        var bags = _queuedWithRowBags ??= [];
+    void IQueuedRowRegistry.Track<TChild>(IQueuedRowBag<TChild> bag) =>
+        (_queuedRows ??= new QueuedRowRegistry()).Track(bag);
 
-        for (var index = 0; index < bags.Count; index++)
-        {
-            if (ReferenceEquals(bags[index], bag))
-            {
-                return;
-            }
-        }
-
-        bags.Add(bag);
-    }
-
-    void ICollectionSource.UntrackQueuedWithRow<TChild>(PersistentBag<TChild> bag)
-    {
-        if (_queuedWithRowBags is not { } bags)
-        {
-            return;
-        }
-
-        for (var index = bags.Count - 1; index >= 0; index--)
-        {
-            if (ReferenceEquals(bags[index], bag))
-            {
-                bags.RemoveAt(index);
-
-                return;
-            }
-        }
-    }
+    void IQueuedRowRegistry.Untrack<TChild>(IQueuedRowBag<TChild> bag) => _queuedRows?.Untrack(bag);
 
     ValueTask<List<TChild>> ICollectionSource.ReadChildrenAsync<TChild>(
         string select,

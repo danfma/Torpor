@@ -18,7 +18,7 @@ internal sealed class EntityEviction : ICollectionVisitor
     private const Cascade EvictCascade = Cascade.Persist | Cascade.Remove;
 
     private readonly EntityTrackers _trackers;
-    private readonly List<object>? _queuedWithRowBags;
+    private readonly QueuedRowRegistry? _queuedRows;
     private readonly bool _cascadesMembers;
 
     /// <param name="trackers">The session's trackers, where the members are found.</param>
@@ -26,39 +26,29 @@ internal sealed class EntityEviction : ICollectionVisitor
     /// Whether the members of <c>Cascade.All</c> collections are evicted; <see langword="false"/> for
     /// <c>Clear</c>, which forgets every entry anyway and only needs the bags detached.
     /// </param>
-    /// <param name="queuedWithRowBags">
-    /// The session's registered unloaded bags whose queues hold members with rows, if any.
+    /// <param name="queuedRows">
+    /// The session's registry of unloaded bags whose queues hold members with rows, if any.
     /// </param>
     public EntityEviction(
         EntityTrackers trackers,
         bool cascadesMembers,
-        List<object>? queuedWithRowBags = null
+        QueuedRowRegistry? queuedRows = null
     )
     {
         _trackers = trackers;
         _cascadesMembers = cascadesMembers;
-        _queuedWithRowBags = queuedWithRowBags;
+        _queuedRows = queuedRows;
     }
 
-    /// <summary>Removes an evicted entity that had a row from every registered unloaded bag queue.</summary>
+    /// <summary>Detaches and unregisters every queued-with-row bag owned by <paramref name="owner"/>.</summary>
+    /// <param name="owner">The evicted owner.</param>
+    public void DetachOwnedQueues(object owner) => _queuedRows?.DetachOwnedBy(owner);
+
+    /// <summary>Removes an evicted entity from every registered unloaded bag queue of its type.</summary>
     /// <typeparam name="TEntity">The evicted entity type.</typeparam>
     /// <param name="entity">The evicted entity.</param>
     public void RemoveFromUnloadedQueues<TEntity>(TEntity entity)
-        where TEntity : class
-    {
-        if (_queuedWithRowBags is not { Count: > 0 } bags)
-        {
-            return;
-        }
-
-        for (var index = bags.Count - 1; index >= 0; index--)
-        {
-            if (bags[index] is PersistentBag<TEntity> bag)
-            {
-                bag.RemoveEvictedWithRow(entity);
-            }
-        }
-    }
+        where TEntity : class => _queuedRows?.RemoveEvicted(entity);
 
     /// <summary>Gets the value an evicted entity hands its collection fields to.</summary>
     /// <param name="owner">The evicted entity.</param>
