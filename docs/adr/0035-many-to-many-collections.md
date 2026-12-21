@@ -1,6 +1,6 @@
 # ADR-0035: Many-to-many collections through a join table
 
-- **Status:** Proposed (R2, revised after R1 Architecture, Blind, and Consistency reviews)
+- **Status:** Proposed (R3, revised after R1 and R2 reviews)
 - **Date:** 2026-12-21
 - **Issue:** #94 (milestone `Mapping breadth`)
 - **Diagnostics:** TORP0170 to TORP0189 (reserved; none allocated in `72d3fbb`, highest allocated
@@ -30,13 +30,14 @@
   - `src/Torpor/Sessions/Associations/CollectionEdges.cs:L19-L340`,
     `OneToManyEdge.cs:L1-L67`, `EntityAssociations.cs:L1-L91` (`L78`),
     `OneToManyAssociation.cs:L1-L71`, `IAssociationVisitor.cs:L4-L12`;
-  - `src/Torpor/Sessions/Collections/PersistentBag.cs:L22-L1220` (`Add` `L141-L161`,
-    `Accepted` `L280-L335`, `Rebaseline` `L350-L390`, `RemoveEvictedWithRow` `L415-L443`,
+  - `src/Torpor/Sessions/Collections/PersistentBag.cs:L22-L1220` (`Add` `L138-L160`,
+    `Accepted` `L286-L331`, `KeepUntrackedQueued` `L320`/`L337-L348`, `Rebaseline` `L350-L397`
+    (method `L363-L397`), `RemoveEvictedWithRow` `L415-L443`, `Fill` `L635-L637`,
     `Rebound` `L671-L716`, `AdoptAdded` `L784-L813` with `_snapshot = null` at `L800`,
     `AdoptUnseen` `L827`), `QueuedRowRegistry.cs:L13-L268`,
-    `CollectionCascadePass.cs:L24-L937` (`ReadOnlyOwnerChanged` `L225-L237`,
-    `EnsureNonPersistingMembership` `L239-L269`, `CascadeMembership` `L303-L349`,
-    `RecordOwnerWhenVersionDue` `L382-L393`, `Persist` `L470-L512`, `RemoveMembers` `L552-L570`),
+    `CollectionCascadePass.cs:L24-L937` (`EnsureNonPersistingMembership` call `L192`/method
+    `L238-L273`, `ReadOnlyOwnerChanged` `L225-L237`, `CascadeMembership` `L303-L349`,
+    `RecordOwnerWhenVersionDue` `L382-L393`, `Persist` `L470-L515`, `RemoveMembers` `L552-L570`),
     `CollectionLoader.cs:L16-L147` (`L66`), `OwnerVersionChange.cs:L13-L36`;
   - `src/Torpor/Sessions/Queries/CollectionBatchQuery.cs:L42-L408` (`L262`),
     `GroupedEntityList.cs:L16-L75` (`L66`), `CollectionChildrenReader.cs:L1-L351` (`L260`, `L289`),
@@ -98,13 +99,13 @@ Twelve runtime pieces in `72d3fbb` assume a foreign key resides on the child ent
 3. **`QueuedRowRegistry` (`src/Torpor/Sessions/Collections/QueuedRowRegistry.cs:L13-L268`)**
    tracks unloaded bags holding queued members with database rows (`TrackQueuedWithRow`,
    `PersistentBag.cs:L158`, `L376`). It does not index queued `New` targets (`PersistentBag.cs:
-   L151-L161`). On `Evict(member)` or flush delete (`EntityTracker.cs:L1852`),
+   L151-L159`). On `Evict(member)` or flush delete (`EntityTracker.cs:L1852`),
    `RemoveEvictedWithRow` (`PersistentBag.cs:L415-L443`) drops the member and can reset
    `_modified` to `false`. On an owning many-to-many bag, dropping an evicted `Loaded` target
    would silently discard the owner's pending join-table `INSERT`.
 4. **`CollectionCascadePass` (`src/Torpor/Sessions/Collections/CollectionCascadePass.cs:L24-L937`)**
    handles `CascadeMembership` (`L303-L349`), `RecordOwnerWhenVersionDue` (`L382-L393`),
-   `ReadOnlyOwnerChanged` (`L225-L237`), `Persist` (`L470-L512`), and `RemoveMembers`
+   `ReadOnlyOwnerChanged` (`L225-L237`), `Persist` (`L470-L515`), and `RemoveMembers`
    (`L552-L570`). `RemoveMembers` returns early when `!removesMembers && !loader.KeepsSnapshot`
    (both `false` for many-to-many), and the pass emits no join-table writes.
 5. **`CollectionBatchQuery` (`src/Torpor/Sessions/Queries/CollectionBatchQuery.cs:L42-L408`)**
@@ -231,9 +232,11 @@ public sealed class TagMapping : ClassMapping<Tag>
   count (TORP0173).
 - **`.TenantColumn(string column)`** — optional explicit tenant column name on the join table
   for `TenantIsolation.Column` (Decision 4). Defaults to the owner's mapped tenant column name
-  when the owner is tenant-scoped and no composite FK already lends that column. May match a
-  shared `tenant_id` composite-key leaf (see below); forbidden when both endpoints are global
-  or when it collides with a non-shared FK column (TORP0181).
+  when the owner is tenant-scoped. Per ADR-0026 (`docs/adr/0026-composite-keys.md:L139-L141`,
+  `L341-L343`), `TenantId(...)` lends no column (`TORP0006`): a join table tenant column cannot
+  share a composite FK leaf of a `TenantId(...)`-mapped entity (TORP0181), and is forbidden when
+  both endpoints are global. Any sharing with `TenantId(...)` would require explicitly amending
+  ADR-0026 with a non-null `Guid` `leaf == sessionTenant` check on write.
 - **`.Inverse(string targetField)`** — declares the non-owning side of a bidirectional
   many-to-many, naming the `ManyToMany<TOwner>` field on `TTarget` that owns the join table
   (parallel to ADR-0009's `OneToMany.Inverse(string childField)`). The generator resolves the
@@ -269,9 +272,9 @@ A tenant-first schema typically gives `course_tags` **three** columns
 
 - An **exact ordinal name match** between an owner FK column and a target FK column on the join
   table is allowed and marks that column **shared**. Both leaves must bind the same provider
-  type (and same native enum type if enum-backed; otherwise TORP0175). When `TenantId(...)` is
-  also mapped, `.TenantColumn("tenant_id")` (or its default) may share that exact leaf instead
-  of adding a second column.
+  type (and same native enum type if enum-backed; otherwise TORP0175). This applies under RLS
+  without `TenantId(...)` (ADR-0026); when `TenantId(...)` is mapped, it lends no column
+  (`TORP0006` on entity tables, `TORP0181` on the join table if `TenantColumn` names an FK leaf).
 - A **case-only** collision (`tenant_id` vs `Tenant_Id`) is refused (TORP0174, cf. TORP0026).
 - Any non-shared duplicate column within `.Key(...)` alone, within `.ManyToMany(...)` alone, or
   across both sides of a self-referential mapping (for example reusing `"user_id"` for both
@@ -377,7 +380,7 @@ Just like ADR-0009, calling `Add(target)` on an **uninitialized** owning bag que
 - **Target standing check runs regardless of `Cascade.Persist`:** for **every** modified owning
   many-to-many bag (loaded or unloaded), `CollectionCascadePass` checks `EntityStanding.Removed`
   before SQL and throws `InvalidOperationException` — **not** inside `Persist(...)` at
-  `CollectionCascadePass.cs:L470-L512`, which is skipped when `Cascade.Persist` is unset.
+  `CollectionCascadePass.cs:L470-L515`, which is skipped when `Cascade.Persist` is unset.
 - If `target` is `New` (admitted via `Cascade.Persist` or explicit `Session.Add`), the entity
   `INSERT` runs first and the join `INSERT` follows in `JoinInsert`.
 - If `target` is `Loaded` (already persisted), the join `INSERT` runs directly. If the link
@@ -392,12 +395,13 @@ Just like ADR-0009, calling `Add(target)` on an **uninitialized** owning bag que
   owner's version (matching ADR-0024 H8).
 
 **`Accepted()` for `Untracked` targets with `Cascade.None`:**
-In `72d3fbb`, `PersistentBag.Accepted()` calls `KeepUntrackedQueued()` (`L307-L335`), which
-leaves `Untracked` members in `_queued`, and `Fill` matches queued items against loaded rows by
-`ReferenceEquals`. On an owning many-to-many bag, an `Untracked` target whose `JoinInsert` just
-committed now has a link row in the database, so leaving it in `_queued` would cause a later
-lazy load to return both the freshly tracked DB instance and the queued instance — triggering a
-duplicate-key refusal on the next flush. Therefore, on an owning many-to-many bag:
+In `72d3fbb`, `PersistentBag.Accepted()` calls `KeepUntrackedQueued()` (call at `L320`; method
+`L337-L348`), which leaves `Untracked` members in `_queued`, and `Fill` matches queued items
+against loaded rows by `ReferenceEquals`. On an owning many-to-many bag, an `Untracked` target
+whose `JoinInsert` just committed now has a link row in the database, so leaving it in `_queued`
+would cause a later lazy load to return both the freshly tracked DB instance and the queued
+instance — triggering a duplicate-key refusal on the next flush. Therefore, on an owning
+many-to-many bag:
 1. `Accepted()` removes every accepted `JoinInsert` member from `_queued`.
 2. `Fill` deduplicates any remaining queued entries against loaded rows by `TTargetId` (not
    `ReferenceEquals` alone).
@@ -408,29 +412,38 @@ duplicate-key refusal on the next flush. Therefore, on an owning many-to-many ba
 - On an **owning** many-to-many bag:
   - **`Evict(owner)`**: `EntityEviction` invokes `bag.Detach()` for **both** initialized and
     uninitialized owning bags (in addition to `QueuedRowRegistry.DetachOwnedBy(owner)` for
-    registered unloaded bags). `bag.Detach()` clears and removes the bag's
-    `JoinKeyState<TTargetId>` entry from the loader's table, discarding snapshot,
-    `PendingInsertIds`, `UnwrittenIds`, and `UnlinkedIds` (ADR-0031 Decision 2).
+    registered unloaded bags). `bag.Detach()` invokes a virtual cleanup hook on
+    `CollectionLoader<T>` (keeping `PersistentBag<T>` free of `TTargetId`) that clears and
+    removes the bag's `JoinKeyState<TTargetId>` entry from the loader's table, discarding
+    snapshot, `PendingInsertIds`, `UnwrittenIds`, and `UnlinkedIds` (ADR-0031 Decision 2).
   - **`Evict(target)`**:
     - First, `RemoveEvictedWithRow` runs tenant membership verification
       (`EnsurePending` / `EnsureMembership(target)`) **before** dropping the object reference,
       so a cross-tenant violation cannot be hidden by eviction.
-    - If `target` is **`New`** (never inserted): `QueuedRowRegistry` today only indexes
-      `withRow` (`Loaded`/`Removed`, `PersistentBag.cs:L155-L161`). **For owning many-to-many
-      bags, expand `QueuedRowRegistry` registration to also index queued `New` targets** (via a
-      `hasQueuedNew` flag / `TrackQueuedWithRow`). On `Evict(target)`, remove the `New` target
-      from `_queued` and from `PendingInsertIds`; if dropping the last queued item leaves no
-      post-baseline entries and `!_holdsDomainMembers`, reset `_modified = false` so ADR-0024
-      emits no spurious owner version guard (no row will exist, avoiding `23503`).
+    - If `target` is **`New`** (including one added as `Untracked` and later passed to
+      `session.Add(target)`): `QueuedRowRegistry` today only indexes `withRow`
+      (`Loaded`/`Removed`, `PersistentBag.cs:L151-L159`). **For owning many-to-many bags,
+      register the bag in `QueuedRowRegistry` whenever any `Untracked`, `New`, `Loaded`, or
+      `Removed` item is queued** (keeping it registered while `_queued` or `PendingInsertIds`
+      is non-empty). On `Evict(target)`, remove the `New` target from `_queued` and from
+      `PendingInsertIds`; if dropping the last queued item leaves no post-baseline entries and
+      `!_holdsDomainMembers`, reset `_modified = false` so ADR-0024 emits no spurious owner
+      version guard (no row will exist, avoiding `23503`).
     - If `target` already has a row (**`Loaded`**): drop the evicted object reference from
       `_queued` so a later lazy load returns a fresh tracked instance rather than the evicted
-      object, while **preserving `target`'s `TTargetId` in `PendingInsertIds`** (keeping
-      `_modified = true` and keeping the bag registered in `QueuedRowRegistry` so a subsequent
-      `Evict(owner)` detaches it cleanly via `DetachOwnedBy(owner)`). On a later lazy load
-      before flush, `Fill` populates `Snapshot` from DB rows, drops from `PendingInsertIds` any
-      id already present in `Snapshot` (avoiding duplicate rows in memory), and retains
-      remaining `PendingInsertIds` as pending join inserts. Re-adding a distinct instance with
-      the same `TTargetId` before flush is caught as a duplicate key and refused before SQL.
+      object. **Only when the removed queued occurrence is marked `PostBaseline`**, preserve
+      `target`'s `TTargetId` in `PendingInsertIds`, keep `_modified = true`, and keep the bag
+      registered in `QueuedRowRegistry` so a subsequent `Evict(owner)` detaches it cleanly via
+      `DetachOwnedBy(owner)` (a pre-baseline occurrence leaves `PendingInsertIds` and
+      `_modified` untouched). On a later lazy load before flush, `Fill` populates `Snapshot`
+      from DB rows, strips from `UnwrittenIds` any id already present in `Snapshot` (mirroring
+      `PersistentBag.cs:L635-L637`), and drops from `PendingInsertIds` any id already in
+      `Snapshot`; if `PendingInsertIds` still holds evicted ids absent from the DB rows,
+      **`Fill` refuses the lazy load with `InvalidOperationException`** (naming owner and
+      collection, instructing the caller to flush or evict the owner first) rather than hiding
+      a second `SELECT` inside `Fill` or silently losing the pending link. Re-adding a distinct
+      instance with the same `TTargetId` before flush is caught as a duplicate key and refused
+      before SQL.
   - **Accepted flush delete of `target` (`EntityTracker.cs:L1852`)**: removes `target` from
     unloaded inverse queues as today; on an owning bag, flush already refused a queued `Removed`
     target before SQL.
@@ -454,14 +467,15 @@ duplicate-key refusal on the next flush. Therefore, on an owning many-to-many ba
   refuses it with `InvalidOperationException`, instructing the caller to re-load or use `Add`
   for a new owner (see Open question 7).
 - **`Rebaseline()` (ADR-0032 Decision 5, promoting a read-only owner; mirroring
-  `PersistentBag.cs:L350-L390`)**: does **not** overwrite `Snapshot` with current in-memory
-  ids. Instead, it keeps `Snapshot` strictly as DB-read ids and updates deltas in
-  `JoinKeyState<TTargetId>`:
-  - Loaded bag: `UnwrittenIds = currentIds \ Snapshot` (excluding already-unwritten ids) and
+  `PersistentBag.cs:L350-L397`, method `L363-L397`)**: does **not** overwrite `Snapshot` with
+  current in-memory ids. Instead, it keeps `Snapshot` strictly as DB-read ids and updates deltas
+  in `JoinKeyState<TTargetId>`:
+  - Loaded bag: `UnwrittenIds = currentIds \ Snapshot` and
     `UnlinkedIds = Snapshot \ currentIds`; clears `_modified`.
-  - Unloaded queued bag: clears `PostBaseline`, recomputes row flags (including `New` targets
-    for owning M:N), moves queued ids not known to be in DB into `UnwrittenIds`, and updates
-    `QueuedRowRegistry` registration (mirroring `PersistentBag.Rebaseline()`).
+  - Unloaded queued bag: clears `PostBaseline`, recomputes row flags (including `New` and
+    `Untracked` targets for owning M:N), moves queued ids not known to be in DB into
+    `UnwrittenIds`, and updates `QueuedRowRegistry` registration (mirroring
+    `PersistentBag.Rebaseline()`).
 
 ## Decision 3: Flush order, dedicated `WriteSource`, and owner version guards
 
@@ -557,13 +571,14 @@ To prevent silent misclassification of new `WriteKind` values:
 
 - **Deleting an owning-side entity (`Session.Delete(owner)`):**
   - `RemoveMembers` (`CollectionCascadePass.cs:L552-L570`) returns early when
-    `!removesMembers && !loader.KeepsSnapshot` (both `false` for many-to-many). Add a dedicated
-    owning-many-to-many branch in `CascadeMode.Removed` **before** that early return that:
-    1. calls `EnsureNonPersistingMembership` (`CollectionCascadePass.cs:L239-L269`) for any
-       queued targets on the removed owner (verifying tenant ownership without loading the bag),
-    2. queues one `JoinDeleteByOwner` write (no `SELECT` of existing rows; works for
+    `!removesMembers && !loader.KeepsSnapshot` (both `false` for many-to-many). Note that
+    `CollectionCascadePass.cs:L192` already calls `EnsureNonPersistingMembership`
+    (`L238-L273`) before `switch (visit.Mode)`, so the owning-many-to-many branch in
+    `CascadeMode.Removed` (placed **before** `RemoveMembers`'s early return) does not call it a
+    second time; it:
+    1. queues one `JoinDeleteByOwner` write (no `SELECT` of existing rows; works for
        `EntityOrigin.Unseen` deletes too), and
-    3. supersedes any pairwise `JoinDelete`, `JoinInsert`, or `VersionOnly` guard for that
+    2. supersedes any pairwise `JoinDelete`, `JoinInsert`, or `VersionOnly` guard for that
        owner.
   - The owner's own `DELETE` in phase 7 checks `affected == 1` and its version (if versioned).
 - **Deleting an `.Inverse(...)` entity or an unmapped target (`Session.Delete(target)`):**
@@ -748,7 +763,7 @@ Three rules make joined loading exact:
 | Owner | Target | Join table tenant column | Reads | Writes / validation |
 |---|---|---|---|---|
 | Global | Global | None | Unfiltered | Global session allowed |
-| Tenant | Tenant | Required (default: owner's tenant column, or shared composite key leaf) | `j.<join_tenant> = $t AND t.<target_tenant> = $t` | Writes `j.<join_tenant> = $t`; verifies owner and target belong to `$t` before SQL |
+| Tenant | Tenant | Required (default: owner's tenant column; cannot share a `TenantId(...)` column per ADR-0026) | `j.<join_tenant> = $t AND t.<target_tenant> = $t` | Writes `j.<join_tenant> = $t`; verifies owner and target belong to `$t` before SQL |
 | Tenant | Global | Required (owner's tenant column; links belong to tenant) | `j.<join_tenant> = $t` (target unfiltered) | Writes `j.<join_tenant> = $t`; verifies owner belongs to `$t`; `.Inverse` on global target refused (`CompiledCatalog.VerifyGlobalTarget`, `L507-L520`) |
 | Global | Tenant | Refused | Refused | Compile error (TORP0180, cf. TORP0043) + `CompiledCatalog.VerifyGlobalTarget` guard |
 | Any (`Database` routing) | Same | None needed | Route isolation (ADR-0013 Decision 2) | Same as Global/Global within routed pool |
@@ -842,7 +857,7 @@ is refused just like `OneToMany`. For tenant-first composite keys (ADR-0026) und
 | `TORP0178` | Error | Unsupported `Cascade` (`DeleteOrphans`, `Remove`, `All`, inverse `Persist`, or non-constant) | `TORP0036`, `TORP0062` |
 | `TORP0179` | Error | `OptimisticLock` called on `.Inverse(...)` or argument is not a compile-time constant bool | `TORP0101` |
 | `TORP0180` | Error | Global owner declares `ManyToMany` to a tenant-scoped target | `TORP0043` |
-| `TORP0181` | Error | Invalid `Schema(...)` or `TenantColumn(...)` (non-constant, empty, collides with non-shared FK column, or set for global/global; shared `tenant_id` leaf allowed) | `TORP0002`, `TORP0019` |
+| `TORP0181` | Error | Invalid `Schema(...)` or `TenantColumn(...)` (non-constant, empty, collides with any FK column including under `TenantId(...)` per ADR-0026, or set for global/global) | `TORP0002`, `TORP0019` |
 | `TORP0182` | Error | Duplicate `ManyToMany` mapping for the same owner, target, and join table, or two `.Inverse(...)` targeting the same owning field | `TORP0037` |
 | `TORP0183` | Error | `BatchSize` argument is not a compile-time constant `>= 1` | `TORP0059` |
 | `TORP0184`–`TORP0189` | Reserved | Held for open-question outcomes, ordered collections, join-table FK/PK rules, and `unnest` join writes | — |
@@ -954,5 +969,6 @@ runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
    nullability now and defer PK/unique/FK reading (`contype IN ('p', 'u', 'f')`) to an ADR-0029
    amendment (recommended), or bundle FK/PK validation into Slice 4?
 10. **`.TenantColumn(...)` default for tenant-scoped owning M:N:** default to the owner's
-    tenant column name (sharing automatically when a composite FK already carries that leaf)
-    (recommended), or require `.TenantColumn(...)` explicitly?
+    tenant column name without sharing `TenantId(...)` with any FK leaf (matching ADR-0026's
+    rule that `TenantId(...)` lends no column; recommended), or require `.TenantColumn(...)`
+    explicitly (and optionally amend ADR-0026 separately for `TenantId(...)` sharing)?
