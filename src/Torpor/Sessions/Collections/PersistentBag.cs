@@ -362,7 +362,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     /// </summary>
     internal void Rebaseline()
     {
-        if (!_modified)
+        if (!_modified || _detached)
         {
             return;
         }

@@ -141,9 +141,9 @@ Property(dossier => dossier.Frame).AsJsonb(DocumentsJsonContext.Default.Geometry
 
 - A nullable member (`Canvas? Draft`) takes the metadata of the non-nullable type. SQL NULL is
   `null`; a JSON `null` in the column is refused.
-- A document may be mutable. Its snapshot is its serialized text, so an edit inside a loaded
-  document is written at the next flush. That costs one serialization per document at each load,
-  each dirty check and each write.
+- A document may be mutable. Its snapshot keeps serialized UTF-8 bytes in `JsonbSnapshot`, so an
+  edit inside a loaded document is written at the next flush. That still serializes at load, dirty
+  check, and write; dirty checks use a pooled per-thread writer allocating `0 B` up to 64 KiB.
 - A JSON property the type does not declare is dropped when the document is written back. Keep
   such properties with `[JsonExtensionData]`.
 - No `EnableDynamicJson` is needed on the data source.
@@ -357,9 +357,12 @@ ManyToOne<Subject?, SubjectKey>("_subject").Columns("tenant_id", "subject_code")
 - Here `tenant_id` is also a leaf of the seat's own key. A column may be shared that way only with
   a leaf of the entity's key, which never changes while the entity is tracked (TORP0117). The flush
   writes it once, and refuses a reference whose shared leaf holds another value than the key's.
-- A reference to a composite-key entity is key-only for now: a full `Reference<T, TId>` to such a
-  target is refused when the factory is built, until its loading is built
-  ([ADR-0026](../adr/0026-composite-keys.md), "References and shared columns").
+- Full `Reference<T, TId>` members (including optional `ManyToOne<T?, TId>(...)` mappings, whose
+  field stays `Reference<T, TId>`) to composite-key entities work with `Initialize`,
+  `InitializeAsync`, `ICriteria<T>.Fetch`, `Get(id, association)`, `GetAsync(id, association)`, and
+  `IStatelessSession.Query<T>().Fetch`, including shared key leaves, converted leaves, and
+  native-enum leaves (two or more distinct keys use `unnest` arrays, so
+  `NpgsqlSlimDataSourceBuilder` needs `EnableArrays()`).
 - `Get<ClassGroup, ClassGroupKey>(key)` works as for any key. Criteria get a generated
   `ClassGroupColumns.IdEq(key)` ([queries](queries.md#criteria)).
 

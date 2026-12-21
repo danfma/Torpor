@@ -38,10 +38,19 @@
   `DatabaseTypeName`), `ColumnArrayUpdateStatement` (`Accept` throws `ArgumentNullException` for a
   null writer and `NotSupportedException` when the dialect does not implement
   `IColumnArrayUpdateDialect`; `Of` throws `ArgumentException` for default tables, empty keys,
-  default/duplicate/conflicting columns, or no `SET` target), `IColumnArrayBinder`,
+  default/duplicate/conflicting columns, default `DatabaseTypeName` casts, any pairwise overlap
+  (by `StringComparison.Ordinal`, matching `SyntaxList`) among `assignments`, `keys`,
+  `versionColumn`, and `tenantColumn`, `nextVersionColumn` not matching `versionColumn` (by
+  `StringComparison.Ordinal`), `nextVersionColumn` combined with `returnsVersion`,
+  `touchedKeyColumn` combined with `assignments` or `nextVersionColumn`, without `versionColumn`,
+  or absent from `keys`, `returnsVersion` without `versionColumn`, or no `SET` target),
+  `IColumnArrayBinder`,
   `ColumnSliceLease`, and `ColumnSliceRentals` (`Torpor.Sql.Binding`; `ColumnSliceLease` and
   `ColumnSliceRentals` carry `[EditorBrowsable(EditorBrowsableState.Never)]` and are regular structs
-  whose single-owner, non-copyable contract is enforced by caller discipline; `ColumnSliceRentals`
+  whose single-owner, non-copyable contract is enforced by caller discipline; `ColumnSliceLease`
+  returns every remaining slice and the `slots` array even when a returner throws, rethrowing a
+  single failure via `ExceptionDispatchInfo` or multiple via `AggregateException`;
+  `ColumnSliceRentals`
   throws `ArgumentOutOfRangeException` / `InvalidOperationException` on bad counts or exhausted
   slots), and `static virtual` `SupportsUpdateSlices` / `BindUpdateSlices` on `IEntityPersistence`
   (defaults return `false` / throw `NotSupportedException`; the generator tracks eligibility via

@@ -12,7 +12,7 @@ namespace Torpor.Sessions.Loading;
 /// then by comparing every leaf. A key that fails while it is collected is dropped whole, so the
 /// arrays stay aligned. A single-column key never uses it: <see cref="KeyBatch{T}"/> keeps that path.
 /// </summary>
-internal sealed class CompositeKeyBatch(int width) : KeyBatch
+internal sealed class CompositeKeyBatch(int width, bool allowDatabaseTypes = false) : KeyBatch
 {
     private readonly KeyPart[] _parts = new KeyPart[width];
     private readonly int[] _ordinals = new int[width];
@@ -21,6 +21,8 @@ internal sealed class CompositeKeyBatch(int width) : KeyBatch
 
     private int _count;
     private int _leaf;
+
+    public bool AllowDatabaseTypes => allowDatabaseTypes;
 
     public override int Count => _count;
 

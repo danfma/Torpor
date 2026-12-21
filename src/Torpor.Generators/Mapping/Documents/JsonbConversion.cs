@@ -8,14 +8,16 @@ namespace Torpor.Generators.Mapping.Documents;
 /// metadata expression as generated code names it, the document type without its nullability and
 /// whether that type is a struct. The expression is read from syntax and never executed. The
 /// provider value is the serialized text, written with the database type <c>jsonb</c>; the snapshot
-/// keeps that text instead of the document the entity holds a reference to; no criteria descriptor
-/// names the column; and the registry registers the document by its metadata.
+/// keeps the serialized UTF-8 bytes instead of the document the entity holds a reference to; no
+/// criteria descriptor names the column; and the registry registers the document by its metadata.
 /// </summary>
 internal sealed record JsonbConversion(string Metadata, string Document, bool IsStruct)
     : ColumnConversion(Metadata, Document, "string")
 {
     /// <summary>The runtime calls of a document column; only this conversion writes them.</summary>
     private const string JsonbDocuments = "global::Torpor.Conversion.JsonbDocuments";
+
+    private const string JsonbSnapshotType = "global::Torpor.Conversion.JsonbSnapshot";
 
     public override DomainRegistration Registration => DomainRegistration.None;
 
@@ -27,6 +29,10 @@ internal sealed record JsonbConversion(string Metadata, string Document, bool Is
     /// class document is refused already by its non-nullable reference handling).
     /// </summary>
     public override bool RefusesNullBeforeRead => true;
+
+    public override string SnapshotType => JsonbSnapshotType;
+
+    public override string? DatabaseTypeExpression => $"{JsonbDocuments}.DatabaseType";
 
     /// <summary>The document by its metadata, once per metadata whatever the column.</summary>
     public override IEnumerable<string> RegistrationStatements(MappedTable table, string column) =>
@@ -47,15 +53,22 @@ internal sealed record JsonbConversion(string Metadata, string Document, bool Is
     public override string BindNullCall() =>
         $"sink.AddNullWithDatabaseType({JsonbDocuments}.DatabaseType)";
 
-    public override string SnapshotType => "string?";
-
-    public override string? DatabaseTypeExpression => $"{JsonbDocuments}.DatabaseType";
-
     /// <summary>
-    /// The serialized text. The call that accepts null is used wherever the field can hold it, a
-    /// non-nullable reference included, so capturing never throws: writing it does, with the message
-    /// that names the column.
+    /// The captured UTF-8 bytes. The call that accepts null is used wherever the field can hold it,
+    /// a non-nullable reference included, so capturing never throws: writing it does, with the
+    /// message that names the column.
     /// </summary>
     public override string SnapshotCall(string value, NullHandling nulls) =>
-        $"{JsonbDocuments}.{(nulls == NullHandling.None ? "Serialize" : "SerializeOrNull")}({value}, {Metadata})";
+        $"{JsonbDocuments}.{(nulls == NullHandling.None ? "Capture" : "CaptureOrNull")}({value}, {Metadata})";
+
+    /// <summary>
+    /// Compares the document against the captured UTF-8 bytes using a pooled per-thread writer so
+    /// dirty checking allocates nothing for unchanged documents.
+    /// </summary>
+    public override string? SnapshotChangedCall(
+        string value,
+        string snapshot,
+        NullHandling nulls
+    ) =>
+        $"!{JsonbDocuments}.{(nulls == NullHandling.None ? "Matches" : "MatchesOrNull")}({value}, {Metadata}, {snapshot})";
 }

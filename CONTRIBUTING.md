@@ -57,18 +57,32 @@ docker rm -f torpor-sample
 `scripts/test-cloud.sh` runs the Release solution suite (`dotnet build` and
 `dotnet test --solution Torpor.slnx -c Release`, including `Torpor.Allocations.Tests` on `net10.0`
 and `net11.0` and the PostgreSQL Testcontainers suites) and optional Native AOT suites
-(`scripts/test-npgsql-aot.sh` and `scripts/test-aot-spikes.sh`) on a throwaway Docker cloud sandbox
-(`sbx`, signed in via `sbx login`), avoiding local Docker and full suite runs. Native AOT
-compilation is covered routinely by CI's `npgsql-aot` and `aot-spikes` jobs, so `--no-aot` is the
-normal option for verification runs and running the AOT steps in the script is optional.
+(`scripts/test-npgsql-aot.sh` and `scripts/test-aot-spikes.sh`) in a throwaway Docker cloud sandbox
+(default) or a reusable named sandbox (`--reuse NAME`, signed in via `sbx login`), avoiding local
+Docker and full suite runs. Native AOT compilation is covered routinely by CI's `npgsql-aot` and
+`aot-spikes` jobs, so `--no-aot` is the normal option for verification runs and running the AOT
+steps in the script is optional.
 
 - **Tests committed `HEAD` only:** the sandbox receives a `git archive` of `HEAD` (pass
   `--repo PATH` for another worktree); uncommitted working-tree edits are ignored.
 - **Spends sandbox credits:** each run bills cloud compute for the `--size` shape (default
-  `large`: 8 vCPU / 16 GiB) until the sandbox is deleted on exit, Ctrl+C/TERM/HUP, or `--ttl`
-  (default `1h`).
+  `medium`: 4 vCPU / 8 GiB) until the sandbox is deleted (or stopped with `--reuse`) on exit,
+  Ctrl+C/TERM/HUP, or `--ttl` (default `1h`).
+- **Reusable sandboxes (`--reuse NAME`):** keeps a named sandbox for **sequential** test runs
+  (guarded by a local per-name lock and a remote `~/run.pid` check) instead of paying cold
+  bootstrap every time. On reuse it checks CPU, memory, pinned image, and the
+  `~/.torpor-reuse-owner` marker (exits `2` on invalid name, occupied lock, active run, or
+  shape/image/owner mismatch), extends TTL when under `15m` (capped at `TTL/2`) remain (or
+  recreates if TTL cannot be extended), wakes a stopped sandbox with the same ID, skips `apt-get`
+  and `dotnet-install.sh` when the required SDK, runtime, and (for AOT) `clang`/`zlib1g-dev` are
+  already installed, and includes `dhi.io` upfront so one sandbox handles both `--no-aot` and AOT
+  runs. Each run cleans lingering `~/run.pid` and Docker containers/volumes (preserving pulled
+  images) and suspends the sandbox via `sbx --cloud stop` when finished (if it was already deleted
+  externally, cleanup warns and keeps the original exit status). Remove it when you are done with
+  `sbx --cloud rm --force NAME`.
 - **Results location:** logs (`test.log`) and `TestResults` land in
-  `TestResults/cloud/<sandbox name>/` under the target repository (git-ignored).
+  `TestResults/cloud/<sandbox name>/` (or `<name>-<timestamp>-<pid>/` with `--reuse`) under the
+  target repository (git-ignored).
 - **Selected runs:** `--no-aot` skips the Native AOT scripts (recommended for routine verification,
   leaving AOT to CI), `--aot-only` runs only `scripts/test-npgsql-aot.sh` and
   `scripts/test-aot-spikes.sh`, and `--project PATH [-- <dotnet test args>]` runs a single project
@@ -76,8 +90,9 @@ normal option for verification runs and running the AOT steps in the script is o
 
 ```sh
 scripts/test-cloud.sh --no-aot
-scripts/test-cloud.sh --no-aot --project tests/Torpor.Tests
+scripts/test-cloud.sh --no-aot --reuse torpor-tests --project tests/Torpor.Tests
 scripts/test-cloud.sh --aot-only --size medium
+sbx --cloud rm --force torpor-tests
 ```
 
 ### Cloud sandbox exit codes
@@ -89,9 +104,9 @@ sandbox runner and exit codes:
 | --- | --- |
 | 0 | All selected tests passed, or `run-benchmarks.sh` exited with 0 in the sandbox. |
 | 1 | A local or sandbox runner failure (see the causes below). |
-| 2 | A bad argument (plus `--no-aot`/`--aot-only`/`--project` conflicts or missing AOT scripts on `HEAD` in `test-cloud.sh`, and invalid `--compare`/`--rounds`/`--artifacts` or mismatched SDK/runtime refs in `run-benchmarks-cloud.sh`). |
+| 2 | A bad argument (plus `--no-aot`/`--aot-only`/`--project`/`--reuse` validation, concurrent use, or shape/image/owner mismatches, or missing AOT scripts on `HEAD` in `test-cloud.sh`, and invalid `--compare`/`--rounds`/`--artifacts` or mismatched SDK/runtime refs in `run-benchmarks-cloud.sh`). |
 | 3 | Benchmark runner only: `run-benchmarks.sh` exited with 3 in the sandbox (NA, failed benchmark, or nothing ran); with `--compare`, in any run of either side, and the remaining runs still ran. |
-| 4 | The sandbox's removal could not be confirmed: removing it failed, or listing the sandboxes failed or still shows it. It overrides any other code; the message names the sandbox and the command that removes it, and `--ttl` deletes it at the latest. |
+| 4 | The sandbox's removal (or stop with `--reuse`) could not be confirmed: the action failed, or listing the sandboxes failed or still shows it running/unexpected. It overrides any other code; the message names the sandbox and the command to stop/remove it, and `--ttl` deletes it at the latest. |
 | 5 | The test or benchmark run failed inside the sandbox, or stopped without writing an exit status (killed, e.g., out of memory). With `--compare`, the first such run stops the remaining ones. Results and logs are downloaded before exiting when reachable. |
 | 129, 130, 143 | Hang-up (`HUP`), Ctrl+C (`INT`), or `TERM` stopped the script. |
 
@@ -103,7 +118,9 @@ Causes of exit code `1`:
   (packages, `dotnet-install.sh` SHA-256 check, .NET, Docker);
 - starting or polling the run (five failed polls in a row), `--ttl` deadline reached (after
   attempting to pull partial logs), packaging, downloading, or safely unpacking the archive, or
-  an unreadable exit file.
+  an unreadable exit file;
+- with `--reuse`: lock root/directory errors, waking or inspecting the sandbox, reading or writing
+  `~/.torpor-reuse-owner`, checking `~/run.pid`, re-checking TTL, or cleaning prior run state.
 
 ### Pinned sandbox and test dependencies
 

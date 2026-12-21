@@ -662,6 +662,14 @@ internal sealed record MappedColumn(
     public string SnapshotValue(string value) =>
         Conversion?.SnapshotCall(value, NullHandling) ?? value;
 
+    /// <summary>
+    /// The expression that tests whether <paramref name="value"/> differs from
+    /// <paramref name="snapshot"/>, or null to use the default equality comparer on
+    /// <see cref="SnapshotValue"/>.
+    /// </summary>
+    public string? SnapshotChanged(string value, string snapshot) =>
+        Conversion?.SnapshotChangedCall(value, snapshot, NullHandling);
+
     /// <summary>Whether a criteria descriptor can name the column.</summary>
     public bool AllowsCriteria => Conversion?.AllowsCriteria ?? true;
 
@@ -702,8 +710,8 @@ internal abstract record ColumnConversion(string Converter, string Domain, strin
 
     /// <summary>
     /// The type the snapshot keeps instead of the field's value, or null when it keeps the field's
-    /// own value, which dirty checking then compares with its type's equality. It and
-    /// <see cref="SnapshotCall"/> are one strategy: override both or neither.
+    /// own value, which dirty checking then compares with its type's equality. It,
+    /// <see cref="SnapshotCall"/>, and <see cref="SnapshotChangedCall"/> are one strategy.
     /// </summary>
     public virtual string? SnapshotType => null;
 
@@ -716,6 +724,14 @@ internal abstract record ColumnConversion(string Converter, string Domain, strin
 
     /// <summary>The expression of what the snapshot keeps of a field's value; the value itself unless <see cref="SnapshotType"/> says otherwise.</summary>
     public virtual string SnapshotCall(string value, NullHandling nulls) => value;
+
+    /// <summary>
+    /// The expression that tests whether a field's current <paramref name="value"/> differs from
+    /// its captured <paramref name="snapshot"/>, or null to compare <see cref="SnapshotCall"/>
+    /// with the default equality comparer.
+    /// </summary>
+    public virtual string? SnapshotChangedCall(string value, string snapshot, NullHandling nulls) =>
+        null;
 
     /// <summary>Whether a criteria descriptor can name the column.</summary>
     public virtual bool AllowsCriteria => true;

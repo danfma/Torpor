@@ -74,7 +74,11 @@ internal readonly struct EntityReader<TEntity, TId, TSnapshot, TPersistence, TOw
     /// </summary>
     public void PrepareByKeys(IReadOnlyList<TId> keys, DbCommand command, IParameterBinder binder)
     {
-        var collector = new KeyCollector(binder, TPersistence.Shape.KeyOrdinals.Length);
+        var collector = new KeyCollector(
+            binder,
+            TPersistence.Shape.KeyOrdinals.Length,
+            statements.HasDatabaseTypedKeys
+        );
 
         foreach (var key in keys)
         {

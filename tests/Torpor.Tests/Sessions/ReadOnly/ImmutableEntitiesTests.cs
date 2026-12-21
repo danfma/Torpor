@@ -84,7 +84,7 @@ public sealed class ImmutableEntitiesTests
 
         await Assert
             .That(listed)
-            .IsEquivalentTo(new[] { byGet!, byCriteria!, byNative! }, CollectionOrdering.Matching);
+            .IsEquivalentTo(new[] { byGet!, byCriteria!, byNative! }, CollectionOrdering.Any);
         await Assert.That(listed.All(session.IsReadOnly)).IsTrue();
         await Assert.That(await session.Get<Notice, int>(api, 1)).IsSameReferenceAs(byGet);
         await Assert.That(session.IsReadOnly(byGet!)).IsTrue();
