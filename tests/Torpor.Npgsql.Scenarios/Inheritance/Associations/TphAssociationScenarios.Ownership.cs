@@ -72,4 +72,48 @@ public abstract partial class TphAssociationScenarios
         await Assert.That(garage.Version).IsEqualTo(2);
         await Assert.That(session.IsDirty()).IsFalse();
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task EvictAndClearForgetASubtypeThatOwnsCollections(SessionApi api)
+    {
+        var factory = await FactoryAsync();
+        var carId = Guid.NewGuid();
+
+        await using (var seed = factory.OpenSession())
+        {
+            var car = new Car(carId) { Plate = "V" };
+
+            car.Trips.Add(new Trip(Guid.NewGuid()) { CarId = carId });
+            seed.Add(car);
+            await seed.Flush(api);
+        }
+
+        await using var session = factory.OpenSession();
+
+        var evicted = (await session.Get<Car, Guid>(api, carId))!;
+
+        await session.Initialize(api, evicted, CarTrips);
+        evicted.Trips.Clear();
+
+        await Assert.That(session.IsDirty()).IsTrue();
+
+        session.Evict(evicted);
+
+        var cleared = (await session.Get<Car, Guid>(api, carId))!;
+
+        await session.Initialize(api, cleared, CarTrips);
+        cleared.Plate = "changed";
+        session.Clear();
+
+        await Assert.That(session.IsDirty()).IsFalse();
+
+        var reloaded = (await session.Get<Car, Guid>(api, carId))!;
+
+        await session.Initialize(api, reloaded, CarTrips);
+
+        await Assert.That(reloaded.Trips.Count).IsEqualTo(1);
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
 }
