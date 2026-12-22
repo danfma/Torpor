@@ -9,6 +9,9 @@
   name+type matching, `!`/`?.` on references, first-interceptor packaging) apply if this is resumed.
   Alternatives presented and not chosen: explicit state (`Where(status, static (o, s) => o.Status == s)`),
   EF Core-style closure access through `[UnsafeAccessor]`, an explicit code fix.
+- **Note** ([ADR-0038](0038-compiled-linq-queries.md), 2026-12-22): still deferred, until the `[Query]` text
+  language of ADR-0023 works. If it is reopened, the mechanism is a template method, not the lambda
+  overloads designed below.
 - **Scope:** Phase 8 of `plans/developer-journey-8020.md`.
 - **Builds on:** ADR-0003 (generation in the compilation that owns a call site), ADR-0006
   (interceptors, generated-code placement and Native AOT constraints), ADR-0008 (foreign-key
