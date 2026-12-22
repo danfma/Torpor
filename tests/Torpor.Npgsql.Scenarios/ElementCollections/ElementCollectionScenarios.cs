@@ -715,8 +715,16 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
     {
         await EnsureSchemaAsync();
 
+        await using var source = ObservedDataSource.Open(
+            database,
+            "gen-ec-roundtrip",
+            null,
+            null,
+            new CommandLog()
+        );
+
         var factory = SessionFactory.Create(
-            NpgsqlProvider.Create(database.DataSource),
+            NpgsqlProvider.Create(source.DataSource),
             GeneratedElementCollectionCatalog.AddTo
         );
 
