@@ -339,31 +339,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         where TSub : class, TEntity
         where TColumns : struct, IColumnMap
     {
-        var hydrated = TPersistence.Hydrate(reader, columns, id);
+        var hydrated = HydrateRow(reader, columns, id);
         var typed = RequireSubtype<TSub>(hydrated, id);
 
         TPersistence.AttachLoaders(typed, _loaders, EntityOrigin.Loaded);
 
         return typed;
-    }
-
-    private void VerifyRowTypeTag<TColumns>(
-        int index,
-        TId id,
-        DbDataReader reader,
-        TColumns columns
-    )
-        where TColumns : struct, IColumnMap
-    {
-        var existing = _entries.EntityAt(index);
-
-        TPersistence.VerifyTypeTag(
-            reader,
-            columns,
-            id,
-            TPersistence.TypeTagOf(existing),
-            existing.GetType()
-        );
     }
 
     private static TSub RequireSubtype<TSub>(TEntity entity, TId id)

@@ -1493,12 +1493,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (refresh == EntityRefresh.Version)
         {
-            TPersistence.RefreshVersion(entity, reader, columns);
+            RefreshRowVersion(entity, reader, columns);
 
             return;
         }
 
-        TPersistence.Refresh(entity, reader, columns);
+        RefreshRow(entity, reader, columns);
 
         // A read-only entry takes the members and keeps no snapshot (ADR-0032, Decision 5).
         if (!ReadOnlyAt(index))
@@ -1553,7 +1553,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     private bool IsStaleRow<TColumns>(int index, DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap =>
         StandingAt(index) == EntityStanding.Loaded
-        && !TPersistence.MatchesRowVersion(_entries.EntityAt(index), reader, columns);
+        && !MatchesRowVersion(_entries.EntityAt(index), reader, columns);
 
     public override void BeginFlush() => _verifiedEntries = 0;
 
@@ -2152,7 +2152,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     private TEntity Hydrated<TColumns>(DbDataReader reader, TColumns columns, TId id)
         where TColumns : struct, IColumnMap
     {
-        var entity = TPersistence.Hydrate(reader, columns, id);
+        var entity = HydrateRow(reader, columns, id);
 
         TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Loaded);
 
