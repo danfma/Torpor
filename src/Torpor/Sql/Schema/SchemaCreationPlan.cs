@@ -94,12 +94,14 @@ internal sealed class SchemaCreationPlan
         var schema = Require(dialect);
         var enums = new EnumDdlPlan(dialect);
 
-        foreach (var column in enumColumns)
+        var columns = enumColumns.ToList();
+
+        foreach (var column in columns)
         {
             column.AddTo(enums);
         }
 
-        SchemaRefusals.ThrowIfAny(schema, tables, enums);
+        SchemaRefusals.ThrowIfAny(schema, tables, enums, columns);
 
         var plan = new SchemaCreationPlan(dialect, schema);
 
@@ -110,9 +112,7 @@ internal sealed class SchemaCreationPlan
 
         return new SchemaCreationScript([
             .. schemas.Select(plan.CreateSchema),
-            .. enums
-                .Types.OrderBy(type => type.Type.Schema ?? "", StringComparer.Ordinal)
-                .ThenBy(type => type.Type.Name, StringComparer.Ordinal),
+            .. enums.Types,
             .. sorted.Select(plan.CreateTable),
             .. enums.Constraints,
             .. sorted.SelectMany(plan.ForeignKeys),

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Conversion;
 using Torpor.Sql.Enums;
 using Torpor.Sql.Syntax;
 
@@ -15,8 +16,16 @@ internal sealed class SchemaRefusals
     private readonly ISchemaDdlDialect _dialect;
     private readonly HashSet<string> _problems = new(StringComparer.Ordinal);
     private readonly ScriptedNames _names = new();
+    private readonly HashSet<DatabaseTypeName> _creatable;
 
-    private SchemaRefusals(ISchemaDdlDialect dialect) => _dialect = dialect;
+    private SchemaRefusals(ISchemaDdlDialect dialect, EnumDdlPlan enums)
+    {
+        _dialect = dialect;
+
+        // A jsonb column names a type every database has; a native enum needs its CREATE TYPE.
+        _creatable = [.. enums.Types.Select(type => type.Type)];
+        _creatable.Add(DatabaseTypeName.From(JsonbDocuments.DatabaseType));
+    }
 
     private void Check(ExpectedTable table)
     {
@@ -97,6 +106,13 @@ internal sealed class SchemaRefusals
             if (type.Schema is { } schema)
             {
                 _names.Mapped(schema, $"schema '{schema}'");
+            }
+
+            if (!_creatable.Contains(type))
+            {
+                _problems.Add(
+                    $"Column '{declared.Column.Name}' of table '{table.Table}' has the database type '{type}'. The script creates only the types that the mappings register, so this table has to be written by hand for now."
+                );
             }
         }
         else if (ColumnTypeChoice.For(_dialect, definition) is null)
@@ -187,11 +203,74 @@ internal sealed class SchemaRefusals
         }
     }
 
-    private void CheckEnums(EnumDdlPlan enums, IReadOnlyList<ExpectedTable> tables)
+    /// <summary>
+    /// Compares the two columns of every pair of every foreign key, as the script writes them: the
+    /// database accepts no key over two types.
+    /// </summary>
+    private void CheckForeignKeys(IReadOnlyList<ExpectedTable> tables)
+    {
+        var scripted = tables.ToDictionary(
+            table => table.Table,
+            table =>
+                ScriptedColumns
+                    .Of(table)
+                    .ToDictionary(
+                        declared => declared.Column.Name,
+                        declared => declared.Column.Definition,
+                        StringComparer.Ordinal
+                    )
+        );
+
+        foreach (var table in tables)
+        {
+            foreach (var foreignKey in table.ForeignKeys)
+            {
+                CheckPairs(table.Table, foreignKey, scripted);
+            }
+        }
+    }
+
+    private void CheckPairs(
+        TableName table,
+        ExpectedForeignKey foreignKey,
+        Dictionary<TableName, Dictionary<string, ColumnDefinition?>> scripted
+    )
+    {
+        for (var position = 0; position < foreignKey.Columns.Count; position++)
+        {
+            var column = foreignKey.Columns[position];
+            var target = foreignKey.TargetColumns[position];
+
+            // A column without a definition is refused on its own.
+            if (
+                scripted[table].GetValueOrDefault(column) is { } referencing
+                && scripted[foreignKey.Target].GetValueOrDefault(target) is { } referenced
+                && !HaveOneType(referencing, referenced)
+            )
+            {
+                _problems.Add(
+                    $"Column '{column}' of table '{table}' stores '{StoredType(referencing)}' and column '{target}' of table '{foreignKey.Target}' stores '{StoredType(referenced)}', so foreign key '{foreignKey.Name}' cannot reference it."
+                );
+            }
+        }
+    }
+
+    private void CheckEnums(
+        EnumDdlPlan enums,
+        IReadOnlyList<EnumColumnDefinition> columns,
+        IReadOnlyList<ExpectedTable> tables
+    )
     {
         var created = tables.Select(table => table.Table).ToHashSet();
 
         _problems.UnionWith(enums.Conflicts);
+
+        foreach (var column in columns.Where(column => !created.Contains(column.Table)))
+        {
+            _problems.Add(
+                $"The enum column '{column.Column}' is on table '{column.Table}', which no mapping uses."
+            );
+        }
 
         foreach (var type in enums.Types)
         {
@@ -208,14 +287,10 @@ internal sealed class SchemaRefusals
 
         foreach (var check in enums.Constraints)
         {
-            _names.Constraint(check.Table, check.ConstraintName, $"check of table '{check.Table}'");
+            var description = $"check of table '{check.Table}'";
 
-            if (!created.Contains(check.Table))
-            {
-                _problems.Add(
-                    $"The check '{check.ConstraintName}' is on table '{check.Table}', which no mapping uses."
-                );
-            }
+            _names.Constraint(check.Table, check.ConstraintName, description);
+            _names.Mapped(check.ConstraintName, description);
         }
     }
 
@@ -224,17 +299,19 @@ internal sealed class SchemaRefusals
     public static void ThrowIfAny(
         ISchemaDdlDialect dialect,
         IReadOnlyList<ExpectedTable> tables,
-        EnumDdlPlan enums
+        EnumDdlPlan enums,
+        IReadOnlyList<EnumColumnDefinition> enumColumns
     )
     {
-        var refusals = new SchemaRefusals(dialect);
+        var refusals = new SchemaRefusals(dialect, enums);
 
         foreach (var table in tables)
         {
             refusals.Check(table);
         }
 
-        refusals.CheckEnums(enums, tables);
+        refusals.CheckForeignKeys(tables);
+        refusals.CheckEnums(enums, enumColumns, tables);
         refusals._problems.UnionWith(refusals._names.Problems());
 
         var count = refusals._problems.Count;
@@ -253,4 +330,7 @@ internal sealed class SchemaRefusals
 
     private static bool HaveOneType(ColumnDefinition one, ColumnDefinition other) =>
         one.ProviderType == other.ProviderType && one.DatabaseType == other.DatabaseType;
+
+    private static string StoredType(ColumnDefinition definition) =>
+        definition.DatabaseType?.ToString() ?? definition.ProviderType.ToString();
 }

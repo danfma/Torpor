@@ -194,7 +194,12 @@ public sealed class PublicSyntaxContractTests
     public async Task SealsEveryNodeAndCreatesItOnlyThroughItsFactory()
     {
         var nodes = PublicTypes.Where(type =>
-            type == typeof(Assignment) || type == typeof(ColumnDeclaration) || IsConcreteNode(type)
+            type == typeof(Assignment)
+            || type == typeof(ColumnDeclaration)
+            || type == typeof(PrimaryKeyDeclaration)
+            || type == typeof(TextColumnType)
+            || type == typeof(NamedColumnType)
+            || IsConcreteNode(type)
         );
 
         foreach (var node in nodes)

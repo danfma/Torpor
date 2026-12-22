@@ -220,12 +220,19 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
 
         TorporMappings.AddTo(registry);
 
-        // The enum columns of the tables the flat registry has; a first script names those tables.
-        var tables = Factory(FlatScenarioMappings.AddTo)
-            .GenerateSchemaCreationScript()
-            .Statements.OfType<CreateTableDdl>()
-            .Select(create => create.Table)
-            .ToHashSet();
+        await using var blank = await EmptyDatabase.CreateAsync(database);
+        var flat = SessionFactory.Create(
+            NpgsqlProvider.Create(blank.DataSource),
+            FlatScenarioMappings.AddTo
+        );
+
+        // The enum columns of the tables the flat registry has: validating an empty database names
+        // them all.
+        var missing = await Assert
+            .That(() => flat.ValidateSchemaAsync())
+            .Throws<SchemaValidationException>();
+
+        var tables = missing!.Mismatches.Select(mismatch => mismatch.Table).ToHashSet();
 
         await using var created = await CreatedAsync(catalog =>
         {
@@ -296,11 +303,21 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     private async Task<CreatedSchema> CreatedAsync(Action<MappingCatalog> mappings)
     {
         var empty = await EmptyDatabase.CreateAsync(database);
-        var factory = SessionFactory.Create(NpgsqlProvider.Create(empty.DataSource), mappings);
 
-        await empty.ExecuteAsync(factory.GenerateSchemaCreationScript().ToString());
+        try
+        {
+            var factory = SessionFactory.Create(NpgsqlProvider.Create(empty.DataSource), mappings);
 
-        return new CreatedSchema(empty, factory);
+            await empty.ExecuteAsync(factory.GenerateSchemaCreationScript().ToString());
+
+            return new CreatedSchema(empty, factory);
+        }
+        catch
+        {
+            await empty.DisposeAsync();
+
+            throw;
+        }
     }
 
     private static string Lines(params IEnumerable<string> lines) => string.Join('\n', lines);

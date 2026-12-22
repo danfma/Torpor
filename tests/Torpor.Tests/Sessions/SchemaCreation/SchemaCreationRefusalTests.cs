@@ -43,6 +43,39 @@ public sealed class SchemaCreationRefusalTests
     }
 
     [Test]
+    [Arguments("mood")]
+    [Arguments("extensions.citext")]
+    public async Task ADatabaseTypeTheScriptDoesNotCreate(string type)
+    {
+        Declare<Note>("notes", [Column<Guid>("id"), Column<string>("body", type: type)]);
+
+        await Assert
+            .That(Refusal(Register<Note>))
+            .IsEqualTo(
+                $"{One}Column 'body' of table 'notes' has the database type '{type}'. The script creates only the types that the mappings register, so this table has to be written by hand for now."
+            );
+    }
+
+    [Test]
+    public async Task AJsonbColumnAndARegisteredEnumColumnAreScripted()
+    {
+        Declare<Leaflet>(
+            "leaflets",
+            [
+                Column<Guid>("id"),
+                Column<string>("body", type: "jsonb"),
+                Column<string>("mood", type: "mood"),
+            ]
+        );
+
+        var message = Refusal(Register<Leaflet>, catalog =>
+            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "leaflets", "mood", "mood", "calm"))
+        );
+
+        await Assert.That(message).IsEqualTo("no refusal");
+    }
+
+    [Test]
     public async Task AnEntityWithoutColumnDefinitions()
     {
         Declare<Bare>("bares", [Column<Guid>("id"), Column<string>("name")]);
@@ -245,7 +278,8 @@ public sealed class SchemaCreationRefusalTests
             SchemaRefusals.ThrowIfAny(
                 PostgreSqlDialect.Instance,
                 [table],
-                new EnumDdlPlan(PostgreSqlDialect.Instance)
+                new EnumDdlPlan(PostgreSqlDialect.Instance),
+                []
             )
         );
 
@@ -286,7 +320,8 @@ public sealed class SchemaCreationRefusalTests
             SchemaRefusals.ThrowIfAny(
                 PostgreSqlDialect.Instance,
                 [table],
-                new EnumDdlPlan(PostgreSqlDialect.Instance)
+                new EnumDdlPlan(PostgreSqlDialect.Instance),
+                []
             )
         );
 
@@ -317,6 +352,81 @@ public sealed class SchemaCreationRefusalTests
     }
 
     [Test]
+    public async Task AForeignKeyOverAColumnOfAnotherDatabaseType()
+    {
+        Declare<Species>(
+            "species",
+            [Column<string>("kind", type: "kind"), Column<int>("seq")],
+            ["kind", "seq"]
+        );
+        Declare<Sighting>(
+            "sightings",
+            [Column<string>("kind"), Column<int>("seq")],
+            ["kind"],
+            associations: References<Species>("kind", "seq")
+        );
+
+        var message = Refusal(Register<Species>, Register<Sighting>, catalog =>
+            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "species", "kind", "kind", "a"))
+        );
+
+        await Assert
+            .That(message)
+            .IsEqualTo(
+                $"{One}Column 'kind' of table 'sightings' stores 'System.String' and column 'kind' of table 'species' stores 'kind', so foreign key 'sightings_kind_seq_fkey' cannot reference it."
+            );
+    }
+
+    [Test]
+    public async Task AForeignKeyOverAColumnOfAnotherProviderType()
+    {
+        Declare<Vault>("vaults", [Column<Guid>("id")]);
+        Declare<Coin>(
+            "coins",
+            [Column<Guid>("id"), Column<string>("vault_id")],
+            associations: References<Vault>("vault_id")
+        );
+
+        await Assert
+            .That(Refusal(Register<Vault>, Register<Coin>))
+            .IsEqualTo(
+                $"{One}Column 'vault_id' of table 'coins' stores 'System.String' and column 'id' of table 'vaults' stores 'System.Guid', so foreign key 'coins_vault_id_fkey' cannot reference it."
+            );
+    }
+
+    [Test]
+    public async Task ANativeEnumColumnOfATableThatNoMappingUses()
+    {
+        Declare<Known>("known", [Column<Guid>("id")]);
+
+        var message = Refusal(Register<Known>, catalog =>
+            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "ghosts", "mood", "mood", "calm"))
+        );
+
+        await Assert
+            .That(message)
+            .IsEqualTo($"{One}The enum column 'mood' is on table 'ghosts', which no mapping uses.");
+    }
+
+    [Test]
+    public async Task AnEnumCheckNameOver63Bytes()
+    {
+        var name = new string('c', 64);
+
+        Declare<Checked>("checks", [Column<Guid>("id"), Column<string>("mood")]);
+
+        var message = Refusal(Register<Checked>, catalog =>
+            catalog.AddEnumColumn(TextEnumColumn.Of(null, "checks", "mood", name, "calm"))
+        );
+
+        await Assert
+            .That(message)
+            .IsEqualTo(
+                $"{One}The name '{name}' of check of table 'checks' has 64 bytes; PostgreSQL keeps 63."
+            );
+    }
+
+    [Test]
     public async Task AnEnumCheckOfATableThatNoMappingUses()
     {
         Declare<Seen>("seen", [Column<Guid>("id")]);
@@ -329,9 +439,7 @@ public sealed class SchemaCreationRefusalTests
 
         await Assert
             .That(message)
-            .IsEqualTo(
-                $"{One}The check 'ghosts_mood_enum_check' is on table 'ghosts', which no mapping uses."
-            );
+            .IsEqualTo($"{One}The enum column 'mood' is on table 'ghosts', which no mapping uses.");
     }
 
     [Test]
@@ -411,4 +519,20 @@ public sealed class SchemaCreationRefusalTests
     private sealed class Kite;
 
     private sealed class Seen;
+
+    private sealed class Species;
+
+    private sealed class Sighting;
+
+    private sealed class Vault;
+
+    private sealed class Coin;
+
+    private sealed class Known;
+
+    private sealed class Checked;
+
+    private sealed class Note;
+
+    private sealed class Leaflet;
 }

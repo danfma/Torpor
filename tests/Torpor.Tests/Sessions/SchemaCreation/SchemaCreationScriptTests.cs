@@ -67,12 +67,18 @@ public sealed class SchemaCreationScriptTests
             tenant: "tenant_id"
         );
 
-        var statements = Statements(Register<Ledger>);
+        var statements = Statements(Register<Ledger>, catalog =>
+            catalog.AddEnumColumn(
+                NativeEnumColumn.Of(null, "ledgers", "mood", "moods.mood", "calm")
+            )
+        );
 
         await Assert
             .That(statements)
             .IsEquivalentTo(
                 [
+                    "CREATE SCHEMA IF NOT EXISTS \"moods\"",
+                    "CREATE TYPE \"moods\".\"mood\" AS ENUM ('calm')",
                     """
                     CREATE TABLE "ledgers" (
                         "id" uuid NOT NULL,

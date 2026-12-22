@@ -20,8 +20,11 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
     /// <summary>Gets the native types two mappings declare differently and the constraints likewise, one message each.</summary>
     public IReadOnlyList<string> Conflicts => _conflicts;
 
-    /// <summary>Gets the native types, in no particular order.</summary>
-    public IEnumerable<CreateEnumTypeDdl> Types => _types.Values;
+    /// <summary>Gets the native types, by schema (none first) and name, both ordinal.</summary>
+    public IEnumerable<CreateEnumTypeDdl> Types =>
+        _types
+            .Values.OrderBy(type => type.Type.Schema ?? "", StringComparer.Ordinal)
+            .ThenBy(type => type.Type.Name, StringComparer.Ordinal);
 
     /// <summary>Gets the check constraints, by table schema, table and name, all ordinal.</summary>
     public IEnumerable<AddEnumConstraintDdl> Constraints =>
@@ -52,13 +55,7 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
     }
 
     /// <summary>The statements: the native types first, then the constraints, each in a stable order.</summary>
-    public IReadOnlyList<EnumDdlStatement> Statements() =>
-        [
-            .. _types
-                .Values.OrderBy(type => type.Type.ToString(), StringComparer.Ordinal)
-                .Cast<EnumDdlStatement>(),
-            .. Constraints,
-        ];
+    public IReadOnlyList<EnumDdlStatement> Statements() => [.. Types, .. Constraints];
 
     private void AddOnce<TKey, TStatement>(
         Dictionary<TKey, TStatement> statements,
