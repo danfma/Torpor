@@ -54,6 +54,79 @@ public sealed class ManyToManySessionTests
     }
 
     [Test]
+    public async Task InitializingALoadedCollectionAsynchronouslyThrows()
+    {
+        using var session = Open(out _);
+
+        var article = session.Get<Article, int>(1)!;
+
+        await Assert
+            .That(async () => await session.InitializeAsync(article.Labels))
+            .Throws<NotSupportedException>();
+        await Assert
+            .That(async () => await session.InitializeAsync(article, ArticleAssociations.Labels))
+            .Throws<NotSupportedException>();
+    }
+
+    [Test]
+    public async Task AStatelessFetchThrowsBeforeAnyStatement()
+    {
+        var factory = CreateFactory(out var driver);
+
+        using var session = factory.OpenStatelessSession();
+
+        await Assert
+            .That(() => session.Query<Article>().Fetch(ArticleAssociations.Labels).List())
+            .Throws<NotSupportedException>()
+            .WithMessageContaining(Refusal);
+        await Assert.That(driver.ReaderCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task AListMovedFromAnotherEntityFailsTheFlush()
+    {
+        using var session = Open(out var driver);
+
+        var article = session.Get<Article, int>(1)!;
+        var other = new Article(5);
+
+        other.Replace([]);
+        session.Add(other);
+        article.Replace(other.Labels);
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<NotSupportedException>()
+            .WithMessageContaining(Refusal);
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task AddingAnEntityWithTheListOfAnotherThrows()
+    {
+        using var session = Open(out _);
+
+        var article = new Article(5);
+
+        article.Replace(session.Get<Article, int>(1)!.Labels);
+
+        await Assert
+            .That(() => session.Add(article))
+            .Throws<NotSupportedException>()
+            .WithMessageContaining(Refusal);
+    }
+
+    [Test]
+    public async Task APendingDeleteAnswersDirtyAndOnlyTheFlushRefusesIt()
+    {
+        using var session = Open(out _);
+
+        session.Delete(session.Get<Article, int>(1)!);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+    }
+
+    [Test]
     public async Task FetchingTheAssociationThrowsBeforeAnyStatement()
     {
         using var session = Open(out var driver);

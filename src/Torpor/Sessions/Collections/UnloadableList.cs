@@ -9,13 +9,17 @@ namespace Torpor.Sessions.Collections;
 /// <summary>
 /// What a session puts in a many-to-many field until it can load one (ADR-0035): every read and
 /// write of its members throws, so an unloaded collection is never mistaken for an empty one and a
-/// change is never dropped. It is never loaded, never settles and belongs to no session.
+/// change is never dropped. It is never loaded, never settles and belongs to no session, but it
+/// remembers its entity, so a list moved to another one is a replaced list.
 /// </summary>
-internal sealed class UnloadableList<T>(Type owner, string collection)
+internal sealed class UnloadableList<T>(object entity, string collection)
     : IList<T>,
         IReadOnlyList<T>,
         IPersistentCollection
 {
+    /// <summary>Whether this is the list a session put in that entity's field.</summary>
+    public bool BelongsTo(object other) => ReferenceEquals(entity, other);
+
     public int Count => throw Refusal();
 
     public bool IsReadOnly => throw Refusal();
@@ -63,5 +67,6 @@ internal sealed class UnloadableList<T>(Type owner, string collection)
 
     IEnumerator IEnumerable.GetEnumerator() => throw Refusal();
 
-    private NotSupportedException Refusal() => ManyToManyNotSupported.Of(owner, collection);
+    private NotSupportedException Refusal() =>
+        ManyToManyNotSupported.Of(entity.GetType(), collection);
 }

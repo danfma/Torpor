@@ -23,6 +23,7 @@ public sealed class ManyToManyGeneratorTests
             private IList<Tag> _tags;
             private IList<Tag> _more;
             private IList<Course> _related;
+            private IList<string> _notes;
         }
 
         public sealed class Tag
@@ -350,6 +351,19 @@ public sealed class ManyToManyGeneratorTests
         );
 
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0182"], CollectionOrdering.Any);
+    }
+
+    [Test]
+    public async Task RunWithAJoinTableOfAnElementCollectionReportsTORP0176()
+    {
+        var (run, _) = Run(
+            Mappings(
+                Tags,
+                courseExtra: "Bag<string>(\"_notes\").Table(\"course_tags\").Key(\"course_id\").Element(e => e.Column(\"note\"));"
+            )
+        );
+
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0176"], CollectionOrdering.Any);
     }
 
     [Test]

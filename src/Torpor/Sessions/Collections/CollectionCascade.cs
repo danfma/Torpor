@@ -45,7 +45,7 @@ public readonly struct CollectionCascade
     internal IElementWriteRecorder? ElementWrites { get; }
 
     /// <summary>Whether the visit is the flush or its dry run, which decide what gets written.</summary>
-    internal bool ChecksWrites => _visitor is CollectionCascadePass or ICollectionInspection;
+    internal bool ChecksWrites => _visitor.DecidesWrites;
 
     /// <summary>
     /// Applies the collection's cascade to its owner's current state: persists, orphans and

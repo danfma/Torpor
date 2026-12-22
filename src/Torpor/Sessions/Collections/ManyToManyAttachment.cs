@@ -15,25 +15,27 @@ public static class ManyToManyAttachment
     /// <summary>Refuses an added entity whose list has members, without changing the field.</summary>
     /// <typeparam name="T">The member entity.</typeparam>
     /// <param name="field">The collection field of the entity.</param>
-    /// <param name="owner">The entity type that has the field.</param>
+    /// <param name="entity">The entity that has the field.</param>
     /// <param name="collection">The field's name, for messages.</param>
     /// <param name="origin">How the entity reaches the session.</param>
     /// <exception cref="NotSupportedException">The entity is added with members to link.</exception>
     public static void EnsureAdoptable<T>(
         IList<T>? field,
-        Type owner,
+        object entity,
         string collection,
         EntityOrigin origin
     )
         where T : class
     {
-        if (
-            origin == EntityOrigin.Added
-            && field is not (null or UnloadableList<T>)
-            && field.Count > 0
-        )
+        if (origin != EntityOrigin.Added || field is null || IsOwnList(field, entity))
         {
-            throw ManyToManyNotSupported.Of(owner, collection);
+            return;
+        }
+
+        // Another entity's list is checked first: counting it would blame that entity.
+        if (field is UnloadableList<T> || field.Count > 0)
+        {
+            throw ManyToManyNotSupported.Of(entity.GetType(), collection);
         }
     }
 
@@ -43,12 +45,12 @@ public static class ManyToManyAttachment
     /// </summary>
     /// <typeparam name="T">The member entity.</typeparam>
     /// <param name="field">The collection field of the entity.</param>
-    /// <param name="owner">The entity type that has the field.</param>
+    /// <param name="entity">The entity that has the field.</param>
     /// <param name="collection">The field's name, for messages.</param>
     /// <param name="origin">How the entity reaches the session.</param>
     public static void Attach<T>(
         ref IList<T> field,
-        Type owner,
+        object entity,
         string collection,
         EntityOrigin origin
     )
@@ -56,25 +58,26 @@ public static class ManyToManyAttachment
     {
         if (origin != EntityOrigin.Unseen)
         {
-            field = new UnloadableList<T>(owner, collection);
+            field = new UnloadableList<T>(entity, collection);
         }
     }
 
     /// <summary>
-    /// At the flush and at <c>IsDirty</c>, refuses a field the domain replaced, and the delete of an
-    /// owning side, whose join rows nothing would delete. Other collection visits pass.
+    /// Refuses a field the domain replaced, at the flush and when <c>IsDirty</c> inspects the entity,
+    /// and at the flush the delete of an owning side, whose join rows nothing would delete. Other
+    /// collection visits pass.
     /// </summary>
     /// <typeparam name="T">The member entity.</typeparam>
     /// <param name="field">The collection field of the entity.</param>
     /// <param name="cascade">The visit of the entity.</param>
-    /// <param name="owner">The entity type that has the field.</param>
+    /// <param name="entity">The entity that has the field.</param>
     /// <param name="collection">The field's name, for messages.</param>
     /// <param name="owning">Whether this side writes the join table.</param>
     /// <exception cref="NotSupportedException">The flush would have to write the join table.</exception>
     public static void EnsureUnchanged<T>(
         IList<T>? field,
         in CollectionCascade cascade,
-        Type owner,
+        object entity,
         string collection,
         bool owning
     )
@@ -85,11 +88,17 @@ public static class ManyToManyAttachment
             return;
         }
 
-        var refused = cascade.Mode == CascadeMode.Removed ? owning : field is not UnloadableList<T>;
+        var refused =
+            cascade.Mode == CascadeMode.Removed
+                ? owning
+                : field is null || !IsOwnList(field, entity);
 
         if (refused)
         {
-            throw ManyToManyNotSupported.Of(owner, collection);
+            throw ManyToManyNotSupported.Of(entity.GetType(), collection);
         }
     }
+
+    private static bool IsOwnList<T>(IList<T> field, object entity)
+        where T : class => field is UnloadableList<T> list && list.BelongsTo(entity);
 }

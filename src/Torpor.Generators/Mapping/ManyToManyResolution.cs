@@ -9,16 +9,17 @@ namespace Torpor.Generators.Mapping;
 /// The mappings one <see cref="ManyToManyResolver"/> run works on: the accepted entity maps by
 /// result position, what it replaces in them, what it rejects and why.
 /// </summary>
-internal sealed class ManyToManyMappings
+internal sealed class ManyToManyResolution
 {
     private readonly EquatableArray<MappingResult> _results;
     private readonly Dictionary<int, EntityMap> _maps = [];
     private readonly Dictionary<string, int> _byEntity = [];
     private readonly HashSet<string> _rejectedByReader;
     private readonly HashSet<int> _rejected = [];
+    private readonly List<(int Index, int On)> _dependencies = [];
     private readonly Dictionary<int, List<PipelineDiagnostic>> _diagnostics = [];
 
-    public ManyToManyMappings(EquatableArray<MappingResult> results, MappedEntities entities)
+    public ManyToManyResolution(EquatableArray<MappingResult> results, MappedEntities entities)
     {
         _results = results;
         _rejectedByReader = [.. entities.Rejected];
@@ -78,7 +79,26 @@ internal sealed class ManyToManyMappings
             && !_results.Any(result => result.Subclass?.EntityIdentity == entity)
         );
 
-    public bool IsRejected(int index) => _rejected.Contains(index);
+    /// <summary>A mapping that took metadata from another stands only if that one does.</summary>
+    public void DependsOn(int index, int on) => _dependencies.Add((index, on));
+
+    public void PropagateRejections()
+    {
+        bool changed;
+
+        do
+        {
+            changed = false;
+
+            foreach (var (index, on) in _dependencies)
+            {
+                changed |= _rejected.Contains(on) && _rejected.Add(index);
+            }
+        } while (changed);
+    }
+
+    public static string Quoted(IEnumerable<ManyToManyMap> collections) =>
+        string.Join(", ", collections.Select(collection => $"'{collection.FieldName}'"));
 
     public void Replace(int index, ManyToManyMap collection)
     {

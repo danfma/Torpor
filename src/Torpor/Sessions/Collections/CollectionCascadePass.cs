@@ -23,6 +23,8 @@ namespace Torpor.Sessions.Collections;
 /// </remarks>
 internal sealed class CollectionCascadePass : ICollectionVisitor
 {
+    public bool DecidesWrites => true;
+
     private readonly ICascadeTrackers _trackers;
     private readonly List<IPersistentCollection> _touched = [];
     private readonly List<IPersistentCollection> _toLoad = [];

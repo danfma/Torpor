@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
@@ -24,18 +23,19 @@ internal static class ManyToManyResolver
             return results;
         }
 
-        var mappings = new ManyToManyMappings(results, entities);
+        var mappings = new ManyToManyResolution(results, entities);
 
         // Owning sides first: an inverse takes its columns from a side that was accepted.
         ResolveSides(mappings, inverse: false);
         JoinTableNames.Check(mappings);
         ResolveSides(mappings, inverse: true);
         ReportSharedOwningFields(mappings);
+        mappings.PropagateRejections();
 
         return mappings.Resolved();
     }
 
-    private static void ResolveSides(ManyToManyMappings mappings, bool inverse)
+    private static void ResolveSides(ManyToManyResolution mappings, bool inverse)
     {
         foreach (var (index, map) in mappings.Maps)
         {
@@ -71,7 +71,7 @@ internal static class ManyToManyResolver
     }
 
     private static void ReportUnmapped(
-        ManyToManyMappings mappings,
+        ManyToManyResolution mappings,
         int index,
         ManyToManyMap collection
     )
@@ -93,7 +93,7 @@ internal static class ManyToManyResolver
     }
 
     private static void ResolveInverse(
-        ManyToManyMappings mappings,
+        ManyToManyResolution mappings,
         int index,
         EntityMap map,
         ManyToManyMap collection
@@ -128,12 +128,9 @@ internal static class ManyToManyResolver
                 map.EntityDisplayName
             );
         }
-        else if (mappings.IsRejected(targetIndex))
-        {
-            mappings.Reject(index);
-        }
         else
         {
+            mappings.DependsOn(index, targetIndex);
             mappings.Replace(
                 index,
                 collection with
@@ -147,7 +144,7 @@ internal static class ManyToManyResolver
         }
     }
 
-    private static void ReportSharedOwningFields(ManyToManyMappings mappings)
+    private static void ReportSharedOwningFields(ManyToManyResolution mappings)
     {
         foreach (var (index, map) in mappings.Maps)
         {
@@ -164,14 +161,11 @@ internal static class ManyToManyResolver
                     index,
                     MappingDiagnostics.DuplicateManyToMany,
                     first,
-                    Quoted(group),
+                    ManyToManyResolution.Quoted(group),
                     map.EntityDisplayName,
                     $"are both the inverse of '{first.InverseField}' of '{first.TargetDisplay}'"
                 );
             }
         }
     }
-
-    public static string Quoted(IEnumerable<ManyToManyMap> collections) =>
-        string.Join(", ", collections.Select(collection => $"'{collection.FieldName}'"));
 }

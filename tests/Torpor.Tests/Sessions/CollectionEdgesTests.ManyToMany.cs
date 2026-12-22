@@ -42,7 +42,13 @@ public sealed partial class CollectionEdgesTests
             )
         );
 
-        await Refused(() => Compile<Film, Genre>(), "_members");
+        var refused = await Assert
+            .That(() => Compile<Film, Genre>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_members");
+
+        await Assert.That(refused!.Message).DoesNotContain("Parameter");
+        await Assert.That(refused.InnerException).IsTypeOf<ArgumentException>();
     }
 
     [Test]
@@ -60,6 +66,30 @@ public sealed partial class CollectionEdgesTests
         Graph<Road>.Associations = Joined(Owns<Road, City>("entities", "road_id", "city_id"));
 
         await Refused(() => Compile<Road, City>(), "already the table of");
+    }
+
+    [Test]
+    public async Task AJoinTableThatIsAnElementCollectionsTableFails()
+    {
+        Graph<Diary>.Associations = EntityAssociations.Create(
+            [],
+            [],
+            [
+                new ElementCollectionEdge<Diary, string>(
+                    TableName.From("diary_notes"),
+                    KeyColumns.Of("diary_id"),
+                    [new ColumnDefinition("note", typeof(string), isNullable: false)],
+                    "_notes",
+                    BatchSize.One,
+                    static _ => new List<string>(),
+                    static (_, _) => "",
+                    static (_, _) => { }
+                ),
+            ],
+            [Owns<Diary, Topic>("diary_notes", "diary_id", "topic_id")]
+        );
+
+        await Refused(() => Compile<Diary, Topic>(), "already the table of");
     }
 
     [Test]
@@ -194,6 +224,10 @@ public sealed partial class CollectionEdgesTests
     private sealed class Club;
 
     private sealed class Fan;
+
+    private sealed class Diary;
+
+    private sealed class Topic;
 
     private sealed class Atlas;
 

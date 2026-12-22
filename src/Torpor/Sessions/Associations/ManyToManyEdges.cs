@@ -125,7 +125,7 @@ internal static class ManyToManyEdges
         }
         catch (ArgumentException exception)
         {
-            throw Fail(owner, edge, exception.Message.TrimEnd('.'));
+            throw Fail(owner, edge, ReasonOf(exception), exception);
         }
     }
 
@@ -146,7 +146,8 @@ internal static class ManyToManyEdges
                 owning.JoinTable != edge.JoinTable
                 || !owning.OwnerKey.Equals(edge.TargetKey)
                 || !owning.TargetKey.Equals(edge.OwnerKey)
-                || owning.TenantColumn != edge.TenantColumn
+                || TenantColumnOf(owning, target)
+                    != (edge.TenantColumn ?? TenantColumnOf(owning, target))
             )
             {
                 throw Fail(
@@ -165,6 +166,24 @@ internal static class ManyToManyEdges
             $"'{target.EntityName}' has no owning many-to-many collection '{edge.InverseField}' of '{owner.EntityName}'"
         );
     }
+
+    /// <summary>The message without the parameter name .NET appends, which means nothing to a mapping.</summary>
+    private static string ReasonOf(ArgumentException exception)
+    {
+        var message = exception.Message;
+
+        if (exception.ParamName is not null)
+        {
+            message = message[..message.LastIndexOf(" (", StringComparison.Ordinal)];
+        }
+
+        return message.TrimEnd('.');
+    }
+
+    // What an omitted tenant column stands for: the one of the entity that owns the join table.
+    private static string? TenantColumnOf(ManyToManyEdge owning, EntityModel owner) =>
+        owning.TenantColumn
+        ?? (owner.Shape.IsTenantScoped ? owner.Shape.ColumnAt(owner.Shape.TenantOrdinal) : null);
 
     /// <summary>The tables no join table may take: the entities' and the element collections'.</summary>
     private static Dictionary<string, (TableName Table, string Claimer)> TablesOf(
@@ -224,7 +243,11 @@ internal static class ManyToManyEdges
     private static InvalidOperationException Fail(
         EntityModel owner,
         ManyToManyEdge edge,
-        string reason
+        string reason,
+        Exception? cause = null
     ) =>
-        new($"The collection '{edge.Collection}' of '{owner.EntityName}' is not usable: {reason}.");
+        new(
+            $"The collection '{edge.Collection}' of '{owner.EntityName}' is not usable: {reason}.",
+            cause
+        );
 }

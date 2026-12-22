@@ -16,6 +16,8 @@ namespace Torpor.Sessions.Collections;
 /// </remarks>
 internal sealed class CollectionBaseline : ICollectionVisitor
 {
+    public bool DecidesWrites => false;
+
     private static readonly CollectionBaseline Instance = new();
 
     private CollectionBaseline() { }

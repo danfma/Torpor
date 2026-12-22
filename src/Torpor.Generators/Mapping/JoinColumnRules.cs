@@ -16,7 +16,7 @@ internal static class JoinColumnRules
 {
     /// <summary>The collection with its tenant column, or <see langword="null"/> when a rule was reported.</summary>
     public static ManyToManyMap? Resolve(
-        ManyToManyMappings mappings,
+        ManyToManyResolution mappings,
         int index,
         EntityMap map,
         ManyToManyMap collection,
@@ -55,7 +55,7 @@ internal static class JoinColumnRules
     }
 
     private static bool CountMatches(
-        ManyToManyMappings mappings,
+        ManyToManyResolution mappings,
         int index,
         ManyToManyMap collection,
         string modifier,
@@ -84,37 +84,43 @@ internal static class JoinColumnRules
     }
 
     private static bool DistinctColumns(
-        ManyToManyMappings mappings,
+        ManyToManyResolution mappings,
+        int index,
+        EntityMap map,
+        ManyToManyMap collection,
+        ReferenceTarget target
+    ) =>
+        NamedOncePerSide(mappings, index, collection)
+        && SharedColumnsAgree(mappings, index, map, collection, target)
+        && EachSideKeepsItsOwn(mappings, index, collection);
+
+    private static bool NamedOncePerSide(
+        ManyToManyResolution mappings,
+        int index,
+        ManyToManyMap collection
+    )
+    {
+        var repeated = FirstRepeated(collection.OwnerKey) ?? FirstRepeated(collection.TargetKey);
+
+        return repeated is null
+            || RefuseColumn(
+                mappings,
+                index,
+                collection,
+                repeated,
+                "one side names it twice, ignoring letter case"
+            );
+    }
+
+    /// <summary>A column of both keys is one column: written the same way, never in a self-reference, of one type.</summary>
+    private static bool SharedColumnsAgree(
+        ManyToManyResolution mappings,
         int index,
         EntityMap map,
         ManyToManyMap collection,
         ReferenceTarget target
     )
     {
-        bool Refuse(string column, string reason)
-        {
-            mappings.Report(
-                index,
-                MappingDiagnostics.DuplicateManyToManyColumn,
-                collection,
-                collection.FieldName,
-                column,
-                reason
-            );
-
-            return false;
-        }
-
-        foreach (var side in new[] { collection.OwnerKey, collection.TargetKey })
-        {
-            if (FirstRepeated(side) is { } repeated)
-            {
-                return Refuse(repeated, "one side names it twice, ignoring letter case");
-            }
-        }
-
-        var shared = 0;
-
         for (var leaf = 0; leaf < collection.TargetKey.Count; leaf++)
         {
             var column = collection.TargetKey[leaf];
@@ -127,26 +133,32 @@ internal static class JoinColumnRules
 
             if (collection.OwnerKey[match] != column)
             {
-                return Refuse(
+                var other = collection.OwnerKey[match];
+
+                return RefuseColumn(
+                    mappings,
+                    index,
+                    collection,
                     column,
-                    $"it differs from '{collection.OwnerKey[match]}' only in letter case"
+                    $"it differs from '{other}' only in letter case"
                 );
             }
 
             if (collection.TargetIdentity == map.EntityIdentity)
             {
-                return Refuse(
+                return RefuseColumn(
+                    mappings,
+                    index,
+                    collection,
                     column,
                     "a self-referential collection needs distinct columns on both sides"
                 );
             }
 
-            shared++;
+            var ownerType = TypeOf(map.Identity.Columns[match]);
+            var targetType = TypeOf(target.IdColumns[leaf]);
 
-            var ownerLeaf = map.Identity.Columns[match];
-            var targetLeaf = target.IdColumns[leaf];
-
-            if (TypeOf(ownerLeaf) != TypeOf(targetLeaf))
+            if (ownerType != targetType)
             {
                 mappings.Report(
                     index,
@@ -154,26 +166,60 @@ internal static class JoinColumnRules
                     collection,
                     collection.FieldName,
                     column,
-                    TypeOf(ownerLeaf),
-                    TypeOf(targetLeaf)
+                    ownerType,
+                    targetType
                 );
 
                 return false;
             }
         }
 
-        return
-            shared > 0
-            && (shared == collection.OwnerKey.Count || shared == collection.TargetKey.Count)
-            ? Refuse(
+        return true;
+    }
+
+    private static bool EachSideKeepsItsOwn(
+        ManyToManyResolution mappings,
+        int index,
+        ManyToManyMap collection
+    )
+    {
+        var shared = collection.TargetKey.Count(column =>
+            IndexIgnoringCase(collection.OwnerKey, column) >= 0
+        );
+
+        return shared == 0
+            || (shared < collection.OwnerKey.Count && shared < collection.TargetKey.Count)
+            || RefuseColumn(
+                mappings,
+                index,
+                collection,
                 collection.OwnerKey[0],
                 "each side needs at least one column the other does not use"
-            )
-            : true;
+            );
+    }
+
+    private static bool RefuseColumn(
+        ManyToManyResolution mappings,
+        int index,
+        ManyToManyMap collection,
+        string column,
+        string reason
+    )
+    {
+        mappings.Report(
+            index,
+            MappingDiagnostics.DuplicateManyToManyColumn,
+            collection,
+            collection.FieldName,
+            column,
+            reason
+        );
+
+        return false;
     }
 
     private static ManyToManyMap? WithTenant(
-        ManyToManyMappings mappings,
+        ManyToManyResolution mappings,
         int index,
         EntityMap map,
         ManyToManyMap collection

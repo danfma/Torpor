@@ -883,8 +883,11 @@ refuses whatever would have to load or write its join table with `NotSupportedEx
   as empty and `LazyCollections.IsInitialized` answers `false`;
 - `Initialize` and `Query().Fetch` of the association throw, stateful and stateless;
 - `Add` of an entity whose list has members throws;
-- the flush and `IsDirty` throw when the domain replaced the list, or when an owning side is deleted
-  (its join rows would stay). Deleting an inverse side writes its own row only.
+- `Add` of an entity that holds the list of another one throws;
+- the flush throws when the domain replaced the list, by another entity's list too, or when an owning
+  side is deleted (its join rows would stay). Deleting an inverse side writes its own row only.
+  `IsDirty` throws for a replaced list it has to inspect; with a write already pending, a delete
+  included, it answers `true` without looking.
 
 `IStatelessSession` writes ignore collections as ADR-0033 documents: a stateless insert writes no
 join row, and a stateless delete of an owner leaves its join rows to the database's constraints.
@@ -900,6 +903,8 @@ Where the built code differs from, or completes, the text above:
 - The `Cascade` rule of `TORP0178` is enforced on a hand-built catalog by `ManyToManyEdge` itself.
   The other catalog guards are in `ManyToManyEdges`, which `CollectionEdges.Of` calls. A shared
   column's types are compared there only when both entities describe their columns.
+- A tenant column omitted on a hand-built edge stands for the one of the entity that owns the join
+  table, on either side.
 
 1. **Slice 1 (built) — DSL, diagnostics, metadata, and generator (`TORP0170`–`TORP0183`):**
    - `ManyToManyMapping<TTarget>`, `ClassMapping.ManyToMany<TTarget>`, `ManyToManyEdge`,

@@ -1195,14 +1195,14 @@ internal sealed class PersistenceEmitter
         _code.Line();
     }
 
+    private bool HasCollectionFields =>
+        _collections.Count > 0 || _elementCollections.Count > 0 || _manyToMany.Count > 0;
+
     /// <summary>
     /// Looks every collection's loader up and checks every field before anything is assigned, so an
     /// entity the session refuses keeps all of its fields. An entity without collections writes
     /// nothing here.
     /// </summary>
-    private bool HasCollectionFields =>
-        _collections.Count > 0 || _elementCollections.Count > 0 || _manyToMany.Count > 0;
-
     private void WriteCollectionChecks()
     {
         foreach (var collection in _collections)
@@ -1213,6 +1213,11 @@ internal sealed class PersistenceEmitter
         foreach (var element in _elementCollections)
         {
             element.WriteLoaderLookup(_code);
+        }
+
+        foreach (var join in _manyToMany)
+        {
+            join.WriteLoaderLookup(_code);
         }
 
         foreach (var collection in _collections)

@@ -15,8 +15,7 @@ internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap
 
     private string Accessor => $"{AccessorsClass}.{collection.Name}";
 
-    private string Named =>
-        $"typeof({owner.EntityType}), {GeneratedSyntax.Literal(collection.FieldName)}";
+    private string Named => $"entity, {GeneratedSyntax.Literal(collection.FieldName)}";
 
     public int Index => collection.Index;
 

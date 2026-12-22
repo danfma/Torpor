@@ -15,6 +15,8 @@ namespace Torpor.Sessions.Collections;
 /// </summary>
 internal sealed class EntityEviction : ICollectionVisitor
 {
+    public bool DecidesWrites => false;
+
     private const Cascade EvictCascade = Cascade.Persist | Cascade.Remove;
 
     private readonly EntityTrackers _trackers;

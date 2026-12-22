@@ -79,7 +79,19 @@ internal static class HierarchyResolver
             resolved[i] = ReferenceResolver.Resolve(hierarchies[i], entities, referenceType);
         }
 
-        var validated = ElementTableResolver.Validate(EquatableArray.From(resolved));
+        return ValidateAcrossMappings(EquatableArray.From(resolved), entities);
+    }
+
+    /// <summary>
+    /// The checks that need every mapping, after references are resolved: one sequence for the
+    /// pipeline and the <see cref="MappedFields"/> suppressor, which must accept the same mappings.
+    /// </summary>
+    public static EquatableArray<MappingResult> ValidateAcrossMappings(
+        EquatableArray<MappingResult> resolved,
+        MappedEntities entities
+    )
+    {
+        var validated = ElementTableResolver.Validate(resolved);
         var joined = ManyToManyResolver.Validate(validated, entities);
 
         return PropagateRejections([.. joined]);
@@ -785,6 +797,8 @@ internal static class HierarchyResolver
                 var name in rootMap
                     .Members.SelectMany(member => member.AccessorNames)
                     .Concat(rootMap.Collections.SelectMany(collection => collection.AccessorNames))
+                    .Concat(rootMap.ElementCollections.Select(collection => collection.Name))
+                    .Concat(rootMap.ManyToMany.Select(collection => collection.Name))
             )
             {
                 taggedNames.Add((rootIndex, name));

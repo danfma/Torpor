@@ -153,7 +153,7 @@ public sealed class ManyToManyEdge
     /// <param name="joinTable">The join table of the owning side.</param>
     /// <param name="ownerKey">The join table columns holding this entity's key: the owning side's target key.</param>
     /// <param name="targetKey">The join table columns holding the target's key: the owning side's owner key.</param>
-    /// <param name="tenantColumn">The tenant column of the owning side.</param>
+    /// <param name="tenantColumn">The tenant column of the owning side; that one when omitted.</param>
     /// <returns>The edge.</returns>
     /// <exception cref="ArgumentException">An argument is incomplete.</exception>
     public static ManyToManyEdge Inverse(
