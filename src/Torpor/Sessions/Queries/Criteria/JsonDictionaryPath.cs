@@ -75,7 +75,7 @@ public sealed class JsonDictionaryPath<TEntity, TEntry>
     {
         JsonPathGuard.ValidateScalarKey(key, nameof(key));
 
-        return _entryFactory(Shape, Ordinal, [.. _path, key]);
+        return JsonPathGuard.InvokeEntryFactory(_entryFactory, Shape, Ordinal, [.. _path, key]);
     }
 
     /// <summary>

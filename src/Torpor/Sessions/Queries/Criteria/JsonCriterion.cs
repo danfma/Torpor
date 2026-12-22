@@ -8,14 +8,43 @@ namespace Torpor.Sessions.Queries.Criteria;
 
 internal static class JsonPathGuard
 {
+    [ThreadStatic]
+    private static string[]? _ownedEntryPath;
+
     public static string[] CopyPath(string[] path)
     {
         ArgumentNullException.ThrowIfNull(path);
+
+        if (ReferenceEquals(path, _ownedEntryPath))
+        {
+            _ownedEntryPath = null;
+            return path;
+        }
 
         var copy = (string[])path.Clone();
         JsonSyntax.ValidatePath(copy, nameof(path));
 
         return copy;
+    }
+
+    public static TEntry InvokeEntryFactory<TEntry>(
+        Func<EntityShape, int, string[], TEntry> factory,
+        EntityShape shape,
+        int ordinal,
+        string[] ownedPath
+    )
+    {
+        var previous = _ownedEntryPath;
+        _ownedEntryPath = ownedPath;
+
+        try
+        {
+            return factory(shape, ordinal, ownedPath);
+        }
+        finally
+        {
+            _ownedEntryPath = previous;
+        }
     }
 
     public static string[] TakeOwnedPath(string[] ownedPath)

@@ -780,6 +780,18 @@ internal abstract record ColumnConversion(string Converter, string Domain, strin
     public virtual bool AllowsCriteria => true;
 
     /// <summary>
+    /// The criteria descriptor kind this conversion requires, or <see langword="null"/> to use the
+    /// default scalar/text column selection.
+    /// </summary>
+    public virtual CriteriaDescriptor? CriteriaDescriptor => null;
+
+    /// <summary>
+    /// Why a column with this conversion cannot be compared directly by a flat signature query
+    /// (<c>TORP0082</c>), or <see langword="null"/> when it is comparable.
+    /// </summary>
+    public virtual string? NonComparabilityReason(string criteriaType, string columnName) => null;
+
+    /// <summary>
     /// The expression of the database type the binder names for the column (<c>jsonb</c>, a native
     /// enum's type), which schema validation compares (ADR-0029); null when it names none.
     /// </summary>

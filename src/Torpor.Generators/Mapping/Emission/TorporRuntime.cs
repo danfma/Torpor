@@ -18,6 +18,36 @@ internal static class TorporRuntime
 
     public const string EntityShape = "global::Torpor.Sql.EntityShape";
 
+    public const string MappedName = "global::Torpor.Sql.MappedName";
+
+    public const string JsonScalarType = "global::Torpor.Sql.Syntax.JsonScalarType";
+
+    public const string CriteriaNamespace = "global::Torpor.Sessions.Queries.Criteria";
+
+    public const string Criterion = CriteriaNamespace + ".Criterion";
+
+    public const string IdentifierCriteria = CriteriaNamespace + ".IdentifierCriteria";
+
+    public const string JsonColumn = CriteriaNamespace + ".JsonColumn";
+
+    public const string JsonObjectColumn = CriteriaNamespace + ".JsonObjectColumn";
+
+    public const string JsonDictionaryColumn = CriteriaNamespace + ".JsonDictionaryColumn";
+
+    public const string JsonStringArrayColumn = CriteriaNamespace + ".JsonStringArrayColumn";
+
+    public const string JsonObjectPath = CriteriaNamespace + ".JsonObjectPath";
+
+    public const string JsonScalarPath = CriteriaNamespace + ".JsonScalarPath";
+
+    public const string JsonTextPath = CriteriaNamespace + ".JsonTextPath";
+
+    public const string JsonStringEnumPath = CriteriaNamespace + ".JsonStringEnumPath";
+
+    public const string JsonStringArrayPath = CriteriaNamespace + ".JsonStringArrayPath";
+
+    public const string JsonDictionaryPath = CriteriaNamespace + ".JsonDictionaryPath";
+
     public const string TableName = "global::Torpor.Sql.TableName";
 
     public const string ColumnDefinition = "global::Torpor.Sql.ColumnDefinition";

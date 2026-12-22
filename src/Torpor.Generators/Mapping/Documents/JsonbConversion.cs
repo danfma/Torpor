@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using Torpor.Generators.Emission;
-using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Mapping.Documents;
 
@@ -13,8 +12,7 @@ internal sealed record JsonbConversion(
     string Metadata,
     string Document,
     bool IsStruct,
-    JsonbSchema? Schema = null,
-    bool AllExposedTypesArePublic = true
+    JsonbSchema? Schema = null
 ) : ColumnConversion(Metadata, Document, "string")
 {
     /// <summary>The runtime calls of a document column; only this conversion writes them.</summary>
@@ -26,6 +24,10 @@ internal sealed record JsonbConversion(
 
     public override bool AllowsCriteria => true;
 
+    public override CriteriaDescriptor? CriteriaDescriptor => Mapping.CriteriaDescriptor.JsonColumn;
+
+    public bool AllExposedTypesArePublic => Schema?.AllExposedTypesArePublic ?? true;
+
     /// <summary>
     /// Every document is read from text, so SQL NULL in a non-nullable member is refused naming the
     /// column; it matters for a struct document, whose field type alone would not refuse it (a
@@ -36,6 +38,9 @@ internal sealed record JsonbConversion(
     public override string SnapshotType => JsonbSnapshotType;
 
     public override string? DatabaseTypeExpression => $"{JsonbDocuments}.DatabaseType";
+
+    public override string? NonComparabilityReason(string criteriaType, string columnName) =>
+        $"it is a jsonb document; query nested paths with {criteriaType}.{columnName} in criteria or a hand-written repository method";
 
     /// <summary>The document by its metadata, once per metadata whatever the column.</summary>
     public override IEnumerable<string> RegistrationStatements(MappedTable table, string column) =>
@@ -75,71 +80,3 @@ internal sealed record JsonbConversion(
     ) =>
         $"!{JsonbDocuments}.{(nulls == NullHandling.None ? "Matches" : "MatchesOrNull")}({value}, {Metadata}, {snapshot})";
 }
-
-/// <summary>Neutral scalar cast kinds matching <c>Torpor.Sql.Syntax.JsonScalarType</c>.</summary>
-internal enum JsonScalarKind
-{
-    Int16,
-    Int32,
-    Int64,
-    Decimal,
-    Float32,
-    Float64,
-    Boolean,
-    Guid,
-    DateTimeOffset,
-    DateTime,
-    DateOnly,
-    TimeOnly,
-}
-
-/// <summary>Root descriptor shape of a mapped <c>jsonb</c> column.</summary>
-internal enum JsonRootKind
-{
-    Opaque,
-    Object,
-    StringArray,
-    StringDictionary,
-}
-
-/// <summary>Equatable compile-time wire schema extracted for a mapped <c>jsonb</c> column.</summary>
-internal sealed record JsonbSchema(
-    JsonRootKind RootKind,
-    JsonObjectShape? RootObject,
-    JsonNodeShape? DictionaryEntry,
-    bool AllExposedTypesArePublic
-)
-{
-    public static JsonbSchema Opaque(bool isDocumentPublic) =>
-        new(JsonRootKind.Opaque, null, null, isDocumentPublic);
-}
-
-/// <summary>Equatable wire shape of a node inside a <c>jsonb</c> document.</summary>
-internal abstract record JsonNodeShape;
-
-internal sealed record JsonTextShape : JsonNodeShape
-{
-    public static JsonTextShape Instance { get; } = new();
-}
-
-internal sealed record JsonScalarShape(string ValueType, JsonScalarKind ScalarKind, string BindType)
-    : JsonNodeShape;
-
-internal sealed record JsonEnumMember(string MemberName, string WireName);
-
-internal sealed record JsonStringEnumShape(string EnumType, EquatableArray<JsonEnumMember> Members)
-    : JsonNodeShape;
-
-internal sealed record JsonStringArrayShape : JsonNodeShape
-{
-    public static JsonStringArrayShape Instance { get; } = new();
-}
-
-internal sealed record JsonDictionaryShape(JsonNodeShape Entry) : JsonNodeShape;
-
-internal sealed record JsonMemberShape(string MemberName, string WireName, JsonNodeShape Shape);
-
-internal sealed record JsonObjectShape(
-    string ClrTypeIdentity,
-    EquatableArray<JsonMemberShape> Members
-) : JsonNodeShape;

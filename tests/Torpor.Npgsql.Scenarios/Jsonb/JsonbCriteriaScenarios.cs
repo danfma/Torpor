@@ -4,7 +4,9 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Npgsql;
+using Torpor.Diagnostics;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
@@ -71,7 +73,7 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
             "match",
             new JsonbOrderPayload
             {
-                Customer = new JsonbCustomerInfo { Tier = "gold", Email = "vip@example.com" },
+                Customer = new JsonbCustomer { Tier = "gold", Email = "vip@example.com" },
                 Attempts = 5,
                 ByteCode = 200,
                 UShortCount = 50000,
@@ -96,7 +98,7 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
             "other",
             new JsonbOrderPayload
             {
-                Customer = new JsonbCustomerInfo { Tier = "silver", Email = "std@example.com" },
+                Customer = new JsonbCustomer { Tier = "silver", Email = "std@example.com" },
                 Attempts = 1,
                 ByteCode = 10,
                 UShortCount = 5,
@@ -381,7 +383,7 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
             "o1",
             new JsonbOrderPayload
             {
-                Customer = new JsonbCustomerInfo { Tier = "gold" },
+                Customer = new JsonbCustomer { Tier = "gold" },
                 Attempts = 2,
                 Tags = ["vip", "eu"],
                 Labels = new Dictionary<string, string>
@@ -400,7 +402,7 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
             "o2",
             new JsonbOrderPayload
             {
-                Customer = new JsonbCustomerInfo { Tier = "platinum" },
+                Customer = new JsonbCustomer { Tier = "platinum" },
                 Attempts = 9,
                 Tags = ["vip"],
                 Labels = new Dictionary<string, string> { ["region"] = "us" },
@@ -413,7 +415,7 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
             "o3",
             new JsonbOrderPayload
             {
-                Customer = new JsonbCustomerInfo { Tier = "bronze" },
+                Customer = new JsonbCustomer { Tier = "bronze" },
                 Attempts = 5,
                 Tags = ["bulk"],
             }
@@ -425,7 +427,7 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
             "other-tenant",
             new JsonbOrderPayload
             {
-                Customer = new JsonbCustomerInfo { Tier = "gold" },
+                Customer = new JsonbCustomer { Tier = "gold" },
                 Attempts = 99,
                 Tags = ["vip", "eu"],
             }
@@ -534,64 +536,100 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
     {
         await EnsureSchemaAsync();
 
-        await using var connection = await database.DataSource.OpenConnectionAsync();
+        var tenant = Guid.NewGuid();
+        var capture = new StatementCaptureLoggerFactory();
 
-        await ExecuteOnAsync(connection, "SET enable_seqscan = off;");
+        var capturingFactory = SessionFactory.Create(
+            NpgsqlProvider.Create(database.DataSource),
+            TorporMappings.AddTo,
+            TenantIsolation.None,
+            new SessionDiagnostics { LoggerFactory = capture }
+        );
 
-        var plans = new[]
+        var plans = new (
+            Criterion<JsonbCriteriaOrder> Predicate,
+            Action<NpgsqlCommand> BindPredicate,
+            string ExpectedIndex
+        )[]
         {
             (
-                Sql: "EXPLAIN SELECT id FROM jsonb_criteria_orders WHERE payload @> $1",
-                Bind: (Action<NpgsqlCommand>)(
-                    cmd =>
-                        cmd.Parameters.Add(
-                            new NpgsqlParameter<string>
-                            {
-                                TypedValue = """{"customer":{"tier":"gold"}}""",
-                                DataTypeName = "jsonb",
-                            }
-                        )
-                ),
-                Expected: "ix_jco_payload_gin"
+                JsonbCriteriaOrderColumns.Payload.ContainsJson("""{"customer":{"tier":"gold"}}"""),
+                cmd =>
+                    cmd.Parameters.Add(
+                        new NpgsqlParameter<string>
+                        {
+                            TypedValue = """{"customer":{"tier":"gold"}}""",
+                            DataTypeName = "jsonb",
+                        }
+                    ),
+                "ix_jco_payload_gin"
             ),
             (
-                Sql: "EXPLAIN SELECT id FROM jsonb_criteria_orders WHERE payload ? $1",
-                Bind: cmd =>
-                    cmd.Parameters.Add(new NpgsqlParameter<string> { TypedValue = "customer" }),
-                Expected: "ix_jco_payload_gin"
+                JsonbCriteriaOrderColumns.Payload.HasKey("customer"),
+                cmd => cmd.Parameters.Add(new NpgsqlParameter<string> { TypedValue = "customer" }),
+                "ix_jco_payload_gin"
             ),
             (
-                Sql: "EXPLAIN SELECT id FROM jsonb_criteria_orders WHERE (payload->'tags') ? $1",
-                Bind: cmd => cmd.Parameters.Add(new NpgsqlParameter<string> { TypedValue = "vip" }),
-                Expected: "ix_jco_tags_gin"
+                JsonbCriteriaOrderColumns.Payload.Tags.HasElement("vip"),
+                cmd => cmd.Parameters.Add(new NpgsqlParameter<string> { TypedValue = "vip" }),
+                "ix_jco_tags_gin"
             ),
             (
-                Sql: "EXPLAIN SELECT id FROM jsonb_criteria_orders WHERE (payload->'customer'->>'tier') = $1",
-                Bind: cmd =>
-                    cmd.Parameters.Add(new NpgsqlParameter<string> { TypedValue = "gold" }),
-                Expected: "ix_jco_customer_tier"
+                JsonbCriteriaOrderColumns.Payload.Customer.Tier.Eq("gold"),
+                cmd => cmd.Parameters.Add(new NpgsqlParameter<string> { TypedValue = "gold" }),
+                "ix_jco_customer_tier"
             ),
             (
-                Sql: "EXPLAIN SELECT id FROM jsonb_criteria_orders WHERE ((payload->>'attempts')::integer) > $1",
-                Bind: cmd => cmd.Parameters.Add(new NpgsqlParameter<int> { TypedValue = 3 }),
-                Expected: "ix_jco_attempts"
+                JsonbCriteriaOrderColumns.Payload.Attempts.Gt(3),
+                cmd => cmd.Parameters.Add(new NpgsqlParameter<int> { TypedValue = 3 }),
+                "ix_jco_attempts"
             ),
         };
 
-        foreach (var (sql, bind, expectedIndex) in plans)
+        var capturedStatements = new List<(
+            string Sql,
+            Action<NpgsqlCommand> BindPredicate,
+            string ExpectedIndex
+        )>(plans.Length);
+
+        await using (var session = capturingFactory.OpenSession(TenantIdentifier.From(tenant)))
         {
-            await using var cmd = new NpgsqlCommand(sql, connection);
-            bind(cmd);
-            var lines = new List<string>();
-
-            await using var reader = await cmd.ExecuteReaderAsync();
-
-            while (await reader.ReadAsync())
+            foreach (var (predicate, bindPredicate, expectedIndex) in plans)
             {
-                lines.Add(reader.GetString(0));
-            }
+                capture.Reset();
 
-            await Assert.That(string.Join("\n", lines)).Contains(expectedIndex).Because(sql);
+                _ = await session.Query<JsonbCriteriaOrder>().Where(predicate).ListAsync();
+
+                var sql = capture.LastStatement;
+
+                await Assert.That(sql).IsNotNull();
+                capturedStatements.Add((sql!, bindPredicate, expectedIndex));
+            }
+        }
+
+        await using var connection = await database.DataSource.OpenConnectionAsync();
+
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            await ExecuteOnAsync(connection, "SET LOCAL enable_seqscan = off;", transaction);
+
+            foreach (var (sql, bindPredicate, expectedIndex) in capturedStatements)
+            {
+                await using var cmd = new NpgsqlCommand($"EXPLAIN {sql}", connection, transaction);
+                bindPredicate(cmd);
+                cmd.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenant });
+
+                var lines = new List<string>();
+
+                await using var reader = await cmd.ExecuteReaderAsync();
+
+                while (await reader.ReadAsync())
+                {
+                    lines.Add(reader.GetString(0));
+                }
+
+                await Assert.That(string.Join("\n", lines)).Contains(expectedIndex).Because(sql);
+            }
         }
 
         // Temporal casts from text are STABLE (depend on TimeZone/DateStyle), so B-tree fails with 42P17.
@@ -651,6 +689,22 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
         await command.ExecuteNonQueryAsync();
     }
 
+    private async Task InsertDirtyAsync(Guid id, Guid tenant, string payloadJson)
+    {
+        await using var command = database.DataSource.CreateCommand(
+            "INSERT INTO jsonb_dirty_orders (id, tenant_id, payload) VALUES ($1, $2, $3)"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenant });
+
+        command.Parameters.Add(
+            new NpgsqlParameter<string> { TypedValue = payloadJson, DataTypeName = "jsonb" }
+        );
+
+        await command.ExecuteNonQueryAsync();
+    }
+
     private async Task EnsureSchemaAsync()
     {
         var gate = SchemaGates.GetOrCreateValue(database);
@@ -685,21 +739,6 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
     private static string Ordered(IEnumerable<JsonbCriteriaOrder> rows) =>
         string.Join(",", rows.Select(o => o.Code));
 
-    private async Task InsertDirtyAsync(Guid id, Guid tenant, string payloadJson)
-    {
-        await using var command = database.DataSource.CreateCommand(
-            "INSERT INTO jsonb_dirty_orders (id, tenant_id, payload) VALUES ($1, $2, $3)"
-        );
-
-        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
-        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenant });
-        command.Parameters.Add(
-            new NpgsqlParameter<string> { TypedValue = payloadJson, DataTypeName = "jsonb" }
-        );
-
-        await command.ExecuteNonQueryAsync();
-    }
-
     private static async ValueTask<IList<TEntity>> ListAsync<TEntity>(
         ICriteria<TEntity> query,
         SessionApi api
@@ -724,8 +763,78 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
 
     private sealed class SchemaGate
     {
-        public SemaphoreSlim Lock { get; } = new(1, 1);
-
         public volatile bool Ready;
+
+        public SemaphoreSlim Lock { get; } = new(1, 1);
+    }
+
+    private sealed class StatementCaptureLoggerFactory : ILoggerFactory
+    {
+        private string? _lastStatement;
+
+        public string? LastStatement => _lastStatement;
+
+        public void Reset() => _lastStatement = null;
+
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName == TorporDiagnostics.StatementLogCategory
+                ? new CaptureLogger(this)
+                : NullLogger.Instance;
+
+        public void AddProvider(ILoggerProvider provider) { }
+
+        public void Dispose() { }
+
+        private sealed class CaptureLogger(StatementCaptureLoggerFactory owner) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Debug;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter
+            )
+            {
+                if (
+                    eventId.Id != TorporDiagnostics.StatementExecutedEventId
+                    || state is not IReadOnlyList<KeyValuePair<string, object?>> values
+                )
+                {
+                    return;
+                }
+
+                for (var i = 0; i < values.Count; i++)
+                {
+                    if (values[i].Key == "Statement" && values[i].Value is string statement)
+                    {
+                        owner._lastStatement = statement;
+                        return;
+                    }
+                }
+            }
+        }
+
+        private sealed class NullLogger : ILogger
+        {
+            public static NullLogger Instance { get; } = new();
+
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => false;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter
+            ) { }
+        }
     }
 }

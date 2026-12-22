@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Torpor.Generators.Mapping;
 using Torpor.Generators.Mapping.Documents;
 
 namespace Torpor.Generators.Tests.Mapping;
@@ -76,7 +77,11 @@ public sealed class JsonbCriteriaGeneratorTests
         foreach (var input in NamingInputs)
         {
             var expected = expectedPolicy is null ? input : expectedPolicy.ConvertName(input);
-            var actual = JsonbSchemaReader.ApplyNamingPolicy(input, policyValue);
+
+            var actual = JsonNamingPolicyTransform.Apply(
+                input,
+                (JsonKnownNamingPolicyKind)policyValue
+            );
 
             await Assert.That(actual).IsEqualTo(expected).Because($"{policyName}({input})");
         }
@@ -105,7 +110,7 @@ public sealed class JsonbCriteriaGeneratorTests
                 Gold,
             }
 
-            public sealed class CustomerInfo
+            public sealed class CustomerProfile
             {
                 public string Tier { get; set; } = "";
                 [JsonPropertyName("contact_email")]
@@ -132,7 +137,7 @@ public sealed class JsonbCriteriaGeneratorTests
             public sealed class OrderPayload : BasePayload
             {
                 public override string Shared { get; set; } = "derived";
-                public CustomerInfo Customer { get; set; } = new();
+                public CustomerProfile Customer { get; set; } = new();
                 public byte ByteVal { get; set; }
                 public sbyte SByteVal { get; set; }
                 public short ShortVal { get; set; }
@@ -157,7 +162,7 @@ public sealed class JsonbCriteriaGeneratorTests
                 public string[] Tags { get; set; } = [];
                 public List<string> MoreTags { get; set; } = [];
                 public Dictionary<string, string> Labels { get; set; } = new();
-                public Dictionary<string, CustomerInfo> Contacts { get; set; } = new();
+                public Dictionary<string, CustomerProfile> Contacts { get; set; } = new();
                 public Dictionary<string, Dictionary<string, int>> NestedCounters { get; set; } = new();
                 public string @record { get; set; } = "";
             }
@@ -215,11 +220,11 @@ public sealed class JsonbCriteriaGeneratorTests
         await Assert.That(columns).Contains("JsonColumn<");
         await Assert
             .That(columns)
-            .DoesNotContain("public static readonly Payload_Shop_CustomerInfoJsonPath");
-        await Assert.That(columns).Contains("public readonly Payload_Shop_CustomerInfoJsonPath");
+            .DoesNotContain("public static readonly Payload_Shop_CustomerProfileJsonPath");
+        await Assert.That(columns).Contains("public readonly Payload_Shop_CustomerProfileJsonPath");
         await Assert.That(columns).Contains("[\"customer\"]");
-        await Assert.That(columns).Contains("[.. path, \"tier\"]");
-        await Assert.That(columns).Contains("[.. path, \"contact_email\"]");
+        await Assert.That(columns).Contains("[.. __path, \"tier\"]");
+        await Assert.That(columns).Contains("[.. __path, \"contact_email\"]");
         await Assert.That(columns).DoesNotContain("IgnoredAlways");
         await Assert.That(columns).Contains("Note");
         await Assert.That(columns).Contains("SecretRead");
@@ -997,14 +1002,834 @@ public sealed class JsonbCriteriaGeneratorTests
             )
         );
         var rerun = driver.RunGenerators(updated).GetRunResult();
+        var result = rerun.Results.Single();
 
-        var tracked = rerun
-            .Results.Single()
+        var readOutputs = result
+            .TrackedSteps[MappingPipeline.ReadStep]
+            .SelectMany(step => step.Outputs)
+            .ToList();
+
+        var resolveOutputs = result
+            .TrackedSteps[MappingPipeline.ResolveStep]
+            .SelectMany(step => step.Outputs)
+            .ToList();
+
+        var outputSteps = result
             .TrackedOutputSteps.Values.SelectMany(steps => steps)
             .SelectMany(step => step.Outputs)
             .ToList();
 
-        await Assert.That(tracked.Any(o => o.Reason == IncrementalStepRunReason.Cached)).IsTrue();
+        await Assert.That(readOutputs).IsNotEmpty();
+        await Assert.That(resolveOutputs).IsNotEmpty();
+        await Assert.That(outputSteps).IsNotEmpty();
+
+        await Assert
+            .That(
+                readOutputs.All(o =>
+                    o.Reason
+                        is IncrementalStepRunReason.Cached
+                            or IncrementalStepRunReason.Unchanged
+                )
+            )
+            .IsTrue();
+
+        await Assert
+            .That(
+                resolveOutputs.All(o =>
+                    o.Reason
+                        is IncrementalStepRunReason.Cached
+                            or IncrementalStepRunReason.Unchanged
+                )
+            )
+            .IsTrue();
+
+        await Assert
+            .That(
+                outputSteps.All(o =>
+                    o.Reason
+                        is IncrementalStepRunReason.Cached
+                            or IncrementalStepRunReason.Unchanged
+                )
+            )
+            .IsTrue();
+    }
+
+    [Test]
+    public async Task CyclicAndDeepDictionariesStopWithTorp0212AndCompileCleanly()
+    {
+        const string source = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Collections.Generic;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public sealed class SelfDict : Dictionary<string, SelfDict>;
+
+            public sealed class MutualA : Dictionary<string, MutualB>;
+            public sealed class MutualB : Dictionary<string, MutualA>;
+
+            public sealed class DeepDictDoc
+            {
+                public Dictionary<string, Dictionary<string, Dictionary<string, Dictionary<string, Dictionary<string, Dictionary<string, Dictionary<string, Dictionary<string, Dictionary<string, string>>>>>>>>> Deep { get; set; } = new();
+            }
+
+            public sealed class Item
+            {
+                private Guid _id;
+                private SelfDict _self = new();
+                private MutualA _mutual = new();
+                private DeepDictDoc _deep = new();
+            }
+
+            [JsonSerializable(typeof(SelfDict))]
+            [JsonSerializable(typeof(MutualA))]
+            [JsonSerializable(typeof(DeepDictDoc))]
+            public sealed partial class Ctx : JsonSerializerContext;
+
+            public sealed class ItemMapping : ClassMapping<Item>
+            {
+                public ItemMapping()
+                {
+                    Table("items");
+                    Id<Guid>("_id");
+                    Field<SelfDict>("_self").AsJsonb(Ctx.Default.SelfDict);
+                    Field<MutualA>("_mutual").AsJsonb(Ctx.Default.MutualA);
+                    Field<DeepDictDoc>("_deep").AsJsonb(Ctx.Default.DeepDictDoc);
+                }
+            }
+            """;
+
+        var (run, output) = RunSingle(
+            source,
+            ContextStub(
+                "Shop",
+                "Ctx",
+                ("SelfDict", "SelfDict"),
+                ("MutualA", "MutualA"),
+                ("DeepDictDoc", "DeepDictDoc")
+            )
+        );
+
+        await Assert.That(BlockingIds(run)).IsEmpty();
+        await Assert.That(CompilerErrors(output)).IsEmpty();
+        await AssertAllNonBlockingInfo(run, "TORP0212");
+
+        var messages = string.Join(
+            "\n",
+            run.Diagnostics.Where(d => d.Id == "TORP0212")
+                .Select(d => d.GetMessage(CultureInfo.InvariantCulture))
+        );
+
+        await Assert.That(messages).Contains("SelfDict");
+        await Assert.That(messages).Contains("MutualA");
+        await Assert.That(messages).Contains("depth");
+
+        var columns = ColumnsOf(run, "ItemMapping.Columns.g.cs");
+
+        await Assert
+            .That(columns)
+            .Contains(
+                "JsonDictionaryColumn<global::Shop.Item, global::Shop.SelfDict, global::Torpor.Sessions.Queries.Criteria.JsonObjectPath<global::Shop.Item>>"
+            );
+    }
+
+    [Test]
+    public async Task JsonSerializerDefaultsWebAppliesCamelCaseAllowsOverrideAndRejectsInvalid()
+    {
+        const string source = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Text.Json;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public sealed class Doc { public string FirstName { get; set; } = ""; }
+            public sealed class WebItem { private Guid _id; private Doc _doc = new(); }
+            public sealed class OverrideItem { private Guid _id; private Doc _doc = new(); }
+            public sealed class InvalidItem { private Guid _id; private Doc _doc = new(); }
+
+            [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+            [JsonSerializable(typeof(Doc))]
+            public sealed partial class WebCtx : JsonSerializerContext;
+
+            [JsonSourceGenerationOptions(
+                JsonSerializerDefaults.Web,
+                PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower
+            )]
+            [JsonSerializable(typeof(Doc))]
+            public sealed partial class OverrideCtx : JsonSerializerContext;
+
+            [JsonSourceGenerationOptions((JsonSerializerDefaults)99)]
+            [JsonSerializable(typeof(Doc))]
+            public sealed partial class InvalidCtx : JsonSerializerContext;
+
+            public sealed class WebItemMapping : ClassMapping<WebItem>
+            {
+                public WebItemMapping()
+                {
+                    Table("web_items");
+                    Id<Guid>("_id");
+                    Field<Doc>("_doc").AsJsonb(WebCtx.Default.Doc);
+                }
+            }
+
+            public sealed class OverrideItemMapping : ClassMapping<OverrideItem>
+            {
+                public OverrideItemMapping()
+                {
+                    Table("override_items");
+                    Id<Guid>("_id");
+                    Field<Doc>("_doc").AsJsonb(OverrideCtx.Default.Doc);
+                }
+            }
+
+            public sealed class InvalidItemMapping : ClassMapping<InvalidItem>
+            {
+                public InvalidItemMapping()
+                {
+                    Table("invalid_items");
+                    Id<Guid>("_id");
+                    Field<Doc>("_doc").AsJsonb(InvalidCtx.Default.Doc);
+                }
+            }
+            """;
+
+        var (run, _) = RunSingle(
+            source,
+            ContextStub("Shop", "WebCtx", ("Doc", "Doc")),
+            ContextStub("Shop", "OverrideCtx", ("Doc", "Doc")),
+            ContextStub("Shop", "InvalidCtx", ("Doc", "Doc"))
+        );
+
+        await Assert
+            .That(ColumnsOf(run, "WebItemMapping.Columns.g.cs"))
+            .Contains("[\"firstName\"]");
+        await Assert
+            .That(ColumnsOf(run, "OverrideItemMapping.Columns.g.cs"))
+            .Contains("[\"first_name\"]");
+        await Assert.That(Ids(run).Count(id => id == "TORP0213")).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ConstructorParameterAndUnderscoreMemberNamesCompileAndReservedDoubleUnderscoreReportsTorp0214()
+    {
+        const string validSource = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public sealed class Nested
+            {
+                public string path { get; set; } = "";
+                public string shape { get; set; } = "";
+                public string ordinal { get; set; } = "";
+                public string typeInfo { get; set; } = "";
+                public string _column { get; set; } = "";
+                public string _path { get; set; } = "";
+            }
+
+            public sealed class Doc
+            {
+                public string path { get; set; } = "";
+                public string shape { get; set; } = "";
+                public string ordinal { get; set; } = "";
+                public string typeInfo { get; set; } = "";
+                public string _column { get; set; } = "";
+                public string _path { get; set; } = "";
+                public string Payload_Shop_DocJsonColumn_2 { get; set; } = "";
+                public Nested Child { get; set; } = new();
+            }
+
+            public sealed class Item
+            {
+                private Guid _id;
+                private Doc _payload = new();
+                private string _payload_Shop_DocJsonColumn = "";
+            }
+
+            [JsonSerializable(typeof(Doc))]
+            public sealed partial class Ctx : JsonSerializerContext;
+
+            public sealed class ItemMapping : ClassMapping<Item>
+            {
+                public ItemMapping()
+                {
+                    Table("items");
+                    Id<Guid>("_id");
+                    Field<Doc>("_payload").AsJsonb(Ctx.Default.Doc);
+                    Field<string>("_payload_Shop_DocJsonColumn");
+                }
+            }
+            """;
+
+        var (validRun, validOutput) = RunSingle(
+            validSource,
+            ContextStub("Shop", "Ctx", ("Doc", "Doc"))
+        );
+
+        await Assert.That(BlockingIds(validRun)).IsEmpty();
+        await Assert.That(CompilerErrors(validOutput)).IsEmpty();
+
+        var columns = ColumnsOf(validRun, "ItemMapping.Columns.g.cs");
+
+        await Assert.That(columns).Contains("public sealed class Payload_Shop_DocJsonColumn_3");
+
+        const string invalidSource = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public sealed class BadDoc
+            {
+                public string __column { get; set; } = "";
+                public string __path { get; set; } = "";
+            }
+
+            public sealed class Item { private Guid _id; private BadDoc _doc = new(); }
+
+            [JsonSerializable(typeof(BadDoc))]
+            public sealed partial class Ctx : JsonSerializerContext;
+
+            public sealed class ItemMapping : ClassMapping<Item>
+            {
+                public ItemMapping()
+                {
+                    Table("items");
+                    Id<Guid>("_id");
+                    Field<BadDoc>("_doc").AsJsonb(Ctx.Default.BadDoc);
+                }
+            }
+            """;
+
+        var (invalidRun, _) = RunSingle(
+            invalidSource,
+            ContextStub("Shop", "Ctx", ("BadDoc", "BadDoc"))
+        );
+
+        await Assert.That(Ids(invalidRun).Count(id => id == "TORP0214")).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task NonObjectRootTypesAndVersionOrJsonDocumentEmitOpaqueWithTorp0218AndNoFakeMembers()
+    {
+        const string source = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Text.Json;
+            using System.Text.Json.Nodes;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public interface IDoc { string Name { get; } }
+
+            public sealed class Holder
+            {
+                public Version? AppVersion { get; set; }
+                public JsonDocument? RawDoc { get; set; }
+                public string Label { get; set; } = "";
+            }
+
+            public sealed class Item
+            {
+                private Guid _id;
+                private JsonElement _elem;
+                private JsonDocument? _jdoc;
+                private JsonNode? _node;
+                private Uri? _uri;
+                private Version? _ver;
+                private IDoc? _iface;
+                private Holder _holder = new();
+            }
+
+            [JsonSerializable(typeof(JsonElement))]
+            [JsonSerializable(typeof(JsonDocument))]
+            [JsonSerializable(typeof(JsonNode))]
+            [JsonSerializable(typeof(Uri))]
+            [JsonSerializable(typeof(Version))]
+            [JsonSerializable(typeof(IDoc))]
+            [JsonSerializable(typeof(Holder))]
+            public sealed partial class Ctx : JsonSerializerContext;
+
+            public sealed class ItemMapping : ClassMapping<Item>
+            {
+                public ItemMapping()
+                {
+                    Table("items");
+                    Id<Guid>("_id");
+                    Field<JsonElement>("_elem").AsJsonb(Ctx.Default.JsonElement);
+                    Field<JsonDocument?>("_jdoc").AsJsonb(Ctx.Default.JsonDocument);
+                    Field<JsonNode?>("_node").AsJsonb(Ctx.Default.JsonNode);
+                    Field<Uri?>("_uri").AsJsonb(Ctx.Default.Uri);
+                    Field<Version?>("_ver").AsJsonb(Ctx.Default.Version);
+                    Field<IDoc?>("_iface").AsJsonb(Ctx.Default.IDoc);
+                    Field<Holder>("_holder").AsJsonb(Ctx.Default.Holder);
+                }
+            }
+            """;
+
+        var (run, output) = RunSingle(
+            source,
+            ContextStub(
+                "Shop",
+                "Ctx",
+                ("JsonElement", "JsonElement"),
+                ("JsonDocument", "JsonDocument"),
+                ("System.Text.Json.Nodes.JsonNode", "JsonNode"),
+                ("Uri", "Uri"),
+                ("Version", "Version"),
+                ("IDoc", "IDoc"),
+                ("Holder", "Holder")
+            )
+        );
+
+        await Assert.That(BlockingIds(run)).IsEmpty();
+        await Assert.That(CompilerErrors(output)).IsEmpty();
+        await AssertAllNonBlockingInfo(run, "TORP0218");
+        await Assert.That(Ids(run).Count(id => id == "TORP0218")).IsEqualTo(8);
+
+        var columns = ColumnsOf(run, "ItemMapping.Columns.g.cs");
+
+        await Assert.That(columns).DoesNotContain("ValueKind");
+        await Assert.That(columns).DoesNotContain("Major");
+        await Assert.That(columns).DoesNotContain("Scheme");
+        await Assert.That(columns).DoesNotContain("RootElement");
+        await Assert.That(columns).DoesNotContain("Options");
+        await Assert.That(columns).DoesNotContain("AppVersion");
+        await Assert.That(columns).DoesNotContain("RawDoc");
+        await Assert.That(columns).Contains("Label");
+    }
+
+    [Test]
+    public async Task CustomJsonConverterAttributeSubclassAndInvalidConverterArgAreHandled()
+    {
+        const string source = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Text.Json;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public sealed class CustomAttr : JsonConverterAttribute
+            {
+                public override JsonConverter? CreateConverter(Type typeToConvert) => null;
+            }
+
+            [CustomAttr]
+            public sealed class ConvertedRoot { public string Secret { get; set; } = ""; }
+
+            public sealed class Box { public string Inner { get; set; } = ""; }
+
+            public sealed class Doc
+            {
+                [CustomAttr]
+                public Box CustomBox { get; set; } = new();
+                public string Kept { get; set; } = "";
+            }
+
+            public sealed class Item
+            {
+                private Guid _id;
+                private ConvertedRoot _root = new();
+                private Doc _doc = new();
+            }
+
+            [JsonSerializable(typeof(ConvertedRoot))]
+            [JsonSerializable(typeof(Doc))]
+            public sealed partial class Ctx : JsonSerializerContext;
+
+            public sealed class ItemMapping : ClassMapping<Item>
+            {
+                public ItemMapping()
+                {
+                    Table("items");
+                    Id<Guid>("_id");
+                    Field<ConvertedRoot>("_root").AsJsonb(Ctx.Default.ConvertedRoot);
+                    Field<Doc>("_doc").AsJsonb(Ctx.Default.Doc);
+                }
+            }
+            """;
+
+        var (run, output) = RunSingle(
+            source,
+            ContextStub("Shop", "Ctx", ("ConvertedRoot", "ConvertedRoot"), ("Doc", "Doc"))
+        );
+
+        await Assert.That(BlockingIds(run)).IsEmpty();
+        await Assert.That(CompilerErrors(output)).IsEmpty();
+        await AssertAllNonBlockingInfo(run, "TORP0210");
+        await Assert.That(Ids(run).Count(id => id == "TORP0210")).IsEqualTo(2);
+
+        var columns = ColumnsOf(run, "ItemMapping.Columns.g.cs");
+
+        await Assert.That(columns).DoesNotContain("Secret");
+        await Assert.That(columns).DoesNotContain("CustomBox");
+        await Assert.That(columns).Contains("Kept");
+
+        const string brokenConverterSource = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public sealed class BrokenDoc
+            {
+                [JsonConverter(typeof(MissingConverterType))]
+                public string Bad { get; set; } = "";
+            }
+
+            public sealed class Item { private Guid _id; private BrokenDoc _doc = new(); }
+
+            [JsonSerializable(typeof(BrokenDoc))]
+            public sealed partial class Ctx : JsonSerializerContext;
+
+            public sealed class ItemMapping : ClassMapping<Item>
+            {
+                public ItemMapping()
+                {
+                    Table("items");
+                    Id<Guid>("_id");
+                    Field<BrokenDoc>("_doc").AsJsonb(Ctx.Default.BrokenDoc);
+                }
+            }
+            """;
+
+        var (brokenRun, _) = RunSingle(
+            brokenConverterSource,
+            ContextStub("Shop", "Ctx", ("BrokenDoc", "BrokenDoc"))
+        );
+
+        await Assert.That(Ids(brokenRun)).DoesNotContain("CS8785");
+        await Assert.That(Ids(brokenRun)).Contains("TORP0213");
+    }
+
+    [Test]
+    public async Task InheritedJsonAttributesOnOverriddenPropertiesArePreserved()
+    {
+        const string source = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Text.Json;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public sealed class CustomBox { public int X { get; set; } }
+            public sealed class CustomBoxConverter : JsonConverter<CustomBox>
+            {
+                public override CustomBox Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o) => new();
+                public override void Write(Utf8JsonWriter w, CustomBox v, JsonSerializerOptions o) { }
+            }
+
+            public class BaseDoc
+            {
+                [JsonPropertyName("wire_title")]
+                public virtual string Title { get; set; } = "";
+
+                [JsonIgnore]
+                public virtual string Hidden { get; set; } = "";
+
+                [JsonConverter(typeof(CustomBoxConverter))]
+                public virtual CustomBox Box { get; set; } = new();
+            }
+
+            public sealed class DerivedDoc : BaseDoc
+            {
+                public override string Title { get; set; } = "";
+                public override string Hidden { get; set; } = "";
+                public override CustomBox Box { get; set; } = new();
+            }
+
+            public sealed class Item { private Guid _id; private DerivedDoc _doc = new(); }
+
+            [JsonSerializable(typeof(DerivedDoc))]
+            public sealed partial class Ctx : JsonSerializerContext;
+
+            public sealed class ItemMapping : ClassMapping<Item>
+            {
+                public ItemMapping()
+                {
+                    Table("items");
+                    Id<Guid>("_id");
+                    Field<DerivedDoc>("_doc").AsJsonb(Ctx.Default.DerivedDoc);
+                }
+            }
+            """;
+
+        var (run, output) = RunSingle(
+            source,
+            ContextStub("Shop", "Ctx", ("DerivedDoc", "DerivedDoc"))
+        );
+
+        await Assert.That(BlockingIds(run)).IsEmpty();
+        await Assert.That(CompilerErrors(output)).IsEmpty();
+        await AssertAllNonBlockingInfo(run, "TORP0210");
+
+        var columns = ColumnsOf(run, "ItemMapping.Columns.g.cs");
+
+        await Assert.That(columns).Contains("[\"wire_title\"]");
+        await Assert.That(columns).DoesNotContain("Hidden");
+        await Assert.That(columns).DoesNotContain("Box");
+    }
+
+    [Test]
+    public async Task IgnoreReadOnlyPropertiesAndFieldsAreHonored()
+    {
+        const string source = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public sealed class Doc
+            {
+                public string Writable { get; set; } = "";
+                public string InitOnly { get; init; } = "";
+                public string Computed => Writable;
+                public string NonPublicSetter { get; private set; } = "";
+                [JsonInclude]
+                public string IncludedPrivateSetter { get; private set; } = "";
+                public string MutableField = "";
+                public readonly string ReadOnlyField = "";
+            }
+
+            public sealed class Item { private Guid _id; private Doc _doc = new(); }
+
+            [JsonSourceGenerationOptions(
+                IncludeFields = true,
+                IgnoreReadOnlyProperties = true,
+                IgnoreReadOnlyFields = true
+            )]
+            [JsonSerializable(typeof(Doc))]
+            public sealed partial class Ctx : JsonSerializerContext;
+
+            public sealed class ItemMapping : ClassMapping<Item>
+            {
+                public ItemMapping()
+                {
+                    Table("items");
+                    Id<Guid>("_id");
+                    Field<Doc>("_doc").AsJsonb(Ctx.Default.Doc);
+                }
+            }
+            """;
+
+        var (run, output) = RunSingle(source, ContextStub("Shop", "Ctx", ("Doc", "Doc")));
+
+        await Assert.That(BlockingIds(run)).IsEmpty();
+        await Assert.That(CompilerErrors(output)).IsEmpty();
+
+        var columns = ColumnsOf(run, "ItemMapping.Columns.g.cs");
+
+        await Assert.That(columns).Contains("Writable");
+        await Assert.That(columns).Contains("InitOnly");
+        await Assert.That(columns).Contains("IncludedPrivateSetter");
+        await Assert.That(columns).Contains("MutableField");
+        await Assert.That(columns).DoesNotContain("Computed");
+        await Assert.That(columns).DoesNotContain("NonPublicSetter");
+        await Assert.That(columns).DoesNotContain("ReadOnlyField");
+    }
+
+    [Test]
+    public async Task UninferableStringDictionariesEmitJsonObjectColumnAndJsonObjectPath()
+    {
+        const string source = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Collections.Generic;
+            using System.Text.Json;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public sealed class Doc
+            {
+                public Dictionary<string, object> AnyMap { get; set; } = new();
+                public Dictionary<string, JsonElement> RawMap { get; set; } = new();
+            }
+
+            public sealed class Item
+            {
+                private Guid _id;
+                private Dictionary<string, object> _rootObj = new();
+                private Dictionary<string, JsonElement> _rootElem = new();
+                private Doc _doc = new();
+            }
+
+            [JsonSerializable(typeof(Dictionary<string, object>))]
+            [JsonSerializable(typeof(Dictionary<string, JsonElement>))]
+            [JsonSerializable(typeof(Doc))]
+            public sealed partial class Ctx : JsonSerializerContext;
+
+            public sealed class ItemMapping : ClassMapping<Item>
+            {
+                public ItemMapping()
+                {
+                    Table("items");
+                    Id<Guid>("_id");
+                    Field<Dictionary<string, object>>("_rootObj").AsJsonb(Ctx.Default.RootObj);
+                    Field<Dictionary<string, JsonElement>>("_rootElem").AsJsonb(Ctx.Default.RootElem);
+                    Field<Doc>("_doc").AsJsonb(Ctx.Default.Doc);
+                }
+            }
+            """;
+
+        var (run, output) = RunSingle(
+            source,
+            ContextStub(
+                "Shop",
+                "Ctx",
+                ("Dictionary<string, object>", "RootObj"),
+                ("Dictionary<string, JsonElement>", "RootElem"),
+                ("Doc", "Doc")
+            )
+        );
+
+        await Assert.That(BlockingIds(run)).IsEmpty();
+        await Assert.That(CompilerErrors(output)).IsEmpty();
+
+        var columns = ColumnsOf(run, "ItemMapping.Columns.g.cs");
+
+        await Assert
+            .That(columns)
+            .Contains(
+                "JsonObjectColumn<global::Shop.Item, global::System.Collections.Generic.Dictionary<string, object>> RootObj"
+            );
+
+        await Assert
+            .That(columns)
+            .Contains(
+                "JsonObjectColumn<global::Shop.Item, global::System.Collections.Generic.Dictionary<string, global::System.Text.Json.JsonElement>> RootElem"
+            );
+
+        await Assert
+            .That(columns)
+            .Contains(
+                "public readonly global::Torpor.Sessions.Queries.Criteria.JsonObjectPath<global::Shop.Item> AnyMap;"
+            );
+
+        await Assert
+            .That(columns)
+            .Contains(
+                "public readonly global::Torpor.Sessions.Queries.Criteria.JsonObjectPath<global::Shop.Item> RawMap;"
+            );
+    }
+
+    [Test]
+    public async Task ShadowedMemberDuplicateWireNameReportsContainingTypes()
+    {
+        const string source = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public class BaseDoc { public string Name { get; set; } = ""; }
+            public sealed class Doc : BaseDoc { public new string Name { get; set; } = ""; }
+            public sealed class Item { private Guid _id; private Doc _doc = new(); }
+
+            [JsonSerializable(typeof(Doc))]
+            public sealed partial class Ctx : JsonSerializerContext;
+
+            public sealed class ItemMapping : ClassMapping<Item>
+            {
+                public ItemMapping()
+                {
+                    Table("items");
+                    Id<Guid>("_id");
+                    Field<Doc>("_doc").AsJsonb(Ctx.Default.Doc);
+                }
+            }
+            """;
+
+        var (run, _) = RunSingle(source, ContextStub("Shop", "Ctx", ("Doc", "Doc")));
+
+        var message = run
+            .Diagnostics.Single(d => d.Id == "TORP0215")
+            .GetMessage(CultureInfo.InvariantCulture);
+
+        await Assert.That(message).Contains("between Shop.Doc.Name and Shop.BaseDoc.Name");
+    }
+
+    [Test]
+    public async Task OutOfRangeIgnoreConditionAndMismatchedStringEnumConverterReportExpectedDiagnostics()
+    {
+        const string source = """
+            #pragma warning disable CS0169, CS0414, CS0649
+
+            using System;
+            using System.Text.Json.Serialization;
+            using Torpor.Mapping;
+
+            namespace Shop;
+
+            public enum Color { Red, Blue }
+            public enum Shape { Circle, Square }
+
+            public sealed class Doc
+            {
+                [JsonIgnore(Condition = (JsonIgnoreCondition)99)]
+                public string BadIgnore { get; set; } = "";
+
+                [JsonConverter(typeof(JsonStringEnumConverter<Shape>))]
+                public Color Mismatched { get; set; }
+            }
+
+            public sealed class Item { private Guid _id; private Doc _doc = new(); }
+
+            [JsonSourceGenerationOptions(DefaultIgnoreCondition = (JsonIgnoreCondition)99)]
+            [JsonSerializable(typeof(Doc))]
+            public sealed partial class Ctx : JsonSerializerContext;
+
+            public sealed class ItemMapping : ClassMapping<Item>
+            {
+                public ItemMapping()
+                {
+                    Table("items");
+                    Id<Guid>("_id");
+                    Field<Doc>("_doc").AsJsonb(Ctx.Default.Doc);
+                }
+            }
+            """;
+
+        var (run, _) = RunSingle(source, ContextStub("Shop", "Ctx", ("Doc", "Doc")));
+
+        await Assert.That(Ids(run).Count(id => id == "TORP0213")).IsEqualTo(2);
+        await AssertAllNonBlockingInfo(run, "TORP0216");
+        await Assert.That(Ids(run).Count(id => id == "TORP0216")).IsEqualTo(1);
     }
 
     private static async Task AssertAllNonBlockingInfo(GeneratorDriverRunResult run, string id)

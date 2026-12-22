@@ -192,8 +192,7 @@ internal sealed class JsonbStorageReader
             member.Expression,
             TypeDisplay.Qualified(document),
             document.IsValueType,
-            schema,
-            schema.AllExposedTypesArePublic
+            schema
         );
     }
 

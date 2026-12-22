@@ -22,7 +22,7 @@ public enum JsonbTier
     Platinum,
 }
 
-public sealed class JsonbCustomerInfo
+public sealed class JsonbCustomer
 {
     public string? Tier { get; set; }
 
@@ -31,7 +31,7 @@ public sealed class JsonbCustomerInfo
 
 public sealed class JsonbOrderPayload
 {
-    public JsonbCustomerInfo? Customer { get; set; }
+    public JsonbCustomer? Customer { get; set; }
 
     public int Attempts { get; set; }
 
@@ -71,16 +71,6 @@ public sealed class JsonbOrderPayload
 
 public sealed class JsonbCriteriaOrder
 {
-    public Guid Id { get; private set; }
-
-    public Guid Tenant { get; private set; }
-
-    public string Code { get; private set; } = "";
-
-    public JsonbOrderPayload? Payload { get; set; }
-
-    public Dictionary<string, string>? Meta { get; set; }
-
     private JsonbCriteriaOrder() { }
 
     public JsonbCriteriaOrder(
@@ -97,17 +87,27 @@ public sealed class JsonbCriteriaOrder
         Payload = payload;
         Meta = meta;
     }
+
+    public Guid Id { get; private set; }
+
+    public Guid Tenant { get; private set; }
+
+    public string Code { get; private set; } = "";
+
+    public JsonbOrderPayload? Payload { get; set; }
+
+    public Dictionary<string, string>? Meta { get; set; }
 }
 
 public sealed class JsonbDirtyOrder
 {
+    private JsonbDirtyOrder() { }
+
     public Guid Id { get; private set; }
 
     public Guid Tenant { get; private set; }
 
     public JsonbOrderPayload? Payload { get; set; }
-
-    private JsonbDirtyOrder() { }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
@@ -123,8 +123,10 @@ public sealed class JsonbCriteriaOrderMapping : ClassMapping<JsonbCriteriaOrder>
         Id<Guid>("<Id>k__BackingField");
         TenantId(order => order.Tenant);
         Property(order => order.Code);
+
         Property(order => order.Payload)
             .AsJsonb(JsonbCriteriaJsonContext.Default.JsonbOrderPayload);
+
         Property(order => order.Meta)
             .AsJsonb(JsonbCriteriaJsonContext.Default.DictionaryStringString);
     }
@@ -137,6 +139,7 @@ public sealed class JsonbDirtyOrderMapping : ClassMapping<JsonbDirtyOrder>
         Table("jsonb_dirty_orders");
         Id<Guid>("<Id>k__BackingField");
         TenantId(order => order.Tenant);
+
         Property(order => order.Payload)
             .AsJsonb(JsonbCriteriaJsonContext.Default.JsonbOrderPayload);
     }

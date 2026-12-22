@@ -43,6 +43,8 @@ internal static class GeneratedNameConflicts
         "Generated",
         "Shape",
         "Ordinal",
+        "__column",
+        "__path",
         nameof(Equals),
         nameof(GetHashCode),
         nameof(GetType),
@@ -97,12 +99,13 @@ internal static class GeneratedNameConflicts
         HashSet<string> usedClassNames,
         string columnName,
         string clrTypeIdentity,
-        bool isRoot
+        bool isRoot,
+        ISet<string>? forbiddenNames = null
     )
     {
         var baseName = JsonDescriptorBaseClassName(columnName, clrTypeIdentity, isRoot);
 
-        if (usedClassNames.Add(baseName))
+        if (!(forbiddenNames?.Contains(baseName) ?? false) && usedClassNames.Add(baseName))
         {
             return baseName;
         }
@@ -111,7 +114,7 @@ internal static class GeneratedNameConflicts
         {
             var candidate = $"{baseName}_{suffix}";
 
-            if (usedClassNames.Add(candidate))
+            if (!(forbiddenNames?.Contains(candidate) ?? false) && usedClassNames.Add(candidate))
             {
                 return candidate;
             }

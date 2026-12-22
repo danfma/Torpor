@@ -70,7 +70,7 @@ public sealed class JsonDictionaryColumn<TEntity, TDocument, TEntry>
     {
         JsonPathGuard.ValidateScalarKey(key, nameof(key));
 
-        return _entryFactory(Shape, Ordinal, [key]);
+        return JsonPathGuard.InvokeEntryFactory(_entryFactory, Shape, Ordinal, [key]);
     }
 
     /// <summary>Creates dictionary-root metadata for generated mappings only.</summary>
