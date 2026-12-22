@@ -78,12 +78,16 @@ public class JsonbCriteriaBenchmarks
                 CREATE INDEX ix_jcb_payload_gin ON jsonb_criteria_bench USING gin (payload jsonb_ops);
                 CREATE INDEX ix_jcb_tier ON jsonb_criteria_bench ((payload->'customer'->>'tier'));
                 CREATE INDEX ix_jcb_attempts ON jsonb_criteria_bench (((payload->>'attempts')::integer));
-                VACUUM ANALYZE jsonb_criteria_bench;
                 """
             )
         )
         {
             idx.ExecuteNonQuery();
+        }
+
+        using (var vacuum = _dataSource.CreateCommand("VACUUM ANALYZE jsonb_criteria_bench;"))
+        {
+            vacuum.ExecuteNonQuery();
         }
 
         _sessions = SessionFactory.Create(NpgsqlProvider.Create(_dataSource), TorporMappings.AddTo);
