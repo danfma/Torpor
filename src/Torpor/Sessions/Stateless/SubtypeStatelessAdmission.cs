@@ -18,12 +18,6 @@ internal sealed class SubtypeStatelessAdmission<TRoot, TSub>(StatelessWrites<TRo
 
     public PendingWrite Begin(WriteKind kind, TSub entity) => root.Begin(kind, entity);
 
-    // The count is read from the caller's collection: widened to TRoot it would no longer report one.
     public bool TryBeginMany(WriteKind kind, IEnumerable<TSub> entities, out PendingWrite first) =>
-        root.TryBeginCounted(
-            kind,
-            entities,
-            StatelessWrites<TSub>.ReportedCountOf(entities),
-            out first
-        );
+        root.TryBeginFrom(kind, entities, out first);
 }

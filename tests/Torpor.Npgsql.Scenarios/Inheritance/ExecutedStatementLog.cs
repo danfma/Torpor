@@ -12,8 +12,6 @@ internal sealed class ExecutedStatementLog : ILoggerFactory, ILogger
 {
     private readonly ConcurrentQueue<string> _commands = new();
 
-    public IReadOnlyList<string> Commands => [.. _commands];
-
     public int ColumnArrayUpdates =>
         _commands.Count(command => command.Contains("unnest(", StringComparison.Ordinal));
 

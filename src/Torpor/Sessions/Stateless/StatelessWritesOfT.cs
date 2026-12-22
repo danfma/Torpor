@@ -43,28 +43,64 @@ internal abstract class StatelessWrites<TEntity> : StatelessWrites, IStatelessAd
         WriteKind kind,
         IEnumerable<TEntity> entities,
         out PendingWrite first
-    ) => TryBeginCounted(kind, entities, ReportedCountOf(entities), out first);
+    ) => TryBeginFrom(kind, entities, out first);
 
     /// <summary>
-    /// <see cref="TryBeginMany"/> with the count the caller's collection reports already read, so an
-    /// admission that widens the element type keeps the count of the collection it was given.
+    /// <see cref="TryBeginMany"/> for a collection of this type or of one derived from it: the
+    /// operation is refused before the caller's <c>Count</c> is read, and the count is that of the
+    /// collection as given, which widened to <typeparamref name="TEntity"/> would report none.
+    /// </summary>
+    /// <typeparam name="TElement">The element type of the caller's sequence.</typeparam>
+    /// <param name="kind">An insert, an update or a delete.</param>
+    /// <param name="entities">The entities.</param>
+    /// <param name="first">The first write of the call when non-empty.</param>
+    /// <returns><see langword="true"/> when at least one entity was admitted; <see langword="false"/> when empty.</returns>
+    public bool TryBeginFrom<TElement>(
+        WriteKind kind,
+        IEnumerable<TElement> entities,
+        out PendingWrite first
+    )
+        where TElement : class, TEntity
+    {
+        var operation = Refuse(kind);
+
+        return TryBeginCounted(
+            kind,
+            operation,
+            entities,
+            StatelessWrites<TElement>.ReportedCountOf(entities),
+            out first
+        );
+    }
+
+    /// <summary>
+    /// What the type refuses for a kind of write whatever the entity (usage errors, before any SQL),
+    /// and the tenant operation the write is verified for.
     /// </summary>
     /// <param name="kind">An insert, an update or a delete.</param>
+    /// <returns>The tenant operation.</returns>
+    protected abstract string Refuse(WriteKind kind);
+
+    /// <summary>
+    /// Admits the entities of a multiple call that was not refused, with the count the caller's
+    /// collection reports already read.
+    /// </summary>
+    /// <param name="kind">An insert, an update or a delete.</param>
+    /// <param name="operation">The tenant operation <see cref="Refuse"/> gave.</param>
     /// <param name="entities">The entities.</param>
     /// <param name="reportedCount">The count the collection reported, or <see langword="null"/> for an uncounted sequence.</param>
     /// <param name="first">The first write of the call when non-empty.</param>
     /// <returns><see langword="true"/> when at least one entity was admitted; <see langword="false"/> when empty.</returns>
-    public abstract bool TryBeginCounted(
+    protected abstract bool TryBeginCounted(
         WriteKind kind,
+        string operation,
         IEnumerable<TEntity> entities,
         int? reportedCount,
         out PendingWrite first
     );
 
-    /// <summary>Reads the count a counted collection reports.</summary>
-    /// <param name="entities">The caller's sequence.</param>
-    /// <returns>The count, or <see langword="null"/> for a sequence that reports none.</returns>
-    public static int? ReportedCountOf(IEnumerable<TEntity> entities) =>
+    // The count a counted collection reports, or null for a sequence that reports none.
+    private static int? ReportedCountOf(IEnumerable<TEntity> entities) =>
         entities switch
         {
             ICollection<TEntity> collection => collection.Count,

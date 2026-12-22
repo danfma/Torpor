@@ -132,9 +132,9 @@ internal sealed class StatelessSession
     /// of the session and its write sources (see <see cref="StatelessWrites.IsIdle"/>).
     /// </summary>
     /// <typeparam name="TEntity">The entity type.</typeparam>
-    /// <returns>The source.</returns>
-    internal StatelessWrites<TEntity> WritesOf<TEntity>()
-        where TEntity : class => (StatelessWrites<TEntity>)_writes.For<TEntity>();
+    /// <returns>The source that writes the type: for a subclass, the one of its hierarchy's root.</returns>
+    internal StatelessWrites WritesOf<TEntity>()
+        where TEntity : class => _writes.For<TEntity>().Target;
 
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
@@ -184,6 +184,7 @@ internal sealed class StatelessSession
         where TEntity : class
     {
         ThrowIfUnusable();
+
         var reader = Readers.ForCriteria<TEntity>();
 
         return new StatelessCriteria<TEntity>(

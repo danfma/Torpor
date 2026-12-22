@@ -35,12 +35,6 @@ internal abstract class StatelessWrites : WriteSource, IStatelessAdmission
     /// <summary>Gets the kind of every write of the current call.</summary>
     public WriteKind Kind => _kind;
 
-    /// <summary>
-    /// Gets whether the call's writes run different statement texts that must commit together, so the
-    /// call runs as inside a transaction (ADR-0034, §3.4: a mixed-subtype insert).
-    /// </summary>
-    public virtual bool NeedsTransaction => false;
-
     /// <summary>Gets the write of an element of the current call.</summary>
     /// <param name="index">The element's position in the call, from zero.</param>
     /// <returns>The write.</returns>

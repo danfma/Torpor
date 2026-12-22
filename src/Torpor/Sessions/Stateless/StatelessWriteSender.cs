@@ -159,23 +159,25 @@ internal sealed class StatelessWriteSender : IWriteTarget
 
         try
         {
-            if (TryTypeBuckets(source, out var bucketBinder, out var buckets))
+            var strategy = StrategyOf(source);
+
+            if (strategy.Buckets is { } buckets)
             {
                 TypeBucketedUpdateExecution.Execute(
                     this,
                     _writeExecutions,
                     _dataSource,
-                    bucketBinder,
+                    strategy.ArrayBinder!,
                     buckets
                 );
             }
             else if (
-                !TryColumnArrayUpdate(source, out var arrayBinder, out var arraySource)
+                strategy.Columns is not { } columns
                 || !ColumnArrayUpdateExecution.TryExecute(
                     this,
                     _dataSource,
-                    arrayBinder,
-                    arraySource
+                    strategy.ArrayBinder!,
+                    columns
                 )
             )
             {
@@ -225,23 +227,31 @@ internal sealed class StatelessWriteSender : IWriteTarget
 
         try
         {
-            if (TryTypeBuckets(source, out var bucketBinder, out var buckets))
+            var strategy = StrategyOf(source);
+
+            if (strategy.Buckets is { } buckets)
             {
                 await TypeBucketedUpdateExecution
                     .ExecuteAsync(
                         this,
                         _writeExecutions,
                         _dataSource,
-                        bucketBinder,
+                        strategy.ArrayBinder!,
                         buckets,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
             }
             else if (
-                !TryColumnArrayUpdate(source, out var arrayBinder, out var arraySource)
+                strategy.Columns is not { } columns
                 || !await ColumnArrayUpdateExecution
-                    .TryExecuteAsync(this, _dataSource, arrayBinder, arraySource, cancellationToken)
+                    .TryExecuteAsync(
+                        this,
+                        _dataSource,
+                        strategy.ArrayBinder!,
+                        columns,
+                        cancellationToken
+                    )
                     .ConfigureAwait(false)
             )
             {
@@ -292,65 +302,41 @@ internal sealed class StatelessWriteSender : IWriteTarget
         }
     }
 
-    private bool TryColumnArrayUpdate(
-        StatelessWrites source,
-        out IColumnArrayBinder arrayBinder,
-        out IColumnArrayUpdateSource arraySource
-    )
+    // Only an update can go as column arrays, when batching is on and the driver can bind them. A
+    // call of several concrete types cannot be one column-array statement, so it is updated one
+    // bucket per type (ADR-0034, §3.4). Whatever is left is written element by element.
+    private SendStrategy StrategyOf(StatelessWrites source)
     {
         if (
-            _batchesEnabled
-            && source.Kind == WriteKind.Update
-            && source.Count >= 2
-            && _binder is IColumnArrayBinder supported
-            && source is IColumnArrayUpdateSource candidate
-            && candidate.CanExecuteColumnArrayUpdate(_dataSource)
+            !_batchesEnabled
+            || source.Kind != WriteKind.Update
+            || _binder is not IColumnArrayBinder arrayBinder
         )
         {
-            arrayBinder = supported;
-            arraySource = candidate;
-
-            return true;
+            return default;
         }
 
-        arrayBinder = null!;
-        arraySource = null!;
+        if (source is ITypeBucketedSource buckets && buckets.CanUpdateByType(_dataSource))
+        {
+            return new(arrayBinder, buckets, Columns: null);
+        }
 
-        return false;
-    }
-
-    // A batch of several concrete types cannot be one column-array statement, so it is updated one
-    // bucket per type (ADR-0034, §3.4) when the driver can bind column arrays at all.
-    private bool TryTypeBuckets(
-        StatelessWrites source,
-        out IColumnArrayBinder arrayBinder,
-        out ITypeBucketedSource buckets
-    )
-    {
         if (
-            _batchesEnabled
-            && source.Kind == WriteKind.Update
-            && _binder is IColumnArrayBinder supported
-            && source is ITypeBucketedSource candidate
-            && candidate.CanUpdateByType(_dataSource)
+            source.Count >= 2
+            && source is IColumnArrayUpdateSource columns
+            && columns.CanExecuteColumnArrayUpdate(_dataSource)
         )
         {
-            arrayBinder = supported;
-            buckets = candidate;
-
-            return true;
+            return new(arrayBinder, Buckets: null, columns);
         }
 
-        arrayBinder = null!;
-        buckets = null!;
-
-        return false;
+        return default;
     }
 
     private FlushProfile ProfileOf(StatelessWrites source) =>
         new(
             Several: source.Count > 1,
-            InTransaction: _transactions.Current is not null || source.NeedsTransaction,
+            InTransaction: _transactions.Current is not null,
             HasCheckedWrite: source.Kind.ChecksRows(),
             ReadsVersions: source.ReturnsVersion(source.Kind)
         );
@@ -385,4 +371,12 @@ internal sealed class StatelessWriteSender : IWriteTarget
             _autocommit.DiscardApplied();
         }
     }
+
+    // How one call is sent: by type buckets, as one column-array statement, or (both null) element by
+    // element. The binder is set whenever one of the others is.
+    private readonly record struct SendStrategy(
+        IColumnArrayBinder? ArrayBinder,
+        ITypeBucketedSource? Buckets,
+        IColumnArrayUpdateSource? Columns
+    );
 }

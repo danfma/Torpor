@@ -20,7 +20,11 @@ internal interface ITypeBucketedSource
     /// <summary>Groups the elements of the current call by concrete type; disposed once the call is sent.</summary>
     TypeBuckets PartitionByType();
 
-    /// <summary>Builds and records telemetry for the stale-object exception of an element of the call.</summary>
-    /// <param name="index">The element's position in the call.</param>
-    Exception StaleAt(int index);
+    /// <summary>
+    /// Builds and records telemetry for the stale-object exception of an element of the call. A
+    /// bucket's own stale exception records none: its telemetry is deferred to this method, which is
+    /// called once, for the lowest stale position, after every bucket ran.
+    /// </summary>
+    /// <param name="position">The element's position in the call, not in a bucket.</param>
+    Exception StaleAtCallPosition(int position);
 }

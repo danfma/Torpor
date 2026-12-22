@@ -157,15 +157,14 @@ internal class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership
     }
 
     /// <inheritdoc />
-    public override bool TryBeginCounted(
+    protected override bool TryBeginCounted(
         WriteKind kind,
+        string operation,
         IEnumerable<TEntity> entities,
         int? reportedCount,
         out PendingWrite first
     )
     {
-        var operation = Refuse(kind);
-
         try
         {
             var count = reportedCount is { } reported
@@ -353,14 +352,7 @@ internal class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership
     protected virtual void AdmitType(WriteKind kind, TEntity entity, int index) { }
 
     /// <inheritdoc />
-    protected override ColumnSet ChangesOf(WriteKind kind) =>
-        kind == WriteKind.Update ? _updatable : default;
-
-    /// <summary>
-    /// What the type refuses for a kind of write whatever the entity (usage errors, before any SQL),
-    /// and the tenant operation the write is verified for.
-    /// </summary>
-    private string Refuse(WriteKind kind) =>
+    protected override string Refuse(WriteKind kind) =>
         kind switch
         {
             WriteKind.Insert => RefuseInsert(),
@@ -372,6 +364,10 @@ internal class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership
                 "A stateless session inserts, updates and deletes."
             ),
         };
+
+    /// <inheritdoc />
+    protected override ColumnSet ChangesOf(WriteKind kind) =>
+        kind == WriteKind.Update ? _updatable : default;
 
     private string RefuseInsert()
     {

@@ -36,8 +36,6 @@ internal sealed partial class HierarchyStatelessWrites<
 
     public override bool IsIdle => _tags is null && !_severalTypes && base.IsIdle;
 
-    public override bool NeedsTransaction => Kind == WriteKind.Insert && _severalTypes;
-
     public override bool CanExecuteColumnArrayUpdate(DbDataSource dataSource) =>
         !_severalTypes && CanExecuteColumnArrayUpdate(dataSource, _firstTag);
 
@@ -74,6 +72,8 @@ internal sealed partial class HierarchyStatelessWrites<
     }
 
     public TypeBuckets PartitionByType() => new Buckets(this);
+
+    public Exception StaleAtCallPosition(int position) => StaleAt(position);
 
     public override void Release()
     {

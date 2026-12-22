@@ -283,7 +283,7 @@ public sealed class TphStatelessTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AMixedInsertRunsInOneTransactionWithEachTypesColumns(SessionApi api)
+    public async Task AMixedInsertWritesEachTypesColumns(SessionApi api)
     {
         var world = new StatelessWorld(batching: WriteBatching.Atomic);
         Payment[] batch = [Card(), Wire()];
@@ -295,7 +295,6 @@ public sealed class TphStatelessTests
         await Assert.That(world.Texts[0]).Contains("last_four");
         await Assert.That(world.Texts[0]).DoesNotContain("iban");
         await Assert.That(world.Texts[1]).Contains("iban");
-        await Assert.That(world.Driver.Commits).IsEqualTo(1);
     }
 
     [Test]

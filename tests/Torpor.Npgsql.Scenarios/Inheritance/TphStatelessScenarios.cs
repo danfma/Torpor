@@ -65,6 +65,27 @@ public abstract class TphStatelessScenarios(ScenarioDatabase database)
         await Assert.That(log.ColumnArrayUpdates).IsEqualTo(arrays ? 2 : 0);
     }
 
+    // An atomic batch has no transaction around it: PostgreSQL alone undoes the first insert.
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AMixedInsertThatFailsOnItsSecondStatementStoresNothing(SessionApi api)
+    {
+        await using var dataSource = await OpenAsync(arrays: true);
+        var checking = new CheckingAccount(Guid.NewGuid(), "duplicated", 10);
+        Account[] batch = [checking, new SavingsAccount(checking.Id, "duplicated", 1m)];
+
+        await using var session = FactoryOf(dataSource).OpenStatelessSession();
+
+        var failure = await Assert
+            .That(async () => await session.InsertMultiple(api, batch))
+            .Throws<PostgresException>();
+
+        await Assert.That(failure!.SqlState).IsEqualTo(PostgresErrorCodes.UniqueViolation);
+        await Assert.That(await CountTitledAsync("duplicated", batch)).IsEqualTo(0);
+        await Assert.That(session.State).IsEqualTo(SessionState.Open);
+    }
+
     [Test]
     [MatrixDataSource]
     public async Task AStaleMixedBatchNamesTheLowestInputRowAndWritesNothing(
