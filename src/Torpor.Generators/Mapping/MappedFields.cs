@@ -67,7 +67,8 @@ internal static class MappedFields
         }
 
         var validated = ElementTableResolver.Validate(EquatableArray.From(resolved));
-        var propagated = HierarchyResolver.PropagateRejections([.. validated]);
+        var joined = ManyToManyResolver.Validate(validated, entities);
+        var propagated = HierarchyResolver.PropagateRejections([.. joined]);
         var fields = ImmutableHashSet.CreateBuilder<IFieldSymbol>(SymbolEqualityComparer.Default);
 
         for (var i = 0; i < reads.Count; i++)

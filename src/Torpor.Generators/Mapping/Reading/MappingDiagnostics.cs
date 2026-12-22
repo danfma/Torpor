@@ -3,7 +3,7 @@ using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Mapping.Reading;
 
-internal static class MappingDiagnostics
+internal static partial class MappingDiagnostics
 {
     private const string Category = "Torpor.Mapping";
 

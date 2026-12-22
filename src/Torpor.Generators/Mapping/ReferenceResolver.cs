@@ -222,6 +222,7 @@ internal static class ReferenceResolver
             map.Members,
             map.Collections,
             map.ElementCollections,
+            map.ManyToMany,
             map.CriteriaColumns,
             diagnostics
         );
@@ -244,6 +245,7 @@ internal static class ReferenceResolver
             chainMembers,
             chainCollections,
             default,
+            default,
             SubclassMap.CriteriaColumnsOf(chainMembers),
             diagnostics
         );
@@ -256,6 +258,7 @@ internal static class ReferenceResolver
         EquatableArray<MemberMap> members,
         EquatableArray<CollectionMap> collections,
         EquatableArray<ElementBagMap> elementCollections,
+        EquatableArray<ManyToManyMap> manyToMany,
         EquatableArray<CriteriaColumn> criteriaColumns,
         List<PipelineDiagnostic> diagnostics
     )
@@ -301,7 +304,8 @@ internal static class ReferenceResolver
             var conflict in GeneratedNameConflicts.Accessors(
                 members,
                 collections,
-                elementCollections
+                elementCollections,
+                manyToMany
             )
         )
         {

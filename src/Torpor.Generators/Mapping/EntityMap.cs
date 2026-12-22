@@ -41,7 +41,8 @@ internal sealed record EntityMap(
     EquatableArray<string> HierarchyColumnNames = default,
     EquatableArray<string> HierarchyUnlentColumns = default,
     EquatableArray<string> HierarchyReferences = default,
-    EquatableArray<ElementBagMap> ElementCollections = default
+    EquatableArray<ElementBagMap> ElementCollections = default,
+    EquatableArray<ManyToManyMap> ManyToMany = default
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
@@ -89,6 +90,7 @@ internal sealed record EntityMap(
         && EntityIsPublic
         && Collections.All(collection => collection.ChildIsPublic)
         && ElementCollections.All(collection => collection.ElementIsPublic)
+        && ManyToMany.All(collection => collection.TargetIsPublic)
         && LoadableReferences.All(member => member.Reference!.TargetIsPublic);
 
     /// <summary>
@@ -113,7 +115,7 @@ internal sealed record EntityMap(
 
     /// <summary>Whether the entity has anything the generated associations class describes: a reference or a collection (ADR-0017, ADR-0022, ADR-0036).</summary>
     public bool HasAssociations =>
-        LoadableReferences.Any() || HasCollections || HasElementCollections;
+        LoadableReferences.Any() || HasCollections || HasElementCollections || ManyToMany.Count > 0;
 
     /// <summary>The references an association descriptor can name: a key-only member has none (ADR-0022, Decision 3).</summary>
     public IEnumerable<MemberMap> LoadableReferences =>

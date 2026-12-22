@@ -34,6 +34,7 @@ internal sealed class PersistenceEmitter
     private readonly IReadOnlyList<MemberEmission> _members;
     private readonly List<ICollectionWriter> _collections;
     private readonly List<ElementCollectionMemberWriter> _elementCollections;
+    private readonly List<ICollectionWriter> _manyToMany;
     private readonly MemberEmission _identity;
     private readonly BoundColumn? _versionColumn;
     private readonly CodeWriter _code = new();
@@ -58,6 +59,11 @@ internal sealed class PersistenceEmitter
         _elementCollections = map
             .ElementCollections.OrderBy(bag => bag.Index)
             .Select(bag => new ElementCollectionMemberWriter(bag, map))
+            .ToList();
+
+        _manyToMany = map
+            .ManyToMany.OrderBy(collection => collection.Index)
+            .Select(collection => (ICollectionWriter)new ManyToManyMemberWriter(collection, map))
             .ToList();
 
         _identity = _members.Single(member => member.Map.IsIdentity);
@@ -348,7 +354,14 @@ internal sealed class PersistenceEmitter
         var collections = string.Join(", ", _collections.Select(writer => writer.Edge()));
         var elements = string.Join(", ", _elementCollections.Select(writer => writer.Edge()));
 
-        if (edges.Length == 0 && collections.Length == 0 && elements.Length == 0)
+        var joins = string.Join(", ", _manyToMany.Select(writer => writer.Edge()));
+
+        if (
+            edges.Length == 0
+            && collections.Length == 0
+            && elements.Length == 0
+            && joins.Length == 0
+        )
         {
             return;
         }
@@ -360,6 +373,16 @@ internal sealed class PersistenceEmitter
         );
 
         _code.Line($"    {TorporRuntime.EntityAssociations}.Create(");
+
+        if (joins.Length > 0)
+        {
+            _code.Line($"        new {TorporRuntime.ManyToOneEdge}[] {{ {edges} }},");
+            _code.Line($"        new {TorporRuntime.OneToManyEdge}[] {{ {collections} }},");
+            _code.Line($"        new {TorporRuntime.ElementCollectionEdge}[] {{ {elements} }},");
+            _code.Line($"        new {TorporRuntime.ManyToManyEdge}[] {{ {joins} }});");
+
+            return;
+        }
 
         if (collections.Length == 0 && elements.Length == 0)
         {
@@ -384,7 +407,10 @@ internal sealed class PersistenceEmitter
     private void WriteAssociations()
     {
         var associations =
-            AssociationWriters().Any() || _collections.Count > 0 || _elementCollections.Count > 0
+            AssociationWriters().Any()
+            || _collections.Count > 0
+            || _elementCollections.Count > 0
+            || _manyToMany.Count > 0
                 ? CachedAssociations
                 : $"{TorporRuntime.EntityAssociations}.None";
 
@@ -1174,6 +1200,9 @@ internal sealed class PersistenceEmitter
     /// entity the session refuses keeps all of its fields. An entity without collections writes
     /// nothing here.
     /// </summary>
+    private bool HasCollectionFields =>
+        _collections.Count > 0 || _elementCollections.Count > 0 || _manyToMany.Count > 0;
+
     private void WriteCollectionChecks()
     {
         foreach (var collection in _collections)
@@ -1196,7 +1225,12 @@ internal sealed class PersistenceEmitter
             element.WriteAdoptionCheck(_code);
         }
 
-        if (_collections.Count > 0 || _elementCollections.Count > 0)
+        foreach (var join in _manyToMany)
+        {
+            join.WriteAdoptionCheck(_code);
+        }
+
+        if (HasCollectionFields)
         {
             _code.Line();
         }
@@ -1204,7 +1238,7 @@ internal sealed class PersistenceEmitter
 
     private void WriteCollectionAttachments()
     {
-        if (_collections.Count > 0 || _elementCollections.Count > 0)
+        if (HasCollectionFields)
         {
             _code.Line();
         }
@@ -1217,6 +1251,11 @@ internal sealed class PersistenceEmitter
         foreach (var element in _elementCollections)
         {
             element.WriteLoaderAttachment(_code);
+        }
+
+        foreach (var join in _manyToMany)
+        {
+            join.WriteLoaderAttachment(_code);
         }
     }
 
@@ -1239,6 +1278,11 @@ internal sealed class PersistenceEmitter
         foreach (var element in _elementCollections)
         {
             element.WriteCascade(_code);
+        }
+
+        foreach (var join in _manyToMany)
+        {
+            join.WriteCascade(_code);
         }
 
         _code.Close();
@@ -1463,7 +1507,7 @@ internal sealed class PersistenceEmitter
             _map,
             Contract,
             writers,
-            _collections,
+            [.. _collections, .. _manyToMany],
             _elementCollections
         );
 
@@ -1517,6 +1561,11 @@ internal sealed class PersistenceEmitter
         foreach (var element in _elementCollections)
         {
             element.WriteAccessors(_code);
+        }
+
+        foreach (var join in _manyToMany)
+        {
+            join.WriteAccessors(_code);
         }
 
         _code.Close();

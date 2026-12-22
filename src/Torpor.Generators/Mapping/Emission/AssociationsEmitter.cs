@@ -59,6 +59,21 @@ internal static class AssociationsEmitter
             );
         }
 
+        foreach (var collection in map.ManyToMany)
+        {
+            var descriptor =
+                $"{TorporRuntime.ManyToManyAssociation}<{map.EntityType}, {collection.TargetType}>";
+
+            code.Line(
+                $"/// <summary>The {collection.FieldName} many-to-many collection.</summary>"
+            );
+            code.Line($"public static readonly {descriptor} {collection.Name} =");
+
+            code.Line(
+                $"    {descriptor}.Generated({map.PersistenceType}.CriteriaShape, {collection.Index}, \"{collection.Name}\");"
+            );
+        }
+
         foreach (var bag in map.ElementCollections)
         {
             var descriptor =

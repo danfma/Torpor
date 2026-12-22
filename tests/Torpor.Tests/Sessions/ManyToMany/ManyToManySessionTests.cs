@@ -1,0 +1,207 @@
+using System;
+using System.Data;
+using System.Linq;
+using System.Threading.Tasks;
+using Torpor.Sessions;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Providers;
+using Torpor.Tests.Conversion.Fakes;
+using Torpor.Tests.Sessions.Fakes;
+using Torpor.Tests.Sql.Providers;
+
+namespace Torpor.Tests.Sessions.ManyToMany;
+
+/// <summary>
+/// Until Torpor loads and writes join tables (ADR-0035, Slices 2 and 3), a session refuses whatever
+/// would need either, instead of showing an empty collection or dropping a change.
+/// </summary>
+public sealed class ManyToManySessionTests
+{
+    private const string Refusal = "does not yet load or write its join table";
+
+    [Test]
+    public async Task ReadingALoadedCollectionThrowsOnEitherSide()
+    {
+        using var session = Open(out _);
+
+        var article = session.Get<Article, int>(1)!;
+        var label = session.Get<Label, int>(1)!;
+
+        await Assert
+            .That(() => article.Labels.Count)
+            .Throws<NotSupportedException>()
+            .WithMessageContaining("_labels");
+        await Assert.That(() => label.Articles.ToList()).Throws<NotSupportedException>();
+        await Assert.That(() => article.Labels.Add(new Label(2))).Throws<NotSupportedException>();
+        await Assert.That(LazyCollections.IsInitialized(article.Labels)).IsFalse();
+    }
+
+    [Test]
+    public async Task InitializingALoadedCollectionThrows()
+    {
+        using var session = Open(out _);
+
+        var article = session.Get<Article, int>(1)!;
+
+        await Assert
+            .That(() => session.Initialize(article.Labels))
+            .Throws<NotSupportedException>()
+            .WithMessageContaining(Refusal);
+        await Assert
+            .That(() => session.Initialize(article, ArticleAssociations.Labels))
+            .Throws<NotSupportedException>()
+            .WithMessageContaining(Refusal);
+    }
+
+    [Test]
+    public async Task FetchingTheAssociationThrowsBeforeAnyStatement()
+    {
+        using var session = Open(out var driver);
+
+        await Assert
+            .That(() => session.Query<Article>().Fetch(ArticleAssociations.Labels).List())
+            .Throws<NotSupportedException>()
+            .WithMessageContaining(Refusal);
+        await Assert.That(driver.ReaderCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task AFlushWithAnUntouchedCollectionSendsNothing()
+    {
+        using var session = Open(out var driver);
+
+        var article = session.Get<Article, int>(1)!;
+
+        await Assert.That(session.IsDirty()).IsFalse();
+
+        session.Flush();
+
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+
+        session.Evict(article);
+    }
+
+    [Test]
+    public async Task AReplacedCollectionFailsTheFlushAndIsDirty()
+    {
+        using var session = Open(out var driver);
+
+        var article = session.Get<Article, int>(1)!;
+
+        article.Replace([new Label(2)]);
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<NotSupportedException>()
+            .WithMessageContaining(Refusal);
+        await Assert.That(() => session.IsDirty()).Throws<NotSupportedException>();
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task AddingAnEntityWithMembersThrowsAndKeepsItsList()
+    {
+        using var session = Open(out _);
+        var article = new Article(5);
+
+        article.Replace([new Label(2)]);
+
+        await Assert
+            .That(() => session.Add(article))
+            .Throws<NotSupportedException>()
+            .WithMessageContaining(Refusal);
+        await Assert.That(article.Labels.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AnEntityAddedWithoutMembersIsSavedAndItsCollectionRefusesChanges()
+    {
+        using var session = Open(out var driver);
+        var article = new Article(5);
+
+        article.Replace([]);
+        session.Add(article);
+        session.Flush();
+
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(1);
+        await Assert.That(() => article.Labels.Add(new Label(2))).Throws<NotSupportedException>();
+    }
+
+    [Test]
+    public async Task DeletingAnOwningSideFailsTheFlush()
+    {
+        using var session = Open(out var driver);
+
+        session.Delete(session.Get<Article, int>(1)!);
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<NotSupportedException>()
+            .WithMessageContaining(Refusal);
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DeletingAnOwningSideTheSessionNeverSawFailsTheFlush()
+    {
+        using var session = Open(out var driver);
+
+        session.Delete(new Article(9));
+
+        await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DeletingTheInverseSideWritesOnlyItsRow()
+    {
+        using var session = Open(out var driver);
+
+        session.Delete(session.Get<Label, int>(1)!);
+        session.Flush();
+
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AStatelessReadRefusesTheCollectionToo()
+    {
+        var factory = CreateFactory(out _);
+
+        using var session = factory.OpenStatelessSession();
+
+        var article = session.Get<Article, int>(1)!;
+
+        await Assert.That(() => article.Labels.Count).Throws<NotSupportedException>();
+    }
+
+    private static ISession Open(out ScriptedDriver driver) =>
+        CreateFactory(out driver).OpenSession();
+
+    private static SessionFactory CreateFactory(out ScriptedDriver driver)
+    {
+        driver = new ScriptedDriver { ReaderFor = static _ => Row(), AffectedFor = static _ => 1 };
+
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new RecordingBinder(),
+            new ScriptedDataSource(driver)
+        );
+
+        return SessionFactory.Create(provider, static catalog =>
+        {
+            catalog.Add<ArticlePersistence, Article, int, ArticleSnapshot>();
+            catalog.Add<LabelPersistence, Label, int, LabelSnapshot>();
+        });
+    }
+
+    private static DataTableReader Row()
+    {
+        var table = new DataTable();
+
+        table.Columns.Add("id", typeof(int));
+        table.Rows.Add(1);
+
+        return table.CreateDataReader();
+    }
+}

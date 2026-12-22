@@ -80,8 +80,9 @@ internal static class HierarchyResolver
         }
 
         var validated = ElementTableResolver.Validate(EquatableArray.From(resolved));
+        var joined = ManyToManyResolver.Validate(validated, entities);
 
-        return PropagateRejections([.. validated]);
+        return PropagateRejections([.. joined]);
     }
 
     /// <summary>
