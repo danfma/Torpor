@@ -442,6 +442,76 @@ public sealed class TphStatelessTests
         await Assert.That(world.Texts).IsEmpty();
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AGeneratedHierarchyUpdatesEachTypeWithItsOwnColumnArrays(SessionApi api)
+    {
+        var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+        Freight[] batch = [Air(), Sea(), Air(), Sea()];
+
+        world.ReturnsOrdinals(1, 2).ReturnsOrdinals(1, 2);
+
+        using var session = world.Open();
+
+        await session.UpdateMultiple(api, batch);
+
+        await Assert.That(world.Texts.Count).IsEqualTo(2);
+        await Assert.That(world.Texts[0]).Contains("unnest");
+        await Assert.That(world.Texts[0]).Contains("flight");
+        await Assert.That(world.Texts[0]).DoesNotContain("vessel");
+        await Assert.That(world.Texts[1]).Contains("unnest");
+        await Assert.That(world.Texts[1]).Contains("vessel");
+        await Assert.That(world.Texts[1]).DoesNotContain("flight");
+        await Assert.That(world.Driver.Commits).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AGeneratedSubtypeUpdatesOnItsOwn()
+    {
+        var world = new StatelessWorld();
+
+        using var session = world.Open();
+
+        session.Update(Sea());
+
+        await Assert.That(world.Texts[0]).Contains("\"vessel\" =");
+        await Assert.That(world.Texts[0]).Contains("\"carrier\" =");
+        await Assert.That(world.Texts[0]).DoesNotContain("flight");
+        await Assert.That(world.Texts[0]).DoesNotContain("\"kind\" =");
+    }
+
+    [Test]
+    public async Task AGeneratedSubtypeIsReadThroughItsRoot()
+    {
+        var id = Guid.NewGuid();
+        var world = new StatelessWorld();
+
+        world.ReturnsRows(table =>
+        {
+            table.Columns.Add("id", typeof(Guid));
+            table.Columns.Add("revision", typeof(int));
+            table.Columns.Add("weight", typeof(decimal));
+            table.Columns.Add("kind", typeof(string));
+            table.Columns.Add("flight", typeof(string));
+            table.Columns.Add("legs", typeof(int));
+            table.Columns.Add("carrier", typeof(string));
+            table.Columns.Add("vessel", typeof(string));
+            table.Columns.Add("berth", typeof(int));
+            table.Rows.Add(id, 1, 20m, "sea", DBNull.Value, DBNull.Value, "MSC", "Aurora", 9);
+        });
+
+        using var session = world.Open();
+
+        var freight = session.Get<CarriedFreight, Guid>(id);
+
+        await Assert.That(freight).IsTypeOf<SeaFreight>();
+    }
+
+    private static AirFreight Air() => new AirFreight(Guid.NewGuid(), 1, 10m, "LH400", 2);
+
+    private static SeaFreight Sea() => new SeaFreight(Guid.NewGuid(), 1, 20m, "MSC", "Aurora", 9);
+
     private static CardPayment Card() => new(Guid.NewGuid(), 10m, "1111");
 
     private static CreditCardPayment Credit() => new(Guid.NewGuid(), 20m, "2222", 3);
