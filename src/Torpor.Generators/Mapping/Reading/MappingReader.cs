@@ -6,6 +6,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Torpor.Generators.Emission;
 using Torpor.Generators.Mapping.Documents;
 using Torpor.Generators.Mapping.Enums;
 using Torpor.Generators.Pipeline;
@@ -1001,9 +1002,11 @@ internal sealed class MappingReader
                     ? $"({TypeDisplay.Readable(type)}){numericText}"
                     : $"{TypeDisplay.Readable(type)}.{member.Name}";
 
+                // Parentheses keep a negative number from reading as a subtraction (CS0075), and a
+                // value above long.MaxValue is written unsigned, as its underlying type takes it.
                 var enumLiteral = member is null
-                    ? $"({TypeDisplay.Qualified(type)}){numericText}"
-                    : $"{TypeDisplay.Qualified(type)}.{member.Name}";
+                    ? $"({TypeDisplay.Qualified(type)})({(value is ulong large ? large.ToString(CultureInfo.InvariantCulture) : numericText)})"
+                    : $"{TypeDisplay.Qualified(type)}.{GeneratedSyntax.Identifier(member.Name)}";
 
                 return ("e:" + numericText, enumDisplay, enumLiteral);
 

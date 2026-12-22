@@ -256,6 +256,10 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
             .Where(AssetColumns.Id.In(fleet.Laptop, fleet.Server, fleet.License));
         var assets = api == SessionApi.Sync ? query.List() : await query.ListAsync();
 
+        await Assert
+            .That(api == SessionApi.Sync ? query.Count() : await query.CountAsync())
+            .IsEqualTo(3L);
+        await Assert.That(() => session.Query<Laptop>()).Throws<NotSupportedException>();
         await Assert.That(assets.Count).IsEqualTo(3);
         await Assert.That(assets.Single(asset => asset.Id == fleet.Laptop) is Laptop).IsTrue();
         await Assert.That(assets.Single(asset => asset.Id == fleet.Server) is Server).IsTrue();

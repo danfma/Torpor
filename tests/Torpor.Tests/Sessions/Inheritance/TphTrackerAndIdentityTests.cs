@@ -54,6 +54,34 @@ public sealed class TphTrackerAndIdentityTests
     }
 
     [Test]
+    public async Task ASubclassQueryIsRefusedUntilItFiltersByDiscriminator()
+    {
+        var world = new PaymentWorld().WithWire(Guid.NewGuid(), 10m, "DE89");
+
+        using var session = world.Factory.OpenSession();
+
+        Func<Task>[] queries =
+        [
+            () => Task.FromResult(session.Query<CardPayment>().List()),
+            () => Task.FromResult(session.Query<CardPayment>().Count()),
+            async () => await session.Query<CardPayment>().ListAsync(),
+            async () => await session.Query<CardPayment>().CountAsync(),
+        ];
+
+        foreach (var query in queries)
+        {
+            var failure = await Assert.That(query).Throws<NotSupportedException>();
+
+            await Assert.That(failure!.Message).Contains(nameof(CardPayment));
+            await Assert
+                .That(failure.Message)
+                .Contains($"query its root '{typeof(Payment).FullName}' instead");
+        }
+
+        await Assert.That(world.Texts).IsEmpty();
+    }
+
+    [Test]
     public async Task ColdGetForWrongSubtypeThrowsWrongClassAndLeavesSessionClean()
     {
         var id = Guid.NewGuid();

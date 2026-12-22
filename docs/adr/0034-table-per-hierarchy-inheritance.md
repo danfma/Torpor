@@ -610,6 +610,11 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 
 ### 5. Polymorphic queries, criteria, and native SQL
 
+> **Until Slice 4:** a subclass query has no discriminator filter, so `Query<TSub>()` of any
+> subclass throws `NotSupportedException` naming the subtype. Query the root instead. On a
+> stateful session the refusal is `CompiledCatalog.QueryShapeOf<TEntity>`, which Slice 4 deletes;
+> a stateless session does not read subtypes yet.
+
 - **`Query<TRoot>()`:** emits `SELECT <all shape columns> FROM payments` with no discriminator
   predicate (plus tenant predicate if scoped). Uses `<RootStem>Columns`.
 - **`Query<TSub>()`:** `SelectShape<TSub>` and `CountShape` apply a **parameterized**

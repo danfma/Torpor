@@ -144,6 +144,54 @@ public sealed class TphEmissionTests
     }
 
     /// <summary>Splits mappings at each root, keeping the header of the file in every part.</summary>
+    [Test]
+    [Arguments("int", "AsInteger()", "(Kind)(-1)")]
+    [Arguments("int", "AsInteger()", "Kind.@class")]
+    [Arguments("int", "AsString()", "Kind.@class")]
+    [Arguments("ulong", "AsString()", "(Kind)ulong.MaxValue")]
+    public async Task AnEnumDiscriminatorValueIsWrittenAsCompilableCode(
+        string underlying,
+        string storage,
+        string value
+    )
+    {
+        var domain = $$"""
+            using System;
+            namespace Shop;
+            public enum Kind : {{underlying}} { @class, Other }
+            public abstract class Entry { private Guid _id; public Guid Id => _id; }
+            public sealed class Card : Entry { }
+            """;
+        var mappings = $$"""
+            using Shop;
+            using Torpor.Mapping;
+            namespace Shop.Persistence;
+            public sealed class EntryMapping : ClassMapping<Entry>
+            {
+                public EntryMapping()
+                {
+                    Table("entries");
+                    Id<System.Guid>("_id");
+                    Discriminator<Kind>("kind").{{storage}};
+                }
+            }
+            public sealed class CardMapping : SubclassMapping<Card>
+            {
+                public CardMapping()
+                {
+                    DiscriminatorValue({{value}});
+                }
+            }
+            """;
+
+        var generated = Generate(domain, mappings);
+
+        await Assert.That(generated.Exception).IsNull();
+        await Assert.That(generated.Diagnostics).IsEmpty();
+        await Assert.That(generated.CompilerMessages).IsEmpty();
+        await Assert.That(generated.Verify()).IsEqualTo("");
+    }
+
     private static string[] OneFilePerHierarchy(string mappings)
     {
         const string declaration = "public sealed class ";
