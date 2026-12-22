@@ -12,7 +12,7 @@ touches:
   - docs/adr/0034-table-per-hierarchy-inheritance.md
   - src/Torpor/Sessions/Stateless/HierarchyStatelessWrites.cs
   - src/Torpor/Sessions/Stateless/StatelessWritesOfEntity.cs
-  - tests/Torpor.Tests/Sessions/Inheritance/AccountHierarchy.cs
+  - tests/Torpor.Npgsql.Scenarios/Inheritance/TphStatelessFixtures.cs
   - tests/Torpor.Tests/Sessions/Inheritance/TphStatelessTests.cs
   - tests/Torpor.Tests/Sessions/Stateless/StatelessWorld.cs
   - src/Torpor/Sessions/CompiledCatalog.cs
