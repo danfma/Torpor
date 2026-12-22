@@ -873,7 +873,35 @@ runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
 
 ## Implementation slices
 
-1. **Slice 1 — DSL, diagnostics, metadata, and generator (`TORP0170`–`TORP0183`):**
+**Built: Slice 1.** Slices 2 to 5 are not built, apart from what `#161` merged ahead of them (the
+join SQL AST, the `ISqlDialect` overloads and the join metadata).
+
+Until Slices 2 and 3 land, a mapped many-to-many collection is checked and described, and a session
+refuses whatever would have to load or write its join table with `NotSupportedException`:
+
+- the field of a loaded or added entity holds a list whose every member throws, so it is never read
+  as empty and `LazyCollections.IsInitialized` answers `false`;
+- `Initialize` and `Query().Fetch` of the association throw, stateful and stateless;
+- `Add` of an entity whose list has members throws;
+- the flush and `IsDirty` throw when the domain replaced the list, or when an owning side is deleted
+  (its join rows would stay). Deleting an inverse side writes its own row only.
+
+`IStatelessSession` writes ignore collections as ADR-0033 documents: a stateless insert writes no
+join row, and a stateless delete of an owner leaves its join rows to the database's constraints.
+
+Where the built code differs from, or completes, the text above:
+
+- Each side of a join table keeps at least one column the other side does not use: a side made only
+  of shared columns is `TORP0174`, as the join metadata of `#161` already refuses it at run time.
+- On the inverse side, `.TenantColumn` is `TORP0181`; `.Table` and `.Schema` are `TORP0171`; `.Key`
+  and `.ManyToMany` are `TORP0172`.
+- A `.Table` argument that is not a non-empty constant is `TORP0171`. A key column list keeps
+  `TORP0113`, and an `.Inverse` argument keeps `TORP0002` and `TORP0019`, as elsewhere in the DSL.
+- The `Cascade` rule of `TORP0178` is enforced on a hand-built catalog by `ManyToManyEdge` itself.
+  The other catalog guards are in `ManyToManyEdges`, which `CollectionEdges.Of` calls. A shared
+  column's types are compared there only when both entities describe their columns.
+
+1. **Slice 1 (built) — DSL, diagnostics, metadata, and generator (`TORP0170`–`TORP0183`):**
    - `ManyToManyMapping<TTarget>`, `ClassMapping.ManyToMany<TTarget>`, `ManyToManyEdge`,
      `ManyToManyAssociation<TOwner, TTarget>`, `IAssociationVisitor.ManyToMany`,
      `CollectionEdges` validation, and `MappingDiagnostics`.

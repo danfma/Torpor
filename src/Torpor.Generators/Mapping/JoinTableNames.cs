@@ -6,8 +6,8 @@ using Torpor.Generators.Mapping.Reading;
 namespace Torpor.Generators.Mapping;
 
 /// <summary>
-/// No owning join table takes the name of another table of the compilation: another owning join
-/// table, an entity's or an element collection's (TORP0176), case alone apart (TORP0026). Two
+/// No owning join table takes the name of another table of the compilation, even one that differs
+/// only in letter case: another owning join table, an entity's or an element collection's (TORP0176). Two
 /// collections of one owner to one target through one table are one mapping twice (TORP0182).
 /// </summary>
 internal static class JoinTableNames
@@ -111,9 +111,11 @@ internal static class JoinTableNames
         {
             mappings.Report(
                 index,
-                MappingDiagnostics.ColumnsDifferOnlyInCase,
+                MappingDiagnostics.ManyToManyTableCollision,
                 collection,
-                $"'{other.Display}', '{table.Display}'"
+                table.Display,
+                collection.FieldName,
+                $"'{other.Display}', {claimer}, which differs only in letter case"
             );
         }
     }

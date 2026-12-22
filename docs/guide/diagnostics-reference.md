@@ -1041,7 +1041,7 @@ Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md)
 
 > `The join table '{0}' of the collection '{1}' collides with {2}`
 
-**Cause.** The join table is also the table of an entity, of an element collection or of another owning many-to-many.
+**Cause.** The join table is also the table of an entity, of an element collection or of another owning many-to-many, or differs from one only in letter case.
 
 **Fix.** Use a table of its own, and map only one side as the owner; the other side uses `.Inverse`.
 

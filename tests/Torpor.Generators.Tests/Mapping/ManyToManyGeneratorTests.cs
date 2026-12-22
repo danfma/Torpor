@@ -224,7 +224,7 @@ public sealed class ManyToManyGeneratorTests
     )]
     [Arguments(
         "ManyToMany<Tag>(\"_tags\")",
-        "TORP0026",
+        "TORP0176",
         "Table(\"Tags\").Key(\"a\").ManyToMany(\"b\")"
     )]
     [Arguments(
