@@ -214,6 +214,16 @@ public abstract class ClassMapping<TEntity>
     protected OneToManyMapping<TChild> OneToMany<TChild>(string field)
         where TChild : class => throw MappingIsCompiled.Error();
 
+    /// <summary>
+    /// Declares an unordered element collection bag of non-nullable scalar, enum, converted, or
+    /// component value-object elements stored in a dedicated child table with no primary key
+    /// (ADR-0036). Torpor replaces the field with a lazy <c>PersistentElementBag&lt;TElement&gt;</c>.
+    /// </summary>
+    /// <typeparam name="TElement">The element type; must be non-nullable and shallowly immutable.</typeparam>
+    /// <param name="field">Field name, as a literal or constant; declared <c>IList&lt;TElement&gt;</c>.</param>
+    /// <returns>Modifiers for the element collection bag.</returns>
+    protected BagMapping<TElement> Bag<TElement>(string field) => throw MappingIsCompiled.Error();
+
     /// <summary>Declares a private value-object field flattened into several columns.</summary>
     /// <typeparam name="TComponent">The value object, a struct.</typeparam>
     /// <param name="field">Field name, as a literal or constant.</param>

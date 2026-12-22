@@ -107,6 +107,12 @@ internal abstract class EntityModel
     /// <summary>The associations of the entity: the graph flush ranks and lazy loaders come from (ADR-0008).</summary>
     public EntityAssociations Associations { get; }
 
+    public virtual int ConcreteTypeCount => 1;
+
+    public virtual ColumnSet UpdatableColumnsFor(byte typeTag) => default;
+
+    public virtual ColumnSet InsertColumnsFor(byte typeTag) => default;
+
     public abstract void Verify();
 
     /// <summary>Queries an entity's tenant membership without creating a tracker or assigning ownership.</summary>
@@ -189,7 +195,7 @@ internal abstract class EntityModel
 /// operations that need them (hydrate, capture, compare, bind) live on the tracker the model creates,
 /// which is closed over both, so the session reaches them with one virtual call per operation.
 /// </summary>
-internal abstract class EntityModel<TEntity, TId> : EntityModel
+internal abstract class EntityModel<TEntity, TId> : EntityModel, ISubtypeTrackerSource<TEntity>
     where TEntity : class
     where TId : notnull, IEquatable<TId>
 {
@@ -208,6 +214,11 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel
             associations,
             columnDefinitions
         ) { }
+
+    /// <inheritdoc />
+    public EntityTracker CreateSubtypeTracker<TSub>(EntityTracker rootTracker)
+        where TSub : class, TEntity =>
+        new SubtypeTracker<TEntity, TSub, TId>((EntityTracker<TEntity, TId>)rootTracker);
 
     /// <inheritdoc />
     public abstract override EntityTracker<TEntity, TId> CreateTracker(
@@ -240,6 +251,14 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
             TPersistence.Associations,
             TPersistence.ColumnDefinitions
         ) { }
+
+    public override int ConcreteTypeCount => TPersistence.ConcreteTypeCount;
+
+    public override ColumnSet UpdatableColumnsFor(byte typeTag) =>
+        TPersistence.UpdatableColumnsFor(typeTag);
+
+    public override ColumnSet InsertColumnsFor(byte typeTag) =>
+        TPersistence.InsertColumnsFor(typeTag);
 
     public override void Verify() => TPersistence.Verify();
 

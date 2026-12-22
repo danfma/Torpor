@@ -11,8 +11,8 @@ namespace Torpor.Sessions.Tracking;
 /// Dedicated <see cref="WriteSource"/> for element collection deletes and inserts (ADR-0036):
 /// keeps <see cref="PendingWrite"/> and <c>PendingWriteCursor</c> untouched by indexing flat work
 /// lists, checks <c>IsReadOnlyAt</c> so re-entrant <c>SetReadOnly</c> never emits writes for an
-/// owner that became read-only mid-flush, and settles touched bags outside
-/// <c>EntityTracker.AcceptWrites</c>'s <c>_pendingWrites &gt; 0</c> guard.
+/// owner that became read-only mid-flush, and settles <c>_pendingBags</c> via
+/// <c>CollectionCascadePass.Accepted()</c> / <c>Rejected()</c>.
 /// </summary>
 internal sealed class ElementCollectionWriteSource(IElementWriteHost host)
     : WriteSource,
@@ -195,7 +195,7 @@ internal sealed class ElementCollectionWriteSource(IElementWriteHost host)
 
             if (pending.OwnerIsAdded || !host.IsReadOnlyAt(pending.EntryIndex))
             {
-                pending.Bag.Accept(ownerRemoved: false);
+                pending.Bag.Accept();
             }
         }
 

@@ -40,7 +40,8 @@ internal sealed record EntityMap(
     EquatableArray<string> SubclassIdentities = default,
     EquatableArray<string> HierarchyColumnNames = default,
     EquatableArray<string> HierarchyUnlentColumns = default,
-    EquatableArray<string> HierarchyReferences = default
+    EquatableArray<string> HierarchyReferences = default,
+    EquatableArray<ElementBagMap> ElementCollections = default
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
@@ -87,6 +88,7 @@ internal sealed record EntityMap(
         MappingIsPublic
         && EntityIsPublic
         && Collections.All(collection => collection.ChildIsPublic)
+        && ElementCollections.All(collection => collection.ElementIsPublic)
         && LoadableReferences.All(member => member.Reference!.TargetIsPublic);
 
     /// <summary>
@@ -106,8 +108,12 @@ internal sealed record EntityMap(
     /// <summary>Whether the entity owns collections, whose children and back-references only the other mappings know.</summary>
     public bool HasCollections => Collections.Count > 0;
 
-    /// <summary>Whether the entity has anything the generated associations class describes: a reference or a collection (ADR-0017, ADR-0022).</summary>
-    public bool HasAssociations => LoadableReferences.Any() || HasCollections;
+    /// <summary>Whether the entity owns element collections (ADR-0036).</summary>
+    public bool HasElementCollections => ElementCollections.Count > 0;
+
+    /// <summary>Whether the entity has anything the generated associations class describes: a reference or a collection (ADR-0017, ADR-0022, ADR-0036).</summary>
+    public bool HasAssociations =>
+        LoadableReferences.Any() || HasCollections || HasElementCollections;
 
     /// <summary>The references an association descriptor can name: a key-only member has none (ADR-0022, Decision 3).</summary>
     public IEnumerable<MemberMap> LoadableReferences =>
@@ -210,6 +216,7 @@ internal sealed record EntityMap(
     /// </summary>
     public IEnumerable<ValueConversionEntry> ValueConversions =>
         Columns
+            .Concat(ElementCollections.SelectMany(bag => bag.ElementColumns))
             .Select(column => column.Conversion)
             .OfType<ColumnConversion>()
             .Where(conversion => conversion.Registration != DomainRegistration.None)
@@ -224,6 +231,7 @@ internal sealed record EntityMap(
     /// <summary>The distinct enum storages of this mapping's columns, each of which has a generated converter.</summary>
     public IEnumerable<EnumStorage> EnumStorages =>
         Columns
+            .Concat(ElementCollections.SelectMany(bag => bag.ElementColumns))
             .Select(column => column.Conversion)
             .OfType<EnumConversion>()
             .Select(c => c.Storage)
@@ -239,6 +247,14 @@ internal sealed record EntityMap(
             .SelectMany(column =>
                 column.Conversion?.RegistrationStatements(Table, column.ColumnName) ?? []
             )
+            .Concat(
+                ElementCollections.SelectMany(bag =>
+                    bag.ElementColumns.SelectMany(column =>
+                        column.Conversion?.RegistrationStatements(bag.Table, column.ColumnName)
+                        ?? []
+                    )
+                )
+            )
             .Distinct();
 
     /// <summary>The component types of this mapping, each once, never a provider type.</summary>
@@ -246,6 +262,11 @@ internal sealed record EntityMap(
         Members
             .Where(member => member.IsComponent && !member.IsProviderType)
             .Select(member => member.FieldType)
+            .Concat(
+                ElementCollections
+                    .Where(bag => bag.IsComponent && !bag.ElementIsProviderType)
+                    .Select(bag => bag.ElementType)
+            )
             .Distinct();
 
     /// <summary>Columns in the ordinal order hydration reads them.</summary>

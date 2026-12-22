@@ -131,6 +131,19 @@ TORP0162 | Torpor.Mapping | Error | TPH hierarchy has no concrete mapped type
 TORP0163 | Torpor.Mapping | Error | TPH hierarchy exceeds 255 concrete types
 TORP0164 | Torpor.Mapping | Error | Repeated discriminator setting
 TORP0165 | Torpor.Mapping | Error | Invalid discriminator enum storage
+TORP0190 | Torpor.Mapping | Error | Invalid element collection field
+TORP0191 | Torpor.Mapping | Error | Invalid element collection table
+TORP0192 | Torpor.Mapping | Error | Element collection table collides with another table
+TORP0193 | Torpor.Mapping | Error | Element collection type is nullable
+TORP0194 | Torpor.Mapping | Error | Unsupported element collection type
+TORP0195 | Torpor.Mapping | Error | Invalid element collection component
+TORP0196 | Torpor.Mapping | Error | Disallowed modifier or leaf on element collection
+TORP0197 | Torpor.Mapping | Error | Element collection must declare Element or Component
+TORP0198 | Torpor.Mapping | Error | Invalid element collection column
+TORP0199 | Torpor.Mapping | Error | Invalid element collection tenant column
+TORP0200 | Torpor.Mapping | Warning | OptimisticLock has no effect on this owner
+TORP0201 | Torpor.Mapping | Error | Element collection has no Key
+TORP0202 | Torpor.Mapping | Error | Element collection mapping lambda cannot be read
 TORP0210 | Torpor.Mapping | Info | JSON wire shape cannot be inferred statically
 TORP0211 | Torpor.Mapping | Info | Static JsonTypeInfo metadata hides serializer options
 TORP0212 | Torpor.Mapping | Info | JSON schema expansion stopped at cycle or limit

@@ -38,6 +38,7 @@ public sealed class MappingCatalog
     private readonly ValueConversionsBuilder _conversions = new();
     private readonly List<EnumColumnDefinition> _enumColumns = [];
     private EntityModel?[] _models;
+    private SubclassEntry?[] _subclasses = [];
 
     /// <summary>Initializes an empty catalog.</summary>
     public MappingCatalog()
@@ -47,6 +48,9 @@ public sealed class MappingCatalog
 
     /// <summary>Gets the registered models by slot index; unused slots are null.</summary>
     internal ReadOnlySpan<EntityModel?> Models => _models;
+
+    /// <summary>Gets the registered TPH subclasses by slot index; unused slots are null.</summary>
+    internal ReadOnlySpan<SubclassEntry?> Subclasses => _subclasses;
 
     /// <summary>
     /// Registers a struct value object and its <see cref="Nullable{T}"/> together, so a parameter, a
@@ -211,6 +215,14 @@ public sealed class MappingCatalog
             );
         }
 
+        if (index < _subclasses.Length && _subclasses[index] is { } existingSub)
+        {
+            throw new InvalidOperationException(
+                $"Entity '{existingSub.SubName}' is already registered in this catalog as a subclass of '{existingSub.RootName}'; "
+                    + $"it cannot also be registered with {typeof(TPersistence).FullName ?? typeof(TPersistence).Name}."
+            );
+        }
+
         var model = new EntityModel<TEntity, TId, TSnapshot, TPersistence>();
 
         if (index >= _models.Length)
@@ -220,5 +232,60 @@ public sealed class MappingCatalog
 
         _models[index] = model;
         _conversions.AddEntity<TEntity>();
+    }
+
+    /// <summary>
+    /// Registers a subclass belonging to a table-per-hierarchy root entity (ADR-0034). The root
+    /// entity may be registered before or after its subclasses; <see cref="CompiledCatalog.Compile"/>
+    /// verifies the root exists, uses a discriminator, and is not itself a subclass.
+    /// </summary>
+    /// <typeparam name="TRoot">The mapped root entity type.</typeparam>
+    /// <typeparam name="TSub">The subclass entity type.</typeparam>
+    /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="TSub"/> equals <typeparamref name="TRoot"/> or is already registered in
+    /// this catalog.
+    /// </exception>
+    public void AddSubclass<TRoot, TSub>()
+        where TRoot : class
+        where TSub : class, TRoot
+    {
+        if (typeof(TRoot) == typeof(TSub))
+        {
+            throw new InvalidOperationException(
+                $"Entity '{typeof(TSub).FullName ?? typeof(TSub).Name}' cannot be registered as a subclass of itself."
+            );
+        }
+
+        var index = EntitySlot<TSub>.Index;
+
+        if (index < _models.Length && _models[index] is { } existing)
+        {
+            throw new InvalidOperationException(
+                $"Entity '{existing.EntityName}' is already registered in this catalog (as {existing.PersistenceName}); "
+                    + $"it cannot also be registered as a subclass of '{typeof(TRoot).FullName ?? typeof(TRoot).Name}'."
+            );
+        }
+
+        if (index < _subclasses.Length && _subclasses[index] is { } existingSub)
+        {
+            throw new InvalidOperationException(
+                $"Entity '{existingSub.SubName}' is already registered in this catalog as a subclass of '{existingSub.RootName}'; "
+                    + $"it cannot also be registered as a subclass of '{typeof(TRoot).FullName ?? typeof(TRoot).Name}'."
+            );
+        }
+
+        if (index >= _subclasses.Length)
+        {
+            Array.Resize(ref _subclasses, Math.Max(index + 1, _subclasses.Length * 2));
+        }
+
+        _subclasses[index] = new SubclassEntry(
+            EntitySlot<TRoot>.Index,
+            typeof(TRoot),
+            typeof(TSub),
+            static (rootSlot, root) => new SubclassModel<TRoot, TSub>(rootSlot, root)
+        );
+
+        _conversions.AddEntity<TSub>();
     }
 }

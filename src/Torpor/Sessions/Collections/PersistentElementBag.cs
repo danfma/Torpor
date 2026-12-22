@@ -155,13 +155,13 @@ internal sealed class PersistentElementBag<TElement>
     bool IPersistentCollection.IsLoadedBy(object session) =>
         !_detached && _loader.IsLoadedBy(session);
 
-    void IPersistentCollection.Accepted() => Accept(ownerRemoved: false);
+    void IPersistentCollection.Accepted() => Accept();
 
-    public void Accept(bool ownerRemoved)
+    public void Accept()
     {
         _modified = false;
 
-        if (!ownerRemoved && _items is { } items)
+        if (_items is { } items)
         {
             _storedRows = items.Count > 0 ? StoredRowsState.NonEmpty : StoredRowsState.Empty;
         }

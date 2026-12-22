@@ -975,6 +975,161 @@ combining `ConvertedBy`).
 
 **Fix.** Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone on a supported enum.
 
+### TORP0190: Invalid element collection field
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The element collection field '{0}' must be a valid accessible IList<{1}> field name`
+
+**Cause.** A `Bag<TElement>(field)` call names a missing, non-field, static, const, or wrongly
+typed field (not `IList<TElement>`), or an invalid generated member name.
+
+**Fix.** Declare an instance `IList<TElement>` field on the owner entity and pass its constant name.
+
+### TORP0191: Invalid element collection table
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The element collection '{0}' has an invalid table or schema: {1}`
+
+**Cause.** A `Bag` omits `.Table(...)`, repeats `.Table(...)`, or passes an empty or non-constant
+table or schema name.
+
+**Fix.** Call `.Table("name")` once with a non-empty constant, and pass a non-empty constant to
+optional `.Schema("schema")`.
+
+### TORP0192: Element collection table collides with another table
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The table '{0}' of element collection '{1}' collides with {2}`
+
+**Cause.** An element collection's `(schema ?? "", table)` collides ordinally with a mapped entity
+table or another element collection table.
+
+**Fix.** Give each element collection a unique child table name in its schema.
+
+### TORP0193: Element collection type is nullable
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The element collection '{0}' cannot hold nullable type '{1}'; bag elements must be non-nullable`
+
+**Cause.** A `Bag<TElement>` uses a nullable element type such as `string?` or `int?`.
+
+**Fix.** Use a non-nullable element type; individual leaves inside `.Component(...)` may still be
+nullable.
+
+### TORP0194: Unsupported element collection type
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The element collection '{0}' cannot hold type '{1}': {2}`
+
+**Cause.** The element type is `object`, an array such as `byte[]`, a non-`readonly` struct, a
+non-`sealed` or mutable class, or a type missing `IEquatable<TElement>`.
+
+**Fix.** Use a provider value type, enum, `string`, `readonly struct` implementing
+`IEquatable<TElement>`, or `sealed` class with only `readonly` instance fields and
+`IEquatable<TElement>`.
+
+### TORP0195: Invalid element collection component
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The component element collection '{0}' is invalid: {1}`
+
+**Cause.** A `.Component(...)` element maps zero fields, leaves an instance field unmapped, marks
+every leaf nullable, duplicates a leaf column name, or collides with `.Key(...)` or the tenant
+column.
+
+**Fix.** Map every instance field of the `readonly struct`, keep at least one leaf non-nullable,
+and give each column a unique name distinct from the key and tenant columns.
+
+### TORP0196: Disallowed modifier or leaf on element collection
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The element collection '{0}' cannot use '{1}': {2}`
+
+**Cause.** A `Bag` uses a disallowed modifier or leaf such as scalar `AsJsonb`, `DeclaredOn`,
+`ManyToOne`, `.KeyOnly()`, `Id`, `Version`, or a nested collection.
+
+**Fix.** Remove the disallowed modifier or leaf; store `AsJsonb` lists directly on the owner entity
+instead.
+
+### TORP0197: Element collection must declare Element or Component
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The element collection '{0}' must call exactly one of .Element(...) or .Component(...)`
+
+**Cause.** A `Bag` omits both `.Element(...)` and `.Component(...)`, or calls both.
+
+**Fix.** Call `.Element(...)` for a scalar, enum, or converted element, or `.Component(...)` for a
+`readonly struct` value object.
+
+### TORP0198: Invalid element collection column
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The scalar element collection '{0}' has an invalid element column: {1}`
+
+**Cause.** A scalar `.Element(...)` omits `.Column(...)`, passes an empty or repeated column name,
+declares repeated or conflicting storage, omits `.ConvertedBy(...)` on a non-provider/non-enum
+element type, or collides with `.Key(...)` or the tenant column.
+
+**Fix.** Call `.Column("name")` once with a unique non-empty name, at most one storage or
+converter modifier, and `.ConvertedBy<TConverter, TProvider>()` when the element is not a provider
+type or enum.
+
+### TORP0199: Invalid element collection tenant column
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The tenant column of element collection '{0}' is invalid: {1}`
+
+**Cause.** `.TenantColumn(...)` is empty or non-constant, used on an owner without
+`TenantId(...)`, or the effective tenant column collides ordinally with `.Key(...)`. (Collisions
+with the element column or a component leaf report `TORP0198` or `TORP0195`; case-only differences
+report `TORP0026`.)
+
+**Fix.** Use `.TenantColumn(...)` only on `TenantId`-scoped owners with a unique non-empty column
+name.
+
+### TORP0200: OptimisticLock has no effect on this owner
+
+Warning, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `'{0}' is {1}, so explicit OptimisticLock(true) on element collection '{2}' never fires`
+
+**Cause.** `.OptimisticLock(true)` was written explicitly on an unversioned or `Mutable(false)`
+owner whose version cannot be bumped. This warning does not block code generation.
+
+**Fix.** Remove `.OptimisticLock(true)` or add a version to a mutable owner.
+
+### TORP0201: Element collection has no Key
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The element collection '{0}' must declare .Key(...) with the owner foreign key column(s)`
+
+**Cause.** A `Bag` omits `.Key(...)`.
+
+**Fix.** Call `.Key(...)` with one foreign key column name per leaf of the owner's key.
+
+### TORP0202: Element collection mapping lambda cannot be read
+
+Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
+
+> `The {0} mapping of element collection '{1}' cannot be read: {2}`
+
+**Cause.** An `.Element(...)` or `.Component(...)` lambda is not a readable single-parameter call
+chain, or passes a non-constant argument to a modifier inside it.
+
+**Fix.** Pass a single-parameter lambda containing only DSL calls with compile-time constant
+arguments.
+
 ### TORP0210: JSON wire shape cannot be inferred statically
 
 Info, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).

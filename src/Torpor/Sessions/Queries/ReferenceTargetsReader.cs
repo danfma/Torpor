@@ -91,7 +91,7 @@ internal sealed class ReferenceTargetsReader : IReferenceTargets
             return false;
         }
 
-        staging.Open(_trackers.For<TTarget>());
+        staging.Open(_trackers.For<TTarget>().StagingTarget);
 
         return true;
     }

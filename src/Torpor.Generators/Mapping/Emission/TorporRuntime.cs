@@ -50,6 +50,12 @@ internal static class TorporRuntime
 
     public const string OneToManyEdge = "global::Torpor.Sessions.Associations.OneToManyEdge";
 
+    public const string ElementCollectionEdge =
+        "global::Torpor.Sessions.Associations.ElementCollectionEdge";
+
+    public const string ElementCollectionAssociation =
+        "global::Torpor.Sessions.Associations.ElementCollectionAssociation";
+
     public const string Cascade = "global::Torpor.Mapping.Cascade";
 
     public const string EntityOrigin = "global::Torpor.Sessions.EntityOrigin";

@@ -10,9 +10,9 @@ namespace Torpor.Sessions.Collections;
 /// </summary>
 internal sealed class ElementBagDetacher : ICollectionVisitor
 {
-    private ElementBagDetacher() { }
-
     public static ElementBagDetacher Instance { get; } = new();
+
+    private ElementBagDetacher() { }
 
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,

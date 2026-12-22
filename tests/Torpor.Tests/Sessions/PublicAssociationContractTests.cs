@@ -50,6 +50,12 @@ public sealed class PublicAssociationContractTests
             .IsEqualTo(Pinned.ElementCollectionEdge);
 
     [Test]
+    public async Task ElementCollectionAssociationContract() =>
+        await Assert
+            .That(string.Join(" | ", PublicSurface.Of(typeof(ElementCollectionAssociation<,>))))
+            .IsEqualTo(Pinned.ElementCollectionAssociation);
+
+    [Test]
     public async Task AssociationLoadersContract() =>
         await Assert
             .That(
@@ -117,6 +123,9 @@ public sealed class PublicAssociationContractTests
             + "ElementCollectionEdge.TableName Table { get; } | "
             + "ElementCollectionEdge.Type ElementType { get; } | "
             + "ElementCollectionEdge.Type OwnerType { get; }";
+
+        public const string ElementCollectionAssociation =
+            "ElementCollectionAssociation`2.static ElementCollectionAssociation<TEntity, TElement?> Generated(EntityShape, Int32, String)";
 
         public const string AssociationLoaders =
             "AssociationLoaders.Collection<TChild : class>(Int32) | "

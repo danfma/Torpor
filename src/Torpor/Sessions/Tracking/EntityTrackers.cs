@@ -55,7 +55,7 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         return Existing(index) switch
         {
             EntityTracker<TEntity, TId> tracker => tracker,
-            null => Track(index, _catalog.CreateTracker<TEntity, TId>(_session)),
+            null => CreateTracker<TEntity, TId>(index),
             _ => throw _catalog.WrongIdentifier<TEntity, TId>(),
         };
     }
@@ -67,14 +67,40 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     {
         var index = EntitySlot<TEntity>.Index;
 
-        return Existing(index) as EntityTracker<TEntity>
-            ?? Track(index, _catalog.CreateTracker<TEntity>(_session));
+        return Existing(index) as EntityTracker<TEntity> ?? CreateTracker<TEntity>(index);
     }
 
-    /// <summary>Finds the tracker of an entity without creating one: a type the session never touched tracks nothing.</summary>
+    /// <summary>
+    /// Finds the tracker of an entity without creating a root tracker: a type the session never
+    /// touched tracks nothing. For a TPH subclass whose root tracker already exists, lazily creates
+    /// and caches its <see cref="SubtypeTracker{TRoot, TSub, TId}"/> adapter without adding it to
+    /// <see cref="FlushOrder"/>.
+    /// </summary>
     /// <returns>The tracker, or <see langword="null"/>.</returns>
     public EntityTracker<TEntity>? ExistingFor<TEntity>()
-        where TEntity : class => Existing(EntitySlot<TEntity>.Index) as EntityTracker<TEntity>;
+        where TEntity : class
+    {
+        var index = EntitySlot<TEntity>.Index;
+
+        if (Existing(index) is EntityTracker<TEntity> tracker)
+        {
+            return tracker;
+        }
+
+        if (
+            _catalog.TryGetSubclass(index, out var subclass)
+            && Existing(subclass.RootSlot) is { } rootTracker
+        )
+        {
+            var subtype = (EntityTracker<TEntity>)subclass.CreateSubtypeTracker(rootTracker);
+
+            _bySlot[index] = subtype;
+
+            return subtype;
+        }
+
+        return null;
+    }
 
     /// <summary>Gets whether a flush holds entries in a writing state, until it accepts or rejects them (ADR-0031, Decision 5).</summary>
     public bool IsWriting
@@ -182,13 +208,11 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     ICascadeMembers<TChild> ICascadeTrackers.MembersOf<TChild>() => For<TChild>();
 
-    ICascadeMembers<TChild>? ICascadeTrackers.ExistingMembersOf<TChild>() =>
-        Existing(EntitySlot<TChild>.Index) as ICascadeMembers<TChild>;
+    ICascadeMembers<TChild>? ICascadeTrackers.ExistingMembersOf<TChild>() => ExistingFor<TChild>();
 
     IOwnerLinks<TChild> ICascadeTrackers.OwnerLinksOf<TChild>() => For<TChild>();
 
-    IOwnerLinks<TChild>? ICascadeTrackers.ExistingOwnerLinksOf<TChild>() =>
-        Existing(EntitySlot<TChild>.Index) as IOwnerLinks<TChild>;
+    IOwnerLinks<TChild>? ICascadeTrackers.ExistingOwnerLinksOf<TChild>() => ExistingFor<TChild>();
 
     /// <summary>Makes due the guard of a loaded, versioned owner whose collection changed (ADR-0024).</summary>
     /// <param name="owner">The owner.</param>
@@ -307,6 +331,47 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     private EntityTracker? Existing(int index) =>
         (uint)index < (uint)_bySlot.Length ? _bySlot[index] : null;
+
+    private EntityTracker<TEntity, TId> CreateTracker<TEntity, TId>(int index)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        if (_catalog.TryGetSubclass(index, out var subclass))
+        {
+            if (subclass.IdType != typeof(TId))
+            {
+                throw subclass.WrongIdentifier(typeof(TId));
+            }
+
+            var root = EnsureRootTracker(subclass.RootSlot);
+            var subtype = (EntityTracker<TEntity, TId>)subclass.CreateSubtypeTracker(root);
+
+            _bySlot[index] = subtype;
+
+            return subtype;
+        }
+
+        return Track(index, _catalog.CreateTracker<TEntity, TId>(_session));
+    }
+
+    private EntityTracker<TEntity> CreateTracker<TEntity>(int index)
+        where TEntity : class
+    {
+        if (_catalog.TryGetSubclass(index, out var subclass))
+        {
+            var root = EnsureRootTracker(subclass.RootSlot);
+            var subtype = (EntityTracker<TEntity>)subclass.CreateSubtypeTracker(root);
+
+            _bySlot[index] = subtype;
+
+            return subtype;
+        }
+
+        return Track(index, _catalog.CreateTracker<TEntity>(_session));
+    }
+
+    private EntityTracker EnsureRootTracker(int rootSlot) =>
+        Existing(rootSlot) ?? Track(rootSlot, _catalog.CreateRootTracker(rootSlot, _session));
 
     /// <summary>Keeps a new tracker by slot, for lookup, and in flush order.</summary>
     private T Track<T>(int index, T tracker)

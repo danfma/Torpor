@@ -252,7 +252,7 @@ internal sealed class CollectionChildrenReader
             return false;
         }
 
-        staging.Open(tracker);
+        staging.Open(tracker.StagingTarget);
 
         return true;
     }

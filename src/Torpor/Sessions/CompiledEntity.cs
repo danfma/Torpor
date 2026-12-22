@@ -9,12 +9,17 @@ namespace Torpor.Sessions;
 /// </summary>
 internal sealed class CompiledEntity
 {
-    public CompiledEntity(EntityModel model, EntityStatements statements, int flushRank)
+    public CompiledEntity(
+        EntityModel model,
+        EntityStatements statements,
+        int flushRank,
+        EntityColumnMapCache? columnMaps = null
+    )
     {
         Model = model;
         Statements = statements;
         FlushRank = flushRank;
-        ColumnMaps = new EntityColumnMapCache(model.Shape, model.EntityName);
+        ColumnMaps = columnMaps ?? new EntityColumnMapCache(model.Shape, model.EntityName);
     }
 
     public EntityModel Model { get; }
