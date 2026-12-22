@@ -85,17 +85,8 @@ internal sealed class CompiledCatalog
     /// <param name="dialect">The dialect that writes it.</param>
     /// <returns>The script.</returns>
     /// <exception cref="InvalidOperationException">The script cannot be written (Decision 6).</exception>
-    public SchemaCreationScript CreationScript(ISqlDialect dialect)
-    {
-        var schemaDialect = SchemaCreationPlan.Require(dialect);
-
-        return SchemaCreationPlan.Write(
-            schemaDialect,
-            ExpectedTables(),
-            EnumColumns,
-            NamedSchemas()
-        );
-    }
+    public SchemaCreationScript CreationScript(ISqlDialect dialect) =>
+        SchemaCreationPlan.Write(dialect, ExpectedTables(), EnumColumns, NamedSchemas());
 
     /// <summary>
     /// The schemas the mappings name explicitly: of a qualified table, and of a qualified native

@@ -7,7 +7,7 @@ namespace Torpor.Sql.Syntax;
 /// <see cref="ISqlDialect"/> so dialects without it keep compiling. Like it, an implementation is
 /// pure, stateless text: it writes identifiers with <see cref="SqlTextWriter.WriteIdentifier"/>.
 /// </summary>
-public interface ISchemaDdlDialect : ISqlDialect
+public interface ISchemaDdlDialect
 {
     /// <summary>Writes the creation of a schema that may exist already.</summary>
     void Write(CreateSchemaStatement statement, SqlTextWriter writer);

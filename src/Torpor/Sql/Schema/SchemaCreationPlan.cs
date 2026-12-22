@@ -13,9 +13,14 @@ namespace Torpor.Sql.Schema;
 /// </summary>
 internal sealed class SchemaCreationPlan
 {
-    private readonly ISchemaDdlDialect _dialect;
+    private readonly ISqlDialect _dialect;
+    private readonly ISchemaDdlDialect _schema;
 
-    private SchemaCreationPlan(ISchemaDdlDialect dialect) => _dialect = dialect;
+    private SchemaCreationPlan(ISqlDialect dialect, ISchemaDdlDialect schema)
+    {
+        _dialect = dialect;
+        _schema = schema;
+    }
 
     private DdlStatement CreateSchema(string schema) =>
         new CreateSchemaDdl(schema, Render(CreateSchemaStatement.Of(schema)));
@@ -42,7 +47,7 @@ internal sealed class SchemaCreationPlan
             ? ColumnDeclaration.Of(name, type, definition.IsNullable)
             : ColumnDeclaration.Of(
                 name,
-                _dialect.DefaultTypeOf(definition.ProviderType)!,
+                _schema.DefaultTypeOf(definition.ProviderType)!,
                 definition.IsNullable
             );
     }
@@ -91,12 +96,13 @@ internal sealed class SchemaCreationPlan
     /// <returns>The script.</returns>
     /// <exception cref="InvalidOperationException">The script cannot be written (Decision 6).</exception>
     public static SchemaCreationScript Write(
-        ISchemaDdlDialect dialect,
+        ISqlDialect dialect,
         IReadOnlyList<ExpectedTable> tables,
         IEnumerable<EnumColumnDefinition> enumColumns,
         IEnumerable<string> schemas
     )
     {
+        var schema = Require(dialect);
         var enums = new EnumDdlPlan(dialect);
 
         foreach (var column in enumColumns)
@@ -104,9 +110,9 @@ internal sealed class SchemaCreationPlan
             column.AddTo(enums);
         }
 
-        SchemaRefusals.ThrowIfAny(dialect, tables, enums);
+        SchemaRefusals.ThrowIfAny(schema, tables, enums);
 
-        var plan = new SchemaCreationPlan(dialect);
+        var plan = new SchemaCreationPlan(dialect, schema);
         var sorted = tables
             .OrderBy(table => table.Table.Schema ?? "", StringComparer.Ordinal)
             .ThenBy(table => table.Table.Name, StringComparer.Ordinal)
@@ -129,7 +135,7 @@ internal sealed class SchemaCreationPlan
 
     /// <summary>The dialect as one that can write a script, checked before anything else.</summary>
     /// <exception cref="InvalidOperationException">It cannot.</exception>
-    public static ISchemaDdlDialect Require(ISqlDialect dialect) =>
+    private static ISchemaDdlDialect Require(ISqlDialect dialect) =>
         dialect as ISchemaDdlDialect
         ?? throw new InvalidOperationException(
             $"The dialect '{dialect.GetType().Name}' cannot write a schema creation script."
