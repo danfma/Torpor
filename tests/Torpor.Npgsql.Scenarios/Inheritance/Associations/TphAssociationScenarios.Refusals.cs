@@ -173,6 +173,7 @@ public abstract partial class TphAssociationScenarios
                         Guid,
                         TableSnapshot
                     >();
+
                     catalog.AddSubclass<Vehicle, Car>(Filters.Default.Car);
                     catalog.AddSubclass<Vehicle, Truck>(Filters.Default.Truck);
                 })
