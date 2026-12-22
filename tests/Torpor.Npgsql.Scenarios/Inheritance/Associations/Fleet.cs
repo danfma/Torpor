@@ -82,6 +82,7 @@ internal sealed class Garage(Guid id) : IVersionedRow<Guid>, IIdentified<Guid>
 {
     private IList<Vehicle> _vehicles = [];
     private IList<Car> _showroom = [];
+    private IList<Truck> _trucks = [];
 
     public Guid Id { get; } = id;
 
@@ -98,6 +99,15 @@ internal sealed class Garage(Guid id) : IVersionedRow<Guid>, IIdentified<Guid>
         get => _showroom;
         set => _showroom = value;
     }
+
+    /// <summary>A second sibling collection, mapped only by <see cref="SiblingKeyMap"/>.</summary>
+    public IList<Truck> Trucks
+    {
+        get => _trucks;
+        set => _trucks = value;
+    }
+
+    internal ref IList<Truck> TrucksField => ref _trucks;
 
     internal ref IList<Vehicle> VehiclesField => ref _vehicles;
 

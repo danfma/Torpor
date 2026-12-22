@@ -112,7 +112,10 @@ internal static class ContractSchema
 
     public static TableName Table(string name) => TableName.From("tph_contracts", name);
 
-    public static void Register(MappingCatalog catalog)
+    public static void Register(MappingCatalog catalog) =>
+        Register(catalog, DiscriminatorFilter.Of("lease", "sublease"));
+
+    public static void Register(MappingCatalog catalog, DiscriminatorFilter leases)
     {
         catalog.Add<
             TablePersistence<Contract, ContractId, ContractMap>,
@@ -120,7 +123,7 @@ internal static class ContractSchema
             ContractId,
             TableSnapshot
         >();
-        catalog.AddSubclass<Contract, Lease>(DiscriminatorFilter.Of("lease", "sublease"));
+        catalog.AddSubclass<Contract, Lease>(leases);
         catalog.AddSubclass<Contract, Sublease>(DiscriminatorFilter.Of("sublease"));
         catalog.AddSubclass<Contract, Loan>(DiscriminatorFilter.Of("loan"));
         catalog.Add<

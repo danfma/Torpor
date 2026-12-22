@@ -65,15 +65,103 @@ public abstract partial class TphAssociationScenarios
     }
 
     [Test]
-    public async Task SiblingSubtypeCollectionsMayShareABackReference()
+    public async Task AKeyOnlyReferenceOfASiblingDoesNotRefuseAKeyOwningCollection()
     {
         await FactoryAsync();
 
         await Assert
             .That(() =>
-                Compile(static catalog => RegisterFleet<SiblingKeyMap>(catalog, filtered: true))
+                Compile(static catalog =>
+                    RegisterFleet<CarDepotKeyMap, GarageMap>(catalog, Filters.Default)
+                )
             )
             .ThrowsNothing();
+    }
+
+    [Test]
+    public async Task ACollectionWhoseKeyOnlyWriterOnlyASiblingDeclaresIsRefused()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog =>
+                    RegisterFleet<CarGarageKeyMap, SiblingKeyMap>(catalog, Filters.Default)
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Trucks");
+    }
+
+    [Test]
+    public async Task AKeyOnlyReferenceOfAnUnregisteredSubtypeIsRefused()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog =>
+                    catalog.Add<
+                        TablePersistence<Vehicle, Guid, LoneCarKeyMap>,
+                        Vehicle,
+                        Guid,
+                        TableSnapshot
+                    >()
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("AddSubclass");
+    }
+
+    [Test]
+    public async Task AKeyOnlyReferenceDeclaredOutsideTheHierarchyIsRefused()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog =>
+                    RegisterFleet<StrangerKeyMap, GarageMap>(catalog, Filters.Default)
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("not the entity or one of its subtypes");
+    }
+
+    [Test]
+    public async Task SiblingSubtypesThatShareADiscriminatorValueAreRefused()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog =>
+                    RegisterFleet<VehicleMap, GarageMap>(
+                        catalog,
+                        Filters.Default with
+                        {
+                            Truck = DiscriminatorFilter.Of("truck", "car"),
+                        }
+                    )
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("share a discriminator value");
+    }
+
+    [Test]
+    public async Task AParentFilterThatMissesAValueOfItsSubtypeIsRefused()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog =>
+                    ContractSchema.Register(catalog, DiscriminatorFilter.Of("lease"))
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("does not list every discriminator value");
     }
 
     private static void RegisterSecondKeyOwner(MappingCatalog catalog)
@@ -83,20 +171,31 @@ public abstract partial class TphAssociationScenarios
     }
 
     private static void RegisterFleet<TGarageMap>(MappingCatalog catalog, bool filtered)
+        where TGarageMap : ITableMap<Garage, Guid> =>
+        RegisterFleet<VehicleMap, TGarageMap>(
+            catalog,
+            filtered ? Filters.Default : Filters.Default with { Car = null }
+        );
+
+    private static void RegisterFleet<TVehicleMap, TGarageMap>(
+        MappingCatalog catalog,
+        Filters filters
+    )
+        where TVehicleMap : ITableMap<Vehicle, Guid>
         where TGarageMap : ITableMap<Garage, Guid>
     {
-        catalog.Add<TablePersistence<Vehicle, Guid, VehicleMap>, Vehicle, Guid, TableSnapshot>();
+        catalog.Add<TablePersistence<Vehicle, Guid, TVehicleMap>, Vehicle, Guid, TableSnapshot>();
 
-        if (filtered)
+        if (filters.Car is { } car)
         {
-            catalog.AddSubclass<Vehicle, Car>(DiscriminatorFilter.Of("car"));
+            catalog.AddSubclass<Vehicle, Car>(car);
         }
         else
         {
             catalog.AddSubclass<Vehicle, Car>();
         }
 
-        catalog.AddSubclass<Vehicle, Truck>(DiscriminatorFilter.Of("truck"));
+        catalog.AddSubclass<Vehicle, Truck>(filters.Truck);
         catalog.AddSubclass<Vehicle, Trailer>(DiscriminatorFilter.Of("trailer"));
         catalog.Add<TablePersistence<Trip, Guid, TripMap>, Trip, Guid, TableSnapshot>();
         catalog.Add<TablePersistence<Garage, Guid, TGarageMap>, Garage, Guid, TableSnapshot>();
@@ -108,4 +207,10 @@ public abstract partial class TphAssociationScenarios
             NpgsqlProvider.Create(SchemaGates.GetOrCreateValue(database).Arrays),
             register
         );
+
+    private sealed record Filters(DiscriminatorFilter? Car, DiscriminatorFilter Truck)
+    {
+        public static Filters Default { get; } =
+            new(DiscriminatorFilter.Of("car"), DiscriminatorFilter.Of("truck"));
+    }
 }

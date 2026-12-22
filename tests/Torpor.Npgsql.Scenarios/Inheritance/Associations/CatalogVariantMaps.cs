@@ -89,7 +89,7 @@ internal sealed class SiblingKeyMap : ITableMap<Garage, Guid>
                     Cascade.None,
                     "Trucks",
                     BatchSize.From(10),
-                    CollectionFieldReader.For<Garage, Truck>(static _ => [])
+                    CollectionFieldReader.For<Garage, Truck>(static garage => garage.TrucksField)
                 ),
                 new OneToManyEdge(
                     typeof(Car),
@@ -97,7 +97,7 @@ internal sealed class SiblingKeyMap : ITableMap<Garage, Guid>
                     Cascade.None,
                     "Cars",
                     BatchSize.From(10),
-                    CollectionFieldReader.For<Garage, Car>(static _ => [])
+                    CollectionFieldReader.For<Garage, Car>(static garage => garage.ShowroomField)
                 ),
             ]
         );
@@ -110,6 +110,23 @@ internal sealed class SiblingKeyMap : ITableMap<Garage, Guid>
     public static void BindId(Guid id, ParameterSink sink) => sink.Add(id);
 
     public static Garage Create(int typeTag, Guid id) => new(id);
+
+    public static void AttachLoaders(Garage entity, AssociationLoaders loaders, EntityOrigin origin)
+    {
+        CollectionAttachment.Attach(
+            ref entity.TrucksField,
+            entity,
+            loaders.Collection<Truck>(0),
+            origin
+        );
+
+        CollectionAttachment.Attach(
+            ref entity.ShowroomField,
+            entity,
+            loaders.Collection<Car>(1),
+            origin
+        );
+    }
 }
 
 /// <summary>A second key-owning collection over the hierarchy the depot already owns.</summary>
@@ -143,4 +160,115 @@ internal sealed class SecondKeyOwnerMap : ITableMap<Yard, Guid>
     public static void BindId(Guid id, ParameterSink sink) => sink.Add(id);
 
     public static Yard Create(int typeTag, Guid id) => new(id);
+}
+
+/// <summary>A key-only garage reference that only cars declare.</summary>
+internal sealed class CarGarageKeyMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape => VehicleMap.Shape;
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            [
+                ManyToOneEdge.KeyOnly(typeof(Garage), "garage_id", typeof(Car)),
+                VehicleMap.Associations.ManyToOne[1],
+            ],
+            VehicleMap.Associations.OneToMany,
+            VehicleMap.Associations.ElementCollections
+        );
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
+/// <summary>A key-only reference of a subtype as the only association of the hierarchy.</summary>
+internal sealed class LoneCarKeyMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape => VehicleMap.Shape;
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create([
+            ManyToOneEdge.KeyOnly(typeof(Garage), "garage_id", typeof(Car)),
+        ]);
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
+/// <summary>A key-only depot reference that only cars declare, beside a depot that owns trailers.</summary>
+internal sealed class CarDepotKeyMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape => VehicleMap.Shape;
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            [
+                .. VehicleMap.Associations.ManyToOne,
+                ManyToOneEdge.KeyOnly(typeof(Depot), "showroom_id", typeof(Car)),
+            ],
+            VehicleMap.Associations.OneToMany,
+            VehicleMap.Associations.ElementCollections
+        );
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
+/// <summary>A key-only reference declared by a type outside the hierarchy.</summary>
+internal sealed class StrangerKeyMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape => VehicleMap.Shape;
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            [
+                ManyToOneEdge.KeyOnly(typeof(Garage), "garage_id", typeof(Depot)),
+                VehicleMap.Associations.ManyToOne[1],
+            ],
+            VehicleMap.Associations.OneToMany,
+            VehicleMap.Associations.ElementCollections
+        );
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
 }

@@ -238,6 +238,13 @@ public sealed class MappingCatalog
     /// Registers a subclass belonging to a table-per-hierarchy root entity (ADR-0034). The root
     /// entity may be registered before or after its subclasses; <see cref="CompiledCatalog.Compile"/>
     /// verifies the root exists, uses a discriminator, and is not itself a subclass.
+    /// <para>
+    /// <b>Temporary</b> (Refs #93): this overload stays only while the generator emits it, and is
+    /// removed before the release, once the generator emits the discriminator filter. A subclass
+    /// registered with it cannot be the member type of a collection: the session factory refuses a
+    /// collection of <typeparamref name="TSub"/>, whose rows it could not tell from its siblings'.
+    /// Use <see cref="AddSubclass{TRoot, TSub}(DiscriminatorFilter)"/> in a hand-written catalog.
+    /// </para>
     /// </summary>
     /// <typeparam name="TRoot">The mapped root entity type.</typeparam>
     /// <typeparam name="TSub">The subclass entity type.</typeparam>

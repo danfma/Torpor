@@ -20,12 +20,14 @@ internal sealed class HierarchyRoots
 
     /// <summary>
     /// Indexes the subclasses against their roots and verifies that each registration names a
-    /// table-per-hierarchy root, and that each association an entity declares on one of its
-    /// subtypes declares it on a registered one.
+    /// table-per-hierarchy root, that the discriminator filters of the subclasses agree with their
+    /// inheritance, and that each association an entity declares on one of its subtypes declares it
+    /// on a registered one.
     /// </summary>
     /// <exception cref="InvalidOperationException">
-    /// A subclass names a subclass, an unregistered or a flat root, or an association is declared
-    /// on a type that is not a registered subclass of its entity.
+    /// A subclass names a subclass, an unregistered or a flat root, two filters disagree with the
+    /// inheritance of their types, or an association is declared on a type that is not a registered
+    /// subclass of its entity.
     /// </exception>
     public static HierarchyRoots Of(
         ReadOnlySpan<EntityModel?> models,
@@ -44,6 +46,8 @@ internal sealed class HierarchyRoots
             VerifyRoot(entry, models, subclasses);
             indexed[entry.SubType] = entry;
         }
+
+        SubtypeDiscriminators.Verify(indexed.Values);
 
         var roots = new HierarchyRoots(indexed);
 
@@ -108,9 +112,9 @@ internal sealed class HierarchyRoots
     {
         foreach (var edge in model.Associations.ManyToOne)
         {
-            if (edge.Field is { } field)
+            if (edge.DeclaringType is { } declaring)
             {
-                VerifyDeclaringType(model, field.EntityType);
+                VerifyDeclaringType(model, declaring);
             }
         }
 

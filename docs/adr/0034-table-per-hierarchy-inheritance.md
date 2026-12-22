@@ -626,6 +626,15 @@ it differs from the text above as follows:
 - One back-reference is refused only when one member type includes the other (root and subtype, or
   a subtype and its own subtype). Sibling subtype collections may share it: their discriminator
   values are disjoint.
+- That disjointness is checked: the session factory refuses two filtered subclasses of one root,
+  neither a subtype of the other, that share a value, and a filtered subclass that misses a value of
+  one of its own subclasses (`SubtypeDiscriminators`, run by `HierarchyRoots.Of`). Values of
+  different provider types never match, so a parent and a child filter must use the same one.
+- `ManyToOneEdge.KeyOnly` takes an optional declaring type (an overload beside the two-argument
+  form). Only rows of that type write the column, so an inverse collection of a sibling is refused
+  and a sibling's key-only reference does not stop a key-owning collection. Without it the member is
+  one every row of the entity has, which is what the generator emits today; emitting the declaring
+  type is part of the generator half.
 - A `OneToMany<TSub>` is refused when the factory is created unless `TSub` was registered with a
   `DiscriminatorFilter`. Its select binds the owner key, the discriminator values, then the tenant.
 - Members outside `edge.Child`'s subtree are inserted by a statement without the owner key columns;

@@ -26,6 +26,19 @@ public sealed class ManyToOneEdgeTests
     }
 
     [Test]
+    public async Task AKeyOnlyEdgeGivenADeclaringTypeRefusesNone()
+    {
+        await Assert
+            .That(() => ManyToOneEdge.KeyOnly(typeof(Customer), "customer_id", null!))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() =>
+                ManyToOneEdge.KeyOnly(typeof(Customer), KeyColumns.Of("customer_id"), null!)
+            )
+            .Throws<ArgumentNullException>();
+    }
+
+    [Test]
     public async Task AKeyOnlyEdgeHasNoFieldAndAFullOneHasIt()
     {
         var field = ReferenceField.For<Order, Customer, int>(Read, Write);

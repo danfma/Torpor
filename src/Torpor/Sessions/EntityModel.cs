@@ -53,6 +53,13 @@ internal abstract class EntityModel
                     $"The field of the reference to '{edge.Target}' of entity '{entityName}' reads '{field.EntityType}' and '{field.TargetType}': it must read the owner and the target of its edge."
                 );
             }
+
+            if (edge.DeclaringType is { } declaring && !Declares(declaring))
+            {
+                throw new InvalidOperationException(
+                    $"The key-only reference to '{edge.Target}' of entity '{entityName}' is declared by '{declaring}', which is not the entity or one of its subtypes."
+                );
+            }
         }
 
         foreach (var edge in associations.OneToMany)

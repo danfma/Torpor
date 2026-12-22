@@ -381,7 +381,10 @@ internal static class CollectionEdges
             if (
                 roots.RootOf(reference.Target) == owner.EntityType
                 && edge.Field.EntityType.IsAssignableTo(reference.Target)
-                && (reference.Field is not { } field || edge.Child.IsAssignableTo(field.EntityType))
+                && (
+                    reference.DeclaringType is not { } declaring
+                    || edge.Child.IsAssignableTo(declaring)
+                )
             )
             {
                 columns.Add(reference.Columns);
@@ -407,9 +410,9 @@ internal static class CollectionEdges
             if (
                 roots.RootOf(reference.Target) == owner.EntityType
                 && (
-                    reference.Field is not { } field
-                    || edge.Child.IsAssignableTo(field.EntityType)
-                    || field.EntityType.IsAssignableTo(edge.Child)
+                    reference.DeclaringType is not { } declaring
+                    || edge.Child.IsAssignableTo(declaring)
+                    || declaring.IsAssignableTo(edge.Child)
                 )
             )
             {

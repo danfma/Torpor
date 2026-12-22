@@ -70,6 +70,12 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>, IRowR
         return new DiscriminatorFilter(NativeEnumValues.From(databaseType, labels));
     }
 
+    /// <summary>Tells whether every value of <paramref name="other"/> is one of these.</summary>
+    internal bool Includes(DiscriminatorFilter other) => _values.Includes(other._values);
+
+    /// <summary>Tells whether the two filters hold a value in common.</summary>
+    internal bool Overlaps(DiscriminatorFilter other) => _values.Overlaps(other._values);
+
     /// <inheritdoc />
     public bool Equals(DiscriminatorFilter? other) =>
         other is not null && _values.SameValues(other._values);

@@ -83,7 +83,9 @@ public sealed class PublicAssociationContractTests
             + "ManyToOneEdge.override Boolean Equals(Object) | ManyToOneEdge.override Int32 GetHashCode() | "
             + "ManyToOneEdge.override String ToString() | "
             + "ManyToOneEdge.static ManyToOneEdge KeyOnly(Type, KeyColumns) | "
+            + "ManyToOneEdge.static ManyToOneEdge KeyOnly(Type, KeyColumns, Type) | "
             + "ManyToOneEdge.static ManyToOneEdge KeyOnly(Type, String) | "
+            + "ManyToOneEdge.static ManyToOneEdge KeyOnly(Type, String, Type) | "
             + "ManyToOneEdge.static ManyToOneEdge Reference(Type, KeyColumns, ReferenceField) | "
             + "ManyToOneEdge.static ManyToOneEdge Reference(Type, String, ReferenceField)";
 
