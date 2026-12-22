@@ -39,6 +39,7 @@ public abstract partial class TphAssociationScenarios
             >();
 
             catalog.AddSubclass<Contract, Lease>(DiscriminatorFilter.Of("lease"));
+
             catalog.Add<
                 TablePersistence<Portfolio, ContractId, OwningPortfolioMap>,
                 Portfolio,
