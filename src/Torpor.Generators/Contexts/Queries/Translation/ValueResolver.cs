@@ -1,0 +1,150 @@
+using System;
+using System.Linq;
+using Torpor.Generators.Contexts.Queries.Language;
+
+namespace Torpor.Generators.Contexts.Queries.Translation;
+
+/// <summary>
+/// The parameter a bare name stands for, checked against the column it meets (ADR-0023, Decision
+/// 4). A name that gives <see langword="null"/> has left its finding in the binding.
+/// </summary>
+internal sealed class ValueResolver(
+    QueryMethod method,
+    ContextEntity entity,
+    MemberResolver members,
+    string variable,
+    QueryBinding binding
+)
+{
+    /// <summary>The argument of a comparison with the column, as generated code writes it.</summary>
+    public string? Compared(ValueOperand value, ContextColumn column)
+    {
+        if (ParameterOf(value) is not { } parameter)
+        {
+            return null;
+        }
+
+        if (ParameterRules.Compares(parameter, column))
+        {
+            return "@" + parameter.Name;
+        }
+
+        binding.Refuse(
+            parameter.IsNullable
+                ? ParameterRules.Refused(
+                    parameter,
+                    $"a nullable parameter cannot be compared, since '= NULL' is never true; make it non-nullable, or write '{members.Written(column)} == null' for a null test"
+                )
+                : ParameterRules.DoesNotCompare(parameter, entity, column)
+        );
+
+        return null;
+    }
+
+    /// <summary>The array or collection that <c>Contains</c> tests the column with.</summary>
+    public QueryParameter? Contained(ValueOperand value, ContextColumn column)
+    {
+        if (ParameterOf(value) is not { } parameter)
+        {
+            return null;
+        }
+
+        if (
+            !parameter.IsNullable
+            && parameter.Element is { IsNullable: false } element
+            && element.Type == column.ComparedType
+        )
+        {
+            return parameter;
+        }
+
+        binding.Refuse(
+            ParameterRules.Refused(
+                parameter,
+                $"'{entity.Name}.{column.Name}' is tested with Contains on a non-nullable array or collection of '{column.ComparedTypeDisplay}'"
+            )
+        );
+
+        return null;
+    }
+
+    /// <summary>Counts the parameter a name stands for as used, where the comparison is refused before it is read.</summary>
+    public void MarkUsed(ValueOperand value)
+    {
+        if (Named(value.Names[0].Text) is { } parameter)
+        {
+            binding.Use(parameter);
+        }
+    }
+
+    private QueryParameter? Named(string name) =>
+        method.Parameters.FirstOrDefault(parameter => parameter.Name.TrimStart('@') == name);
+
+    private QueryParameter? ParameterOf(ValueOperand value)
+    {
+        var head = value.Names[0];
+
+        if (Named(head.Text) is not { } parameter)
+        {
+            binding.Refuse(
+                QueryFinding.Of(
+                    ContextDiagnostics.UnknownQueryName,
+                    head.Range,
+                    head.Text,
+                    variable,
+                    method.Name,
+                    HintFor(value)
+                )
+            );
+
+            return null;
+        }
+
+        binding.Use(parameter);
+
+        if (value.Names.Count > 1)
+        {
+            binding.Stop(
+                QueryFinding.Of(
+                    ContextDiagnostics.UnsupportedInQuery,
+                    value.Range,
+                    $"'{value.Text}', a member of a parameter",
+                    "; pass the value itself as a parameter of the method"
+                )
+            );
+
+            return null;
+        }
+
+        if (parameter.IsControl)
+        {
+            binding.Refuse(
+                ParameterRules.Refused(
+                    parameter,
+                    "it controls the query and is not a value the query compares"
+                )
+            );
+
+            return null;
+        }
+
+        return parameter;
+    }
+
+    /// <summary>What a name that is no parameter may have meant: a member written without the variable, or a constant.</summary>
+    private string HintFor(ValueOperand value)
+    {
+        if (value.Names.Count > 1)
+        {
+            return $"; pass '{value.Text}' as a parameter of the method";
+        }
+
+        var meant = entity.Columns.FirstOrDefault(column =>
+            string.Equals(column.Name, value.Text, StringComparison.OrdinalIgnoreCase)
+        );
+
+        return meant is null
+            ? "; add it to the method's parameters"
+            : $"; write '{members.Written(meant)}' for the member";
+    }
+}

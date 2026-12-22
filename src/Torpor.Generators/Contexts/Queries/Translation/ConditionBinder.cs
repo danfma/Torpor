@@ -1,0 +1,190 @@
+using System.Collections.Generic;
+using System.Linq;
+using Torpor.Generators.Contexts.Queries.Language;
+
+namespace Torpor.Generators.Contexts.Queries.Translation;
+
+/// <summary>
+/// Binds the condition of one <c>where</c> clause to the criteria calls that express it. A
+/// condition that gives <see langword="null"/> has left its findings in the binding.
+/// </summary>
+internal sealed class ConditionBinder(
+    ContextEntity entity,
+    MemberResolver members,
+    ValueResolver values,
+    QueryBinding binding
+)
+{
+    private readonly CriteriaCalls _calls = new(entity);
+    private readonly NullSemantics _nulls = new();
+
+    public string? Bind(QueryCondition condition)
+    {
+        var bound = Bind(condition, negated: false);
+
+        if (bound is not null)
+        {
+            foreach (var warning in _nulls.Findings())
+            {
+                binding.Warn(warning);
+            }
+        }
+
+        return bound;
+    }
+
+    private string? Bind(QueryCondition condition, bool negated) =>
+        condition switch
+        {
+            JunctionCondition junction => Junction(junction, negated),
+            NegationCondition negation => Bind(negation.Term, !negated) is { } term
+                ? CriteriaCalls.Not(term)
+                : null,
+            MembershipCondition membership => Membership(membership, negated),
+            ComparisonCondition comparison => Comparison(comparison, negated),
+            _ => null,
+        };
+
+    private string? Junction(JunctionCondition junction, bool negated)
+    {
+        var terms = new List<string?>();
+
+        foreach (var term in junction.Terms.TakeWhile(_ => !binding.IsStopped))
+        {
+            terms.Add(Bind(term, negated));
+        }
+
+        return terms.Count == junction.Terms.Count && terms.All(term => term is not null)
+            ? CriteriaCalls.Junction(junction.IsOr, terms.Select(term => term!).ToList())
+            : null;
+    }
+
+    private string? Comparison(ComparisonCondition comparison, bool negated) =>
+        (comparison.Left, comparison.Right) switch
+        {
+            (MemberOperand member, ValueOperand value) => Value(
+                comparison,
+                member,
+                comparison.Operator,
+                value,
+                negated
+            ),
+            (ValueOperand value, MemberOperand member) => Value(
+                comparison,
+                member,
+                Mirrored(comparison.Operator),
+                value,
+                negated
+            ),
+            (MemberOperand member, NullOperand) => Null(comparison, member),
+            (NullOperand, MemberOperand member) => Null(comparison, member),
+            (MemberOperand, MemberOperand) => Stop(
+                comparison.Range,
+                "a comparison of two members",
+                "compare a member with a parameter"
+            ),
+            _ => Stop(
+                comparison.Range,
+                "a comparison of no member",
+                "write a member of the range variable on one side"
+            ),
+        };
+
+    private string? Value(
+        ComparisonCondition comparison,
+        MemberOperand member,
+        ComparisonOperator op,
+        ValueOperand value,
+        bool negated
+    )
+    {
+        if (members.Resolve(member) is not { } column)
+        {
+            values.MarkUsed(value);
+
+            return null;
+        }
+
+        var isOrderTest = op is not (ComparisonOperator.Equal or ComparisonOperator.NotEqual);
+
+        if (isOrderTest && column.IsEnum)
+        {
+            values.MarkUsed(value);
+
+            return Stop(
+                comparison.Range,
+                $"ordering the enum '{members.Written(column)}'",
+                "an enum stored as text would be compared by its text; test its values with '==' or 'Contains'"
+            );
+        }
+
+        if (values.Compared(value, column) is not { } bound)
+        {
+            return null;
+        }
+
+        _nulls.Compared(
+            column,
+            members.Written(column),
+            comparison.Range,
+            trueForNull: (op == ComparisonOperator.NotEqual) != negated
+        );
+
+        return _calls.Compare(column, op, bound);
+    }
+
+    private string? Null(ComparisonCondition comparison, MemberOperand member)
+    {
+        if (comparison.Operator is not (ComparisonOperator.Equal or ComparisonOperator.NotEqual))
+        {
+            return Stop(comparison.Range, "ordering against null", "write '== null' or '!= null'");
+        }
+
+        if (members.Resolve(member) is not { } column)
+        {
+            return null;
+        }
+
+        _nulls.Tested(column);
+
+        return _calls.IsNull(column, comparison.Operator == ComparisonOperator.NotEqual);
+    }
+
+    private string? Membership(MembershipCondition membership, bool negated)
+    {
+        if (members.Resolve(membership.Item) is not { } column)
+        {
+            values.MarkUsed(membership.Values);
+
+            return null;
+        }
+
+        if (values.Contained(membership.Values, column) is not { } collection)
+        {
+            return null;
+        }
+
+        _nulls.Compared(column, members.Written(column), membership.Range, trueForNull: negated);
+
+        return _calls.In(column, collection);
+    }
+
+    private string? Stop(TextRange range, string construct, string instead)
+    {
+        binding.Stop(
+            QueryFinding.Of(ContextDiagnostics.UnsupportedInQuery, range, construct, "; " + instead)
+        );
+
+        return null;
+    }
+
+    private static ComparisonOperator Mirrored(ComparisonOperator op) =>
+        op switch
+        {
+            ComparisonOperator.Less => ComparisonOperator.Greater,
+            ComparisonOperator.LessOrEqual => ComparisonOperator.GreaterOrEqual,
+            ComparisonOperator.Greater => ComparisonOperator.Less,
+            ComparisonOperator.GreaterOrEqual => ComparisonOperator.LessOrEqual,
+            _ => op,
+        };
+}

@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Emission;
 
@@ -16,14 +15,6 @@ internal static class SignatureQueryEmitter
         string modifiers
     )
     {
-        var isAwaited = plan.Shape is ReturnShape.Single or ReturnShape.Exists;
-
-        code.Line($"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature} =>");
-        code.Lines(BodyOf(plan, target, name).Select(line => "    " + line));
-    }
-
-    private static IEnumerable<string> BodyOf(SignatureQuery plan, QueryTarget target, string name)
-    {
         var entity = target.Entity;
 
         var filters = plan.Filters.Select(filter =>
@@ -37,26 +28,6 @@ internal static class SignatureQueryEmitter
             + string.Concat(filters)
             + string.Concat(fetches);
 
-        var token = plan.CancellationToken is { } parameter ? "@" + parameter : "";
-
-        var noRow = GeneratedSyntax.Literal(
-            $"{name} found no row, and its return type promises exactly one."
-        );
-
-        return plan.Shape switch
-        {
-            ReturnShape.List => [$"{criteria}.ListAsync({token});"],
-            ReturnShape.Optional => [$"{criteria}.UniqueResultAsync({token});"],
-            ReturnShape.Count => [$"{criteria}.CountAsync({token});"],
-            ReturnShape.Exists =>
-            [
-                $"await {criteria}.CountAsync({token}).ConfigureAwait(false) > 0;",
-            ],
-            _ =>
-            [
-                $"await {criteria}.UniqueResultAsync({token}).ConfigureAwait(false)",
-                $"?? throw new {GeneratedSyntax.InvalidOperationException}({noRow});",
-            ],
-        };
+        CriteriaResult.Write(code, method, plan.Shape, criteria, name, modifiers);
     }
 }

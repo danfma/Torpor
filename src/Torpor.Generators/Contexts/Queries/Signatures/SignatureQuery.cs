@@ -5,13 +5,12 @@ namespace Torpor.Generators.Contexts.Queries.Signatures;
 
 /// <summary>
 /// A query derived from a method's signature (ADR-0023, Decision 5): one equality filter per value
-/// parameter, joined by AND, the associations it fetches, the result its return type asks for and the token it passes on.
+/// parameter, joined by AND, the associations it fetches and the result its return type asks for.
 /// </summary>
 internal sealed record SignatureQuery(
     ReturnShape Shape,
     IReadOnlyList<EqualityFilter> Filters,
-    IReadOnlyList<string> Fetches,
-    string? CancellationToken
+    IReadOnlyList<string> Fetches
 ) : QueryPlan
 {
     public override void Write(

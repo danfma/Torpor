@@ -35,7 +35,7 @@ internal sealed class SignatureQueryBinder
 
         var refusals = values
             .Select((parameter, index) => RefusalOf(method, parameter, values.Take(index)))
-            .Prepend(ResultRefusalOf(method))
+            .Prepend(EntityResultRules.RefusalOf(method, _selection, _entity))
             .Prepend(_declaration.RefusalOf(method))
             .OfType<PipelineDiagnostic>()
             .Concat(FetchRules.RefusalsOf(method, _entity))
@@ -55,79 +55,15 @@ internal sealed class SignatureQueryBinder
             .OfType<EqualityFilter>()
             .ToList();
 
-        var token = method
-            .Parameters.Where(parameter => parameter.IsCancellationToken)
-            .Select(parameter => parameter.Name)
-            .FirstOrDefault();
-
         return BoundQuery.Planned(
             method,
-            new SignatureQuery(method.Return.Shape, filters, FetchRules.Of(method), token)
+            new SignatureQuery(method.Return.Shape, filters, FetchRules.Of(method))
         );
     }
 
     /// <summary>The one column a parameter names, or <see langword="null"/> when it names none or more than one.</summary>
     private ContextColumn? ColumnOf(QueryParameter parameter) =>
         _entity.ColumnsNamed(parameter.Name) is { Count: 1 } columns ? columns[0] : null;
-
-    /// <summary>TORP0078 and TORP0079: the return type is one a signature query produces, of the repository's entity.</summary>
-    private PipelineDiagnostic? ResultRefusalOf(QueryMethod method)
-    {
-        var result = method.Return;
-        var entity = _entity.Name;
-
-        if (result.Shape is ReturnShape.Count or ReturnShape.Exists)
-        {
-            return null;
-        }
-
-        var shape = result.EntityShape;
-        var returnsRows =
-            shape
-            is ReturnShape.List
-                or ReturnShape.Optional
-                or ReturnShape.Single
-                or ReturnShape.Oblivious;
-        var returnsItsEntity = returnsRows && result.RowIdentity == _entity.Identity;
-
-        if (returnsItsEntity && shape != ReturnShape.Oblivious)
-        {
-            return null;
-        }
-
-        if (returnsItsEntity)
-        {
-            return PipelineDiagnostic.Of(
-                ContextDiagnostics.UnsupportedQueryResult,
-                result.Type,
-                method.Name,
-                result.Display,
-                $" where nullable reference types are disabled; enable them and return {entity}? (zero or one) or {entity} (exactly one)"
-            );
-        }
-
-        var returnsAnotherEntity =
-            returnsRows && result.RowIdentity is { } row && _selection.MappedRows.Contains(row);
-
-        if (returnsAnotherEntity && result.RowName is { } rows)
-        {
-            return PipelineDiagnostic.Of(
-                ContextDiagnostics.ResultOfAnotherEntity,
-                result.Type,
-                method.Name,
-                rows,
-                entity
-            );
-        }
-
-        return PipelineDiagnostic.Of(
-            ContextDiagnostics.UnsupportedQueryResult,
-            result.Type,
-            method.Name,
-            result.Display,
-            $", which a repository query cannot produce; return ValueTask<IList<{entity}>>, ValueTask<{entity}?>, ValueTask<{entity}>, ValueTask<long> (count) or ValueTask<bool> (exists)"
-        );
-    }
 
     /// <summary>
     /// Why a value parameter cannot be an equality filter, or <see langword="null"/>: it names no
@@ -185,24 +121,9 @@ internal sealed class SignatureQueryBinder
             );
         }
 
-        var compares =
-            !parameter.IsNullable
-            && (
-                parameter.Type == column.ComparedType
-                || NumericConversions.IsImplicit(parameter.Type, column.ComparedType)
-            );
-
-        return compares
+        return ParameterRules.Compares(parameter, column)
             ? null
-            : PipelineDiagnostic.Of(
-                ContextDiagnostics.ParameterTypeDoesNotCompare,
-                parameter.Span,
-                parameter.Name,
-                parameter.TypeDisplay,
-                _entity.Name,
-                column.Name,
-                column.ComparedTypeDisplay
-            );
+            : ParameterRules.DoesNotCompare(parameter, _entity, column);
     }
 
     /// <summary>TORP0080: the parameter does not name exactly one member that no other parameter names.</summary>

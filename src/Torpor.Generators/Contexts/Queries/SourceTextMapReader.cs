@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Linq;
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Pipeline;
@@ -12,6 +14,21 @@ namespace Torpor.Generators.Contexts.Queries;
 /// </summary>
 internal static class SourceTextMapReader
 {
+    /// <summary>The map of an attribute's first positional argument; the attribute, or else the method, when there is none.</summary>
+    public static SourceTextMap OfFirstArgument(
+        AttributeSyntax? attribute,
+        MethodDeclarationSyntax method
+    )
+    {
+        var argument = attribute?.ArgumentList?.Arguments.FirstOrDefault(argument =>
+            argument.NameEquals is null
+        );
+
+        return argument is null
+            ? new SourceTextMap(SourceAnchor.Of(attribute ?? (SyntaxNode)method), default)
+            : Of(argument.Expression);
+    }
+
     public static SourceTextMap Of(ExpressionSyntax argument)
     {
         var segments = new List<TextSegment>();

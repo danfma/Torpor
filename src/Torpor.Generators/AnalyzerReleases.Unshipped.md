@@ -89,6 +89,10 @@ TORP0085 | Torpor.Context | Error | The entity has no such mapped member
 TORP0086 | Torpor.Context | Error | The SQL names a parameter the method does not have
 TORP0087 | Torpor.Context | Error | The parameter is not used by the query
 TORP0088 | Torpor.Context | Error | The parameter is a type SQL cannot bind
+TORP0089 | Torpor.Context | Error | The query has a syntax error
+TORP0090 | Torpor.Context | Error | The query reads no repository of the context
+TORP0091 | Torpor.Context | Error | The query names neither its range variable nor a parameter
+TORP0092 | Torpor.Context | Error | The query uses a construct [Query] does not support
 TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used
 TORP0097 | Torpor.Context | Info | The partial method is not read as a signature query
 TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes
@@ -157,3 +161,4 @@ TORP0216 | Torpor.Mapping | Info | String enum cannot be queried statically
 TORP0217 | Torpor.Mapping | Info | JSON type has polymorphic or extension members
 TORP0218 | Torpor.Mapping | Info | JSON leaf type has no typed comparison descriptor
 TORP0219 | Torpor.Mapping | Info | Default value omitted from JSON
+TORP0230 | Torpor.Context | Warning | SQL drops the null rows that C# would keep
