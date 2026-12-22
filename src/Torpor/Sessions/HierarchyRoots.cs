@@ -124,7 +124,7 @@ internal sealed class HierarchyRoots
             if (edge.Columns.Contains(shape.ColumnAt(ordinal)))
             {
                 throw new InvalidOperationException(
-                    $"Entity '{model.EntityName}' maps a key-only reference over column '{shape.ColumnAt(ordinal)}', which only a subtype's rows hold, without naming the type that declares it. Pass the declaring type to ManyToOneEdge.KeyOnly. The generator does not emit it yet, and refuses associations in a hierarchy (TORP0166)."
+                    $"Entity '{model.EntityName}' maps a key-only reference over column '{shape.ColumnAt(ordinal)}', which only a subtype's rows hold, without naming the type that declares it. Pass the declaring type to ManyToOneEdge.KeyOnly."
                 );
             }
         }

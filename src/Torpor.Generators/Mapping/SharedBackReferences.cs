@@ -1,0 +1,39 @@
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Torpor.Generators.Mapping.Reading;
+using Torpor.Generators.Pipeline;
+
+namespace Torpor.Generators.Mapping;
+
+/// <summary>
+/// TORP0037 within a table-per-hierarchy mapping (ADR-0034, §4.2): two inverse collections of one
+/// owner load the same rows when they read the same key and one member type includes the other.
+/// </summary>
+internal static class SharedBackReferences
+{
+    public static bool Between(CollectionMap first, CollectionMap second) =>
+        !first.IsKeyOwning
+        && !second.IsKeyOwning
+        && Related(first, second)
+        && first.InverseColumns.SequenceEqual(second.InverseColumns);
+
+    public static PipelineDiagnostic Report(
+        CollectionMap first,
+        CollectionMap second,
+        SourceSpan? span
+    ) =>
+        PipelineDiagnostic.OfSpan(
+            MappingDiagnostics.CollectionsShareInverse,
+            span,
+            EquatableArray.From([
+                $"'{first.FieldName}', '{second.FieldName}'",
+                second.InverseField!,
+                second.ChildDisplay,
+            ])
+        );
+
+    private static bool Related(CollectionMap first, CollectionMap second) =>
+        first.ChildIdentity == second.ChildIdentity
+        || first.ChildLineage.Contains(second.ChildIdentity)
+        || second.ChildLineage.Contains(first.ChildIdentity);
+}

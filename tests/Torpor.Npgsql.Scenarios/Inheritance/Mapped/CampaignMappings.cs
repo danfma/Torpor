@@ -50,6 +50,10 @@ public sealed class EmailCampaignMapping : SubclassMapping<EmailCampaign>
             .Inverse("_campaign")
             .Cascade(Cascade.All | Cascade.DeleteOrphans);
 
+        OneToMany<Attachment>("_attachments")
+            .Key("campaign_region", "campaign_number")
+            .Cascade(Cascade.All | Cascade.DeleteOrphans);
+
         Bag<string>("_tags")
             .Schema("tph_gen_assoc")
             .Table("email_tags")
@@ -73,6 +77,18 @@ public sealed class SmsCampaignMapping : SubclassMapping<SmsCampaign>
             .Table("sms_tags")
             .Key("campaign_region", "campaign_number")
             .Element(tag => tag.Column("tag"));
+    }
+}
+
+public sealed class AttachmentMapping : ClassMapping<Attachment>
+{
+    public AttachmentMapping()
+    {
+        Schema("tph_gen_assoc");
+        Table("attachments");
+        Id<System.Guid>("_id").Column("id");
+        TenantId(attachment => attachment.TenantId).Column("tenant_id");
+        Field<string>("_name").Column("name");
     }
 }
 

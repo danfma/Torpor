@@ -51,6 +51,14 @@ internal static class CampaignDatabase
             campaign_number uuid NOT NULL
         );
 
+        CREATE TABLE tph_gen_assoc.attachments (
+            id uuid PRIMARY KEY,
+            tenant_id uuid NOT NULL,
+            name text NOT NULL,
+            campaign_region text NULL,
+            campaign_number uuid NULL
+        );
+
         CREATE TABLE tph_gen_assoc.email_tags (
             campaign_region text NOT NULL,
             campaign_number uuid NOT NULL,

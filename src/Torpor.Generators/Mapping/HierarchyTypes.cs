@@ -201,7 +201,8 @@ internal sealed record SubclassMap(
                 root.HierarchyUnlentColumns,
                 root.IdDisplay,
                 root.EntityIdentity,
-                root.EntityDisplayName
+                root.EntityDisplayName,
+                EquatableArray.From(AncestorIdentities.Prepend(EntityIdentity))
             );
         }
     }

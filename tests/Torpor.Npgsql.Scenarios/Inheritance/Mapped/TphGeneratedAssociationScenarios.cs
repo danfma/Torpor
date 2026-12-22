@@ -41,6 +41,7 @@ public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database
         var sms = (await session.Get<SmsCampaign, CampaignKey>(api, seeded.Sms))!;
 
         await session.Initialize(api, email, EmailCampaignAssociations.Recipients);
+        await session.Initialize(api, email, EmailCampaignAssociations.Attachments);
         await session.Initialize(api, email, EmailCampaignAssociations.Tags);
         await session.Initialize(api, email, EmailCampaignAssociations.Notes);
         await session.Initialize(api, email, EmailCampaignAssociations.Planner);
@@ -49,6 +50,7 @@ public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database
         await session.Initialize(api, sms, SmsCampaignAssociations.Tags);
 
         await Assert.That(email.Recipients.Single().Address).IsEqualTo("a@example.org");
+        await Assert.That(email.Attachments.Single().Name).IsEqualTo("logo");
         await Assert.That(email.Tags.Single()).IsEqualTo("launch");
         await Assert.That(email.Notes.Single().Text).IsEqualTo("draft");
         await Assert.That(email.Planner.Target.Name).IsEqualTo("Ada");
@@ -101,13 +103,16 @@ public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database
 
             await session.Initialize(api, email, EmailCampaignAssociations.Recipients);
             await session.Initialize(api, email, EmailCampaignAssociations.Tags);
+            await session.Initialize(api, email, EmailCampaignAssociations.Attachments);
             email.Recipients.Clear();
+            email.Attachments.Clear();
             email.Tags.Clear();
             await session.Flush(api);
         }
 
         await Assert.That(await CountAsync(dataSource, "email_recipients", tenant)).IsEqualTo(0);
         await Assert.That(await CountAsync(dataSource, "email_tags", tenant)).IsEqualTo(0);
+        await Assert.That(await CountAsync(dataSource, "attachments", tenant)).IsEqualTo(0);
         await Assert.That(await CountAsync(dataSource, "sms_recipients", tenant)).IsEqualTo(1);
         await Assert.That(await CountAsync(dataSource, "sms_tags", tenant)).IsEqualTo(1);
     }
@@ -131,6 +136,7 @@ public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database
         await Assert.That(await CountAsync(dataSource, "email_recipients", tenant)).IsEqualTo(0);
         await Assert.That(await CountAsync(dataSource, "email_tags", tenant)).IsEqualTo(0);
         await Assert.That(await CountAsync(dataSource, "campaign_notes", tenant)).IsEqualTo(0);
+        await Assert.That(await CountAsync(dataSource, "attachments", tenant)).IsEqualTo(0);
         await Assert.That(await CountAsync(dataSource, "campaigns", tenant)).IsEqualTo(1);
         await Assert.That(await CountAsync(dataSource, "sms_tags", tenant)).IsEqualTo(1);
     }
@@ -229,6 +235,7 @@ public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database
         var sms = new SmsCampaign(new CampaignKey("us", Guid.NewGuid()));
 
         email.Recipients.Add(new EmailRecipient(Guid.NewGuid(), email, "a@example.org"));
+        email.Attachments.Add(new Attachment(Guid.NewGuid(), "logo"));
         email.Tags.Add("launch");
         email.Notes.Add(new CampaignNote(Guid.NewGuid(), email, "draft"));
         sms.Recipients.Add(new SmsRecipient(Guid.NewGuid(), sms, "555"));

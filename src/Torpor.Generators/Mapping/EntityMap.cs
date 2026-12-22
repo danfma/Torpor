@@ -565,7 +565,8 @@ internal sealed record ReferenceTarget(
     EquatableArray<string> UnlentColumns = default,
     string? IdDisplay = null,
     string? HierarchyRootIdentity = null,
-    string? HierarchyRootDisplay = null
+    string? HierarchyRootDisplay = null,
+    EquatableArray<string> Lineage = default
 );
 
 /// <summary>
@@ -612,7 +613,8 @@ internal sealed record CollectionMap(
     bool ChildIsPublic = true,
     EquatableArray<string> KeyColumns = default,
     bool OptimisticLock = true,
-    string? InverseDeclaringType = null
+    string? InverseDeclaringType = null,
+    EquatableArray<string> ChildLineage = default
 )
 {
     /// <summary>Whether the collection owns the key columns (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>

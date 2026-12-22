@@ -21,6 +21,7 @@ public sealed class TphAssociationGeneratorTests
         {
             private Guid _id;
             private IList<CardPayment> _cards = [];
+            private IList<Payment> _payments = [];
         }
 
         public class Payment
@@ -37,6 +38,7 @@ public sealed class TphAssociationGeneratorTests
             private IList<CardLine> _lines = [];
             private IList<string> _tags = [];
             private Guid? _payerId;
+            private IList<Line> _cardHistory = [];
         }
 
         public sealed class WirePayment : Payment
@@ -201,6 +203,22 @@ public sealed class TphAssociationGeneratorTests
 
         await Assert.That(Messages(run)).IsEmpty();
         await Assert.That(ErrorsOf(output)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(
+        "/*customer*/",
+        "OneToMany<Payment>(\"_payments\").Inverse(\"_payer\"); OneToMany<CardPayment>(\"_cards\").Inverse(\"_payer\");"
+    )]
+    [Arguments("/*card*/", "OneToMany<Line>(\"_cardHistory\").Inverse(\"_payment\");")]
+    public async Task CollectionsThatWouldLoadTheSameRowsAreRefused(
+        string placeholder,
+        string declaration
+    )
+    {
+        var (run, _) = Run(Mappings.Replace(placeholder, declaration));
+
+        await Assert.That(Messages(run)).Contains("TORP0037");
     }
 
     [Test]

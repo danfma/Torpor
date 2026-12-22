@@ -63,6 +63,7 @@ public abstract class Campaign : IIdentified<CampaignKey>
 public sealed class EmailCampaign : Campaign
 {
     private readonly IList<EmailRecipient> _recipients = [];
+    private readonly IList<Attachment> _attachments = [];
     private readonly IList<string> _tags = [];
 
     private Reference<Planner, Guid> _planner;
@@ -87,6 +88,8 @@ public sealed class EmailCampaign : Campaign
 
     public IList<EmailRecipient> Recipients => _recipients;
 
+    public IList<Attachment> Attachments => _attachments;
+
     public IList<string> Tags => _tags;
 }
 
@@ -104,6 +107,28 @@ public sealed class SmsCampaign : Campaign
     public IList<SmsRecipient> Recipients => _recipients;
 
     public IList<string> Tags => _tags;
+}
+
+/// <summary>A child without a reference back: its owner's collection writes the key.</summary>
+public sealed class Attachment : IIdentified<Guid>
+{
+    private readonly Guid _id;
+
+    private string _name = "";
+
+    private Attachment() { }
+
+    public Attachment(Guid id, string name)
+    {
+        _id = id;
+        _name = name;
+    }
+
+    public Guid Id => _id;
+
+    public Guid TenantId { get; private set; }
+
+    public string Name => _name;
 }
 
 public sealed class CampaignNote : IIdentified<Guid>

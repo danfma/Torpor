@@ -83,6 +83,11 @@ internal static class ReferenceResolver
             resolved = null;
         }
 
+        if (resolved is not null && ShareABackReference(resolved.Collections, diagnostics))
+        {
+            resolved = null;
+        }
+
         var all = EquatableArray.From(result.Diagnostics.Concat(diagnostics));
 
         return result with
@@ -209,6 +214,30 @@ internal static class ReferenceResolver
         ancestors.Add(root.EntityIdentity);
 
         return ancestors;
+    }
+
+    /// <summary>
+    /// TORP0037 between collections of one mapping whose member types differ; the reader reports
+    /// those of one member type.
+    /// </summary>
+    private static bool ShareABackReference(
+        EquatableArray<CollectionMap> collections,
+        List<PipelineDiagnostic> diagnostics
+    )
+    {
+        var shared = (
+            from first in collections
+            from second in collections
+            where
+                first.Index < second.Index
+                && first.ChildIdentity != second.ChildIdentity
+                && SharedBackReferences.Between(first, second)
+            select SharedBackReferences.Report(first, second, second.Call)
+        ).ToList();
+
+        diagnostics.AddRange(shared);
+
+        return shared.Count > 0;
     }
 
     private sealed record Subject(
@@ -696,6 +725,7 @@ internal static class ReferenceResolver
         {
             InverseColumns = inverse.ColumnNames,
             InverseDeclaringType = inverse.DeclaringType,
+            ChildLineage = child.Lineage,
             BackReference = backReference,
             BackReferenceKeyType = inverse.IsKeyOnly ? inverse.KeyFieldType : null,
         };
