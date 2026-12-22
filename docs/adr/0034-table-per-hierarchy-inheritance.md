@@ -434,7 +434,7 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   and ADR-0021 native enums). For a key-owning child (ADR-0019), the owner key columns append
   **only on `TypeTag`s inside `edge.Child`'s subtree** (see §4.2), and
   `StatelessWritesOfEntity.RefuseInsert` (`StatelessWritesOfEntity.cs:L349-L359`) checks membership
-  in `edge.Child`'s subtree per `TypeTag` so siblings are not refused.
+  in `edge.Child`'s subtree per `TypeTag` so siblings are not refused (Slice 5).
 - **`Update(ColumnSet changes, VersionWrite version)`:** already keyed by `ColumnSet`
   (`EntityStatements.cs:L35-L36`). `EntityStatements.UpdatableColumnsOf`
   (`EntityStatements.cs:L244-L261`) and `EntityStatementSyntax.ValidateUpdatableOrdinal`
@@ -533,7 +533,7 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     alongside its entities.
   - Inside **one transaction** (the caller's transaction, or one implicit transaction started
     before the first bucket executes):
-    - **Bucket size `1`:** `TryColumnArrayUpdate` (`StatelessWriteSender.cs:L272-L297`) requires
+    - **Bucket size `1`:** a column-array update (`StatelessWriteSender.StrategyOf`) requires
       `Count >= 2`, so a single-element bucket runs one `FullUpdateFor(typeTag)` command inside
       the shared transaction rather than `unnest`.
     - **Bucket size `>= 2`:** runs one `unnest` `ColumnArrayUpdate` for that `TypeTag`.
@@ -554,9 +554,11 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     bucket's first stale index only after scanning all buckets) before throwing
     `StaleObjectStateException`, preserving `ColumnArrayUpdateExecution.VerifyOutcome`'s
     lowest-input-index promise instead of throwing in `TypeTag` bucket order.
-- **Mixed `InsertMultiple<TRoot>`:** because `InsertFor(typeTag)` differs per `TypeTag`, mixed
-  inserts run inside one transaction using `BatchInTransaction` (or `StatementsInTransaction`
-  when batching is disabled), binding each element with `BindInsertFor(typeTag, entity, sink)`.
+- **Mixed `InsertMultiple<TRoot>`:** `InsertFor(typeTag)` differs per `TypeTag`, but the call is
+  sent as a flat entity's: an insert checks no affected rows, so under `WriteBatching.Atomic`
+  outside a transaction it is one `AtomicBatch` (all or nothing by that contract, with no `BEGIN`
+  or `COMMIT`), and otherwise it uses `BatchInTransaction` (or `StatementsInTransaction` when
+  batching is disabled). Each element is bound with `BindInsertFor(typeTag, entity, sink)`.
 - **`SubtypeStatelessWrites<TRoot, TSub>` and `SubtypeUntrackedEntities<TRoot, TSub, TId>`:**
   thin adapters (see §4.1) satisfy invariant `StatelessWrites<TSub>` and
   `UntrackedEntities<TSub, TId>` while delegating to the root persistence and checking
@@ -565,7 +567,45 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   Built in Slice 4: `SubtypeUntrackedEntities`, which gives stateless subtype queries, native
   queries, and `Refresh`/`RefreshAsync` of a subtype, with and without a lock. A refresh whose row
   has another class throws `WrongClassException` and leaves the instance unchanged; a missing row
-  throws `ObjectNotFoundException`. The stateless `Get` of a subtype is still refused.
+  throws `ObjectNotFoundException`.
+
+**Built in Slice 6 (runtime).** Where the code differs from the text above, this is what it does:
+
+- A subclass has no `SubtypeStatelessWrites` deriving from `StatelessWrites<TSub>`. Admission is
+  its own contract, `IStatelessAdmission<TEntity>`; `SubtypeStatelessAdmission<TRoot, TSub>`
+  implements it and the root's source writes, so no adapter repeats the members that send.
+- The type tag stays a `byte`, as §3.1 and the `IEntityPersistence` surface have it, rather than
+  a value object.
+- `RefuseInsert` still refuses by the root, not by the `edge.Child` subtree of §3.3; that waits
+  for the associations of Slice 5.
+- A mixed `InsertMultiple` needs no transaction of its own: statement texts that differ do not
+  change the all-or-nothing guarantee of an atomic batch. Under `WriteBatching.Atomic` a returned
+  version that fails conversion therefore discards the session, the insert being committed, as
+  for a flat entity.
+- What a kind of write is refused for is checked before the caller's `Count` is read, for a
+  subclass too (`StatelessWrites<TEntity>.TryBeginFrom`).
+- The guard and the per-`TypeTag` update refusal run as each element is admitted
+  (`StatelessWritesOfEntity.AdmitType`, overridden by `HierarchyStatelessWrites`), from `Begin`
+  and `TryBeginCounted`. The root-level refusal stays: the root's columns are those of every
+  type, so it applies only to a hierarchy in which no type has a column to set.
+- A mixed `UpdateMultiple` is bucketed (`TypeBucketedUpdateExecution`) when batching is
+  enabled, the driver binds arrays, and at least one type has two or more rows that can go as
+  column arrays. Otherwise it takes the ordinary path of a flat entity: one batch, or one
+  statement per element.
+- A stale bucket does not stop the later ones; the lowest input index is thrown after the last
+  bucket. Any other failure stops at once.
+- Array support is **not** pre-probed per `(DbDataSource, TypeTag)`.
+- A stateless `Get<TSub>` checks `entity is TSub` after hydrating the root, so a row of a
+  descendant of `TSub` is returned. `VerifyTypeTag` compares one exact concrete tag and would
+  refuse it.
+- A stateless `Query<TSub>()` reads through the same `SubtypeUntrackedEntities` as `Get`,
+  `Refresh` and `AddEntity<TSub>()`, with the discriminator predicate of §5.
+- `EntityStatements.FullUpdate` and `ColumnArrayFullUpdate` throw for a hierarchy, which has
+  only the per-`TypeTag` statements.
+- The generator emits `SupportsUpdateSlicesFor` and `BindUpdateSlicesFor` for each concrete type
+  whose columns can be bound as arrays, so a generated hierarchy updates as a hand-written one
+  does. The PostgreSQL scenarios of Slice 6 run over hand-written persistences and over a
+  generated hierarchy.
 
 ### 4. Session identity map and associations
 
@@ -635,7 +675,7 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 | `CompiledCatalog` redirections | `ExpectedTables` (`ModelOf(edge.Child)` at `CompiledCatalog.cs:L169`), `VerifyAssociationOwnership` (`L432-L474`), `VerifyReferenceIdentifier` (`L480-L505`), `VerifyGlobalTarget` (`L507-L522`), and `EntityStatements` `edges.OwnerKeys[index]` (`L382`, `L386`, `L423`) resolve subtype types to `RootSlot`. | Consistent catalog checks across hierarchy. |
 | `EntityModel` & collection owner guards | `EntityModel` validations (`EntityModel.cs:L39-L72`) accept `ManyToOne`/`OneToMany` declared on subtypes in the hierarchy. `ICollectionOwners.Collect`, `CollectionFetch<TChild>.TryAddOwner` (`CollectionFetchOfT.cs:L113-L126`), and `Association.Validate` guard declaring type (`IsInstanceOfTag` / `is TOwner`). | Collections declared on `CardPayment` never touch `WirePayment`. |
 | `OneToMany<TRoot>` / `OneToMany<TSub>` (`BatchSize` / `Fetch`, ADR-0017) | `TRoot` collection selects have no disc filter; `TSub` collection selects append `AND disc = @p` (or `IN (...)`) with parameter order **ownerKey -> discriminator -> tenant**. Rows probe root `_entries`. | Sibling subtypes coexist in `PersistentBag<Payment>`; batched loads work. |
-| Unidirectional key-owning `OneToMany` (ADR-0019) | Owner key columns live on the root table (`TORP0159` allows at most one key-owning edge per hierarchy). `OwnerKeyColumns` append on `INSERT`, `VerifyOwnerLinks` runs, and `StatelessWritesOfEntity.RefuseInsert` (`StatelessWritesOfEntity.cs:L349-L359`) refuses inserts **only** for `TypeTag`s inside `edge.Child`'s subtree, so sibling `WirePayment` neither hits `UnownedChild` (`EntityTracker.cs:L1359-L1380`, `L1804-L1810`) nor fails stateless insert. | Preserves `EntityShape.OwnerKeyColumns` (`EntityShape.cs:L98`). |
+| Unidirectional key-owning `OneToMany` (ADR-0019) | Owner key columns live on the root table (`TORP0159` allows at most one key-owning edge per hierarchy). `OwnerKeyColumns` append on `INSERT`, `VerifyOwnerLinks` runs, and `StatelessWritesOfEntity.RefuseInsert` (`StatelessWritesOfEntity.cs:L349-L359`) refuses inserts **only** for `TypeTag`s inside `edge.Child`'s subtree (Slice 5), so sibling `WirePayment` neither hits `UnownedChild` (`EntityTracker.cs:L1359-L1380`, `L1804-L1810`) nor fails stateless insert. | Preserves `EntityShape.OwnerKeyColumns` (`EntityShape.cs:L98`). |
 | `OwnerGuards` (ADR-0024) | Lives on the single root tracker. Changes on root or subclass collections set `VersionDue.Due` on that entry, sending one version-only `UPDATE` first and alone, then switching the column update to `VersionWrite.AlreadyWritten`. | Single guard, single row version. |
 | `MultiTenancy` (ADR-0013) | `TenantId` lives only on `TRoot` (`TORP0157` on subclasses). `ColumnOwnership.VerifyRow` runs **before** `ReadId` and **before** discriminator switching, so a foreign tenant row throws `TenantMismatchException` without leaking its subtype via `WrongClassException`. `EnsureTenant` dispatches by type tag. | No cross-tenant subtype oracle. |
 | `SessionContext` `[Aggregate]` / `[Sql]` (ADR-0023) | `ContextPipeline` receives both root and subclass entries. `[Aggregate(typeof(Payment))]` and `[Aggregate(typeof(CardPayment))]` may appear on one context as distinct repositories (`SameEntity` compares CLR types); both delegate to the same root identity map. | Zero duplicate instances across repositories. |
@@ -803,7 +843,8 @@ is spare.
   `CascadeCollections` switching on the type tag, and allow `Bag` element collections
   (ADR-0036) in a hierarchy, which `TORP0166` refuses until then. Apply all `RootSlot` redirections across
   `FlushRanks`, `CollectionEdges`, `CompiledCatalog`, `EntityModel`, `CollectionFetch.TryAddOwner`,
-  and `Association.Validate`. Append `OwnerKeyColumns` only inside `edge.Child`'s subtree. Gate:
+  and `Association.Validate`. Append `OwnerKeyColumns` only inside `edge.Child`'s subtree, and
+  narrow the stateless `RefuseInsert` to that subtree. Gate:
   PostgreSQL tests cover `Reference<TRoot>` + `Reference<TSub>` (single and composite keys),
   `OneToMany<TRoot>` + `OneToMany<TSub>` with `BatchSize`/`Fetch`, ADR-0019 `TORP0159` and
   sibling inserts, ADR-0024 `OwnerGuards`, and ADR-0013 tenant isolation (`TenantMismatchException`
@@ -816,6 +857,7 @@ is spare.
   attribution), and mixed `InsertMultiple`. Gate: stale-row attribution tests and
   BenchmarkDotNet comparison vs flat entities in `docs/benchmarks/` covering `Get`, `Query`,
   `Flush`, and `UpdateMultiple` (recording zero regression on flat entities).
+  **Runtime built (see §3.4); the BenchmarkDotNet comparison is not.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`

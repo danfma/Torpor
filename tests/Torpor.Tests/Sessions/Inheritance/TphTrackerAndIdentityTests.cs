@@ -53,21 +53,6 @@ public sealed class TphTrackerAndIdentityTests
         await Assert.That(world.Texts.Count).IsEqualTo(1);
     }
 
-    /// <summary>The limits of a stateless session the diagnostics guide lists.</summary>
-    [Test]
-    public async Task AStatelessSessionRefusesWhatItCannotDoWithAHierarchyYet()
-    {
-        var world = new PaymentWorld();
-
-        using var session = world.Factory.OpenStatelessSession();
-
-        await Assert
-            .That(() => session.Update<Payment>(new CardPayment(Guid.NewGuid(), 10m, "1111")))
-            .Throws<NotSupportedException>();
-
-        await Assert.That(world.Texts).IsEmpty();
-    }
-
     [Test]
     public async Task ColdGetForWrongSubtypeThrowsWrongClassAndLeavesSessionClean()
     {

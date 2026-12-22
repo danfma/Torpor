@@ -16,6 +16,7 @@ using Torpor.Sql.Providers;
 using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Sessions.Fakes;
+using Torpor.Tests.Sessions.Inheritance;
 using Torpor.Tests.Sessions.ReadOnly;
 using Torpor.Tests.Sessions.TenancyFixtures;
 using Torpor.Tests.Sql.Providers;
@@ -440,6 +441,7 @@ internal sealed class StatelessWorld
         >();
         catalog.Add<TotePersistence, Tote, int, ToteSnapshot>();
         RegisterTheRest(catalog);
+        HierarchyRegistrations.AddTo(catalog);
     }
 
     private static void RegisterFailingVersions(MappingCatalog catalog)
@@ -481,6 +483,7 @@ internal sealed class StatelessWorld
 
     private static void RegisterTenanted(MappingCatalog catalog)
     {
+        HierarchyRegistrations.AddTenantScopedTo(catalog);
         catalog.Add<TenantBasketPersistence, TenantBasket, int, TenantBasketSnapshot>();
         catalog.Add<TenantItemPersistence, TenantItem, int, TenantItemSnapshot>();
         catalog.Add<GlobalLookupPersistence, GlobalLookup, int, GlobalLookupSnapshot>();

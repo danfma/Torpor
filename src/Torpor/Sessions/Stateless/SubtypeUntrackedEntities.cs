@@ -8,10 +8,13 @@ using Torpor.Sql.Syntax;
 namespace Torpor.Sessions.Stateless;
 
 /// <summary>
-/// The type-invariant adapter a stateless session reads a table-per-hierarchy subclass through
-/// (ADR-0034, Sections 4.1 and 5): the root's reader does the work, and a row of a class outside the
-/// subclass's subtree is a <see cref="WrongClassException"/>, never an instance.
+/// The untracked reader of a table-per-hierarchy subclass (ADR-0034, §4.1): reads through the
+/// root's reader, which hydrates by discriminator after verifying the tenant, and refuses a row of
+/// another type with <see cref="WrongClassException"/> instead of returning it.
 /// </summary>
+/// <typeparam name="TRoot">The mapped root entity type.</typeparam>
+/// <typeparam name="TSub">The subclass entity type.</typeparam>
+/// <typeparam name="TId">The identifier type of the hierarchy.</typeparam>
 internal sealed class SubtypeUntrackedEntities<TRoot, TSub, TId>(UntrackedEntities<TRoot, TId> root)
     : UntrackedEntities<TSub, TId>(root.Loaders)
     where TRoot : class
@@ -19,10 +22,10 @@ internal sealed class SubtypeUntrackedEntities<TRoot, TSub, TId>(UntrackedEntiti
     where TId : notnull, IEquatable<TId>
 {
     public override TSub Hydrate(DbDataReader reader, ColumnMap columns) =>
-        Require(root.Hydrate(reader, columns));
+        Subtype(root.Hydrate(reader, columns));
 
     public override TSub HydrateOrdered(DbDataReader reader) =>
-        Require(root.HydrateOrdered(reader));
+        Subtype(root.HydrateOrdered(reader));
 
     public override void BindTenant(ParameterSink sink) => root.BindTenant(sink);
 
@@ -56,7 +59,7 @@ internal sealed class SubtypeUntrackedEntities<TRoot, TSub, TId>(UntrackedEntiti
     public override void RefreshRow(TSub entity, DbDataReader reader) =>
         root.RefreshRow(entity, reader);
 
-    private TSub Require(TRoot entity) =>
+    private TSub Subtype(TRoot entity) =>
         entity as TSub
         ?? throw new WrongClassException(
             typeof(TRoot),

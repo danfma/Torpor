@@ -246,23 +246,22 @@ public sealed class TphCriteriaTests
             .Throws<WrongClassException>();
     }
 
-    /// <summary>The refusal does not depend on whether a query already read the subclass.</summary>
+    /// <summary>A query and a Get of one subclass share the session's cached reader.</summary>
     [Test]
-    public async Task AStatelessGetOfASubclassIsRefusedBeforeAndAfterAQueryOfIt()
+    public async Task AStatelessGetOfASubclassReadsItBeforeAndAfterAQueryOfIt()
     {
         var world = new PaymentQueryWorld();
         var id = Guid.NewGuid();
+        world.Rows.Add(Card(id));
         using var session = world.Factory.OpenStatelessSession();
 
-        await Assert
-            .That(() => session.Get<CardPayment, Guid>(id))
-            .Throws<InvalidOperationException>();
+        var before = session.Get<CardPayment, Guid>(id);
+        var queried = session.Query<CardPayment>().UniqueResult();
+        var after = session.Get<CardPayment, Guid>(id);
 
-        session.Query<CardPayment>().List();
-
-        await Assert
-            .That(() => session.Get<CardPayment, Guid>(id))
-            .Throws<InvalidOperationException>();
+        await Assert.That(before!.Id).IsEqualTo(id);
+        await Assert.That(queried!.Id).IsEqualTo(id);
+        await Assert.That(after!.Id).IsEqualTo(id);
     }
 
     [Test]

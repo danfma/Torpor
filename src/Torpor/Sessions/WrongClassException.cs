@@ -22,7 +22,7 @@ public sealed class WrongClassException : InvalidOperationException
     /// generated <c>Hydrate</c>/<c>Refresh</c> or <c>VerifyTypeTag</c>, or the runtime CLR
     /// <see cref="Type"/> of the instance when a subtype read finds one of another class: raised by
     /// <c>EntityTracker</c> against a live tracked entry or a cold hydrated row, and by a stateless
-    /// session against the instance it hydrated for a subtype query.
+    /// read of a subtype.
     /// </param>
     public WrongClassException(
         Type rootType,
@@ -54,7 +54,7 @@ public sealed class WrongClassException : InvalidOperationException
     /// Gets the raw or typed database discriminator value (or <see langword="null"/> for SQL
     /// <c>NULL</c>) from generated <c>Hydrate</c>/<c>Refresh</c> or <c>VerifyTypeTag</c>, or the
     /// runtime CLR <see cref="Type"/> when raised by <c>EntityTracker</c> against a live tracked
-    /// entry or cold hydrated row from <c>HydrateAs</c>.
+    /// entry or cold hydrated row from <c>HydrateAs</c>, or by a stateless read of a subtype.
     /// </summary>
     public object? DiscriminatorValue { get; }
 

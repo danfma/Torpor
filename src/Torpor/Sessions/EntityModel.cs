@@ -228,13 +228,10 @@ internal abstract class EntityModel<TEntity, TId>
         new SubtypeTracker<TEntity, TSub, TId>((EntityTracker<TEntity, TId>)rootTracker);
 
     /// <inheritdoc />
-    public UntrackedEntities CreateSubtypeReader<TSub>(
-        EntityStatements statements,
-        MultiTenancy.TenantIdentifier? tenant
-    )
+    public UntrackedEntities<TSub> CreateSubtypeReader<TSub>(UntrackedEntities rootReader)
         where TSub : class, TEntity =>
         new SubtypeUntrackedEntities<TEntity, TSub, TId>(
-            CreateUntrackedEntities(statements, tenant)
+            (UntrackedEntities<TEntity, TId>)rootReader
         );
 
     /// <inheritdoc />
@@ -449,10 +446,15 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
     {
         public StatelessWrites With<TOwnership>(TOwnership ownership)
             where TOwnership : struct, IEntityOwnership<TEntity> =>
-            new StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>(
-                statements,
-                ownership
-            );
+            TPersistence.Shape.DiscriminatorOrdinal >= 0
+                ? new HierarchyStatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>(
+                    statements,
+                    ownership
+                )
+                : new StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>(
+                    statements,
+                    ownership
+                );
     }
 
     private readonly struct UntrackedEntitiesCreation(
