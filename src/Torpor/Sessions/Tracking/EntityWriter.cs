@@ -49,29 +49,32 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
 
     /// <summary>Gets whether column-array updates were disabled for <paramref name="dataSource"/> after a local driver rejection.</summary>
     public bool IsColumnArrayUpdateDisabledFor(DbDataSource dataSource) =>
-        TPersistence.Shape.DiscriminatorOrdinal >= 0
-            ? throw NotSupportedTphStatelessUpdate()
-            : _statements.IsColumnArrayUpdateDisabledFor(dataSource);
+        _statements.IsColumnArrayUpdateDisabledFor(dataSource);
+
+    /// <summary>Gets whether column-array updates of one concrete type were disabled for <paramref name="dataSource"/>.</summary>
+    public bool IsColumnArrayUpdateDisabledFor(DbDataSource dataSource, byte typeTag) =>
+        _statements.IsColumnArrayUpdateDisabledFor(dataSource, typeTag);
 
     /// <summary>Gets the SQL text of the full column-array update statement.</summary>
-    public string ColumnArrayFullUpdate =>
-        TPersistence.Shape.DiscriminatorOrdinal >= 0
-            ? throw NotSupportedTphStatelessUpdate()
-            : _statements.ColumnArrayFullUpdate;
+    public string ColumnArrayFullUpdate => _statements.ColumnArrayFullUpdate;
+
+    /// <summary>Gets the SQL text of the full column-array update of one concrete type of a hierarchy.</summary>
+    public string ColumnArrayFullUpdateFor(byte typeTag) =>
+        _statements.ColumnArrayFullUpdateFor(typeTag);
+
+    /// <summary>Gets the columns a full update of one concrete type of a hierarchy sets.</summary>
+    public ColumnSet UpdatableColumnsFor(byte typeTag) => _statements.UpdatableColumnsFor(typeTag);
 
     /// <summary>Gets the session's tenant identifier when tenant-scoped, or <see langword="null"/> otherwise.</summary>
     public Guid? TenantGuid => _ownership.TenantGuid;
 
     /// <summary>Disables column-array updates for this entity on <paramref name="dataSource"/>.</summary>
-    public void DisableColumnArrayUpdateFor(DbDataSource dataSource)
-    {
-        if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
-        {
-            throw NotSupportedTphStatelessUpdate();
-        }
-
+    public void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
         _statements.DisableColumnArrayUpdateFor(dataSource);
-    }
+
+    /// <summary>Disables column-array updates of one concrete type on <paramref name="dataSource"/>.</summary>
+    public void DisableColumnArrayUpdateFor(DbDataSource dataSource, byte typeTag) =>
+        _statements.DisableColumnArrayUpdateFor(dataSource, typeTag);
 
     /// <summary>Appends the trailing scalar tenant parameter when the entity is tenant-scoped.</summary>
     /// <param name="sink">The command's parameter sink.</param>
@@ -155,7 +158,13 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
     {
         if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
         {
-            throw NotSupportedTphStatelessUpdate();
+            var typeTag = TPersistence.TypeTagOf(entity);
+            var updatable = _statements.UpdatableColumnsFor(typeTag);
+
+            TPersistence.BindUpdate(entity, updatable, VersionWrite.Checked, sink);
+            _ownership.Bind(sink);
+
+            return _statements.FullUpdateFor(typeTag);
         }
 
         TPersistence.BindUpdate(entity, _statements.UpdatableColumns, VersionWrite.Checked, sink);
@@ -219,7 +228,4 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
         new NoReturnedVersionException(
             $"The write of {typeof(TEntity)} returned no generated version (affected rows: {affected}), so its entity cannot learn the new version. The database or the dialect must return it: a dialect must render the RETURNING list of the statement (ADR-0016)."
         );
-
-    private static NotSupportedException NotSupportedTphStatelessUpdate() =>
-        new("TPH stateless updates are not yet implemented (ADR-0034 Slice 6).");
 }

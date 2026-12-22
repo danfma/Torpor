@@ -205,6 +205,57 @@ internal sealed class PaymentPersistence : IEntityPersistence<Payment, Guid, Pay
     public static bool SupportsUpdateSlicesFor(byte typeTag) =>
         typeTag <= PaymentDiscriminator.WireTag;
 
+    public static ColumnSliceLease BindUpdateSlicesFor(
+        byte typeTag,
+        ReadOnlySpan<Payment> entities,
+        Guid? tenant,
+        DbParameterCollection parameters,
+        IColumnArrayBinder binder
+    )
+    {
+        var count = entities.Length;
+        var rentals = new ColumnSliceRentals(sliceCount: 6, rowCount: count);
+        var amounts = rentals.Rent<decimal>(count);
+        var texts = rentals.Rent<string>(count);
+        var installments = rentals.Rent<int>(count);
+        var nextVersions = rentals.Rent<int>(count);
+        var ids = rentals.Rent<Guid>(count);
+        var versions = rentals.Rent<int>(count);
+
+        for (var i = 0; i < count; i++)
+        {
+            var entity = entities[i];
+
+            if (!IsInstanceOfTag(entity, typeTag))
+            {
+                throw new InvalidOperationException(
+                    $"Entity '{entity.GetType().Name}' does not match type tag {typeTag}."
+                );
+            }
+
+            amounts[i] = entity.Amount;
+            texts[i] = entity is WirePayment wire ? wire.Iban : ((CardPayment)entity).LastFour;
+            installments[i] = entity is CreditCardPayment credit ? credit.Installments : 0;
+            nextVersions[i] = entity.Version + 1;
+            ids[i] = entity.Id;
+            versions[i] = entity.Version;
+        }
+
+        binder.AddSlice(parameters, new ArraySegment<decimal>(amounts, 0, count));
+        binder.AddSlice(parameters, new ArraySegment<string>(texts, 0, count));
+
+        if (typeTag == PaymentDiscriminator.CreditCardTag)
+        {
+            binder.AddSlice(parameters, new ArraySegment<int>(installments, 0, count));
+        }
+
+        binder.AddSlice(parameters, new ArraySegment<int>(nextVersions, 0, count));
+        binder.AddSlice(parameters, new ArraySegment<Guid>(ids, 0, count));
+        binder.AddSlice(parameters, new ArraySegment<int>(versions, 0, count));
+
+        return rentals.BuildLease();
+    }
+
     public static void EnsureTenant(
         Payment entity,
         Guid tenant,

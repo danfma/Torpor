@@ -17,7 +17,7 @@ namespace Torpor.Sessions.Stateless;
 /// binds and checks, and this source adds what a call with no unit of work knows: the entity it was
 /// given, the version the statement returned, and what to accept once it succeeded.
 /// </summary>
-internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>
+internal class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>
     : StatelessWrites<TEntity>,
         IColumnArrayUpdateSource
     where TEntity : class
@@ -45,6 +45,12 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
         _writer = new(statements, ownership);
     }
 
+    /// <summary>Gets the entities of the running call, in the order they were given.</summary>
+    protected ReadOnlySpan<TEntity> Elements => _elements.AsSpan();
+
+    /// <summary>Gets the writer of the entity type.</summary>
+    protected EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOwnership> Writer => _writer;
+
     /// <inheritdoc />
     public override bool IsIdle =>
         _elements.IsEmpty
@@ -60,17 +66,17 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     public override bool OutcomeUnknown => _outcomeUnknown;
 
     /// <inheritdoc />
-    public bool CanExecuteColumnArrayUpdate(DbDataSource dataSource) =>
+    public virtual bool CanExecuteColumnArrayUpdate(DbDataSource dataSource) =>
         TPersistence.SupportsUpdateSlices
         && _writer.SupportsColumnArrayUpdate
         && !_writer.IsColumnArrayUpdateDisabledFor(dataSource);
 
     /// <inheritdoc />
-    public void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
+    public virtual void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
         _writer.DisableColumnArrayUpdateFor(dataSource);
 
     /// <inheritdoc />
-    public ColumnSliceLease PrepareColumnArrayUpdate(
+    public virtual ColumnSliceLease PrepareColumnArrayUpdate(
         DbCommand command,
         IColumnArrayBinder arrayBinder,
         IParameterBinder binder
@@ -85,6 +91,19 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
             arrayBinder
         );
 
+        return BindSessionTenant(command, binder, lease);
+    }
+
+    /// <summary>
+    /// Appends the trailing scalar tenant parameter of a column-array update, returning the pooled
+    /// slices when binding it fails.
+    /// </summary>
+    protected ColumnSliceLease BindSessionTenant(
+        DbCommand command,
+        IParameterBinder binder,
+        ColumnSliceLease lease
+    )
+    {
         try
         {
             _writer.BindTenant(new ParameterSink(command.Parameters, binder));
@@ -118,18 +137,30 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     {
         var operation = Refuse(kind);
 
-        Verify(entity, operation);
-        _writer.Fill(entity);
-        _elements.Hold(entity);
+        try
+        {
+            _elements.Hold(entity);
+            AdmitType(kind, entity, index: 0);
+            Verify(entity, operation);
+            _writer.Fill(entity);
+        }
+        catch
+        {
+            Release();
+
+            throw;
+        }
+
         Start(kind);
 
         return WriteAt(0);
     }
 
     /// <inheritdoc />
-    public override bool TryBeginMany(
+    public override bool TryBeginCounted(
         WriteKind kind,
         IEnumerable<TEntity> entities,
+        int? reportedCount,
         out PendingWrite first
     )
     {
@@ -137,7 +168,7 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
 
         try
         {
-            var count = TryCount(entities, out var reported)
+            var count = reportedCount is { } reported
                 ? _elements.HoldCounted(entities, reported)
                 : _elements.HoldEnumerated(entities);
 
@@ -164,6 +195,7 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
                     );
                 }
 
+                AdmitType(kind, element, index);
                 Verify(element, operation);
             }
 
@@ -181,25 +213,6 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
             Release();
 
             throw;
-        }
-    }
-
-    private static bool TryCount(IEnumerable<TEntity> entities, out int count)
-    {
-        switch (entities)
-        {
-            case ICollection<TEntity> collection:
-                count = collection.Count;
-
-                return true;
-            case IReadOnlyCollection<TEntity> readOnly:
-                count = readOnly.Count;
-
-                return true;
-            default:
-                count = 0;
-
-                return false;
         }
     }
 
@@ -235,11 +248,22 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     /// <inheritdoc />
     public override void VerifyAffected(in PendingWrite write, int affected)
     {
-        bool foundNoRow;
+        // The identifier is read only for the write that found no row.
+        if (FoundNoRow(write.Kind, affected))
+        {
+            throw TorporTelemetry.Raised(_writer.Stale(IdAt(write.Index)), typeof(TEntity));
+        }
+    }
 
+    /// <summary>
+    /// Tells whether a checked write found no row, remembering that the outcome of the call cannot be
+    /// told when the provider reports no row count.
+    /// </summary>
+    protected bool FoundNoRow(WriteKind kind, int affected)
+    {
         try
         {
-            foundNoRow = _writer.FoundNoRow(write.Kind, affected);
+            return _writer.FoundNoRow(kind, affected);
         }
         catch (InvalidOperationException)
         {
@@ -248,13 +272,10 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
 
             throw;
         }
-
-        // The identifier is read only for the write that found no row.
-        if (foundNoRow)
-        {
-            throw TorporTelemetry.Raised(_writer.Stale(IdAt(write.Index)), typeof(TEntity));
-        }
     }
+
+    /// <summary>Builds the stale-object exception of an element, without recording telemetry.</summary>
+    protected StaleObjectStateException StaleExceptionAt(int index) => _writer.Stale(IdAt(index));
 
     /// <inheritdoc />
     public override bool ReturnsVersion(WriteKind kind) => _writer.ReturnsVersion(kind);
@@ -325,6 +346,12 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
         End();
     }
 
+    /// <summary>
+    /// What a type hierarchy refuses or remembers about an element before any statement runs
+    /// (ADR-0034, §3.4); a flat entity has nothing to check.
+    /// </summary>
+    protected virtual void AdmitType(WriteKind kind, TEntity entity, int index) { }
+
     /// <inheritdoc />
     protected override ColumnSet ChangesOf(WriteKind kind) =>
         kind == WriteKind.Update ? _updatable : default;
@@ -367,14 +394,23 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
             );
         }
 
+        RefuseUpdateWithoutColumns();
+
+        return TenantOperations.Update;
+    }
+
+    /// <summary>
+    /// Refuses an update that would set nothing. A hierarchy decides it for each concrete type it
+    /// admits instead (ADR-0034, §3.4).
+    /// </summary>
+    protected virtual void RefuseUpdateWithoutColumns()
+    {
         if (_updatable.IsEmpty && !TPersistence.Shape.IsVersioned)
         {
             throw new InvalidOperationException(
                 $"'{typeof(TEntity).Name}' has no column a stateless update can set: its columns are its key and tenant, and it has no version."
             );
         }
-
-        return TenantOperations.Update;
     }
 
     /// <summary>

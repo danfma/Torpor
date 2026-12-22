@@ -32,7 +32,15 @@ internal sealed class StatelessWriteSources
     public StatelessWrites<TEntity> For<TEntity>()
         where TEntity : class =>
         _cache.Existing<TEntity>() as StatelessWrites<TEntity>
-        ?? _cache.Store<TEntity, StatelessWrites<TEntity>>(
-            _catalog.CreateStatelessWrites<TEntity>(_tenant)
-        );
+        ?? _cache.Store<TEntity, StatelessWrites<TEntity>>(Create<TEntity>());
+
+    // A subclass owns no source of its own: its adapter shares the one of the hierarchy's root.
+    private StatelessWrites<TEntity> Create<TEntity>()
+        where TEntity : class =>
+        _catalog.TryGetSubclass(EntitySlot<TEntity>.Index, out var subclass)
+            ? (StatelessWrites<TEntity>)subclass.CreateSubtypeWrites(RootAt(subclass.RootSlot))
+            : _catalog.CreateStatelessWrites<TEntity>(_tenant);
+
+    private StatelessWrites RootAt(int slot) =>
+        _cache.At(slot) ?? _cache.StoreAt(slot, _catalog.CreateStatelessWritesAt(slot, _tenant));
 }

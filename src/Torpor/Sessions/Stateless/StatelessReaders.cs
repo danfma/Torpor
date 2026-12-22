@@ -34,7 +34,9 @@ internal sealed class StatelessReaders
         where TEntity : class =>
         _cache.Existing<TEntity>() as UntrackedEntities<TEntity>
         ?? _cache.Store<TEntity, UntrackedEntities<TEntity>>(
-            _catalog.CreateUntrackedEntities<TEntity>(_tenant)
+            _catalog.TryGetSubclass(EntitySlot<TEntity>.Index, out var subclass)
+                ? SubtypeReader<TEntity>(subclass)
+                : _catalog.CreateUntrackedEntities<TEntity>(_tenant)
         );
 
     /// <summary>Finds or creates the untracked reader of an entity, verifying its identifier type.</summary>
@@ -51,9 +53,33 @@ internal sealed class StatelessReaders
         _cache.Existing<TEntity>() switch
         {
             UntrackedEntities<TEntity, TId> reader => reader,
-            null => _cache.Store<TEntity, UntrackedEntities<TEntity, TId>>(
-                _catalog.CreateUntrackedEntities<TEntity, TId>(_tenant)
-            ),
+            null => _cache.Store<TEntity, UntrackedEntities<TEntity, TId>>(Create<TEntity, TId>()),
             _ => throw _catalog.WrongIdentifier<TEntity, TId>(),
         };
+
+    private UntrackedEntities<TEntity, TId> Create<TEntity, TId>()
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        if (!_catalog.TryGetSubclass(EntitySlot<TEntity>.Index, out var subclass))
+        {
+            return _catalog.CreateUntrackedEntities<TEntity, TId>(_tenant);
+        }
+
+        return SubtypeReader<TEntity>(subclass) as UntrackedEntities<TEntity, TId>
+            ?? throw _catalog.WrongIdentifier<TEntity, TId>();
+    }
+
+    // A subclass owns no reader of its own: its adapter reads through the one of the hierarchy's root.
+    private UntrackedEntities<TEntity> SubtypeReader<TEntity>(SubclassModel subclass)
+        where TEntity : class
+    {
+        var root = _cache.At(subclass.RootSlot)
+            ?? _cache.StoreAt(
+                subclass.RootSlot,
+                _catalog.CreateUntrackedEntitiesAt(subclass.RootSlot, _tenant)
+            );
+
+        return (UntrackedEntities<TEntity>)subclass.CreateSubtypeReader(root);
+    }
 }

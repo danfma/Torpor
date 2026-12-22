@@ -16,6 +16,7 @@ using Torpor.Sql.Providers;
 using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Sessions.Fakes;
+using Torpor.Tests.Sessions.Inheritance;
 using Torpor.Tests.Sessions.ReadOnly;
 using Torpor.Tests.Sessions.TenancyFixtures;
 using Torpor.Tests.Sql.Providers;
@@ -440,6 +441,17 @@ internal sealed class StatelessWorld
         >();
         catalog.Add<TotePersistence, Tote, int, ToteSnapshot>();
         RegisterTheRest(catalog);
+        RegisterHierarchies(catalog);
+    }
+
+    private static void RegisterHierarchies(MappingCatalog catalog)
+    {
+        catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
+        catalog.AddSubclass<Payment, CardPayment>();
+        catalog.AddSubclass<Payment, CreditCardPayment>();
+        catalog.AddSubclass<Payment, WirePayment>();
+        catalog.Add<BadgePersistence, Badge, int, BadgeSnapshot>();
+        catalog.AddSubclass<Badge, NamedBadge>();
     }
 
     private static void RegisterFailingVersions(MappingCatalog catalog)

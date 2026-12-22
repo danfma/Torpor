@@ -184,6 +184,7 @@ internal sealed class StatelessSession
         where TEntity : class
     {
         ThrowIfUnusable();
+        RefuseSubtypeCriteria<TEntity>();
 
         var reader = Readers.For<TEntity>();
 
@@ -331,7 +332,9 @@ internal sealed class StatelessSession
     {
         var source = SourceOf<TEntity>(entity, nameof(entity));
 
-        _sender.Send(source, _sender.Admit(source, kind, entity));
+        var first = _sender.Admit(source, kind, entity);
+
+        _sender.Send(source.Target, first);
     }
 
     private ValueTask WriteAsync<TEntity>(
@@ -348,7 +351,9 @@ internal sealed class StatelessSession
             return ValueTask.FromCanceled(cancellationToken);
         }
 
-        return _sender.SendAsync(source, _sender.Admit(source, kind, entity), cancellationToken);
+        var first = _sender.Admit(source, kind, entity);
+
+        return _sender.SendAsync(source.Target, first, cancellationToken);
     }
 
     private void WriteMany<TEntity>(WriteKind kind, IEnumerable<TEntity> entities)
@@ -358,7 +363,7 @@ internal sealed class StatelessSession
 
         if (_sender.TryAdmit(source, kind, entities, out var first))
         {
-            _sender.Send(source, first);
+            _sender.Send(source.Target, first);
         }
     }
 
@@ -377,7 +382,7 @@ internal sealed class StatelessSession
         }
 
         return _sender.TryAdmit(source, kind, entities, out var first)
-            ? _sender.SendAsync(source, first, cancellationToken)
+            ? _sender.SendAsync(source.Target, first, cancellationToken)
             : ValueTask.CompletedTask;
     }
 
@@ -397,6 +402,19 @@ internal sealed class StatelessSession
         _connection.Guard.ThrowIfReading();
 
         return source;
+    }
+
+    // A subtype's criteria need the discriminator predicate (ADR-0034, Slice 4); without it a query
+    // would read the rows of sibling types.
+    private void RefuseSubtypeCriteria<TEntity>()
+        where TEntity : class
+    {
+        if (_catalog.TryGetSubclass(EntitySlot<TEntity>.Index, out var subclass))
+        {
+            throw new NotSupportedException(
+                $"Criteria queries over the subclass '{subclass.EntityName}' are not supported yet: query '{subclass.RootModel.EntityName}' or use CreateSQLQuery with AddEntity<{typeof(TEntity).Name}>()."
+            );
+        }
     }
 
     private void Discard() => _lifecycle.Discard();

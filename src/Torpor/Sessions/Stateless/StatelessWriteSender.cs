@@ -159,7 +159,17 @@ internal sealed class StatelessWriteSender : IWriteTarget
 
         try
         {
-            if (
+            if (TryTypeBuckets(source, out var bucketBinder, out var buckets))
+            {
+                TypeBucketedUpdateExecution.Execute(
+                    this,
+                    _writeExecutions,
+                    _dataSource,
+                    bucketBinder,
+                    buckets
+                );
+            }
+            else if (
                 !TryColumnArrayUpdate(source, out var arrayBinder, out var arraySource)
                 || !ColumnArrayUpdateExecution.TryExecute(
                     this,
@@ -215,7 +225,20 @@ internal sealed class StatelessWriteSender : IWriteTarget
 
         try
         {
-            if (
+            if (TryTypeBuckets(source, out var bucketBinder, out var buckets))
+            {
+                await TypeBucketedUpdateExecution
+                    .ExecuteAsync(
+                        this,
+                        _writeExecutions,
+                        _dataSource,
+                        bucketBinder,
+                        buckets,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+            else if (
                 !TryColumnArrayUpdate(source, out var arrayBinder, out var arraySource)
                 || !await ColumnArrayUpdateExecution
                     .TryExecuteAsync(this, _dataSource, arrayBinder, arraySource, cancellationToken)
@@ -296,10 +319,37 @@ internal sealed class StatelessWriteSender : IWriteTarget
         return false;
     }
 
+    // A batch of several concrete types cannot be one column-array statement, so it is updated one
+    // bucket per type (ADR-0034, §3.4) when the driver can bind column arrays at all.
+    private bool TryTypeBuckets(
+        StatelessWrites source,
+        out IColumnArrayBinder arrayBinder,
+        out ITypeBucketedSource buckets
+    )
+    {
+        if (
+            _batchesEnabled
+            && source.Kind == WriteKind.Update
+            && _binder is IColumnArrayBinder supported
+            && source is ITypeBucketedSource { SpansSeveralTypes: true } candidate
+        )
+        {
+            arrayBinder = supported;
+            buckets = candidate;
+
+            return true;
+        }
+
+        arrayBinder = null!;
+        buckets = null!;
+
+        return false;
+    }
+
     private FlushProfile ProfileOf(StatelessWrites source) =>
         new(
             Several: source.Count > 1,
-            InTransaction: _transactions.Current is not null,
+            InTransaction: _transactions.Current is not null || source.NeedsTransaction,
             HasCheckedWrite: source.Kind.ChecksRows(),
             ReadsVersions: source.ReturnsVersion(source.Kind)
         );
