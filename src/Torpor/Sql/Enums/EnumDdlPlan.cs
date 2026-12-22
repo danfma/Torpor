@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Sql.Dialects;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Enums;
@@ -11,6 +12,7 @@ namespace Torpor.Sql.Enums;
 /// </summary>
 internal sealed class EnumDdlPlan(ISqlDialect dialect)
 {
+    private readonly SqlRenderer _renderer = new(dialect, PlaceholderStyle.Positional);
     private readonly Dictionary<DatabaseTypeName, CreateEnumTypeDdl> _types = [];
     private readonly Dictionary<(TableName, string), AddEnumConstraintDdl> _constraints = [];
     private readonly List<string> _conflicts = [];
@@ -21,12 +23,19 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
     /// <summary>Gets the native types, in no particular order.</summary>
     public IEnumerable<CreateEnumTypeDdl> Types => _types.Values;
 
-    /// <summary>Gets the check constraints, in no particular order.</summary>
-    public IEnumerable<AddEnumConstraintDdl> Constraints => _constraints.Values;
+    /// <summary>Gets the check constraints, by table schema, table and name, all ordinal.</summary>
+    public IEnumerable<AddEnumConstraintDdl> Constraints =>
+        _constraints
+            .Values.OrderBy(constraint => constraint.Table.Schema ?? "", StringComparer.Ordinal)
+            .ThenBy(constraint => constraint.Table.Name, StringComparer.Ordinal)
+            .ThenBy(constraint => constraint.ConstraintName, StringComparer.Ordinal);
 
     public void AddType(DatabaseTypeName type, IReadOnlyList<string> labels)
     {
-        var ddl = new CreateEnumTypeDdl(type, Render(CreateEnumTypeStatement.Of(type, labels)));
+        var ddl = new CreateEnumTypeDdl(
+            type,
+            _renderer.Render(CreateEnumTypeStatement.Of(type, labels))
+        );
 
         AddOnce(_types, type, ddl, $"native enum type '{type}'");
     }
@@ -36,7 +45,7 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
         var ddl = new AddEnumConstraintDdl(
             table,
             name,
-            Render(AddEnumCheckConstraintStatement.Of(table, name, check))
+            _renderer.Render(AddEnumCheckConstraintStatement.Of(table, name, check))
         );
 
         AddOnce(_constraints, (table, name), ddl, $"constraint '{name}' of table '{table}'");
@@ -48,21 +57,8 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
             .. _types
                 .Values.OrderBy(type => type.Type.ToString(), StringComparer.Ordinal)
                 .Cast<EnumDdlStatement>(),
-            .. _constraints
-                .Values.OrderBy(constraint => constraint.Table.Schema ?? "", StringComparer.Ordinal)
-                .ThenBy(constraint => constraint.Table.Name, StringComparer.Ordinal)
-                .ThenBy(constraint => constraint.ConstraintName, StringComparer.Ordinal)
-                .Cast<EnumDdlStatement>(),
+            .. Constraints,
         ];
-
-    private string Render(SqlStatement statement)
-    {
-        var writer = new SqlTextWriter(dialect, PlaceholderStyle.Positional);
-
-        statement.Accept(writer);
-
-        return writer.ToString();
-    }
 
     private void AddOnce<TKey, TStatement>(
         Dictionary<TKey, TStatement> statements,

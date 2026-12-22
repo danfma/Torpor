@@ -165,12 +165,12 @@ public sealed class PublicSyntaxContractTests
         await Assert
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
-                "AddEnumCheckConstraintStatement, AddForeignKeyStatement, AliasedColumn, AscendingJsonOrder, AscendingOrder, Assignment, ColumnArrayUpdateColumn, ColumnArrayUpdateStatement, ColumnDeclaration, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, CreateIndexStatement, CreateSchemaStatement, CreateTableStatement, "
+                "AddEnumCheckConstraintStatement, AddForeignKeyStatement, AliasedColumn, AscendingJsonOrder, AscendingOrder, Assignment, ColumnArrayUpdateColumn, ColumnArrayUpdateStatement, ColumnDeclaration, ColumnReference, ColumnType, Conjunction, CountStatement, CreateEnumTypeStatement, CreateIndexStatement, CreateSchemaStatement, CreateTableStatement, "
                     + "DeleteStatement, DescendingJsonOrder, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
                     + "IColumnArrayUpdateDialect, IJsonSqlDialect, ISchemaDdlDialect, ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InnerJoinClause, InsertStatement, IsNotNull, IsNull, "
                     + "JoinSelectStatement, JsonContains, JsonHasAllKeys, JsonHasAnyKey, JsonHasKey, JsonPathExtract, JsonScalarType, LessThan, "
-                    + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, QualifiedColumnReference, "
-                    + "SelectStatement, SqlClause, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, TableAlias, TextEnumCheck, UpdateLock, "
+                    + "LessThanOrEqual, Like, LockingSelectStatement, NamedColumnType, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, PrimaryKeyDeclaration, QualifiedColumnReference, "
+                    + "SelectStatement, SqlClause, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, TableAlias, TextColumnType, TextEnumCheck, UpdateLock, "
                     + "UpdateLockNoWait, UpdateStatement"
             );
     }
@@ -461,11 +461,7 @@ public sealed class PublicSyntaxContractTests
         yield return "AddForeignKeyStatement.TableName Target { get; }";
         yield return "AddForeignKeyStatement.static AddForeignKeyStatement Of(TableName, String, KeyColumns, TableName, KeyColumns)";
         yield return "ColumnDeclaration.Boolean IsNullable { get; }";
-        yield return "ColumnDeclaration.Nullable<> DatabaseType { get; }";
         yield return "ColumnDeclaration.String Name { get; }";
-        yield return "ColumnDeclaration.String? TypeText { get; }";
-        yield return "ColumnDeclaration.static ColumnDeclaration Of(String, DatabaseTypeName, Boolean)";
-        yield return "ColumnDeclaration.static ColumnDeclaration Of(String, String, Boolean)";
         yield return "CreateIndexStatement.KeyColumns Columns { get; }";
         yield return "CreateIndexStatement.String IndexName { get; }";
         yield return "CreateIndexStatement.TableName Table { get; }";
@@ -473,11 +469,19 @@ public sealed class PublicSyntaxContractTests
         yield return "CreateSchemaStatement.String Schema { get; }";
         yield return "CreateSchemaStatement.static CreateSchemaStatement Of(String)";
         yield return "CreateTableStatement.IReadOnlyList<ColumnDeclaration> Columns { get; }";
-        yield return "CreateTableStatement.KeyColumns? PrimaryKey { get; }";
-        yield return "CreateTableStatement.String? PrimaryKeyName { get; }";
         yield return "CreateTableStatement.TableName Table { get; }";
         yield return "CreateTableStatement.static CreateTableStatement Of(TableName, IEnumerable<ColumnDeclaration>)";
-        yield return "CreateTableStatement.static CreateTableStatement Of(TableName, IEnumerable<ColumnDeclaration>, String, KeyColumns)";
+        yield return "ColumnDeclaration.ColumnType Type { get; }";
+        yield return "ColumnDeclaration.static ColumnDeclaration Of(String, ColumnType, Boolean)";
+        yield return "CreateTableStatement.PrimaryKeyDeclaration? PrimaryKey { get; }";
+        yield return "CreateTableStatement.static CreateTableStatement Of(TableName, IEnumerable<ColumnDeclaration>, PrimaryKeyDeclaration)";
+        yield return "NamedColumnType.DatabaseTypeName Name { get; }";
+        yield return "NamedColumnType.static NamedColumnType Of(DatabaseTypeName)";
+        yield return "PrimaryKeyDeclaration.KeyColumns Columns { get; }";
+        yield return "PrimaryKeyDeclaration.String Name { get; }";
+        yield return "PrimaryKeyDeclaration.static PrimaryKeyDeclaration Of(String, KeyColumns)";
+        yield return "TextColumnType.String Text { get; }";
+        yield return "TextColumnType.static TextColumnType Of(String)";
         yield return "ISchemaDdlDialect.abstract String? DefaultTypeOf(Type)";
         yield return "PostgreSqlDialect.String? DefaultTypeOf(Type)";
     }

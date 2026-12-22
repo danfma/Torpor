@@ -10,13 +10,11 @@ public sealed class CreateTableStatement : SqlStatement
     private CreateTableStatement(
         TableName table,
         ColumnDeclaration[] columns,
-        string? primaryKeyName,
-        KeyColumns? primaryKey
+        PrimaryKeyDeclaration? primaryKey
     )
     {
         Table = table;
         Columns = columns;
-        PrimaryKeyName = primaryKeyName;
         PrimaryKey = primaryKey;
     }
 
@@ -26,11 +24,8 @@ public sealed class CreateTableStatement : SqlStatement
     /// <summary>Gets the columns, in order.</summary>
     public IReadOnlyList<ColumnDeclaration> Columns { get; }
 
-    /// <summary>Gets the name of the primary key, or <see langword="null"/> when there is none.</summary>
-    public string? PrimaryKeyName { get; }
-
-    /// <summary>Gets the primary key columns, or <see langword="null"/> when there are none.</summary>
-    public KeyColumns? PrimaryKey { get; }
+    /// <summary>Gets the primary key, or <see langword="null"/> when there is none.</summary>
+    public PrimaryKeyDeclaration? PrimaryKey { get; }
 
     /// <inheritdoc />
     public override void Accept(SqlTextWriter writer) =>
@@ -43,25 +38,22 @@ public sealed class CreateTableStatement : SqlStatement
     public static CreateTableStatement Of(
         TableName table,
         IEnumerable<ColumnDeclaration> columns
-    ) => new(table, Checked(table, columns), null, null);
+    ) => new(table, Checked(table, columns), null);
 
     /// <summary>Creates a table with a primary key.</summary>
     /// <param name="table">The table.</param>
     /// <param name="columns">The columns, at least one.</param>
-    /// <param name="primaryKeyName">The name of the primary key, unquoted.</param>
-    /// <param name="primaryKey">The key columns, in key order.</param>
+    /// <param name="primaryKey">The primary key.</param>
     /// <returns>The statement.</returns>
     public static CreateTableStatement Of(
         TableName table,
         IEnumerable<ColumnDeclaration> columns,
-        string primaryKeyName,
-        KeyColumns primaryKey
+        PrimaryKeyDeclaration primaryKey
     )
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(primaryKeyName);
         ArgumentNullException.ThrowIfNull(primaryKey);
 
-        return new(table, Checked(table, columns), primaryKeyName, primaryKey);
+        return new(table, Checked(table, columns), primaryKey);
     }
 
     private static ColumnDeclaration[] Checked(

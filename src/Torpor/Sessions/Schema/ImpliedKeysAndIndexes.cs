@@ -64,22 +64,34 @@ internal sealed class ImpliedKeysAndIndexes
 
             if (edge.OwnsKey)
             {
-                if (owner.Shape.IsTenantScoped && tenant is null)
-                {
-                    _tables[child.Shape.Table]
-                        .AddUnreferenceableOwner(
-                            new UnreferenceableOwner(
-                                edge.Collection,
-                                owner.EntityName,
-                                child.EntityName
-                            )
-                        );
-                }
-
-                AddForeignKey(child.Shape.Table, tenant, edge.ForeignKey, owner.Shape);
+                AddOwnedForeignKey(owner, child, tenant, edge);
             }
 
             _tables[child.Shape.Table].AddIndex(TenantFirst(tenant, edge.ForeignKey));
+        }
+    }
+
+    /// <summary>
+    /// The foreign key of a key-owning collection. A global child of a tenant-owned owner cannot
+    /// hold it: that is recorded, and the creation script refuses it.
+    /// </summary>
+    private void AddOwnedForeignKey(
+        EntityModel owner,
+        EntityModel child,
+        string? tenant,
+        OneToManyEdge edge
+    )
+    {
+        if (owner.Shape.IsTenantScoped && tenant is null)
+        {
+            _tables[child.Shape.Table]
+                .AddUnreferenceableOwner(
+                    new UnreferenceableOwner(edge.Collection, owner.EntityName, child.EntityName)
+                );
+        }
+        else
+        {
+            AddForeignKey(child.Shape.Table, tenant, edge.ForeignKey, owner.Shape);
         }
     }
 
@@ -94,8 +106,8 @@ internal sealed class ImpliedKeysAndIndexes
 
     /// <summary>
     /// A foreign key to a tenant-owned target carries the tenant of the referencing table; to a
-    /// global one it carries none. A global table has no tenant to reference a tenant-owned one with,
-    /// so it gets no foreign key.
+    /// global one it carries none. A global table never references a tenant-owned one here: Compile
+    /// refuses the reference, and the owner of a collection is recorded instead.
     /// </summary>
     private void AddForeignKey(
         TableName table,
@@ -104,13 +116,6 @@ internal sealed class ImpliedKeysAndIndexes
         EntityShape target
     )
     {
-        // Left out unrecorded. Refusing it (ADR-0040, Decision 6, "tenant-owned owner, key-owning
-        // collection, global child") is slice 2's, which has the model record the conflict.
-        if (target.IsTenantScoped && tenant is null)
-        {
-            return;
-        }
-
         _tables[table]
             .AddForeignKey(
                 target.IsTenantScoped ? TenantFirst(tenant, columns) : columns,

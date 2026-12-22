@@ -38,6 +38,7 @@ public sealed class SchemaCreationScriptTests
     [Arguments(typeof(byte[]), "bytea")]
     [Arguments(typeof(int[]), "integer[]")]
     [Arguments(typeof(string[]), "text[]")]
+    [Arguments(typeof(int?[]), "integer[]")]
     [Arguments(typeof(byte[][]), "bytea[]")]
     public async Task EachProviderTypeHasOneDefaultType(Type providerType, string expected) =>
         await Assert

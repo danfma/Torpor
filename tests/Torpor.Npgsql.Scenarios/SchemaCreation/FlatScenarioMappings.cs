@@ -5,9 +5,9 @@ namespace Torpor.Npgsql.Scenarios.SchemaCreation;
 
 /// <summary>
 /// Every mapping of this assembly but the class hierarchies, which the script refuses until slice 3
-/// of ADR-0040. The list is the generated <c>TorporMappings</c> without them: one that is missing
-/// here is still covered by the refusal scenario, which runs over the whole registry. Slice 3
-/// replaces it with that registry.
+/// of ADR-0040. The list is the generated <c>TorporMappings</c> without them, kept by hand: a new
+/// flat mapping that is missing here gets no round trip, only the check of the refusal scenario that
+/// the script does not refuse it. Slice 3 replaces the list with that registry.
 /// </summary>
 internal static class FlatScenarioMappings
 {

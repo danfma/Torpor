@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Sql.Dialects;
 using Torpor.Sql.Enums;
 using Torpor.Sql.Syntax;
 
@@ -13,43 +14,40 @@ namespace Torpor.Sql.Schema;
 /// </summary>
 internal sealed class SchemaCreationPlan
 {
-    private readonly ISqlDialect _dialect;
+    private readonly SqlRenderer _renderer;
     private readonly ISchemaDdlDialect _schema;
 
     private SchemaCreationPlan(ISqlDialect dialect, ISchemaDdlDialect schema)
     {
-        _dialect = dialect;
+        _renderer = new SqlRenderer(dialect, PlaceholderStyle.Positional);
         _schema = schema;
     }
 
     private DdlStatement CreateSchema(string schema) =>
-        new CreateSchemaDdl(schema, Render(CreateSchemaStatement.Of(schema)));
+        new CreateSchemaDdl(schema, _renderer.Render(CreateSchemaStatement.Of(schema)));
 
     private DdlStatement CreateTable(ExpectedTable table)
     {
         var columns = ScriptedColumns.Of(table).Select(DeclarationOf);
 
         var statement = table.PrimaryKey is { } key
-            ? CreateTableStatement.Of(table.Table, columns, key.Name, key.Columns)
+            ? CreateTableStatement.Of(
+                table.Table,
+                columns,
+                PrimaryKeyDeclaration.Of(key.Name, key.Columns)
+            )
             : CreateTableStatement.Of(table.Table, columns);
 
-        return new CreateTableDdl(table.Table, Render(statement));
+        return new CreateTableDdl(table.Table, _renderer.Render(statement));
     }
 
     private ColumnDeclaration DeclarationOf(DeclaredColumn declared)
     {
-        var name = declared.Column.Name;
-
-        // Refused already when a column has no definition or its type no default.
+        // Refused already when a column has no definition or no type.
         var definition = declared.Column.Definition!;
+        var type = ColumnTypeChoice.For(_schema, definition)!;
 
-        return definition.DatabaseType is { } type
-            ? ColumnDeclaration.Of(name, type, definition.IsNullable)
-            : ColumnDeclaration.Of(
-                name,
-                _schema.DefaultTypeOf(definition.ProviderType)!,
-                definition.IsNullable
-            );
+        return ColumnDeclaration.Of(declared.Column.Name, type, definition.IsNullable);
     }
 
     private IEnumerable<DdlStatement> ForeignKeys(ExpectedTable table) =>
@@ -59,7 +57,7 @@ internal sealed class SchemaCreationPlan
                 table.Table,
                 foreignKey.Name,
                 foreignKey.Target,
-                Render(
+                _renderer.Render(
                     AddForeignKeyStatement.Of(
                         table.Table,
                         foreignKey.Name,
@@ -76,17 +74,8 @@ internal sealed class SchemaCreationPlan
             .Select(index => new CreateIndexDdl(
                 table.Table,
                 index.Name,
-                Render(CreateIndexStatement.Of(table.Table, index.Name, index.Columns))
+                _renderer.Render(CreateIndexStatement.Of(table.Table, index.Name, index.Columns))
             ));
-
-    private string Render(SqlStatement statement)
-    {
-        var writer = new SqlTextWriter(_dialect, PlaceholderStyle.Positional);
-
-        statement.Accept(writer);
-
-        return writer.ToString();
-    }
 
     /// <summary>Writes the script of what the mappings need.</summary>
     /// <param name="dialect">The dialect that writes it.</param>
@@ -113,6 +102,7 @@ internal sealed class SchemaCreationPlan
         SchemaRefusals.ThrowIfAny(schema, tables, enums);
 
         var plan = new SchemaCreationPlan(dialect, schema);
+
         var sorted = tables
             .OrderBy(table => table.Table.Schema ?? "", StringComparer.Ordinal)
             .ThenBy(table => table.Table.Name, StringComparer.Ordinal)
@@ -124,10 +114,7 @@ internal sealed class SchemaCreationPlan
                 .Types.OrderBy(type => type.Type.Schema ?? "", StringComparer.Ordinal)
                 .ThenBy(type => type.Type.Name, StringComparer.Ordinal),
             .. sorted.Select(plan.CreateTable),
-            .. enums
-                .Constraints.OrderBy(check => check.Table.Schema ?? "", StringComparer.Ordinal)
-                .ThenBy(check => check.Table.Name, StringComparer.Ordinal)
-                .ThenBy(check => check.ConstraintName, StringComparer.Ordinal),
+            .. enums.Constraints,
             .. sorted.SelectMany(plan.ForeignKeys),
             .. sorted.SelectMany(plan.Indexes),
         ]);

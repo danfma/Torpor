@@ -50,7 +50,7 @@ public sealed class SchemaCreationProcessTests
     {
         var order = Environment.GetEnvironmentVariable(OrderVariable);
         var output = Environment.GetEnvironmentVariable(OutputVariable)!;
-        Action[] declarations = [DeclareWalnut, DeclareChestnut];
+        var declarations = (Action[])[DeclareWalnut, DeclareChestnut];
 
         if (order != Forward)
         {

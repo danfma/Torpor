@@ -19,13 +19,8 @@ public static class GeneratedSchema
 {
     public static async Task CreateAsync(NpgsqlDataSource dataSource)
     {
-        Action<MappingCatalog>[] catalogs =
-        [
-            Albums,
-            ElementCollections,
-            GeneratedElementCollectionCatalog.AddTo,
-            Tenancy,
-        ];
+        var catalogs = (Action<MappingCatalog>[])
+            [Albums, ElementCollections, GeneratedElementCollectionCatalog.AddTo, Tenancy];
 
         foreach (var mappings in catalogs)
         {

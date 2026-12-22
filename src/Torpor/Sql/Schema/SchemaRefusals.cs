@@ -14,13 +14,13 @@ internal sealed class SchemaRefusals
 {
     private readonly ISchemaDdlDialect _dialect;
     private readonly HashSet<string> _problems = new(StringComparer.Ordinal);
-    private readonly SharedNames _names = new();
+    private readonly ScriptedNames _names = new();
 
     private SchemaRefusals(ISchemaDdlDialect dialect) => _dialect = dialect;
 
     private void Check(ExpectedTable table)
     {
-        if (table.HierarchyRoot is { } root)
+        foreach (var root in table.HierarchyRoots)
         {
             _problems.Add(
                 $"Entity '{root}' is the root of a class hierarchy, which the script does not support yet."
@@ -45,6 +45,7 @@ internal sealed class SchemaRefusals
         var description = $"table '{name}'";
 
         _names.Relation(name.Schema, name.Name, description);
+        _names.Type(name.Schema, name.Name, description);
         _names.Mapped(name.Name, description);
 
         if (name.Schema is { } schema)
@@ -98,7 +99,7 @@ internal sealed class SchemaRefusals
                 _names.Mapped(schema, $"schema '{schema}'");
             }
         }
-        else if (_dialect.DefaultTypeOf(definition.ProviderType) is null)
+        else if (ColumnTypeChoice.For(_dialect, definition) is null)
         {
             _problems.Add(
                 $"Column '{declared.Column.Name}' of table '{table.Table}' ('{declared.Entity}') stores '{definition.ProviderType}', which has no default database type."
@@ -109,50 +110,73 @@ internal sealed class SchemaRefusals
     /// <summary>What the entities of a table say about their columns, the shared ones included.</summary>
     private void CheckDeclarations(ExpectedTable table)
     {
-        var first = new Dictionary<string, DeclaredColumn>(StringComparer.Ordinal);
+        var mapped = new Dictionary<string, DeclaredColumn>(StringComparer.Ordinal);
 
         foreach (var declared in ScriptedColumns.InOrder(table))
         {
-            // A column a collection or an element table adds has its definition from the owner,
-            // which is reported for its own table.
-            if (declared.Origin != ColumnOrigin.Mapped)
+            if (declared.Origin == ColumnOrigin.Mapped)
             {
-                continue;
+                CheckMapped(table, mapped, declared);
             }
-
-            if (declared.Column.Definition is not { } definition)
+            else
             {
-                _problems.Add(
-                    $"Entity '{declared.Entity}' has no column definitions, so the column types of table '{table.Table}' are unknown."
-                );
-            }
-            else if (!first.TryAdd(declared.Column.Name, declared))
-            {
-                CheckAgreement(table, first[declared.Column.Name], declared, definition);
+                CheckAdded(table, mapped, declared);
             }
         }
     }
 
-    private void CheckAgreement(
+    private void CheckMapped(
         ExpectedTable table,
-        DeclaredColumn kept,
-        DeclaredColumn other,
-        ColumnDefinition definition
+        Dictionary<string, DeclaredColumn> mapped,
+        DeclaredColumn declared
     )
     {
-        var expected = kept.Column.Definition!;
-
-        if (
-            expected.ProviderType != definition.ProviderType
-            || expected.DatabaseType != definition.DatabaseType
-            || expected.IsNullable != definition.IsNullable
-        )
+        if (declared.Column.Definition is not { } definition)
         {
             _problems.Add(
-                $"Entities '{kept.Entity}' and '{other.Entity}' map table '{table.Table}' and disagree about column '{other.Column.Name}'."
+                $"Entity '{declared.Entity}' has no column definitions, so the column types of table '{table.Table}' are unknown."
             );
         }
+        else if (!mapped.TryAdd(declared.Column.Name, declared))
+        {
+            var kept = mapped[declared.Column.Name];
+            var expected = kept.Column.Definition!;
+
+            if (!HaveOneType(expected, definition) || expected.IsNullable != definition.IsNullable)
+            {
+                Disagree(table, kept, declared);
+            }
+        }
     }
+
+    /// <summary>
+    /// A column a collection or an element table adds takes its definition from the owner, so it is
+    /// reported only when an entity of the table maps it with another type: the foreign key would
+    /// not be accepted. Its nullability is the entity's.
+    /// </summary>
+    private void CheckAdded(
+        ExpectedTable table,
+        Dictionary<string, DeclaredColumn> mapped,
+        DeclaredColumn added
+    )
+    {
+        if (
+            added.Column.Definition is { } definition
+            && mapped.TryGetValue(added.Column.Name, out var kept)
+            && !HaveOneType(kept.Column.Definition!, definition)
+        )
+        {
+            Disagree(table, kept, added);
+        }
+    }
+
+    private void Disagree(ExpectedTable table, DeclaredColumn kept, DeclaredColumn other) =>
+        _problems.Add(
+            $"Entities '{kept.Entity}' and '{other.Entity}' map table '{table.Table}' and disagree about column '{other.Column.Name}'."
+        );
+
+    private static bool HaveOneType(ColumnDefinition one, ColumnDefinition other) =>
+        one.ProviderType == other.ProviderType && one.DatabaseType == other.DatabaseType;
 
     private void CheckKey(ExpectedTable table)
     {
@@ -166,15 +190,17 @@ internal sealed class SchemaRefusals
         }
     }
 
-    private void CheckEnums(EnumDdlPlan enums)
+    private void CheckEnums(EnumDdlPlan enums, IReadOnlyList<ExpectedTable> tables)
     {
+        var created = tables.Select(table => table.Table).ToHashSet();
+
         _problems.UnionWith(enums.Conflicts);
 
         foreach (var type in enums.Types)
         {
             var description = $"enum type '{type.Type}'";
 
-            _names.Relation(type.Type.Schema, type.Type.Name, description);
+            _names.Type(type.Type.Schema, type.Type.Name, description);
             _names.Mapped(type.Type.Name, $"type '{type.Type}'");
 
             if (type.Type.Schema is { } schema)
@@ -186,6 +212,13 @@ internal sealed class SchemaRefusals
         foreach (var check in enums.Constraints)
         {
             _names.Constraint(check.Table, check.ConstraintName, $"check of table '{check.Table}'");
+
+            if (!created.Contains(check.Table))
+            {
+                _problems.Add(
+                    $"The check '{check.ConstraintName}' is on table '{check.Table}', which no mapping uses."
+                );
+            }
         }
     }
 
@@ -204,7 +237,7 @@ internal sealed class SchemaRefusals
             refusals.Check(table);
         }
 
-        refusals.CheckEnums(enums);
+        refusals.CheckEnums(enums, tables);
         refusals._problems.UnionWith(refusals._names.Problems());
 
         var count = refusals._problems.Count;

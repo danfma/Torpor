@@ -370,7 +370,15 @@ if (args is ["schema"])
      - the object in a name message is `schema 's'`, `table 't'`, `column of table 't'`, `type 'x'`,
        `enum type 'x'`, or `primary key of`, `foreign key of`, `index of` or `check of table 't'`;
        with three or more objects of one name, each is reported against the first;
-     - only the columns that entities map themselves are compared in a shared table;
+     - the columns that entities map themselves are compared with each other; a column that a
+       collection adds is compared by type alone with an entity's column of that name, since
+       PostgreSQL refuses a foreign key over two types;
+     - enum types share names with tables, not with indexes or primary keys, which Decision 6
+       groups together;
+     - an enum check on a table that no mapping uses is refused;
+     - an array of a nullable type has the column type of the array of that type;
+     - the 63-byte limit, the shared names and the messages that name PostgreSQL are in the core
+       (`ScriptedNames`), not behind `ISchemaDdlDialect`: a second dialect has to move them;
      - a column is left out when any entity of its table says the database generates it;
      - columns that key-owning collections add are ordered by the owner's full name;
      - a column with a named database type needs no default. A native enum type is created only

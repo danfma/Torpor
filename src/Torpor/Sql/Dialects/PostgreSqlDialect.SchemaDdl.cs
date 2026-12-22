@@ -18,7 +18,11 @@ public sealed partial class PostgreSqlDialect : ISchemaDdlDialect
 
         if (providerType.IsSZArray)
         {
-            return DefaultTypeOf(providerType.GetElementType()!) is { } element
+            var elementType = providerType.GetElementType()!;
+
+            // A nullable element is stored as its type: an array column accepts NULL elements.
+            return
+                DefaultTypeOf(Nullable.GetUnderlyingType(elementType) ?? elementType) is { } element
                 ? element + "[]"
                 : null;
         }
@@ -55,9 +59,9 @@ public sealed partial class PostgreSqlDialect : ISchemaDdlDialect
         if (statement.PrimaryKey is { } key)
         {
             writer.Write(",\n    CONSTRAINT ");
-            writer.WriteIdentifier(statement.PrimaryKeyName!);
+            writer.WriteIdentifier(key.Name);
             writer.Write(" PRIMARY KEY ");
-            WriteColumnList(key, writer);
+            WriteColumnList(key.Columns, writer);
         }
 
         writer.Write("\n)");
@@ -121,18 +125,26 @@ public sealed partial class PostgreSqlDialect : ISchemaDdlDialect
         writer.WriteIdentifier(column.Name);
         writer.Write(' ');
 
-        if (column.DatabaseType is { } type)
-        {
-            WriteDatabaseType(type, writer);
-        }
-        else
-        {
-            writer.Write(column.TypeText!);
-        }
+        WriteColumnType(column.Type, writer);
 
         if (!column.IsNullable)
         {
             writer.Write(" NOT NULL");
+        }
+    }
+
+    private static void WriteColumnType(ColumnType type, SqlTextWriter writer)
+    {
+        switch (type)
+        {
+            case NamedColumnType named:
+                WriteDatabaseType(named.Name, writer);
+                break;
+            case TextColumnType text:
+                writer.Write(text.Text);
+                break;
+            default:
+                throw new ArgumentException($"Unknown column type '{type.GetType().Name}'.");
         }
     }
 

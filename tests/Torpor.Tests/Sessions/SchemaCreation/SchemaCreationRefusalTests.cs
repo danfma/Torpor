@@ -1,6 +1,9 @@
 using System;
 using System.Threading.Tasks;
+using Torpor.Sql;
+using Torpor.Sql.Dialects;
 using Torpor.Sql.Enums;
+using Torpor.Sql.Schema;
 using Torpor.Tests.Sessions.Inheritance;
 using Torpor.Tests.Sessions.SchemaModelFixtures;
 using Torpor.Tests.Sql.Syntax;
@@ -228,6 +231,82 @@ public sealed class SchemaCreationRefusalTests
     }
 
     [Test]
+    public async Task TwoHierarchiesInOneTableAreBothListedWhateverTheirOrder()
+    {
+        var table = new ExpectedTable(TableName.From("events"), "Second");
+
+        table.StoreHierarchy("Second");
+        table.StoreHierarchy("First");
+
+        var message = Assert.Throws<InvalidOperationException>(() =>
+            SchemaRefusals.ThrowIfAny(
+                PostgreSqlDialect.Instance,
+                [table],
+                new EnumDdlPlan(PostgreSqlDialect.Instance)
+            )
+        );
+
+        await Assert
+            .That(message!.Message)
+            .Contains(
+                "(2 problems):\n- Entity 'First' is the root of a class hierarchy, which the script does not support yet.\n- Entity 'Second' is"
+            );
+    }
+
+    [Test]
+    public async Task AnOwnerKeyColumnThatAnotherEntityOfTheTableMapsWithAnotherType()
+    {
+        Declare<Shelf>(
+            "shelves",
+            [Column<Guid>("id")],
+            associations: OwnsKey<Shelf, Jar>("shelf_id")
+        );
+        Declare<Jar>("jars", [Column<Guid>("id")]);
+        Declare<Lid>("jars", [Column<Guid>("id"), Column<string>("shelf_id", nullable: true)]);
+
+        await Assert
+            .That(Refusal(Register<Shelf>, Register<Jar>, Register<Lid>))
+            .Contains("disagree about column 'shelf_id'");
+    }
+
+    [Test]
+    [Arguments("kites_pkey")]
+    [Arguments("kites_owner_id_idx")]
+    public async Task AnEnumTypeSharesNoNameWithAnIndexOrAPrimaryKey(string type)
+    {
+        Declare<Pilot>(
+            "pilots",
+            [Column<Guid>("id")],
+            associations: OwnsKey<Pilot, Kite>("owner_id")
+        );
+        Declare<Kite>("kites", [Column<Guid>("id")]);
+
+        var message = Refusal(Register<Pilot>, Register<Kite>, catalog =>
+            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "kites", "id", type, "a"))
+        );
+
+        await Assert.That(message).IsEqualTo("no refusal");
+    }
+
+    [Test]
+    public async Task AnEnumCheckOfATableThatNoMappingUses()
+    {
+        Declare<Seen>("seen", [Column<Guid>("id")]);
+
+        var message = Refusal(Register<Seen>, catalog =>
+            catalog.AddEnumColumn(
+                TextEnumColumn.Of(null, "ghosts", "mood", "ghosts_mood_enum_check", "calm")
+            )
+        );
+
+        await Assert
+            .That(message)
+            .IsEqualTo(
+                $"{One}The check 'ghosts_mood_enum_check' is on table 'ghosts', which no mapping uses."
+            );
+    }
+
+    [Test]
     public async Task SeveralProblemsAreListedTogetherInOrdinalOrder()
     {
         Declare<First>("zz", [Column<Guid>("id"), Column<uint>("n")]);
@@ -289,4 +368,16 @@ public sealed class SchemaCreationRefusalTests
     private sealed class First;
 
     private sealed class Second;
+
+    private sealed class Shelf;
+
+    private sealed class Jar;
+
+    private sealed class Lid;
+
+    private sealed class Pilot;
+
+    private sealed class Kite;
+
+    private sealed class Seen;
 }
