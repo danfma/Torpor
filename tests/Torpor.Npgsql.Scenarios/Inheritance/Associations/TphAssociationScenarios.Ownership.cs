@@ -116,4 +116,42 @@ public abstract partial class TphAssociationScenarios
         await Assert.That(reloaded.Trips.Count).IsEqualTo(1);
         await Assert.That(session.IsDirty()).IsFalse();
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ABatchLoadOfASubtypeCollectionPassesOverTrackedSiblings(SessionApi api)
+    {
+        var factory = await FactoryAsync();
+        var carId = Guid.NewGuid();
+        var truckId = Guid.NewGuid();
+
+        await using (var seed = factory.OpenSession())
+        {
+            var car = new Car(carId) { Plate = "B" };
+
+            car.Features.Add("radio");
+            car.Trips.Add(new Trip(Guid.NewGuid()) { CarId = carId });
+            seed.Add(car);
+            seed.Add(new Truck(truckId) { Plate = "S" });
+            await seed.Flush(api);
+        }
+
+        await using var session = factory.OpenSession();
+
+        // The sibling is tracked first, so the batch walks past it in the shared identity map.
+        var truck = (await session.Get<Vehicle, Guid>(api, truckId))!;
+        var loaded = (await session.Get<Car, Guid>(api, carId))!;
+
+        await session.Initialize(api, loaded.Trips);
+        await session.Initialize(api, loaded.Features);
+
+        await Assert.That(loaded.Trips.Count).IsEqualTo(1);
+        await Assert.That(loaded.Features.Count).IsEqualTo(1);
+
+        session.Delete(truck);
+        await session.Flush(api);
+
+        await Assert.That(await session.Get<Vehicle, Guid>(api, truckId)).IsNull();
+    }
 }
