@@ -247,6 +247,31 @@ public sealed class MappingCatalog
     /// </exception>
     public void AddSubclass<TRoot, TSub>()
         where TRoot : class
+        where TSub : class, TRoot => RegisterSubclass<TRoot, TSub>(discriminator: null);
+
+    /// <summary>
+    /// Registers <typeparamref name="TSub"/> as a table-per-hierarchy subclass of
+    /// <typeparamref name="TRoot"/> with the discriminator values of every concrete type in its
+    /// subtree (ADR-0034, §3.3), which a collection of <typeparamref name="TSub"/> needs.
+    /// </summary>
+    /// <typeparam name="TRoot">The mapped root entity type.</typeparam>
+    /// <typeparam name="TSub">The subclass entity type.</typeparam>
+    /// <param name="discriminator">The values that select the rows of <typeparamref name="TSub"/>.</param>
+    /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="TSub"/> equals <typeparamref name="TRoot"/> or is already registered in
+    /// this catalog.
+    /// </exception>
+    public void AddSubclass<TRoot, TSub>(DiscriminatorFilter discriminator)
+        where TRoot : class
+        where TSub : class, TRoot
+    {
+        ArgumentNullException.ThrowIfNull(discriminator);
+
+        RegisterSubclass<TRoot, TSub>(discriminator);
+    }
+
+    private void RegisterSubclass<TRoot, TSub>(DiscriminatorFilter? discriminator)
+        where TRoot : class
         where TSub : class, TRoot
     {
         if (typeof(TRoot) == typeof(TSub))
@@ -283,7 +308,9 @@ public sealed class MappingCatalog
             EntitySlot<TRoot>.Index,
             typeof(TRoot),
             typeof(TSub),
-            static (rootSlot, root) => new SubclassModel<TRoot, TSub>(rootSlot, root)
+            discriminator,
+            static (rootSlot, root, filter) =>
+                new SubclassModel<TRoot, TSub>(rootSlot, root, filter)
         );
 
         _conversions.AddEntity<TSub>();
