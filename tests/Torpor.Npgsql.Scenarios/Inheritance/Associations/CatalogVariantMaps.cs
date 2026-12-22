@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Linq;
 using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
@@ -231,6 +232,72 @@ internal sealed class CarDepotKeyMap : ITableMap<Vehicle, Guid>
             VehicleMap.Associations.OneToMany,
             VehicleMap.Associations.ElementCollections
         );
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
+/// <summary>A key-only reference over a column of a subtype that does not say which type declares it.</summary>
+internal sealed class UndeclaredKeyMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape => VehicleMap.Shape;
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            [
+                .. VehicleMap.Associations.ManyToOne,
+                ManyToOneEdge.KeyOnly(typeof(Depot), "showroom_id"),
+            ],
+            VehicleMap.Associations.OneToMany,
+            VehicleMap.Associations.ElementCollections
+        );
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
+/// <summary>The vehicles of a table that rejects a vehicle without a depot.</summary>
+internal sealed class StrictVehicleMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape { get; } =
+        EntityShape.Create(
+            FleetSchema.Table("strict_vehicles"),
+            [
+                .. Enumerable
+                    .Range(0, VehicleMap.Shape.ColumnCount)
+                    .Select(VehicleMap.Shape.ColumnAt),
+            ],
+            ["id"],
+            versionColumn: "version",
+            tenantColumn: null,
+            tenantProviderType: null,
+            versionGenerated: false,
+            mutable: true,
+            rootColumnCount: 4,
+            discriminatorOrdinal: 4
+        );
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations => VehicleMap.Associations;
 
     public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
 

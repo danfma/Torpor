@@ -18,13 +18,15 @@ internal sealed class HierarchyRoots
     /// <summary>
     /// Indexes the subclasses against their roots and verifies that each registration names a
     /// table-per-hierarchy root, that each discriminator filter binds the type of the root's column,
-    /// that the filters of the subclasses agree with their inheritance, and that each association an entity declares on one of its subtypes declares it
-    /// on a registered one.
+    /// that the filters of the subclasses agree with their inheritance, that each association an
+    /// entity declares on one of its subtypes declares it on a registered one, and that an
+    /// association that names no declaring type has its columns on every row.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// A subclass names a subclass, an unregistered or a flat root, a filter does not hold the type of
-    /// the discriminator column, two filters disagree with the inheritance of their types, or an
-    /// association is declared on a type that is not a registered subclass of its entity.
+    /// the discriminator column, two filters disagree with the inheritance of their types, an
+    /// association is declared on a type that is not a registered subclass of its entity, or one
+    /// over a subtype's column names no declaring type.
     /// </exception>
     public static HierarchyRoots Of(
         ReadOnlySpan<EntityModel?> models,
@@ -41,7 +43,7 @@ internal sealed class HierarchyRoots
             }
 
             VerifyRoot(entry, models, subclasses);
-            CompiledCatalog.VerifyFilterType(entry, models[entry.RootSlot]!);
+            SubtypeDiscriminators.VerifyColumnType(entry, models[entry.RootSlot]!);
             indexed[entry.SubType] = entry;
         }
 
@@ -79,6 +81,10 @@ internal sealed class HierarchyRoots
             {
                 VerifyDeclaringType(model, declaring);
             }
+            else
+            {
+                VerifyColumnsOfEveryRow(model, edge);
+            }
         }
 
         foreach (var edge in model.Associations.OneToMany)
@@ -99,6 +105,28 @@ internal sealed class HierarchyRoots
             throw new InvalidOperationException(
                 $"Entity '{model.EntityName}' maps an association of '{declaring.FullName}', which is not the entity or one of its registered subclasses. Register a subclass with AddSubclass."
             );
+        }
+    }
+
+    // An edge that names no declaring type is a member of every row, which a column of a subtype,
+    // laid out after the discriminator, is not.
+    private static void VerifyColumnsOfEveryRow(EntityModel model, ManyToOneEdge edge)
+    {
+        var shape = model.Shape;
+
+        if (shape.DiscriminatorOrdinal < 0)
+        {
+            return;
+        }
+
+        for (var ordinal = shape.DiscriminatorOrdinal + 1; ordinal < shape.ColumnCount; ordinal++)
+        {
+            if (edge.Columns.Contains(shape.ColumnAt(ordinal)))
+            {
+                throw new InvalidOperationException(
+                    $"Entity '{model.EntityName}' maps a key-only reference over column '{shape.ColumnAt(ordinal)}', which only a subtype's rows hold, without naming the type that declares it. Pass the declaring type to ManyToOneEdge.KeyOnly. The generator does not emit it yet, and refuses associations in a hierarchy (TORP0166)."
+                );
+            }
         }
     }
 

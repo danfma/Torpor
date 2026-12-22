@@ -688,9 +688,11 @@ it differs from the text above as follows:
 
 - The session factory refuses an association declared by a subtype that is not registered with
   `AddSubclass`, and an `Association` descriptor whose entity type does not have the member.
-- `ExpectedTables` needed no change for tables and columns: tables are keyed by name, and a subtype
-  shares the root shape. Its keys and indexes (ADR-0040) skip an edge to a subtype or declared on
-  one, until that ADR's slice 3.
+- `ExpectedTables` needed no change for tables: they are keyed by name, and a subtype shares the
+  root shape. It changed for one column: the owner key of a key-owning `OneToMany<TSub>` has to be
+  nullable or have a default, and schema validation reports one that is not
+  (`UnmappedRequiredColumn`). The keys and indexes (ADR-0040) skip an edge to a subtype or declared
+  on one, until that ADR's slice 3.
 - The declaring type of an association is checked by `HierarchyRoots` alone, when the factory is
   created. `EntityModel` checks only that each field reads the target or child of its edge.
 - One back-reference is refused only when one member type includes the other (root and subtype, or
@@ -704,7 +706,8 @@ it differs from the text above as follows:
 - `ManyToOneEdge.KeyOnly` takes an optional declaring type (an overload beside the two-argument
   form). Only rows of that type write the column, so an inverse collection of a sibling is refused
   and a sibling's key-only reference does not stop a key-owning collection. Without it the member is
-  one every row of the entity has. The generator still refuses associations in a hierarchy
+  one every row of the entity has, so the factory refuses it over a column after the discriminator,
+  which only a subtype's rows hold. The generator still refuses associations in a hierarchy
   (`TORP0166`), so emitting the declaring type is part of its half.
 - The select of a `OneToMany<TSub>` binds the owner key, the discriminator values, then the tenant.
 - Members outside `edge.Child`'s subtree are inserted by a statement without the owner key columns;

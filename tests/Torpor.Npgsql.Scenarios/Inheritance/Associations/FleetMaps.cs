@@ -19,13 +19,18 @@ internal static class FleetSchema
     public const string Ddl = """
         CREATE SCHEMA IF NOT EXISTS tph_fleet;
         DROP TABLE IF EXISTS tph_fleet.garages, tph_fleet.depots, tph_fleet.vehicles,
-            tph_fleet.trips, tph_fleet.tickets, tph_fleet.vehicle_tags, tph_fleet.car_features;
+            tph_fleet.trips, tph_fleet.tickets, tph_fleet.vehicle_tags, tph_fleet.car_features,
+            tph_fleet.strict_vehicles;
         CREATE TABLE tph_fleet.garages (id uuid PRIMARY KEY, version int NOT NULL);
         CREATE TABLE tph_fleet.depots (id uuid PRIMARY KEY, version int NOT NULL);
         CREATE TABLE tph_fleet.vehicles (
             id uuid PRIMARY KEY, version int NOT NULL, garage_id uuid, plate text NOT NULL,
             kind text NOT NULL, seats int, showroom_id uuid, payload int, axles int,
             depot_id uuid);
+        CREATE TABLE tph_fleet.strict_vehicles (
+            id uuid PRIMARY KEY, version int NOT NULL, garage_id uuid, plate text NOT NULL,
+            kind text NOT NULL, seats int, showroom_id uuid, payload int, axles int,
+            depot_id uuid NOT NULL);
         CREATE TABLE tph_fleet.trips (
             id uuid PRIMARY KEY, version int NOT NULL, car_id uuid, kilometres int NOT NULL);
         CREATE TABLE tph_fleet.tickets (
