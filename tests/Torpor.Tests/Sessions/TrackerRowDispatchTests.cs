@@ -15,19 +15,19 @@ namespace Torpor.Tests.Sessions;
 /// </summary>
 public class TrackerRowDispatchTests
 {
-    private const byte Prefix = 0xFE;
-    private const byte Constrained = 0x16;
     private const byte Call = 0x28;
     private const int TokenSize = 4;
-    private const int PrefixSize = 2 + TokenSize;
+
+    // The table of a generic method instantiation, in the high byte of its token (ECMA-335, II.22.29).
+    private const int MethodSpecTable = 0x2B;
 
     private static readonly Type Tracker = typeof(EntityTracker<,,,,>);
 
     [Test]
-    public async Task GenericPersistenceMembersAreCalledFromNonGenericTrackerMethodsOnly()
+    public async Task GenericRowReadsAreCalledFromNonGenericTrackerMethodsOnly()
     {
         var callers = TrackerMethods()
-            .SelectMany(method => PersistenceCallsOf(method).Select(called => (method, called)))
+            .SelectMany(method => RowCallsOf(method).Select(called => (method, called)))
             .ToArray();
 
         await Assert
@@ -42,45 +42,58 @@ public class TrackerRowDispatchTests
         await Assert.That(callers.Any(call => !call.method.IsGenericMethod)).IsTrue();
     }
 
+    /// <summary>The methods of the tracker and of its nested types, compiler-generated ones included.</summary>
     private static MethodInfo[] TrackerMethods() =>
-        Tracker.GetMethods(
-            BindingFlags.Instance
-                | BindingFlags.Static
-                | BindingFlags.Public
-                | BindingFlags.NonPublic
-                | BindingFlags.DeclaredOnly
-        );
+        Tracker
+            .GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+            .Prepend(Tracker)
+            .SelectMany(type =>
+                type.GetMethods(
+                    BindingFlags.Instance
+                        | BindingFlags.Static
+                        | BindingFlags.Public
+                        | BindingFlags.NonPublic
+                        | BindingFlags.DeclaredOnly
+                )
+            )
+            .ToArray();
 
-    /// <summary>The generic static members of the persistence a method calls: <c>constrained. TPersistence call</c>.</summary>
-    private static IEnumerable<MethodBase> PersistenceCallsOf(MethodInfo method)
+    /// <summary>The generic methods of the persistence, or of the reader that calls it, a method calls.</summary>
+    private static IEnumerable<MethodBase> RowCallsOf(MethodInfo method)
     {
         var il = method.GetMethodBody()?.GetILAsByteArray() ?? [];
 
-        for (var offset = 0; offset + PrefixSize + 1 + TokenSize <= il.Length; offset++)
+        for (var offset = 0; offset + TokenSize < il.Length; offset++)
         {
-            if (
-                il[offset] != Prefix
-                || il[offset + 1] != Constrained
-                || il[offset + PrefixSize] != Call
-            )
+            if (il[offset] != Call)
+            {
+                continue;
+            }
+
+            var token = BitConverter.ToInt32(il, offset + 1);
+
+            if (token >>> 24 != MethodSpecTable)
             {
                 continue;
             }
 
             var called = method.Module.ResolveMethod(
-                BitConverter.ToInt32(il, offset + PrefixSize + 1),
-                Tracker.GetGenericArguments(),
-                method.GetGenericArguments()
+                token,
+                method.DeclaringType!.GetGenericArguments(),
+                method.IsGenericMethod ? method.GetGenericArguments() : null
             )!;
 
-            if (
-                called.IsGenericMethod
-                && called.DeclaringType is { IsGenericType: true } declaring
-                && declaring.GetGenericTypeDefinition() == typeof(IEntityPersistence<,,>)
-            )
+            if (ReadsRows(called.DeclaringType))
             {
                 yield return called;
             }
         }
     }
+
+    private static bool ReadsRows(Type? declaring) =>
+        declaring is { IsGenericType: true }
+        && (
+            declaring.GetGenericTypeDefinition() == typeof(IEntityPersistence<,,>)
+            || declaring.GetGenericTypeDefinition() == typeof(EntityReader<,,,,>)
+        );
 }

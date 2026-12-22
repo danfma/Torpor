@@ -14,11 +14,17 @@ namespace Torpor.Sessions.Tracking;
 /// generic static abstract member: for a <typeparamref name="TPersistence"/> that is itself a
 /// generic class it leaves a null code pointer, and the call ends the process with a segmentation
 /// fault (seen on .NET 10). A non-generic method of the tracker takes the member from the tracker's
-/// own dictionary, which the compiler always emits. Call the generic members of
-/// <typeparamref name="TPersistence"/> only from here; <c>TrackerRowDispatchTests</c> checks it.
+/// own dictionary, which the compiler always emits. In the tracker, call the generic members of
+/// <typeparamref name="TPersistence"/>, and those of the entity reader that lead to them, only from
+/// here; <c>TrackerRowDispatchTests</c> checks it.
 /// </remarks>
 internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
 {
+    /// <summary>Verifies the row's tenant, then reads its identifier.</summary>
+    private TId ReadRowId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap =>
+        IsOrdered<TColumns>() ? ReadIdOrdered(reader) : ReadIdMapped(reader, Mapped(ref columns));
+
     private TEntity HydrateRow<TColumns>(DbDataReader reader, TColumns columns, TId id)
         where TColumns : struct, IColumnMap =>
         IsOrdered<TColumns>()
@@ -79,6 +85,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     // Instance methods on purpose: 'this' is what carries the tracker's own dictionary (see above).
 #pragma warning disable CA1822 // Mark members as static
+    private TId ReadIdOrdered(DbDataReader reader) =>
+        Reader.ReadVerifiedId(reader, default(OrderedColumns));
+
+    private TId ReadIdMapped(DbDataReader reader, ColumnMap columns) =>
+        Reader.ReadVerifiedId(reader, columns);
+
     private TEntity HydrateOrdered(DbDataReader reader, TId id) =>
         TPersistence.Hydrate(reader, default(OrderedColumns), id);
 

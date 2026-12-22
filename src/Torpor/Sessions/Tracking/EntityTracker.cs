@@ -946,7 +946,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         out bool added
     )
     {
-        var id = Reader.ReadVerifiedId(reader, columns);
+        var id = ReadRowId(reader, columns);
 
         if (_entries.TryFindIndex(id, out var index))
         {
@@ -968,7 +968,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         out int? stale
     )
     {
-        var id = Reader.ReadVerifiedId(reader, columns);
+        var id = ReadRowId(reader, columns);
 
         if (!_entries.TryFindIndex(id, out var index))
         {
@@ -1012,7 +1012,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             ? open
             : throw new InvalidOperationException("No staging set is open for this query.");
 
-        var id = Reader.ReadVerifiedId(reader, columns);
+        var id = ReadRowId(reader, columns);
 
         if (_entries.TryFindIndex(id, out var index))
         {
@@ -1460,7 +1460,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         out int index
     )
     {
-        id = Reader.ReadVerifiedId(reader, columns);
+        id = ReadRowId(reader, columns);
         index = default;
 
         return !EqualityComparer<TId>.Default.Equals(id, requestedId)
