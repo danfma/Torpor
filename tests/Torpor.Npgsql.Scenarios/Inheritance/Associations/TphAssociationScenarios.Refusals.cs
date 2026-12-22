@@ -1,6 +1,8 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sql.Schema;
 
 namespace Torpor.Npgsql.Scenarios.Inheritance.Associations;
 
@@ -111,6 +113,74 @@ public abstract partial class TphAssociationScenarios
             )
             .Throws<InvalidOperationException>()
             .WithMessageContaining("not the entity or one of its registered subclasses");
+    }
+
+    [Test]
+    public async Task AKeyOnlyReferenceOverASubtypeColumnMustNameItsDeclaringType()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog =>
+                    RegisterFleet<UndeclaredKeyMap, GarageMap>(catalog, Filters.Default)
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("showroom_id")
+            .And.WithMessageContaining("TORP0166");
+    }
+
+    [Test]
+    public async Task ValidateSchemaRefusesAnOwnerKeyColumnThatASiblingCannotOmit()
+    {
+        await FactoryAsync();
+
+        var factory = Compile(static catalog =>
+            RegisterFleet<StrictVehicleMap, GarageMap>(catalog, Filters.Default)
+        );
+
+        var failure = await Assert
+            .That(() => factory.ValidateSchemaAsync())
+            .Throws<SchemaValidationException>();
+
+        var mismatch = failure!.Mismatches.Single();
+
+        await Assert.That(mismatch.Kind).IsEqualTo(SchemaMismatchKind.UnmappedRequiredColumn);
+        await Assert.That(mismatch.Column).IsEqualTo("depot_id");
+        await Assert.That(mismatch.Message).Contains("Depot.Trailers");
+
+        // A default is what a sibling's insert needs, as a nullable column is.
+        await ExecuteAsync(
+            "ALTER TABLE tph_fleet.strict_vehicles ALTER COLUMN depot_id SET DEFAULT gen_random_uuid()"
+        );
+
+        await factory.ValidateSchemaAsync();
+    }
+
+    [Test]
+    public async Task ACycleBetweenSubtypesNamesTheDeclaringTypeAndTheTarget()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog =>
+                {
+                    catalog.Add<
+                        TablePersistence<Vehicle, Guid, CarTruckKeyMap>,
+                        Vehicle,
+                        Guid,
+                        TableSnapshot
+                    >();
+
+                    catalog.AddSubclass<Vehicle, Car>(Filters.Default.Car);
+                    catalog.AddSubclass<Vehicle, Truck>(Filters.Default.Truck);
+                })
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Car references")
+            .And.WithMessageContaining("Associations.Truck");
     }
 
     [Test]

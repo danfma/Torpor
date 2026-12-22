@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions.Associations;
 using Torpor.Testing.Sessions;
@@ -190,5 +191,93 @@ public abstract partial class TphAssociationScenarios
         await Assert
             .That(async () => await session.Initialize(api, (Vehicle)vehicle, rootTrips))
             .Throws<ArgumentException>();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task RemovingAMemberOfAKeyOwningSubtypeCollectionDeletesItsRowOnly(SessionApi api)
+    {
+        var (depotId, keptId, removedId, carId) = await SeedDepotAsync(api);
+        var factory = await FactoryAsync();
+
+        await using var session = factory.OpenSession();
+
+        var car = (await session.Get<Car, Guid>(api, carId))!;
+        var depot = (await session.Get<Depot, Guid>(api, depotId))!;
+
+        await session.Initialize(api, depot, DepotTrailers);
+
+        depot.Trailers.Remove(depot.Trailers.Single(trailer => trailer.Id == removedId));
+        car.Plate = "C2";
+        await session.Flush(api);
+
+        await Assert.That(await VehicleExistsAsync(removedId)).IsFalse();
+        await Assert.That(await DepotOfAsync(keptId)).IsEqualTo(depotId);
+        await Assert.That(await VehicleExistsAsync(carId)).IsTrue();
+        await Assert.That(car.Version).IsEqualTo(2);
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingTheOwnerOfAKeyOwningSubtypeCollectionDeletesItsMembersOnly(
+        SessionApi api
+    )
+    {
+        var (depotId, keptId, removedId, carId) = await SeedDepotAsync(api);
+        var factory = await FactoryAsync();
+
+        await using var session = factory.OpenSession();
+
+        var car = (await session.Get<Car, Guid>(api, carId))!;
+        var depot = (await session.Get<Depot, Guid>(api, depotId))!;
+
+        session.Delete(depot);
+        await session.Flush(api);
+
+        await Assert.That(await VehicleExistsAsync(keptId)).IsFalse();
+        await Assert.That(await VehicleExistsAsync(removedId)).IsFalse();
+        await Assert.That(await VehicleExistsAsync(carId)).IsTrue();
+        await Assert.That(session.Contains(car)).IsTrue();
+        await Assert.That(car.Version).IsEqualTo(1);
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    /// <summary>A depot with two trailers, and a car that no depot owns.</summary>
+    private async Task<(Guid Depot, Guid First, Guid Second, Guid Car)> SeedDepotAsync(
+        SessionApi api
+    )
+    {
+        var factory = await FactoryAsync();
+
+        var ids = (
+            Depot: Guid.NewGuid(),
+            First: Guid.NewGuid(),
+            Second: Guid.NewGuid(),
+            Car: Guid.NewGuid()
+        );
+
+        await using var seed = factory.OpenSession();
+
+        var depot = new Depot(ids.Depot);
+
+        depot.Trailers.Add(new Trailer(ids.First) { Plate = "T1" });
+        depot.Trailers.Add(new Trailer(ids.Second) { Plate = "T2" });
+        seed.Add(depot);
+        seed.Add(new Car(ids.Car) { Plate = "C" });
+        await seed.Flush(api);
+
+        return ids;
+    }
+
+    private async Task<bool> VehicleExistsAsync(Guid id)
+    {
+        await using var command = database.DataSource.CreateCommand(
+            $"SELECT 1 FROM tph_fleet.vehicles WHERE id = '{id}'"
+        );
+
+        return await command.ExecuteScalarAsync() is not null;
     }
 }

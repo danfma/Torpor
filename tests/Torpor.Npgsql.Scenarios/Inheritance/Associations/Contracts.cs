@@ -226,7 +226,8 @@ internal sealed class ContractMap : ITableMap<Contract, ContractId>
         EntityAssociations.Create([
             ManyToOneEdge.KeyOnly(
                 typeof(Portfolio),
-                KeyColumns.Of("portfolio_region", "portfolio_number")
+                KeyColumns.Of("portfolio_region", "portfolio_number"),
+                typeof(Lease)
             ),
         ]);
 

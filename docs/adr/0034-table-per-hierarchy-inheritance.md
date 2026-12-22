@@ -688,23 +688,30 @@ it differs from the text above as follows:
 
 - The session factory refuses an association declared by a subtype that is not registered with
   `AddSubclass`, and an `Association` descriptor whose entity type does not have the member.
-- `ExpectedTables` needed no change for tables and columns: tables are keyed by name, and a subtype
-  shares the root shape. Its keys and indexes (ADR-0040) skip an edge to a subtype or declared on
-  one, until that ADR's slice 3.
+- `ExpectedTables` needed no change for tables: they are keyed by name, and a subtype shares the
+  root shape. It changed for one column: the owner key of a key-owning `OneToMany<TSub>` has to be
+  nullable or have a default, and schema validation reports one that is not
+  (`UnmappedRequiredColumn`). The keys and indexes (ADR-0040) skip an edge to a subtype or declared
+  on one, until that ADR's slice 3.
+- A hierarchy has one flush rank, its root's. A many-to-one reference or a key-owning collection
+  between two of its types (a subtype and a sibling, or a subtype and the root) is therefore a
+  cycle, which the factory refuses, naming the declaring type and the target of the edge. Such a
+  key is mapped as a plain member.
 - The declaring type of an association is checked by `HierarchyRoots` alone, when the factory is
   created. `EntityModel` checks only that each field reads the target or child of its edge.
 - One back-reference is refused only when one member type includes the other (root and subtype, or
   a subtype and its own subtype). Sibling subtype collections may share it: their discriminator
   values are disjoint. Sibling subtypes that each declare a collection may share it too, since no
   owner is both.
-- That disjointness is checked: the session factory refuses two filtered subclasses of one root,
-  neither a subtype of the other, that share a value, and a filtered subclass that misses a value of
+- That disjointness is checked: the session factory refuses two subclasses of one root,
+  neither a subtype of the other, that share a value, and a subclass that misses a value of
   one of its own subclasses (`SubtypeDiscriminators`, run by `HierarchyRoots.Of`). Filters of one
   hierarchy that bind different provider or database types are refused too: there is one column.
 - `ManyToOneEdge.KeyOnly` takes an optional declaring type (an overload beside the two-argument
   form). Only rows of that type write the column, so an inverse collection of a sibling is refused
   and a sibling's key-only reference does not stop a key-owning collection. Without it the member is
-  one every row of the entity has. The generator still refuses associations in a hierarchy
+  one every row of the entity has, so the factory refuses it over a column after the discriminator,
+  which only a subtype's rows hold. The generator still refuses associations in a hierarchy
   (`TORP0166`), so emitting the declaring type is part of its half.
 - The select of a `OneToMany<TSub>` binds the owner key, the discriminator values, then the tenant.
 - Members outside `edge.Child`'s subtree are inserted by a statement without the owner key columns;
@@ -903,6 +910,7 @@ is spare.
   before `WrongClassException`). The generator half also needs a `TORP0040` test for an
   inherited reference `_payer` (descriptor `PayerId`) against a field `_payerId`: their accessors
   differ, so `TORP0008` does not catch the pair, which `TORP0166` refuses until then.
+  **Runtime built (see §4.2); the generator half is not.**
 - **Slice 6 (`IStatelessSession` and benchmarks):** Add `SubtypeStatelessWrites` and the
   stateless `Get` of a subtype (`SubtypeUntrackedEntities` was built here, in PR #169: `Get`,
   `Refresh`, `AddEntity`; Slice 4 adds the criteria predicate over it), `TypeTagOf` guards for all

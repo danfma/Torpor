@@ -202,6 +202,13 @@ internal sealed class CompiledCatalog
 
                     var described = owner.ColumnDefinitions.Count > 0;
 
+                    // Only the members of a subtype write the key: the rest of the hierarchy is
+                    // inserted without it (ADR-0034, §4.2).
+                    var onlyWriter =
+                        child is SubclassModel
+                            ? $"the '{edge.Child.Name}' members of {owner.EntityType.Name}.{edge.Collection}"
+                            : null;
+
                     for (var position = 0; position < edge.ForeignKey.Count; position++)
                     {
                         var column = edge.ForeignKey[position];
@@ -212,7 +219,8 @@ internal sealed class CompiledCatalog
                                 new ExpectedColumn(
                                     column,
                                     key?.For(column, isNullable: false),
-                                    ComparesNullability: false
+                                    ComparesNullability: false,
+                                    onlyWriter
                                 )
                             );
                     }
@@ -572,24 +580,6 @@ internal sealed class CompiledCatalog
             new MappedNames(provider.Dialect, ShapesOf(registrations, edges)),
             catalog.EnumColumns
         );
-    }
-
-    // A persistence that describes no column leaves the type to whoever registered the filter.
-    internal static void VerifyFilterType(SubclassEntry entry, EntityModel root)
-    {
-        if (root.ColumnDefinitions.Count == 0)
-        {
-            return;
-        }
-
-        var column = root.ColumnDefinitions[root.Shape.DiscriminatorOrdinal];
-
-        if (!entry.Discriminator.CanFilter(column))
-        {
-            throw new InvalidOperationException(
-                $"The discriminator filter of subclass '{entry.SubName}' does not hold the type of column '{column.Name}' of '{root.EntityName}', which stores {column.DatabaseType?.ToString() ?? column.ProviderType.Name}."
-            );
-        }
     }
 
     private static ElementTable[][] ResolveElementTables(ReadOnlySpan<EntityModel?> models)

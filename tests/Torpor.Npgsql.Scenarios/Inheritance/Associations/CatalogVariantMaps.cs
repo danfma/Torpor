@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Linq;
 using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
@@ -231,6 +232,171 @@ internal sealed class CarDepotKeyMap : ITableMap<Vehicle, Guid>
             VehicleMap.Associations.OneToMany,
             VehicleMap.Associations.ElementCollections
         );
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
+/// <summary>A key-only reference over a column of a subtype that does not say which type declares it.</summary>
+internal sealed class UndeclaredKeyMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape => VehicleMap.Shape;
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            [
+                .. VehicleMap.Associations.ManyToOne,
+                ManyToOneEdge.KeyOnly(typeof(Depot), "showroom_id"),
+            ],
+            VehicleMap.Associations.OneToMany,
+            VehicleMap.Associations.ElementCollections
+        );
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
+/// <summary>The vehicles of a table that rejects a vehicle without a depot.</summary>
+internal sealed class StrictVehicleMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape { get; } =
+        EntityShape.Create(
+            FleetSchema.Table("strict_vehicles"),
+            [
+                .. Enumerable
+                    .Range(0, VehicleMap.Shape.ColumnCount)
+                    .Select(VehicleMap.Shape.ColumnAt),
+            ],
+            ["id"],
+            versionColumn: "version",
+            tenantColumn: null,
+            tenantProviderType: null,
+            versionGenerated: false,
+            mutable: true,
+            rootColumnCount: 4,
+            discriminatorOrdinal: 4
+        );
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations => VehicleMap.Associations;
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
+/// <summary>Contracts with no association, so that a portfolio may own the key of its leases.</summary>
+internal sealed class OwnedContractMap : ITableMap<Contract, ContractId>
+{
+    public static int VersionOrdinal => ContractMap.VersionOrdinal;
+
+    public static EntityShape Shape => ContractMap.Shape;
+
+    public static TableColumn<Contract>?[] Columns => ContractMap.Columns;
+
+    public static EntityAssociations Associations => EntityAssociations.None;
+
+    public static Type[] ConcreteTypes => ContractMap.ConcreteTypes;
+
+    public static string[] Kinds => ContractMap.Kinds;
+
+    public static ContractId ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => ContractMap.ReadId(reader, columns);
+
+    public static void BindId(ContractId id, ParameterSink sink) => ContractMap.BindId(id, sink);
+
+    public static Contract Create(int typeTag, ContractId id) => ContractMap.Create(typeTag, id);
+
+    public static Guid TenantOf(Contract entity) => entity.TenantId;
+
+    public static void SetTenant(Contract entity, Guid tenant) => entity.TenantId = tenant;
+}
+
+/// <summary>Owns leases by a composite key that shares the region with theirs (ADR-0026).</summary>
+internal sealed class OwningPortfolioMap : ITableMap<Portfolio, ContractId>
+{
+    public static int VersionOrdinal => PortfolioMap.VersionOrdinal;
+
+    public static EntityShape Shape => PortfolioMap.Shape;
+
+    public static TableColumn<Portfolio>?[] Columns => PortfolioMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            [],
+            [
+                new OneToManyEdge(
+                    typeof(Lease),
+                    KeyColumns.Of("region", "owner_number"),
+                    Cascade.All | Cascade.DeleteOrphans,
+                    "Leases",
+                    BatchSize.From(10),
+                    CollectionFieldReader.For<Portfolio, Lease>(static owner => owner.LeasesField),
+                    OwnsKey: true
+                ),
+            ]
+        );
+
+    public static Type[] ConcreteTypes => PortfolioMap.ConcreteTypes;
+
+    public static ContractId ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => PortfolioMap.ReadId(reader, columns);
+
+    public static void BindId(ContractId id, ParameterSink sink) => PortfolioMap.BindId(id, sink);
+
+    public static Portfolio Create(int typeTag, ContractId id) => PortfolioMap.Create(typeTag, id);
+
+    public static Guid TenantOf(Portfolio entity) => entity.TenantId;
+
+    public static void SetTenant(Portfolio entity, Guid tenant) => entity.TenantId = tenant;
+
+    public static void AttachLoaders(
+        Portfolio entity,
+        AssociationLoaders loaders,
+        EntityOrigin origin
+    ) => PortfolioMap.AttachLoaders(entity, loaders, origin);
+
+    public static void CascadeCollections(Portfolio entity, CollectionCascade cascade) =>
+        cascade.Visit(0, ref entity.LeasesField, entity.Id);
+}
+
+/// <summary>A reference from one subtype to another, which the hierarchy's one flush rank cannot order.</summary>
+internal sealed class CarTruckKeyMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape => VehicleMap.Shape;
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create([
+            ManyToOneEdge.KeyOnly(typeof(Truck), "showroom_id", typeof(Car)),
+        ]);
 
     public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
 

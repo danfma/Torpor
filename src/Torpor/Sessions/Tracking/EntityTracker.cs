@@ -8,7 +8,6 @@ using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
-using Torpor.Sessions.Queries;
 using Torpor.Sessions.Writes;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -1865,19 +1864,20 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         IParameterBinder binder
     )
     {
-        if (_statements.OwnerKey is not { } edge || !edge.Owns(entity))
+        if (_statements.OwnerKey is not { } edge)
         {
-            return writer.Insert(
-                entity,
-                new ParameterSink(parameters, binder),
-                withOwnerKey: false
-            );
+            return writer.Insert(entity, new ParameterSink(parameters, binder));
+        }
+
+        if (!edge.Owns(entity))
+        {
+            return writer.InsertUnowned(entity, new ParameterSink(parameters, binder));
         }
 
         if (edge.SharedOrdinals is null)
         {
             var sink = new ParameterSink(parameters, binder);
-            var statement = writer.Insert(entity, sink, withOwnerKey: true);
+            var statement = writer.Insert(entity, sink);
 
             BindOwnerKey(index, edge, sink);
 
@@ -1887,7 +1887,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         // One per insert, so only a composite owner key that shares a column pays for it.
         var check = new SharedOwnerKeyCheck(edge).Start(binder);
         var checkedSink = new ParameterSink(parameters, check);
-        var checkedStatement = writer.Insert(entity, checkedSink, withOwnerKey: true);
+        var checkedStatement = writer.Insert(entity, checkedSink);
 
         check.BeginOwnerKey();
         BindOwnerKey(index, edge, checkedSink);
@@ -1895,7 +1895,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         if (!check.Matches)
         {
             throw check.Refusal(
-                $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}'"
+                $"'{entity.GetType().Name}' with identifier '{_entries.IdAt(index)}'"
             );
         }
 
