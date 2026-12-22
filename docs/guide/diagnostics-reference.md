@@ -1014,6 +1014,21 @@ runtime refuses at startup.
 **Fix.** Map a concrete subclass below the abstract one, or remove the columns of the abstract
 subclass.
 
+### TORP0169: Discriminator value the column cannot store
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `The DiscriminatorValue of '{0}' cannot be stored: {1}`
+
+**Cause.** A `DiscriminatorValue` of an enum discriminator is a value its column does not store. The
+accepted values are those of the enum's storage (ADR-0021):
+
+- as an integer, the default, the declared values;
+- as an integer for a `[Flags]` enum, any combination of the declared bits, zero included;
+- as text or as a native enum, the declared values.
+
+**Fix.** Use a member of the enum, or for a `[Flags]` enum a combination of its members.
+
 ### TORP0190: Invalid element collection field
 
 Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).

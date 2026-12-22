@@ -455,18 +455,13 @@ internal static class HierarchyResolver
 
         if (!rootItem.IsAbstract && rootMap.DiscriminatorValue is { } rootValue)
         {
-            if (rootValue.ValueTypeIdentity != disc.TypeIdentity)
-            {
-                AddDiagnostic(
-                    state.Added[rootIndex],
-                    MappingDiagnostics.InvalidDiscriminatorValue,
-                    rootValue.Call ?? rootItem.DeclarationSpan,
-                    rootMap.EntityDisplayName,
-                    disc.TypeDisplay
-                );
-
-                invalid = true;
-            }
+            invalid |= !ValidateDiscriminatorValue(
+                state.Added[rootIndex],
+                disc,
+                rootValue,
+                rootMap.EntityDisplayName,
+                rootItem.DeclarationSpan
+            );
         }
 
         invalid |= !ValidateSubclassDiscriminatorValues(state, disc, subIndices);
@@ -604,22 +599,64 @@ internal static class HierarchyResolver
                 continue;
             }
 
-            if (value.ValueTypeIdentity != disc.TypeIdentity)
-            {
-                AddDiagnostic(
+            if (
+                !ValidateDiscriminatorValue(
                     state.Added[subIdx],
-                    MappingDiagnostics.InvalidDiscriminatorValue,
-                    value.Call ?? state.Results[subIdx].DeclarationSpan,
+                    disc,
+                    value,
                     sub.EntityDisplayName,
-                    disc.TypeDisplay
-                );
-
+                    state.Results[subIdx].DeclarationSpan
+                )
+            )
+            {
                 state.Rejected[subIdx] = true;
                 valid = false;
             }
         }
 
         return valid;
+    }
+
+    /// <summary>
+    /// The value of a concrete type is of the discriminator's type (TORP0160) and, for an enum, one
+    /// the column stores (TORP0169): the converter runs in the static initialiser of the generated
+    /// persistence, so a value it refuses would fail the whole mapping at startup.
+    /// </summary>
+    private static bool ValidateDiscriminatorValue(
+        List<PipelineDiagnostic> diagnostics,
+        DiscriminatorSpec disc,
+        DiscriminatorValueSpec value,
+        string entityDisplayName,
+        SourceSpan? declaration
+    )
+    {
+        if (value.ValueTypeIdentity != disc.TypeIdentity)
+        {
+            AddDiagnostic(
+                diagnostics,
+                MappingDiagnostics.InvalidDiscriminatorValue,
+                value.Call ?? declaration,
+                entityDisplayName,
+                disc.TypeDisplay
+            );
+
+            return false;
+        }
+
+        if (disc.EnumStorage?.RefusalOf(value.EnumValue) is { } refusal)
+        {
+            AddDiagnostic(
+                diagnostics,
+                MappingDiagnostics.UnstorableDiscriminatorValue,
+                value.Call ?? declaration,
+                entityDisplayName,
+                $"{value.Display} {refusal}"
+            );
+
+            return false;
+        }
+
+        return true;
     }
 
     private static bool ValidateDuplicateDiscriminatorValues(
@@ -883,6 +920,7 @@ internal static class HierarchyResolver
                 state.Results[subIdx].DeclarationSpan,
                 sub.EntityDisplayName
             );
+
             valid = false;
         }
 

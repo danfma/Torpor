@@ -60,7 +60,8 @@ internal sealed record DiscriminatorValueSpec(
     string ConstantKey,
     string Display,
     string LiteralExpression,
-    SourceSpan? Call = null
+    SourceSpan? Call = null,
+    long EnumValue = 0
 );
 
 /// <summary>A subclass collection whose cascade includes <c>DeleteOrphans</c> (for <c>TORP0136</c>).</summary>

@@ -3,8 +3,8 @@
 - **Status:** Accepted (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** [#93](https://github.com/danfma/torpor/issues/93) (milestone `Mapping breadth`)
-- **Diagnostics:** `TORP0150` to `TORP0169` (reserved; `TORP0150`–`TORP0165` and `TORP0167`
-  assigned in this ADR, `TORP0166` temporary while slices remain, `TORP0168`–`TORP0169` held spare; none existed in the
+- **Diagnostics:** `TORP0150` to `TORP0169` (reserved; `TORP0150`–`TORP0165`, `TORP0167` and
+  `TORP0169` assigned in this ADR, `TORP0166` temporary while slices remain, `TORP0168` held spare; none existed in the
   repository at `72d3fbb`)
 - **Builds on:**
   [ADR-0001](0001-aot-member-access.md) (Native AOT member access),
@@ -421,7 +421,7 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
 - **`Capture(entity)` and `Changes(entity, in snapshot)`:** switch on `TypeTagOf(entity)`, which
   compares runtime types exactly, capturing/comparing only root members plus that subtype's chain.
   `Changes` returns a `ColumnSet` containing only those ordinals — never the discriminator
-  ordinal. If `snapshot.TypeTag != TypeTagOf(entity)`, throws `InvalidOperationException`.
+  ordinal. If `snapshot.__typeTag != TypeTagOf(entity)`, throws `InvalidOperationException`.
 
 #### 3.3 `INSERT`, `UPDATE`, `DELETE`, `EntityStatements`, and `IEntityPersistence`
 
@@ -614,7 +614,7 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 | `OneToMany<TRoot>` / `OneToMany<TSub>` (`BatchSize` / `Fetch`, ADR-0017) | `TRoot` collection selects have no disc filter; `TSub` collection selects append `AND disc = @p` (or `IN (...)`) with parameter order **ownerKey -> discriminator -> tenant**. Rows probe root `_entries`. | Sibling subtypes coexist in `PersistentBag<Payment>`; batched loads work. |
 | Unidirectional key-owning `OneToMany` (ADR-0019) | Owner key columns live on the root table (`TORP0159` allows at most one key-owning edge per hierarchy). `OwnerKeyColumns` append on `INSERT`, `VerifyOwnerLinks` runs, and `StatelessWritesOfEntity.RefuseInsert` (`StatelessWritesOfEntity.cs:L349-L359`) refuses inserts **only** for `TypeTag`s inside `edge.Child`'s subtree, so sibling `WirePayment` neither hits `UnownedChild` (`EntityTracker.cs:L1359-L1380`, `L1804-L1810`) nor fails stateless insert. | Preserves `EntityShape.OwnerKeyColumns` (`EntityShape.cs:L98`). |
 | `OwnerGuards` (ADR-0024) | Lives on the single root tracker. Changes on root or subclass collections set `VersionDue.Due` on that entry, sending one version-only `UPDATE` first and alone, then switching the column update to `VersionWrite.AlreadyWritten`. | Single guard, single row version. |
-| `MultiTenancy` (ADR-0013) | `TenantId` lives only on `TRoot` (`TORP0157` on subclasses). `ColumnOwnership.VerifyRow` runs **before** `ReadId` and **before** discriminator switching, so a foreign tenant row throws `TenantMismatchException` without leaking its subtype via `WrongClassException`. `EnsureTenant` switches most-derived first. | No cross-tenant subtype oracle. |
+| `MultiTenancy` (ADR-0013) | `TenantId` lives only on `TRoot` (`TORP0157` on subclasses). `ColumnOwnership.VerifyRow` runs **before** `ReadId` and **before** discriminator switching, so a foreign tenant row throws `TenantMismatchException` without leaking its subtype via `WrongClassException`. `EnsureTenant` dispatches by type tag. | No cross-tenant subtype oracle. |
 | `SessionContext` `[Aggregate]` / `[Sql]` (ADR-0023) | `ContextPipeline` receives both root and subclass entries. `[Aggregate(typeof(Payment))]` and `[Aggregate(typeof(CardPayment))]` may appear on one context as distinct repositories (`SameEntity` compares CLR types); both delegate to the same root identity map. | Zero duplicate instances across repositories. |
 
 ### 5. Polymorphic queries, criteria, and native SQL
@@ -698,7 +698,7 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 
 Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the highest code in
 `MappingDiagnostics.cs`; `TORP0140`–`TORP0144` are reserved by ADR-0033). Codes
-`TORP0168`–`TORP0169` stay spare for follow-up slices.
+`TORP0168` stays spare for follow-up slices.
 
 | Code | Severity | Trigger | Fix |
 |---|---|---|---|
@@ -720,6 +720,7 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
 | `TORP0165` | Error | Discriminator column uses enum storage that conflicts with ADR-0021 rules or combines `ConvertedBy` | Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone |
 | `TORP0166` | Error | **Temporary**, removed by Slices 5 and 7: a hierarchy type declares a reference or a collection, another mapping references or collects one, or a session context uses one | Keep associations out of the hierarchy and use `ISession` for its types |
 | `TORP0167` | Error | An abstract subclass with no concrete type below it maps columns, and no concrete type of the hierarchy has a column below the root: the runtime refuses such a shape | Map a concrete subclass below the abstract one, or remove its columns |
+| `TORP0169` | Error | A `DiscriminatorValue` of an enum discriminator that the converter of its storage refuses: an undeclared value, or for a `[Flags]` enum bits it does not declare (the converter would throw in the static initialiser of the persistence) | Use a member of the enum, or for a `[Flags]` enum a combination of its members |
 
 ### 8. Implementation slices and verification gates
 
@@ -744,8 +745,8 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
   `CompiledCatalog.ExpectedTables()`, and per-`TypeTag` `InsertFor` / `FullUpdateFor` in
   `EntityStatements`. Gate: PostgreSQL schema-validation tests cover `ColumnRejectsNull` on
   `NOT NULL` subtype columns and green pass on nullable DB columns with non-nullable C# members.
-- **Slice 3 (hydration, writes, root identity map):** Emit `TypeTag`-qualified snapshot fields,
-  discriminator-switched `Hydrate`, `Refresh`, `Capture`, `Changes`, `TypeTagOf`,
+- **Slice 3 (hydration, writes, root identity map):** Emit subtype-qualified snapshot fields and
+  the type tag, discriminator-switched `Hydrate`, `Refresh`, `Capture`, `Changes`, `TypeTagOf`,
   `WriteAccessors` (`Instantiate` per concrete type), `WriteVerify` / `WriteProbes`, and
   `WrongClassException`. Implement `SubtypeTracker<TRoot, TSub, TId>` (excluded from
   `FlushOrder`, overriding `StagingTarget` to return root at `EntityRows.cs:L102`,
@@ -806,7 +807,7 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
   with defaults for flat entities), `MappingCatalog.AddSubclass`, `IdentifierCriteria.RootEq`,
   and `EntityShape` (`RootColumnCount`, `DiscriminatorOrdinal`); user assemblies rebuild.
   (`EntityStatements` is `internal` and not part of the public contract.)
-- Flat `TypeTag`-qualified snapshot struct carries slots for all subtype members on every tracked
+- Flat subtype-qualified snapshot struct carries slots for all subtype members on every tracked
   instance in the hierarchy (bounded, GC-safe, no overlapping layout).
 - Wide hierarchies may hit `EntityStatements.MaxCachedUpdates = 64` faster, falling back to
   uncached `UPDATE` rendering (already safe).
