@@ -519,35 +519,6 @@ internal abstract partial class EntityTracker<TEntity>
 
     /// <inheritdoc cref="IEntityStaging.PublishValidated"/>
     public abstract void PublishValidated();
-
-    internal virtual TSub MaterializeAs<TSub, TColumns>(
-        DbDataReader reader,
-        TColumns columns,
-        EntityRefresh refresh,
-        ReadMode mode,
-        out bool added
-    )
-        where TSub : class, TEntity
-        where TColumns : struct, IColumnMap => throw new NotSupportedException();
-
-    internal virtual TSub MaterializeLockedAs<TSub, TColumns>(
-        DbDataReader reader,
-        TColumns columns,
-        ReadMode mode,
-        out int? stale
-    )
-        where TSub : class, TEntity
-        where TColumns : struct, IColumnMap => throw new NotSupportedException();
-
-    internal virtual TSub MaterializeStagedAs<TSub, TColumns>(
-        DbDataReader reader,
-        TColumns columns,
-        EntityRefresh refresh,
-        ReadMode mode,
-        out bool added
-    )
-        where TSub : class, TEntity
-        where TColumns : struct, IColumnMap => throw new NotSupportedException();
 }
 
 /// <summary>The per-session state of one entity type, as <c>Get</c> sees it.</summary>
@@ -675,21 +646,6 @@ internal abstract class EntityTracker<TEntity, TId>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     /// <exception cref="StaleObjectStateException">The row's own identifier is tracked as loaded with another version.</exception>
     public abstract TEntity? LoadLocked(DbDataReader reader, TId requestedId, ReadMode mode);
-
-    internal virtual bool TryFindAs<TSub>(TId id, ReadMode mode, out TSub? entity)
-        where TSub : class, TEntity => throw new NotSupportedException();
-
-    internal virtual bool TryFindAs<TSub>(TId id, out TSub? entity)
-        where TSub : class, TEntity => throw new NotSupportedException();
-
-    internal virtual bool TryFindStagedAs<TSub>(TId id, [MaybeNullWhen(false)] out TSub entity)
-        where TSub : class, TEntity => throw new NotSupportedException();
-
-    internal virtual TSub? LoadAs<TSub>(DbDataReader reader, TId requestedId, ReadMode mode)
-        where TSub : class, TEntity => throw new NotSupportedException();
-
-    internal virtual TSub? LoadLockedAs<TSub>(DbDataReader reader, TId requestedId, ReadMode mode)
-        where TSub : class, TEntity => throw new NotSupportedException();
 }
 
 /// <summary>
@@ -887,88 +843,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             : TrackLoaded(reader, columns, id, mode.Tracking);
     }
 
-    internal override bool TryFindAs<TSub>(TId id, ReadMode mode, out TSub? entity)
-        where TSub : class
-    {
-        if (!_entries.TryFindIndex(id, out var index))
-        {
-            entity = null;
-
-            return false;
-        }
-
-        if (IsRemoved(_entries.StateAt(index)))
-        {
-            entity = null;
-
-            return true;
-        }
-
-        var existing = _entries.EntityAt(index);
-
-        if (existing is not TSub typed)
-        {
-            throw WrongClass(typeof(TSub), id, existing.GetType());
-        }
-
-        if (Promotes(index, mode))
-        {
-            Promote(index);
-        }
-
-        entity = typed;
-
-        return true;
-    }
-
-    internal override bool TryFindAs<TSub>(TId id, out TSub? entity)
-        where TSub : class
-    {
-        if (!_entries.TryFindIndex(id, out var index))
-        {
-            entity = null;
-
-            return false;
-        }
-
-        if (IsRemoved(_entries.StateAt(index)))
-        {
-            entity = null;
-
-            return true;
-        }
-
-        var existing = _entries.EntityAt(index);
-
-        if (existing is not TSub typed)
-        {
-            throw WrongClass(typeof(TSub), id, existing.GetType());
-        }
-
-        entity = typed;
-
-        return true;
-    }
-
-    internal override bool TryFindStagedAs<TSub>(TId id, [MaybeNullWhen(false)] out TSub entity)
-    {
-        if (_staged is { IsOpen: true } open && open.TryFind(id, out var found))
-        {
-            if (found is not TSub typed)
-            {
-                throw WrongClass(typeof(TSub), id, found.GetType());
-            }
-
-            entity = typed;
-
-            return true;
-        }
-
-        entity = null;
-
-        return false;
-    }
-
     public override TEntity? LoadLocked(DbDataReader reader, TId requestedId, ReadMode mode)
     {
         var columns = default(OrderedColumns);
@@ -989,99 +863,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         return IsStaleRow(index, reader, columns)
             ? throw TorporTelemetry.Raised(StaleAt(index), typeof(TEntity))
             : Tracked(index, mode);
-    }
-
-    internal override TSub? LoadAs<TSub>(DbDataReader reader, TId requestedId, ReadMode mode)
-        where TSub : class
-    {
-        var columns = default(OrderedColumns);
-
-        if (TryFindEntryOfRow(reader, columns, requestedId, out var id, out var index))
-        {
-            if (IsRemoved(_entries.StateAt(index)))
-            {
-                return null;
-            }
-
-            var existing = _entries.EntityAt(index);
-
-            if (existing is not TSub typed)
-            {
-                throw WrongClass(typeof(TSub), id, existing.GetType());
-            }
-
-            if (Promotes(index, mode))
-            {
-                Promote(index);
-            }
-
-            return typed;
-        }
-
-        var hydrated = TPersistence.Hydrate(reader, columns, id);
-
-        if (hydrated is not TSub typedHydrated)
-        {
-            throw WrongClass(typeof(TSub), id, hydrated.GetType());
-        }
-
-        TPersistence.AttachLoaders(hydrated, _loaders, EntityOrigin.Loaded);
-        AppendLoaded(id, hydrated, mode.Tracking);
-
-        return typedHydrated;
-    }
-
-    internal override TSub? LoadLockedAs<TSub>(DbDataReader reader, TId requestedId, ReadMode mode)
-        where TSub : class
-    {
-        var columns = default(OrderedColumns);
-
-        if (TryFindEntryOfRow(reader, columns, requestedId, out var id, out var index))
-        {
-            if (IsRemoved(_entries.StateAt(index)))
-            {
-                return null;
-            }
-
-            var existing = _entries.EntityAt(index);
-
-            if (existing is not TSub typed)
-            {
-                throw WrongClass(typeof(TSub), id, existing.GetType());
-            }
-
-            if (
-                TPersistence.Shape.DiscriminatorOrdinal >= 0
-                && StandingAt(index) == EntityStanding.Loaded
-            )
-            {
-                VerifyRowTypeTag(index, id, reader, columns);
-            }
-
-            if (IsStaleRow(index, reader, columns))
-            {
-                throw TorporTelemetry.Raised(StaleAt(index), typeof(TEntity));
-            }
-
-            if (Promotes(index, mode))
-            {
-                Promote(index);
-            }
-
-            return typed;
-        }
-
-        var hydrated = TPersistence.Hydrate(reader, columns, id);
-
-        if (hydrated is not TSub typedHydrated)
-        {
-            throw WrongClass(typeof(TSub), id, hydrated.GetType());
-        }
-
-        TPersistence.AttachLoaders(hydrated, _loaders, EntityOrigin.Loaded);
-        AppendLoaded(id, hydrated, mode.Tracking);
-
-        return typedHydrated;
     }
 
     public override EntityStanding EntryOf(TEntity entity, out int index) =>
@@ -1189,8 +970,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             return TrackLoaded(reader, columns, id, mode.Tracking);
         }
 
-        // A stale row fails the call once its rows are read, so it promotes nothing, as LoadLocked
-        // refuses a stale row before it promotes.
         if (
             TPersistence.Shape.DiscriminatorOrdinal >= 0
             && StandingAt(index) == EntityStanding.Loaded
@@ -1199,6 +978,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             VerifyRowTypeTag(index, id, reader, columns);
         }
 
+        // A stale row fails the call once its rows are read, so it promotes nothing, as LoadLocked
+        // refuses a stale row before it promotes.
         if (IsStaleRow(index, reader, columns))
         {
             stale = index;
@@ -1207,170 +988,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         }
 
         stale = null;
-        Hit(index, reader, columns, EntityRefresh.None, mode);
+        Hit(index, reader, columns, EntityRefresh.None, mode, verifyTypeTag: false);
 
         return _entries.EntityAt(index);
-    }
-
-    internal override TSub MaterializeAs<TSub, TColumns>(
-        DbDataReader reader,
-        TColumns columns,
-        EntityRefresh refresh,
-        ReadMode mode,
-        out bool added
-    )
-    {
-        var id = Reader.ReadVerifiedId(reader, columns);
-
-        if (_entries.TryFindIndex(id, out var index))
-        {
-            var existing = _entries.EntityAt(index);
-
-            if (existing is not TSub typed)
-            {
-                throw WrongClass(typeof(TSub), id, existing.GetType());
-            }
-
-            Hit(index, reader, columns, refresh, mode);
-            added = false;
-
-            return typed;
-        }
-
-        var hydrated = TPersistence.Hydrate(reader, columns, id);
-
-        if (hydrated is not TSub typedHydrated)
-        {
-            throw WrongClass(typeof(TSub), id, hydrated.GetType());
-        }
-
-        TPersistence.AttachLoaders(hydrated, _loaders, EntityOrigin.Loaded);
-        AppendLoaded(id, hydrated, mode.Tracking);
-        added = true;
-
-        return typedHydrated;
-    }
-
-    internal override TSub MaterializeLockedAs<TSub, TColumns>(
-        DbDataReader reader,
-        TColumns columns,
-        ReadMode mode,
-        out int? stale
-    )
-    {
-        var id = Reader.ReadVerifiedId(reader, columns);
-
-        if (!_entries.TryFindIndex(id, out var index))
-        {
-            var hydrated = TPersistence.Hydrate(reader, columns, id);
-
-            if (hydrated is not TSub typedHydrated)
-            {
-                throw WrongClass(typeof(TSub), id, hydrated.GetType());
-            }
-
-            TPersistence.AttachLoaders(hydrated, _loaders, EntityOrigin.Loaded);
-            AppendLoaded(id, hydrated, mode.Tracking);
-            stale = null;
-
-            return typedHydrated;
-        }
-
-        var existing = _entries.EntityAt(index);
-
-        if (existing is not TSub typed)
-        {
-            throw WrongClass(typeof(TSub), id, existing.GetType());
-        }
-
-        if (
-            TPersistence.Shape.DiscriminatorOrdinal >= 0
-            && StandingAt(index) == EntityStanding.Loaded
-        )
-        {
-            VerifyRowTypeTag(index, id, reader, columns);
-        }
-
-        if (IsStaleRow(index, reader, columns))
-        {
-            stale = index;
-
-            return typed;
-        }
-
-        stale = null;
-        Hit(index, reader, columns, EntityRefresh.None, mode);
-
-        return typed;
-    }
-
-    internal override TSub MaterializeStagedAs<TSub, TColumns>(
-        DbDataReader reader,
-        TColumns columns,
-        EntityRefresh refresh,
-        ReadMode mode,
-        out bool added
-    )
-    {
-        var staged = _staged is { IsOpen: true } open
-            ? open
-            : throw new InvalidOperationException("No staging set is open for this query.");
-
-        var id = Reader.ReadVerifiedId(reader, columns);
-
-        if (_entries.TryFindIndex(id, out var index))
-        {
-            var existing = _entries.EntityAt(index);
-
-            if (existing is not TSub typed)
-            {
-                throw WrongClass(typeof(TSub), id, existing.GetType());
-            }
-
-            Hit(index, reader, columns, refresh, mode);
-            added = false;
-
-            return typed;
-        }
-
-        if (staged.TryFind(id, out var duplicate))
-        {
-            if (duplicate is not TSub typedDuplicate)
-            {
-                throw WrongClass(typeof(TSub), id, duplicate.GetType());
-            }
-
-            added = false;
-
-            return typedDuplicate;
-        }
-
-        var hydrated = TPersistence.Hydrate(reader, columns, id);
-
-        if (hydrated is not TSub typedHydrated)
-        {
-            throw WrongClass(typeof(TSub), id, hydrated.GetType());
-        }
-
-        TPersistence.AttachLoaders(hydrated, _loaders, EntityOrigin.Loaded);
-
-        if (_entries.TryFindIndex(id, out _))
-        {
-            throw AlreadyTracked(id);
-        }
-
-        if (AddsReadOnly(mode.Tracking))
-        {
-            staged.AddReadOnly(id, hydrated);
-        }
-        else
-        {
-            staged.Add(id, hydrated, TPersistence.Capture(hydrated));
-        }
-
-        added = true;
-
-        return typedHydrated;
     }
 
     public override TEntity MaterializeStaged<TColumns>(
@@ -2902,23 +2522,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         new(
             $"An instance of '{typeof(TEntity).FullName}' with identifier '{id}' is marked for deletion; flush before adding another instance with this identifier."
         );
-
-    private void VerifyRowTypeTag<TColumns>(
-        int index,
-        TId id,
-        DbDataReader reader,
-        TColumns columns
-    )
-        where TColumns : struct, IColumnMap
-    {
-        var existing = _entries.EntityAt(index);
-        var row = TPersistence.Hydrate(reader, columns, id);
-
-        if (TPersistence.TypeTagOf(row) != TPersistence.TypeTagOf(existing))
-        {
-            throw WrongClass(existing.GetType(), id, row.GetType());
-        }
-    }
 
     private static WrongClassException WrongClass(
         Type expectedType,

@@ -52,7 +52,10 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
         _statements.IsColumnArrayUpdateDisabledFor(dataSource);
 
     /// <summary>Gets the SQL text of the full column-array update statement.</summary>
-    public string ColumnArrayFullUpdate => _statements.ColumnArrayFullUpdate;
+    public string ColumnArrayFullUpdate =>
+        TPersistence.Shape.DiscriminatorOrdinal >= 0
+            ? throw NotSupportedTphStatelessUpdate()
+            : _statements.ColumnArrayFullUpdate;
 
     /// <summary>Gets the session's tenant identifier when tenant-scoped, or <see langword="null"/> otherwise.</summary>
     public Guid? TenantGuid => _ownership.TenantGuid;
@@ -141,6 +144,11 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
     /// <returns>The statement, <see cref="EntityStatements.FullUpdate"/>, outside the cache of sets.</returns>
     public string FullUpdate(TEntity entity, ParameterSink sink)
     {
+        if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
+        {
+            throw NotSupportedTphStatelessUpdate();
+        }
+
         TPersistence.BindUpdate(entity, _statements.UpdatableColumns, VersionWrite.Checked, sink);
         _ownership.Bind(sink);
 
@@ -202,4 +210,7 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
         new NoReturnedVersionException(
             $"The write of {typeof(TEntity)} returned no generated version (affected rows: {affected}), so its entity cannot learn the new version. The database or the dialect must return it: a dialect must render the RETURNING list of the statement (ADR-0016)."
         );
+
+    private static NotSupportedException NotSupportedTphStatelessUpdate() =>
+        new("TPH stateless updates are not yet implemented (ADR-0034 Slice 6).");
 }

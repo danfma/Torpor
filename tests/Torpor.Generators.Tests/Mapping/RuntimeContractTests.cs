@@ -115,6 +115,8 @@ public sealed class RuntimeContractTests
             "get_ConcreteTypeCount",
             "TypeTagOf",
             "UpdatableColumnsFor",
+            "InsertColumnsFor",
+            "VerifyTypeTag",
             "BindInsertFor",
             "IsInstanceOfTag",
             "SupportsUpdateSlicesFor",
@@ -166,6 +168,7 @@ public sealed class RuntimeContractTests
         await Assert
             .That(explicitMembers)
             .IsEqualTo(contract.GetMembers().Length - inheritedDefaults.Count);
+
         await Assert.That(publicMembers).IsEmpty();
 
         await Assert

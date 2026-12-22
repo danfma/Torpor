@@ -31,6 +31,8 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
         _root = root;
     }
 
+    private IRootSubtypeTracker<TRoot, TId> RootSubtype => (IRootSubtypeTracker<TRoot, TId>)_root;
+
     public override IEntityStaging StagingTarget => _root;
 
     public override bool RequiresMembershipVerification => _root.RequiresMembershipVerification;
@@ -126,12 +128,12 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
     public override TId IdOf(TSub entity) => _root.IdOf(entity);
 
     public override bool TryFind(TId id, ReadMode mode, out TSub? entity) =>
-        _root.TryFindAs(id, mode, out entity);
+        RootSubtype.TryFindAs(id, mode, out entity);
 
-    public override bool TryFind(TId id, out TSub? entity) => _root.TryFindAs(id, out entity);
+    public override bool TryFind(TId id, out TSub? entity) => RootSubtype.TryFindAs(id, out entity);
 
     public override bool TryFindStaged(TId id, [MaybeNullWhen(false)] out TSub entity) =>
-        _root.TryFindStagedAs(id, out entity);
+        RootSubtype.TryFindStagedAs(id, out entity);
 
     public override void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder) =>
         _root.PrepareSelectById(id, command, binder);
@@ -150,10 +152,10 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
     ) => _root.PrepareSelectByIdLocked(id, rowLock, command, binder);
 
     public override TSub? Load(DbDataReader reader, TId requestedId, ReadMode mode) =>
-        _root.LoadAs<TSub>(reader, requestedId, mode);
+        RootSubtype.LoadAs<TSub>(reader, requestedId, mode);
 
     public override TSub? LoadLocked(DbDataReader reader, TId requestedId, ReadMode mode) =>
-        _root.LoadLockedAs<TSub>(reader, requestedId, mode);
+        RootSubtype.LoadLockedAs<TSub>(reader, requestedId, mode);
 
     public override TSub Materialize<TColumns>(
         DbDataReader reader,
@@ -161,14 +163,14 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
         EntityRefresh refresh,
         ReadMode mode,
         out bool added
-    ) => _root.MaterializeAs<TSub, TColumns>(reader, columns, refresh, mode, out added);
+    ) => RootSubtype.MaterializeAs<TSub, TColumns>(reader, columns, refresh, mode, out added);
 
     public override TSub MaterializeLocked<TColumns>(
         DbDataReader reader,
         TColumns columns,
         ReadMode mode,
         out int? stale
-    ) => _root.MaterializeLockedAs<TSub, TColumns>(reader, columns, mode, out stale);
+    ) => RootSubtype.MaterializeLockedAs<TSub, TColumns>(reader, columns, mode, out stale);
 
     public override TSub MaterializeStaged<TColumns>(
         DbDataReader reader,
@@ -176,7 +178,7 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
         EntityRefresh refresh,
         ReadMode mode,
         out bool added
-    ) => _root.MaterializeStagedAs<TSub, TColumns>(reader, columns, refresh, mode, out added);
+    ) => RootSubtype.MaterializeStagedAs<TSub, TColumns>(reader, columns, refresh, mode, out added);
 
     public override void OpenStaging() => _root.OpenStaging();
 

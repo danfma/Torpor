@@ -30,17 +30,6 @@ public abstract class TphRuntimeScenarios(ScenarioDatabase database)
 
     private const string SchemaDdl = """
         CREATE SCHEMA IF NOT EXISTS tph_rt;
-        DO $$
-        BEGIN
-            IF NOT EXISTS (
-                SELECT 1
-                FROM pg_type t
-                JOIN pg_namespace n ON n.oid = t.typnamespace
-                WHERE n.nspname = 'tph_rt' AND t.typname = 'payment_kind'
-            ) THEN
-                CREATE TYPE tph_rt.payment_kind AS ENUM ('card', 'credit_card', 'wire');
-            END IF;
-        END $$;
 
         CREATE TABLE IF NOT EXISTS tph_rt.payments (
             id uuid PRIMARY KEY,
@@ -53,51 +42,97 @@ public abstract class TphRuntimeScenarios(ScenarioDatabase database)
         );
         """;
 
+    private const string ValidEnumSchema = "tph_sv_valid";
+    private const string InvalidEnumSchema = "tph_sv_invalid";
+
     private static readonly ConditionalWeakTable<ScenarioDatabase, SchemaGate> SchemaGates = new();
+    private static readonly ConditionalWeakTable<ScenarioDatabase, SemaphoreSlim> EnumSchemaGates =
+        new();
 
     [Test]
     public async Task ValidateSchemaAcceptsNullableSubtypeColumnsAndDetectsNotNullAndEnumMismatches()
     {
-        var schema = $"tph_sv_{Guid.NewGuid():N}";
+        var gate = EnumSchemaGates.GetValue(database, static _ => new SemaphoreSlim(1, 1));
 
-        await ExecuteAsync(
-            $"""
-            CREATE SCHEMA "{schema}";
-            CREATE TYPE "{schema}".payment_kind AS ENUM ('card', 'credit_card', 'wire');
-            CREATE TABLE "{schema}".enum_payments (
-                id uuid PRIMARY KEY,
-                amount numeric(18, 2) NOT NULL,
-                version integer NOT NULL,
-                payment_kind "{schema}".payment_kind NOT NULL,
-                last_four text NULL,
-                installments integer NULL,
-                iban text NULL
-            );
-            """
-        );
+        await gate.WaitAsync();
 
         try
         {
-            var validFactory = CreateEnumSchemaFactory(
-                database.DataSource,
-                schema,
-                expectedLabels: ["card", "credit_card", "wire"]
+            await ExecuteAsync(
+                $"""
+                DROP SCHEMA IF EXISTS {ValidEnumSchema} CASCADE;
+                DROP SCHEMA IF EXISTS {InvalidEnumSchema} CASCADE;
+
+                CREATE SCHEMA {ValidEnumSchema};
+                CREATE TYPE {ValidEnumSchema}.payment_kind AS ENUM ('card', 'credit_card', 'wire');
+                CREATE TABLE {ValidEnumSchema}.enum_payments (
+                    id uuid PRIMARY KEY,
+                    amount numeric(18, 2) NOT NULL,
+                    version integer NOT NULL,
+                    payment_kind {ValidEnumSchema}.payment_kind NOT NULL,
+                    last_four text NULL,
+                    installments integer NULL,
+                    iban text NULL
+                );
+
+                CREATE SCHEMA {InvalidEnumSchema};
+                CREATE TYPE {InvalidEnumSchema}.payment_kind AS ENUM ('card', 'credit_card', 'wire');
+                CREATE TABLE {InvalidEnumSchema}.enum_payments (
+                    id uuid PRIMARY KEY,
+                    amount numeric(18, 2) NOT NULL,
+                    version integer NOT NULL,
+                    payment_kind {InvalidEnumSchema}.payment_kind NULL,
+                    last_four text NOT NULL,
+                    installments integer NULL,
+                    iban text NULL
+                );
+                """
+            );
+
+            var validFactory = SessionFactory.Create(
+                NpgsqlProvider.Create(database.DataSource),
+                static catalog =>
+                {
+                    catalog.Add<
+                        ValidEnumPaymentPersistence,
+                        ValidEnumPayment,
+                        Guid,
+                        PaymentSnapshot
+                    >();
+                    catalog.AddEnumColumn(
+                        NativeEnumColumn.Of(
+                            ValidEnumSchema,
+                            "enum_payments",
+                            "payment_kind",
+                            $"{ValidEnumSchema}.payment_kind",
+                            ["card", "credit_card", "wire"]
+                        )
+                    );
+                }
             );
 
             await validFactory.ValidateSchemaAsync();
 
-            await ExecuteAsync(
-                $"""
-                ALTER TABLE "{schema}".enum_payments
-                    ALTER COLUMN last_four SET NOT NULL,
-                    ALTER COLUMN payment_kind DROP NOT NULL;
-                """
-            );
-
-            var mismatchedFactory = CreateEnumSchemaFactory(
-                database.DataSource,
-                schema,
-                expectedLabels: ["card", "credit_card", "ach"]
+            var mismatchedFactory = SessionFactory.Create(
+                NpgsqlProvider.Create(database.DataSource),
+                static catalog =>
+                {
+                    catalog.Add<
+                        InvalidEnumPaymentPersistence,
+                        InvalidEnumPayment,
+                        Guid,
+                        PaymentSnapshot
+                    >();
+                    catalog.AddEnumColumn(
+                        NativeEnumColumn.Of(
+                            InvalidEnumSchema,
+                            "enum_payments",
+                            "payment_kind",
+                            $"{InvalidEnumSchema}.payment_kind",
+                            ["card", "credit_card", "ach"]
+                        )
+                    );
+                }
             );
 
             var failure = await Assert
@@ -132,7 +167,14 @@ public abstract class TphRuntimeScenarios(ScenarioDatabase database)
         }
         finally
         {
-            await ExecuteAsync($"""DROP SCHEMA IF EXISTS "{schema}" CASCADE;""");
+            await ExecuteAsync(
+                $"""
+                DROP SCHEMA IF EXISTS {ValidEnumSchema} CASCADE;
+                DROP SCHEMA IF EXISTS {InvalidEnumSchema} CASCADE;
+                """
+            );
+
+            gate.Release();
         }
     }
 
@@ -386,67 +428,11 @@ public abstract class TphRuntimeScenarios(ScenarioDatabase database)
             catalog.AddSubclass<Payment, WirePayment>();
         });
 
-    private static SessionFactory CreateEnumSchemaFactory(
-        NpgsqlDataSource dataSource,
-        string schema,
-        string[] expectedLabels
-    )
-    {
-        var shape = EntityShape.Create(
-            TableName.From(schema, "enum_payments"),
-            ["id", "amount", "version", "payment_kind", "last_four", "installments", "iban"],
-            ["id"],
-            versionColumn: "version",
-            tenantColumn: null,
-            tenantProviderType: null,
-            versionGenerated: false,
-            mutable: true,
-            rootColumnCount: 3,
-            discriminatorOrdinal: 3
-        );
-
-        var definitions = new ColumnDefinition[]
-        {
-            new("id", typeof(Guid), isNullable: false),
-            new("amount", typeof(decimal), isNullable: false),
-            new("version", typeof(int), isNullable: false),
-            new("payment_kind", typeof(string), isNullable: false, $"{schema}.payment_kind"),
-            new("last_four", typeof(string), isNullable: false),
-            new("installments", typeof(int), isNullable: false),
-            new("iban", typeof(string), isNullable: false),
-        };
-
-        EnumSchemaConfig.CurrentShape = shape;
-        EnumSchemaConfig.CurrentDefinitions = definitions;
-
-        return SessionFactory.Create(NpgsqlProvider.Create(dataSource), catalog =>
-        {
-            catalog.Add<EnumPaymentPersistence, EnumPayment, Guid, PaymentSnapshot>();
-            catalog.AddEnumColumn(
-                NativeEnumColumn.Of(
-                    schema,
-                    "enum_payments",
-                    "payment_kind",
-                    $"{schema}.payment_kind",
-                    expectedLabels
-                )
-            );
-        });
-    }
-
     private sealed class SchemaGate
     {
         public SemaphoreSlim Lock { get; } = new(1, 1);
 
         public volatile bool Ready;
-    }
-
-    private static class EnumSchemaConfig
-    {
-        public static EntityShape CurrentShape { get; set; } = PaymentPersistence.Shape;
-
-        public static IReadOnlyList<ColumnDefinition> CurrentDefinitions { get; set; } =
-            PaymentPersistence.ColumnDefinitions;
     }
 
     private abstract class Payment(Guid id, decimal amount, int version = 1)
@@ -487,7 +473,12 @@ public abstract class TphRuntimeScenarios(ScenarioDatabase database)
         public string Wallet { get; } = wallet;
     }
 
-    private sealed class EnumPayment(Guid id)
+    private sealed class ValidEnumPayment(Guid id)
+    {
+        public Guid Id { get; } = id;
+    }
+
+    private sealed class InvalidEnumPayment(Guid id)
     {
         public Guid Id { get; } = id;
     }
@@ -573,6 +564,32 @@ public abstract class TphRuntimeScenarios(ScenarioDatabase database)
                     "Unknown tag."
                 ),
             };
+
+        public static ColumnSet InsertColumnsFor(byte typeTag) => UpdatableColumnsFor(typeTag);
+
+        public static void VerifyTypeTag<TColumns>(
+            DbDataReader reader,
+            TColumns columns,
+            Guid id,
+            byte expectedTag,
+            Type expectedType
+        )
+            where TColumns : struct, IColumnMap
+        {
+            var discCol = columns[DiscriminatorOrdinal];
+
+            if (reader.IsDBNull(discCol))
+            {
+                throw new WrongClassException(typeof(Payment), expectedType, id, null);
+            }
+
+            var actual = reader.GetString(discCol);
+
+            if (!string.Equals(actual, DiscriminatorOf(expectedTag), StringComparison.Ordinal))
+            {
+                throw new WrongClassException(typeof(Payment), expectedType, id, actual);
+            }
+        }
 
         public static void EnsureTenant(
             Payment entity,
@@ -857,94 +874,270 @@ public abstract class TphRuntimeScenarios(ScenarioDatabase database)
             };
     }
 
-    private sealed class EnumPaymentPersistence
-        : IEntityPersistence<EnumPayment, Guid, PaymentSnapshot>
+    private sealed class ValidEnumPaymentPersistence
+        : IEntityPersistence<ValidEnumPayment, Guid, PaymentSnapshot>
     {
-        public static EntityShape Shape => EnumSchemaConfig.CurrentShape;
+        private static readonly EntityShape ShapeValue = EntityShape.Create(
+            TableName.From(ValidEnumSchema, "enum_payments"),
+            ["id", "amount", "version", "payment_kind", "last_four", "installments", "iban"],
+            ["id"],
+            versionColumn: "version",
+            tenantColumn: null,
+            tenantProviderType: null,
+            versionGenerated: false,
+            mutable: true,
+            rootColumnCount: 3,
+            discriminatorOrdinal: 3
+        );
 
-        public static IReadOnlyList<ColumnDefinition> ColumnDefinitions =>
-            EnumSchemaConfig.CurrentDefinitions;
+        private static readonly IReadOnlyList<ColumnDefinition> Definitions =
+        [
+            new("id", typeof(Guid), isNullable: false),
+            new("amount", typeof(decimal), isNullable: false),
+            new("version", typeof(int), isNullable: false),
+            new(
+                "payment_kind",
+                typeof(string),
+                isNullable: false,
+                $"{ValidEnumSchema}.payment_kind"
+            ),
+            new("last_four", typeof(string), isNullable: false),
+            new("installments", typeof(int), isNullable: false),
+            new("iban", typeof(string), isNullable: false),
+        ];
+
+        public static EntityShape Shape => ShapeValue;
+
+        public static IReadOnlyList<ColumnDefinition> ColumnDefinitions => Definitions;
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static int ConcreteTypeCount => 1;
 
-        public static ColumnSet UpdatableColumnsFor(byte typeTag) => default(ColumnSet).With(1);
+        public static ColumnSet UpdatableColumnsFor(byte typeTag) =>
+            default(ColumnSet).With(1).With(4).With(5).With(6);
+
+        public static ColumnSet InsertColumnsFor(byte typeTag) => UpdatableColumnsFor(typeTag);
 
         public static void EnsureTenant(
-            EnumPayment entity,
+            ValidEnumPayment entity,
             Guid tenant,
             TenantAssignment assignment,
             string operation
         ) { }
 
-        public static void FillTenant(EnumPayment entity, Guid tenant) { }
+        public static void FillTenant(ValidEnumPayment entity, Guid tenant) { }
 
         public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => reader.GetGuid(columns[0]);
 
-        public static EnumPayment Hydrate<TColumns>(DbDataReader reader, TColumns columns, Guid id)
+        public static ValidEnumPayment Hydrate<TColumns>(
+            DbDataReader reader,
+            TColumns columns,
+            Guid id
+        )
             where TColumns : struct, IColumnMap => new(id);
 
         public static void Refresh<TColumns>(
-            EnumPayment entity,
+            ValidEnumPayment entity,
             DbDataReader reader,
             TColumns columns
         )
             where TColumns : struct, IColumnMap { }
 
         public static void RefreshVersion<TColumns>(
-            EnumPayment entity,
+            ValidEnumPayment entity,
             DbDataReader reader,
             TColumns columns
         )
             where TColumns : struct, IColumnMap { }
 
-        public static PaymentSnapshot Capture(EnumPayment entity) => default;
+        public static PaymentSnapshot Capture(ValidEnumPayment entity) => default;
 
-        public static Guid IdOf(EnumPayment entity) => entity.Id;
+        public static Guid IdOf(ValidEnumPayment entity) => entity.Id;
 
-        public static ColumnSet Changes(EnumPayment entity, in PaymentSnapshot snapshot) => default;
+        public static ColumnSet Changes(ValidEnumPayment entity, in PaymentSnapshot snapshot) =>
+            default;
 
         public static void BindId(Guid id, ParameterSink sink) => sink.Add(id);
 
-        public static void BindInsert(EnumPayment entity, ParameterSink sink) =>
+        public static void BindInsert(ValidEnumPayment entity, ParameterSink sink) =>
             sink.Add(entity.Id);
 
-        public static void BindInsertFor(byte typeTag, EnumPayment entity, ParameterSink sink) =>
-            sink.Add(entity.Id);
+        public static void BindInsertFor(
+            byte typeTag,
+            ValidEnumPayment entity,
+            ParameterSink sink
+        ) => sink.Add(entity.Id);
 
         public static void BindUpdate(
-            EnumPayment entity,
+            ValidEnumPayment entity,
             ColumnSet changes,
             VersionWrite version,
             ParameterSink sink
         ) { }
 
-        public static void BindVersion(EnumPayment entity, ParameterSink sink) { }
+        public static void BindVersion(ValidEnumPayment entity, ParameterSink sink) { }
 
         public static bool MatchesRowVersion<TColumns>(
-            EnumPayment entity,
+            ValidEnumPayment entity,
             DbDataReader reader,
             TColumns columns
         )
             where TColumns : struct, IColumnMap => true;
 
-        public static void AdvanceVersion(EnumPayment entity) { }
+        public static void AdvanceVersion(ValidEnumPayment entity) { }
 
-        public static void AcceptGeneratedVersion(EnumPayment entity, uint version) { }
+        public static void AcceptGeneratedVersion(ValidEnumPayment entity, uint version) { }
 
-        public static void AcceptInsertedVersion(EnumPayment entity) { }
+        public static void AcceptInsertedVersion(ValidEnumPayment entity) { }
 
         public static void VerifyGeneratedVersion(uint version) { }
 
         public static void AttachLoaders(
-            EnumPayment entity,
+            ValidEnumPayment entity,
             AssociationLoaders loaders,
             EntityOrigin origin
         ) { }
 
-        public static void CascadeCollections(EnumPayment entity, CollectionCascade cascade) { }
+        public static void CascadeCollections(
+            ValidEnumPayment entity,
+            CollectionCascade cascade
+        ) { }
+
+        public static void Verify() { }
+    }
+
+    private sealed class InvalidEnumPaymentPersistence
+        : IEntityPersistence<InvalidEnumPayment, Guid, PaymentSnapshot>
+    {
+        private static readonly EntityShape ShapeValue = EntityShape.Create(
+            TableName.From(InvalidEnumSchema, "enum_payments"),
+            ["id", "amount", "version", "payment_kind", "last_four", "installments", "iban"],
+            ["id"],
+            versionColumn: "version",
+            tenantColumn: null,
+            tenantProviderType: null,
+            versionGenerated: false,
+            mutable: true,
+            rootColumnCount: 3,
+            discriminatorOrdinal: 3
+        );
+
+        private static readonly IReadOnlyList<ColumnDefinition> Definitions =
+        [
+            new("id", typeof(Guid), isNullable: false),
+            new("amount", typeof(decimal), isNullable: false),
+            new("version", typeof(int), isNullable: false),
+            new(
+                "payment_kind",
+                typeof(string),
+                isNullable: false,
+                $"{InvalidEnumSchema}.payment_kind"
+            ),
+            new("last_four", typeof(string), isNullable: false),
+            new("installments", typeof(int), isNullable: false),
+            new("iban", typeof(string), isNullable: false),
+        ];
+
+        public static EntityShape Shape => ShapeValue;
+
+        public static IReadOnlyList<ColumnDefinition> ColumnDefinitions => Definitions;
+
+        public static EntityAssociations Associations => EntityAssociations.None;
+
+        public static int ConcreteTypeCount => 1;
+
+        public static ColumnSet UpdatableColumnsFor(byte typeTag) =>
+            default(ColumnSet).With(1).With(4).With(5).With(6);
+
+        public static ColumnSet InsertColumnsFor(byte typeTag) => UpdatableColumnsFor(typeTag);
+
+        public static void EnsureTenant(
+            InvalidEnumPayment entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
+
+        public static void FillTenant(InvalidEnumPayment entity, Guid tenant) { }
+
+        public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => reader.GetGuid(columns[0]);
+
+        public static InvalidEnumPayment Hydrate<TColumns>(
+            DbDataReader reader,
+            TColumns columns,
+            Guid id
+        )
+            where TColumns : struct, IColumnMap => new(id);
+
+        public static void Refresh<TColumns>(
+            InvalidEnumPayment entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            InvalidEnumPayment entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
+        public static PaymentSnapshot Capture(InvalidEnumPayment entity) => default;
+
+        public static Guid IdOf(InvalidEnumPayment entity) => entity.Id;
+
+        public static ColumnSet Changes(InvalidEnumPayment entity, in PaymentSnapshot snapshot) =>
+            default;
+
+        public static void BindId(Guid id, ParameterSink sink) => sink.Add(id);
+
+        public static void BindInsert(InvalidEnumPayment entity, ParameterSink sink) =>
+            sink.Add(entity.Id);
+
+        public static void BindInsertFor(
+            byte typeTag,
+            InvalidEnumPayment entity,
+            ParameterSink sink
+        ) => sink.Add(entity.Id);
+
+        public static void BindUpdate(
+            InvalidEnumPayment entity,
+            ColumnSet changes,
+            VersionWrite version,
+            ParameterSink sink
+        ) { }
+
+        public static void BindVersion(InvalidEnumPayment entity, ParameterSink sink) { }
+
+        public static bool MatchesRowVersion<TColumns>(
+            InvalidEnumPayment entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
+
+        public static void AdvanceVersion(InvalidEnumPayment entity) { }
+
+        public static void AcceptGeneratedVersion(InvalidEnumPayment entity, uint version) { }
+
+        public static void AcceptInsertedVersion(InvalidEnumPayment entity) { }
+
+        public static void VerifyGeneratedVersion(uint version) { }
+
+        public static void AttachLoaders(
+            InvalidEnumPayment entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) { }
+
+        public static void CascadeCollections(
+            InvalidEnumPayment entity,
+            CollectionCascade cascade
+        ) { }
 
         public static void Verify() { }
     }

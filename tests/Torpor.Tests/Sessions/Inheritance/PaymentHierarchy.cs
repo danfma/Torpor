@@ -176,6 +176,32 @@ internal sealed class PaymentPersistence : IEntityPersistence<Payment, Guid, Pay
             ),
         };
 
+    public static ColumnSet InsertColumnsFor(byte typeTag) => UpdatableColumnsFor(typeTag);
+
+    public static void VerifyTypeTag<TColumns>(
+        DbDataReader reader,
+        TColumns columns,
+        Guid id,
+        byte expectedTag,
+        Type expectedType
+    )
+        where TColumns : struct, IColumnMap
+    {
+        var discCol = columns[DiscriminatorOrdinal];
+
+        if (reader.IsDBNull(discCol))
+        {
+            throw new WrongClassException(typeof(Payment), expectedType, id, null);
+        }
+
+        var actual = reader.GetString(discCol);
+
+        if (!string.Equals(actual, ExpectedDiscriminator(expectedTag), StringComparison.Ordinal))
+        {
+            throw new WrongClassException(typeof(Payment), expectedType, id, actual);
+        }
+    }
+
     public static bool SupportsUpdateSlicesFor(byte typeTag) =>
         typeTag <= PaymentDiscriminator.WireTag;
 
@@ -583,6 +609,33 @@ internal sealed class ScopedVoucherPersistence
             1 => default(ColumnSet).With(AmountOrdinal).With(CampaignOrdinal),
             _ => throw new ArgumentOutOfRangeException(nameof(typeTag), typeTag, "Unknown tag."),
         };
+
+    public static ColumnSet InsertColumnsFor(byte typeTag) => UpdatableColumnsFor(typeTag);
+
+    public static void VerifyTypeTag<TColumns>(
+        DbDataReader reader,
+        TColumns columns,
+        string id,
+        byte expectedTag,
+        Type expectedType
+    )
+        where TColumns : struct, IColumnMap
+    {
+        var discCol = columns[DiscriminatorOrdinal];
+
+        if (reader.IsDBNull(discCol))
+        {
+            throw new WrongClassException(typeof(ScopedVoucher), expectedType, id, null);
+        }
+
+        var actual = reader.GetString(discCol);
+        var expected = expectedTag == 0 ? "gift" : "promo";
+
+        if (!string.Equals(actual, expected, StringComparison.Ordinal))
+        {
+            throw new WrongClassException(typeof(ScopedVoucher), expectedType, id, actual);
+        }
+    }
 
     public static void EnsureTenant(
         ScopedVoucher entity,

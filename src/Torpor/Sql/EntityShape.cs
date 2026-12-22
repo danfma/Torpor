@@ -397,6 +397,7 @@ public sealed class EntityShape
         }
 
         var versionOrdinal = VersionOrdinalOf(table, columnCopy, keyOrdinals, versionColumn);
+
         var tenantOrdinal = TenantOrdinalOf(
             table,
             columnCopy,

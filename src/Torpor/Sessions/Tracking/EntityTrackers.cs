@@ -70,7 +70,12 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         return Existing(index) as EntityTracker<TEntity> ?? CreateTracker<TEntity>(index);
     }
 
-    /// <summary>Finds the tracker of an entity without creating one: a type the session never touched tracks nothing.</summary>
+    /// <summary>
+    /// Finds the tracker of an entity without creating a root tracker: a type the session never
+    /// touched tracks nothing. For a TPH subclass whose root tracker already exists, lazily creates
+    /// and caches its <see cref="SubtypeTracker{TRoot, TSub, TId}"/> adapter without adding it to
+    /// <see cref="FlushOrder"/>.
+    /// </summary>
     /// <returns>The tracker, or <see langword="null"/>.</returns>
     public EntityTracker<TEntity>? ExistingFor<TEntity>()
         where TEntity : class

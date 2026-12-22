@@ -323,6 +323,38 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     static virtual ColumnSet UpdatableColumnsFor(byte typeTag) => default;
 
     /// <summary>
+    /// Gets the subtype columns included in an <c>INSERT</c> for <paramref name="typeTag"/> in a
+    /// TPH hierarchy (distinct from <see cref="UpdatableColumnsFor"/> so <c>Mutable(false)</c> or
+    /// insert-only subtype columns are never dropped); callers branch on
+    /// <c>Shape.DiscriminatorOrdinal &gt;= 0</c>.
+    /// </summary>
+    /// <param name="typeTag">The zero-based concrete type tag.</param>
+    /// <returns>The columns included in <c>INSERT</c> for <paramref name="typeTag"/>.</returns>
+    static virtual ColumnSet InsertColumnsFor(byte typeTag) => default;
+
+    /// <summary>
+    /// Verifies that the current row's discriminator column matches <paramref name="expectedTag"/>
+    /// without hydrating sibling columns (ADR-0034, §3.2). Flat entities do nothing.
+    /// </summary>
+    /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="columns">Where each shape column is in the reader.</param>
+    /// <param name="id">The identifier of the row, for diagnostics.</param>
+    /// <param name="expectedTag">The expected concrete type tag of the tracked instance.</param>
+    /// <param name="expectedType">The expected runtime CLR type of the tracked instance.</param>
+    /// <exception cref="WrongClassException">
+    /// The discriminator column is SQL <c>NULL</c>, unknown, or belongs to a different concrete type.
+    /// </exception>
+    static virtual void VerifyTypeTag<TColumns>(
+        DbDataReader reader,
+        TColumns columns,
+        TId id,
+        byte expectedTag,
+        Type expectedType
+    )
+        where TColumns : struct, IColumnMap { }
+
+    /// <summary>
     /// Binds an <c>INSERT</c> for the concrete <paramref name="typeTag"/> in a TPH hierarchy,
     /// including the subtype's compile-time constant discriminator value. Flat entities call
     /// <see cref="BindInsert"/> instead.

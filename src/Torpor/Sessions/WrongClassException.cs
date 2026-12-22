@@ -18,8 +18,9 @@ public sealed class WrongClassException : InvalidOperationException
     /// </param>
     /// <param name="identifier">The identifier of the row or tracked entity.</param>
     /// <param name="discriminatorValue">
-    /// The raw or typed discriminator value read from the database, or the runtime CLR type when
-    /// detected against a live tracked instance; <see langword="null"/> for SQL <c>NULL</c>.
+    /// The raw or typed discriminator value read from the database, the runtime CLR
+    /// <see cref="Type"/> when detected against a live tracked instance, or <see langword="null"/>
+    /// for SQL <c>NULL</c>.
     /// </param>
     public WrongClassException(
         Type rootType,
@@ -27,11 +28,8 @@ public sealed class WrongClassException : InvalidOperationException
         object identifier,
         object? discriminatorValue
     )
-        : base(MessageOf(rootType, expectedType, identifier, discriminatorValue))
+        : base(ValidatedMessageOf(rootType, expectedType, identifier, discriminatorValue))
     {
-        ArgumentNullException.ThrowIfNull(rootType);
-        ArgumentNullException.ThrowIfNull(identifier);
-
         RootType = rootType;
         ExpectedType = expectedType;
         Identifier = identifier;
@@ -50,26 +48,37 @@ public sealed class WrongClassException : InvalidOperationException
     /// <summary>Gets the identifier of the row or tracked instance.</summary>
     public object Identifier { get; }
 
-    /// <summary>Gets the mismatched discriminator value, or <see langword="null"/> when SQL <c>NULL</c>.</summary>
+    /// <summary>
+    /// Gets the mismatched database discriminator value, the live runtime CLR <see cref="Type"/>
+    /// when detected against a tracked instance, or <see langword="null"/> for SQL <c>NULL</c>.
+    /// </summary>
     public object? DiscriminatorValue { get; }
 
-    private static string MessageOf(
+    private static string ValidatedMessageOf(
         Type rootType,
         Type? expectedType,
         object identifier,
         object? discriminatorValue
     )
     {
-        var rootName = rootType?.FullName ?? rootType?.Name;
-        var discText = discriminatorValue is null ? "NULL" : $"'{discriminatorValue}'";
+        ArgumentNullException.ThrowIfNull(rootType);
+        ArgumentNullException.ThrowIfNull(identifier);
+
+        var rootName = rootType.FullName ?? rootType.Name;
+        var detail = discriminatorValue switch
+        {
+            null => "discriminator NULL",
+            Type actualType => $"actual type '{actualType.FullName ?? actualType.Name}'",
+            _ => $"discriminator '{discriminatorValue}'",
+        };
 
         if (expectedType is null)
         {
-            return $"Row of hierarchy '{rootName}' with identifier '{identifier}' has unrecognized discriminator {discText}.";
+            return $"Row of hierarchy '{rootName}' with identifier '{identifier}' has unrecognized {detail}.";
         }
 
         var expectedName = expectedType.FullName ?? expectedType.Name;
 
-        return $"Row of hierarchy '{rootName}' with identifier '{identifier}' is not of expected type '{expectedName}' (discriminator {discText}).";
+        return $"Row of hierarchy '{rootName}' with identifier '{identifier}' is not of expected type '{expectedName}' ({detail}).";
     }
 }

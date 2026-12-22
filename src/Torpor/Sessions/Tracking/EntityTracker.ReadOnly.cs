@@ -171,15 +171,26 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         DbDataReader reader,
         TColumns columns,
         EntityRefresh refresh,
-        ReadMode mode
+        ReadMode mode,
+        bool verifyTypeTag = true
     )
         where TColumns : struct, IColumnMap
     {
         if (Promotes(index, mode))
         {
-            Promote(index, reader, columns, refresh);
+            Promote(index, reader, columns, refresh, verifyTypeTag);
 
             return;
+        }
+
+        if (
+            verifyTypeTag
+            && TPersistence.Shape.DiscriminatorOrdinal >= 0
+            && refresh == EntityRefresh.Version
+            && _entries.StateAt(index) == EntryState.Loaded
+        )
+        {
+            VerifyRowTypeTag(index, _entries.IdAt(index), reader, columns);
         }
 
         RefreshTracked(index, reader, columns, refresh);
@@ -189,15 +200,17 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     /// Makes a read-only loaded entry writable, in ADR-0032 Decision 5's order, so the snapshot
     /// describes the instance as the call returns it: the tenant the ownership scan skipped while
     /// the entry was read-only is verified (a refusal fails the call and leaves it read-only); the
-    /// row's refresh is applied; the snapshot is captured and the flag cleared; and the owner's
-    /// collections take their current membership as their baseline, so a change made to them while
-    /// it was read-only is not written either (Decision 5).
+    /// row's discriminator is verified on TPH hits before mutating anything; the row's refresh is
+    /// applied; the snapshot is captured and the flag cleared; and the owner's collections take
+    /// their current membership as their baseline, so a change made to them while it was read-only
+    /// is not written either (Decision 5).
     /// </summary>
     private void Promote<TColumns>(
         int index,
         DbDataReader? reader,
         TColumns columns,
-        EntityRefresh refresh
+        EntityRefresh refresh,
+        bool verifyTypeTag = true
     )
         where TColumns : struct, IColumnMap
     {
@@ -207,6 +220,15 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (reader is not null)
         {
+            if (
+                verifyTypeTag
+                && TPersistence.Shape.DiscriminatorOrdinal >= 0
+                && _entries.StateAt(index) == EntryState.Loaded
+            )
+            {
+                VerifyRowTypeTag(index, _entries.IdAt(index), reader, columns);
+            }
+
             RefreshTracked(index, reader, columns, refresh);
         }
 

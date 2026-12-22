@@ -55,7 +55,8 @@ internal sealed class EntityStatements
         IReadOnlyList<ColumnDefinition>? columnDefinitions = null,
         ReadOnlySpan<ElementTable> elementTables = default,
         int concreteTypeCount = 1,
-        Func<byte, ColumnSet>? updatableColumnsFor = null
+        Func<byte, ColumnSet>? updatableColumnsFor = null,
+        Func<byte, ColumnSet>? insertColumnsFor = null
     )
     {
         OwnerKey = ownerKey;
@@ -81,7 +82,12 @@ internal sealed class EntityStatements
 
         if (shape.DiscriminatorOrdinal >= 0)
         {
-            _typeTagSlots = BuildTypeTagSlots(concreteTypeCount, updatableColumnsFor);
+            _typeTagSlots = BuildTypeTagSlots(
+                shape,
+                concreteTypeCount,
+                updatableColumnsFor,
+                insertColumnsFor
+            );
         }
     }
 
@@ -213,9 +219,16 @@ internal sealed class EntityStatements
 
         var slot = SlotAt(typeTag);
 
-        return slot.FullUpdate ??= _renderer.Render(
+        if (Volatile.Read(ref slot.FullUpdate) is { } cached)
+        {
+            return cached;
+        }
+
+        var rendered = _renderer.Render(
             _syntax.Update(slot.UpdatableColumns, VersionWrite.Checked)
         );
+
+        return Interlocked.CompareExchange(ref slot.FullUpdate, rendered, null) ?? rendered;
     }
 
     /// <summary>
@@ -233,9 +246,17 @@ internal sealed class EntityStatements
 
         var slot = SlotAt(typeTag);
 
-        return slot.ColumnArrayFullUpdate ??= _renderer.Render(
+        if (Volatile.Read(ref slot.ColumnArrayFullUpdate) is { } cached)
+        {
+            return cached;
+        }
+
+        var rendered = _renderer.Render(
             _syntax.ColumnArrayUpdate(slot.UpdatableColumns, _columnDefinitions)
         );
+
+        return Interlocked.CompareExchange(ref slot.ColumnArrayFullUpdate, rendered, null)
+            ?? rendered;
     }
 
     /// <summary>
@@ -243,10 +264,18 @@ internal sealed class EntityStatements
     /// <paramref name="dataSource"/> after the driver rejected array binding locally (for example,
     /// <c>NpgsqlSlimDataSourceBuilder</c> without <c>EnableArrays()</c>).
     /// </summary>
-    public bool IsColumnArrayUpdateDisabledFor(DbDataSource dataSource) =>
-        _typeTagSlots is null
-            ? _disabledColumnArraySources.TryGetValue(dataSource, out var state) && state.Disabled
-            : IsColumnArrayUpdateDisabledFor(dataSource, typeTag: 0);
+    /// <exception cref="InvalidOperationException">
+    /// Called on a TPH entity; use <see cref="IsColumnArrayUpdateDisabledFor(DbDataSource, byte)"/>.
+    /// </exception>
+    public bool IsColumnArrayUpdateDisabledFor(DbDataSource dataSource)
+    {
+        if (_typeTagSlots is not null)
+        {
+            throw RequiresTypeTag(nameof(IsColumnArrayUpdateDisabledFor));
+        }
+
+        return _disabledColumnArraySources.TryGetValue(dataSource, out var state) && state.Disabled;
+    }
 
     /// <summary>
     /// Gets whether the column-array update path was disabled for <paramref name="typeTag"/> on
@@ -282,16 +311,17 @@ internal sealed class EntityStatements
     /// subsequent calls on that data source go straight to the fallback execution without affecting
     /// other routes or data sources sharing this dialect.
     /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// Called on a TPH entity; use <see cref="DisableColumnArrayUpdateFor(DbDataSource, byte)"/>.
+    /// </exception>
     public void DisableColumnArrayUpdateFor(DbDataSource dataSource)
     {
-        if (_typeTagSlots is null)
+        if (_typeTagSlots is not null)
         {
-            _disabledColumnArraySources.GetOrCreateValue(dataSource).Disable();
-
-            return;
+            throw RequiresTypeTag(nameof(DisableColumnArrayUpdateFor));
         }
 
-        DisableColumnArrayUpdateFor(dataSource, typeTag: 0);
+        _disabledColumnArraySources.GetOrCreateValue(dataSource).Disable();
     }
 
     /// <summary>
@@ -309,6 +339,7 @@ internal sealed class EntityStatements
         }
 
         ValidateTypeTag(typeTag);
+
         _disabledColumnArraySources
             .GetOrCreateValue(dataSource)
             .Disable(typeTag, _typeTagSlots.Length);
@@ -483,8 +514,10 @@ internal sealed class EntityStatements
     }
 
     private TypeTagStatements[] BuildTypeTagSlots(
+        EntityShape shape,
         int concreteTypeCount,
-        Func<byte, ColumnSet>? updatableColumnsFor
+        Func<byte, ColumnSet>? updatableColumnsFor,
+        Func<byte, ColumnSet>? insertColumnsFor
     )
     {
         if (concreteTypeCount is < 1 or > byte.MaxValue)
@@ -497,21 +530,57 @@ internal sealed class EntityStatements
         }
 
         ArgumentNullException.ThrowIfNull(updatableColumnsFor);
+        ArgumentNullException.ThrowIfNull(insertColumnsFor);
 
+        var hasSubtypeColumns = shape.DiscriminatorOrdinal < shape.ColumnCount - 1;
+        var anySubtypeInsertColumn = false;
         var slots = new TypeTagStatements[concreteTypeCount];
 
         for (var tag = 0; tag < concreteTypeCount; tag++)
         {
             var updatable = updatableColumnsFor((byte)tag);
+            var insertable = insertColumnsFor((byte)tag);
 
             foreach (var ordinal in updatable)
             {
                 _syntax.ValidateUpdatableOrdinal(ordinal, nameof(updatableColumnsFor));
+
+                if (ordinal > shape.DiscriminatorOrdinal && !insertable.Contains(ordinal))
+                {
+                    throw new ArgumentException(
+                        $"Type tag {tag} of table '{shape.Table}' marks subtype column ordinal {ordinal} updatable, but InsertColumnsFor({tag}) omits it.",
+                        nameof(insertColumnsFor)
+                    );
+                }
+            }
+
+            foreach (var ordinal in insertable)
+            {
+                if (ordinal >= shape.ColumnCount)
+                {
+                    throw new ArgumentException(
+                        $"Insert column ordinal {ordinal} is out of range for table '{shape.Table}' ({shape.ColumnCount} columns).",
+                        nameof(insertColumnsFor)
+                    );
+                }
+
+                if (ordinal > shape.DiscriminatorOrdinal)
+                {
+                    anySubtypeInsertColumn = true;
+                }
             }
 
             slots[tag] = new TypeTagStatements(
                 updatable,
-                _renderer.Render(_syntax.InsertFor(updatable))
+                _renderer.Render(_syntax.InsertFor(insertable))
+            );
+        }
+
+        if (hasSubtypeColumns && !anySubtypeInsertColumn)
+        {
+            throw new ArgumentException(
+                $"TPH table '{shape.Table}' declares subtype columns, but InsertColumnsFor returned no subtype column for any concrete type tag.",
+                nameof(insertColumnsFor)
             );
         }
 
@@ -533,18 +602,6 @@ internal sealed class EntityStatements
                 nameof(typeTag),
                 typeTag,
                 $"Type tag {typeTag} is out of range for {_typeTagSlots.Length} concrete type(s)."
-            );
-        }
-    }
-
-    private static void ValidateFlatTypeTag(byte typeTag)
-    {
-        if (typeTag != 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(typeTag),
-                typeTag,
-                "Flat entities only have type tag 0."
             );
         }
     }
@@ -571,15 +628,29 @@ internal sealed class EntityStatements
         ?? Interlocked.CompareExchange(ref texts, new(ReferenceEqualityComparer.Instance), null)
         ?? texts;
 
+    private static void ValidateFlatTypeTag(byte typeTag)
+    {
+        if (typeTag != 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(typeTag),
+                typeTag,
+                "Flat entities only have type tag 0."
+            );
+        }
+    }
+
+    private static InvalidOperationException RequiresTypeTag(string methodName) =>
+        new($"TPH entities must pass a type tag to {methodName}(dataSource, typeTag).");
+
     private sealed class TypeTagStatements(ColumnSet updatableColumns, string insert)
     {
+        public string? FullUpdate;
+        public string? ColumnArrayFullUpdate;
+
         public ColumnSet UpdatableColumns { get; } = updatableColumns;
 
         public string Insert { get; } = insert;
-
-        public string? FullUpdate { get; set; }
-
-        public string? ColumnArrayFullUpdate { get; set; }
     }
 
     private sealed class FallbackState

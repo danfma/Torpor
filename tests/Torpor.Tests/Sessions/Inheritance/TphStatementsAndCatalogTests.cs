@@ -8,12 +8,14 @@ using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
 using Torpor.Sql.Schema;
 using Torpor.Sql.Syntax;
+using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;
 using TUnit.Assertions.Enums;
@@ -70,7 +72,8 @@ public sealed class TphStatementsAndCatalogTests
             PlaceholderStyle.Positional,
             columnDefinitions: PaymentPersistence.ColumnDefinitions,
             concreteTypeCount: PaymentPersistence.ConcreteTypeCount,
-            updatableColumnsFor: PaymentPersistence.UpdatableColumnsFor
+            updatableColumnsFor: PaymentPersistence.UpdatableColumnsFor,
+            insertColumnsFor: PaymentPersistence.InsertColumnsFor
         );
 
         var updatable = new List<int>();
@@ -140,7 +143,8 @@ public sealed class TphStatementsAndCatalogTests
             PlaceholderStyle.Positional,
             columnDefinitions: PaymentPersistence.ColumnDefinitions,
             concreteTypeCount: PaymentPersistence.ConcreteTypeCount,
-            updatableColumnsFor: PaymentPersistence.UpdatableColumnsFor
+            updatableColumnsFor: PaymentPersistence.UpdatableColumnsFor,
+            insertColumnsFor: PaymentPersistence.InsertColumnsFor
         );
 
         var sourceA = new ScriptedDataSource(new ScriptedDriver());
@@ -159,6 +163,132 @@ public sealed class TphStatementsAndCatalogTests
         await Assert
             .That(statements.IsColumnArrayUpdateDisabledFor(sourceB, PaymentDiscriminator.WireTag))
             .IsFalse();
+
+        await Assert
+            .That(() => statements.IsColumnArrayUpdateDisabledFor(sourceA))
+            .Throws<InvalidOperationException>();
+
+        await Assert
+            .That(() => statements.DisableColumnArrayUpdateFor(sourceA))
+            .Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task InsertColumnsForKeepsImmutableAndInsertOnlySubtypeColumnsAndRejectsEmptyDefaults()
+    {
+        var immutableShape = EntityShape.Create(
+            TableName.From("billing", "immutable_payments"),
+            ["id", "amount", "payment_kind", "last_four"],
+            ["id"],
+            versionColumn: null,
+            tenantColumn: null,
+            tenantProviderType: null,
+            versionGenerated: false,
+            mutable: false,
+            rootColumnCount: 2,
+            discriminatorOrdinal: 2
+        );
+
+        var statements = new EntityStatements(
+            immutableShape,
+            PostgreSqlDialect.Instance,
+            PlaceholderStyle.Positional,
+            concreteTypeCount: 1,
+            updatableColumnsFor: static _ => default,
+            insertColumnsFor: static _ => default(ColumnSet).With(3)
+        );
+
+        await Assert
+            .That(statements.InsertFor(0))
+            .IsEqualTo(
+                "INSERT INTO \"billing\".\"immutable_payments\" (\"id\", \"amount\", \"payment_kind\", \"last_four\") VALUES ($1, $2, $3, $4)"
+            );
+
+        await Assert
+            .That(() =>
+                new EntityStatements(
+                    immutableShape,
+                    PostgreSqlDialect.Instance,
+                    PlaceholderStyle.Positional,
+                    concreteTypeCount: 1,
+                    updatableColumnsFor: static _ => default,
+                    insertColumnsFor: static _ => default
+                )
+            )
+            .Throws<ArgumentException>();
+
+        await Assert
+            .That(() =>
+                new EntityStatements(
+                    PaymentPersistence.Shape,
+                    PostgreSqlDialect.Instance,
+                    PlaceholderStyle.Positional,
+                    concreteTypeCount: PaymentPersistence.ConcreteTypeCount,
+                    updatableColumnsFor: PaymentPersistence.UpdatableColumnsFor,
+                    insertColumnsFor: static _ => default
+                )
+            )
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task EntityWriterRefusesUnimplementedTphStatelessUpdates()
+    {
+        var statements = new EntityStatements(
+            PaymentPersistence.Shape,
+            PostgreSqlDialect.Instance,
+            PlaceholderStyle.Positional,
+            columnDefinitions: PaymentPersistence.ColumnDefinitions,
+            concreteTypeCount: PaymentPersistence.ConcreteTypeCount,
+            updatableColumnsFor: PaymentPersistence.UpdatableColumnsFor,
+            insertColumnsFor: PaymentPersistence.InsertColumnsFor
+        );
+
+        var writer = new EntityWriter<
+            Payment,
+            Guid,
+            PaymentSnapshot,
+            PaymentPersistence,
+            NoOwnership<Payment>
+        >(statements, new NoOwnership<Payment>());
+
+        var card = new CardPayment(Guid.NewGuid(), 10m, "4242");
+
+        await Assert
+            .That(() => writer.FullUpdate(card, new RecordingBinder().Sink()))
+            .Throws<NotSupportedException>();
+
+        await Assert.That(() => writer.ColumnArrayFullUpdate).Throws<NotSupportedException>();
+    }
+
+    [Test]
+    public async Task WrongClassExceptionValidatesArgumentsAndDistinguishesLiveTypeFromDbDiscriminator()
+    {
+        var id = Guid.NewGuid();
+
+        await Assert
+            .That(() => new WrongClassException(null!, typeof(WirePayment), id, "card"))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() =>
+                new WrongClassException(typeof(Payment), typeof(WirePayment), null!, "card")
+            )
+            .Throws<ArgumentNullException>();
+
+        var live = new WrongClassException(
+            typeof(Payment),
+            typeof(WirePayment),
+            id,
+            typeof(CardPayment)
+        );
+
+        var db = new WrongClassException(typeof(Payment), typeof(CardPayment), id, "wire");
+        var sqlNull = new WrongClassException(typeof(Payment), typeof(CardPayment), id, null);
+
+        await Assert.That(live.Message).Contains("actual type '");
+        await Assert.That(db.Message).Contains("discriminator 'wire'");
+        await Assert.That(sqlNull.Message).Contains("discriminator NULL");
     }
 
     [Test]

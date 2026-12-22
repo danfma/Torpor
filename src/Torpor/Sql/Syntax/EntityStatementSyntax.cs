@@ -170,26 +170,15 @@ internal sealed class EntityStatementSyntax
     /// </summary>
     internal InsertStatement InsertFor(ColumnSet typeColumns)
     {
-        var count = 0;
-
-        for (var ordinal = 0; ordinal < _columns.Length; ordinal++)
-        {
-            if (IncludesInInsert(ordinal, typeColumns))
-            {
-                count++;
-            }
-        }
-
         var ownerKey = _shape.OwnerKeyColumns;
-        var total = count + (ownerKey?.Count ?? 0);
-        var columns = new ColumnReference[total];
+        var buffer = new ColumnReference[_columns.Length + (ownerKey?.Count ?? 0)];
         var next = 0;
 
         for (var ordinal = 0; ordinal < _columns.Length; ordinal++)
         {
             if (IncludesInInsert(ordinal, typeColumns))
             {
-                columns[next++] = _columns[ordinal];
+                buffer[next++] = _columns[ordinal];
             }
         }
 
@@ -197,10 +186,11 @@ internal sealed class EntityStatementSyntax
         {
             for (var i = 0; i < ownerKey.Count; i++)
             {
-                columns[next++] = ColumnReference.Named(ownerKey[i]);
+                buffer[next++] = ColumnReference.Named(ownerKey[i]);
             }
         }
 
+        var columns = next == buffer.Length ? buffer : buffer[..next];
         var values = new SqlExpression[columns.Length];
 
         for (var i = 0; i < values.Length; i++)
@@ -209,18 +199,6 @@ internal sealed class EntityStatementSyntax
         }
 
         return InsertStatement.Into(_shape.Table, columns, values, VersionReturned());
-    }
-
-    private bool IncludesInInsert(int ordinal, ColumnSet typeColumns)
-    {
-        if (ordinal == _shape.VersionOrdinal && _shape.IsVersionGenerated)
-        {
-            return false;
-        }
-
-        return ordinal < _shape.RootColumnCount
-            || ordinal == _shape.DiscriminatorOrdinal
-            || typeColumns.Contains(ordinal);
     }
 
     /// <summary>Builds the statement that updates only the changed columns of one row by its key.</summary>
@@ -578,6 +556,18 @@ internal sealed class EntityStatementSyntax
         }
 
         return [.. _columns, .. References(ownerKey)];
+    }
+
+    private bool IncludesInInsert(int ordinal, ColumnSet typeColumns)
+    {
+        if (ordinal == _shape.VersionOrdinal && _shape.IsVersionGenerated)
+        {
+            return false;
+        }
+
+        return ordinal < _shape.RootColumnCount
+            || ordinal == _shape.DiscriminatorOrdinal
+            || typeColumns.Contains(ordinal);
     }
 
     private static ColumnReference[] References(KeyColumns columns)

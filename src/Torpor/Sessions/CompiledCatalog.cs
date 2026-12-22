@@ -158,23 +158,10 @@ internal sealed class CompiledCatalog
 
             var table = TableOf(model);
             var definitions = model.ColumnDefinitions;
-            var isTph = model.Shape.DiscriminatorOrdinal >= 0;
 
             for (var ordinal = 0; ordinal < model.Shape.ColumnCount; ordinal++)
             {
-                var definition = definitions.Count > 0 ? definitions[ordinal] : null;
-
-                if (isTph && definition is not null)
-                {
-                    if (ordinal == model.Shape.DiscriminatorOrdinal)
-                    {
-                        definition = definition.For(definition.Name, isNullable: false);
-                    }
-                    else if (ordinal > model.Shape.DiscriminatorOrdinal)
-                    {
-                        definition = definition.For(definition.Name, isNullable: true);
-                    }
-                }
+                var definition = ExpectedDefinitionFor(model, ordinal, definitions);
 
                 table.Add(
                     new ExpectedColumn(
@@ -450,6 +437,32 @@ internal sealed class CompiledCatalog
         }
     }
 
+    private static ColumnDefinition? ExpectedDefinitionFor(
+        EntityModel model,
+        int ordinal,
+        IReadOnlyList<ColumnDefinition> definitions
+    )
+    {
+        if (definitions.Count == 0)
+        {
+            return null;
+        }
+
+        var definition = definitions[ordinal];
+
+        if (model.Shape.DiscriminatorOrdinal < 0)
+        {
+            return definition;
+        }
+
+        return (ordinal - model.Shape.DiscriminatorOrdinal) switch
+        {
+            0 => definition.For(definition.Name, isNullable: false),
+            > 0 => definition.For(definition.Name, isNullable: true),
+            _ => definition,
+        };
+    }
+
     private static InvalidOperationException NotRegistered<TEntity>()
         where TEntity : class =>
         new(
@@ -497,7 +510,8 @@ internal sealed class CompiledCatalog
                         model.ColumnDefinitions,
                         elementTables[index],
                         concreteTypeCount: isTph ? model.ConcreteTypeCount : 1,
-                        updatableColumnsFor: isTph ? model.UpdatableColumnsFor : null
+                        updatableColumnsFor: isTph ? model.UpdatableColumnsFor : null,
+                        insertColumnsFor: isTph ? model.InsertColumnsFor : null
                     ),
                     ranks[index]
                 );

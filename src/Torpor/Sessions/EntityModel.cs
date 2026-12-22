@@ -111,6 +111,8 @@ internal abstract class EntityModel
 
     public virtual ColumnSet UpdatableColumnsFor(byte typeTag) => default;
 
+    public virtual ColumnSet InsertColumnsFor(byte typeTag) => default;
+
     public abstract void Verify();
 
     /// <summary>Queries an entity's tenant membership without creating a tracker or assigning ownership.</summary>
@@ -254,6 +256,9 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
 
     public override ColumnSet UpdatableColumnsFor(byte typeTag) =>
         TPersistence.UpdatableColumnsFor(typeTag);
+
+    public override ColumnSet InsertColumnsFor(byte typeTag) =>
+        TPersistence.InsertColumnsFor(typeTag);
 
     public override void Verify() => TPersistence.Verify();
 

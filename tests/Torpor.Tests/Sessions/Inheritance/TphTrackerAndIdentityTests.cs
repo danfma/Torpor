@@ -110,7 +110,7 @@ public sealed class TphTrackerAndIdentityTests
     }
 
     [Test]
-    public async Task LoadLockedChecksSubtypeBeforeStaleVersion()
+    public async Task WarmGetLockedChecksSubtypeBeforeSendingLock()
     {
         var id = Guid.NewGuid();
         var world = new PaymentWorld().WithCard(id, 10m, "1111", version: 1);
@@ -267,6 +267,248 @@ public sealed class TphTrackerAndIdentityTests
     }
 
     [Test]
+    public async Task LoadLockedAndLoadLockedAsVerifyTypeTagWithoutHydratingNullSiblingColumns()
+    {
+        var tenant = Guid.NewGuid();
+        var world = new VoucherWorld().WithGift("ABC", tenant, 25m, "Alice", version: 1);
+
+        using var session = world.Factory.OpenSession(TenantIdentifier.From(tenant));
+
+        var gift = session.Get<GiftVoucher, string>("ABC")!;
+
+        // External writer changed discriminator to "promo" with SQL NULL in non-nullable campaign
+        // and bumped version to 2; collation collision returns "ABC" when requesting "abc".
+        world.ReplaceWithPromoNullCampaign("ABC", tenant, 25m, version: 2);
+        world.AliasRow("abc", "ABC", version: 2);
+
+        using var transaction = session.BeginTransaction();
+
+        var rootEx = await Assert
+            .That(() => session.Get<ScopedVoucher, string>("abc", LockMode.Upgrade))
+            .Throws<WrongClassException>();
+
+        await Assert.That(rootEx!.DiscriminatorValue).IsEqualTo("promo");
+        await Assert.That(rootEx.ExpectedType).IsEqualTo(typeof(GiftVoucher));
+
+        var subEx = await Assert
+            .That(() => session.Get<GiftVoucher, string>("abc", LockMode.Upgrade))
+            .Throws<WrongClassException>();
+
+        await Assert.That(subEx!.DiscriminatorValue).IsEqualTo("promo");
+        await Assert.That(subEx.ExpectedType).IsEqualTo(typeof(GiftVoucher));
+        await Assert.That(ReferenceEquals(gift, session.Get<GiftVoucher, string>("ABC"))).IsTrue();
+    }
+
+    [Test]
+    public async Task MaterializeLockedAndMaterializeLockedAsVerifyTypeTagBeforeStaleRow()
+    {
+        var id = Guid.NewGuid();
+        var world = new PaymentWorld().WithCard(id, 10m, "1111", version: 1);
+        var compiled = CompiledCatalog.Compile(PaymentWorld.NewCatalog(), world.Provider);
+        var trackers = new EntityTrackers(compiled, new NoLoaderSession());
+        var root = trackers.For<Payment, Guid>();
+        var cardTracker = trackers.For<CardPayment, Guid>();
+
+        using (
+            var initial = NewPaymentReader([
+                [id, 10m, 1, "card", "1111", DBNull.Value, DBNull.Value],
+            ])
+        )
+        {
+            initial.Read();
+            _ = root.Load(initial, id, ReadMode.NoPromotion);
+        }
+
+        using var changed = NewPaymentReader([
+            [id, 10m, 2, "wire", DBNull.Value, DBNull.Value, DBNull.Value],
+        ]);
+
+        changed.Read();
+
+        var rootEx = await Assert
+            .That(() =>
+                root.MaterializeLocked(
+                    changed,
+                    default(OrderedColumns),
+                    ReadMode.NoPromotion,
+                    out _
+                )
+            )
+            .Throws<WrongClassException>();
+
+        await Assert.That(rootEx!.DiscriminatorValue).IsEqualTo("wire");
+
+        var subEx = await Assert
+            .That(() =>
+                cardTracker.MaterializeLocked(
+                    changed,
+                    default(OrderedColumns),
+                    ReadMode.NoPromotion,
+                    out _
+                )
+            )
+            .Throws<WrongClassException>();
+
+        await Assert.That(subEx!.DiscriminatorValue).IsEqualTo("wire");
+    }
+
+    [Test]
+    public async Task MaterializeWithVersionRefreshOrPromoteVerifiesTypeTagAndRespectsTenantPrecedence()
+    {
+        var id = Guid.NewGuid();
+        var world = new PaymentWorld().WithCard(id, 10m, "1111", version: 1);
+        var compiled = CompiledCatalog.Compile(PaymentWorld.NewCatalog(), world.Provider);
+        var trackers = new EntityTrackers(compiled, new NoLoaderSession());
+        var root = trackers.For<Payment, Guid>();
+        var cardTracker = trackers.For<CardPayment, Guid>();
+        CardPayment card;
+
+        using (
+            var initial = NewPaymentReader([
+                [id, 10m, 1, "card", "1111", DBNull.Value, DBNull.Value],
+            ])
+        )
+        {
+            initial.Read();
+            card = cardTracker.Load(initial, id, ReadMode.NoPromotion)!;
+        }
+
+        root.SetReadOnly(card, true);
+
+        using var changed = NewPaymentReader([
+            [id, 10m, 9, "wire", DBNull.Value, DBNull.Value, DBNull.Value],
+        ]);
+
+        changed.Read();
+
+        // EntityRefresh.Version on root and subtype.
+        var rootVerEx = await Assert
+            .That(() =>
+                root.Materialize(
+                    changed,
+                    default(OrderedColumns),
+                    EntityRefresh.Version,
+                    ReadMode.NoPromotion,
+                    out _
+                )
+            )
+            .Throws<WrongClassException>();
+
+        await Assert.That(rootVerEx!.DiscriminatorValue).IsEqualTo("wire");
+        await Assert.That(card.Version).IsEqualTo(1);
+
+        var subVerEx = await Assert
+            .That(() =>
+                cardTracker.Materialize(
+                    changed,
+                    default(OrderedColumns),
+                    EntityRefresh.Version,
+                    ReadMode.NoPromotion,
+                    out _
+                )
+            )
+            .Throws<WrongClassException>();
+
+        await Assert.That(subVerEx!.DiscriminatorValue).IsEqualTo("wire");
+        await Assert.That(card.Version).IsEqualTo(1);
+
+        // Promote on Materialize and MaterializeAs.
+        var rootPromoteEx = await Assert
+            .That(() =>
+                root.Materialize(
+                    changed,
+                    default(OrderedColumns),
+                    EntityRefresh.None,
+                    ReadMode.Explicit(readOnly: false),
+                    out _
+                )
+            )
+            .Throws<WrongClassException>();
+
+        await Assert.That(rootPromoteEx!.DiscriminatorValue).IsEqualTo("wire");
+        await Assert.That(root.IsReadOnly(card)).IsTrue();
+
+        var subPromoteEx = await Assert
+            .That(() =>
+                cardTracker.Materialize(
+                    changed,
+                    default(OrderedColumns),
+                    EntityRefresh.None,
+                    ReadMode.Explicit(readOnly: false),
+                    out _
+                )
+            )
+            .Throws<WrongClassException>();
+
+        await Assert.That(subPromoteEx!.DiscriminatorValue).IsEqualTo("wire");
+        await Assert.That(root.IsReadOnly(card)).IsTrue();
+
+        // Staged variants.
+        var staging = new CallStaging();
+
+        staging.Open(root.StagingTarget);
+        staging.Open(cardTracker.StagingTarget);
+
+        try
+        {
+            await Assert
+                .That(() =>
+                    root.MaterializeStaged(
+                        changed,
+                        default(OrderedColumns),
+                        EntityRefresh.Version,
+                        ReadMode.NoPromotion,
+                        out _
+                    )
+                )
+                .Throws<WrongClassException>();
+
+            await Assert
+                .That(() =>
+                    cardTracker.MaterializeStaged(
+                        changed,
+                        default(OrderedColumns),
+                        EntityRefresh.None,
+                        ReadMode.Explicit(readOnly: false),
+                        out _
+                    )
+                )
+                .Throws<WrongClassException>();
+        }
+        finally
+        {
+            staging.Drop();
+        }
+
+        // TenantMismatchException still beats WrongClassException during Promote.
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var voucherWorld = new VoucherWorld().WithGift("T1", tenantA, 10m, "Alice", version: 1);
+
+        using var voucherSession = voucherWorld.Factory.OpenSession(TenantIdentifier.From(tenantA));
+
+        var gift = voucherSession.Get<GiftVoucher, string>("T1")!;
+
+        voucherSession.SetReadOnly(gift, true);
+        gift.TenantId = tenantB;
+        voucherWorld.ReplaceWithPromoNullCampaign("T1", tenantA, 10m, version: 2);
+
+        var code = "T1";
+
+        await Assert
+            .That(() =>
+                voucherSession
+                    .CreateSQLQuery(
+                        $"SELECT code, tenant_id, amount, version, voucher_kind, recipient, campaign FROM billing.vouchers WHERE code = {code}"
+                    )
+                    .SetReadOnly(false)
+                    .AddEntity<GiftVoucher>(EntityRefresh.None)
+                    .List()
+            )
+            .Throws<TenantMismatchException>();
+    }
+
+    [Test]
     public async Task CallStagingDeduplicatesRootAndSubtypeTrackerViaStagingTarget()
     {
         var world = new PaymentWorld();
@@ -282,7 +524,19 @@ public sealed class TphTrackerAndIdentityTests
 
         staging.Open(root.StagingTarget);
         staging.Open(card.StagingTarget);
-        staging.Drop();
+
+        // Proves only one OpenStaging occurred and the shared set is live.
+        await Assert
+            .That(() => new CallStaging().Open(card.StagingTarget))
+            .Throws<InvalidOperationException>();
+
+        staging.Publish();
+
+        // After publish, the single shared set is closed and can be opened again cleanly.
+        var next = new CallStaging();
+
+        next.Open(card.StagingTarget);
+        next.Drop();
     }
 
     [Test]
@@ -483,6 +737,13 @@ public sealed class TphTrackerAndIdentityTests
             _rows[actual][3] = version;
         }
 
+        public void ReplaceWithPromoNullCampaign(
+            string code,
+            Guid tenant,
+            decimal amount,
+            int version
+        ) => _rows[code] = [code, tenant, amount, version, "promo", DBNull.Value, DBNull.Value];
+
         private ArrayRowReader Read(DbCommand command)
         {
             var requested = (string)Binder.Values[0];
@@ -500,6 +761,9 @@ public sealed class TphTrackerAndIdentityTests
             );
         }
     }
+
+    private static ArrayRowReader NewPaymentReader(List<object[]> rows) =>
+        new(["id", "amount", "version", "payment_kind", "last_four", "installments", "iban"], rows);
 
     private sealed class CapturingBinder : IParameterBinder
     {
