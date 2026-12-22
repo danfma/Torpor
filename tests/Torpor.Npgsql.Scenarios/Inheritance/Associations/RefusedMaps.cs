@@ -1,0 +1,106 @@
+using System;
+using System.Collections.Generic;
+using System.Data.Common;
+using Torpor.Mapping;
+using Torpor.Sessions;
+using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
+using Torpor.Sessions.Loading;
+using Torpor.Sql;
+using Torpor.Sql.Binding;
+using Torpor.Testing.Kernel;
+
+namespace Torpor.Npgsql.Scenarios.Inheritance.Associations;
+
+// Mappings over the fleet hierarchy that no session factory accepts.
+
+internal sealed class Yard(Guid id) : IVersionedRow<Guid>
+{
+    public Guid Id { get; } = id;
+
+    public int Version { get; set; } = 1;
+}
+
+internal static class YardShape
+{
+    public static EntityShape Shape { get; } =
+        EntityShape.Create(
+            FleetSchema.Table("yards"),
+            ["id", "version"],
+            ["id"],
+            versionColumn: "version"
+        );
+}
+
+/// <summary>A root and a subtype collection over one back-reference.</summary>
+internal sealed class SharedKeyMap : ITableMap<Garage, Guid>
+{
+    public static EntityShape Shape => GarageMap.Shape;
+
+    public static TableColumn<Garage>?[] Columns { get; } = [null, null];
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            [],
+            [
+                new OneToManyEdge(
+                    typeof(Vehicle),
+                    "garage_id",
+                    Cascade.None,
+                    "All",
+                    BatchSize.From(10),
+                    CollectionFieldReader.For<Garage, Vehicle>(static _ => [])
+                ),
+                new OneToManyEdge(
+                    typeof(Car),
+                    "garage_id",
+                    Cascade.None,
+                    "Cars",
+                    BatchSize.From(10),
+                    CollectionFieldReader.For<Garage, Car>(static _ => [])
+                ),
+            ]
+        );
+
+    public static Type[] ConcreteTypes { get; } = [typeof(Garage)];
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => FleetSchema.GuidId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => sink.Add(id);
+
+    public static Garage Create(int typeTag, Guid id) => new(id);
+}
+
+/// <summary>A second key-owning collection over the hierarchy the depot already owns.</summary>
+internal sealed class SecondKeyOwnerMap : ITableMap<Yard, Guid>
+{
+    public static EntityShape Shape => YardShape.Shape;
+
+    public static TableColumn<Yard>?[] Columns { get; } = [null, null];
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            [],
+            [
+                new OneToManyEdge(
+                    typeof(Truck),
+                    "yard_id",
+                    Cascade.All,
+                    "Trucks",
+                    BatchSize.From(10),
+                    CollectionFieldReader.For<Yard, Truck>(static _ => []),
+                    OwnsKey: true
+                ),
+            ]
+        );
+
+    public static Type[] ConcreteTypes { get; } = [typeof(Yard)];
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => FleetSchema.GuidId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => sink.Add(id);
+
+    public static Yard Create(int typeTag, Guid id) => new(id);
+}

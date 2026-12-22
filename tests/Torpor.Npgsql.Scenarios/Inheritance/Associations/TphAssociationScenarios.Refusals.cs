@@ -13,7 +13,9 @@ public abstract partial class TphAssociationScenarios
         await FactoryAsync();
 
         await Assert
-            .That(() => Compile(static catalog => RegisterFleet(catalog, filtered: false)))
+            .That(() =>
+                Compile(static catalog => RegisterFleet<GarageMap>(catalog, filtered: false))
+            )
             .Throws<InvalidOperationException>()
             .WithMessageContaining("DiscriminatorFilter");
     }
@@ -38,7 +40,38 @@ public abstract partial class TphAssociationScenarios
             .WithMessageContaining("AddSubclass");
     }
 
-    private static void RegisterFleet(MappingCatalog catalog, bool filtered)
+    [Test]
+    public async Task OneBackReferenceSharedByARootAndASubtypeCollectionIsRefused()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog => RegisterFleet<SharedKeyMap>(catalog, filtered: true))
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("garage_id");
+    }
+
+    [Test]
+    public async Task ASecondKeyOwningCollectionInOneHierarchyIsRefused()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() => Compile(static catalog => RegisterSecondKeyOwner(catalog)))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("one key-owning collection");
+    }
+
+    private static void RegisterSecondKeyOwner(MappingCatalog catalog)
+    {
+        RegisterFleet<GarageMap>(catalog, filtered: true);
+        catalog.Add<TablePersistence<Yard, Guid, SecondKeyOwnerMap>, Yard, Guid, TableSnapshot>();
+    }
+
+    private static void RegisterFleet<TGarageMap>(MappingCatalog catalog, bool filtered)
+        where TGarageMap : ITableMap<Garage, Guid>
     {
         catalog.Add<TablePersistence<Vehicle, Guid, VehicleMap>, Vehicle, Guid, TableSnapshot>();
 
@@ -54,7 +87,7 @@ public abstract partial class TphAssociationScenarios
         catalog.AddSubclass<Vehicle, Truck>(DiscriminatorFilter.Of("truck"));
         catalog.AddSubclass<Vehicle, Trailer>(DiscriminatorFilter.Of("trailer"));
         catalog.Add<TablePersistence<Trip, Guid, TripMap>, Trip, Guid, TableSnapshot>();
-        catalog.Add<TablePersistence<Garage, Guid, GarageMap>, Garage, Guid, TableSnapshot>();
+        catalog.Add<TablePersistence<Garage, Guid, TGarageMap>, Garage, Guid, TableSnapshot>();
         catalog.Add<TablePersistence<Depot, Guid, DepotMap>, Depot, Guid, TableSnapshot>();
     }
 

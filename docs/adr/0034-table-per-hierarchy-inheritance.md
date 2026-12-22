@@ -616,6 +616,25 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 | `MultiTenancy` (ADR-0013) | `TenantId` lives only on `TRoot` (`TORP0157` on subclasses). `ColumnOwnership.VerifyRow` runs **before** `ReadId` and **before** discriminator switching, so a foreign tenant row throws `TenantMismatchException` without leaking its subtype via `WrongClassException`. `EnsureTenant` switches most-derived first. | No cross-tenant subtype oracle. |
 | `SessionContext` `[Aggregate]` / `[Sql]` (ADR-0023) | `ContextPipeline` receives both root and subclass entries. `[Aggregate(typeof(Payment))]` and `[Aggregate(typeof(CardPayment))]` may appear on one context as distinct repositories (`SameEntity` compares CLR types); both delegate to the same root identity map. | Zero duplicate instances across repositories. |
 
+Built in Slice 5 (runtime half). The rows above that redirect a subtype to its root are done by one
+collaborator, `HierarchyRoots`, used by `CompiledCatalog`, `FlushRanks` and `CollectionEdges`, and
+it differs from the text above as follows:
+
+- The session factory refuses an association declared by a subtype that is not registered with
+  `AddSubclass`, and an `Association` descriptor whose entity type does not have the member.
+- `ExpectedTables` needed no change: tables are keyed by name, and a subtype shares the root shape.
+- A `OneToMany<TSub>` is refused when the factory is created unless `TSub` was registered with a
+  `DiscriminatorFilter`. Its select binds the owner key, the discriminator values, then the tenant.
+- Members outside `edge.Child`'s subtree are inserted by a statement without the owner key columns;
+  nothing is bound as `NULL`, so the columns must be nullable or have a default.
+- The field readers answer nothing for a sibling of the declaring type, which batch loads and
+  eviction meet while walking the single identity map.
+- An evicted or deleted entity is removed from the unloaded collections of each of its base types,
+  matched by its runtime type rather than by the tracker that reports it.
+
+Not built here: the generator emit (Slice 5's other half, with `TORP0037` and `TORP0159`) and the
+per-`TypeTag` `StatelessWritesOfEntity.RefuseInsert` (Slice 6).
+
 ### 5. Polymorphic queries, criteria, and native SQL
 
 - **`Query<TRoot>()`:** emits `SELECT <all shape columns> FROM payments` with no discriminator
