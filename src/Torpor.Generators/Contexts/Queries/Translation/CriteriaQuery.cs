@@ -26,6 +26,10 @@ internal sealed record CriteriaQuery(
         // A count takes no order, so none is built for one.
         var orderings = Shape is ReturnShape.Count or ReturnShape.Exists ? [] : Orderings;
 
+        // A constant written in the text may be obsolete, and nobody can edit the generated file
+        // to say that is meant: the parameter a user would pass instead warns at the call.
+        code.Line("#pragma warning disable CS0612, CS0618");
+
         CriteriaResult.Write(
             code,
             method,
@@ -37,5 +41,7 @@ internal sealed record CriteriaQuery(
             name,
             modifiers
         );
+
+        code.Line("#pragma warning restore CS0612, CS0618");
     }
 }

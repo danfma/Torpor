@@ -86,14 +86,18 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
             return $"write a constant of the enum, such as '{type}.{column.EnumMembers[0]}'";
         }
 
-        return SuffixFor(literal.Type, column.ComparedType) is { } suffix
-            ? $"write '{literal.Text}{suffix}'"
+        return Respelled(literal, column.ComparedType) is { } respelled
+            ? $"write '{respelled}'"
             : $"pass it as a parameter of type '{column.ComparedTypeDisplay}'";
     }
 
-    /// <summary>The suffix that makes an unsuffixed number a literal of the column's type, when one does.</summary>
-    private static string? SuffixFor(string literal, string column) =>
-        (literal, column) switch
+    /// <summary>
+    /// The same number as a literal of the column's type, when a suffix says it. A hexadecimal or
+    /// binary number takes no suffix of a fraction: <c>f</c> and <c>d</c> are hexadecimal digits.
+    /// </summary>
+    private static string? Respelled(LiteralOperand literal, string column)
+    {
+        var suffix = (literal.Type, column) switch
         {
             ("int" or "double", "decimal") => "m",
             ("int" or "double", "float") => "f",
@@ -103,4 +107,25 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
             ("int", "uint") => "U",
             _ => null,
         };
+
+        var digits = literal.Text.TrimStart('-');
+
+        var isInAnotherBase =
+            digits.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            || digits.StartsWith("0b", StringComparison.OrdinalIgnoreCase);
+
+        // A minus sign gives an unsigned literal another type, which no unsigned column takes.
+        var negatesUnsigned =
+            literal.Text.StartsWith("-", StringComparison.Ordinal) && suffix is "U" or "UL";
+
+        if (suffix is null || negatesUnsigned || (isInAnotherBase && suffix is "m" or "f" or "d"))
+        {
+            return null;
+        }
+
+        // A double may already be written with its own suffix, which the new one replaces.
+        var number = literal.Type == "double" ? literal.Text.TrimEnd('d', 'D') : literal.Text;
+
+        return number + suffix;
+    }
 }
