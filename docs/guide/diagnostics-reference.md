@@ -975,6 +975,60 @@ combining `ConvertedBy`).
 
 **Fix.** Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone on a supported enum.
 
+### TORP0166: Hierarchy feature not supported yet
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+Temporary: it goes away as the features it names are implemented.
+
+> `{0} is not supported yet by table-per-hierarchy inheritance`
+
+**Cause.** One of the following, none of which table-per-hierarchy inheritance supports yet:
+
+- a root or subclass mapping declares a `ManyToOne` or a `OneToMany`;
+- a root mapping declares a `Bag` (`SubclassMapping` has none);
+- another mapping references, or collects, a type of a hierarchy;
+- a session context lists a type of a hierarchy as an `[Aggregate]`, or a query method returns,
+  takes or names one.
+
+**Fix.** Keep associations out of the hierarchy and use `ISession` directly for its types.
+
+Other limits of a hierarchy are not diagnostics, and fail when called:
+
+- a criteria query over a subclass, `Query<TSub>()`, throws `NotSupportedException` on either kind
+  of session: query the root (ADR-0034, Slice 4);
+- an update of a hierarchy on a stateless session throws `NotSupportedException` (ADR-0034,
+  Slice 6);
+- `Get` of a subclass on a stateless session throws `InvalidOperationException` (ADR-0034,
+  Slice 6).
+
+### TORP0167: Hierarchy columns that no concrete type stores
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `'{0}' maps columns that no concrete type stores, which a hierarchy allows only when a concrete type has columns of its own`
+
+**Cause.** An abstract subclass with no concrete type below it maps columns, and no concrete type of
+the hierarchy has a column below the root. No row would ever write a subtype column, which the
+runtime refuses at startup.
+
+**Fix.** Map a concrete subclass below the abstract one, or remove the columns of the abstract
+subclass.
+
+### TORP0169: Discriminator value the column cannot store
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `The DiscriminatorValue of '{0}' cannot be stored: {1}`
+
+**Cause.** A `DiscriminatorValue` of an enum discriminator is a value its column does not store. The
+accepted values are those of the enum's storage (ADR-0021):
+
+- as an integer, the default, the declared values;
+- as an integer for a `[Flags]` enum, any combination of the declared bits, zero included;
+- as text or as a native enum, the declared values.
+
+**Fix.** Use a member of the enum, or for a `[Flags]` enum a combination of its members.
+
 ### TORP0190: Invalid element collection field
 
 Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
