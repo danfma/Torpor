@@ -19,6 +19,8 @@ internal sealed class HierarchyDirtyCheckWriter(
 
     private string SnapshotType => layout.Map.SnapshotType;
 
+    private TypeTagSwitchWriter Switch => new(code, layout);
+
     public void WriteSnapshot()
     {
         if (!layout.Map.IsMutable)
@@ -54,7 +56,7 @@ internal sealed class HierarchyDirtyCheckWriter(
         code.Line("var typeTag = TagOf(entity);");
         code.Line();
 
-        layout.WriteReturnByTag(code, "typeTag", "typeTag", type =>
+        Switch.WriteReturn("typeTag", "typeTag", type =>
             $"{type.Method("Capture")}({type.Cast("entity")})"
         );
 
@@ -93,7 +95,7 @@ internal sealed class HierarchyDirtyCheckWriter(
         code.Close();
         code.Line();
 
-        layout.WriteReturnByTag(code, "typeTag", "typeTag", type =>
+        Switch.WriteReturn("typeTag", "typeTag", type =>
             $"{type.Method("Changes")}({type.Cast("entity")}, in snapshot)"
         );
 

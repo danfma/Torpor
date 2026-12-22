@@ -1,7 +1,5 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
-using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Mapping.Emission;
 
@@ -57,55 +55,6 @@ internal sealed class HierarchyLayout
 
     /// <summary>Whether any concrete type can bind its full update as column arrays.</summary>
     public bool SupportsUpdateSlices => Types.Any(type => type.Entity.SupportsUpdateSlices);
-
-    /// <summary>The expression a <c>switch</c> over type tags ends with for a tag that names no type.</summary>
-    public string UnknownTag(string parameter) =>
-        $"throw new {GeneratedSyntax.ArgumentOutOfRangeException}({GeneratedSyntax.Literal(parameter)}, {parameter}, {GeneratedSyntax.Literal($"Not a type tag of {Map.EntityDisplayName}.")})";
-
-    /// <summary>
-    /// Writes a member body that returns what <paramref name="call"/> gives for the concrete type
-    /// that <paramref name="tag"/> names.
-    /// </summary>
-    public void WriteReturnByTag(
-        CodeWriter code,
-        string tag,
-        string parameter,
-        Func<HierarchyType, string> call
-    )
-    {
-        code.Open($"return {tag} switch");
-
-        foreach (var type in Types)
-        {
-            code.Line($"{type.Tag} => {call(type)},");
-        }
-
-        code.Line($"_ => {UnknownTag(parameter)},");
-        code.Close(";");
-    }
-
-    /// <summary>Writes a <c>switch</c> statement that runs <paramref name="call"/> for the type of <paramref name="tag"/>.</summary>
-    public void WriteSwitchByTag(
-        CodeWriter code,
-        string tag,
-        string parameter,
-        Func<HierarchyType, string> call
-    )
-    {
-        code.Open($"switch ({tag})");
-
-        foreach (var type in Types)
-        {
-            code.Open($"case {type.Tag}:");
-            code.Line($"{call(type)};");
-            code.Line("break;");
-            code.Close();
-        }
-
-        code.Line("default:");
-        code.Line($"    {UnknownTag(parameter)};");
-        code.Close();
-    }
 
     /// <summary>The members of a class of the hierarchy, each writer looking up only its class.</summary>
     private EmittedEntity EmittedOf(string entityType, IEnumerable<HierarchyMember> members) =>

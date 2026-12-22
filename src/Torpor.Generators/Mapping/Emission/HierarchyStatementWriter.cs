@@ -20,6 +20,8 @@ internal sealed class HierarchyStatementWriter(
 
     private string RootType => layout.Map.EntityType;
 
+    private TypeTagSwitchWriter Switch => new(code, layout);
+
     public void WriteBindInsert()
     {
         var parameters = $"{RootType} entity, {Sink}";
@@ -44,7 +46,7 @@ internal sealed class HierarchyStatementWriter(
         code.Line();
         code.Open($"private static void InsertByTag(byte typeTag, {parameters})");
 
-        layout.WriteSwitchByTag(code, "typeTag", "typeTag", type =>
+        Switch.WriteSwitch("typeTag", "typeTag", type =>
             $"{type.Method("BindInsert")}({type.Cast("entity")}, sink)"
         );
 
@@ -73,11 +75,7 @@ internal sealed class HierarchyStatementWriter(
 
         if (!layout.Map.IsMutable)
         {
-            var refusal = GeneratedSyntax.Literal(
-                $"{layout.Map.EntityDisplayName} is mapped Mutable(false), so it is never updated."
-            );
-
-            code.Line($"throw new {GeneratedSyntax.NotSupportedException}({refusal});");
+            RefusedUpdateWriter.WriteBody(code, layout.Map);
             code.Close();
 
             return;
@@ -86,7 +84,7 @@ internal sealed class HierarchyStatementWriter(
         code.Line("var typeTag = TagOf(entity);");
         code.Line();
 
-        layout.WriteSwitchByTag(code, "typeTag", "typeTag", type =>
+        Switch.WriteSwitch("typeTag", "typeTag", type =>
             $"{type.Method("BindUpdate")}({type.Cast("entity")}, changes, version, sink)"
         );
 
@@ -149,7 +147,7 @@ internal sealed class HierarchyStatementWriter(
             code.Line($"        {type.Tag} => {name}{type.Tag},");
         }
 
-        code.Line($"        _ => {layout.UnknownTag("typeTag")},");
+        code.Line($"        _ => {Switch.UnknownTag("typeTag")},");
         code.Line("    };");
     }
 

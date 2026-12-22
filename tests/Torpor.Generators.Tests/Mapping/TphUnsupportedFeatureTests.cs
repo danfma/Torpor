@@ -28,14 +28,14 @@ public sealed class TphUnsupportedFeatureTests
         public class Payment
         {
             private Guid _id;
+            private Customer _payer = null!;
+            private IList<Line> _history = [];
         }
 
         public sealed class CardPayment : Payment
         {
             private Customer _issuer = null!;
-            private Guid _issuerId;
             private IList<Line> _lines = [];
-            private IList<string> _tags = [];
         }
 
         public sealed class Line
@@ -95,6 +95,12 @@ public sealed class TphUnsupportedFeatureTests
         """;
 
     [Test]
+    [Arguments("/*root*/", "ManyToOne<Customer, Guid>(\"_payer\");", "reference '_payer'")]
+    [Arguments(
+        "/*root*/",
+        "OneToMany<Line>(\"_history\").Key(\"payment_id\").Cascade(Cascade.All | Cascade.DeleteOrphans);",
+        "collection '_history'"
+    )]
     [Arguments("/*card*/", "ManyToOne<Customer, Guid>(\"_issuer\");", "reference '_issuer'")]
     [Arguments(
         "/*card*/",

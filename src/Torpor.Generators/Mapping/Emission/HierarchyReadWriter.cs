@@ -73,7 +73,7 @@ internal sealed class HierarchyReadWriter(
         code.Line($"VerifyDiscriminator({Arguments}, {identity}, typeTag, target.GetType());");
         code.Line();
 
-        layout.WriteSwitchByTag(code, "typeTag", "typeTag", type =>
+        new TypeTagSwitchWriter(code, layout).WriteSwitch("typeTag", "typeTag", type =>
             $"{type.Method("Refresh")}({type.Cast("target")}, {Arguments})"
         );
 

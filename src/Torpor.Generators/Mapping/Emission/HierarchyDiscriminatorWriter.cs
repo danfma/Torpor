@@ -77,7 +77,7 @@ internal sealed class HierarchyDiscriminatorWriter(
             code.Line($"    {type.Tag} => {type.DiscriminatorField},");
         }
 
-        code.Line($"    _ => {layout.UnknownTag("expectedTag")},");
+        code.Line($"    _ => {new TypeTagSwitchWriter(code, layout).UnknownTag("expectedTag")},");
         code.Line("};");
         code.Line();
         code.Open("if (discriminator != expected)");
