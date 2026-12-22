@@ -44,6 +44,7 @@ public sealed class RegionalWarehouseMapping : ClassMapping<RegionalWarehouse>
         Id<Guid>("_id");
         TenantId<Guid>("_tenantId");
         OneToMany<StorageBin>("_bins").Inverse("_warehouse");
+
         Bag<string>("_labels")
             .Table("warehouse_labels")
             .Key("warehouse_id")
@@ -105,6 +106,7 @@ public static class ScriptedMappings
             Guid,
             RegionalWarehouseSnapshot
         >();
+
         catalog.Add<StorageBinPersistence, StorageBin, Guid, StorageBinSnapshot>();
     }
 

@@ -94,6 +94,7 @@ public sealed class SchemaCreationRefusalTests
     public async Task ASharedColumnOfAnotherTypeOrNullability(bool nullability)
     {
         Declare<Left>("pairs", [Column<Guid>("id"), Column<string>("value")]);
+
         Declare<Right>(
             "pairs",
             [
@@ -132,6 +133,7 @@ public sealed class SchemaCreationRefusalTests
             tenant: "tenant_id",
             associations: OwnsKey<Silo, Grain>("silo_id")
         );
+
         Declare<Grain>("grains", [Column<Guid>("id")]);
 
         await Assert
@@ -148,6 +150,7 @@ public sealed class SchemaCreationRefusalTests
         Declare<Under>("a_b", [Column<Guid>("id")]);
         Declare<Plain>("a", [Column<Guid>("id")]);
         Declare<Holder>("holders", [Column<Guid>("id")], associations: OwnsKey<Holder, Under>("c"));
+
         Declare<Keeper>(
             "keepers",
             [Column<Guid>("id")],
@@ -183,11 +186,13 @@ public sealed class SchemaCreationRefusalTests
         // One column of a shared table references a different table for each of its entities.
         Declare<Crate>("crates", [Column<Guid>("id")]);
         Declare<Sack>("sacks", [Column<Guid>("id")]);
+
         Declare<Item>(
             "items",
             [Column<Guid>("id"), Column<Guid>("holder_id")],
             associations: References<Crate>("holder_id")
         );
+
         Declare<Other>(
             "items",
             [Column<Guid>("id"), Column<Guid>("holder_id")],
@@ -254,6 +259,7 @@ public sealed class SchemaCreationRefusalTests
         var message = Refusal(catalog =>
         {
             catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
+
             catalog.AddSubclass<Payment, CardPayment>(
                 DiscriminatorFilter.Of("card", "credit_card")
             );
@@ -298,6 +304,7 @@ public sealed class SchemaCreationRefusalTests
             [Column<Guid>("id")],
             associations: OwnsKey<Shelf, Jar>("shelf_id")
         );
+
         Declare<Jar>("jars", [Column<Guid>("id")]);
         Declare<Lid>("jars", [Column<Guid>("id"), Column<string>("shelf_id", nullable: true)]);
 
@@ -342,6 +349,7 @@ public sealed class SchemaCreationRefusalTests
             [Column<Guid>("id")],
             associations: OwnsKey<Pilot, Kite>("owner_id")
         );
+
         Declare<Kite>("kites", [Column<Guid>("id")]);
 
         var message = Refusal(Register<Pilot>, Register<Kite>, catalog =>
@@ -359,6 +367,7 @@ public sealed class SchemaCreationRefusalTests
             [Column<string>("kind", type: "kind"), Column<int>("seq")],
             ["kind", "seq"]
         );
+
         Declare<Sighting>(
             "sightings",
             [Column<string>("kind"), Column<int>("seq")],
@@ -381,6 +390,7 @@ public sealed class SchemaCreationRefusalTests
     public async Task AForeignKeyOverAColumnOfAnotherProviderType()
     {
         Declare<Vault>("vaults", [Column<Guid>("id")]);
+
         Declare<Coin>(
             "coins",
             [Column<Guid>("id"), Column<string>("vault_id")],

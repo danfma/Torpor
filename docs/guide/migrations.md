@@ -83,7 +83,11 @@ if (args is ["schema"])
   change an existing schema.
 - What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
   class hierarchy is refused for now.
+- It creates the native enum types that the mappings register, and no other type: a column of an
+  extension type or a domain is refused, so write that table by hand.
 - With a schema per tenant the names are unqualified: set `search_path` before running it.
+- A table mapped without a schema and one of the same name mapped in `public` are taken as two
+  tables, though a default `search_path` makes them one. Name the schema the same way everywhere.
 
 ## Enum types and check constraints
 

@@ -221,6 +221,7 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
         TorporMappings.AddTo(registry);
 
         await using var blank = await EmptyDatabase.CreateAsync(database);
+
         var flat = SessionFactory.Create(
             NpgsqlProvider.Create(blank.DataSource),
             FlatScenarioMappings.AddTo
@@ -260,6 +261,7 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
 
         // The header and one line per hierarchy of the assembly.
         await Assert.That(lines.Length).IsGreaterThan(1);
+
         await Assert
             .That(
                 lines

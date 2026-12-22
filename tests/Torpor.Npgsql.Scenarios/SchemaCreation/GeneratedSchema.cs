@@ -50,6 +50,7 @@ public static class GeneratedSchema
     private static void ElementCollections(MappingCatalog catalog)
     {
         ElementCollectionCatalog.AddTo(catalog);
+
         catalog.AddEnumColumn(
             NativeEnumColumn.Of(
                 schema: null,
@@ -70,6 +71,7 @@ public static class GeneratedSchema
             Guid,
             Scenarios.Tenancy.TenantFolderSnapshot
         >();
+
         catalog.Add<
             Scenarios.Tenancy.TenantDocumentPersistence,
             Torpor.Testing.Publishing.Tenancy.TenantDocument,

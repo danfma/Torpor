@@ -129,10 +129,12 @@ public sealed class SchemaCreationScriptTests
             [Column<Guid>("id"), Column<Guid>("area_id")],
             associations: References<Area>("area_id")
         );
+
         Declare<Herd>("herds", [Column<Guid>("id")], associations: OwnsKey<Herd, Zebra>("herd_id"));
         Declare<Area>("areas", [Column<Guid>("id")], schema: "zoo");
 
         var catalog = Compile(Register<Zebra>, Register<Herd>, Register<Area>);
+
         var kinds = catalog
             .CreationScript(PostgreSqlDialect.Instance)
             .Statements.Select(statement =>
@@ -176,12 +178,12 @@ public sealed class SchemaCreationScriptTests
             ]
         );
 
-        EnumColumnDefinition[] enums =
-        [
+        var enums = new EnumColumnDefinition[]
+        {
             TextEnumColumn.Of(null, "doors", "state", "doors_state_enum_check", "open", "shut"),
             NativeEnumColumn.Of(null, "doors", "tint", "art.tint", "warm"),
             NativeEnumColumn.Of(null, "doors", "shade", "shade", "dark"),
-        ];
+        };
 
         var catalog = Compile(Register<Door>, register =>
         {
@@ -247,6 +249,7 @@ public sealed class SchemaCreationScriptTests
     public async Task AReferenceWithinASharedTableIsAForeignKeyToThatTable()
     {
         Declare<Parent>("nodes", [Column<Guid>("id")]);
+
         Declare<Child>(
             "nodes",
             [Column<Guid>("id"), Column<Guid>("parent_id", nullable: true)],
@@ -268,6 +271,7 @@ public sealed class SchemaCreationScriptTests
             [Column<Guid>("warehouse_id"), Column<string>("code")],
             ["warehouse_id", "code"]
         );
+
         Declare<Parcel>(
             "parcels",
             [Column<Guid>("id"), Column<string>("shelf_code")],
@@ -287,6 +291,7 @@ public sealed class SchemaCreationScriptTests
     {
         Declare<TFirst>(table, [Column<Guid>("id"), Column<string>("a")]);
         Declare<TSecond>(table, [Column<Guid>("id"), Column<string>("b")]);
+
         Declare<Owner<TFirst>>(
             owners,
             [Column<Guid>("id")],

@@ -32,9 +32,11 @@ public sealed class SchemaCreationProcessTests
 
             // The slots differ, so the two catalogs list the entities in different orders.
             await Assert.That(backward.FirstSlotIsLower).IsNotEqualTo(forward.FirstSlotIsLower);
+
             await Assert
                 .That(backward.Script)
                 .IsEquivalentTo(forward.Script, CollectionOrdering.Matching);
+
             await Assert.That(forward.Script).IsNotEmpty();
         }
         finally
@@ -62,12 +64,13 @@ public sealed class SchemaCreationProcessTests
             declare();
         }
 
-        Action<MappingCatalog>[] registrations =
+        var registrations =
             order == Forward
-                ? [RegisterWalnut, RegisterChestnut]
+                ? new Action<MappingCatalog>[] { RegisterWalnut, RegisterChestnut }
                 : [RegisterChestnut, RegisterWalnut];
 
         await File.WriteAllTextAsync(output, Script(registrations).ToString());
+
         await File.WriteAllTextAsync(
             output + ".slots",
             (EntitySlot<Walnut>.Index < EntitySlot<Chestnut>.Index).ToString()
@@ -80,6 +83,7 @@ public sealed class SchemaCreationProcessTests
     )
     {
         var host = Environment.ProcessPath!;
+
         var start = new ProcessStartInfo(host)
         {
             RedirectStandardOutput = true,
@@ -92,9 +96,11 @@ public sealed class SchemaCreationProcessTests
         }
 
         start.ArgumentList.Add("--treenode-filter");
+
         start.ArgumentList.Add(
             $"/*/*/{nameof(SchemaCreationProcessTests)}/{nameof(WriteTheScriptInOneOrder)}"
         );
+
         start.ArgumentList.Add("--results-directory");
         start.ArgumentList.Add(output + ".results");
         start.Environment[OrderVariable] = order;

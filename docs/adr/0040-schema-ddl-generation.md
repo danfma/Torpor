@@ -231,16 +231,27 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Shared table, a column with another type or nullability | `Entities '{a}' and '{b}' map table '{table}' and disagree about column '{column}'.` |
 | Shared table, another key | `Entities '{a}' and '{b}' map table '{table}' and disagree about its primary key.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
+| Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
+| A foreign key over two types, in any reference, collection or element table | `Column '{column}' of table '{table}' stores '{type}' and column '{other}' of table '{target}' stores '{other type}', so foreign key '{name}' cannot reference it.` |
+| A database type the script does not create | `Column '{column}' of table '{table}' has the database type '{type}'. The script creates only the types that the mappings register, so this table has to be written by hand for now.` |
+| An enum column, native or not, on a table no mapping uses | `The enum column '{column}' is on table '{table}', which no mapping uses.` |
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
 | One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`src/Torpor/Sql/Enums/EnumDdlPlan.cs:69`) |
-| A mapped schema, table, column or type name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
+| A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
 | Class hierarchy, until slice 3 | `Entity '{root}' is the root of a class hierarchy, which the script does not support yet.` |
 
 - A dialect without `ISchemaDdlDialect` is checked first and alone:
   `The dialect '{type}' cannot write a schema creation script.`
-- **What shares names.** In one schema: tables, indexes, primary keys and enum types (PostgreSQL gives
-  every table a type of its own name). In one table: foreign keys, checks and the primary key. Table
-  `a_b` with column `c` and table `a` with column `b_c` give the same index name.
+- **What shares names.** In one schema, tables, indexes and primary keys share names. Tables and enum
+  types share names too (PostgreSQL gives every table a type of its own name), but an enum type may
+  have the name of an index or of a primary key. In one table: foreign keys, checks and the primary
+  key. Table `a_b` with column `c` and table `a` with column `b_c` give the same index name.
+- A name without a schema and the same name in `public` are taken as two tables (or two types), though
+  a default `search_path` makes them one. The script does not know the `search_path` it runs with.
+- **Database types** (decided by the implementation in slice 2, **not yet confirmed by the owner**).
+  The script names `jsonb` and the native enum types that are registered with `CREATE TYPE`, and no
+  other. An extension type or a domain, which only a hand-written persistence can name, is refused.
+  Schema validation still accepts it. An opt-in for external types is a later, additive step.
 - Mapped names are refused, not shortened: validation compares them as written.
 - A `NOT NULL` column that only one entity of a shared table maps is **not** a problem. It stays
   `NOT NULL`, as validation expects (`src/Torpor/Sql/Schema/SchemaComparer.cs:283`).
@@ -373,17 +384,17 @@ if (args is ["schema"])
      - the columns that entities map themselves are compared with each other; a column that a
        collection adds is compared by type alone with the column of that name, mapped or added,
        since PostgreSQL refuses a foreign key over two types;
-     - enum types share names with tables, not with indexes or primary keys, which Decision 6
-       groups together;
-     - an enum check on a table that no mapping uses is refused;
      - an array of a nullable type has the column type of the array of that type;
      - the 63-byte limit, the shared names and the messages that name PostgreSQL are in the core
        (`ScriptedNames`), not behind `ISchemaDdlDialect`: a second dialect has to move them;
      - a column is left out when any entity of its table says the database generates it;
      - columns that key-owning collections add are ordered by the owner's full name;
      - a column with a named database type needs no default. A native enum type is created only
-       when its enum column is registered, as generated registries do; a hand-built catalog that
-       omits it gets a script that PostgreSQL stops on.
+       when its enum column is registered, as generated registries do; a catalog that omits it is
+       refused (Decision 6);
+     - `ISchemaDdlDialect` was validated with PostgreSQL only. A second dialect needs the 63-byte
+       rule moved out of `ScriptedNames`, `DefaultTypeOf` may need to know whether a column is part
+       of a key, and SQLite has no `ALTER TABLE ... ADD CONSTRAINT`.
    - Test 1's "all scenario mappings" leaves out the class hierarchies, and one more scenario shows
      that the whole registry is refused for them alone. Under Native AOT the tests run in CI only.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
