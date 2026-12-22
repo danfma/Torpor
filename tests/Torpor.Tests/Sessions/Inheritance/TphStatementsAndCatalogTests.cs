@@ -452,6 +452,30 @@ public sealed class TphStatementsAndCatalogTests
             .IsTrue();
     }
 
+    [Test]
+    [Arguments("int")]
+    [Arguments("char")]
+    [Arguments("native enum")]
+    public async Task CompileRefusesAFilterThatDoesNotHoldTheDiscriminatorColumnType(string kind)
+    {
+        var catalog = new MappingCatalog();
+
+        catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
+        catalog.AddSubclass<Payment, WirePayment>(
+            kind switch
+            {
+                "int" => DiscriminatorFilter.Of(1),
+                "char" => DiscriminatorFilter.Of('w'),
+                _ => DiscriminatorFilter.NativeEnum("billing.kind", "wire"),
+            }
+        );
+
+        await Assert
+            .That(() => CompiledCatalog.Compile(catalog, Provider))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("payment_kind");
+    }
+
     private static MappingCatalog NewPaymentCatalog()
     {
         var catalog = new MappingCatalog();

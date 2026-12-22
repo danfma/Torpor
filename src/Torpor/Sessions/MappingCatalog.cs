@@ -240,6 +240,14 @@ public sealed class MappingCatalog
     /// subtree (ADR-0034, §3.3), which its queries filter by. The root may be
     /// registered before or after its subclasses; <see cref="CompiledCatalog.Compile"/> verifies
     /// that it exists, uses a discriminator and is not itself a subclass.
+    /// <para>
+    /// <see cref="CompiledCatalog.Compile"/> refuses a filter whose provider type, or native enum
+    /// type, is not that of the root's discriminator column, when the root's persistence describes
+    /// its columns. The values themselves stay the caller's duty: they must be those of every
+    /// concrete type in the subtree of <typeparamref name="TSub"/>, as the column stores them. A
+    /// missing or foreign value makes a query of <typeparamref name="TSub"/> miss rows or fail with
+    /// <see cref="WrongClassException"/>.
+    /// </para>
     /// </summary>
     /// <typeparam name="TRoot">The mapped root entity type.</typeparam>
     /// <typeparam name="TSub">The subclass entity type.</typeparam>

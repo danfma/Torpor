@@ -554,6 +554,8 @@ internal sealed class CompiledCatalog
                 );
             }
 
+            VerifyFilterType(entry, rootCompiled.Model);
+
             var subclassModel = entry.Create(
                 entry.RootSlot,
                 rootCompiled.Model,
@@ -574,6 +576,24 @@ internal sealed class CompiledCatalog
             new MappedNames(provider.Dialect, ShapesOf(registrations, edges)),
             catalog.EnumColumns
         );
+    }
+
+    // A persistence that describes no column leaves the type to whoever registered the filter.
+    private static void VerifyFilterType(SubclassEntry entry, EntityModel root)
+    {
+        if (root.ColumnDefinitions.Count == 0)
+        {
+            return;
+        }
+
+        var column = root.ColumnDefinitions[root.Shape.DiscriminatorOrdinal];
+
+        if (!entry.Discriminator.CanFilter(column))
+        {
+            throw new InvalidOperationException(
+                $"The discriminator filter of subclass '{entry.SubName}' does not hold the type of column '{column.Name}' of '{root.EntityName}', which stores {column.DatabaseType?.ToString() ?? column.ProviderType.Name}."
+            );
+        }
     }
 
     private static ElementTable[][] ResolveElementTables(ReadOnlySpan<EntityModel?> models)

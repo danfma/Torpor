@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Sessions;
@@ -8,6 +9,12 @@ namespace Torpor.Sessions;
 internal abstract class DiscriminatorValues
 {
     public abstract int Count { get; }
+
+    /// <summary>Gets the type the values are bound as.</summary>
+    public abstract Type ProviderType { get; }
+
+    /// <summary>Gets the database type the values are bound with, or <see langword="null"/> when none is named.</summary>
+    public virtual DatabaseTypeName? DatabaseType => null;
 
     public abstract void Bind(ParameterSink sink);
 
@@ -23,6 +30,8 @@ internal class DiscriminatorValues<T> : DiscriminatorValues
     protected DiscriminatorValues(T[] values) => Values = values;
 
     public override int Count => Values.Length;
+
+    public override Type ProviderType => typeof(T);
 
     protected T[] Values { get; }
 
@@ -106,6 +115,8 @@ internal sealed class NativeEnumValues : DiscriminatorValues<string>
 
     private NativeEnumValues(string databaseType, string[] labels)
         : base(labels) => _databaseType = databaseType;
+
+    public override DatabaseTypeName? DatabaseType => DatabaseTypeName.From(_databaseType);
 
     public static NativeEnumValues From(string databaseType, string[] labels) =>
         new(databaseType, Sorted(labels));

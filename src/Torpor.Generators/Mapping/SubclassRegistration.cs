@@ -1,4 +1,5 @@
 using System.Linq;
+using Torpor.Generators.Mapping.Emission;
 
 namespace Torpor.Generators.Mapping;
 
@@ -8,8 +9,6 @@ namespace Torpor.Generators.Mapping;
 /// </summary>
 internal sealed record SubclassRegistration(string EntityType, string Filter)
 {
-    private const string FilterType = "global::Torpor.Sessions.DiscriminatorFilter";
-
     /// <summary>
     /// An enum value goes through the storage converter that reads and binds it, so the filter holds
     /// what the column holds.
@@ -22,8 +21,8 @@ internal sealed record SubclassRegistration(string EntityType, string Filter)
         );
 
         var filter = discriminator.Conversion?.DatabaseTypeExpression is { } databaseType
-            ? $"{FilterType}.NativeEnum({databaseType}, {values})"
-            : $"{FilterType}.Of({values})";
+            ? $"{TorporRuntime.DiscriminatorFilter}.NativeEnum({databaseType}, {values})"
+            : $"{TorporRuntime.DiscriminatorFilter}.Of({values})";
 
         return new SubclassRegistration(subtype.EntityType, filter);
     }

@@ -24,6 +24,8 @@ internal static class TorporRuntime
 
     public const string MappedName = "global::Torpor.Sql.MappedName";
 
+    public const string DiscriminatorFilter = "global::Torpor.Sessions.DiscriminatorFilter";
+
     public const string JsonScalarType = "global::Torpor.Sql.Syntax.JsonScalarType";
 
     public const string CriteriaNamespace = "global::Torpor.Sessions.Queries.Criteria";

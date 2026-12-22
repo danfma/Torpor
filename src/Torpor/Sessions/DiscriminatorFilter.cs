@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
 
@@ -67,6 +68,13 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>
 
         return new DiscriminatorFilter(NativeEnumValues.From(databaseType, labels));
     }
+
+    /// <summary>
+    /// Whether the values are bound as <paramref name="column"/> stores its own: the same provider
+    /// type, and the same database type for a native enum.
+    /// </summary>
+    internal bool CanFilter(ColumnDefinition column) =>
+        _values.ProviderType == column.ProviderType && _values.DatabaseType == column.DatabaseType;
 
     /// <inheritdoc />
     public bool Equals(DiscriminatorFilter? other) =>

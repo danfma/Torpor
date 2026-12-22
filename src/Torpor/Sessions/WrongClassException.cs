@@ -20,8 +20,9 @@ public sealed class WrongClassException : InvalidOperationException
     /// <param name="discriminatorValue">
     /// The raw or typed discriminator value (or <see langword="null"/> for SQL <c>NULL</c>) from
     /// generated <c>Hydrate</c>/<c>Refresh</c> or <c>VerifyTypeTag</c>, or the runtime CLR
-    /// <see cref="Type"/> when raised by <c>EntityTracker</c> against a live tracked entry or cold
-    /// hydrated row from <c>HydrateAs</c>.
+    /// <see cref="Type"/> of the instance when a subtype read finds one of another class: raised by
+    /// <c>EntityTracker</c> against a live tracked entry or a cold hydrated row, and by a stateless
+    /// session against the instance it hydrated for a subtype query.
     /// </param>
     public WrongClassException(
         Type rootType,
