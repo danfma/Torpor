@@ -703,8 +703,8 @@ it differs from the text above as follows:
   a subtype and its own subtype). Sibling subtype collections may share it: their discriminator
   values are disjoint. Sibling subtypes that each declare a collection may share it too, since no
   owner is both.
-- That disjointness is checked: the session factory refuses two filtered subclasses of one root,
-  neither a subtype of the other, that share a value, and a filtered subclass that misses a value of
+- That disjointness is checked: the session factory refuses two subclasses of one root,
+  neither a subtype of the other, that share a value, and a subclass that misses a value of
   one of its own subclasses (`SubtypeDiscriminators`, run by `HierarchyRoots.Of`). Filters of one
   hierarchy that bind different provider or database types are refused too: there is one column.
 - `ManyToOneEdge.KeyOnly` takes an optional declaring type (an overload beside the two-argument
@@ -910,6 +910,7 @@ is spare.
   before `WrongClassException`). The generator half also needs a `TORP0040` test for an
   inherited reference `_payer` (descriptor `PayerId`) against a field `_payerId`: their accessors
   differ, so `TORP0008` does not catch the pair, which `TORP0166` refuses until then.
+  **Runtime built (see §4.2); the generator half is not.**
 - **Slice 6 (`IStatelessSession` and benchmarks):** Add `SubtypeStatelessWrites` and the
   stateless `Get` of a subtype (`SubtypeUntrackedEntities` was built here, in PR #169: `Get`,
   `Refresh`, `AddEntity`; Slice 4 adds the criteria predicate over it), `TypeTagOf` guards for all

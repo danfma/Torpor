@@ -92,6 +92,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     // Instance methods on purpose: 'this' is what carries the tracker's own dictionary (see above).
 #pragma warning disable CA1822 // Mark members as static
+
     private TId ReadIdOrdered(DbDataReader reader) =>
         Reader.ReadVerifiedId(reader, default(OrderedColumns));
 
@@ -144,6 +145,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             TPersistence.TypeTagOf(existing),
             existing.GetType()
         );
+
 #pragma warning restore CA1822
 
     // Both compilers fold the comparison per map, as each is a struct.

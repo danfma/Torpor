@@ -47,6 +47,7 @@ public sealed class ManyToOneEdgeTests
         await Assert
             .That(ManyToOneEdge.KeyOnly(typeof(Customer), "customer_id").IsKeyOnly)
             .IsTrue();
+
         await Assert
             .That(ManyToOneEdge.Reference(typeof(Customer), "customer_id", field).IsKeyOnly)
             .IsFalse();
@@ -62,6 +63,7 @@ public sealed class ManyToOneEdgeTests
         await Assert
             .That(() => ManyToOneEdge.KeyOnly(typeof(Customer), " "))
             .Throws<ArgumentException>();
+
         await Assert.That(() => EntityAssociations.Create([default])).Throws<ArgumentException>();
     }
 

@@ -236,7 +236,11 @@ internal class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership
 
         return write.Kind switch
         {
-            WriteKind.Insert => _writer.Insert(entity, sink, withOwnerKey: false),
+            // A collection that owns the entity refused the insert as it was admitted, so a type
+            // with an owner key inserts only the members that collection leaves out.
+            WriteKind.Insert => _ownerKey is null
+                ? _writer.Insert(entity, sink)
+                : _writer.InsertUnowned(entity, sink),
             WriteKind.Update => _writer.FullUpdate(entity, sink),
             WriteKind.Delete => _writer.Delete(IdAt(write.Index), entity, sink),
             _ => throw new ArgumentOutOfRangeException(
