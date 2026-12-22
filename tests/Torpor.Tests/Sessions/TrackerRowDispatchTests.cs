@@ -17,6 +17,7 @@ namespace Torpor.Tests.Sessions;
 public class TrackerRowDispatchTests
 {
     private const byte Call = 0x28;
+    private const byte CallVirtual = 0x6F;
     private const byte Prefix = 0xFE;
     private const byte LoadFunction = 0x06;
     private const int TokenSize = 4;
@@ -112,7 +113,7 @@ public class TrackerRowDispatchTests
         {
             var isLoad = il[offset] == LoadFunction && offset > 0 && il[offset - 1] == Prefix;
 
-            if (il[offset] != Call && !isLoad)
+            if (il[offset] is not (Call or CallVirtual) && !isLoad)
             {
                 continue;
             }
