@@ -58,29 +58,36 @@ internal sealed class ManyToManyReader(
 
         CheckSides(root, fieldName, declared);
 
-        _maps.Add(
-            new ManyToManyMap(
-                _maps.Count,
-                name,
-                fieldName,
-                TypeDisplay.Qualified(target),
-                ClrIdentity.KeyOf(target),
-                TypeDisplay.Readable(target),
-                isPublic(target),
-                declared.Table is { } table ? new MappedTable(declared.Schema, table) : null,
-                declared.OwnerKey,
-                declared.TargetKey,
-                declared.TenantColumn,
-                declared.InverseField,
-                declared.Cascade,
-                declared.BatchSize,
-                declared.OptimisticLock && !declared.Has(TorporNames.Inverse),
-                SourceSpan.Of(root.Syntax)
-            )
-        );
+        _maps.Add(MapOf(root, fieldName, name, target, declared));
 
         useField(fieldName, target);
     }
+
+    private ManyToManyMap MapOf(
+        Call root,
+        string fieldName,
+        string name,
+        ITypeSymbol target,
+        Declared declared
+    ) =>
+        new(
+            _maps.Count,
+            name,
+            fieldName,
+            TypeDisplay.Qualified(target),
+            ClrIdentity.KeyOf(target),
+            TypeDisplay.Readable(target),
+            isPublic(target),
+            declared.Table is { } table ? new MappedTable(declared.Schema, table) : null,
+            declared.OwnerKey,
+            declared.TargetKey,
+            declared.TenantColumn,
+            declared.InverseField,
+            declared.Cascade,
+            declared.BatchSize,
+            declared.OptimisticLock && !declared.Has(TorporNames.Inverse),
+            SourceSpan.Of(root.Syntax)
+        );
 
     private Declared ReadModifiers(string collection, IReadOnlyList<Call> modifiers)
     {
@@ -100,31 +107,9 @@ internal sealed class ManyToManyReader(
         switch (modifier.Method.Name)
         {
             case TorporNames.Schema:
-                declared.Schema = SchemaOrTenantColumnOf(
-                    modifier,
-                    TorporNames.NameParameter,
-                    collection
-                );
-
-                break;
-
             case TorporNames.Table:
-                declared.Table = NameOf(
-                    modifier,
-                    TorporNames.NameParameter,
-                    MappingDiagnostics.InvalidManyToManyTable,
-                    collection,
-                    "must pass a non-empty compile-time constant to .Table(...)"
-                );
-
-                break;
-
             case TorporNames.TenantColumn:
-                declared.TenantColumn = SchemaOrTenantColumnOf(
-                    modifier,
-                    TorporNames.ColumnParameter,
-                    collection
-                );
+                ReadName(declared, collection, modifier);
 
                 break;
 
@@ -163,6 +148,41 @@ internal sealed class ManyToManyReader(
                     MappingDiagnostics.UnsupportedStatement,
                     modifier.Syntax,
                     [modifier.Syntax.ToString()]
+                );
+
+                break;
+        }
+    }
+
+    private void ReadName(Declared declared, string collection, Call modifier)
+    {
+        switch (modifier.Method.Name)
+        {
+            case TorporNames.Schema:
+                declared.Schema = SchemaOrTenantColumnOf(
+                    modifier,
+                    TorporNames.NameParameter,
+                    collection
+                );
+
+                break;
+
+            case TorporNames.Table:
+                declared.Table = NameOf(
+                    modifier,
+                    TorporNames.NameParameter,
+                    MappingDiagnostics.InvalidManyToManyTable,
+                    collection,
+                    "must pass a non-empty compile-time constant to .Table(...)"
+                );
+
+                break;
+
+            default:
+                declared.TenantColumn = SchemaOrTenantColumnOf(
+                    modifier,
+                    TorporNames.ColumnParameter,
+                    collection
                 );
 
                 break;

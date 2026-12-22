@@ -122,6 +122,7 @@ public sealed partial class CollectionEdgesTests
     public async Task TwoInversesOfOneOwningFieldFail()
     {
         Graph<Club>.Associations = Joined(Owns<Club, Fan>("fans", "club_id", "fan_id"));
+
         Graph<Fan>.Associations = Joined(
             Inverts<Fan, Club>("fans", "fan_id", "club_id"),
             Inverts<Fan, Club>("fans", "fan_id", "club_id")
@@ -136,11 +137,90 @@ public sealed partial class CollectionEdgesTests
         Graph<Atlas>.Associations = Joined(
             Owns<Atlas, Region>("atlas_map", "atlas_id", "region_id")
         );
+
         Graph<Region>.Columns = ["id", "tenant_id"];
         Graph<Region>.Tenant = "tenant_id";
 
         await Refused(() => Compile<Atlas, Region>(), "tenant-scoped");
     }
+
+    [Test]
+    public async Task ASharedColumnOfTwoTypesFails()
+    {
+        Graph<Shop>.Associations = Joined(
+            ManyToManyEdge.Owning(
+                typeof(Ware),
+                "_members",
+                Reader<Shop, Ware>(),
+                BatchSize.One,
+                TableName.From("shop_wares"),
+                KeyColumns.Of("region", "shop_id"),
+                KeyColumns.Of("region", "ware_id")
+            )
+        );
+
+        Graph<Shop>.Columns = ["region", "id"];
+        Graph<Shop>.Key = ["region", "id"];
+        Graph<Shop>.Definitions = Described(typeof(long));
+        Graph<Ware>.Columns = ["region", "id"];
+        Graph<Ware>.Key = ["region", "id"];
+        Graph<Ware>.Definitions = Described(typeof(int));
+
+        await Refused(() => Compile<Shop, Ware>(), "region");
+    }
+
+    [Test]
+    public async Task AnInverseThatOmitsTheTenantColumnStandsForTheOwningSides()
+    {
+        Graph<Guild>.Associations = Joined(Owns<Guild, Member>("roster", "guild_id", "member_id"));
+
+        Graph<Member>.Associations = Joined(
+            Inverts<Member, Guild>("roster", "member_id", "guild_id")
+        );
+
+        Tenanted<Guild>("tenant_id");
+        Tenanted<Member>("member_tenant");
+
+        await Assert.That(() => Compile<Guild, Member>()).ThrowsNothing();
+    }
+
+    [Test]
+    public async Task AnInverseMayNameTheTenantColumnOfTheOwningSide()
+    {
+        Graph<Band>.Associations = Joined(Owns<Band, Fiddler>("lineup", "band_id", "fiddler_id"));
+        Graph<Fiddler>.Associations = Joined(
+            InvertsWithTenant<Fiddler, Band>("lineup", "fiddler_id", "band_id", "tenant_id")
+        );
+        Tenanted<Band>("tenant_id");
+        Tenanted<Fiddler>("member_tenant");
+
+        await Assert.That(() => Compile<Band, Fiddler>()).ThrowsNothing();
+    }
+
+    [Test]
+    public async Task AnInverseThatNamesAnotherTenantColumnFails()
+    {
+        Graph<Choir>.Associations = Joined(Owns<Choir, Singer>("voices", "choir_id", "singer_id"));
+        Graph<Singer>.Associations = Joined(
+            InvertsWithTenant<Singer, Choir>("voices", "singer_id", "choir_id", "member_tenant")
+        );
+        Tenanted<Choir>("tenant_id");
+        Tenanted<Singer>("member_tenant");
+
+        await Refused(() => Compile<Choir, Singer>(), "differ from those");
+    }
+
+    private static void Tenanted<TEntity>(string column)
+    {
+        Graph<TEntity>.Columns = ["id", column];
+        Graph<TEntity>.Tenant = column;
+    }
+
+    private static ColumnDefinition[] Described(Type region) =>
+        [
+            new ColumnDefinition("region", region, isNullable: false),
+            new ColumnDefinition("id", typeof(int), isNullable: false),
+        ];
 
     private static async Task Refused(Func<object> compile, string reason) =>
         await Assert
@@ -167,6 +247,26 @@ public sealed partial class CollectionEdgesTests
             TableName.From(table),
             KeyColumns.Of(owner),
             KeyColumns.Of(target)
+        );
+
+    private static ManyToManyEdge InvertsWithTenant<TOwner, TTarget>(
+        string table,
+        string owner,
+        string target,
+        string tenantColumn
+    )
+        where TOwner : class
+        where TTarget : class =>
+        ManyToManyEdge.Inverse(
+            typeof(TTarget),
+            "_owners",
+            Reader<TOwner, TTarget>(),
+            BatchSize.One,
+            "_members",
+            TableName.From(table),
+            KeyColumns.Of(owner),
+            KeyColumns.Of(target),
+            tenantColumn
         );
 
     private static ManyToManyEdge Inverts<TOwner, TTarget>(
@@ -228,6 +328,22 @@ public sealed partial class CollectionEdgesTests
     private sealed class Diary;
 
     private sealed class Topic;
+
+    private sealed class Shop;
+
+    private sealed class Ware;
+
+    private sealed class Guild;
+
+    private sealed class Member;
+
+    private sealed class Band;
+
+    private sealed class Fiddler;
+
+    private sealed class Choir;
+
+    private sealed class Singer;
 
     private sealed class Atlas;
 

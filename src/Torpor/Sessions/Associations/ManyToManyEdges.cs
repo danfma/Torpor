@@ -167,11 +167,14 @@ internal static class ManyToManyEdges
     }
 
     /// <summary>The message without the parameter name .NET appends, which means nothing to a mapping.</summary>
+    // With UseSystemResourceKeys the suffix reads differently: then the whole message stays.
     private static string ReasonOf(ArgumentException exception)
     {
-        var message = exception.ParamName is null
-            ? exception.Message
-            : exception.Message[..exception.Message.LastIndexOf(" (", StringComparison.Ordinal)];
+        var suffix = $" (Parameter '{exception.ParamName}')";
+
+        var message = exception.Message.EndsWith(suffix, StringComparison.Ordinal)
+            ? exception.Message[..^suffix.Length]
+            : exception.Message;
 
         return message.TrimEnd('.');
     }

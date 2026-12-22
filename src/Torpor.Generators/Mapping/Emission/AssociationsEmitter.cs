@@ -67,6 +67,7 @@ internal static class AssociationsEmitter
             code.Line(
                 $"/// <summary>The {collection.FieldName} many-to-many collection.</summary>"
             );
+
             code.Line($"public static readonly {descriptor} {collection.Name} =");
 
             code.Line(

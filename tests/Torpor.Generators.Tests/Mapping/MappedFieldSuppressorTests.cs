@@ -75,6 +75,7 @@ public sealed class MappedFieldSuppressorTests
                 public int Id => _id;
             }
             """;
+
         const string mapping = """
             public sealed class LedgerMapping : Torpor.Mapping.ClassMapping<Ledger>
             {

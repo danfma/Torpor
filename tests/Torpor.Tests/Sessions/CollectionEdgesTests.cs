@@ -518,6 +518,8 @@ public sealed partial class CollectionEdgesTests
 
         public static string? Version { get; set; }
 
+        public static ColumnDefinition[] Definitions { get; set; } = [];
+
         public static bool VersionGenerated { get; set; }
     }
 
@@ -532,6 +534,9 @@ public sealed partial class CollectionEdgesTests
             TenantAssignment assignment,
             string operation
         ) { }
+
+        public static System.Collections.Generic.IReadOnlyList<ColumnDefinition> ColumnDefinitions =>
+            Graph<TEntity>.Definitions;
 
         public static EntityShape Shape =>
             EntityShape.Create(

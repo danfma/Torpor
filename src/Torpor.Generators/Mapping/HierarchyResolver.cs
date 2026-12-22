@@ -797,7 +797,11 @@ internal static class HierarchyResolver
                 var name in rootMap
                     .Members.SelectMany(member => member.AccessorNames)
                     .Concat(rootMap.Collections.SelectMany(collection => collection.AccessorNames))
-                    .Concat(rootMap.ElementCollections.Select(collection => collection.Name))
+                    .Concat(
+                        rootMap.ElementCollections.SelectMany(collection =>
+                            collection.AccessorNames
+                        )
+                    )
                     .Concat(rootMap.ManyToMany.Select(collection => collection.Name))
             )
             {

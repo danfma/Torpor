@@ -131,6 +131,7 @@ internal static class ManyToManyResolver
         else
         {
             mappings.DependsOn(index, targetIndex);
+
             mappings.Replace(
                 index,
                 collection with

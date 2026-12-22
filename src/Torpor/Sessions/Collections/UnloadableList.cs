@@ -17,9 +17,6 @@ internal sealed class UnloadableList<T>(object entity, string collection, bool f
         IReadOnlyList<T>,
         IPersistentCollection
 {
-    /// <summary>Whether this is the list a session put in that entity's field.</summary>
-    public bool BelongsTo(object other) => ReferenceEquals(entity, other);
-
     /// <summary>Whether it stands for the members of a row, which nothing has read.</summary>
     public bool HidesStoredMembers => fromLoad;
 
@@ -40,6 +37,9 @@ internal sealed class UnloadableList<T>(object entity, string collection, bool f
         get => throw Refusal();
         set => throw Refusal();
     }
+
+    /// <summary>Whether this is the list a session put in that entity's field.</summary>
+    public bool BelongsTo(object other) => ReferenceEquals(entity, other);
 
     bool IPersistentCollection.IsLoadedBy(object session) => true;
 

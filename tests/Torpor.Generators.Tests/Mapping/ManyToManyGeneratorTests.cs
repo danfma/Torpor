@@ -95,6 +95,7 @@ public sealed class ManyToManyGeneratorTests
         await Assert.That(course).Contains("owning: true);");
         await Assert.That(tag).Contains("ManyToManyEdge.Inverse(typeof(");
         await Assert.That(tag).Contains("owning: false);");
+
         // The inverse side takes the table with the key columns swapped.
         await Assert
             .That(tag)
@@ -102,6 +103,7 @@ public sealed class ManyToManyGeneratorTests
                 "\"_tags\", global::Torpor.Sql.TableName.From(\"course_tags\"), "
                     + "global::Torpor.Sql.KeyColumns.Of(\"tag_id\"), global::Torpor.Sql.KeyColumns.Of(\"course_id\"))"
             );
+
         await Assert
             .That(string.Join('\n', run.Results[0].GeneratedSources.Select(s => s.SourceText)))
             .Contains("ManyToManyAssociation<global::Sample.Course, global::Sample.Tag> Tags =");
@@ -133,6 +135,7 @@ public sealed class ManyToManyGeneratorTests
     public async Task RunWithATenantOwnerDefaultsTheJoinTenantColumnToTheOwners()
     {
         const string tenant = "TenantId<System.Guid>(\"_tenant\").Column(\"tenant_id\");";
+
         var domain = Domain.Replace(
             "private long _id;",
             "private long _id; private System.Guid _tenant;"
@@ -144,9 +147,11 @@ public sealed class ManyToManyGeneratorTests
         );
 
         await Assert.That(Errors(run, output)).IsEmpty();
+
         await Assert
             .That(Generated(run, "CourseMapping.g.cs"))
             .Contains("tenantColumn: \"tenant_id\"");
+
         await Assert
             .That(Generated(run, "TagMapping.g.cs"))
             .Contains("tenantColumn: \"tenant_id\"");
@@ -379,11 +384,80 @@ public sealed class ManyToManyGeneratorTests
             )
         );
 
-        await Assert.That(Ids(run)).IsNotEmpty();
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0008"], CollectionOrdering.Any);
         await Assert.That(Ids(run)).DoesNotContain("CS8785");
+
         await Assert
             .That(run.Results[0].GeneratedSources.Any(s => s.HintName == "CourseMapping.g.cs"))
             .IsFalse();
+    }
+
+    [Test]
+    [Arguments("ManyToMany<Label>(\"_tags\").Table(\"t\").Key(\"a\").ManyToMany(\"b\");")]
+    [Arguments("Bag<string>(\"_tags\").Table(\"t\").Key(\"a\").Element(e => e.Column(\"tag\"));")]
+    public async Task RunWithASubclassMemberNamedAsARootCollectionReportsTORP0008(string collection)
+    {
+        var domain = """
+            using System.Collections.Generic;
+
+            namespace Sample;
+
+            public class Entry
+            {
+                private long _id;
+                private IList<{{member}}> _tags;
+            }
+
+            public sealed class Note : Entry
+            {
+                private int Tags;
+            }
+
+            public sealed class Label { private long _id; }
+            """.Replace(
+            "{{member}}",
+            collection.StartsWith("Bag", StringComparison.Ordinal) ? "string" : "Label"
+        );
+
+        var mappings = $$"""
+            using Torpor.Mapping;
+
+            namespace Sample;
+
+            internal sealed class EntryMapping : ClassMapping<Entry>
+            {
+                public EntryMapping()
+                {
+                    Table("entries");
+                    Id<long>("_id").Column("id");
+                    Discriminator<int>("kind");
+                    DiscriminatorValue(1);
+                    {{collection}}
+                }
+            }
+
+            internal sealed class NoteMapping : SubclassMapping<Note>
+            {
+                public NoteMapping()
+                {
+                    DiscriminatorValue(2);
+                    Field<int>("Tags").Column("note_tags");
+                }
+            }
+
+            internal sealed class LabelMapping : ClassMapping<Label>
+            {
+                public LabelMapping()
+                {
+                    Table("labels");
+                    Id<long>("_id").Column("id");
+                }
+            }
+            """;
+
+        var (run, _) = RunRaw(domain, mappings);
+
+        await Assert.That(Ids(run)).Contains("TORP0008");
     }
 
     [Test]
@@ -408,6 +482,7 @@ public sealed class ManyToManyGeneratorTests
             "public sealed class Tag\n{",
             "public sealed class Tag\n{\n    private System.Guid _tenant;"
         );
+
         const string tenant = "TenantId<System.Guid>(\"_tenant\").Column(\"tenant_id\");";
 
         var (owning, _) = RunRaw(domain, Mappings(Tags, tagExtra: tenant));
@@ -431,6 +506,7 @@ public sealed class ManyToManyGeneratorTests
     public async Task RunWithATenantColumnNamedAsAKeyColumnReportsTORP0181()
     {
         const string tenant = "TenantId<System.Guid>(\"_tenant\").Column(\"tenant_id\");";
+
         var domain = Domain.Replace(
             "private long _id;",
             "private long _id; private System.Guid _tenant;"
@@ -481,7 +557,9 @@ public sealed class ManyToManyGeneratorTests
             Domain,
             Mappings(Tags, Courses)
         );
+
         var driver = GeneratorHarness.Driver().RunGenerators(compilation);
+
         var edited = compilation.AddSyntaxTrees(
             CSharpSyntaxTree.ParseText(
                 "namespace Sample; public sealed class Unrelated { }",

@@ -169,8 +169,27 @@ internal static class JoinColumnRules
             );
         }
 
-        var ownerType = TypeOf(map.Identity.Columns[match]);
-        var targetType = TypeOf(target.IdColumns[leaf]);
+        return SameType(
+            mappings,
+            index,
+            collection,
+            column,
+            map.Identity.Columns[match],
+            target.IdColumns[leaf]
+        );
+    }
+
+    private static bool SameType(
+        ManyToManyResolution mappings,
+        int index,
+        ManyToManyMap collection,
+        string column,
+        MappedColumn ownerLeaf,
+        MappedColumn targetLeaf
+    )
+    {
+        var ownerType = TypeOf(ownerLeaf);
+        var targetType = TypeOf(targetLeaf);
 
         if (ownerType == targetType)
         {

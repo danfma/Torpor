@@ -31,6 +31,7 @@ public sealed class ManyToManySessionTests
             .That(() => article.Labels.Count)
             .Throws<NotSupportedException>()
             .WithMessageContaining("_labels");
+
         await Assert.That(() => label.Articles.ToList()).Throws<NotSupportedException>();
         await Assert.That(() => article.Labels.Add(new Label(2))).Throws<NotSupportedException>();
         await Assert.That(LazyCollections.IsInitialized(article.Labels)).IsFalse();
@@ -47,6 +48,7 @@ public sealed class ManyToManySessionTests
             .That(() => session.Initialize(article.Labels))
             .Throws<NotSupportedException>()
             .WithMessageContaining(Refusal);
+
         await Assert
             .That(() => session.Initialize(article, ArticleAssociations.Labels))
             .Throws<NotSupportedException>()
@@ -63,6 +65,7 @@ public sealed class ManyToManySessionTests
         await Assert
             .That(async () => await session.InitializeAsync(article.Labels))
             .Throws<NotSupportedException>();
+
         await Assert
             .That(async () => await session.InitializeAsync(article, ArticleAssociations.Labels))
             .Throws<NotSupportedException>();
@@ -79,6 +82,7 @@ public sealed class ManyToManySessionTests
             .That(() => session.Query<Article>().Fetch(ArticleAssociations.Labels).List())
             .Throws<NotSupportedException>()
             .WithMessageContaining(Refusal);
+
         await Assert.That(driver.ReaderCalls).IsEqualTo(0);
     }
 
@@ -98,6 +102,7 @@ public sealed class ManyToManySessionTests
             .That(() => session.Flush())
             .Throws<NotSupportedException>()
             .WithMessageContaining(Refusal);
+
         await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
     }
 
@@ -173,6 +178,7 @@ public sealed class ManyToManySessionTests
             .That(() => session.Query<Article>().Fetch(ArticleAssociations.Labels).List())
             .Throws<NotSupportedException>()
             .WithMessageContaining(Refusal);
+
         await Assert.That(driver.ReaderCalls).IsEqualTo(0);
     }
 
@@ -205,6 +211,7 @@ public sealed class ManyToManySessionTests
             .That(() => session.Flush())
             .Throws<NotSupportedException>()
             .WithMessageContaining(Refusal);
+
         await Assert.That(() => session.IsDirty()).Throws<NotSupportedException>();
         await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
     }
@@ -221,6 +228,7 @@ public sealed class ManyToManySessionTests
             .That(() => session.Add(article))
             .Throws<NotSupportedException>()
             .WithMessageContaining(Refusal);
+
         await Assert.That(article.Labels.Count).IsEqualTo(1);
     }
 
@@ -249,6 +257,7 @@ public sealed class ManyToManySessionTests
             .That(() => session.Flush())
             .Throws<NotSupportedException>()
             .WithMessageContaining(Refusal);
+
         await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
     }
 

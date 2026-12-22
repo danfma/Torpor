@@ -70,6 +70,7 @@ internal static class MappedFields
             EquatableArray.From(resolved),
             entities
         );
+
         var fields = ImmutableHashSet.CreateBuilder<IFieldSymbol>(SymbolEqualityComparer.Default);
 
         for (var i = 0; i < reads.Count; i++)

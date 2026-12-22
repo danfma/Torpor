@@ -453,6 +453,7 @@ internal sealed class MappingReader
 
             case TorporNames.ManyToMany:
                 ReportRepeatedSettings(chain.Modifiers);
+
                 _manyToMany.Add(
                     new ManyToManyReader.Call(root.Call, root.Method),
                     [

@@ -8,6 +8,7 @@ internal sealed class ArticleMapping : ClassMapping<Article>
     {
         Table("articles");
         Id<int>("<Id>k__BackingField").Column("id");
+
         ManyToMany<Label>("_labels")
             .Table("article_labels")
             .Key("article_id")

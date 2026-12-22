@@ -96,6 +96,7 @@ internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap
     {
         code.Line();
         code.Line(GeneratedSyntax.FieldAccessorAttribute(collection.FieldName));
+
         code.Line(
             $"public static extern ref {CollectionFieldType.Qualified}<{Target}> {collection.Name}({owner.EntityType} entity);"
         );
