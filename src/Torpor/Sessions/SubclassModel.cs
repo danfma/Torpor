@@ -35,6 +35,21 @@ internal interface ISubtypeTrackerSource<in TRoot>
 }
 
 /// <summary>
+/// Allows <see cref="SubclassModel{TRoot, TSub}"/> to construct a
+/// <see cref="SubtypeUntrackedEntities{TRoot, TSub, TId}"/> without naming <c>TId</c> or using
+/// reflection.
+/// </summary>
+internal interface ISubtypeReaderSource<TRoot>
+    where TRoot : class
+{
+    UntrackedEntities CreateSubtypeReader<TSub>(
+        EntityStatements statements,
+        MultiTenancy.TenantIdentifier? tenant
+    )
+        where TSub : class, TRoot;
+}
+
+/// <summary>
 /// The compiled catalog model of a table-per-hierarchy subclass (ADR-0034, §4.1): reuses the exact
 /// root <see cref="EntityModel.Shape"/> instance so criteria and order validation keep passing
 /// <c>ReferenceEquals</c>, and creates <see cref="SubtypeTracker{TRoot, TSub, TId}"/> adapters over
@@ -96,14 +111,6 @@ internal abstract class SubclassModel : EntityModel
         throw new NotSupportedException(
             $"Subclass '{EntityName}' does not have a standalone stateless write source in this slice."
         );
-
-    public override UntrackedEntities CreateUntrackedEntities(
-        EntityStatements statements,
-        MultiTenancy.TenantIdentifier? tenant
-    ) =>
-        throw new NotSupportedException(
-            $"Subclass '{EntityName}' does not have a standalone untracked entity reader in this slice."
-        );
 }
 
 internal sealed class SubclassModel<TRoot, TSub>(
@@ -116,4 +123,9 @@ internal sealed class SubclassModel<TRoot, TSub>(
 {
     public override EntityTracker CreateSubtypeTracker(EntityTracker rootTracker) =>
         ((ISubtypeTrackerSource<TRoot>)RootModel).CreateSubtypeTracker<TSub>(rootTracker);
+
+    public override UntrackedEntities CreateUntrackedEntities(
+        EntityStatements statements,
+        MultiTenancy.TenantIdentifier? tenant
+    ) => ((ISubtypeReaderSource<TRoot>)RootModel).CreateSubtypeReader<TSub>(statements, tenant);
 }

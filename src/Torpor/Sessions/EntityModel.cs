@@ -195,7 +195,10 @@ internal abstract class EntityModel
 /// operations that need them (hydrate, capture, compare, bind) live on the tracker the model creates,
 /// which is closed over both, so the session reaches them with one virtual call per operation.
 /// </summary>
-internal abstract class EntityModel<TEntity, TId> : EntityModel, ISubtypeTrackerSource<TEntity>
+internal abstract class EntityModel<TEntity, TId>
+    : EntityModel,
+        ISubtypeTrackerSource<TEntity>,
+        ISubtypeReaderSource<TEntity>
     where TEntity : class
     where TId : notnull, IEquatable<TId>
 {
@@ -219,6 +222,16 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel, ISubtypeTracker
     public EntityTracker CreateSubtypeTracker<TSub>(EntityTracker rootTracker)
         where TSub : class, TEntity =>
         new SubtypeTracker<TEntity, TSub, TId>((EntityTracker<TEntity, TId>)rootTracker);
+
+    /// <inheritdoc />
+    public UntrackedEntities CreateSubtypeReader<TSub>(
+        EntityStatements statements,
+        MultiTenancy.TenantIdentifier? tenant
+    )
+        where TSub : class, TEntity =>
+        new SubtypeUntrackedEntities<TEntity, TSub, TId>(
+            CreateUntrackedEntities(statements, tenant)
+        );
 
     /// <inheritdoc />
     public abstract override EntityTracker<TEntity, TId> CreateTracker(

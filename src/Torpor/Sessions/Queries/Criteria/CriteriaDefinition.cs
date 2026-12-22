@@ -10,16 +10,17 @@ namespace Torpor.Sessions.Queries.Criteria;
 internal sealed class CriteriaDefinition<TEntity>
     where TEntity : class
 {
+    private readonly Source _source;
     private readonly Criterion<TEntity>? _predicate;
     private readonly Order<TEntity>[] _orders;
     private readonly int _skip;
     private readonly int? _take;
 
-    internal CriteriaDefinition(EntityShape shape)
-        : this(shape, null, [], 0, null, [], null, null) { }
+    internal CriteriaDefinition(EntityShape shape, DiscriminatorFilter? discriminator = null)
+        : this(new Source(shape, discriminator), null, [], 0, null, [], null, null) { }
 
     private CriteriaDefinition(
-        EntityShape shape,
+        Source source,
         Criterion<TEntity>? predicate,
         Order<TEntity>[] orders,
         int skip,
@@ -29,7 +30,7 @@ internal sealed class CriteriaDefinition<TEntity>
         bool? readOnly
     )
     {
-        Shape = shape;
+        _source = source;
         _predicate = predicate;
         _orders = orders;
         _skip = skip;
@@ -37,11 +38,17 @@ internal sealed class CriteriaDefinition<TEntity>
         Fetches = fetches;
         RowLock = rowLock;
         ReadOnly = readOnly;
-        Select = new SelectShape<TEntity>(shape, orders, skip, take, rowLock);
-        Count = new CountShape(shape);
+        Select = new SelectShape<TEntity>(source.Shape, orders, skip, take, rowLock);
+        Count = new CountShape(source.Shape);
     }
 
-    internal EntityShape Shape { get; }
+    internal EntityShape Shape => _source.Shape;
+
+    /// <summary>
+    /// Gets the filter that keeps the rows of a table-per-hierarchy subclass (ADR-0034, Section 5);
+    /// <see langword="null"/> for a criteria that reads every row of its table.
+    /// </summary>
+    internal DiscriminatorFilter? Discriminator => _source.Discriminator;
 
     internal CriteriaCommandShape Select { get; }
 
@@ -69,7 +76,7 @@ internal sealed class CriteriaDefinition<TEntity>
         criterion.Validate(Shape);
 
         return new(
-            Shape,
+            _source,
             _predicate is null ? criterion : Restrictions.And(_predicate, criterion),
             _orders,
             _skip,
@@ -85,7 +92,7 @@ internal sealed class CriteriaDefinition<TEntity>
         ArgumentNullException.ThrowIfNull(order);
         order.Validate(Shape);
         return new(
-            Shape,
+            _source,
             _predicate,
             [.. _orders, order],
             _skip,
@@ -99,13 +106,13 @@ internal sealed class CriteriaDefinition<TEntity>
     internal CriteriaDefinition<TEntity> Skip(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        return new(Shape, _predicate, _orders, count, _take, Fetches, RowLock, ReadOnly);
+        return new(_source, _predicate, _orders, count, _take, Fetches, RowLock, ReadOnly);
     }
 
     internal CriteriaDefinition<TEntity> Take(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        return new(Shape, _predicate, _orders, _skip, count, Fetches, RowLock, ReadOnly);
+        return new(_source, _predicate, _orders, _skip, count, Fetches, RowLock, ReadOnly);
     }
 
     /// <summary>Adds a validated fetch; an association fetched already is one fetch.</summary>
@@ -120,7 +127,7 @@ internal sealed class CriteriaDefinition<TEntity>
         }
 
         return new(
-            Shape,
+            _source,
             _predicate,
             _orders,
             _skip,
@@ -133,14 +140,17 @@ internal sealed class CriteriaDefinition<TEntity>
 
     /// <summary>Replaces the lock of the select; <see langword="null"/> takes it away. The count never locks.</summary>
     internal CriteriaDefinition<TEntity> Lock(SqlRowLock? rowLock) =>
-        new(Shape, _predicate, _orders, _skip, _take, Fetches, rowLock, ReadOnly);
+        new(_source, _predicate, _orders, _skip, _take, Fetches, rowLock, ReadOnly);
 
     /// <summary>Replaces the mode the criteria reads its entities in. The count reads no entity.</summary>
     internal CriteriaDefinition<TEntity> SetReadOnly(bool readOnly) =>
-        new(Shape, _predicate, _orders, _skip, _take, Fetches, RowLock, readOnly);
+        new(_source, _predicate, _orders, _skip, _take, Fetches, RowLock, readOnly);
 
     internal string Render(CriteriaRenderContext context, CriteriaCommandShape shape) =>
         shape.Render(context, _predicate);
 
     internal void BindPredicate(ParameterSink sink) => _predicate?.Bind(sink);
+
+    /// <summary>What every definition of one criteria reads: the table and, for a subclass, its rows.</summary>
+    private readonly record struct Source(EntityShape Shape, DiscriminatorFilter? Discriminator);
 }

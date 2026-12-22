@@ -391,23 +391,13 @@ internal sealed class CompiledCatalog
     public EntityShape ShapeOf<TEntity>()
         where TEntity : class => EntityAt<TEntity>().Model.Shape;
 
-    /// <summary>Gets the shape a criteria query of <typeparamref name="TEntity"/> renders.</summary>
+    /// <summary>
+    /// Gets the filter that selects the rows of a table-per-hierarchy subclass; <see langword="null"/>
+    /// for an entity whose queries read every row of its table.
+    /// </summary>
     /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
-    /// <exception cref="NotSupportedException">The entity is a table-per-hierarchy subclass.</exception>
-    public EntityShape QueryShapeOf<TEntity>()
-        where TEntity : class
-    {
-        // ADR-0034: a subclass query has no discriminator filter yet, so it would read and count the
-        // rows of its siblings. Slice 4 adds the filter and deletes this refusal.
-        if (TryGetSubclass(EntitySlot<TEntity>.Index, out var subclass))
-        {
-            throw new NotSupportedException(
-                $"Criteria queries over the subclass '{subclass.EntityName}' are not supported yet: query its root '{subclass.RootModel.EntityName}' instead."
-            );
-        }
-
-        return ShapeOf<TEntity>();
-    }
+    public DiscriminatorFilter? DiscriminatorFilterOf<TEntity>()
+        where TEntity : class => (EntityAt<TEntity>().Model as SubclassModel)?.DiscriminatorFilter;
 
     /// <summary>Queries tenant membership through the compiled mapping, without creating a tracker.</summary>
     /// <remarks>

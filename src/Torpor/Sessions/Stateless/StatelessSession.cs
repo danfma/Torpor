@@ -199,7 +199,7 @@ internal sealed class StatelessSession
                 Readers,
                 TenantIdentifier
             ),
-            new(_catalog.ShapeOf<TEntity>())
+            new(_catalog.ShapeOf<TEntity>(), _catalog.DiscriminatorFilterOf<TEntity>())
         );
     }
 

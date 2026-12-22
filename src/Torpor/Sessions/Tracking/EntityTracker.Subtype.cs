@@ -181,7 +181,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (_entries.TryFindIndex(id, out var index))
         {
-            var typed = RequireSubtype<TSub>(_entries.EntityAt(index), id);
+            var typed = RequireSubtypeRow<TSub, TColumns>(index, id, reader, columns, mode);
 
             Hit(index, reader, columns, refresh, mode);
             added = false;
@@ -251,7 +251,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (_entries.TryFindIndex(id, out var index))
         {
-            var typed = RequireSubtype<TSub>(_entries.EntityAt(index), id);
+            var typed = RequireSubtypeRow<TSub, TColumns>(index, id, reader, columns, mode);
 
             Hit(index, reader, columns, refresh, mode);
             added = false;
@@ -260,6 +260,35 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         }
 
         return StageAs<TSub, TColumns>(staged, reader, columns, id, mode.Tracking, out added);
+    }
+
+    /// <summary>
+    /// The tracked entity a row of a subtype query hit, after its class and the row's discriminator
+    /// were checked, so a row of another class changes nothing (ADR-0034, Section 4.2). An entry
+    /// that is not written yet has no row of its own to disagree with, and a hit that promotes
+    /// leaves the row to the promotion, which refuses a foreign tenant first.
+    /// </summary>
+    private TSub RequireSubtypeRow<TSub, TColumns>(
+        int index,
+        TId id,
+        DbDataReader reader,
+        TColumns columns,
+        ReadMode mode
+    )
+        where TSub : class, TEntity
+        where TColumns : struct, IColumnMap
+    {
+        var typed = RequireSubtype<TSub>(_entries.EntityAt(index), id);
+
+        if (
+            !Promotes(index, mode)
+            && _entries.StateAt(index) is EntryState.Loaded or EntryState.Removed
+        )
+        {
+            VerifyRowTypeTag(index, id, reader, columns);
+        }
+
+        return typed;
     }
 
     private TSub? TrackedAs<TSub>(int index, TId id, ReadMode mode)
@@ -310,8 +339,10 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         if (staged.TryFind(id, out var duplicate))
         {
             added = false;
+            var kept = RequireSubtype<TSub>(duplicate, id);
+            VerifyRowClass(duplicate, id, reader, columns);
 
-            return RequireSubtype<TSub>(duplicate, id);
+            return kept;
         }
 
         var typed = HydrateAs<TSub, TColumns>(reader, columns, id);
@@ -353,10 +384,16 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         DbDataReader reader,
         TColumns columns
     )
-        where TColumns : struct, IColumnMap
-    {
-        var existing = _entries.EntityAt(index);
+        where TColumns : struct, IColumnMap =>
+        VerifyRowClass(_entries.EntityAt(index), id, reader, columns);
 
+    private static void VerifyRowClass<TColumns>(
+        TEntity existing,
+        TId id,
+        DbDataReader reader,
+        TColumns columns
+    )
+        where TColumns : struct, IColumnMap =>
         TPersistence.VerifyTypeTag(
             reader,
             columns,
@@ -364,7 +401,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             TPersistence.TypeTagOf(existing),
             existing.GetType()
         );
-    }
 
     private static TSub RequireSubtype<TSub>(TEntity entity, TId id)
         where TSub : class, TEntity =>
