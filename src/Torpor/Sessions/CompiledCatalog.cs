@@ -5,6 +5,7 @@ using Torpor.Mapping;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -391,13 +392,10 @@ internal sealed class CompiledCatalog
     public EntityShape ShapeOf<TEntity>()
         where TEntity : class => EntityAt<TEntity>().Model.Shape;
 
-    /// <summary>
-    /// Gets the filter that selects the rows of a table-per-hierarchy subclass; <see langword="null"/>
-    /// for an entity whose queries read every row of its table.
-    /// </summary>
+    /// <summary>Gets what the criteria queries of an entity read.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
-    public DiscriminatorFilter? DiscriminatorFilterOf<TEntity>()
-        where TEntity : class => (EntityAt<TEntity>().Model as SubclassModel)?.DiscriminatorFilter;
+    public CriteriaSource CriteriaSourceOf<TEntity>()
+        where TEntity : class => EntityAt<TEntity>().CriteriaSource;
 
     /// <summary>Queries tenant membership through the compiled mapping, without creating a tracker.</summary>
     /// <remarks>

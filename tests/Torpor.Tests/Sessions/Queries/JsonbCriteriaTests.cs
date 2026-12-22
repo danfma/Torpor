@@ -835,7 +835,11 @@ public sealed partial class JsonbCriteriaTests
         );
 
         var rendered = tenantQuery.Render(
-            new(PostgreSqlDialect.Instance, PlaceholderStyle.Positional, TenantShape),
+            new(
+                PostgreSqlDialect.Instance,
+                PlaceholderStyle.Positional,
+                new CriteriaSource(TenantShape)
+            ),
             tenantQuery.Select
         );
 

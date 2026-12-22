@@ -261,8 +261,7 @@ public sealed class TphCriteriaTests
             new(
                 Torpor.Sql.Dialects.PostgreSqlDialect.Instance,
                 world.Binder.Placeholders,
-                discriminatorShape: PaymentPersistence.Shape,
-                discriminator: filter
+                new CriteriaSource(PaymentPersistence.Shape, filter)
             );
 
         await Assert.That(Context(cards).Equals(Context(wires))).IsFalse();

@@ -682,6 +682,11 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
     `AddEntityWrongSubtypeRowThrowsWrongClassWhenWarm`). It never silently drops rows.
   - `<RootStem>Columns.All()` / `All(alias)` and `<SubStem>Columns.All()` / `All(alias)` emit
     the full root shape column list in v1 (see Question 9).
+- **Cost of the check on a tracked hit:** a subtype query or native subtype query that finds its
+  row already tracked reads that row's discriminator before anything changes (§4.2). A `string`
+  discriminator allocates one string per such row; root and flat queries read nothing extra. A hit
+  that promotes a read-only entry leaves the check to the promotion, so a foreign tenant is
+  refused before a wrong class.
 - **`IStatelessSession.Query<T>()` and `AddEntity<T>()`:** apply the exact same parameterized
   discriminator filter, subtype check, and hydration switch through `UntrackedRows`.
 

@@ -9,20 +9,15 @@ namespace Torpor.Sessions.Queries.Criteria;
 internal readonly struct CriteriaRenderContext(
     ISqlDialect dialect,
     PlaceholderStyle placeholders,
-    EntityShape? tenantShape = null,
-    EntityShape? discriminatorShape = null,
-    DiscriminatorFilter? discriminator = null
+    CriteriaSource? restriction = null
 ) : IEquatable<CriteriaRenderContext>
 {
     internal ISqlDialect Dialect { get; } = dialect;
 
     internal PlaceholderStyle Placeholders { get; } = placeholders;
 
-    internal EntityShape? TenantShape { get; } = tenantShape;
-
-    internal EntityShape? DiscriminatorShape { get; } = discriminatorShape;
-
-    internal DiscriminatorFilter? Discriminator { get; } = discriminator;
+    /// <summary>Gets the source whose own predicates the statement adds, if it has any.</summary>
+    internal CriteriaSource? Restriction { get; } = restriction;
 
     /// <summary>
     /// The predicate of the statement: the criteria's own, then the discriminator, then the tenant
@@ -34,24 +29,16 @@ internal readonly struct CriteriaRenderContext(
     public bool Equals(CriteriaRenderContext other) =>
         ReferenceEquals(Dialect, other.Dialect)
         && Placeholders == other.Placeholders
-        && ReferenceEquals(TenantShape, other.TenantShape)
-        && ReferenceEquals(DiscriminatorShape, other.DiscriminatorShape)
-        && Equals(Discriminator, other.Discriminator);
+        && Equals(Restriction, other.Restriction);
 
     public override bool Equals(object? obj) => obj is CriteriaRenderContext other && Equals(other);
 
     public override int GetHashCode() =>
-        HashCode.Combine(
-            RuntimeHelpers.GetHashCode(Dialect),
-            Placeholders,
-            TenantShape,
-            DiscriminatorShape,
-            Discriminator
-        );
+        HashCode.Combine(RuntimeHelpers.GetHashCode(Dialect), Placeholders, Restriction);
 
     private SqlExpression? AndDiscriminator(SqlExpression? predicate, ref int parameter)
     {
-        if (Discriminator is not { } filter || DiscriminatorShape is not { } shape)
+        if (Restriction is not { Discriminator: { } filter, Shape: var shape })
         {
             return predicate;
         }
@@ -68,7 +55,7 @@ internal readonly struct CriteriaRenderContext(
 
     private SqlExpression? AndTenant(SqlExpression? predicate, ref int parameter)
     {
-        if (TenantShape is not { } shape)
+        if (Restriction is not { Shape: { IsTenantScoped: true } shape })
         {
             return predicate;
         }

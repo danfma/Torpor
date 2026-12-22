@@ -10,17 +10,20 @@ namespace Torpor.Sessions.Queries.Criteria;
 internal sealed class CriteriaDefinition<TEntity>
     where TEntity : class
 {
-    private readonly Source _source;
+    private readonly CriteriaSource _source;
     private readonly Criterion<TEntity>? _predicate;
     private readonly Order<TEntity>[] _orders;
     private readonly int _skip;
     private readonly int? _take;
 
-    internal CriteriaDefinition(EntityShape shape, DiscriminatorFilter? discriminator = null)
-        : this(new Source(shape, discriminator), null, [], 0, null, [], null, null) { }
+    internal CriteriaDefinition(EntityShape shape)
+        : this(new CriteriaSource(shape)) { }
+
+    internal CriteriaDefinition(CriteriaSource source)
+        : this(source, null, [], 0, null, [], null, null) { }
 
     private CriteriaDefinition(
-        Source source,
+        CriteriaSource source,
         Criterion<TEntity>? predicate,
         Order<TEntity>[] orders,
         int skip,
@@ -44,11 +47,7 @@ internal sealed class CriteriaDefinition<TEntity>
 
     internal EntityShape Shape => _source.Shape;
 
-    /// <summary>
-    /// Gets the filter that keeps the rows of a table-per-hierarchy subclass (ADR-0034, Section 5);
-    /// <see langword="null"/> for a criteria that reads every row of its table.
-    /// </summary>
-    internal DiscriminatorFilter? Discriminator => _source.Discriminator;
+    internal CriteriaSource Source => _source;
 
     internal CriteriaCommandShape Select { get; }
 
@@ -150,7 +149,4 @@ internal sealed class CriteriaDefinition<TEntity>
         shape.Render(context, _predicate);
 
     internal void BindPredicate(ParameterSink sink) => _predicate?.Bind(sink);
-
-    /// <summary>What every definition of one criteria reads: the table and, for a subclass, its rows.</summary>
-    private readonly record struct Source(EntityShape Shape, DiscriminatorFilter? Discriminator);
 }

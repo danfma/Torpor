@@ -222,11 +222,19 @@ public sealed class TenantCriteriaTests
             definition.Select
         );
         var filtered = definition.Render(
-            new(PostgreSqlDialect.Instance, Torpor.Sql.PlaceholderStyle.Positional, shape),
+            new(
+                PostgreSqlDialect.Instance,
+                Torpor.Sql.PlaceholderStyle.Positional,
+                new CriteriaSource(shape)
+            ),
             definition.Select
         );
         var reused = definition.Render(
-            new(PostgreSqlDialect.Instance, Torpor.Sql.PlaceholderStyle.Positional, shape),
+            new(
+                PostgreSqlDialect.Instance,
+                Torpor.Sql.PlaceholderStyle.Positional,
+                new CriteriaSource(shape)
+            ),
             definition.Select
         );
 
@@ -236,7 +244,11 @@ public sealed class TenantCriteriaTests
         await Assert
             .That(
                 definition.Render(
-                    new(PostgreSqlDialect.Instance, Torpor.Sql.PlaceholderStyle.Named, shape),
+                    new(
+                        PostgreSqlDialect.Instance,
+                        Torpor.Sql.PlaceholderStyle.Named,
+                        new CriteriaSource(shape)
+                    ),
                     definition.Select
                 )
             )
