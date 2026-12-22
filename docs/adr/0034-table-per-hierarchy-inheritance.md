@@ -588,9 +588,10 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   criteria; `AddEntity<TSub>()` over native SQL works.
 - `EntityStatements.FullUpdate` and `ColumnArrayFullUpdate` throw for a hierarchy, which has
   only the per-`TypeTag` statements.
-- A generated persistence gets column arrays only once the generator emits
-  `SupportsUpdateSlicesFor` and `BindUpdateSlicesFor`; until then its hierarchy updates take the
-  fallback. Slice 6 is verified with hand-written persistences.
+- The generator emits `SupportsUpdateSlicesFor` and `BindUpdateSlicesFor` for each concrete type
+  whose columns can be bound as arrays, so a generated hierarchy updates as a hand-written one
+  does. The PostgreSQL scenarios of Slice 6 use hand-written persistences; the generated one is
+  covered against a scripted database.
 
 ### 4. Session identity map and associations
 
@@ -716,7 +717,8 @@ Not built here: the generator emit (Slice 5's other half, with `TORP0037` and `T
 > **Until Slice 4:** a subclass query has no discriminator filter, so `Query<TSub>()` of any
 > subclass throws `NotSupportedException` naming the subtype. Query the root instead. On a
 > stateful session the refusal is `CompiledCatalog.QueryShapeOf<TEntity>`, which Slice 4 deletes;
-> a stateless session does not read subtypes yet.
+> the criteria of a stateless session refuse a subclass too, though its `Get`, `Refresh` and
+> `AddEntity<TSub>()` read one.
 
 - **`Query<TRoot>()`:** emits `SELECT <all shape columns> FROM payments` with no discriminator
   predicate (plus tenant predicate if scoped). Uses `<RootStem>Columns`.

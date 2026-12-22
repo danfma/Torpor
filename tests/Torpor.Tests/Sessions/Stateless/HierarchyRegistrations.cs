@@ -19,6 +19,10 @@ internal static class HierarchyRegistrations
         catalog.Add<AccountPersistence, Account, Guid, AccountSnapshot>();
         catalog.AddSubclass<Account, SavingsAccount>();
         catalog.AddSubclass<Account, CheckingAccount>();
+        catalog.Add<FreightPersistence, Freight, Guid, FreightSnapshot>();
+        catalog.AddSubclass<Freight, AirFreight>();
+        catalog.AddSubclass<Freight, CarriedFreight>();
+        catalog.AddSubclass<Freight, SeaFreight>();
     }
 
     public static void AddTenantScopedTo(MappingCatalog catalog)
