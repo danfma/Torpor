@@ -1,6 +1,6 @@
 #!/bin/sh
-# Refreshes the local Trail code map (.trail/cache) after git changed the working tree. Called by the
-# post-checkout, post-merge and post-rewrite hooks. Trail is optional: without it this does nothing,
+# Refreshes the local Trail code map (.trail/cache) after git changed the working tree. Called by
+# the post-checkout, post-merge and post-rewrite hooks. Trail is optional: without it this does nothing,
 # and a failed refresh only warns, so it never fails the git command. HUSKY=0 skips it.
 if [ "${HUSKY:-}" = "0" ] || [ "${HUSKY:-}" = "false" ] || [ "${CI:-}" = "true" ]; then
   exit 0
