@@ -635,6 +635,12 @@ it differs from the text above as follows:
 - An evicted or deleted entity is removed from the unloaded collections of each of its base types,
   matched by its runtime type rather than by the tracker that reports it.
 
+- The tracker calls the generic members of `TPersistence` (`Hydrate`, `Refresh`, `RefreshVersion`,
+  `MatchesRowVersion`, `VerifyTypeTag`) only from non-generic methods, one per column map
+  (`EntityTracker.Rows.cs`), for flat entities too. Called from the materializing methods, which are
+  generic virtual, a persistence that is itself a generic class resolved to a null code pointer
+  under Native AOT and ended the process with a segmentation fault.
+
 Not built here: the discriminator parameters of a stateless `Fetch` of a `OneToMany<TSub>`, which
 `StatelessCollectionSource` must bind once `IStatelessSession` reads a subtype (Slice 6); the generator emit (Slice 5's other half, with `TORP0037` and `TORP0159`) and the
 per-`TypeTag` `StatelessWritesOfEntity.RefuseInsert` (Slice 6).
