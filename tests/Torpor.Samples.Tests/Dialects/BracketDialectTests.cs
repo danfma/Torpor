@@ -128,6 +128,37 @@ public sealed class BracketDialectTests
             .IsEqualTo("select [line] from [order_lines] where [order_id]=@p0 for update");
     }
 
+    [Test]
+    public async Task RendersAJoinSelectWithBracketQuoting()
+    {
+        var select = JoinSelectStatement.From(
+            TableAlias.Of(TableName.From("catalog", "tags"), "t"),
+            [
+                QualifiedColumnReference.Of("t", "id"),
+                AliasedColumn.Of(QualifiedColumnReference.Of("j", "course_id"), "__torpor_owner_0"),
+            ],
+            [
+                InnerJoinClause.Of(
+                    TableAlias.Of(TableName.From("catalog", "course]tags"), "j"),
+                    Equality.Of(
+                        QualifiedColumnReference.Of("j", "tag_id"),
+                        QualifiedColumnReference.Of("t", "id")
+                    )
+                ),
+            ],
+            Equality.Of(QualifiedColumnReference.Of("j", "course_id"), ParameterReference.At(0))
+        );
+
+        await Assert
+            .That(Rendered(select))
+            .IsEqualTo(
+                "select [t].[id],[j].[course_id] as [__torpor_owner_0] "
+                    + "from [catalog].[tags] as [t] "
+                    + "inner join [catalog].[course]]tags] as [j] on [j].[tag_id]=[t].[id] "
+                    + "where [j].[course_id]=@p0"
+            );
+    }
+
     private static string Rendered(SqlStatement statement)
     {
         var writer = new SqlTextWriter(Dialect, PlaceholderStyle.Named);

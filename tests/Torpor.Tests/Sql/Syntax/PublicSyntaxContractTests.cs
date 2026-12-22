@@ -20,13 +20,14 @@ public sealed class PublicSyntaxContractTests
         .OrderBy(type => type.Name, StringComparer.Ordinal)
         .ToArray();
 
-    /// <summary>The four bases a node derives from: statements, expressions, sort keys and row locks.</summary>
+    /// <summary>The five bases a node derives from: statements, expressions, sort keys, row locks, and clauses.</summary>
     private static readonly Type[] NodeBases =
     [
         typeof(SqlStatement),
         typeof(SqlExpression),
         typeof(SqlOrder),
         typeof(SqlRowLock),
+        typeof(SqlClause),
     ];
 
     /// <summary>
@@ -164,12 +165,12 @@ public sealed class PublicSyntaxContractTests
         await Assert
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
-                "AddEnumCheckConstraintStatement, AscendingJsonOrder, AscendingOrder, Assignment, ColumnArrayUpdateColumn, ColumnArrayUpdateStatement, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
+                "AddEnumCheckConstraintStatement, AliasedColumn, AscendingJsonOrder, AscendingOrder, Assignment, ColumnArrayUpdateColumn, ColumnArrayUpdateStatement, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
                     + "DeleteStatement, DescendingJsonOrder, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
-                    + "IColumnArrayUpdateDialect, IJsonSqlDialect, ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, "
-                    + "JsonContains, JsonHasAllKeys, JsonHasAnyKey, JsonHasKey, JsonPathExtract, JsonScalarType, LessThan, "
-                    + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, "
-                    + "SelectStatement, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, TextEnumCheck, UpdateLock, "
+                    + "IColumnArrayUpdateDialect, IJsonSqlDialect, ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InnerJoinClause, InsertStatement, IsNotNull, IsNull, "
+                    + "JoinSelectStatement, JsonContains, JsonHasAllKeys, JsonHasAnyKey, JsonHasKey, JsonPathExtract, JsonScalarType, LessThan, "
+                    + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, QualifiedColumnReference, "
+                    + "SelectStatement, SqlClause, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, TableAlias, TextEnumCheck, UpdateLock, "
                     + "UpdateLockNoWait, UpdateStatement"
             );
     }
@@ -256,6 +257,7 @@ public sealed class PublicSyntaxContractTests
         var expected = PublicMembers
             .Concat(CriteriaMembers())
             .Concat(JsonMembers())
+            .Concat(JoinMembers())
             .Order(StringComparer.Ordinal);
 
         await Assert
@@ -428,5 +430,43 @@ public sealed class PublicSyntaxContractTests
         {
             yield return $"JsonScalarType.field JsonScalarType {name}";
         }
+    }
+
+    private static System.Collections.Generic.IEnumerable<string> JoinMembers()
+    {
+        var nodes = (string[])
+            [
+                "AliasedColumn",
+                "InnerJoinClause",
+                "JoinSelectStatement",
+                "QualifiedColumnReference",
+                "TableAlias",
+            ];
+
+        foreach (var node in nodes)
+        {
+            yield return $"{node}.override Void Accept(SqlTextWriter)";
+            yield return $"ISqlDialect.abstract Void Write({node}, SqlTextWriter)";
+            yield return $"PostgreSqlDialect.Void Write({node}, SqlTextWriter)";
+        }
+
+        yield return "SqlClause.abstract Void Accept(SqlTextWriter)";
+        yield return "AliasedColumn.SqlExpression Expression { get; }";
+        yield return "AliasedColumn.String Alias { get; }";
+        yield return "AliasedColumn.static AliasedColumn Of(SqlExpression, String)";
+        yield return "InnerJoinClause.SqlExpression On { get; }";
+        yield return "InnerJoinClause.TableAlias Table { get; }";
+        yield return "InnerJoinClause.static InnerJoinClause Of(TableAlias, SqlExpression)";
+        yield return "JoinSelectStatement.ReadOnlySpan<InnerJoinClause> Joins { get; }";
+        yield return "JoinSelectStatement.ReadOnlySpan<SqlExpression> Columns { get; }";
+        yield return "JoinSelectStatement.SqlExpression? Where { get; }";
+        yield return "JoinSelectStatement.TableAlias Table { get; }";
+        yield return "JoinSelectStatement.static JoinSelectStatement From(TableAlias, ReadOnlySpan<SqlExpression>, ReadOnlySpan<InnerJoinClause>, SqlExpression?)";
+        yield return "QualifiedColumnReference.String Alias { get; }";
+        yield return "QualifiedColumnReference.String Name { get; }";
+        yield return "QualifiedColumnReference.static QualifiedColumnReference Of(String, String)";
+        yield return "TableAlias.String Alias { get; }";
+        yield return "TableAlias.TableName Table { get; }";
+        yield return "TableAlias.static TableAlias Of(TableName, String)";
     }
 }
