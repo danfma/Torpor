@@ -319,7 +319,7 @@ public sealed class JsonbMappingTests
     }
 
     [Test]
-    public async Task NoCriteriaDescriptorIsEmittedForADocument()
+    public async Task TypedCriteriaDescriptorsAreEmittedForDocuments()
     {
         var (run, _) = Run(With(AllKinds));
 
@@ -330,9 +330,11 @@ public sealed class JsonbMappingTests
             .ToString();
 
         await Assert.That(columns).Contains("Name");
-        await Assert.That(columns).DoesNotContain("Preferences");
-        await Assert.That(columns).DoesNotContain("Draft");
-        await Assert.That(columns).DoesNotContain("LastPin");
+        await Assert.That(columns).Contains("Settings_Shop_PreferencesJsonColumn Settings");
+        await Assert.That(columns).Contains("Preferences_Shop_PreferencesJsonColumn Preferences");
+        await Assert.That(columns).Contains("Draft_Shop_PreferencesJsonColumn Draft");
+        await Assert.That(columns).Contains("Pin_Shop_PinJsonColumn Pin");
+        await Assert.That(columns).Contains("LastPin_Shop_PinJsonColumn LastPin");
     }
 
     [Test]
@@ -365,7 +367,13 @@ public sealed class JsonbMappingTests
             With("Field<Preferences>(\"_preferences\").AsJsonb(Documents.Preferences);")
         );
 
-        await Assert.That(Ids(run)).IsEmpty();
+        await Assert
+            .That(
+                run.Diagnostics.Where(d => !d.Descriptor.CustomTags.Contains("NonBlocking"))
+                    .Select(d => d.Id)
+            )
+            .IsEmpty();
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0211"], CollectionOrdering.Matching);
         await Assert.That(Problems(output)).IsEmpty();
 
         await Assert

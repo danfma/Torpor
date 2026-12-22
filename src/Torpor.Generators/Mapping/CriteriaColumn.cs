@@ -12,15 +12,25 @@ internal sealed record CriteriaColumn(PhysicalColumn Source)
     public string ValueType => Column.CriteriaValueType;
 
     /// <summary>
-    /// A generated version cannot be bound as uint or ordered (ADR-0016, Decision 3), and a column
-    /// whose storage offers no comparison, a JSON document (ADR-0027, Decision 8), has no descriptor.
+    /// A generated version cannot be bound as uint or ordered (ADR-0016, Decision 3); a conversion
+    /// may also override the descriptor kind (for example <c>jsonb</c>, ADR-0037).
     /// </summary>
     public CriteriaDescriptor? Descriptor =>
-        Member.IsGeneratedVersion || !Column.AllowsCriteria ? null
-        : Column.ProviderIsText ? CriteriaDescriptor.TextColumn
-        : CriteriaDescriptor.Column;
+        Member.IsGeneratedVersion || !Column.AllowsCriteria
+            ? null
+            : Column.Conversion?.CriteriaDescriptor
+                ?? (
+                    Column.ProviderIsText
+                        ? CriteriaDescriptor.TextColumn
+                        : CriteriaDescriptor.Column
+                );
 
     public int Ordinal => Source.Ordinal;
+
+    public string? NonComparabilityReason(string criteriaType) =>
+        Member.IsGeneratedVersion
+            ? "it is a database-generated version (ADR-0016)"
+            : Column.Conversion?.NonComparabilityReason(criteriaType, Name);
 
     public static CriteriaColumn Of(PhysicalColumn physical) => new(physical);
 }

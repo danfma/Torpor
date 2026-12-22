@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using Torpor.Generators.Emission;
+using Torpor.Generators.Mapping.Documents;
 
 namespace Torpor.Generators.Mapping.Emission;
 
@@ -18,6 +20,8 @@ internal static class ColumnsEmitter
         }
 
         var visibility = map.CriteriaIsPublic ? "public" : "internal";
+        var usedClassNames = SeedUsedClassNames(map);
+        var jsonClasses = new List<Action<CodeWriter>>();
 
         code.Line("/// <summary>Generated typed physical columns.</summary>");
         code.Line(GeneratedSyntax.Attribute);
@@ -30,10 +34,19 @@ internal static class ColumnsEmitter
                 continue;
             }
 
+            if (
+                kind == CriteriaDescriptor.JsonColumn
+                && criteria.Column.Conversion is JsonbConversion jsonb
+            )
+            {
+                EmitJsonColumnField(code, map, criteria, jsonb, usedClassNames, jsonClasses);
+                continue;
+            }
+
             var column = criteria.Column;
 
             var descriptor =
-                $"global::Torpor.Sessions.Queries.Criteria.{DescriptorTypeOf(kind)}<{map.EntityType}, {criteria.ValueType}>";
+                $"{TorporRuntime.CriteriaNamespace}.{DescriptorTypeOf(kind)}<{map.EntityType}, {criteria.ValueType}>";
 
             var bind = column.BindValue(column.ToProviderValue("value"));
 
@@ -48,6 +61,11 @@ internal static class ColumnsEmitter
         WriteIdentifierEquality(code, map);
         WriteMappedNames(code, map);
 
+        foreach (var emitClass in jsonClasses)
+        {
+            emitClass(code);
+        }
+
         code.Line(
             $"private static TProvider {GeneratedCodeNames.ToProvider}<TConverter, TDomain, TProvider>(TDomain value)"
         );
@@ -56,11 +74,62 @@ internal static class ColumnsEmitter
         code.Line("    where TProvider : notnull");
 
         code.Line(
-            "    where TConverter : global::Torpor.Conversion.IValueConverter<TDomain, TProvider> => TConverter.ToProvider(value);"
+            $"    where TConverter : {TorporRuntime.ValueConverter}<TDomain, TProvider> => TConverter.ToProvider(value);"
         );
 
         code.Close();
         return code.ToString();
+    }
+
+    private static HashSet<string> SeedUsedClassNames(EntityMap map)
+    {
+        var used = new HashSet<string>(
+            GeneratedCodeNames.ReservedCriteriaNames(
+                map.TypeStem,
+                map.Identity.Kind == MemberKind.ComponentId
+            ),
+            StringComparer.Ordinal
+        );
+
+        foreach (var criteria in map.CriteriaColumns)
+        {
+            used.Add(criteria.Name);
+        }
+
+        return used;
+    }
+
+    private static void EmitJsonColumnField(
+        CodeWriter code,
+        EntityMap map,
+        CriteriaColumn criteria,
+        JsonbConversion jsonb,
+        HashSet<string> usedClassNames,
+        List<Action<CodeWriter>> jsonClasses
+    )
+    {
+        var schema = jsonb.Schema ?? JsonbSchema.Opaque(isDocumentPublic: true);
+        var shapeExpr = $"{map.PersistenceType}.CriteriaShape";
+        var metadataFactory = $"static () => {jsonb.Metadata}";
+        var column = criteria.Column;
+
+        var writer = new JsonDescriptorWriter(
+            map.EntityType,
+            jsonb.Document,
+            criteria.Name,
+            usedClassNames,
+            jsonClasses
+        );
+
+        var (typeName, initExpr) = writer.EmitRoot(
+            schema,
+            shapeExpr,
+            criteria.Ordinal,
+            metadataFactory
+        );
+
+        code.Line($"/// <summary>The {column.ColumnName} jsonb column.</summary>");
+        code.Line($"public static readonly {typeName} {criteria.Name} = {initExpr};");
     }
 
     /// <summary>The whole-key comparison of a composite identifier (ADR-0026, Decision 6).</summary>
@@ -71,10 +140,10 @@ internal static class ColumnsEmitter
             return;
         }
 
-        var criterion = $"global::Torpor.Sessions.Queries.Criteria.Criterion<{map.EntityType}>";
+        var criterion = $"{TorporRuntime.Criterion}<{map.EntityType}>";
 
         var factory =
-            $"global::Torpor.Sessions.Queries.Criteria.IdentifierCriteria.Eq<{map.EntityType}, {map.Identity.FieldType}, {map.QualifiedSnapshotType}, {map.QualifiedPersistenceType}>(id)";
+            $"{TorporRuntime.IdentifierCriteria}.Eq<{map.EntityType}, {map.Identity.FieldType}, {map.QualifiedSnapshotType}, {map.QualifiedPersistenceType}>(id)";
 
         code.Line(
             "/// <summary>Compares every column of the identifier with the key, in key order.</summary>"
@@ -91,7 +160,6 @@ internal static class ColumnsEmitter
     /// </summary>
     private static void WriteMappedNames(CodeWriter code, EntityMap map)
     {
-        var name = "global::Torpor.Sql.MappedName";
         var shape = $"{map.PersistenceType}.CriteriaShape";
 
         code.Line(
@@ -99,7 +167,7 @@ internal static class ColumnsEmitter
         );
 
         code.Line(
-            $"public static {name} {GeneratedCodeNames.MappedTable} => {name}.Table({shape});"
+            $"public static {TorporRuntime.MappedName} {GeneratedCodeNames.MappedTable} => {TorporRuntime.MappedName}.Table({shape});"
         );
 
         code.Line(
@@ -107,7 +175,7 @@ internal static class ColumnsEmitter
         );
 
         code.Line(
-            $"public static {name} {GeneratedCodeNames.MappedColumns}() => {name}.Columns({shape});"
+            $"public static {TorporRuntime.MappedName} {GeneratedCodeNames.MappedColumns}() => {TorporRuntime.MappedName}.Columns({shape});"
         );
 
         code.Line(
@@ -118,7 +186,7 @@ internal static class ColumnsEmitter
         );
 
         code.Line(
-            $"public static {name} {GeneratedCodeNames.MappedColumns}(string alias) => {name}.Columns({shape}, alias);"
+            $"public static {TorporRuntime.MappedName} {GeneratedCodeNames.MappedColumns}(string alias) => {TorporRuntime.MappedName}.Columns({shape}, alias);"
         );
     }
 

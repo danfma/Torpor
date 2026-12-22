@@ -1,6 +1,7 @@
 # ADR-0027: JSONB columns through System.Text.Json source generation
 
-- **Status:** Proposed; implemented with the recommended defaults (2026-12-11).
+- **Status:** Proposed; implemented with the recommended defaults (2026-12-11). Decision 8 amended
+  by [ADR-0037](0037-jsonb-criteria-queries.md) (2026-12-21).
 - **Date:** 2026-12-10, amended 2026-12-11 (ADR-0021 model) and 2026-12-21 (#97 UTF-8 snapshots)
 - **Amends:** ADR-0002 (column storage), ADR-0006 Decision 5 (registered conversions),
   and ADR-0025 (dirty checking). It builds on ADR-0021 Decision 2 (database-typed binding).
@@ -172,12 +173,11 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    native SQL holes read and bind through this registration: the entry reads with
    `GetString` and binds with the database type. Unmapped DTO document types have no
    inferred metadata and keep the existing "no conversion" failure.
-8. Emit no criteria descriptor for JSON columns. Existing `Column` would expose
-   ordering and other unsupported operations. Entity criteria may still filter
-   other columns and hydrate documents. Native SQL can express JSON operators and
-   bind documents through the registration. JSON operators and equality descriptors were
-   deferred by the owner (2026-12-11) to #106; until then they are not silently treated as
-   text comparisons.
+8. *(Amended by [ADR-0037](0037-jsonb-criteria-queries.md), 2026-12-21.)* Originally emitted no
+   criteria descriptor for JSON columns because existing `Column` would expose ordering and other
+   unsupported operations. ADR-0037 replaces this exclusion with generated nested typed `jsonb`
+   path, containment, existence, and ordering descriptors on `<Entity>Columns`, while keeping
+   signature queries limited to flat comparable columns (`TORP0082`).
 9. Diagnostics are TORP0120 and TORP0121. The coordinator originally reserved TORP0120–TORP0129 for
    this work so that branches developed in parallel do not collide (composite keys use
    TORP0110–TORP0119; main ended at TORP0107); this work uses only TORP0120 and TORP0121 and

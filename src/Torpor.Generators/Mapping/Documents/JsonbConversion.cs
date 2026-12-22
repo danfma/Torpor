@@ -4,15 +4,16 @@ using Torpor.Generators.Emission;
 namespace Torpor.Generators.Mapping.Documents;
 
 /// <summary>
-/// A column stored as a <c>jsonb</c> document through System.Text.Json metadata (ADR-0027): the
-/// metadata expression as generated code names it, the document type without its nullability and
-/// whether that type is a struct. The expression is read from syntax and never executed. The
-/// provider value is the serialized text, written with the database type <c>jsonb</c>; the snapshot
-/// keeps the serialized UTF-8 bytes instead of the document the entity holds a reference to; no
-/// criteria descriptor names the column; and the registry registers the document by its metadata.
+/// A column stored as a <c>jsonb</c> document through System.Text.Json metadata (ADR-0027) with an
+/// equatable compile-time wire schema for typed criteria descriptors (ADR-0037). The metadata
+/// expression is read from syntax and never executed.
 /// </summary>
-internal sealed record JsonbConversion(string Metadata, string Document, bool IsStruct)
-    : ColumnConversion(Metadata, Document, "string")
+internal sealed record JsonbConversion(
+    string Metadata,
+    string Document,
+    bool IsStruct,
+    JsonbSchema? Schema = null
+) : ColumnConversion(Metadata, Document, "string")
 {
     /// <summary>The runtime calls of a document column; only this conversion writes them.</summary>
     private const string JsonbDocuments = "global::Torpor.Conversion.JsonbDocuments";
@@ -21,7 +22,11 @@ internal sealed record JsonbConversion(string Metadata, string Document, bool Is
 
     public override DomainRegistration Registration => DomainRegistration.None;
 
-    public override bool AllowsCriteria => false;
+    public override bool AllowsCriteria => true;
+
+    public override CriteriaDescriptor? CriteriaDescriptor => Mapping.CriteriaDescriptor.JsonColumn;
+
+    public bool AllExposedTypesArePublic => Schema?.AllExposedTypesArePublic ?? true;
 
     /// <summary>
     /// Every document is read from text, so SQL NULL in a non-nullable member is refused naming the
@@ -33,6 +38,9 @@ internal sealed record JsonbConversion(string Metadata, string Document, bool Is
     public override string SnapshotType => JsonbSnapshotType;
 
     public override string? DatabaseTypeExpression => $"{JsonbDocuments}.DatabaseType";
+
+    public override string? NonComparabilityReason(string criteriaType, string columnName) =>
+        $"it is a jsonb document; query nested paths with {criteriaType}.{columnName} in criteria or a hand-written repository method";
 
     /// <summary>The document by its metadata, once per metadata whatever the column.</summary>
     public override IEnumerable<string> RegistrationStatements(MappedTable table, string column) =>

@@ -152,9 +152,30 @@ Property(dossier => dossier.Frame).AsJsonb(DocumentsJsonContext.Default.Geometry
   or of its nullable (`string[]`, `List<int>`, `int?[]`). Neither can an identifier, a tenant or a
   component field, nor a member that also has `ConvertedBy` or an enum storage. Each is TORP0120.
   A reference or a version cannot be one either: `ManyToOne` and `Version` have no `AsJsonb`.
-- There is no criteria descriptor for a document; querying inside documents is deferred
-  ([#106](https://github.com/danfma/torpor/issues/106)). Use native SQL meanwhile. A document in a
-  hole is bound as `jsonb`:
+- Each `AsJsonb` column backed by a `JsonSerializerContext` emits typed nested criteria
+  descriptors on `<Entity>Columns` ([ADR-0037](../adr/0037-jsonb-criteria-queries.md)), derived
+  statically from `[JsonSourceGenerationOptions]`, `[JsonPropertyName]`, `[JsonIgnore]`,
+  `[JsonInclude]`, `[JsonConverter]`, and `[JsonStringEnumMemberName]`:
+  - Scalar leaves support `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`, `In`, `IsNull`, `IsNotNull`, `Asc`,
+    and `Desc` (plus `Like` on `string`). Narrow/unsigned integers widen safely (`byte`/`sbyte`/
+    `short` -> `smallint`, `ushort`/`int` -> `integer`, `uint`/`long` -> `bigint`).
+  - String-serialized enums emit `JsonStringEnumPath<TEntity, TEnum>` (`Eq`, `Ne`, `In`, `Like`,
+    `IsNull`, `IsNotNull`, no ordering) and throw `ArgumentOutOfRangeException` for undefined
+    values.
+  - Objects and string-key dictionaries expose `HasKey`, `HasAnyKey`, `HasAllKeys`, and
+    `ContainsJson`; string-key dictionaries with an inferable value type also expose
+    `Entry(string key)` (raw wire key, allowing `""` and `"   "`, rejecting `'\0'`). String
+    arrays/collections expose `HasElement`, `HasAnyElement`, and `HasAllElements`.
+  - Root columns also expose `Contains(TDocument)` serialized through the same `JsonTypeInfo<T>`
+    and bound as `jsonb` (no `EnableDynamicJson` or `EnableArrays` required).
+  - Caveats: `WhenWritingDefault` omits default value-type values (`TORP0219`); .NET 7-digit
+    fractional seconds round to PostgreSQL 6-digit microseconds on cast; `DateTime` expects UTC
+    (in Npgsql 11 on a plain slim data source, `Unspecified` binds as `timestamp` without throwing
+    and is coerced via the session `TimeZone` GUC — prefer `DateTimeOffset`); dirty rows with
+    mismatched JSON types propagate `22P02` (and reject at `INSERT` if a cast expression index is
+    present); and B-tree indexes on `::timestamptz`, `::timestamp`, `::date`, and `::interval`
+    casts fail with `42P17` (use fixed-width UTC strings or an `IMMUTABLE` helper).
+  - Native SQL holes continue to bind documents as `jsonb`:
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/Documents/DocumentScenarios.cs

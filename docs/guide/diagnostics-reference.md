@@ -1130,6 +1130,137 @@ chain, or passes a non-constant argument to a modifier inside it.
 **Fix.** Pass a single-parameter lambda containing only DSL calls with compile-time constant
 arguments.
 
+### TORP0210: JSON wire shape cannot be inferred statically
+
+Info, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
+
+> `'{0}' cannot have nested JSON path descriptors inferred because {1}; use HasKey, Contains, or ContainsJson`
+
+**Cause.** A custom `JsonConverter`, a custom `JsonConverterAttribute` subclass, a
+`JsonConverterFactory`, or `ReferenceHandler.Preserve` wraps or replaces the JSON wire shape in a
+way the generator cannot infer statically. This diagnostic is non-blocking (`NonBlockingTag`).
+
+**Fix.** Query through `HasKey`, `Contains`, or `ContainsJson`, or use a recognized
+`JsonStringEnumConverter` without a custom naming-policy argument.
+
+### TORP0211: Static JsonTypeInfo metadata hides serializer options
+
+Info, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
+
+> `'{0}' uses non-context static metadata '{1}', so only root Contains, ContainsJson, IsNull, and IsNotNull descriptors are emitted`
+
+**Cause.** `AsJsonb(...)` names a static `JsonTypeInfo<T>` field or property rather than
+`Context.Default.Member` of a `JsonSerializerContext`, so serializer options and naming policies
+cannot be read statically. This diagnostic is non-blocking (`NonBlockingTag`).
+
+**Fix.** Pass `Context.Default.Member` of a `JsonSerializerContext` if you need typed nested
+path descriptors.
+
+### TORP0212: JSON schema expansion stopped at cycle or limit
+
+Info, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
+
+> `'{0}' stopped expanding nested JSON descriptors at '{1}': {2}`
+
+**Cause.** Expanding the document graph hit a recursive type cycle, the maximum nesting depth
+(`8`), or the per-column expanded-instance cap (`256`). This diagnostic is non-blocking
+(`NonBlockingTag`).
+
+**Fix.** No action is required; the stopped object still offers `HasKey`, `ContainsJson`,
+`IsNull`, and `IsNotNull`.
+
+### TORP0213: Invalid JSON serialization attribute argument
+
+Error, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
+
+> `'{0}' has an unreadable or invalid JSON attribute argument on '{1}': {2}`
+
+**Cause.** A JSON serialization attribute uses a non-constant argument, a NUL (`\0`) character in
+a property or enum member name, an invalid `JsonSerializerDefaults` or `JsonIgnoreCondition`
+value, an unreadable `[JsonConverter(...)]` argument, or an unsupported `JsonKnownNamingPolicy`
+value (outside `0..5`).
+
+**Fix.** Supply a valid compile-time constant without `\0` and a supported
+`JsonKnownNamingPolicy`.
+
+### TORP0214: Nested JSON descriptor member conflicts
+
+Error, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
+
+> `Generated JSON descriptor member '{0}' on '{1}' for '{2}' conflicts with {3}`
+
+**Cause.** A generated nested JSON descriptor member name collides with a sibling member, a
+reserved descriptor member (including `Of`, `Generated`, and `object` members), or its enclosing
+descriptor class name (`CS0542`).
+
+**Fix.** Rename the colliding CLR member on the document type (using `[JsonPropertyName]` if the
+JSON wire name must stay unchanged).
+
+### TORP0215: Duplicate JSON wire name
+
+Error, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
+
+> `'{0}' has duplicate JSON wire name '{1}' between {2} and {3}`
+
+**Cause.** Two serializable members on a document type (including `new`-shadowing members) or two
+enum members (`[JsonStringEnumMemberName]`) resolve to the same JSON wire name.
+
+**Fix.** Give each member a distinct wire name or mark the shadowed member `[JsonIgnore]`.
+
+### TORP0216: String enum cannot be queried statically
+
+Info, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
+
+> `'{0}' omits typed scalar comparison for enum '{1}': {2}`
+
+**Cause.** A string-serialized enum uses `[Flags]`, a custom `JsonStringEnumConverter` subclass,
+a `JsonStringEnumConverter<TOther>` targeting a different enum type, duplicate underlying values,
+or declares no members. This diagnostic is non-blocking (`NonBlockingTag`).
+
+**Fix.** Use `HasKey`, `Contains`, or `ContainsJson`, or serialize the enum numerically or with
+standard `JsonStringEnumConverter<TEnum>`.
+
+### TORP0217: JSON type has polymorphic or extension members
+
+Info, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
+
+> `'{0}' uses {1}; derived or extension keys are not statically enumerated (use HasKey, Contains, or ContainsJson)`
+
+**Cause.** A document type or member uses `[JsonPolymorphic]`, `[JsonDerivedType]`, or
+`[JsonExtensionData]`, so derived or dynamic keys are not statically enumerated. This diagnostic
+is non-blocking (`NonBlockingTag`).
+
+**Fix.** Query base-type members directly, and use `HasKey`, `Contains`, or `ContainsJson` for
+derived or extension keys.
+
+### TORP0218: JSON leaf type has no typed comparison descriptor
+
+Info, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
+
+> `'{0}' omits a typed descriptor for '{1}' ({2}): {3}`
+
+**Cause.** A root or nested member uses an unsupported leaf or non-object type (`TimeSpan`,
+`ulong`, `ulong` enum, `Uri`, `System.Version`, `JsonElement`, `JsonDocument`, `JsonNode`,
+`JsonObject`, `JsonArray`, `JsonValue`, `byte[]`, `Half`, `Int128`, `UInt128`, `char`, `object`,
+an interface, delegate, type parameter, or `ref struct`, or a non-`string`-key dictionary) or a
+nested type not visible to generated code. This diagnostic is non-blocking (`NonBlockingTag`).
+
+**Fix.** Query with `HasKey`, `Contains`, or `ContainsJson`, or expose a supported visible type.
+
+### TORP0219: Default value omitted from JSON
+
+Info, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
+
+> `'{0}' has WhenWritingDefault on non-nullable value type '{1}' ('{2}'): default values are omitted from JSON, so Eq(default) misses them, IsNull() matches them, and HasKey returns false`
+
+**Cause.** `JsonIgnoreCondition.WhenWritingDefault` applies (globally or per-member) to a
+non-nullable value type, so default values such as `0` or `false` are omitted from stored JSON.
+This diagnostic is non-blocking (`NonBlockingTag`).
+
+**Fix.** Keep in mind that `Eq(default)` misses omitted rows, `IsNull()` matches them, and
+`HasKey` returns `false`; make the member nullable or drop `WhenWritingDefault` if defaults must be
+distinguishable from absence.
+
 ## Projections
 
 Reported on a `Transformers.AliasToBean<T>()` call and on the projected type ([queries](queries.md#projections)).
@@ -1350,13 +1481,17 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 ### TORP0082: The member cannot be compared
 
-Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md),
+[ADR-0037](../adr/0037-jsonb-criteria-queries.md).
 
 > `{0}: '{1}' cannot be compared: {2}`
 
-**Cause.** The member a query names cannot be compared: a database-generated version (`xmin`), or a whole component in a `[Sql]` placeholder.
+**Cause.** The member a query names cannot be compared: a database-generated version (`xmin`), a
+`jsonb` document column in a signature query, or a whole component in a `[Sql]` placeholder.
 
-**Fix.** Filter on another member, or name one member of the component (`{o.Total.Amount}`).
+**Fix.** Filter on another member, use `<Entity>Columns.<Column>` in criteria or a hand-written
+repository method for `jsonb` documents, or name one member of the component
+(`{o.Total.Amount}`).
 
 ### TORP0083: The SQL placeholder is malformed
 

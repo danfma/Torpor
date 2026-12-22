@@ -12,13 +12,13 @@ public sealed class JsonStringArrayPath<TEntity>
 {
     private readonly string[] _path;
 
-    private JsonStringArrayPath(EntityShape shape, int ordinal, string[] path, bool copy)
+    private JsonStringArrayPath(EntityShape shape, int ordinal, string[] path)
     {
         JsonPathGuard.ValidateDescriptor(shape, ordinal);
 
         Shape = shape;
         Ordinal = ordinal;
-        _path = copy ? JsonPathGuard.CopyPath(path) : JsonPathGuard.TakeOwnedPath(path);
+        _path = JsonPathGuard.CopyPath(path);
     }
 
     /// <summary>Gets the owning persistence shape.</summary>
@@ -73,12 +73,6 @@ public sealed class JsonStringArrayPath<TEntity>
     public Criterion<TEntity> IsNotNull() =>
         JsonPathGuard.IsNotNull<TEntity>(Shape, Ordinal, _path);
 
-    internal static JsonStringArrayPath<TEntity> Owned(
-        EntityShape shape,
-        int ordinal,
-        string[] ownedPath
-    ) => new(shape, ordinal, ownedPath, copy: false);
-
     /// <summary>Creates string-array-path metadata for generated mappings only.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     [SuppressMessage(
@@ -90,5 +84,5 @@ public sealed class JsonStringArrayPath<TEntity>
         EntityShape shape,
         int ordinal,
         string[] path
-    ) => new(shape, ordinal, path, copy: true);
+    ) => new(shape, ordinal, path);
 }

@@ -143,15 +143,20 @@ Property(profile => profile.Settings).Column("settings").AsJsonb(AppJsonContext.
 - A DTO projection reads a registered document type, and a native SQL hole binds one as `jsonb`
   (`canvas @> {document}`), through the registry the generated `AddTo` fills. Two different
   metadata instances for one document type make it ambiguous there, naming both contexts.
-- No criteria descriptor exists for a document column; JSON operators are native SQL for now.
+- Generated nested typed criteria descriptors on `<Entity>Columns` let criteria queries filter,
+  order, and test containment and key/element existence inside `jsonb` documents without
+  reflection or runtime expression trees (ADR-0037; §9 item 4).
 - Not allowed (TORP0120): with `ConvertedBy` or an enum storage, on an identifier, a tenant, a
   component field, or a document type the driver or Torpor already binds as a value, whose
   registration would take over every parameter of it: a provider type (`string`, `byte[]`...),
   `object`, an enum, or a collection of a provider type or of its nullable (`string[]`,
-  `List<int>`, `int?[]`...). An
-  unreadable or mismatched metadata expression, or a context generated code cannot see, is
-  TORP0121.
-- Querying inside documents is deferred to #106.
+  `List<int>`, `int?[]`...). An unreadable or mismatched metadata expression, or a context
+  generated code cannot see, is TORP0121.
+- Static JSON schema diagnostics are `TORP0210`–`TORP0219` (non-blocking `Info` with
+  `NonBlockingTag` for uninferable converters, static `JsonTypeInfo<T>`, cycles/limits, dynamic
+  enums, polymorphic/extension shapes, unsupported/hidden leaves, and `WhenWritingDefault` value
+  types; blocking `Error` for invalid attribute arguments, nested member collisions, and
+  duplicate wire names).
 
 ---
 
@@ -731,18 +736,15 @@ corresponding feature is implemented.
      - collections of value objects instead of a child table;
      - polymorphism via `[JsonDerivedType]`;
      - large documents behind `LazyValue<T>` (§2.3), later.
-   - **Querying inside documents is deferred** by the owner on 2026-12-11 to #106 (milestone
-     "Mapping breadth"), which supersedes the 2026-12-03 decision that put querying in the first
-     JSON version. Until then JSON operators are native SQL, binding a document through the
-     registry (`canvas @> {document}`). The design it will follow depends on the query architecture
-     (§5):
-     - JSON paths and predicates in the neutral SQL AST, rendered per dialect: PostgreSQL `->`,
-       `->>` and `#>>`, containment `@>`, existence `?`; SQL Server `JSON_VALUE`/`OPENJSON`;
-       MySQL `JSON_EXTRACT`;
-     - type-safe paths built from the mapped type and its `JsonTypeInfo<T>` property names, never
-       from strings. A path that does not exist on `T` is a build-time error;
-     - value-object semantics in filters (§5.4) apply inside documents too;
-     - predicates that PostgreSQL GIN indexes can serve (`@>`, `?`), documented as such.
+   - **Querying inside documents — built ([ADR-0037](adr/0037-jsonb-criteria-queries.md)).**
+     Generated nested typed descriptors on `<Entity>Columns` derive wire names statically from
+     `JsonSerializerContext` attributes and emit neutral `Torpor.Sql.Syntax` JSON AST nodes
+     rendered through the optional `IJsonSqlDialect` capability interface (`->`/`->>`, typed
+     casts, `@>`, `?`, `?|`, `?&` via `ARRAY[$1, $2]::text[]`, `ORDER BY`). Static navigation
+     allocates `0 B`, narrow/unsigned integers widen safely (no `uint` -> `xid`), string enums
+     honor `[JsonStringEnumMemberName]`, and signature queries report `TORP0082` pointing to
+     `<Entity>Columns`. Works identically on `ISession`, `IStatelessSession`, tenant-scoped
+     queries, and plain `NpgsqlSlimDataSourceBuilder` (JIT and Native AOT).
    - **Later:** partial updates (`jsonb_set`) instead of rewriting the whole document.
 5. **Stateless session (NHibernate parity) — built ([ADR-0033](adr/0033-stateless-session.md)).**
    - Separate `IStatelessSession` interface opened from `SessionFactory.OpenStatelessSession`

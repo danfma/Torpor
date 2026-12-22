@@ -177,7 +177,7 @@ internal sealed class SignatureQueryBinder
                 parameter.Span,
                 $"Parameter '{parameter.Name}'",
                 column.Name,
-                "it is a database-generated version (ADR-0016)"
+                column.NonComparabilityReason ?? "it cannot be compared"
             );
         }
 

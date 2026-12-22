@@ -24,8 +24,7 @@ public class JsonScalarPath<TEntity, TValue>
         int ordinal,
         string[] path,
         JsonScalarType? scalarType,
-        Action<TValue, ParameterSink> bind,
-        bool copy = true
+        Action<TValue, ParameterSink> bind
     )
     {
         JsonPathGuard.ValidateDescriptor(shape, ordinal);
@@ -38,7 +37,7 @@ public class JsonScalarPath<TEntity, TValue>
 
         Shape = shape;
         Ordinal = ordinal;
-        _path = copy ? JsonPathGuard.CopyPath(path) : JsonPathGuard.TakeOwnedPath(path);
+        _path = JsonPathGuard.CopyPath(path);
         _scalarType = scalarType;
         _bind = bind;
     }
@@ -88,14 +87,6 @@ public class JsonScalarPath<TEntity, TValue>
     public Order<TEntity> Desc() =>
         Order<TEntity>.OwnedJson(Shape, Ordinal, _path, _scalarType, true);
 
-    internal static JsonScalarPath<TEntity, TValue> Owned(
-        EntityShape shape,
-        int ordinal,
-        string[] ownedPath,
-        JsonScalarType scalarType,
-        Action<TValue, ParameterSink> bind
-    ) => new(shape, ordinal, ownedPath, scalarType, bind, copy: false);
-
     private Criterion<TEntity> Compare(
         TValue value,
         Func<SqlExpression, SqlExpression, SqlExpression> comparison
@@ -127,5 +118,5 @@ public class JsonScalarPath<TEntity, TValue>
         string[] path,
         JsonScalarType scalarType,
         Action<TValue, ParameterSink> bind
-    ) => new(shape, ordinal, path, scalarType, bind, copy: true);
+    ) => new(shape, ordinal, path, scalarType, bind);
 }
