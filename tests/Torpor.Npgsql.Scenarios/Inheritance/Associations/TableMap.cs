@@ -33,6 +33,8 @@ internal interface ITableMap<TEntity, TId>
     /// <summary>The concrete types in type tag order; the entity type alone for a flat table.</summary>
     static abstract Type[] ConcreteTypes { get; }
 
+    static virtual int VersionOrdinal => 1;
+
     /// <summary>The discriminator value of each concrete type; empty for a flat table.</summary>
     static virtual string[] Kinds => [];
 

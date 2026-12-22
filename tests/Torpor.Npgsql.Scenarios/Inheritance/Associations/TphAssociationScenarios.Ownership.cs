@@ -1,0 +1,75 @@
+using System;
+using System.Threading.Tasks;
+using Torpor.Testing.Sessions;
+
+namespace Torpor.Npgsql.Scenarios.Inheritance.Associations;
+
+/// <summary>Owner guards and eviction over the hierarchy (ADR-0024, ADR-0031).</summary>
+public abstract partial class TphAssociationScenarios
+{
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnEvictedSubtypeMemberLeavesAnUnloadedCollection(SessionApi api)
+    {
+        var factory = await FactoryAsync();
+        var garageId = Guid.NewGuid();
+        var carId = Guid.NewGuid();
+
+        await using (var seed = factory.OpenSession())
+        {
+            seed.Add(new Garage(garageId));
+            seed.Add(new Car(carId) { Plate = "E" });
+            await seed.Flush(api);
+        }
+
+        await using var session = factory.OpenSession();
+
+        var garage = (await session.Get<Garage, Guid>(api, garageId))!;
+        var car = (await session.Get<Car, Guid>(api, carId))!;
+
+        garage.Showroom.Add(car);
+        session.Evict(car);
+        await session.Initialize(api, garage.Showroom);
+
+        await Assert.That(garage.Showroom.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AChangeToACollectionAdvancesTheVersionOfItsOwnerOnly(SessionApi api)
+    {
+        var factory = await FactoryAsync();
+        var garageId = Guid.NewGuid();
+        var carId = Guid.NewGuid();
+        var tripId = Guid.NewGuid();
+
+        await using (var seed = factory.OpenSession())
+        {
+            var car = new Car(carId) { Plate = "G" };
+
+            car.Trips.Add(new Trip(tripId) { CarId = carId });
+            seed.Add(new Garage(garageId));
+            seed.Add(car);
+            await seed.Flush(api);
+        }
+
+        await using var session = factory.OpenSession();
+
+        var garage = (await session.Get<Garage, Guid>(api, garageId))!;
+        var vehicle = (await session.Get<Vehicle, Guid>(api, carId))!;
+        var loaded = (Car)vehicle;
+
+        await session.Initialize(api, loaded, CarTrips);
+        await session.Initialize(api, garage, GarageVehicles);
+        loaded.Trips.Clear();
+        garage.Vehicles.Add(vehicle);
+        vehicle.GarageId = garageId;
+        await session.Flush(api);
+
+        await Assert.That(loaded.Version).IsEqualTo(2);
+        await Assert.That(garage.Version).IsEqualTo(2);
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+}

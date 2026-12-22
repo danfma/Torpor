@@ -25,8 +25,7 @@ internal sealed class TablePersistence<TEntity, TId, TMap>
     where TId : notnull, IEquatable<TId>
     where TMap : ITableMap<TEntity, TId>
 {
-    // Every test table has its version second.
-    private const int VersionOrdinal = 1;
+    private static int VersionOrdinal => TMap.VersionOrdinal;
 
     public static EntityShape Shape => TMap.Shape;
 

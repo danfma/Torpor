@@ -13,7 +13,7 @@ using Torpor.Testing.Sessions;
 namespace Torpor.Npgsql.Scenarios.Inheritance.Associations;
 
 /// <summary>References and collections over one table-per-hierarchy root (ADR-0034, Slice 5).</summary>
-public abstract class TphAssociationScenarios(ScenarioDatabase database)
+public abstract partial class TphAssociationScenarios(ScenarioDatabase database)
 {
     private static readonly ConditionalWeakTable<ScenarioDatabase, SchemaGate> SchemaGates = [];
 
@@ -306,6 +306,7 @@ public abstract class TphAssociationScenarios(ScenarioDatabase database)
             if (!gate.Ready)
             {
                 await ExecuteAsync(FleetSchema.Ddl);
+                await ExecuteAsync(ContractSchema.Ddl);
                 gate.Arrays = new NpgsqlSlimDataSourceBuilder(database.ConnectionString)
                     .EnableArrays()
                     .Build();

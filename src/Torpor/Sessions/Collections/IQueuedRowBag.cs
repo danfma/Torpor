@@ -13,12 +13,12 @@ internal interface IQueuedRowBag
     Type ChildType { get; }
 
     void DetachFromRegistry();
+
+    /// <summary>Removes <paramref name="member"/> from the queue if it is one of its rows.</summary>
+    void RemoveEvictedWithRow(object member);
 }
 
-/// <summary>Typed member-removal contract for a registered unloaded collection.</summary>
+/// <summary>A registered unloaded collection, indexed by the type of its members.</summary>
 /// <typeparam name="TChild">The member entity type.</typeparam>
 internal interface IQueuedRowBag<in TChild> : IQueuedRowBag
-    where TChild : class
-{
-    void RemoveEvictedWithRow(TChild member);
-}
+    where TChild : class;
