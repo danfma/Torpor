@@ -77,34 +77,6 @@ internal sealed class HierarchyRoots
         return found;
     }
 
-    private static void VerifyRoot(
-        SubclassEntry entry,
-        ReadOnlySpan<EntityModel?> models,
-        ReadOnlySpan<SubclassEntry?> subclasses
-    )
-    {
-        if (entry.RootSlot >= models.Length || models[entry.RootSlot] is not { } root)
-        {
-            if (entry.RootSlot < subclasses.Length && subclasses[entry.RootSlot] is { } parent)
-            {
-                throw new InvalidOperationException(
-                    $"Subclass '{entry.SubName}' cannot point to '{parent.SubName}', which is itself registered as a subclass. Register subclasses directly against the hierarchy root '{parent.RootName}'."
-                );
-            }
-
-            throw new InvalidOperationException(
-                $"Subclass '{entry.SubName}' references unregistered root entity '{entry.RootName}'."
-            );
-        }
-
-        if (root.Shape.DiscriminatorOrdinal < 0)
-        {
-            throw new InvalidOperationException(
-                $"Subclass '{entry.SubName}' references root entity '{root.EntityName}', which is not a table-per-hierarchy root (DiscriminatorOrdinal is -1)."
-            );
-        }
-    }
-
     private void VerifyDeclaringTypes(EntityModel model)
     {
         foreach (var edge in model.Associations.ManyToOne)
@@ -132,6 +104,34 @@ internal sealed class HierarchyRoots
         {
             throw new InvalidOperationException(
                 $"Entity '{model.EntityName}' maps an association of '{declaring.FullName}', which is not registered as its subclass. Register it with AddSubclass."
+            );
+        }
+    }
+
+    private static void VerifyRoot(
+        SubclassEntry entry,
+        ReadOnlySpan<EntityModel?> models,
+        ReadOnlySpan<SubclassEntry?> subclasses
+    )
+    {
+        if (entry.RootSlot >= models.Length || models[entry.RootSlot] is not { } root)
+        {
+            if (entry.RootSlot < subclasses.Length && subclasses[entry.RootSlot] is { } parent)
+            {
+                throw new InvalidOperationException(
+                    $"Subclass '{entry.SubName}' cannot point to '{parent.SubName}', which is itself registered as a subclass. Register subclasses directly against the hierarchy root '{parent.RootName}'."
+                );
+            }
+
+            throw new InvalidOperationException(
+                $"Subclass '{entry.SubName}' references unregistered root entity '{entry.RootName}'."
+            );
+        }
+
+        if (root.Shape.DiscriminatorOrdinal < 0)
+        {
+            throw new InvalidOperationException(
+                $"Subclass '{entry.SubName}' references root entity '{root.EntityName}', which is not a table-per-hierarchy root (DiscriminatorOrdinal is -1)."
             );
         }
     }

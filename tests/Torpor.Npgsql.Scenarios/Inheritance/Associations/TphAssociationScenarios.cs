@@ -110,6 +110,7 @@ public abstract partial class TphAssociationScenarios(ScenarioDatabase database)
         await using (var seed = factory.OpenSession())
         {
             var garage = new Garage(garageId);
+
             var car = new Car(carId)
             {
                 Plate = "C",
