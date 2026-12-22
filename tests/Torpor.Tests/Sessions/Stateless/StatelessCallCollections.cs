@@ -190,3 +190,23 @@ internal sealed class LazySequence<T>(
         public void Dispose() => owner.Disposals++;
     }
 }
+
+/// <summary>A counted collection that records how often its count is read.</summary>
+internal sealed class CountWatched<T>(List<T> items) : IReadOnlyCollection<T>
+{
+    public int CountReads { get; private set; }
+
+    public int Count
+    {
+        get
+        {
+            CountReads++;
+
+            return items.Count;
+        }
+    }
+
+    public IEnumerator<T> GetEnumerator() => items.GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
