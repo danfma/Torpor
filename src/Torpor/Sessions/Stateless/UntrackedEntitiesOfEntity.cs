@@ -74,6 +74,9 @@ internal sealed class UntrackedEntities<TEntity, TId, TSnapshot, TPersistence, T
         TPersistence.Refresh(entity, reader, columns);
     }
 
+    // Generic over the column map, so only non-generic methods may call it: reached through a generic
+    // virtual call it would resolve the persistence's members at run time, which crashes under Native
+    // AOT (TrackerRowDispatchTests checks its callers).
     private TEntity HydrateRow<TColumns>(DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap
     {
