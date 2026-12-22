@@ -24,7 +24,7 @@ public sealed partial class CollectionEdgesTests
     {
         Graph<Poem>.Associations = Joined(Owns<Poem, Verse>("poem_verses", "poem_id", "verse_id"));
 
-        await Refused(() => Compile<Poem, Mood>(), "no mapping");
+        await Refused(() => Compile<Poem, Rhyme>(), "no mapping");
     }
 
     [Test]
@@ -50,7 +50,7 @@ public sealed partial class CollectionEdgesTests
     {
         Graph<Person>.Associations = Joined(Owns<Person, Person>("friends", "id_a", "ID_A"));
 
-        await Refused(() => Compile<Person, Mood>(), "both sides");
+        await Refused(() => Compile<Person, Stranger>(), "both sides");
     }
 
     [Test]
@@ -163,6 +163,8 @@ public sealed partial class CollectionEdgesTests
 
     private sealed class Poem;
 
+    private sealed class Rhyme;
+
     private sealed class Verse;
 
     private sealed class Film;
@@ -170,6 +172,8 @@ public sealed partial class CollectionEdgesTests
     private sealed class Genre;
 
     private sealed class Person;
+
+    private sealed class Stranger;
 
     private sealed class Road;
 
