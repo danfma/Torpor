@@ -394,23 +394,16 @@ internal class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership
             );
         }
 
-        RefuseUpdateWithoutColumns();
-
-        return TenantOperations.Update;
-    }
-
-    /// <summary>
-    /// Refuses an update that would set nothing. A hierarchy decides it for each concrete type it
-    /// admits instead (ADR-0034, §3.4).
-    /// </summary>
-    protected virtual void RefuseUpdateWithoutColumns()
-    {
+        // A hierarchy's columns are those of all its types, so a concrete type with nothing to set
+        // is refused when it is admitted instead (ADR-0034, §3.4).
         if (_updatable.IsEmpty && !TPersistence.Shape.IsVersioned)
         {
             throw new InvalidOperationException(
                 $"'{typeof(TEntity).Name}' has no column a stateless update can set: its columns are its key and tenant, and it has no version."
             );
         }
+
+        return TenantOperations.Update;
     }
 
     /// <summary>

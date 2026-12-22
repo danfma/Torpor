@@ -96,10 +96,6 @@ internal sealed partial class HierarchyStatelessWrites<
         }
     }
 
-    // A concrete root with nothing to set does not block a batch of subtypes that have columns, so
-    // the root alone decides nothing (ADR-0034, §3.4).
-    protected override void RefuseUpdateWithoutColumns() { }
-
     private void RefuseUpdateOfType(byte tag, TEntity entity)
     {
         if (!TPersistence.Shape.IsVersioned && Writer.UpdatableColumnsFor(tag).IsEmpty)

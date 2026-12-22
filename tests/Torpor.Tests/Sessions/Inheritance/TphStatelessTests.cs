@@ -183,6 +183,32 @@ public sealed class TphStatelessTests
         }
     }
 
+    // PostgreSQL gives every row of one transaction the same xmin, so only scripted versions can
+    // tell whether each one reached the element it belongs to.
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AMixedBatchGivesEachReturnedVersionToItsOwnElement(SessionApi api)
+    {
+        var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+        CheckingAccount[] checking = [new(Guid.NewGuid(), "c0", 1), new(Guid.NewGuid(), "c2", 2)];
+        SavingsAccount[] savings = [new(Guid.NewGuid(), "s1", 1m), new(Guid.NewGuid(), "s3", 2m)];
+        Account[] batch = [checking[0], savings[0], checking[1], savings[1]];
+
+        world
+            .ReturnsOrdinalsAndVersions<uint>((2, 102), (1, 101))
+            .ReturnsOrdinalsAndVersions<uint>((1, 201), (2, 202));
+
+        using var session = world.Open();
+
+        await session.UpdateMultiple(api, batch);
+
+        await Assert.That(savings[0].Version).IsEqualTo(101u);
+        await Assert.That(savings[1].Version).IsEqualTo(102u);
+        await Assert.That(checking[0].Version).IsEqualTo(201u);
+        await Assert.That(checking[1].Version).IsEqualTo(202u);
+    }
+
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
@@ -234,16 +260,17 @@ public sealed class TphStatelessTests
         var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
         var rejected = false;
 
+        // The first execution is the column-array update of the plain cards: the driver rejects it.
         world.Driver.OnExecute = () =>
         {
-            if (!rejected && world.Texts.Count > 0 && world.Texts[^1].Contains("unnest"))
+            if (!rejected)
             {
                 rejected = true;
 
                 throw new NotSupportedException("arrays are not enabled for this type");
             }
         };
-        world.ReturnsOrdinals(1, 2).ReturnsOrdinals(1, 2).ReturnsOrdinals(1, 2);
+        world.ReturnsOrdinals(1, 2).ReturnsOrdinals(1, 2);
 
         using var session = world.Open();
 
@@ -252,7 +279,10 @@ public sealed class TphStatelessTests
         session.UpdateMultiple<Payment>([Credit(), Credit()]);
         session.UpdateMultiple<Payment>([Card(), Card()]);
 
-        await Assert.That(world.Texts.FindAll(text => text.Contains("unnest")).Count).IsEqualTo(1);
+        var columnArrayUpdates = world.Texts.FindAll(text => text.Contains("unnest"));
+
+        await Assert.That(columnArrayUpdates.Count).IsEqualTo(1);
+        await Assert.That(columnArrayUpdates[0]).Contains("installments");
     }
 
     [Test]

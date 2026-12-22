@@ -452,6 +452,9 @@ internal sealed class StatelessWorld
         catalog.AddSubclass<Payment, WirePayment>();
         catalog.Add<BadgePersistence, Badge, int, BadgeSnapshot>();
         catalog.AddSubclass<Badge, NamedBadge>();
+        catalog.Add<AccountPersistence, Account, Guid, AccountSnapshot>();
+        catalog.AddSubclass<Account, SavingsAccount>();
+        catalog.AddSubclass<Account, CheckingAccount>();
     }
 
     private static void RegisterFailingVersions(MappingCatalog catalog)
