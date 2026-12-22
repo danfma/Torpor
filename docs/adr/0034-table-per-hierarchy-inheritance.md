@@ -486,8 +486,11 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     - `static virtual ColumnSliceLease BindUpdateSlicesFor(byte typeTag, ReadOnlySpan<TEntity>
       entities, Guid? tenant, DbParameterCollection parameters, IColumnArrayBinder binder) =>
       throw new NotSupportedException(...);`
-  - **`DiscriminatorFilter` lives exclusively on `SubclassModel`**, never as a `System.Type`
-    dispatch method on `IEntityPersistence`.
+  - **`SubclassModel` is the origin of a subclass's `DiscriminatorFilter`**, never a
+    `System.Type` dispatch method on `IEntityPersistence`.
+
+    Built in Slice 4: criteria read the filter through `CriteriaSource`, the projection of the
+    model (the root shape and the filter) that a session factory builds once per mapped type.
 
     Built with Slice 5 and taken into Slice 4: the public, immutable `Torpor.Sessions.DiscriminatorFilter`
     (`Of(string[] | int[] | short[] | long[] | char[])` and `NativeEnum(databaseType, labels)`,
@@ -500,6 +503,9 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     laid-out hierarchy; an enum value goes through the storage converter that binds it. The
     parameterless overload is removed. An abstract subclass with no concrete type below it has no
     value to filter by and no row to read: it is not registered (`TORP0168`).
+    `CompiledCatalog.Compile` refuses a filter whose provider type, or native enum type, is not
+    that of the root's discriminator column, when the persistence describes its columns. Which
+    values the filter lists stays the duty of a caller of `AddSubclass`.
 
 #### 3.4 `IStatelessSession` writes, `UpdateMultiple` (`unnest`), and `InsertMultiple`
 
@@ -555,6 +561,11 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   thin adapters (see §4.1) satisfy invariant `StatelessWrites<TSub>` and
   `UntrackedEntities<TSub, TId>` while delegating to the root persistence and checking
   `entity is TSub` / `WrongClassException`.
+
+  Built in Slice 4: `SubtypeUntrackedEntities`, which gives stateless subtype queries, native
+  queries, and `Refresh`/`RefreshAsync` of a subtype, with and without a lock. A refresh whose row
+  has another class throws `WrongClassException` and leaves the instance unchanged; a missing row
+  throws `ObjectNotFoundException`. The stateless `Get` of a subtype is still refused.
 
 ### 4. Session identity map and associations
 
@@ -797,8 +808,8 @@ is spare.
   `OneToMany<TRoot>` + `OneToMany<TSub>` with `BatchSize`/`Fetch`, ADR-0019 `TORP0159` and
   sibling inserts, ADR-0024 `OwnerGuards`, and ADR-0013 tenant isolation (`TenantMismatchException`
   before `WrongClassException`).
-- **Slice 6 (`IStatelessSession` and benchmarks):** Add `SubtypeStatelessWrites` /
-  `SubtypeUntrackedEntities`, `TypeTagOf` guards for all `WriteKind`s, per-`TypeTag`
+- **Slice 6 (`IStatelessSession` and benchmarks):** Add `SubtypeStatelessWrites` and the
+  stateless `Get` of a subtype (`SubtypeUntrackedEntities` exists since Slice 4), `TypeTagOf` guards for all `WriteKind`s, per-`TypeTag`
   `RefuseUpdate` and `(DbDataSource, TypeTag)` array-disable keying, homogeneous `unnest`
   `UpdateMultiple`, mixed-subtype bucketed `unnest` (bucket size `1` single `FullUpdateFor`,
   `InTransaction` fallback to `BatchInTransaction` / `StatementsInTransaction`, `originalIndices`
