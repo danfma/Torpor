@@ -210,9 +210,6 @@ internal abstract partial class EntityTracker<TEntity>
     /// <summary>Gets whether collection members require tenant ownership verification.</summary>
     public abstract bool RequiresMembershipVerification { get; }
 
-    /// <summary>Gets what binds the parameters after the key in a collection select of this type.</summary>
-    public virtual ICollectionScopeBinder CollectionScope => this;
-
     /// <summary>Gets the session's loaders of this entity type's associations.</summary>
     public abstract AssociationLoaders Loaders { get; }
 
@@ -224,7 +221,8 @@ internal abstract partial class EntityTracker<TEntity>
     /// <summary>Binds this session's mandatory ownership parameter, if mapped.</summary>
     public abstract void BindTenant(ParameterSink sink);
 
-    void ICollectionScopeBinder.BindScope(ParameterSink sink) => BindTenant(sink);
+    /// <summary>Binds the parameters after the key in a collection select of this type.</summary>
+    public virtual void BindScope(ParameterSink sink) => BindTenant(sink);
 
     /// <summary>
     /// Finds the entry of an instance as a lock sees it (ADR-0020, Decision 4): by its identifier,

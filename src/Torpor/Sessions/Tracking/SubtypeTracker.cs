@@ -24,6 +24,7 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
 {
     private readonly EntityTracker<TRoot, TId> _root;
     private readonly IRootSubtypeTracker<TRoot, TId> _rootSubtype;
+    private readonly DiscriminatorFilter? _filter;
 
     public SubtypeTracker(EntityTracker<TRoot, TId> root, DiscriminatorFilter? filter)
         : base(root.FlushRank)
@@ -40,10 +41,8 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
 
         _root = root;
         _rootSubtype = rootSubtype;
-        CollectionScope = filter is null ? this : new SubtypeRowsBinder(filter, this);
+        _filter = filter;
     }
-
-    public override ICollectionScopeBinder CollectionScope { get; }
 
     public override IEntityStaging StagingTarget => _root;
 
@@ -83,6 +82,19 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
     public override void Add(TSub entity) => _root.Add(entity);
 
     public override void BindTenant(ParameterSink sink) => _root.BindTenant(sink);
+
+    // A collection of a subclass registered without a filter is refused when the factory is created.
+    public override void BindScope(ParameterSink sink)
+    {
+        if (_filter is null)
+        {
+            BindTenant(sink);
+
+            return;
+        }
+
+        _filter.BindScope(sink, this);
+    }
 
     public override EntityStanding EntryOf(TSub entity, out int index) =>
         _root.EntryOf(entity, out index);

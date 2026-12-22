@@ -31,6 +31,7 @@ public sealed class ManyToOneEdgeTests
         await Assert
             .That(() => ManyToOneEdge.KeyOnly(typeof(Customer), "customer_id", null!))
             .Throws<ArgumentNullException>();
+
         await Assert
             .That(() =>
                 ManyToOneEdge.KeyOnly(typeof(Customer), KeyColumns.Of("customer_id"), null!)
@@ -57,6 +58,7 @@ public sealed class ManyToOneEdgeTests
         await Assert
             .That(() => ManyToOneEdge.KeyOnly(null!, "customer_id"))
             .Throws<ArgumentNullException>();
+
         await Assert
             .That(() => ManyToOneEdge.KeyOnly(typeof(Customer), " "))
             .Throws<ArgumentException>();

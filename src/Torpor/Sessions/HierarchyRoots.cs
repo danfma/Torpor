@@ -15,9 +15,6 @@ internal sealed class HierarchyRoots
 
     private HierarchyRoots(Dictionary<Type, SubclassEntry> subclasses) => _subclasses = subclasses;
 
-    /// <summary>Gets the roots of a catalog without subclasses.</summary>
-    public static HierarchyRoots None { get; } = new([]);
-
     /// <summary>
     /// Indexes the subclasses against their roots and verifies that each registration names a
     /// table-per-hierarchy root, that the discriminator filters of the subclasses agree with their

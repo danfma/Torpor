@@ -54,7 +54,7 @@ internal abstract class EntityModel
                 );
             }
 
-            if (edge.DeclaringType is { } declaring && !Declares(declaring))
+            if (edge.Field is null && edge.DeclaringType is { } declaring && !Declares(declaring))
             {
                 throw new InvalidOperationException(
                     $"The key-only reference to '{edge.Target}' of entity '{entityName}' is declared by '{declaring}', which is not the entity or one of its subtypes."

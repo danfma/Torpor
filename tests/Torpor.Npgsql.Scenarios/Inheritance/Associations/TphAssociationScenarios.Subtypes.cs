@@ -66,6 +66,7 @@ public abstract partial class TphAssociationScenarios
         var factory = Compile(static catalog =>
             RegisterFleet<SiblingKeyMap>(catalog, filtered: true)
         );
+
         var garageId = Guid.NewGuid();
         var carId = Guid.NewGuid();
         var truckId = Guid.NewGuid();

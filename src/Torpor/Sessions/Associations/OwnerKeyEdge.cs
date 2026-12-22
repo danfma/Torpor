@@ -42,6 +42,9 @@ internal sealed record OwnerKeyEdge(
                 ordinal < 0 ? -1 : EntityStatementSyntax.InsertParameterOf(Shape, ordinal)
             );
 
+    /// <summary>Whether the collection holds every row of the child, of whatever type.</summary>
+    public bool OwnsEveryRow => Child is null;
+
     /// <summary>Whether <paramref name="entity"/> belongs to an owner of this collection.</summary>
     public bool Owns(object entity) => Child is null || Child.IsInstanceOfType(entity);
 }

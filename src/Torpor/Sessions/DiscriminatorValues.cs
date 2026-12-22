@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Sessions;
@@ -13,7 +14,10 @@ internal abstract class DiscriminatorValues
 
     public abstract bool SameValues(DiscriminatorValues other);
 
-    /// <summary>Tells whether every value of <paramref name="other"/> is one of these.</summary>
+    /// <summary>Tells whether the two bind their values as the same type.</summary>
+    public virtual bool SameType(DiscriminatorValues other) => other.GetType() == GetType();
+
+    /// <summary>Tells whether every value of <paramref name="other"/>, of the same type, is one of these.</summary>
     public abstract bool Includes(DiscriminatorValues other);
 
     /// <summary>Tells whether the two hold a value in common.</summary>
@@ -43,17 +47,11 @@ internal class DiscriminatorValues<T> : DiscriminatorValues
     }
 
     public override bool SameValues(DiscriminatorValues other) =>
-        other.GetType() == GetType()
-        && Values.AsSpan().SequenceEqual(((DiscriminatorValues<T>)other).Values);
+        SameType(other) && Values.AsSpan().SequenceEqual(((DiscriminatorValues<T>)other).Values);
 
     public override bool Includes(DiscriminatorValues other)
     {
-        if (other is not DiscriminatorValues<T> typed)
-        {
-            return false;
-        }
-
-        foreach (var value in typed.Values)
+        foreach (var value in ((DiscriminatorValues<T>)other).Values)
         {
             if (!Holds(value))
             {
@@ -66,12 +64,7 @@ internal class DiscriminatorValues<T> : DiscriminatorValues
 
     public override bool Overlaps(DiscriminatorValues other)
     {
-        if (other is not DiscriminatorValues<T> typed)
-        {
-            return false;
-        }
-
-        foreach (var value in typed.Values)
+        foreach (var value in ((DiscriminatorValues<T>)other).Values)
         {
             if (Holds(value))
             {
@@ -146,29 +139,31 @@ internal class DiscriminatorValues<T> : DiscriminatorValues
 /// <summary>The labels of a native enum discriminator, bound with the database type.</summary>
 internal sealed class NativeEnumValues : DiscriminatorValues<string>
 {
-    private readonly string _databaseType;
+    private readonly DatabaseTypeName _databaseType;
 
-    private NativeEnumValues(string databaseType, string[] labels)
-        : base(labels) => _databaseType = databaseType;
+    // The name as the binder takes it, spelled once so that binding allocates nothing.
+    private readonly string _databaseTypeText;
 
-    public static NativeEnumValues From(string databaseType, string[] labels) =>
+    private NativeEnumValues(DatabaseTypeName databaseType, string[] labels)
+        : base(labels)
+    {
+        _databaseType = databaseType;
+        _databaseTypeText = databaseType.ToString();
+    }
+
+    public static NativeEnumValues From(DatabaseTypeName databaseType, string[] labels) =>
         new(databaseType, Sorted(labels));
 
     public override void Bind(ParameterSink sink)
     {
         foreach (var label in Values)
         {
-            sink.AddWithDatabaseType(label, _databaseType);
+            sink.AddWithDatabaseType(label, _databaseTypeText);
         }
     }
 
-    public override bool SameValues(DiscriminatorValues other) =>
-        base.SameValues(other)
-        && string.Equals(
-            _databaseType,
-            ((NativeEnumValues)other)._databaseType,
-            StringComparison.Ordinal
-        );
+    public override bool SameType(DiscriminatorValues other) =>
+        base.SameType(other) && _databaseType == ((NativeEnumValues)other)._databaseType;
 
     public override int Hash() => HashCode.Combine(base.Hash(), _databaseType);
 }

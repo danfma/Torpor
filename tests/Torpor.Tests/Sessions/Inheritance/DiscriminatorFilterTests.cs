@@ -100,6 +100,14 @@ public sealed class DiscriminatorFilterTests
             .IsEqualTo("billing.kind:card");
     }
 
+    [Test]
+    public async Task ANativeEnumFilterRefusesWhatIsNotATypeName()
+    {
+        await Assert
+            .That(() => DiscriminatorFilter.NativeEnum("a.b.c", "card"))
+            .Throws<ArgumentException>();
+    }
+
     private static string Render(DiscriminatorFilter filter) =>
         new SqlRenderer(PostgreSqlDialect.Instance, PlaceholderStyle.Positional).Render(
             SelectStatement.From(

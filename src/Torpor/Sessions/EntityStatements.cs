@@ -594,7 +594,7 @@ internal sealed class EntityStatements
                 _renderer.Render(_syntax.InsertFor(insertable)),
                 OwnerKey is null
                     ? null
-                    : _renderer.Render(_syntax.InsertFor(insertable, ownerKey: false))
+                    : _renderer.Render(_syntax.InsertFor(insertable, withOwnerKey: false))
             );
         }
 

@@ -143,7 +143,7 @@ internal static class CollectionEdges
                 }
             }
 
-            var referenceColumns = WritingReferenceColumns(child, owner, edge, roots);
+            var referenceColumns = OwnerReferences.WritingColumns(child, owner, edge, roots);
 
             if (!referenceColumns.Contains(edge.ForeignKey))
             {
@@ -164,8 +164,9 @@ internal static class CollectionEdges
         return selections;
     }
 
-    // Two collections hold the same rows only when one member type includes the other: sibling
-    // subtypes of a table-per-hierarchy are told apart by their discriminator (ADR-0034, §4.2).
+    // Two collections hold the same rows only when one member type includes the other and one owner
+    // can be of both declaring types: sibling subtypes of a table-per-hierarchy are told apart by
+    // their discriminator, as members and as owners (ADR-0034, §4.2).
     private static void RequireNewBackReference(
         List<BackReferenceClaim> backReferences,
         EntityModel owner,
@@ -177,9 +178,8 @@ internal static class CollectionEdges
         {
             if (
                 claim.Key.Equals(edge.ForeignKey)
-                && (
-                    claim.Child.IsAssignableTo(edge.Child) || edge.Child.IsAssignableTo(claim.Child)
-                )
+                && Related(claim.Child, edge.Child)
+                && Related(claim.Declaring, edge.Field.EntityType)
             )
             {
                 throw Fail(
@@ -190,7 +190,14 @@ internal static class CollectionEdges
             }
         }
 
-        backReferences.Add(new BackReferenceClaim(edge.Child, edge.ForeignKey, edge.Collection));
+        backReferences.Add(
+            new BackReferenceClaim(
+                edge.Child,
+                edge.Field.EntityType,
+                edge.ForeignKey,
+                edge.Collection
+            )
+        );
     }
 
     /// <summary>The selection of a key-owning edge: the child's shape with the key column, which is no column of the child and which no reference of the child to the owner may write too.</summary>
@@ -218,7 +225,7 @@ internal static class CollectionEdges
 
         var (owned, shared) = OwnedKeyColumns(owner, edge, child);
 
-        if (ReferencesOwner(child, owner, edge, roots))
+        if (OwnerReferences.Any(child, owner, edge, roots))
         {
             throw Fail(
                 owner,
@@ -362,67 +369,6 @@ internal static class CollectionEdges
             );
     }
 
-    /// <summary>
-    /// The columns of the references that write the key of an inverse collection: the reference
-    /// points at the owner (or a base of the type declaring the collection, within one hierarchy)
-    /// and every member of the collection has it.
-    /// </summary>
-    private static List<KeyColumns> WritingReferenceColumns(
-        EntityModel child,
-        EntityModel owner,
-        OneToManyEdge edge,
-        HierarchyRoots roots
-    )
-    {
-        var columns = new List<KeyColumns>();
-
-        foreach (var reference in child.Associations.ManyToOne)
-        {
-            if (
-                roots.RootOf(reference.Target) == owner.EntityType
-                && edge.Field.EntityType.IsAssignableTo(reference.Target)
-                && (
-                    reference.DeclaringType is not { } declaring
-                    || edge.Child.IsAssignableTo(declaring)
-                )
-            )
-            {
-                columns.Add(reference.Columns);
-            }
-        }
-
-        return columns;
-    }
-
-    /// <summary>
-    /// Whether a member of a key-owning collection also references its owner's hierarchy. A
-    /// reference only a sibling of the member declares is not one of its members.
-    /// </summary>
-    private static bool ReferencesOwner(
-        EntityModel child,
-        EntityModel owner,
-        OneToManyEdge edge,
-        HierarchyRoots roots
-    )
-    {
-        foreach (var reference in child.Associations.ManyToOne)
-        {
-            if (
-                roots.RootOf(reference.Target) == owner.EntityType
-                && (
-                    reference.DeclaringType is not { } declaring
-                    || edge.Child.IsAssignableTo(declaring)
-                    || declaring.IsAssignableTo(edge.Child)
-                )
-            )
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     private static string Quoted(List<KeyColumns> columns) =>
         string.Join(", ", columns.Select(key => key.ToString()));
 
@@ -433,8 +379,12 @@ internal static class CollectionEdges
     ) =>
         new($"The collection '{edge.Collection}' of '{owner.EntityName}' is not usable: {reason}.");
 
+    private static bool Related(Type first, Type second) =>
+        first.IsAssignableTo(second) || second.IsAssignableTo(first);
+
     private readonly record struct BackReferenceClaim(
         Type Child,
+        Type Declaring,
         KeyColumns Key,
         string Collection
     );

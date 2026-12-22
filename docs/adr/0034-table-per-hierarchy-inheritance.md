@@ -675,11 +675,12 @@ it differs from the text above as follows:
 - `ExpectedTables` needed no change: tables are keyed by name, and a subtype shares the root shape.
 - One back-reference is refused only when one member type includes the other (root and subtype, or
   a subtype and its own subtype). Sibling subtype collections may share it: their discriminator
-  values are disjoint.
+  values are disjoint. Sibling subtypes that each declare a collection may share it too, since no
+  owner is both.
 - That disjointness is checked: the session factory refuses two filtered subclasses of one root,
   neither a subtype of the other, that share a value, and a filtered subclass that misses a value of
-  one of its own subclasses (`SubtypeDiscriminators`, run by `HierarchyRoots.Of`). Values of
-  different provider types never match, so a parent and a child filter must use the same one.
+  one of its own subclasses (`SubtypeDiscriminators`, run by `HierarchyRoots.Of`). Filters of one
+  hierarchy that bind different provider or database types are refused too: there is one column.
 - `ManyToOneEdge.KeyOnly` takes an optional declaring type (an overload beside the two-argument
   form). Only rows of that type write the column, so an inverse collection of a sibling is refused
   and a sibling's key-only reference does not stop a key-owning collection. Without it the member is

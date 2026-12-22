@@ -21,6 +21,9 @@ internal sealed record SubclassEntry(
     public string SubName => SubType.FullName ?? SubType.Name;
 
     public string RootName => RootType.FullName ?? RootType.Name;
+
+    /// <summary>Creates the model of this subclass over the compiled root.</summary>
+    public SubclassModel CreateModel(EntityModel root) => Create(RootSlot, root, Discriminator);
 }
 
 /// <summary>

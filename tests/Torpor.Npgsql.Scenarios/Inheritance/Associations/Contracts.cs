@@ -123,15 +123,18 @@ internal static class ContractSchema
             ContractId,
             TableSnapshot
         >();
+
         catalog.AddSubclass<Contract, Lease>(leases);
         catalog.AddSubclass<Contract, Sublease>(DiscriminatorFilter.Of("sublease"));
         catalog.AddSubclass<Contract, Loan>(DiscriminatorFilter.Of("loan"));
+
         catalog.Add<
             TablePersistence<Portfolio, ContractId, PortfolioMap>,
             Portfolio,
             ContractId,
             TableSnapshot
         >();
+
         catalog.Add<TablePersistence<Note, ContractId, NoteMap>, Note, ContractId, TableSnapshot>();
     }
 

@@ -35,8 +35,14 @@ internal sealed class SubtypeUntrackedEntities<TRoot, TSub, TId>(
     // A collection of a subclass registered without a filter is refused when the factory is created.
     public override void BindScope(ParameterSink sink)
     {
-        discriminator?.Bind(sink);
-        root.BindTenant(sink);
+        if (discriminator is null)
+        {
+            root.BindScope(sink);
+
+            return;
+        }
+
+        discriminator.BindScope(sink, root);
     }
 
     public override TId IdOf(TSub entity) => root.IdOf(entity);

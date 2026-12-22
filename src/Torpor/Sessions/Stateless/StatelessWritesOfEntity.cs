@@ -376,7 +376,7 @@ internal class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership
     // tells: HierarchyStatelessWrites refuses those as it admits them (ADR-0034, §3.3).
     private string RefuseInsert()
     {
-        if (_ownerKey is { Child: null } edge)
+        if (_ownerKey is { OwnsEveryRow: true } edge)
         {
             throw OwnedInsertRefused(edge, typeof(TEntity));
         }

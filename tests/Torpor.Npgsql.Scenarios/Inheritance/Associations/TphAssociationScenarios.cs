@@ -138,9 +138,11 @@ public abstract partial class TphAssociationScenarios(ScenarioDatabase database)
 
         await Assert.That(Ids(loaded.Showroom)).IsEqualTo(Ids(carId));
         await Assert.That(Ids(loaded.Vehicles)).IsEqualTo(Ids(carId, truckId));
+
         await Assert
             .That(loaded.Vehicles.Single(vehicle => vehicle.Id == carId))
             .IsSameReferenceAs(loaded.Showroom[0]);
+
         await Assert.That(session.IsDirty()).IsFalse();
     }
 
@@ -307,9 +309,11 @@ public abstract partial class TphAssociationScenarios(ScenarioDatabase database)
             {
                 await ExecuteAsync(FleetSchema.Ddl);
                 await ExecuteAsync(ContractSchema.Ddl);
+
                 gate.Arrays = new NpgsqlSlimDataSourceBuilder(database.ConnectionString)
                     .EnableArrays()
                     .Build();
+
                 gate.Ready = true;
             }
         }

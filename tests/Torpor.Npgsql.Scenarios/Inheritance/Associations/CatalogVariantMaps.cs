@@ -272,3 +272,95 @@ internal sealed class StrangerKeyMap : ITableMap<Vehicle, Guid>
 
     public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
 }
+
+/// <summary>Cars and trucks each declare a collection of trips by one column.</summary>
+internal sealed class CarAndTruckTripsMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape => VehicleMap.Shape;
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            VehicleMap.Associations.ManyToOne,
+            [
+                .. VehicleMap.Associations.OneToMany,
+                new OneToManyEdge(
+                    typeof(Trip),
+                    "car_id",
+                    Cascade.None,
+                    "OtherTrips",
+                    BatchSize.From(10),
+                    CollectionFieldReader.For<Truck, Trip>(static _ => [])
+                ),
+            ],
+            VehicleMap.Associations.ElementCollections
+        );
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
+/// <summary>Every vehicle and cars declare a collection of trips by one column.</summary>
+internal sealed class VehicleAndCarTripsMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape => VehicleMap.Shape;
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            VehicleMap.Associations.ManyToOne,
+            [
+                .. VehicleMap.Associations.OneToMany,
+                new OneToManyEdge(
+                    typeof(Trip),
+                    "car_id",
+                    Cascade.None,
+                    "OtherTrips",
+                    BatchSize.From(10),
+                    CollectionFieldReader.For<Vehicle, Trip>(static _ => [])
+                ),
+            ],
+            VehicleMap.Associations.ElementCollections
+        );
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
+/// <summary>Trips that reference any vehicle, so every subtype may hold them.</summary>
+internal sealed class VehicleTripMap : ITableMap<Trip, Guid>
+{
+    public static EntityShape Shape => TripMap.Shape;
+
+    public static TableColumn<Trip>?[] Columns => TripMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create([ManyToOneEdge.KeyOnly(typeof(Vehicle), "car_id")]);
+
+    public static Type[] ConcreteTypes => TripMap.ConcreteTypes;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => TripMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => TripMap.BindId(id, sink);
+
+    public static Trip Create(int typeTag, Guid id) => TripMap.Create(typeTag, id);
+}

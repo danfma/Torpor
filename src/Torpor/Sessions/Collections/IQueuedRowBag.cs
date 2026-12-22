@@ -18,7 +18,10 @@ internal interface IQueuedRowBag
     void RemoveEvictedWithRow(object member);
 }
 
-/// <summary>A registered unloaded collection, indexed by the type of its members.</summary>
+/// <summary>
+/// A registered unloaded collection, indexed by the type of its members. It adds no member: it types
+/// the registry's <c>Track</c> and <c>Untrack</c>, which index the bag by it.
+/// </summary>
 /// <typeparam name="TChild">The member entity type.</typeparam>
 internal interface IQueuedRowBag<TChild> : IQueuedRowBag
     where TChild : class;

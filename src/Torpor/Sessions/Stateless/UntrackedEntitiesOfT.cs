@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Queries;
@@ -33,10 +34,7 @@ internal abstract class UntrackedEntities<TEntity>(AssociationLoaders loaders)
     /// <inheritdoc />
     public abstract void BindTenant(ParameterSink sink);
 
-    /// <summary>
-    /// Binds what follows the key in a select of a collection of this type: the tenant, and for a
-    /// subclass of a hierarchy its discriminator values before it.
-    /// </summary>
+    /// <summary>Binds the parameters after the key in a collection select of this type.</summary>
     public virtual void BindScope(ParameterSink sink) => BindTenant(sink);
 
     /// <summary>Prepares <c>SELECT</c> (with optional row lock) for <c>Refresh</c> by the entity's identifier.</summary>

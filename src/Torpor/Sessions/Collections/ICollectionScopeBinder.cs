@@ -1,6 +1,6 @@
 using Torpor.Sql.Binding;
 
-namespace Torpor.Sessions.Queries;
+namespace Torpor.Sessions.Collections;
 
 /// <summary>
 /// Binds what follows the key in a select of a collection's members: what narrows the rows to the

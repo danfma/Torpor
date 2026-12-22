@@ -176,11 +176,11 @@ internal sealed class EntityStatementSyntax
     /// Builds the <c>INSERT</c> for one concrete TPH type (ADR-0034, §3.3): every root column
     /// (except a generated version), the discriminator column, and every subtype column present in
     /// <paramref name="typeColumns"/>, followed by any owner key columns unless
-    /// <paramref name="ownerKey"/> is <see langword="false"/>.
+    /// <paramref name="withOwnerKey"/> is <see langword="false"/>.
     /// </summary>
-    internal InsertStatement InsertFor(ColumnSet typeColumns, bool ownerKey = true)
+    internal InsertStatement InsertFor(ColumnSet typeColumns, bool withOwnerKey = true)
     {
-        var appended = ownerKey ? _shape.OwnerKeyColumns : null;
+        var appended = withOwnerKey ? _shape.OwnerKeyColumns : null;
         var buffer = new ColumnReference[_columns.Length + (appended?.Count ?? 0)];
         var next = 0;
 

@@ -564,11 +564,7 @@ internal sealed class CompiledCatalog
 
             var rootCompiled = entities[entry.RootSlot]!;
 
-            var subclassModel = entry.Create(
-                entry.RootSlot,
-                rootCompiled.Model,
-                entry.Discriminator
-            );
+            var subclassModel = entry.CreateModel(rootCompiled.Model);
 
             entities[index] = new CompiledEntity(
                 subclassModel,

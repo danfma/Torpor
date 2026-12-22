@@ -60,7 +60,7 @@ internal sealed class CollectionChildrenReader
             select,
             ownerKey,
             owner,
-            tracker.CollectionScope
+            tracker
         );
         var staged = EntityQueryRun.Stages(_origin);
 
@@ -96,7 +96,7 @@ internal sealed class CollectionChildrenReader
             select,
             ownerKey,
             owner,
-            tracker.CollectionScope
+            tracker
         );
         var staged = EntityQueryRun.Stages(_origin);
 
@@ -142,7 +142,7 @@ internal sealed class CollectionChildrenReader
             _origin.Connection,
             _binder,
             request,
-            tracker.CollectionScope,
+            tracker,
             RowsOf(tracker, request.CommandText, ImplicitMode).Staged(staged),
             new BatchGroupExecutor<TChild>(_origin, staged)
         );
@@ -168,7 +168,7 @@ internal sealed class CollectionChildrenReader
                 _origin.Connection,
                 _binder,
                 request,
-                tracker.CollectionScope,
+                tracker,
                 RowsOf(tracker, request.CommandText, ImplicitMode).Staged(staged),
                 new BatchGroupExecutor<TChild>(_origin, staged),
                 cancellationToken
@@ -210,7 +210,7 @@ internal sealed class CollectionChildrenReader
                 _origin.Transactions,
                 _binder,
                 request,
-                tracker.CollectionScope,
+                tracker,
                 RowsOf(tracker, request.CommandText, mode).Staged(staged)
             )
         );
@@ -234,7 +234,7 @@ internal sealed class CollectionChildrenReader
                 _origin.Transactions,
                 _binder,
                 request,
-                tracker.CollectionScope,
+                tracker,
                 RowsOf(tracker, request.CommandText, mode).Staged(staged),
                 cancellationToken
             )

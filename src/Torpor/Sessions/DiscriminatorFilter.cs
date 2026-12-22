@@ -1,4 +1,6 @@
 using System;
+using Torpor.Sessions.MultiTenancy;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
 
@@ -61,14 +63,27 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>, IRowR
     /// <param name="labels">The stored labels; at least one, without nulls or duplicates.</param>
     /// <returns>The filter.</returns>
     /// <exception cref="ArgumentException">
-    /// A blank type name, no label, a null label or a duplicate.
+    /// A blank or malformed type name, no label, a null label or a duplicate.
     /// </exception>
     public static DiscriminatorFilter NativeEnum(string databaseType, params string[] labels)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
-
-        return new DiscriminatorFilter(NativeEnumValues.From(databaseType, labels));
+        return new DiscriminatorFilter(
+            NativeEnumValues.From(DatabaseTypeName.From(databaseType), labels)
+        );
     }
+
+    /// <summary>
+    /// Binds what follows the key in a select of one subtype's collection, in a tracked or a
+    /// stateless session: these values, then the tenant (ADR-0034, §4.2).
+    /// </summary>
+    internal void BindScope(ParameterSink sink, ITenantBinder tenant)
+    {
+        Bind(sink);
+        tenant.BindTenant(sink);
+    }
+
+    /// <summary>Tells whether the two filters bind their values as the same type.</summary>
+    internal bool BindsSameTypeAs(DiscriminatorFilter other) => _values.SameType(other._values);
 
     /// <summary>Tells whether every value of <paramref name="other"/> is one of these.</summary>
     internal bool Includes(DiscriminatorFilter other) => _values.Includes(other._values);

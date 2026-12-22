@@ -164,6 +164,57 @@ public abstract partial class TphAssociationScenarios
             .WithMessageContaining("does not list every discriminator value");
     }
 
+    [Test]
+    public async Task SubtypesThatCannotShareAnOwnerMayLoadByTheSameColumn()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() => Compile(static catalog => RegisterTrips<CarAndTruckTripsMap>(catalog)))
+            .ThrowsNothing();
+    }
+
+    [Test]
+    public async Task ARootAndASubtypeThatDeclareCollectionsOfTheSameRowsAreRefused()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() => Compile(static catalog => RegisterTrips<VehicleAndCarTripsMap>(catalog)))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("both would hold the same rows");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task FiltersOfOneHierarchyThatBindDifferentTypesAreRefused(bool nativeEnum)
+    {
+        await FactoryAsync();
+
+        var filters = nativeEnum
+            ? Filters.Default with
+            {
+                Truck = DiscriminatorFilter.NativeEnum("vehicle_kind", "truck"),
+            }
+            : new Filters(DiscriminatorFilter.Of(1), DiscriminatorFilter.Of(1L));
+
+        await Assert
+            .That(() => Compile(catalog => RegisterFleet<VehicleMap, GarageMap>(catalog, filters)))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("different types");
+    }
+
+    private static void RegisterTrips<TVehicleMap>(MappingCatalog catalog)
+        where TVehicleMap : ITableMap<Vehicle, Guid>
+    {
+        catalog.Add<TablePersistence<Vehicle, Guid, TVehicleMap>, Vehicle, Guid, TableSnapshot>();
+        catalog.AddSubclass<Vehicle, Car>(Filters.Default.Car!);
+        catalog.AddSubclass<Vehicle, Truck>(Filters.Default.Truck);
+        catalog.Add<TablePersistence<Trip, Guid, VehicleTripMap>, Trip, Guid, TableSnapshot>();
+        catalog.Add<TablePersistence<Garage, Guid, GarageMap>, Garage, Guid, TableSnapshot>();
+    }
+
     private static void RegisterSecondKeyOwner(MappingCatalog catalog)
     {
         RegisterFleet<GarageMap>(catalog, filtered: true);

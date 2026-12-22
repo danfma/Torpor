@@ -6,8 +6,9 @@ namespace Torpor.Sessions;
 /// <summary>
 /// Checks the discriminator filters of the registered subclasses against their inheritance
 /// (ADR-0034, §3.3): a subclass lists every value of its subtree, so a parent holds the values of
-/// each of its subclasses and two unrelated subclasses of one root hold none in common. A filter
-/// that breaks this would select a sibling's rows, or leave a subclass's rows out.
+/// each of its subclasses and two unrelated subclasses of one root hold none in common. All bind the
+/// type of the one column. A filter that breaks this would select a sibling's rows, or leave a
+/// subclass's rows out.
 /// </summary>
 internal static class SubtypeDiscriminators
 {
@@ -32,6 +33,13 @@ internal static class SubtypeDiscriminators
         if (entry.Discriminator is not { } values || other.Discriminator is not { } others)
         {
             return;
+        }
+
+        if (!values.BindsSameTypeAs(others))
+        {
+            throw new InvalidOperationException(
+                $"The discriminator filters of '{entry.SubName}' and '{other.SubName}' bind different types, but a hierarchy has one discriminator column."
+            );
         }
 
         if (other.SubType.IsAssignableTo(entry.SubType))

@@ -47,13 +47,16 @@ public abstract partial class TphAssociationScenarios
 
         var one = session.Query<Garage>().Where(GarageId(garageIds[0])).Fetch(GarageShowroom);
         var single = api == SessionApi.Sync ? one.List() : await one.ListAsync();
+
         var both = session
             .Query<Garage>()
             .Where(GarageId(garageIds[0]) | GarageId(garageIds[1]))
             .Fetch(GarageShowroom);
+
         var batched = api == SessionApi.Sync ? both.List() : await both.ListAsync();
 
         await Assert.That(Ids(single.Single().Showroom)).IsEqualTo(Ids(carIds[0]));
+
         await Assert
             .That(Ids(batched.SelectMany(garage => garage.Showroom)))
             .IsEqualTo(Ids(carIds));
@@ -116,6 +119,7 @@ public abstract partial class TphAssociationScenarios
             .Where(TicketId(ticketId))
             .Fetch(TicketCar)
             .Fetch(TicketVehicle);
+
         var ticket = (api == SessionApi.Sync ? query.List() : await query.ListAsync()).Single();
 
         await Assert.That(ticket.Car.Target.Seats).IsEqualTo(4);
@@ -189,10 +193,12 @@ public abstract partial class TphAssociationScenarios
             )
             .Throws<InvalidOperationException>()
             .WithMessageContaining("key-owning collection");
+
         await Assert
             .That(async () => await session.Insert(api, new Trailer(trailerId) { Plate = "T" }))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("key-owning collection");
+
         await Assert
             .That(async () =>
                 await session.InsertMultiple<Vehicle>(

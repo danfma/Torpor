@@ -86,6 +86,7 @@ public abstract partial class TphAssociationScenarios
                         PortfolioNumber = portfolios[index].Number,
                     }
                 );
+
                 seed.Add(portfolio);
             }
 
