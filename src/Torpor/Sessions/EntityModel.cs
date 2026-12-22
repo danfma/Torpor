@@ -37,11 +37,16 @@ internal abstract class EntityModel
         Shape = shape;
         Associations = associations;
 
+        // A table-per-hierarchy root also holds the associations its subtypes declare (ADR-0034).
+        bool Declares(Type declaring) =>
+            declaring == entityType
+            || (shape.DiscriminatorOrdinal >= 0 && declaring.IsAssignableTo(entityType));
+
         foreach (var edge in associations.ManyToOne)
         {
             if (
                 edge.Field is { } field
-                && (field.EntityType != entityType || field.TargetType != edge.Target)
+                && (!Declares(field.EntityType) || field.TargetType != edge.Target)
             )
             {
                 throw new InvalidOperationException(
@@ -52,7 +57,7 @@ internal abstract class EntityModel
 
         foreach (var edge in associations.OneToMany)
         {
-            if (edge.Field.EntityType != entityType || edge.Field.ChildType != edge.Child)
+            if (!Declares(edge.Field.EntityType) || edge.Field.ChildType != edge.Child)
             {
                 throw new InvalidOperationException(
                     $"The field reader of the collection '{edge.Collection}' of entity '{entityName}' reads '{edge.Field.EntityType}' and '{edge.Field.ChildType}': it must read the owner and the child of its edge."
@@ -62,7 +67,8 @@ internal abstract class EntityModel
             if (
                 edge.OwnerReference is { } ownerReference
                 && (
-                    ownerReference.OwnerType != entityType || ownerReference.ChildType != edge.Child
+                    ownerReference.OwnerType != edge.Field.EntityType
+                    || ownerReference.ChildType != edge.Child
                 )
             )
             {
@@ -74,7 +80,7 @@ internal abstract class EntityModel
 
         foreach (var edge in associations.ElementCollections)
         {
-            if (edge.OwnerType != entityType)
+            if (!Declares(edge.OwnerType))
             {
                 throw new InvalidOperationException(
                     $"The element collection '{edge.Collection}' of entity '{entityName}' belongs to '{edge.OwnerType}', not '{entityType}'."
@@ -216,9 +222,15 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel, ISubtypeTracker
         ) { }
 
     /// <inheritdoc />
-    public EntityTracker CreateSubtypeTracker<TSub>(EntityTracker rootTracker)
+    public EntityTracker CreateSubtypeTracker<TSub>(
+        EntityTracker rootTracker,
+        DiscriminatorFilter? discriminator
+    )
         where TSub : class, TEntity =>
-        new SubtypeTracker<TEntity, TSub, TId>((EntityTracker<TEntity, TId>)rootTracker);
+        new SubtypeTracker<TEntity, TSub, TId>(
+            (EntityTracker<TEntity, TId>)rootTracker,
+            discriminator
+        );
 
     /// <inheritdoc />
     public abstract override EntityTracker<TEntity, TId> CreateTracker(

@@ -191,6 +191,20 @@ internal sealed class EntityStatements
         return SlotAt(typeTag).Insert;
     }
 
+    /// <summary>
+    /// Gets the <c>INSERT</c> of <paramref name="entity"/>: <see cref="InsertFor(byte)"/>, without
+    /// the owner key columns when the entity is a sibling of a key-owning collection's member.
+    /// </summary>
+    public string InsertFor(byte typeTag, object entity)
+    {
+        if (OwnerKey is { } ownerKey && !ownerKey.Owns(entity))
+        {
+            return SlotAt(typeTag).UnownedInsert!;
+        }
+
+        return InsertFor(typeTag);
+    }
+
     /// <summary>Gets the updatable columns for <paramref name="typeTag"/> (ADR-0034, §3.3).</summary>
     public ColumnSet UpdatableColumnsFor(byte typeTag)
     {
@@ -418,8 +432,12 @@ internal sealed class EntityStatements
                 );
             }
 
+            var filter = collections[index].Filter;
+
             selects[index] = _renderer.Render(
-                array ? child.SelectByColumnsIn(key, _keyValueTypes) : child.SelectByColumns(key)
+                array
+                    ? child.SelectByColumnsIn(key, _keyValueTypes, filter)
+                    : child.SelectByColumns(key, filter)
             );
         }
 
@@ -572,7 +590,10 @@ internal sealed class EntityStatements
 
             slots[tag] = new TypeTagStatements(
                 updatable,
-                _renderer.Render(_syntax.InsertFor(insertable))
+                _renderer.Render(_syntax.InsertFor(insertable)),
+                OwnerKey is null
+                    ? null
+                    : _renderer.Render(_syntax.InsertFor(insertable, ownerKey: false))
             );
         }
 
@@ -643,7 +664,11 @@ internal sealed class EntityStatements
     private static InvalidOperationException RequiresTypeTag(string methodName) =>
         new($"TPH entities must pass a type tag to {methodName}(dataSource, typeTag).");
 
-    private sealed class TypeTagStatements(ColumnSet updatableColumns, string insert)
+    private sealed class TypeTagStatements(
+        ColumnSet updatableColumns,
+        string insert,
+        string? unownedInsert
+    )
     {
         public string? FullUpdate;
         public string? ColumnArrayFullUpdate;
@@ -651,6 +676,8 @@ internal sealed class EntityStatements
         public ColumnSet UpdatableColumns { get; } = updatableColumns;
 
         public string Insert { get; } = insert;
+
+        public string? UnownedInsert { get; } = unownedInsert;
     }
 
     private sealed class FallbackState

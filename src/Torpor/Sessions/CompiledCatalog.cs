@@ -485,10 +485,13 @@ internal sealed class CompiledCatalog
         var subclasses = catalog.Subclasses;
 
         VerifyAll(registrations);
-        VerifyAssociationOwnership(registrations);
 
-        var ranks = FlushRanks.Of(registrations);
-        var edges = CollectionEdges.Of(registrations);
+        var roots = HierarchyRoots.Of(registrations, subclasses);
+
+        VerifyAssociationOwnership(registrations, roots);
+
+        var ranks = FlushRanks.Of(registrations, roots);
+        var edges = CollectionEdges.Of(registrations, roots);
         var elementTables = ResolveElementTables(registrations);
         var slotCount = Math.Max(registrations.Length, subclasses.Length);
         var entities = new CompiledEntity?[slotCount];
@@ -525,28 +528,7 @@ internal sealed class CompiledCatalog
                 continue;
             }
 
-            if (entry.RootSlot >= registrations.Length || registrations[entry.RootSlot] is null)
-            {
-                if (entry.RootSlot < subclasses.Length && subclasses[entry.RootSlot] is { } parent)
-                {
-                    throw new InvalidOperationException(
-                        $"Subclass '{entry.SubName}' cannot point to '{parent.SubName}', which is itself registered as a subclass. Register subclasses directly against the hierarchy root '{parent.RootName}'."
-                    );
-                }
-
-                throw new InvalidOperationException(
-                    $"Subclass '{entry.SubName}' references unregistered root entity '{entry.RootName}'."
-                );
-            }
-
             var rootCompiled = entities[entry.RootSlot]!;
-
-            if (rootCompiled.Model.Shape.DiscriminatorOrdinal < 0)
-            {
-                throw new InvalidOperationException(
-                    $"Subclass '{entry.SubName}' references root entity '{rootCompiled.Model.EntityName}', which is not a table-per-hierarchy root (DiscriminatorOrdinal is -1)."
-                );
-            }
 
             var subclassModel = entry.Create(
                 entry.RootSlot,
@@ -666,7 +648,10 @@ internal sealed class CompiledCatalog
         return shapes;
     }
 
-    private static void VerifyAssociationOwnership(ReadOnlySpan<EntityModel?> models)
+    private static void VerifyAssociationOwnership(
+        ReadOnlySpan<EntityModel?> models,
+        HierarchyRoots roots
+    )
     {
         foreach (var owner in models)
         {
@@ -694,17 +679,17 @@ internal sealed class CompiledCatalog
 
                 if (!owner.Shape.IsTenantScoped)
                 {
-                    VerifyGlobalTarget(owner, edge.Target, models);
+                    VerifyGlobalTarget(owner, roots.RootOf(edge.Target), models);
                 }
 
-                VerifyReferenceIdentifier(owner, edge, models);
+                VerifyReferenceIdentifier(owner, edge, roots.RootOf(edge.Target), models);
             }
 
             foreach (var edge in owner.Associations.OneToMany)
             {
                 if (!owner.Shape.IsTenantScoped)
                 {
-                    VerifyGlobalTarget(owner, edge.Child, models);
+                    VerifyGlobalTarget(owner, roots.RootOf(edge.Child), models);
                 }
             }
         }
@@ -717,6 +702,7 @@ internal sealed class CompiledCatalog
     private static void VerifyReferenceIdentifier(
         EntityModel owner,
         ManyToOneEdge edge,
+        Type target,
         ReadOnlySpan<EntityModel?> models
     )
     {
@@ -727,7 +713,7 @@ internal sealed class CompiledCatalog
 
         foreach (var candidate in models)
         {
-            if (candidate is null || candidate.EntityType != edge.Target)
+            if (candidate is null || candidate.EntityType != target)
             {
                 continue;
             }

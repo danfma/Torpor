@@ -220,6 +220,12 @@ internal abstract partial class EntityTracker<TEntity>
     public abstract void BindTenant(ParameterSink sink);
 
     /// <summary>
+    /// Gets the binder of the parameters that follow the key in a collection select of this type:
+    /// the tenant, preceded by the discriminator values for a table-per-hierarchy subtype.
+    /// </summary>
+    public virtual ITenantBinder CollectionBinder => this;
+
+    /// <summary>
     /// Finds the entry of an instance as a lock sees it (ADR-0020, Decision 4): by its identifier,
     /// or, when the identifier was altered in memory, by reference, so the entry is the one the
     /// instance is tracked under.
@@ -1411,7 +1417,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         for (var index = 0; index < _entries.Count; index++)
         {
-            if (_entries.StateAt(index) is EntryState.New && _links.OwnerOf(index) is null)
+            if (
+                _entries.StateAt(index) is EntryState.New
+                && _links.OwnerOf(index) is null
+                && edge.Owns(_entries.EntityAt(index))
+            )
             {
                 throw UnownedChild(index, edge);
             }
@@ -1856,7 +1866,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         IParameterBinder binder
     )
     {
-        if (_statements.OwnerKey is not { } edge)
+        if (_statements.OwnerKey is not { } edge || !edge.Owns(entity))
         {
             return writer.Insert(entity, new ParameterSink(parameters, binder));
         }

@@ -30,7 +30,10 @@ internal sealed record SubclassEntry(
 internal interface ISubtypeTrackerSource<in TRoot>
     where TRoot : class
 {
-    EntityTracker CreateSubtypeTracker<TSub>(EntityTracker rootTracker)
+    EntityTracker CreateSubtypeTracker<TSub>(
+        EntityTracker rootTracker,
+        DiscriminatorFilter? discriminator
+    )
         where TSub : class, TRoot;
 }
 
@@ -115,5 +118,8 @@ internal sealed class SubclassModel<TRoot, TSub>(
     where TSub : class, TRoot
 {
     public override EntityTracker CreateSubtypeTracker(EntityTracker rootTracker) =>
-        ((ISubtypeTrackerSource<TRoot>)RootModel).CreateSubtypeTracker<TSub>(rootTracker);
+        ((ISubtypeTrackerSource<TRoot>)RootModel).CreateSubtypeTracker<TSub>(
+            rootTracker,
+            DiscriminatorFilter
+        );
 }

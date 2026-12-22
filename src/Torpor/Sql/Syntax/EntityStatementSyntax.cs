@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Sessions;
 
 namespace Torpor.Sql.Syntax;
 
@@ -93,10 +94,17 @@ internal sealed class EntityStatementSyntax
     /// <param name="columns">The columns compared with the parameters, in key order.</param>
     /// <returns>The select of every column, in ordinal order; the tenant (if any) follows the key parameters.</returns>
     public SelectStatement SelectByColumns(KeyColumns columns) =>
+        SelectByColumns(columns, filter: null);
+
+    /// <summary>
+    /// <see cref="SelectByColumns(KeyColumns)"/> narrowed to one table-per-hierarchy subtype: the
+    /// parameters are the key, the discriminator values, then the tenant (ADR-0034, §4.2).
+    /// </summary>
+    internal SelectStatement SelectByColumns(KeyColumns columns, DiscriminatorFilter? filter) =>
         SelectStatement.From(
             _shape.Table,
             _columns,
-            WithTenant(KeyPredicate.Equal(columns, 0), columns.Count)
+            Scoped(KeyPredicate.Equal(columns, 0), columns.Count, filter)
         );
 
     /// <summary>
@@ -119,16 +127,18 @@ internal sealed class EntityStatementSyntax
     /// </summary>
     internal SelectStatement SelectByColumnsIn(
         KeyColumns columns,
-        DatabaseTypeName?[]? valueTypes
+        DatabaseTypeName?[]? valueTypes,
+        DiscriminatorFilter? filter = null
     ) =>
         SelectStatement.From(
             _shape.Table,
             SelectedColumns(columns),
-            WithTenant(
+            Scoped(
                 valueTypes is null
                     ? KeyPredicate.In(columns, 0)
                     : KeyPredicate.In(columns, 0, valueTypes),
-                columns.Count
+                columns.Count,
+                filter
             )
         );
 
@@ -166,12 +176,13 @@ internal sealed class EntityStatementSyntax
     /// <summary>
     /// Builds the <c>INSERT</c> for one concrete TPH type (ADR-0034, §3.3): every root column
     /// (except a generated version), the discriminator column, and every subtype column present in
-    /// <paramref name="typeColumns"/>, followed by any owner key columns.
+    /// <paramref name="typeColumns"/>, followed by any owner key columns unless
+    /// <paramref name="ownerKey"/> is <see langword="false"/>.
     /// </summary>
-    internal InsertStatement InsertFor(ColumnSet typeColumns)
+    internal InsertStatement InsertFor(ColumnSet typeColumns, bool ownerKey = true)
     {
-        var ownerKey = _shape.OwnerKeyColumns;
-        var buffer = new ColumnReference[_columns.Length + (ownerKey?.Count ?? 0)];
+        var appended = ownerKey ? _shape.OwnerKeyColumns : null;
+        var buffer = new ColumnReference[_columns.Length + (appended?.Count ?? 0)];
         var next = 0;
 
         for (var ordinal = 0; ordinal < _columns.Length; ordinal++)
@@ -182,11 +193,11 @@ internal sealed class EntityStatementSyntax
             }
         }
 
-        if (ownerKey is not null)
+        if (appended is not null)
         {
-            for (var i = 0; i < ownerKey.Count; i++)
+            for (var i = 0; i < appended.Count; i++)
             {
-                buffer[next++] = ColumnReference.Named(ownerKey[i]);
+                buffer[next++] = ColumnReference.Named(appended[i]);
             }
         }
 
@@ -533,6 +544,21 @@ internal sealed class EntityStatementSyntax
 
         return Conjunction.Of(terms);
     }
+
+    private SqlExpression Scoped(
+        SqlExpression condition,
+        int parameter,
+        DiscriminatorFilter? filter
+    ) =>
+        filter is null
+            ? WithTenant(condition, parameter)
+            : WithTenant(
+                Conjunction.Of([
+                    condition,
+                    filter.Predicate(_columns[_shape.DiscriminatorOrdinal], parameter),
+                ]),
+                parameter + filter.ParameterCount
+            );
 
     private SqlExpression WithTenant(SqlExpression condition, int parameter) =>
         _shape.IsTenantScoped

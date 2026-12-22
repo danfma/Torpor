@@ -17,14 +17,22 @@ namespace Torpor.Sessions.Associations;
 /// writes it in, or -1 when the collection writes it; <see langword="null"/> when the collection writes
 /// every leaf.
 /// </param>
+/// <param name="Child">
+/// The member type of the collection. In a table-per-hierarchy it may be one subtype, whose
+/// siblings share the table and are no member of any owner (ADR-0034, §4.2).
+/// </param>
 internal sealed record OwnerKeyEdge(
     KeyColumns Columns,
     string Owner,
     string Collection,
     EntityShape Shape,
-    int[]? SharedOrdinals = null
+    int[]? SharedOrdinals = null,
+    System.Type? Child = null
 )
 {
+    /// <summary>Whether <paramref name="entity"/> belongs to an owner of this collection.</summary>
+    public bool Owns(object entity) => Child is null || Child.IsInstanceOfType(entity);
+
     /// <summary>
     /// For each leaf of the owner's key, the parameter of the child's <c>INSERT</c> that writes its
     /// shared column, or -1 for a leaf the collection writes; <see langword="null"/> as

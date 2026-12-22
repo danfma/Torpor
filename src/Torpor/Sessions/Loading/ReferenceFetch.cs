@@ -102,9 +102,8 @@ internal sealed class ReferenceFetch<TEntity, TTarget, TId> : FetchedAssociation
 
         foreach (var parent in parents)
         {
-            var owner = (TEntity)parent;
-
-            if (!_field.TryReadKey(owner, out var key))
+            // A sibling of the declaring type in a table-per-hierarchy has no such field.
+            if (parent is not TEntity owner || !_field.TryReadKey(owner, out var key))
             {
                 continue;
             }

@@ -110,7 +110,7 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
 
             TPersistence.BindInsertFor(typeTag, entity, sink);
 
-            return _statements.InsertFor(typeTag);
+            return _statements.InsertFor(typeTag, entity);
         }
 
         TPersistence.BindInsert(entity, sink);

@@ -18,22 +18,26 @@ internal static class FlushRanks
 {
     /// <summary>Computes the ranks of the registered models, by slot index; unused slots are 0.</summary>
     /// <param name="models">The registered models by slot index.</param>
+    /// <param name="roots">The hierarchies; a subtype ranks as its root (ADR-0034, §4.2).</param>
     /// <returns>The rank of each slot.</returns>
     /// <exception cref="InvalidOperationException">A reference names an unregistered entity, or the references form a cycle.</exception>
-    public static int[] Of(ReadOnlySpan<EntityModel?> models) => new Walk(models).RankAll();
+    public static int[] Of(ReadOnlySpan<EntityModel?> models, HierarchyRoots? roots = null) =>
+        new Walk(models, roots ?? HierarchyRoots.None).RankAll();
 
     /// <summary>One depth-first walk over the references: the models, the slot of each type and what is ranked so far.</summary>
     private sealed class Walk
     {
         private readonly EntityModel?[] _models;
+        private readonly HierarchyRoots _roots;
         private readonly Dictionary<Type, int> _slots = [];
         private readonly Dictionary<Type, List<Type>> _owners = [];
         private readonly int[] _ranks;
         private readonly bool[] _done;
         private readonly List<Type> _path = [];
 
-        public Walk(ReadOnlySpan<EntityModel?> models)
+        public Walk(ReadOnlySpan<EntityModel?> models, HierarchyRoots roots)
         {
+            _roots = roots;
             _models = models.ToArray();
             _ranks = new int[models.Length];
             _done = new bool[models.Length];
@@ -65,9 +69,11 @@ internal static class FlushRanks
                     continue;
                 }
 
-                if (!_owners.TryGetValue(edge.Child, out var owners))
+                var child = _roots.RootOf(edge.Child);
+
+                if (!_owners.TryGetValue(child, out var owners))
                 {
-                    _owners[edge.Child] = owners = [];
+                    _owners[child] = owners = [];
                 }
 
                 owners.Add(owner.EntityType);
@@ -107,7 +113,7 @@ internal static class FlushRanks
 
             foreach (var edge in model.Associations.ManyToOne)
             {
-                var target = _slots.TryGetValue(edge.Target, out var slot)
+                var target = _slots.TryGetValue(_roots.RootOf(edge.Target), out var slot)
                     ? slot
                     : throw NotRegistered(model, edge.Target);
 
