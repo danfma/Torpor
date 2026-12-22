@@ -237,7 +237,7 @@ public sealed class MappingCatalog
     /// <summary>
     /// Registers <typeparamref name="TSub"/> as a table-per-hierarchy subclass of
     /// <typeparamref name="TRoot"/> with the discriminator values of every concrete type in its
-    /// subtree (ADR-0034, §3.3), which its queries and collections filter by. The root may be
+    /// subtree (ADR-0034, §3.3), which its queries filter by. The root may be
     /// registered before or after its subclasses; <see cref="CompiledCatalog.Compile"/> verifies
     /// that it exists, uses a discriminator and is not itself a subclass.
     /// </summary>

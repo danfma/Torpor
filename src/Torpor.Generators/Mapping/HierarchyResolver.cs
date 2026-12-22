@@ -517,7 +517,6 @@ internal static class HierarchyResolver
         }
 
         ReportImmutableOrphanDeletions(state, rootMap, subIndices);
-
         FinalizeHierarchy(
             state,
             rootIndex,

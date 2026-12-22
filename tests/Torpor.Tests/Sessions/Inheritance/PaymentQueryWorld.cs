@@ -23,13 +23,6 @@ internal sealed class PaymentQueryWorld
         sink.Add(value)
     );
 
-    public static readonly Column<WirePayment, decimal> WireAmount = Column<
-        WirePayment,
-        decimal
-    >.Generated(PaymentPersistence.Shape, PaymentPersistence.AmountOrdinal, static (value, sink) =>
-        sink.Add(value)
-    );
-
     public PaymentQueryWorld()
     {
         var driver = new ScriptedDriver { ReaderFor = Read, AffectedFor = static _ => 1 };

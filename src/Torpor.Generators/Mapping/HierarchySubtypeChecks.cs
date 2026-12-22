@@ -29,6 +29,7 @@ internal static class HierarchySubtypeChecks
         {
             var position = positions[subtype.EntityIdentity];
             var result = results[position];
+
             var found = subtype.HasRows
                 ? NameConflicts(root, subtype, result.DeclarationSpan).ToList()
                 : [NeverRegistered(result)];
@@ -39,6 +40,7 @@ internal static class HierarchySubtypeChecks
             }
 
             valid &= !subtype.HasRows;
+
             results[position] = result with
             {
                 Diagnostics = EquatableArray.From(result.Diagnostics.Concat(found)),

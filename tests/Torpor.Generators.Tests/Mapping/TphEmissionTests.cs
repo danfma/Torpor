@@ -238,6 +238,7 @@ public sealed class TphEmissionTests
         );
 
         await Assert.That(generated.Diagnostics.Single()).Contains("error TORP0040");
+        await Assert.That(generated.CompilerMessages).IsEmpty();
     }
 
     /// <summary>A subclass field may hide an ancestor's, and both would name one descriptor.</summary>
