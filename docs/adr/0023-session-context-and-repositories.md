@@ -1,6 +1,6 @@
 # ADR-0023: A session context with typed repositories and compile-time queries
 
-- **Status:** Accepted in direction by the owner on 2026-12-08; details below are proposed where marked. **Partially implemented:** slice 1 (the context, typed repositories, signature queries) shipped (Amendment 1); slice 2 (`[Sql]`, the mapped-name hole, the refresh of tracked rows) shipped (Amendment 2); slices 3 and 4 are designed and not built; read Amendment 3 (2026-12-22) before starting slice 3.
+- **Status:** Accepted in direction by the owner on 2026-12-08; details below are proposed where marked. **Partially implemented:** slice 1 (the context, typed repositories, signature queries) shipped (Amendment 1); slice 2 (`[Sql]`, the mapped-name hole, the refresh of tracked rows) shipped (Amendment 2); slice 3 (`[Query]` over what criteria run) shipped (Amendment 4), read with Amendment 3; slice 4 is designed and not built.
 - **Date:** 2026-12-08
 - **Note** ([ADR-0022](0022-explicit-reference-state.md), 2026-12-10): `LazyRef` and `Torpor.Domain`, named in item 13 below, no longer exist; `CascadeFlags` still sits in the namespace `Torpor.Layout`, whose rename is a follow-up.
 - **Closes** specification §8 item 7 (typed entity accessors) and item 8 (mapped identifiers in native SQL). **Amends** [ADR-0006](0006-query-runtime-contract.md) (Decision 3: the interpolated handler gains a mapped-name hole, slice 2; Decision 1: one more public AST node and one more required `ISqlDialect` overload, slice 4) and [ADR-0011](0011-criteria-queries.md) (Exclusions: criteria gain function expressions, slice 4). [ADR-0014](0014-compiled-linq.md) stays deferred; Decision 12 says what of its goal this route meets. Slice 4 adds a required dialect overload: its commit is marked `!`.
@@ -590,6 +590,37 @@ Each has a recommendation. Until the owner answers, slice 3 builds the default.
 | g | A source other than the repository's own, for a count or exists query | Not said: TORP0079 covers returned entities only | Refuse, so that a repository reads its own root. TORP0079 needs a second form of its message |
 
 For c to g, "not said" means the implementer has no default: the recommendation is what to build if the owner does not object.
+
+## Amendment 4 (2026-12-22, implementation): slice 3, `[Query]`
+
+Built as Decision 8 and Amendment 3 say. This amendment records what was built where they were silent or could not be followed.
+
+### Recommendations built without an answer
+
+The owner has not answered questions b to g of Amendment 3's table. The following are **built as recommended, not confirmed by the owner**:
+
+- **c.** An `Association<TEntity>` parameter on a count or exists query is TORP0077.
+- **d.** Only `o.Total.Amount` names a component's field. TORP0085 on `o.TotalAmount` names that path.
+- **e.** `<`, `<=`, `>` and `>=` on an enum column are TORP0092. `orderby` on an enum is accepted: the question covers comparisons.
+- **f.** A range variable with the name of a parameter is TORP0092.
+- **g.** A count or exists query over another repository's root is TORP0079, whose message now has a second form.
+
+Question b (paging) is **not built**. For that reason the paged draft-orders query of the sample stays criteria, and the sample's `[Query]` methods are `OrderRepository.InStatus` and `LargestOfCustomer`, in place of Slices' "the ordered part of the draft-orders query".
+
+### What shipped
+
+- **Runtime:** `Torpor.Contexts.QueryAttribute`. Nothing under `Torpor.Sessions`.
+- **Generator:** three folders under `Contexts.Queries`. `Language` is the value-equal query model, with positions and no Roslyn node, and `Text` reads the string into it. `Translation` binds the model and the mapping to criteria calls, and knows nothing of `Text` (ADR-0038, Decision 3). A signature query and `[Query]` share the terminal calls and the result and parameter rules.
+- **Diagnostics:** TORP0089 to TORP0092 and TORP0230. TORP0079 and TORP0081 take their whole explanation as an argument, and the lists of query kinds in TORP0077 and TORP0080 name `[Query]`.
+
+### Points the implementation settled or found
+
+1. **`Contains` takes exactly the column's type.** The argument is a non-nullable array or collection of it, with no numeric widening, since `In` takes a `ReadOnlySpan<TValue>`. A `string` is not a collection. An array is passed as it is and anything else is spread.
+2. **A nullable `Association<TEntity>`, and one on a `[Sql]` method, are TORP0077.** Several are each fetched, in order.
+3. **A second `orderby` clause is TORP0092:** it would replace the first in C#. One clause takes several keys.
+4. **A count or exists query drops its `orderby`.**
+5. **A comment after the query is not text left over.** `ParseExpression` counts trivia in what it did not consume, so the check looks for a token.
+6. **The range variable by itself** is refused by the binder, not the reader, so that a parameter it hides is reported first (question f).
 
 ## Alternatives considered
 
