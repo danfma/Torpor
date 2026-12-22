@@ -19,6 +19,8 @@ internal sealed record FlagsEnumStorage(
 
     protected override string Description => "as the integer of its flags";
 
+    protected override bool Accepts(long value) => (value & ~Mask) == 0;
+
     protected override string IsDeclaredExpression(string value) =>
         $"({value} & ~{Parenthesized(Number(Mask, NumberType))}) == 0";
 

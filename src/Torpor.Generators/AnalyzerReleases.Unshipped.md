@@ -131,6 +131,9 @@ TORP0162 | Torpor.Mapping | Error | TPH hierarchy has no concrete mapped type
 TORP0163 | Torpor.Mapping | Error | TPH hierarchy exceeds 255 concrete types
 TORP0164 | Torpor.Mapping | Error | Repeated discriminator setting
 TORP0165 | Torpor.Mapping | Error | Invalid discriminator enum storage
+TORP0166 | Torpor.Mapping | Error | Hierarchy feature not supported yet
+TORP0167 | Torpor.Mapping | Error | Hierarchy columns that no concrete type stores
+TORP0169 | Torpor.Mapping | Error | Discriminator value the column cannot store
 TORP0190 | Torpor.Mapping | Error | Invalid element collection field
 TORP0191 | Torpor.Mapping | Error | Invalid element collection table
 TORP0192 | Torpor.Mapping | Error | Element collection table collides with another table
