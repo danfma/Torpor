@@ -16,6 +16,10 @@ internal sealed class ValueResolver(
     QueryBinding binding
 )
 {
+    /// <summary>Whether a name is the range variable alone, which is the entity and no value.</summary>
+    public bool IsVariable(ValueOperand value) =>
+        value.Names.Count == 1 && value.Names[0].Text == variable;
+
     /// <summary>The argument of a comparison with the column, as generated code writes it.</summary>
     public string? Compared(ValueOperand value, ContextColumn column)
     {

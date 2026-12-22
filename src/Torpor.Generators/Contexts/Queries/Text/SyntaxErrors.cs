@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -46,16 +47,15 @@ internal static class SyntaxErrors
         );
     }
 
+    /// <summary>A comment after the query is not text left over; a token is.</summary>
     public static QueryFinding? TextAfter(string text, ExpressionSyntax expression)
     {
-        var end = expression.FullSpan.End;
+        var token = TokensOf(text).FirstOrDefault(token => token.SpanStart >= expression.Span.End);
 
-        if (end >= text.Length || string.IsNullOrWhiteSpace(text.Substring(end)))
+        if (token.Text is null or "")
         {
             return null;
         }
-
-        var token = TokenAt(text, end);
 
         return Finding(
             QueryTextReader.RangeOf(token),
@@ -66,12 +66,14 @@ internal static class SyntaxErrors
     /// <summary>The token that holds or follows a position; the last one when none does.</summary>
     private static SyntaxToken TokenAt(string text, int position)
     {
-        var tokens = SyntaxFactory.ParseTokens(text).Where(token => token.Text.Length > 0).ToList();
-
+        var tokens = TokensOf(text).ToList();
         var at = tokens.FindIndex(token => token.Span.End > position);
 
         return tokens[at < 0 ? tokens.Count - 1 : at];
     }
+
+    private static IEnumerable<SyntaxToken> TokensOf(string text) =>
+        SyntaxFactory.ParseTokens(text).Where(token => token.Text.Length > 0);
 
     private static string HintFor(string token) =>
         token switch

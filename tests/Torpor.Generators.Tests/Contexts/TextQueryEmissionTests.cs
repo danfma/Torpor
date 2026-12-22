@@ -129,6 +129,23 @@ public sealed class TextQueryEmissionTests
             .Contains(".Query<global::Shop.Order>().ListAsync();");
     }
 
+    [Test]
+    [Arguments("from o in Orders select o // every one")]
+    [Arguments("from o in Orders select o\n/* every one */")]
+    [Arguments("/* all */ from o in Orders\nselect o\n// every one\n")]
+    public async Task ACommentAroundTheQueryIsReadPast(string query)
+    {
+        var members =
+            $"[Query(\"\"\"\n    {query.Replace("\n", "\n    ")}\n    \"\"\")] public partial ValueTask<IList<Order>> Find();";
+        var (source, output) = ContextHarness.RunOrderRepository(members);
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Find"))
+            .Contains(".Query<global::Shop.Order>().ListAsync();");
+    }
+
     private static string Eq(string parameter) => $"{Orders}.Priority.Eq(@{parameter})";
 
     /// <summary>The <c>Where</c> calls of the query <c>from o in Orders where … select o</c>.</summary>

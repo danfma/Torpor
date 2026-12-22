@@ -62,6 +62,8 @@ internal sealed class ConditionBinder(
     private string? Comparison(ComparisonCondition comparison, bool negated) =>
         (comparison.Left, comparison.Right) switch
         {
+            (ValueOperand value, _) when values.IsVariable(value) => Entity(value),
+            (_, ValueOperand value) when values.IsVariable(value) => Entity(value),
             (MemberOperand member, ValueOperand value) => Value(
                 comparison,
                 member,
@@ -89,6 +91,13 @@ internal sealed class ConditionBinder(
                 "write a member of the range variable on one side"
             ),
         };
+
+    private string? Entity(ValueOperand value) =>
+        Stop(
+            value.Range,
+            $"'{value.Text}' by itself",
+            $"compare one of its members, such as '{value.Text}.Id'"
+        );
 
     private string? Value(
         ComparisonCondition comparison,

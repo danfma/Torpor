@@ -161,20 +161,11 @@ internal sealed class ConditionReader(string variable)
             return Refuse<QueryOperand>(UnsupportedConstructs.Of(expression));
         }
 
-        if (names[0].Text != variable)
-        {
-            return new ValueOperand(EquatableArray.From(names), text, range);
-        }
-
-        return names.Count > 1
+        // The variable alone is a name like any other here: the binder, which knows the
+        // parameters, says whether it stands for one of them or for the entity.
+        return names[0].Text == variable && names.Count > 1
             ? new MemberOperand(EquatableArray.From(names.Skip(1)), text, range)
-            : Refuse<QueryOperand>(
-                UnsupportedConstructs.Of(
-                    expression,
-                    $"'{variable}' by itself",
-                    $"compare one of its members, such as '{variable}.Id'"
-                )
-            );
+            : new ValueOperand(EquatableArray.From(names), text, range);
     }
 
     /// <summary>The names of <c>a.b.c</c>; <see langword="null"/> for anything else.</summary>
