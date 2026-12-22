@@ -1,0 +1,34 @@
+using Torpor.Generators.Emission;
+using static Torpor.Generators.Mapping.GeneratedCodeNames;
+
+namespace Torpor.Generators.Mapping.Emission;
+
+/// <summary>Writes the helpers through which a persistence calls its value converters.</summary>
+internal static class ConversionHelperWriter
+{
+    private const string FromProviderSignature =
+        $"private static TDomain {FromProvider}<TConverter, TDomain, TProvider>(TProvider value)";
+
+    private const string ToProviderSignature =
+        $"private static TProvider {ToProvider}<TConverter, TDomain, TProvider>(TDomain value)";
+
+    public static void Write(CodeWriter code)
+    {
+        // Converters may implement their static members explicitly, so they are called through
+        // the interface constraint rather than by name.
+        code.Line(FromProviderSignature);
+        WriteConstraints(code);
+        code.Line("    TConverter.FromProvider(value);");
+        code.Line();
+        code.Line(ToProviderSignature);
+        WriteConstraints(code);
+        code.Line("    TConverter.ToProvider(value);");
+    }
+
+    private static void WriteConstraints(CodeWriter code)
+    {
+        code.Line("    where TDomain : notnull");
+        code.Line("    where TProvider : notnull");
+        code.Line($"    where TConverter : {TorporRuntime.ValueConverter}<TDomain, TProvider> =>");
+    }
+}

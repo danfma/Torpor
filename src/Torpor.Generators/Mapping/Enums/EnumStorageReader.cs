@@ -487,7 +487,8 @@ internal sealed class EnumStorageReader
         return group is null ? null : string.Join(" and ", group.Select(member => member.Name));
     }
 
-    private static long ValueOf(object constant) =>
+    /// <summary>The number of a constant of an enum, a <c>ulong</c> above the range of <c>long</c> wrapping.</summary>
+    public static long ValueOf(object constant) =>
         constant is ulong unsigned
             ? unchecked((long)unsigned)
             : Convert.ToInt64(constant, CultureInfo.InvariantCulture);
