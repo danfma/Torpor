@@ -169,8 +169,13 @@ internal sealed class EntityStatements
     /// <exception cref="ArgumentException">
     /// The shape has no updatable column and no version, so there is nothing to set.
     /// </exception>
+    /// <exception cref="InvalidOperationException">Called on a TPH entity; use <see cref="FullUpdateFor"/>.</exception>
     public string FullUpdate =>
-        _fullUpdate ??= _renderer.Render(_syntax.Update(UpdatableColumns, VersionWrite.Checked));
+        _typeTagSlots is null
+            ? _fullUpdate ??= _renderer.Render(
+                _syntax.Update(UpdatableColumns, VersionWrite.Checked)
+            )
+            : throw RequiresTypeTag(nameof(FullUpdate));
 
     /// <summary>
     /// Gets whether the dialect implements <see cref="IColumnArrayUpdateDialect"/> and the entity
@@ -308,10 +313,13 @@ internal sealed class EntityStatements
     /// Gets the single-statement multi-row <c>UPDATE</c> over parallel column arrays, rendered on
     /// first use and cached outside <see cref="MaxCachedUpdates"/>.
     /// </summary>
+    /// <exception cref="InvalidOperationException">Called on a TPH entity; use <see cref="ColumnArrayFullUpdateFor"/>.</exception>
     public string ColumnArrayFullUpdate =>
-        _columnArrayFullUpdate ??= _renderer.Render(
-            _syntax.ColumnArrayUpdate(UpdatableColumns, _columnDefinitions)
-        );
+        _typeTagSlots is null
+            ? _columnArrayFullUpdate ??= _renderer.Render(
+                _syntax.ColumnArrayUpdate(UpdatableColumns, _columnDefinitions)
+            )
+            : throw RequiresTypeTag(nameof(ColumnArrayFullUpdate));
 
     /// <summary>
     /// Disables the column-array update path for this entity on <paramref name="dataSource"/> so
@@ -655,7 +663,7 @@ internal sealed class EntityStatements
     }
 
     private static InvalidOperationException RequiresTypeTag(string methodName) =>
-        new($"TPH entities must pass a type tag to {methodName}(dataSource, typeTag).");
+        new($"TPH entities have no {methodName} for the whole hierarchy: pass a type tag.");
 
     private sealed class TypeTagStatements(
         ColumnSet updatableColumns,

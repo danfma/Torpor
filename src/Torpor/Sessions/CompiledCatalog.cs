@@ -383,6 +383,22 @@ internal sealed class CompiledCatalog
             entity.Model.CreateUntrackedEntities(entity.Statements, tenant);
     }
 
+    /// <summary>Creates the write source of the entity at a slot, such as the root of a hierarchy.</summary>
+    public StatelessWrites CreateStatelessWritesAt(int slot, TenantIdentifier? tenant)
+    {
+        var entity = _entities[slot]!;
+
+        return entity.Model.CreateStatelessWrites(entity.Statements, tenant);
+    }
+
+    /// <summary>Creates the untracked reader of the entity at a slot, such as the root of a hierarchy.</summary>
+    public UntrackedEntities CreateUntrackedEntitiesAt(int slot, TenantIdentifier? tenant)
+    {
+        var entity = _entities[slot]!;
+
+        return entity.Model.CreateUntrackedEntities(entity.Statements, tenant);
+    }
+
     /// <summary>Gets the column maps of an entity's query results.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
     public EntityColumnMapCache ColumnMapsOf<TEntity>()

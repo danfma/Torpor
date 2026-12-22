@@ -132,9 +132,9 @@ internal sealed class StatelessSession
     /// of the session and its write sources (see <see cref="StatelessWrites.IsIdle"/>).
     /// </summary>
     /// <typeparam name="TEntity">The entity type.</typeparam>
-    /// <returns>The source.</returns>
-    internal StatelessWrites<TEntity> WritesOf<TEntity>()
-        where TEntity : class => _writes.For<TEntity>();
+    /// <returns>The source that writes the type: for a subclass, the one of its hierarchy's root.</returns>
+    internal StatelessWrites WritesOf<TEntity>()
+        where TEntity : class => _writes.For<TEntity>().Target;
 
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
@@ -185,7 +185,7 @@ internal sealed class StatelessSession
     {
         ThrowIfUnusable();
 
-        var reader = Readers.For<TEntity>();
+        var reader = Readers.ForCriteria<TEntity>();
 
         return new StatelessCriteria<TEntity>(
             new(
@@ -331,7 +331,9 @@ internal sealed class StatelessSession
     {
         var source = SourceOf<TEntity>(entity, nameof(entity));
 
-        _sender.Send(source, _sender.Admit(source, kind, entity));
+        var first = _sender.Admit(source, kind, entity);
+
+        _sender.Send(source.Target, first);
     }
 
     private ValueTask WriteAsync<TEntity>(
@@ -348,7 +350,9 @@ internal sealed class StatelessSession
             return ValueTask.FromCanceled(cancellationToken);
         }
 
-        return _sender.SendAsync(source, _sender.Admit(source, kind, entity), cancellationToken);
+        var first = _sender.Admit(source, kind, entity);
+
+        return _sender.SendAsync(source.Target, first, cancellationToken);
     }
 
     private void WriteMany<TEntity>(WriteKind kind, IEnumerable<TEntity> entities)
@@ -358,7 +362,7 @@ internal sealed class StatelessSession
 
         if (_sender.TryAdmit(source, kind, entities, out var first))
         {
-            _sender.Send(source, first);
+            _sender.Send(source.Target, first);
         }
     }
 
@@ -377,7 +381,7 @@ internal sealed class StatelessSession
         }
 
         return _sender.TryAdmit(source, kind, entities, out var first)
-            ? _sender.SendAsync(source, first, cancellationToken)
+            ? _sender.SendAsync(source.Target, first, cancellationToken)
             : ValueTask.CompletedTask;
     }
 
@@ -386,7 +390,7 @@ internal sealed class StatelessSession
     /// argument is given, the type is mapped, and no statement of the session is executing. Usage errors, which change
     /// nothing.
     /// </summary>
-    private StatelessWrites<TEntity> SourceOf<TEntity>(object? argument, string parameter)
+    private IStatelessAdmission<TEntity> SourceOf<TEntity>(object? argument, string parameter)
         where TEntity : class
     {
         ThrowIfUnusable();

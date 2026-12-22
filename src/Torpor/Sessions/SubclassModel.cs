@@ -38,6 +38,17 @@ internal interface ISubtypeTrackerSource<in TRoot>
 }
 
 /// <summary>
+/// The stateless counterpart of <see cref="ISubtypeTrackerSource{TRoot}"/>: constructs a
+/// <see cref="SubtypeUntrackedEntities{TRoot, TSub, TId}"/> without naming <c>TId</c>.
+/// </summary>
+internal interface ISubtypeReaderSource<in TRoot>
+    where TRoot : class
+{
+    UntrackedEntities<TSub> CreateSubtypeReader<TSub>(UntrackedEntities rootReader)
+        where TSub : class, TRoot;
+}
+
+/// <summary>
 /// The compiled catalog model of a table-per-hierarchy subclass (ADR-0034, §4.1): reuses the exact
 /// root <see cref="EntityModel.Shape"/> instance so criteria and order validation keep passing
 /// <c>ReferenceEquals</c>, and creates <see cref="SubtypeTracker{TRoot, TSub, TId}"/> adapters over
@@ -83,6 +94,12 @@ internal abstract class SubclassModel : EntityModel
 
     public abstract EntityTracker CreateSubtypeTracker(EntityTracker rootTracker);
 
+    /// <summary>Creates what admits this subclass into the root's write source.</summary>
+    public abstract IStatelessAdmission CreateSubtypeAdmission(StatelessWrites rootWrites);
+
+    /// <summary>Creates the adapter that reads this subclass through the root's untracked reader.</summary>
+    public abstract UntrackedEntities CreateSubtypeReader(UntrackedEntities rootReader);
+
     public override EntityTracker CreateTracker(
         EntityStatements statements,
         int flushRank,
@@ -97,7 +114,7 @@ internal abstract class SubclassModel : EntityModel
         MultiTenancy.TenantIdentifier? tenant
     ) =>
         throw new NotSupportedException(
-            $"Subclass '{EntityName}' does not have a standalone stateless write source in this slice."
+            $"Subclass '{EntityName}' writes through its root's source; use CreateSubtypeAdmission."
         );
 
     public override UntrackedEntities CreateUntrackedEntities(
@@ -105,7 +122,7 @@ internal abstract class SubclassModel : EntityModel
         MultiTenancy.TenantIdentifier? tenant
     ) =>
         throw new NotSupportedException(
-            $"Subclass '{EntityName}' does not have a standalone untracked entity reader in this slice."
+            $"Subclass '{EntityName}' reads through its root's reader; use CreateSubtypeReader."
         );
 }
 
@@ -122,4 +139,10 @@ internal sealed class SubclassModel<TRoot, TSub>(
             rootTracker,
             DiscriminatorFilter
         );
+
+    public override IStatelessAdmission CreateSubtypeAdmission(StatelessWrites rootWrites) =>
+        new SubtypeStatelessAdmission<TRoot, TSub>((StatelessWrites<TRoot>)rootWrites);
+
+    public override UntrackedEntities CreateSubtypeReader(UntrackedEntities rootReader) =>
+        ((ISubtypeReaderSource<TRoot>)RootModel).CreateSubtypeReader<TSub>(rootReader);
 }
