@@ -188,8 +188,7 @@ are eliminated.
     driver layer for legacy providers.
   - **Pluggable dialects:** mappings produce database-agnostic metadata; the dialect (PostgreSQL,
     SQL Server, SQLite) is injected into the `SessionFactory` configuration.
-- **Second-level (L2) cache.** Direct binary serialisation of `<Entity>Snapshot` to
-  `IBufferWriter<byte>` / `Span<byte>`, generated at build time.
+- **Second-level (L2) cache.** Deferred. See [ADR-0039](adr/0039-second-level-cache.md).
 
 ### 4.1 Status after the walking skeleton (Phase 3)
 
@@ -246,8 +245,8 @@ Implemented (ADR-0004; measured in
 - Dialects: `ISqlDialect` with `PostgreSqlDialect` only. One adapter: `Torpor.Npgsql`.
 
 Planned, not implemented: SQL Server and SQLite dialects, deletes, relationships and FK ordering,
-optimistic concurrency (`UPDATE` affecting 0 rows), every query style of §5 beyond get-by-id, lazy
-loading, and the L2 cache.
+optimistic concurrency (`UPDATE` affecting 0 rows), every query style of §5 beyond get-by-id, and
+lazy loading.
 
 ---
 
@@ -553,7 +552,7 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 
 | Package | Installed in | Depends on | Contents |
 |---|---|---|---|
-| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) and `Microsoft.Extensions.Logging.Abstractions` (statement logging, ADR-0028) | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (SQL dialect (`ISqlDialect`, with the public AST nodes it renders; ADR-0006, Decision 1), parameter binding, failure classification (`IFailureClassifier`), schema reading (`ISchemaReader`, ADR-0029), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect, failure classifier and schema reader live here. |
+| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) and `Microsoft.Extensions.Logging.Abstractions` (statement logging, ADR-0028) | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (SQL dialect (`ISqlDialect`, with the public AST nodes it renders; ADR-0006, Decision 1), parameter binding, failure classification (`IFailureClassifier`), schema reading (`ISchemaReader`, ADR-0029)), plus the provider's `WriteBatching` capability. PostgreSQL's dialect, failure classifier and schema reader live here. |
 | `Torpor.Npgsql` | Infrastructure project | `Torpor` (with its generator and build targets flowing to consumers, also through project references; ADR-0006 Decision 7), Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic`, the core's `PostgreSqlFailureClassifier` and the core's `PostgreSqlSchemaReader`, ADR-0029): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
 | `Torpor.SqlClient` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | *Planned:* `SqlClientProvider` (a core SQL Server dialect + the SqlClient parameter binder). |
 | `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | *Planned:* `SqliteProvider` (a core SQLite dialect + the Microsoft.Data.Sqlite parameter binder), also for fast in-memory tests. |
@@ -628,9 +627,8 @@ corresponding feature is implemented.
    [benchmark 0001](benchmarks/0001-walking-skeleton.md), "ADR-0004 prototype 8, re-measured"), and adapters without generic parameters box in
    `DbParameter.Value`, isolated and documented per adapter. *Open:* that documentation, when the
    first such adapter (SqlClient or Sqlite) arrives.
-7. **L2 cache snapshot versioning.** Binary snapshots change layout whenever a mapping changes.
-   Snapshots need a schema hash/version so stale cache entries are discarded across deployments.
-   *Open:* ADR-0001…0004 do not address it, and the L2 cache is not built (§4.1).
+7. **L2 cache snapshot versioning.** Deferred with the cache. See
+   [ADR-0039](adr/0039-second-level-cache.md).
 8. **Mutation through `[UnsafeAccessor]` on `readonly` fields and `init` properties.** Writing a
    `readonly` field through a `ref` works at runtime but bypasses language guarantees.
    *Resolved by [ADR-0001](adr/0001-aot-member-access.md):* the supported shapes are specified and
