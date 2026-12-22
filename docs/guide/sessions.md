@@ -73,10 +73,13 @@ loaded, and send only what changed:
 - an `INSERT` per added entity;
 - an `UPDATE` of only the changed columns per changed entity, and nothing for a clean one;
 - a `DELETE` per deleted entity;
-- the cascades of collections ([mapping](mapping.md#one-to-many-collections)).
+- the cascades of collections ([mapping](mapping.md#one-to-many-collections));
+- a `DELETE` and an `INSERT` per value for each changed
+  [element collection](mapping.md#element-collections-values-in-a-child-table).
 
-A change reverted before the flush is not written. A flush with nothing to write opens no
-connection.
+A change reverted before the flush is not written, except in an element collection: any mutation
+marks it changed, so adding a value and removing it again still rewrites its rows. A flush with
+nothing to write opens no connection.
 
 **Order.** The flush sends, in this order ([ADR-0007](../adr/0007-session-delete.md),
 [ADR-0024](../adr/0024-owner-version-on-collection-change.md)):
@@ -84,7 +87,8 @@ connection.
 1. a version-only update of each versioned owner whose collection changed (the owner guard);
 2. every insert, parents before the entities that reference them;
 3. every update;
-4. every delete, children before their parents.
+4. the deletes, then the inserts, of element collection rows;
+5. every delete, children before their parents.
 
 The order follows the mappings' references, not the order of the calls:
 
@@ -111,9 +115,9 @@ a unique value fails on the insert. Flush between the `Delete` and the `Add`.
 
 **Atomicity.** Outside a transaction, a flush is all-or-nothing. One write runs in autocommit.
 Several inserts go in one `NpgsqlBatch`, which PostgreSQL applies atomically; a flush that also
-updates or deletes runs in a transaction Torpor begins and commits for it, so that a stale row
-rolls the whole flush back. When the database refuses a write, every change stays pending and the
-flush can be retried. When the outcome
+updates, deletes or writes element collection rows runs in a transaction Torpor begins and commits
+for it, so that a stale row rolls the whole flush back. When the database refuses a write, every
+change stays pending and the flush can be retried. When the outcome
 is unknown (the connection broke mid-flight), the session is faulted and must be discarded
 ([session state](#session-state)).
 
@@ -539,7 +543,10 @@ no unit of work is pending.
   `NotSupportedException`. If you pass such an instance to an `ISession` later,
   `ISession.Initialize` refuses it (`ArgumentException`), `Add` rebinds it into a writable collection
   of that `ISession`, and `Delete` replaces it with an uninitialized bag so flush deletes reload
-  the children from the database by the owner's key.
+  the children from the database by the owner's key. An
+  [element collection](mapping.md#element-collections-values-in-a-child-table) works the same way,
+  with two exceptions: changing an unfetched one throws `NotSupportedException` too, and `Delete`
+  leaves the field as it is and deletes the rows by the owner's key, without loading them.
 - **Keyset paging with `UpdateMultiple`.** Read one page with `Query<T>()`, mutate its instances,
   and send the page with `UpdateMultiple` so memory holds one page at a time:
 

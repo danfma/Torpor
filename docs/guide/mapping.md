@@ -321,6 +321,91 @@ A membership change of a versioned owner increments the owner's version
 ([ADR-0024](../adr/0024-owner-version-on-collection-change.md)); `.OptimisticLock(false)` on the
 collection opts out ([concurrency](concurrency.md#collections-and-the-owners-version)).
 
+## Element collections: values in a child table
+
+A list of values (`string`, an enum, a value object) needs no entity of its own. `Bag<TElement>`
+stores one row per value in a child table the owner owns, as NHibernate's `<bag>` with `<element>`
+or `<composite-element>` does ([ADR-0036](../adr/0036-element-collections.md)). The field is an
+`IList<TElement>`, swapped for a lazy list as an entity collection is:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/ElementCollections/GeneratedElementCollectionFixture.cs (a test mapping)
+Bag<string>("_tags")
+    .Table("gen_ec_ticket_tags")
+    .Key("ticket_id")
+    .Element(e => e.Column("tag"))
+    .BatchSize(8);
+Bag<GeneratedTicketLabel>("_flags")
+    .Table("gen_ec_ticket_flags")
+    .Key("ticket_id")
+    .Element(e => e.Column("flag").AsNativeEnum("ec_enums.gen_ticket_flag"));
+Bag<GeneratedAllocation>("_allocations")
+    .Table("gen_ec_ticket_allocations")
+    .Key("ticket_id")
+    .Component(c =>
+    {
+        c.Property(a => a.AccountCode).Column("account_code");
+        c.Property(a => a.Amount).Column("amount");
+        c.Property(a => a.Note).Column("note");
+    });
+```
+
+- **`Table` and `Key` are required.** `Key` names the columns that hold the owner's key, one per
+  key column, always `NOT NULL`. `Schema` is optional.
+- **`Element` or `Component`, exactly one.** `Element` maps one column, whose name is required, with
+  the same `ConvertedBy` and enum storages as a field. `Component` maps a value object over several
+  columns; it may have nullable members, but at least one must not be.
+- **Elements are immutable values**, never null (TORP0193). `Element` takes `string`, an enum or
+  another type the driver binds as it is; with `ConvertedBy`, also a `readonly struct` or an
+  immutable `sealed` class that implements `IEquatable<T>`. `Component` takes a `readonly struct`
+  that implements it, as a `readonly record struct` does. A mutable type is refused, because an edit
+  inside it would be lost (TORP0194).
+- **A bag has no order and allows duplicates.** Do not rely on the order the rows come back in, and
+  do not put a `UNIQUE` constraint on the key and the element columns.
+
+The child table has no primary key. Index its key columns, since every load and delete filters on
+them:
+
+```sql
+CREATE TABLE gen_ec_ticket_allocations (
+    ticket_id uuid NOT NULL REFERENCES gen_ec_tickets (id),
+    account_code text NOT NULL,
+    amount numeric NOT NULL,
+    note text NULL
+);
+CREATE INDEX ON gen_ec_ticket_allocations (ticket_id);
+```
+
+**Loading** works as for an entity collection: the first read, `InitializeAsync`, `BatchSize(n)` and
+`Fetch(<Entity>Associations.<Member>)` ([queries](queries.md#fetch-strategies)). `Add` to a bag
+nobody read loads it first.
+
+**A changed bag is rewritten whole.** The flush deletes the owner's rows and inserts the current
+values, so changing one of 50 values sends one `DELETE` and 50 `INSERT`s, and row triggers fire for
+all of them. Any mutation counts as a change, also one that is undone or sets an equal value. A bag
+nobody mutated sends nothing. Deleting the owner deletes the rows without loading
+them. A change increments the version of a versioned owner, unless the bag is mapped with
+`.OptimisticLock(false)`.
+
+**With column tenancy**, the child table of an owner mapped with `TenantId` needs a tenant column
+too, `NOT NULL` and named as the owner's; `.TenantColumn("...")` gives it another name.
+
+### A child table or a `jsonb` column?
+
+`AsJsonb` stores the same list in one column of the owner ([JSON documents](#json-documents-jsonb)):
+
+| You need | Map it as |
+|---|---|
+| Foreign keys, `CHECK` constraints, native enums or plain SQL joins on the values | `Bag<T>` |
+| The values kept in order | `AsJsonb` |
+| Large lists edited often, one value at a time | `AsJsonb`, or `OneToMany` when each value has an identity |
+| The list read almost every time its owner is | `AsJsonb`: it comes in the owner's row, a bag costs one more statement |
+
+Measured with 50 values, changing one of them took about five times as long in a bag as in a
+document, and reading the owner with its values about 1.4 times. An unchanged bag costs a flush
+almost nothing, while a document is serialized to be compared
+([benchmark 0022](../benchmarks/0022-element-collections.md)).
+
 ## Composite keys
 
 A composite primary key is one value object, a `readonly record struct`
