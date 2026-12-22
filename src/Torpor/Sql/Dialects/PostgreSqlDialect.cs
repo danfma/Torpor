@@ -206,7 +206,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
         ArgumentNullException.ThrowIfNull(expression);
         ArgumentNullException.ThrowIfNull(writer);
 
-        WriteAliasedColumn(expression.Alias, expression.Name, writer);
+        WriteQualifiedColumn(expression.Alias, expression.Name, writer);
     }
 
     /// <inheritdoc />
@@ -815,14 +815,14 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
             WriteSeparator(parameter, writer);
             writer.WriteIdentifier(nextVersion.Name);
             writer.Write(" = ");
-            WriteAliasedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
+            WriteQualifiedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
             parameter++;
         }
         else if (assignments.IsEmpty && statement.TouchedKeyColumn is { } touchedKey)
         {
             writer.WriteIdentifier(touchedKey.Name);
             writer.Write(" = ");
-            WriteAliasedColumn(UnnestTargetAlias, touchedKey.Name, writer);
+            WriteQualifiedColumn(UnnestTargetAlias, touchedKey.Name, writer);
         }
 
         return parameter;
@@ -870,7 +870,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
                 writer.Write(" AND ");
             }
 
-            WriteAliasedColumn(UnnestTargetAlias, keys[i].Column.Name, writer);
+            WriteQualifiedColumn(UnnestTargetAlias, keys[i].Column.Name, writer);
             writer.Write(" = ");
             WriteCastSliceReference(parameter, keys[i].DatabaseType, writer);
             parameter++;
@@ -879,16 +879,16 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
         if (statement.VersionColumn is { } version)
         {
             writer.Write(" AND ");
-            WriteAliasedColumn(UnnestTargetAlias, version.Name, writer);
+            WriteQualifiedColumn(UnnestTargetAlias, version.Name, writer);
             writer.Write(" = ");
-            WriteAliasedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
+            WriteQualifiedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
             parameter++;
         }
 
         if (statement.TenantColumn is { } tenant)
         {
             writer.Write(" AND ");
-            WriteAliasedColumn(UnnestTargetAlias, tenant.Name, writer);
+            WriteQualifiedColumn(UnnestTargetAlias, tenant.Name, writer);
             writer.Write(" = ");
             ParameterReference.At(parameter).Accept(writer);
         }
@@ -900,12 +900,12 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
     )
     {
         writer.Write(" RETURNING ");
-        WriteAliasedColumn(UnnestValuesAlias, UnnestOrdinalAlias, writer);
+        WriteQualifiedColumn(UnnestValuesAlias, UnnestOrdinalAlias, writer);
 
         if (statement.ReturnsVersion)
         {
             writer.Write(", ");
-            WriteAliasedColumn(UnnestTargetAlias, statement.VersionColumn!.Name, writer);
+            WriteQualifiedColumn(UnnestTargetAlias, statement.VersionColumn!.Name, writer);
         }
     }
 
@@ -915,7 +915,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
         SqlTextWriter writer
     )
     {
-        WriteAliasedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
+        WriteQualifiedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
 
         if (databaseType is { } castType)
         {
@@ -991,7 +991,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
         writer.WriteIdentifier(databaseType.Name);
     }
 
-    private static void WriteAliasedColumn(string alias, string column, SqlTextWriter writer)
+    private static void WriteQualifiedColumn(string alias, string column, SqlTextWriter writer)
     {
         writer.WriteIdentifier(alias);
         writer.Write('.');

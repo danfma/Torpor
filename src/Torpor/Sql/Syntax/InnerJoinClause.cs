@@ -30,10 +30,19 @@ public sealed class InnerJoinClause : SqlClause
     /// <param name="on">The join predicate.</param>
     /// <returns>The join clause.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="table"/> or <paramref name="on"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="on"/> is an <see cref="AliasedColumn"/>.</exception>
     public static InnerJoinClause Of(TableAlias table, SqlExpression on)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(on);
+
+        if (on is AliasedColumn)
+        {
+            throw new ArgumentException(
+                "An AliasedColumn is a projection expression and cannot be used as a join predicate.",
+                nameof(on)
+            );
+        }
 
         return new InnerJoinClause(table, on);
     }

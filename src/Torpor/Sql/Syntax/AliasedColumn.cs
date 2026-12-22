@@ -30,10 +30,22 @@ public sealed class AliasedColumn : SqlExpression
     /// <param name="alias">The output column alias, unquoted.</param>
     /// <returns>The aliased column expression.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="expression"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="alias"/> is null, empty, or whitespace.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="expression"/> is already an <see cref="AliasedColumn"/>, or
+    /// <paramref name="alias"/> is null, empty, or whitespace.
+    /// </exception>
     public static AliasedColumn Of(SqlExpression expression, string alias)
     {
         ArgumentNullException.ThrowIfNull(expression);
+
+        if (expression is AliasedColumn)
+        {
+            throw new ArgumentException(
+                "An AliasedColumn cannot wrap another AliasedColumn.",
+                nameof(expression)
+            );
+        }
+
         ArgumentException.ThrowIfNullOrWhiteSpace(alias);
 
         return new AliasedColumn(expression, alias);

@@ -54,10 +54,15 @@ public sealed class JoinSelectStatement : SqlStatement
     /// <param name="joins">The inner join clauses, in order; copied.</param>
     /// <param name="where">The optional <c>WHERE</c> predicate.</param>
     /// <returns>The statement.</returns>
+    /// <remarks>
+    /// Table alias uniqueness uses <see cref="StringComparer.Ordinal"/> because dialects quote
+    /// identifiers, making aliases such as <c>"t"</c> and <c>"T"</c> distinct in PostgreSQL.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="table"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="columns"/> or <paramref name="joins"/> is empty or holds a null element, or
-    /// two table aliases repeat.
+    /// <paramref name="columns"/> or <paramref name="joins"/> is empty or holds a null element,
+    /// <paramref name="where"/> is an <see cref="AliasedColumn"/>, or two table aliases repeat by
+    /// ordinal comparison.
     /// </exception>
     public static JoinSelectStatement From(
         TableAlias table,
@@ -69,6 +74,14 @@ public sealed class JoinSelectStatement : SqlStatement
         ArgumentNullException.ThrowIfNull(table);
         SyntaxList.ThrowIfEmptyOrHoldsNull(columns, nameof(columns));
         SyntaxList.ThrowIfEmptyOrHoldsNull(joins, nameof(joins));
+
+        if (where is AliasedColumn)
+        {
+            throw new ArgumentException(
+                "An AliasedColumn is a projection expression and cannot be used as a WHERE predicate.",
+                nameof(where)
+            );
+        }
 
         var aliases = new HashSet<string>(joins.Length + 1, StringComparer.Ordinal) { table.Alias };
 

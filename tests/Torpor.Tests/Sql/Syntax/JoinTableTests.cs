@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
@@ -85,6 +86,7 @@ public sealed class JoinTableTests
             ["tenant_id", "region", "id", "title"],
             ["tenant_id", "region", "id"]
         );
+
         var tags = EntityShape.Create(
             TableName.From("catalog", "tags"),
             ["tenant_id", "id", "name"],
@@ -98,6 +100,7 @@ public sealed class JoinTableTests
             new("id", typeof(Guid), isNullable: false),
             new("title", typeof(string), isNullable: false),
         ];
+
         ColumnDefinition[] tagDefinitions =
         [
             new("tenant_id", typeof(Guid), isNullable: false),
@@ -149,6 +152,31 @@ public sealed class JoinTableTests
             );
 
         await Assert
+            .That(Named.Render(join.SelectByOwner()))
+            .IsEqualTo(
+                "SELECT \"t\".\"tenant_id\", \"t\".\"id\", \"t\".\"name\" "
+                    + "FROM \"catalog\".\"tags\" AS \"t\" "
+                    + "INNER JOIN \"catalog\".\"course_tags\" AS \"j\" "
+                    + "ON \"j\".\"tenant_id\" = \"t\".\"tenant_id\" AND \"j\".\"tag_id\" = \"t\".\"id\" "
+                    + "WHERE \"j\".\"tenant_id\" = @p0 AND \"j\".\"region\" = @p1 AND \"j\".\"course_id\" = @p2"
+            );
+
+        await Assert
+            .That(Named.Render(join.SelectByOwnersIn()))
+            .IsEqualTo(
+                "SELECT \"t\".\"tenant_id\", \"t\".\"id\", \"t\".\"name\", "
+                    + "\"j\".\"tenant_id\" AS \"__torpor_owner_0\", "
+                    + "\"j\".\"region\" AS \"__torpor_owner_1\", "
+                    + "\"j\".\"course_id\" AS \"__torpor_owner_2\" "
+                    + "FROM \"catalog\".\"tags\" AS \"t\" "
+                    + "INNER JOIN \"catalog\".\"course_tags\" AS \"j\" "
+                    + "ON \"j\".\"tenant_id\" = \"t\".\"tenant_id\" AND \"j\".\"tag_id\" = \"t\".\"id\" "
+                    + "WHERE (\"j\".\"tenant_id\", \"j\".\"region\", \"j\".\"course_id\") IN ("
+                    + "SELECT \"v\".\"c0\", \"v\".\"c1\"::\"catalog\".\"tenant_region\", \"v\".\"c2\" "
+                    + "FROM unnest(@p0, @p1, @p2) AS \"v\"(\"c0\", \"c1\", \"c2\"))"
+            );
+
+        await Assert
             .That(Positional.Render(join.DeleteByOwner()))
             .IsEqualTo(
                 "DELETE FROM \"catalog\".\"course_tags\" "
@@ -175,6 +203,7 @@ public sealed class JoinTableTests
     {
         var courses = EntityShape.Create(TableName.From("courses"), ["code"], ["code"]);
         var tags = EntityShape.Create(TableName.From("tags"), ["id"], ["id"]);
+
         ColumnDefinition[] courseDefinitions =
         [
             new("code", typeof(string), isNullable: false, databaseType: "catalog.course_code"),
@@ -208,6 +237,7 @@ public sealed class JoinTableTests
             ["region", "id"],
             ["region", "id"]
         );
+
         var tags = EntityShape.Create(
             TableName.From("tags"),
             ["id", "__TORPOR_OWNER_0", "__torpor_owner_0_1", "__torpor_owner_1"],
@@ -236,6 +266,17 @@ public sealed class JoinTableTests
                     + "WHERE (\"j\".\"region\", \"j\".\"course_id\") IN ("
                     + "SELECT * FROM unnest($1, $2))"
             );
+
+        await Assert
+            .That(Named.Render(join.SelectByOwnersIn()))
+            .IsEqualTo(
+                "SELECT \"t\".\"id\", \"t\".\"__TORPOR_OWNER_0\", \"t\".\"__torpor_owner_0_1\", \"t\".\"__torpor_owner_1\", "
+                    + "\"j\".\"region\" AS \"__torpor_owner_0_2\", \"j\".\"course_id\" AS \"__torpor_owner_1_1\" "
+                    + "FROM \"tags\" AS \"t\" "
+                    + "INNER JOIN \"course_tags\" AS \"j\" ON \"j\".\"tag_id\" = \"t\".\"id\" "
+                    + "WHERE (\"j\".\"region\", \"j\".\"course_id\") IN ("
+                    + "SELECT * FROM unnest(@p0, @p1))"
+            );
     }
 
     [Test]
@@ -249,6 +290,7 @@ public sealed class JoinTableTests
             tenantColumn: "tenant_id",
             tenantProviderType: typeof(Guid)
         );
+
         var tags = EntityShape.Create(
             TableName.From("tags"),
             ["id", "org_id"],
@@ -284,6 +326,24 @@ public sealed class JoinTableTests
                     + "FROM \"tags\" AS \"t\" "
                     + "INNER JOIN \"course_tags\" AS \"j\" ON \"j\".\"tag_id\" = \"t\".\"id\" "
                     + "WHERE \"j\".\"course_id\" = ANY($1) AND \"j\".\"tenant_id\" = $2 AND \"t\".\"org_id\" = $2"
+            );
+
+        await Assert
+            .That(Named.Render(join.SelectByOwner()))
+            .IsEqualTo(
+                "SELECT \"t\".\"id\", \"t\".\"org_id\" "
+                    + "FROM \"tags\" AS \"t\" "
+                    + "INNER JOIN \"course_tags\" AS \"j\" ON \"j\".\"tag_id\" = \"t\".\"id\" "
+                    + "WHERE \"j\".\"course_id\" = @p0 AND \"j\".\"tenant_id\" = @p1 AND \"t\".\"org_id\" = @p1"
+            );
+
+        await Assert
+            .That(Named.Render(join.SelectByOwnersIn()))
+            .IsEqualTo(
+                "SELECT \"t\".\"id\", \"t\".\"org_id\", \"j\".\"course_id\" AS \"__torpor_owner_0\" "
+                    + "FROM \"tags\" AS \"t\" "
+                    + "INNER JOIN \"course_tags\" AS \"j\" ON \"j\".\"tag_id\" = \"t\".\"id\" "
+                    + "WHERE \"j\".\"course_id\" = ANY(@p0) AND \"j\".\"tenant_id\" = @p1 AND \"t\".\"org_id\" = @p1"
             );
 
         await Assert
@@ -346,6 +406,124 @@ public sealed class JoinTableTests
                     + "INNER JOIN \"course_tags\" AS \"j\" ON \"j\".\"tag_id\" = \"t\".\"id\" "
                     + "WHERE \"j\".\"course_id\" = ANY($1) AND \"j\".\"owner_tenant_id\" = $2"
             );
+
+        await Assert
+            .That(Named.Render(join.SelectByOwner()))
+            .IsEqualTo(
+                "SELECT \"t\".\"id\", \"t\".\"name\" "
+                    + "FROM \"tags\" AS \"t\" "
+                    + "INNER JOIN \"course_tags\" AS \"j\" ON \"j\".\"tag_id\" = \"t\".\"id\" "
+                    + "WHERE \"j\".\"course_id\" = @p0 AND \"j\".\"owner_tenant_id\" = @p1"
+            );
+
+        await Assert
+            .That(Named.Render(join.SelectByOwnersIn()))
+            .IsEqualTo(
+                "SELECT \"t\".\"id\", \"t\".\"name\", \"j\".\"course_id\" AS \"__torpor_owner_0\" "
+                    + "FROM \"tags\" AS \"t\" "
+                    + "INNER JOIN \"course_tags\" AS \"j\" ON \"j\".\"tag_id\" = \"t\".\"id\" "
+                    + "WHERE \"j\".\"course_id\" = ANY(@p0) AND \"j\".\"owner_tenant_id\" = @p1"
+            );
+
+        await Assert
+            .That(Positional.Render(join.DeleteByOwner()))
+            .IsEqualTo(
+                "DELETE FROM \"course_tags\" WHERE \"course_id\" = $1 AND \"owner_tenant_id\" = $2"
+            );
+
+        await Assert
+            .That(Positional.Render(join.DeletePair()))
+            .IsEqualTo(
+                "DELETE FROM \"course_tags\" WHERE \"course_id\" = $1 AND \"tag_id\" = $2 AND \"owner_tenant_id\" = $3"
+            );
+
+        await Assert
+            .That(Positional.Render(join.Insert()))
+            .IsEqualTo(
+                "INSERT INTO \"course_tags\" (\"course_id\", \"tag_id\", \"owner_tenant_id\") VALUES ($1, $2, $3)"
+            );
+    }
+
+    [Test]
+    public async Task AllowsValidSelfReferentialSingleAndCompositeJoinsAndNonZeroSharedIndex()
+    {
+        var user = EntityShape.Create(TableName.From("users"), ["id", "name"], ["id"]);
+
+        var selfSingle = new JoinTable(
+            TableName.From("user_follows"),
+            user,
+            user,
+            KeyColumns.Of("follower_id"),
+            KeyColumns.Of("followee_id")
+        );
+
+        await Assert
+            .That(Positional.Render(selfSingle.Insert()))
+            .IsEqualTo(
+                "INSERT INTO \"user_follows\" (\"follower_id\", \"followee_id\") VALUES ($1, $2)"
+            );
+
+        var tenantUser = EntityShape.Create(
+            TableName.From("users"),
+            ["tenant_id", "id"],
+            ["tenant_id", "id"]
+        );
+
+        var selfComposite = new JoinTable(
+            TableName.From("user_follows"),
+            tenantUser,
+            tenantUser,
+            KeyColumns.Of(["tenant_id", "follower_id"]),
+            KeyColumns.Of(["tenant_id", "followee_id"])
+        );
+
+        await Assert.That(selfComposite.HasSharedColumns).IsTrue();
+
+        await Assert
+            .That(Positional.Render(selfComposite.Insert()))
+            .IsEqualTo(
+                "INSERT INTO \"user_follows\" (\"tenant_id\", \"follower_id\", \"followee_id\") VALUES ($1, $2, $3)"
+            );
+
+        var owner = EntityShape.Create(
+            TableName.From("courses"),
+            ["region", "tenant_id"],
+            ["region", "tenant_id"]
+        );
+
+        var target = EntityShape.Create(
+            TableName.From("tags"),
+            ["id", "tenant_id"],
+            ["id", "tenant_id"]
+        );
+
+        var nonZeroShared = new JoinTable(
+            TableName.From("course_tags"),
+            owner,
+            target,
+            KeyColumns.Of(["region", "tenant_id"]),
+            KeyColumns.Of(["tag_id", "tenant_id"])
+        );
+
+        await Assert
+            .That(nonZeroShared.SharedOwnerIndices.ToArray())
+            .IsEquivalentTo([-1, 1], CollectionOrdering.Matching);
+
+        await Assert
+            .That(Positional.Render(nonZeroShared.Insert()))
+            .IsEqualTo(
+                "INSERT INTO \"course_tags\" (\"region\", \"tenant_id\", \"tag_id\") VALUES ($1, $2, $3)"
+            );
+
+        await Assert
+            .That(Positional.Render(nonZeroShared.DeletePair()))
+            .IsEqualTo(
+                "DELETE FROM \"course_tags\" WHERE \"region\" = $1 AND \"tenant_id\" = $2 AND \"tag_id\" = $3"
+            );
+
+        await Assert
+            .That(() => ((IList<string>)nonZeroShared.GroupColumns)[0] = "mutated")
+            .Throws<NotSupportedException>();
     }
 
     [Test]
@@ -353,11 +531,13 @@ public sealed class JoinTableTests
     {
         var single = EntityShape.Create(TableName.From("courses"), ["id"], ["id"]);
         var target = EntityShape.Create(TableName.From("tags"), ["id"], ["id"]);
+
         var composite = EntityShape.Create(
             TableName.From("items"),
             ["tenant_id", "id"],
             ["tenant_id", "id"]
         );
+
         var tenantOwner = EntityShape.Create(
             TableName.From("courses"),
             ["id", "tenant_id"],
@@ -366,6 +546,7 @@ public sealed class JoinTableTests
             tenantColumn: "tenant_id",
             tenantProviderType: typeof(Guid)
         );
+
         var tenantTarget = EntityShape.Create(
             TableName.From("tags"),
             ["id", "tenant_id"],
@@ -476,7 +657,7 @@ public sealed class JoinTableTests
             )
             .Throws<ArgumentException>();
 
-        // Shared column type mismatch
+        // Shared column type mismatch (provider type and database-type-only)
         await Assert
             .That(() =>
                 new JoinTable(
@@ -498,6 +679,160 @@ public sealed class JoinTableTests
                 )
             )
             .Throws<ArgumentException>();
+
+        var enumMismatch = await Assert
+            .That(() =>
+                new JoinTable(
+                    TableName.From("j"),
+                    composite,
+                    composite,
+                    KeyColumns.Of(["tenant_id", "course_id"]),
+                    KeyColumns.Of(["tenant_id", "tag_id"]),
+                    ownerDefinitions:
+                    [
+                        new ColumnDefinition(
+                            "tenant_id",
+                            typeof(string),
+                            isNullable: false,
+                            databaseType: "alpha.kind"
+                        ),
+                        new ColumnDefinition("id", typeof(Guid), isNullable: false),
+                    ],
+                    targetDefinitions:
+                    [
+                        new ColumnDefinition(
+                            "tenant_id",
+                            typeof(string),
+                            isNullable: false,
+                            databaseType: "beta.kind"
+                        ),
+                        new ColumnDefinition("id", typeof(Guid), isNullable: false),
+                    ]
+                )
+            )
+            .Throws<ArgumentException>();
+
+        await Assert.That(enumMismatch!.Message).Contains("alpha.kind").And.Contains("beta.kind");
+
+        // Partial definitions refused when a shared column exists
+        await Assert
+            .That(() =>
+                new JoinTable(
+                    TableName.From("j"),
+                    composite,
+                    composite,
+                    KeyColumns.Of(["tenant_id", "course_id"]),
+                    KeyColumns.Of(["tenant_id", "tag_id"]),
+                    ownerDefinitions:
+                    [
+                        new ColumnDefinition("tenant_id", typeof(Guid), isNullable: false),
+                        new ColumnDefinition("id", typeof(Guid), isNullable: false),
+                    ]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("targetDefinitions");
+
+        await Assert
+            .That(() =>
+                new JoinTable(
+                    TableName.From("j"),
+                    composite,
+                    composite,
+                    KeyColumns.Of(["tenant_id", "course_id"]),
+                    KeyColumns.Of(["tenant_id", "tag_id"]),
+                    targetDefinitions:
+                    [
+                        new ColumnDefinition("tenant_id", typeof(Guid), isNullable: false),
+                        new ColumnDefinition("id", typeof(Guid), isNullable: false),
+                    ]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("ownerDefinitions");
+
+        // ColumnDefinition validation: wrong count, null element, mismatched name
+        await Assert
+            .That(() =>
+                new JoinTable(
+                    TableName.From("j"),
+                    composite,
+                    target,
+                    KeyColumns.Of(["tenant_id", "course_id"]),
+                    KeyColumns.Of("tag_id"),
+                    ownerDefinitions:
+                    [
+                        new ColumnDefinition("tenant_id", typeof(Guid), isNullable: false),
+                    ]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("ownerDefinitions");
+
+        await Assert
+            .That(() =>
+                new JoinTable(
+                    TableName.From("j"),
+                    composite,
+                    target,
+                    KeyColumns.Of(["tenant_id", "course_id"]),
+                    KeyColumns.Of("tag_id"),
+                    ownerDefinitions:
+                    [
+                        new ColumnDefinition("tenant_id", typeof(Guid), isNullable: false),
+                        null!,
+                    ]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("ownerDefinitions");
+
+        await Assert
+            .That(() =>
+                new JoinTable(
+                    TableName.From("j"),
+                    composite,
+                    target,
+                    KeyColumns.Of(["tenant_id", "course_id"]),
+                    KeyColumns.Of("tag_id"),
+                    ownerDefinitions:
+                    [
+                        new ColumnDefinition("wrong_name", typeof(Guid), isNullable: false),
+                        new ColumnDefinition("id", typeof(Guid), isNullable: false),
+                    ]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("ownerDefinitions");
+
+        // Blank explicit tenant column on tenant-scoped owner
+        await Assert
+            .That(() =>
+                new JoinTable(
+                    TableName.From("j"),
+                    tenantOwner,
+                    tenantTarget,
+                    KeyColumns.Of("course_id"),
+                    KeyColumns.Of("tag_id"),
+                    joinTenantColumn: ""
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("joinTenantColumn");
+
+        await Assert
+            .That(() =>
+                new JoinTable(
+                    TableName.From("j"),
+                    tenantOwner,
+                    tenantTarget,
+                    KeyColumns.Of("course_id"),
+                    KeyColumns.Of("tag_id"),
+                    joinTenantColumn: " "
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("joinTenantColumn");
 
         // Global -> Tenant forbidden; tenant column on Global -> Global forbidden
         await Assert

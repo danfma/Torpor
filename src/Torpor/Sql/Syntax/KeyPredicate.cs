@@ -14,13 +14,57 @@ internal static class KeyPredicate
     /// <param name="firstParameter">The ordinal of the parameter of the first column.</param>
     /// <returns>One equality, or their conjunction.</returns>
     public static SqlExpression Equal(KeyColumns columns, int firstParameter) =>
-        Equal(tableAlias: null, columns, firstParameter);
+        EqualCore(tableAlias: null, columns, firstParameter);
 
     /// <summary>
     /// Each column qualified by <paramref name="tableAlias"/> equal to the parameter at its
     /// position, from <paramref name="firstParameter"/> on, in key order.
     /// </summary>
-    public static SqlExpression Equal(string? tableAlias, KeyColumns columns, int firstParameter)
+    /// <exception cref="ArgumentException"><paramref name="tableAlias"/> is null, empty, or whitespace.</exception>
+    public static SqlExpression EqualQualified(
+        string tableAlias,
+        KeyColumns columns,
+        int firstParameter
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tableAlias);
+
+        return EqualCore(tableAlias, columns, firstParameter);
+    }
+
+    /// <summary>One column in one array parameter, or several columns in their arrays taken together (ADR-0026, Decision 5).</summary>
+    /// <param name="columns">The key columns, in key order.</param>
+    /// <param name="firstParameter">The ordinal of the array of the first column.</param>
+    /// <param name="valueTypes">Optional database type casts per key column for text-backed types such as native enums.</param>
+    /// <returns>The membership predicate.</returns>
+    public static SqlExpression In(
+        KeyColumns columns,
+        int firstParameter,
+        DatabaseTypeName?[]? valueTypes = null
+    ) => InCore(tableAlias: null, columns, firstParameter, valueTypes);
+
+    /// <summary>
+    /// One column qualified by <paramref name="tableAlias"/> in one array parameter, or several
+    /// qualified columns in their arrays taken together (ADR-0026, Decision 5; ADR-0035, Decision 4).
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="tableAlias"/> is null, empty, or whitespace.</exception>
+    public static SqlExpression InQualified(
+        string tableAlias,
+        KeyColumns columns,
+        int firstParameter,
+        DatabaseTypeName?[]? valueTypes = null
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tableAlias);
+
+        return InCore(tableAlias, columns, firstParameter, valueTypes);
+    }
+
+    private static SqlExpression EqualCore(
+        string? tableAlias,
+        KeyColumns columns,
+        int firstParameter
+    )
     {
         if (columns.Count == 1)
         {
@@ -37,26 +81,11 @@ internal static class KeyPredicate
         return Conjunction.Of(terms);
     }
 
-    /// <summary>One column in one array parameter, or several columns in their arrays taken together (ADR-0026, Decision 5).</summary>
-    /// <param name="columns">The key columns, in key order.</param>
-    /// <param name="firstParameter">The ordinal of the array of the first column.</param>
-    /// <param name="valueTypes">Optional database type casts per key column for text-backed types such as native enums.</param>
-    /// <returns>The membership predicate.</returns>
-    public static SqlExpression In(
-        KeyColumns columns,
-        int firstParameter,
-        DatabaseTypeName?[]? valueTypes = null
-    ) => In(tableAlias: null, columns, firstParameter, valueTypes);
-
-    /// <summary>
-    /// One column qualified by <paramref name="tableAlias"/> in one array parameter, or several
-    /// qualified columns in their arrays taken together (ADR-0026, Decision 5; ADR-0035, Decision 4).
-    /// </summary>
-    public static SqlExpression In(
+    private static SqlExpression InCore(
         string? tableAlias,
         KeyColumns columns,
         int firstParameter,
-        DatabaseTypeName?[]? valueTypes = null
+        DatabaseTypeName?[]? valueTypes
     )
     {
         if (columns.Count == 1)

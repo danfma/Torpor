@@ -38,6 +38,7 @@ public sealed class JoinSyntaxTests
             QualifiedColumnReference.Of("j", "tag_id"),
             QualifiedColumnReference.Of("t", "id")
         );
+
         var join = InnerJoinClause.Of(joinTable, on);
         var id = QualifiedColumnReference.Of("t", "id");
 
@@ -108,6 +109,7 @@ public sealed class JoinSyntaxTests
             QualifiedColumnReference.Of("j", "tag_id"),
             QualifiedColumnReference.Of("t", "id")
         );
+
         var join = InnerJoinClause.Of(joinTable, on);
         var firstColumn = QualifiedColumnReference.Of("t", "id");
         var columns = new SqlExpression[] { firstColumn };
@@ -252,6 +254,182 @@ public sealed class JoinSyntaxTests
                 )
             )
             .Throws<NotSupportedException>();
+    }
+
+    [Test]
+    public async Task RejectsAliasedColumnInInvalidExpressionPositions()
+    {
+        var table = TableAlias.Of(TableName.From("tags"), "t");
+        var joinTable = TableAlias.Of(TableName.From("course_tags"), "j");
+        var aliased = AliasedColumn.Of(QualifiedColumnReference.Of("t", "id"), "tag_id");
+
+        var validJoin = InnerJoinClause.Of(
+            joinTable,
+            Equality.Of(
+                QualifiedColumnReference.Of("j", "tag_id"),
+                QualifiedColumnReference.Of("t", "id")
+            )
+        );
+
+        await Assert
+            .That(() => AliasedColumn.Of(aliased, "nested"))
+            .Throws<ArgumentException>()
+            .WithParameterName("expression");
+
+        await Assert
+            .That(() => InnerJoinClause.Of(joinTable, aliased))
+            .Throws<ArgumentException>()
+            .WithParameterName("on");
+
+        await Assert
+            .That(() =>
+                JoinSelectStatement.From(
+                    table,
+                    [QualifiedColumnReference.Of("t", "id")],
+                    [validJoin],
+                    aliased
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithParameterName("where");
+    }
+
+    [Test]
+    public async Task EscapesEmbeddedQuotesAndRejectsNulInAliasesAndQualifiedColumns()
+    {
+        var renderer = new SqlRenderer(PostgreSqlDialect.Instance, PlaceholderStyle.Positional);
+
+        var escaped = JoinSelectStatement.From(
+            TableAlias.Of(TableName.From("tags"), "t\"1"),
+            [
+                QualifiedColumnReference.Of("t\"1", "id\"col"),
+                AliasedColumn.Of(QualifiedColumnReference.Of("j\"2", "course\"id"), "owner\"0"),
+            ],
+            [
+                InnerJoinClause.Of(
+                    TableAlias.Of(TableName.From("course_tags"), "j\"2"),
+                    Equality.Of(
+                        QualifiedColumnReference.Of("j\"2", "tag\"id"),
+                        QualifiedColumnReference.Of("t\"1", "id\"col")
+                    )
+                ),
+            ]
+        );
+
+        await Assert
+            .That(renderer.Render(escaped))
+            .IsEqualTo(
+                "SELECT \"t\"\"1\".\"id\"\"col\", \"j\"\"2\".\"course\"\"id\" AS \"owner\"\"0\" "
+                    + "FROM \"tags\" AS \"t\"\"1\" "
+                    + "INNER JOIN \"course_tags\" AS \"j\"\"2\" ON \"j\"\"2\".\"tag\"\"id\" = \"t\"\"1\".\"id\"\"col\""
+            );
+
+        var nulTableAlias = TableAlias.Of(TableName.From("tags"), "t\0");
+        var nulColumn = QualifiedColumnReference.Of("t", "id\0");
+        var nulAliasColumn = AliasedColumn.Of(QualifiedColumnReference.Of("t", "id"), "a\0");
+        var writer = new SqlTextWriter(PostgreSqlDialect.Instance, PlaceholderStyle.Positional);
+
+        await Assert.That(() => nulTableAlias.Accept(writer)).Throws<ArgumentException>();
+        await Assert.That(() => nulColumn.Accept(writer)).Throws<ArgumentException>();
+        await Assert.That(() => nulAliasColumn.Accept(writer)).Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RendersMultiJoinSelectAndTreatsAliasesCaseSensitively()
+    {
+        var renderer = new SqlRenderer(PostgreSqlDialect.Instance, PlaceholderStyle.Positional);
+
+        var statement = JoinSelectStatement.From(
+            TableAlias.Of(TableName.From("tags"), "t"),
+            [QualifiedColumnReference.Of("t", "id"), QualifiedColumnReference.Of("T", "title")],
+            [
+                InnerJoinClause.Of(
+                    TableAlias.Of(TableName.From("course_tags"), "j"),
+                    Equality.Of(
+                        QualifiedColumnReference.Of("j", "tag_id"),
+                        QualifiedColumnReference.Of("t", "id")
+                    )
+                ),
+                InnerJoinClause.Of(
+                    TableAlias.Of(TableName.From("courses"), "T"),
+                    Equality.Of(
+                        QualifiedColumnReference.Of("T", "id"),
+                        QualifiedColumnReference.Of("j", "course_id")
+                    )
+                ),
+            ],
+            Equality.Of(QualifiedColumnReference.Of("T", "tenant_id"), ParameterReference.At(0))
+        );
+
+        await Assert
+            .That(renderer.Render(statement))
+            .IsEqualTo(
+                "SELECT \"t\".\"id\", \"T\".\"title\" "
+                    + "FROM \"tags\" AS \"t\" "
+                    + "INNER JOIN \"course_tags\" AS \"j\" ON \"j\".\"tag_id\" = \"t\".\"id\" "
+                    + "INNER JOIN \"courses\" AS \"T\" ON \"T\".\"id\" = \"j\".\"course_id\" "
+                    + "WHERE \"T\".\"tenant_id\" = $1"
+            );
+    }
+
+    [Test]
+    public async Task KeyPredicateQualifiedMethodsRenderAndRejectBlankAlias()
+    {
+        var dialect = PostgreSqlDialect.Instance;
+        var singleKey = KeyColumns.Of("course_id");
+        var compositeKey = KeyColumns.Of(["region", "course_id"]);
+
+        await Assert
+            .That(RenderExpression(KeyPredicate.EqualQualified("j", singleKey, 0), dialect))
+            .IsEqualTo("\"j\".\"course_id\" = $1");
+
+        await Assert
+            .That(RenderExpression(KeyPredicate.EqualQualified("j", compositeKey, 0), dialect))
+            .IsEqualTo("\"j\".\"region\" = $1 AND \"j\".\"course_id\" = $2");
+
+        await Assert
+            .That(RenderExpression(KeyPredicate.InQualified("j", singleKey, 0), dialect))
+            .IsEqualTo("\"j\".\"course_id\" = ANY($1)");
+
+        await Assert
+            .That(
+                RenderExpression(
+                    KeyPredicate.InQualified(
+                        "j",
+                        compositeKey,
+                        0,
+                        [DatabaseTypeName.From("catalog", "region_kind"), null]
+                    ),
+                    dialect
+                )
+            )
+            .IsEqualTo(
+                "(\"j\".\"region\", \"j\".\"course_id\") IN ("
+                    + "SELECT \"v\".\"c0\"::\"catalog\".\"region_kind\", \"v\".\"c1\" "
+                    + "FROM unnest($1, $2) AS \"v\"(\"c0\", \"c1\"))"
+            );
+
+        foreach (var blank in new string?[] { null, "", " " })
+        {
+            await Assert
+                .That(() => KeyPredicate.EqualQualified(blank!, singleKey, 0))
+                .Throws<ArgumentException>()
+                .WithParameterName("tableAlias");
+
+            await Assert
+                .That(() => KeyPredicate.InQualified(blank!, compositeKey, 0))
+                .Throws<ArgumentException>()
+                .WithParameterName("tableAlias");
+        }
+    }
+
+    private static string RenderExpression(SqlExpression expression, ISqlDialect dialect)
+    {
+        var writer = new SqlTextWriter(dialect, PlaceholderStyle.Positional);
+
+        expression.Accept(writer);
+
+        return writer.ToString();
     }
 
     private static JoinSelectStatement SampleJoinSelect() =>

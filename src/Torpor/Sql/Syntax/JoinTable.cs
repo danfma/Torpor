@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 
 namespace Torpor.Sql.Syntax;
 
@@ -15,11 +16,10 @@ internal sealed class JoinTable
     private const string JoinAlias = "j";
     private const string GroupAliasPrefix = "__torpor_owner_";
 
-    private readonly EntityShape _ownerShape;
     private readonly EntityShape _targetShape;
     private readonly int[] _sharedOwnerIndexForTarget;
     private readonly DatabaseTypeName?[]? _ownerKeyValueTypes;
-    private readonly string[] _groupColumns;
+    private readonly ReadOnlyCollection<string> _groupColumns;
 
     public JoinTable(
         TableName table,
@@ -43,13 +43,14 @@ internal sealed class JoinTable
 
         var ownerByIgnoreCase = IndexKeyColumns(table, ownerKey, "owner", nameof(ownerKey));
 
-        ValidateUniqueKeyColumns(table, targetKey, "target", nameof(targetKey));
+        _ = IndexKeyColumns(table, targetKey, "target", nameof(targetKey));
 
         var copiedOwnerDefs = CopyDefinitions(
             ownerShape,
             ownerDefinitions,
             nameof(ownerDefinitions)
         );
+
         var copiedTargetDefs = CopyDefinitions(
             targetShape,
             targetDefinitions,
@@ -77,14 +78,13 @@ internal sealed class JoinTable
         );
 
         Table = table;
-        _ownerShape = ownerShape;
         _targetShape = targetShape;
         OwnerKey = ownerKey;
         TargetKey = targetKey;
         JoinTenantColumn = resolvedTenant;
         _sharedOwnerIndexForTarget = sharedOwnerIndexForTarget;
         _ownerKeyValueTypes = EntityStatementSyntax.KeyValueTypes(ownerShape, copiedOwnerDefs);
-        _groupColumns = BuildGroupColumns(targetShape, ownerKey.Count);
+        _groupColumns = Array.AsReadOnly(BuildGroupColumns(targetShape, ownerKey.Count));
         HasSharedColumns = Array.Exists(sharedOwnerIndexForTarget, static index => index >= 0);
     }
 
@@ -107,7 +107,7 @@ internal sealed class JoinTable
     public bool HasSharedColumns { get; }
 
     /// <summary>Gets the synthetic output column aliases for multi-owner batch/fetch grouping.</summary>
-    public string[] GroupColumns => _groupColumns;
+    public IReadOnlyList<string> GroupColumns => _groupColumns;
 
     /// <summary>Gets per-leaf database type casts for composite owner keys, or empty when none apply.</summary>
     public ReadOnlySpan<DatabaseTypeName?> OwnerKeyValueTypes => _ownerKeyValueTypes;
@@ -119,7 +119,7 @@ internal sealed class JoinTable
     {
         var columns = TargetColumns(extraCount: 0);
         var where = WithJoinAndTargetTenant(
-            KeyPredicate.Equal(JoinAlias, OwnerKey, 0),
+            KeyPredicate.EqualQualified(JoinAlias, OwnerKey, 0),
             OwnerKey.Count
         );
 
@@ -145,7 +145,7 @@ internal sealed class JoinTable
         }
 
         var where = WithJoinAndTargetTenant(
-            KeyPredicate.In(JoinAlias, OwnerKey, 0, _ownerKeyValueTypes),
+            KeyPredicate.InQualified(JoinAlias, OwnerKey, 0, _ownerKeyValueTypes),
             OwnerKey.Count
         );
 
@@ -362,27 +362,6 @@ internal sealed class JoinTable
         return indexByIgnoreCase;
     }
 
-    private static void ValidateUniqueKeyColumns(
-        TableName table,
-        KeyColumns key,
-        string side,
-        string parameterName
-    )
-    {
-        var seen = new HashSet<string>(key.Count, StringComparer.OrdinalIgnoreCase);
-
-        for (var i = 0; i < key.Count; i++)
-        {
-            if (!seen.Add(key[i]))
-            {
-                throw new ArgumentException(
-                    $"Join table '{table}' repeats {side} foreign key column '{key[i]}'.",
-                    parameterName
-                );
-            }
-        }
-    }
-
     private static ColumnDefinition[]? CopyDefinitions(
         EntityShape shape,
         IReadOnlyList<ColumnDefinition>? definitions,
@@ -406,11 +385,23 @@ internal sealed class JoinTable
 
         for (var i = 0; i < definitions.Count; i++)
         {
-            copied[i] = definitions[i]
+            var definition = definitions[i]
                 ?? throw new ArgumentException(
                     $"Column definition at index {i} for '{shape.Table}' cannot be null.",
                     parameterName
                 );
+
+            var expectedName = shape.ColumnAt(i);
+
+            if (!string.Equals(definition.Name, expectedName, StringComparison.Ordinal))
+            {
+                throw new ArgumentException(
+                    $"Column definition at index {i} for '{shape.Table}' names '{definition.Name}', expected '{expectedName}'.",
+                    parameterName
+                );
+            }
+
+            copied[i] = definition;
         }
 
         return copied;
@@ -451,6 +442,14 @@ internal sealed class JoinTable
                 );
             }
 
+            if ((ownerDefinitions is null) != (targetDefinitions is null))
+            {
+                throw new ArgumentException(
+                    $"Shared join column '{targetColumn}' on table '{table}' requires both ownerDefinitions and targetDefinitions to verify type compatibility.",
+                    ownerDefinitions is null ? nameof(ownerDefinitions) : nameof(targetDefinitions)
+                );
+            }
+
             if (ownerDefinitions is not null && targetDefinitions is not null)
             {
                 var ownerDef = ownerDefinitions[ownerShape.KeyOrdinals[ownerIndex]];
@@ -458,11 +457,11 @@ internal sealed class JoinTable
 
                 if (
                     ownerDef.ProviderType != targetDef.ProviderType
-                    || !Equals(ownerDef.DatabaseType, targetDef.DatabaseType)
+                    || ownerDef.DatabaseType != targetDef.DatabaseType
                 )
                 {
                     throw new ArgumentException(
-                        $"Shared join column '{targetColumn}' on table '{table}' has incompatible types between '{ownerShape.Table}' ({ownerDef}) and '{targetShape.Table}' ({targetDef}).",
+                        $"Shared join column '{targetColumn}' on table '{table}' has incompatible types between '{ownerShape.Table}' ({FormatDefinition(ownerDef)}) and '{targetShape.Table}' ({FormatDefinition(targetDef)}).",
                         nameof(targetKey)
                     );
                 }
@@ -573,4 +572,9 @@ internal sealed class JoinTable
 
         return aliases;
     }
+
+    private static string FormatDefinition(ColumnDefinition definition) =>
+        definition.DatabaseType is { } databaseType
+            ? $"{definition} [databaseType={databaseType}]"
+            : definition.ToString();
 }
