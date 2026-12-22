@@ -26,6 +26,11 @@
 - The Husky.Net `commit-msg` hook installs on the first local build and checks Conventional Commits
   via `scripts/check-commit-message.sh`. Native AOT compilation is covered by CI (`npgsql-aot` and
   `aot-spikes`) rather than a pre-commit hook.
+- The `post-checkout`, `post-merge` and `post-rewrite` hooks refresh the local
+  [Trail](https://www.npmjs.com/package/@trailhq/trail-code) code map (`.trail/cache/`, not
+  committed) via `scripts/update-trail.sh` after a switch, new worktree, pull, merge or rebase. They
+  do nothing when `trail` is not installed. Git has no hook for `reset`, `cherry-pick` or
+  `stash pop`: run `trail build --no-gitignore --no-ignore` after those. `HUSKY=0` skips the hooks.
 
 ## Run the sample
 

@@ -28,8 +28,8 @@ Packages are published to nuget.org from GitHub Actions using
 5. **Branch protection on `main`.** Require pull requests and the `CI` check; allow **squash merge
    only**, with the default commit message set to the **PR title**. CI validates the title (also
    when it is edited), and that title becomes the commit GitVersion reads.
-6. **Local git hook.** Any `dotnet restore`/`build` outside CI runs `dotnet tool restore` and
-   `dotnet husky install` once per clone, installing `.husky/commit-msg`. Set `HUSKY=0` to skip it.
+6. **Local git hooks.** Any `dotnet restore`/`build` outside CI runs `dotnet tool restore` and
+   `dotnet husky install` once per clone, enabling the hooks in `.husky/`. Set `HUSKY=0` to skip it.
 
 ## Commit convention
 

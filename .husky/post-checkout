@@ -1,0 +1,6 @@
+#!/bin/sh
+# Does not source _/husky.sh: a new worktree only gets that file on its first .NET build.
+
+# $3 is 1 for a branch checkout (switch, new worktree) and 0 for a file checkout.
+[ "$3" = "1" ] || exit 0
+sh "$(git rev-parse --show-toplevel)/scripts/update-trail.sh"
