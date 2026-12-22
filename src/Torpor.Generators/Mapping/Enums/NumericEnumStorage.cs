@@ -39,9 +39,6 @@ internal abstract record NumericEnumStorage(
     /// <summary>The expression that tells whether <paramref name="value"/> is a value the enum declares.</summary>
     protected abstract string IsDeclaredExpression(string value);
 
-    /// <summary>What the error says about an undeclared value: <c>is not a value of X</c>, or the bits it has.</summary>
-    protected abstract string UndeclaredPhrase(string enumName);
-
     protected sealed override void WriteConversions(CodeWriter code)
     {
         var enumName = Interpolated(EnumDisplay);

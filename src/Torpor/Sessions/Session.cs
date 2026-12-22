@@ -792,9 +792,12 @@ internal sealed class Session
     {
         ThrowIfUnusable();
 
+        // Refuses before the session creates a tracker for the type.
+        var shape = _catalog.QueryShapeOf<TEntity>();
+
         return new SessionCriteria<TEntity>(
             new(this, _trackers.For<TEntity>(), _dialect, _binder, ScopeOf<TEntity>()),
-            new(_catalog.ShapeOf<TEntity>())
+            new(shape)
         );
     }
 

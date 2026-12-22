@@ -2,6 +2,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Queries;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sql;
 using Torpor.Tests.Sql.Syntax;
 
@@ -126,6 +127,26 @@ public sealed class PublicQueryContractTests
         await Assert
             .That(SurfaceOf(typeof(Transformers)))
             .IsEqualTo("Transformers.static ResultTransformer<TResult> AliasToBean()");
+    }
+
+    /// <summary>
+    /// User code compiles <c>&amp;&amp;</c>, <c>||</c> and <c>!</c> into calls to these operators
+    /// (ADR-0038, Decision 2); the type has no other public member.
+    /// </summary>
+    [Test]
+    public async Task TheCriterionExposesOnlyItsLogicalOperators()
+    {
+        await Assert.That(SurfaceOf(typeof(Criterion<>))).IsEqualTo("");
+
+        await Assert
+            .That(string.Join(" | ", PublicSurface.OperatorsOf(typeof(Criterion<>))))
+            .IsEqualTo(
+                "Criterion`1.static Boolean op_False(Criterion<TEntity>) | "
+                    + "Criterion`1.static Boolean op_True(Criterion<TEntity>) | "
+                    + "Criterion`1.static Criterion<TEntity> op_BitwiseAnd(Criterion<TEntity>, Criterion<TEntity>) | "
+                    + "Criterion`1.static Criterion<TEntity> op_BitwiseOr(Criterion<TEntity>, Criterion<TEntity>) | "
+                    + "Criterion`1.static Criterion<TEntity> op_LogicalNot(Criterion<TEntity>)"
+            );
     }
 
     private static string SurfaceOf(System.Type type) => string.Join(" | ", PublicSurface.Of(type));

@@ -55,11 +55,23 @@ internal static class ContextBinder
             // Refusing implementations does not free the aggregate's entity or member names.
             accepted.Add(aggregate.Declaration);
 
+            if (HierarchyRules.RefusalOf(selection, aggregate.Declaration) is { } hierarchy)
+            {
+                findings.Add(hierarchy.Diagnostic);
+
+                if (BindRefusedRepository(part, hierarchy.Reason) is { } refusedPart)
+                {
+                    refusedRepositories.Add(refusedPart);
+                }
+
+                continue;
+            }
+
             if (RepositoryRules.UnsupportedShape(declaration, aggregate) is { } shapeRefusal)
             {
                 findings.Add(shapeRefusal);
 
-                if (BindRefusedRepository(part) is { } refusedPart)
+                if (BindRefusedRepository(part, part?.ShapeProblem) is { } refusedPart)
                 {
                     refusedRepositories.Add(refusedPart);
                 }
@@ -108,9 +120,9 @@ internal static class ContextBinder
         );
     }
 
-    /// <summary>Only a shape-refused part that can take implementations gets a bound refusal.</summary>
-    private static RefusedRepository? BindRefusedRepository(RepositoryPart? part) =>
-        part is { CanTakeImplementations: true, ShapeProblem: { } reason, Methods.Count: > 0 }
+    /// <summary>Only a refused part that can take implementations gets a bound refusal.</summary>
+    private static RefusedRepository? BindRefusedRepository(RepositoryPart? part, string? reason) =>
+        part is { CanTakeImplementations: true, Methods.Count: > 0 } && reason is not null
             ? new RefusedRepository(part.Name, part.IsRecord, part.Methods, reason)
             : null;
 
@@ -141,7 +153,8 @@ internal static class ContextBinder
             surface,
             [
                 .. methods.Select(method =>
-                    kinds.Of(method.Kind).Bind(method, selection, entity, forwarders)
+                    HierarchyRules.RefusalOf(selection, method)
+                    ?? kinds.Of(method.Kind).Bind(method, selection, entity, forwarders)
                 ),
             ]
         );

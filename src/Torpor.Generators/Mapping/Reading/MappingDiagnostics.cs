@@ -853,6 +853,34 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    /// <summary>Temporary: removed as ADR-0034 Slices 5 and 7 support what it names.</summary>
+    public static readonly DiagnosticDescriptor HierarchyFeatureNotSupported = new(
+        "TORP0166",
+        "Hierarchy feature not supported yet",
+        "{0} is not supported yet by table-per-hierarchy inheritance",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor HierarchyColumnsNeverStored = new(
+        "TORP0167",
+        "Hierarchy columns that no concrete type stores",
+        "'{0}' maps columns that no concrete type stores, which a hierarchy allows only when a concrete type has columns of its own",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnstorableDiscriminatorValue = new(
+        "TORP0169",
+        "Discriminator value the column cannot store",
+        "The DiscriminatorValue of '{0}' cannot be stored: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor InvalidElementBagField = new(
         "TORP0190",
         "Invalid element collection field",

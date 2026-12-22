@@ -28,6 +28,23 @@ internal static class PublicSurface
     }
 
     /// <summary>
+    /// The public operators of a type, one line each, which <see cref="Of"/> leaves out with the
+    /// other special names:
+    /// <c>Criterion`1.static Criterion&lt;TEntity&gt; op_LogicalNot(Criterion&lt;TEntity&gt;)</c>.
+    /// </summary>
+    public static IEnumerable<string> OperatorsOf(Type type)
+    {
+        var nullability = new NullabilityInfoContext();
+
+        return type.GetMethods(Declared)
+            .Where(method =>
+                method.IsSpecialName && method.Name.StartsWith("op_", StringComparison.Ordinal)
+            )
+            .Select(method => $"{type.Name}.{Describe(method, nullability)}")
+            .Order(StringComparer.Ordinal);
+    }
+
+    /// <summary>
     /// The public generic methods of a type with their type parameters and constraints, one line
     /// each: <c>Read&lt;T&gt;(DbDataReader, Int32)</c>,
     /// <c>AddComponent&lt;TComponent : struct&gt;()</c>. Generated code compiled against one Torpor
