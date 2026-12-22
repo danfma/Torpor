@@ -38,6 +38,8 @@ public static class EnumDdlScript
             column.AddTo(plan);
         }
 
-        return plan.Statements();
+        return plan.Conflicts is [var conflict, ..]
+            ? throw new InvalidOperationException(conflict)
+            : plan.Statements();
     }
 }

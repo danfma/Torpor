@@ -74,6 +74,20 @@ public sealed class SessionFactory
         EnumDdlScript.For(_catalog.EnumColumns, Provider.Dialect);
 
     /// <summary>
+    /// The script that creates, in an empty schema, the schemas, types, tables, constraints and
+    /// indexes the factory's mappings need (ADR-0040). Text only: no connection is opened and
+    /// nothing runs. What the mappings do not say (lengths, unique constraints, defaults, query
+    /// indexes) is for the application to add.
+    /// </summary>
+    /// <returns>The script; its <see cref="object.ToString"/> is the text to review and keep.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The dialect cannot write one, or the mappings hold what a script cannot say; the message
+    /// lists every problem.
+    /// </exception>
+    public SchemaCreationScript GenerateSchemaCreationScript() =>
+        _catalog.CreationScript(Provider.Dialect);
+
+    /// <summary>
     /// Compares the factory's mappings with its database (ADR-0029): every mapped table and
     /// column, its type and nullability, the version columns (<c>xmin</c> included), the enum
     /// types and check constraints of ADR-0021, and the columns no mapping writes that an insert

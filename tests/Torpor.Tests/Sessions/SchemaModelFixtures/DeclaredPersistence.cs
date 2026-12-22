@@ -16,6 +16,8 @@ internal static class Declared<TEntity>
 {
     public static string Table { get; set; } = "";
 
+    public static string? Schema { get; set; }
+
     public static string[] Columns { get; set; } = ["id"];
 
     public static string[] Key { get; set; } = ["id"];
@@ -23,6 +25,13 @@ internal static class Declared<TEntity>
     public static string? Tenant { get; set; }
 
     public static EntityAssociations Associations { get; set; } = EntityAssociations.None;
+
+    /// <summary>Empty is a hand-written persistence that describes no column (ADR-0029).</summary>
+    public static ColumnDefinition[] Definitions { get; set; } = [];
+
+    public static string? Version { get; set; }
+
+    public static bool VersionGenerated { get; set; }
 }
 
 internal readonly record struct DeclaredSnapshot;
@@ -34,14 +43,19 @@ internal sealed class DeclaredPersistence<TEntity>
 {
     public static EntityShape Shape =>
         EntityShape.Create(
-            TableName.From(Declared<TEntity>.Table),
+            Declared<TEntity>.Schema is { } schema
+                ? TableName.From(schema, Declared<TEntity>.Table)
+                : TableName.From(Declared<TEntity>.Table),
             Declared<TEntity>.Columns,
             Declared<TEntity>.Key,
-            null,
+            Declared<TEntity>.Version,
             Declared<TEntity>.Tenant,
             Declared<TEntity>.Tenant is null ? null : typeof(Guid),
-            versionGenerated: false
+            Declared<TEntity>.VersionGenerated
         );
+
+    public static IReadOnlyList<ColumnDefinition> ColumnDefinitions =>
+        Declared<TEntity>.Definitions;
 
     public static EntityAssociations Associations => Declared<TEntity>.Associations;
 

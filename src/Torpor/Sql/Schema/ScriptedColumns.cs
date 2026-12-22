@@ -1,0 +1,36 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Torpor.Sql.Schema;
+
+/// <summary>
+/// The columns a script creates for a table, in the order of ADR-0040, Decision 7: what the entities
+/// map, taken in ordinal order of their names, each in its mapping order; then what key-owning
+/// collections add, by owner; an element table keeps its own order. A column the database has by
+/// itself is left out. The order never depends on which entity type was used first.
+/// </summary>
+internal static class ScriptedColumns
+{
+    public static IReadOnlyList<DeclaredColumn> Of(ExpectedTable table)
+    {
+        var generated = table
+            .Declarations.Where(declared => declared.Column.IsGenerated)
+            .Select(declared => declared.Column.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+        return
+        [
+            .. InOrder(table)
+                .DistinctBy(declared => declared.Column.Name, StringComparer.Ordinal)
+                .Where(declared => !generated.Contains(declared.Column.Name)),
+        ];
+    }
+
+    /// <summary>Every declaration of the table, in the order columns are taken from it.</summary>
+    public static IEnumerable<DeclaredColumn> InOrder(ExpectedTable table) =>
+        // Both sorts are stable: the columns of one entity stay in the order it declared them.
+        table
+            .Declarations.OrderBy(declared => declared.Origin)
+            .ThenBy(declared => declared.Entity, StringComparer.Ordinal);
+}

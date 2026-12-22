@@ -63,6 +63,18 @@ internal sealed class ImpliedKeysAndIndexes
 
             if (edge.OwnsKey)
             {
+                if (owner.Shape.IsTenantScoped && tenant is null)
+                {
+                    _tables[child.Shape.Table]
+                        .AddUnreferenceableOwner(
+                            new UnreferenceableOwner(
+                                edge.Collection,
+                                owner.EntityName,
+                                child.EntityName
+                            )
+                        );
+                }
+
                 AddForeignKey(child.Shape.Table, tenant, edge.ForeignKey, owner.Shape);
             }
 

@@ -13,6 +13,16 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
 {
     private readonly Dictionary<DatabaseTypeName, CreateEnumTypeDdl> _types = [];
     private readonly Dictionary<(TableName, string), AddEnumConstraintDdl> _constraints = [];
+    private readonly List<string> _conflicts = [];
+
+    /// <summary>Gets the native types two mappings declare differently and the constraints likewise, one message each.</summary>
+    public IReadOnlyList<string> Conflicts => _conflicts;
+
+    /// <summary>Gets the native types, in no particular order.</summary>
+    public IEnumerable<CreateEnumTypeDdl> Types => _types.Values;
+
+    /// <summary>Gets the check constraints, in no particular order.</summary>
+    public IEnumerable<AddEnumConstraintDdl> Constraints => _constraints.Values;
 
     public void AddType(DatabaseTypeName type, IReadOnlyList<string> labels)
     {
@@ -54,7 +64,7 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
         return writer.ToString();
     }
 
-    private static void AddOnce<TKey, TStatement>(
+    private void AddOnce<TKey, TStatement>(
         Dictionary<TKey, TStatement> statements,
         TKey key,
         TStatement statement,
@@ -65,7 +75,7 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
     {
         if (!statements.TryAdd(key, statement) && statements[key].Sql != statement.Sql)
         {
-            throw new InvalidOperationException(
+            _conflicts.Add(
                 $"Two mappings declare the {description} differently: '{statements[key].Sql}' and '{statement.Sql}'."
             );
         }

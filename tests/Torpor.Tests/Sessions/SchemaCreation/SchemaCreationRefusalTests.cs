@@ -1,0 +1,292 @@
+using System;
+using System.Threading.Tasks;
+using Torpor.Sql.Enums;
+using Torpor.Tests.Sessions.Inheritance;
+using Torpor.Tests.Sessions.SchemaModelFixtures;
+using Torpor.Tests.Sql.Syntax;
+using static Torpor.Tests.Sessions.SchemaCreation.DeclaredSchema;
+
+namespace Torpor.Tests.Sessions.SchemaCreation;
+
+/// <summary>
+/// One test per message of ADR-0040, Decision 6, over hand-declared mappings. Each test names its
+/// own entity types, whose full names the messages carry.
+/// </summary>
+public sealed class SchemaCreationRefusalTests
+{
+    private const string One = "The schema creation script cannot be written (1 problem):\n- ";
+
+    [Test]
+    public async Task ADialectWithoutTheCapabilityIsRefusedFirstAndAlone()
+    {
+        Declare<Lone>("lones", [Column<uint>("id")]);
+
+        await Assert
+            .That(Refusal(Compile(Register<Lone>), new DelegatingDialect()))
+            .IsEqualTo("The dialect 'DelegatingDialect' cannot write a schema creation script.");
+    }
+
+    [Test]
+    public async Task AProviderTypeWithoutADefault()
+    {
+        Declare<Counter>("counters", [Column<Guid>("id"), Column<uint>("hits")]);
+
+        await Assert
+            .That(Refusal(Register<Counter>))
+            .IsEqualTo(
+                $"{One}Column 'hits' of table 'counters' ('{Name<Counter>()}') stores 'System.UInt32', which has no default database type."
+            );
+    }
+
+    [Test]
+    public async Task AnEntityWithoutColumnDefinitions()
+    {
+        Declare<Bare>("bares", [Column<Guid>("id"), Column<string>("name")]);
+        Declared<Bare>.Definitions = [];
+
+        await Assert
+            .That(Refusal(Register<Bare>))
+            .IsEqualTo(
+                $"{One}Entity '{Name<Bare>()}' has no column definitions, so the column types of table 'bares' are unknown."
+            );
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ASharedColumnOfAnotherTypeOrNullability(bool nullability)
+    {
+        Declare<Left>("pairs", [Column<Guid>("id"), Column<string>("value")]);
+        Declare<Right>(
+            "pairs",
+            [
+                Column<Guid>("id"),
+                nullability ? Column<string>("value", nullable: true) : Column<int>("value"),
+            ]
+        );
+
+        // Right is registered first: the message still names the entities in ordinal order.
+        await Assert
+            .That(Refusal(Register<Right>, Register<Left>))
+            .IsEqualTo(
+                $"{One}Entities '{Name<Left>()}' and '{Name<Right>()}' map table 'pairs' and disagree about column 'value'."
+            );
+    }
+
+    [Test]
+    public async Task ASharedTableOfAnotherKey()
+    {
+        Declare<Odd>("keyed", [Column<Guid>("id"), Column<Guid>("code")], ["id"]);
+        Declare<Even>("keyed", [Column<Guid>("id"), Column<Guid>("code")], ["code"]);
+
+        await Assert
+            .That(Refusal(Register<Odd>, Register<Even>))
+            .IsEqualTo(
+                $"{One}Entities '{Name<Even>()}' and '{Name<Odd>()}' map table 'keyed' and disagree about its primary key."
+            );
+    }
+
+    [Test]
+    public async Task AKeyOwningCollectionOfAGlobalChildOfATenantOwner()
+    {
+        Declare<Silo>(
+            "silos",
+            [Column<Guid>("id"), Column<Guid>("tenant_id")],
+            tenant: "tenant_id",
+            associations: OwnsKey<Silo, Grain>("silo_id")
+        );
+        Declare<Grain>("grains", [Column<Guid>("id")]);
+
+        await Assert
+            .That(Refusal(Register<Silo>, Register<Grain>))
+            .IsEqualTo(
+                $"{One}The collection '_members' of tenant-owned '{Name<Silo>()}' needs a tenant column on table 'grains' of global '{Name<Grain>()}' for its foreign key."
+            );
+    }
+
+    [Test]
+    public async Task TwoRelationsWithOneName()
+    {
+        // Table a_b with column c and table a with column b_c give the same index name.
+        Declare<Under>("a_b", [Column<Guid>("id")]);
+        Declare<Plain>("a", [Column<Guid>("id")]);
+        Declare<Holder>("holders", [Column<Guid>("id")], associations: OwnsKey<Holder, Under>("c"));
+        Declare<Keeper>(
+            "keepers",
+            [Column<Guid>("id")],
+            associations: OwnsKey<Keeper, Plain>("b_c")
+        );
+
+        var message = Refusal(Register<Under>, Register<Plain>, Register<Holder>, Register<Keeper>);
+
+        await Assert
+            .That(message)
+            .Contains(
+                "- index of table 'a' and index of table 'a_b' have the same name 'a_b_c_idx'."
+            );
+    }
+
+    [Test]
+    public async Task ATableNamedLikeAnEnumType()
+    {
+        Declare<Hue>("hue", [Column<Guid>("id")]);
+
+        var message = Refusal(Register<Hue>, catalog =>
+            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "hue", "id", "hue", "a"))
+        );
+
+        await Assert
+            .That(message)
+            .IsEqualTo($"{One}enum type 'hue' and table 'hue' have the same name 'hue'.");
+    }
+
+    [Test]
+    public async Task TwoForeignKeysWithOneNameInOneTable()
+    {
+        // One column of a shared table references a different table for each of its entities.
+        Declare<Crate>("crates", [Column<Guid>("id")]);
+        Declare<Sack>("sacks", [Column<Guid>("id")]);
+        Declare<Item>(
+            "items",
+            [Column<Guid>("id"), Column<Guid>("holder_id")],
+            associations: References<Crate>("holder_id")
+        );
+        Declare<Other>(
+            "items",
+            [Column<Guid>("id"), Column<Guid>("holder_id")],
+            associations: References<Sack>("holder_id")
+        );
+
+        await Assert
+            .That(Refusal(Register<Item>, Register<Other>, Register<Crate>, Register<Sack>))
+            .IsEqualTo(
+                $"{One}foreign key of table 'items' and foreign key of table 'items' have the same name 'items_holder_id_fkey'."
+            );
+    }
+
+    [Test]
+    public async Task OneEnumTypeDeclaredInTwoWaysHasTheMessageOfEnumDdl()
+    {
+        Declare<Paint>("paints", [Column<Guid>("id")]);
+
+        var message = Refusal(Register<Paint>, catalog =>
+        {
+            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "paints", "id", "tone", "a"));
+            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "paints", "id", "tone", "b"));
+        });
+
+        await Assert
+            .That(message)
+            .IsEqualTo(
+                $"{One}Two mappings declare the native enum type 'tone' differently: 'CREATE TYPE \"tone\" AS ENUM ('a')' and 'CREATE TYPE \"tone\" AS ENUM ('b')'."
+            );
+    }
+
+    [Test]
+    public async Task AMappedNameOver63BytesAndOneAt63Passes()
+    {
+        var fits = new string('x', 61) + "é";
+        var tooLong = new string('y', 62) + "é";
+
+        Declare<Long>("longs", [Column<Guid>("id"), Column<string>(fits), Column<string>(tooLong)]);
+
+        await Assert
+            .That(Refusal(Register<Long>))
+            .IsEqualTo(
+                $"{One}The name '{tooLong}' of column of table 'longs' has 64 bytes; PostgreSQL keeps 63."
+            );
+    }
+
+    [Test]
+    public async Task ALongSchemaTableAndTypeNameAreEachRefused()
+    {
+        var name = new string('n', 64);
+
+        Declare<Wide>(name, [Column<Guid>("id"), Column<string>("kind", type: name)], schema: name);
+
+        var message = Refusal(Register<Wide>);
+
+        await Assert.That(message).Contains($"of schema '{name}' has 64 bytes");
+        await Assert.That(message).Contains($"of table '{name}.{name}' has 64 bytes");
+        await Assert.That(message).Contains($"of type '{name}' has 64 bytes");
+    }
+
+    [Test]
+    public async Task AClassHierarchy()
+    {
+        var message = Refusal(catalog =>
+        {
+            catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
+            catalog.AddSubclass<Payment, CardPayment>();
+        });
+
+        await Assert
+            .That(message)
+            .Contains(
+                $"- Entity '{Name<Payment>()}' is the root of a class hierarchy, which the script does not support yet."
+            );
+    }
+
+    [Test]
+    public async Task SeveralProblemsAreListedTogetherInOrdinalOrder()
+    {
+        Declare<First>("zz", [Column<Guid>("id"), Column<uint>("n")]);
+        Declare<Second>("aa", [Column<Guid>("id"), Column<uint>("n")]);
+
+        await Assert
+            .That(Refusal(Register<First>, Register<Second>))
+            .IsEqualTo(
+                "The schema creation script cannot be written (2 problems):\n"
+                    + $"- Column 'n' of table 'aa' ('{Name<Second>()}') stores 'System.UInt32', which has no default database type.\n"
+                    + $"- Column 'n' of table 'zz' ('{Name<First>()}') stores 'System.UInt32', which has no default database type."
+            );
+    }
+
+    private static string Name<T>() => typeof(T).FullName!;
+
+    private sealed class Lone;
+
+    private sealed class Counter;
+
+    private sealed class Bare;
+
+    private sealed class Left;
+
+    private sealed class Right;
+
+    private sealed class Odd;
+
+    private sealed class Even;
+
+    private sealed class Silo;
+
+    private sealed class Grain;
+
+    private sealed class Under;
+
+    private sealed class Plain;
+
+    private sealed class Holder;
+
+    private sealed class Keeper;
+
+    private sealed class Hue;
+
+    private sealed class Item;
+
+    private sealed class Crate;
+
+    private sealed class Sack;
+
+    private sealed class Other;
+
+    private sealed class Paint;
+
+    private sealed class Long;
+
+    private sealed class Wide;
+
+    private sealed class First;
+
+    private sealed class Second;
+}
