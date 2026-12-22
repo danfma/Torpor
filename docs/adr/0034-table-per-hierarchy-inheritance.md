@@ -562,8 +562,8 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   implements it and the root's source writes, so no adapter repeats the members that send.
 - The type tag stays a `byte`, as §3.1 and the `IEntityPersistence` surface have it, rather than
   a value object.
-- `RefuseInsert` still refuses by the root, not by the `edge.Child` subtree of §3.3; that waits
-  for the associations of Slice 5.
+- `RefuseInsert` refuses by the root when the collection's member type is the root. When it is one
+  subtype, Slice 5 narrowed it to that subtree (see §4).
 - A mixed `InsertMultiple` needs no transaction of its own: statement texts that differ do not
   change the all-or-nothing guarantee of an atomic batch. Under `WriteBatching.Atomic` a returned
   version that fails conversion therefore discards the session, the insert being committed, as
@@ -682,8 +682,8 @@ it differs from the text above as follows:
 - `ManyToOneEdge.KeyOnly` takes an optional declaring type (an overload beside the two-argument
   form). Only rows of that type write the column, so an inverse collection of a sibling is refused
   and a sibling's key-only reference does not stop a key-owning collection. Without it the member is
-  one every row of the entity has, which is what the generator emits today; emitting the declaring
-  type is part of the generator half.
+  one every row of the entity has. The generator still refuses associations in a hierarchy
+  (`TORP0166`), so emitting the declaring type is part of its half.
 - A `OneToMany<TSub>` is refused when the factory is created unless `TSub` was registered with a
   `DiscriminatorFilter`. Its select binds the owner key, the discriminator values, then the tenant.
 - Members outside `edge.Child`'s subtree are inserted by a statement without the owner key columns;
@@ -699,9 +699,17 @@ it differs from the text above as follows:
   generic virtual, a persistence that is itself a generic class resolved to a null code pointer
   under Native AOT and ended the process with a segmentation fault.
 
-Not built here: the discriminator parameters of a stateless `Fetch` of a `OneToMany<TSub>`, which
-`StatelessCollectionSource` must bind once `IStatelessSession` reads a subtype (Slice 6); the generator emit (Slice 5's other half, with `TORP0037` and `TORP0159`) and the
-per-`TypeTag` `StatelessWritesOfEntity.RefuseInsert` (Slice 6).
+Over a stateless session (ADR-0033):
+
+- A `Fetch` of a `OneToMany<TSub>` binds the owner key, the discriminator values, then the tenant,
+  through the subtype's `SubtypeUntrackedEntities`.
+- A `Fetch` of a reference to a subtype reads through the same adapter, so a key that names a
+  sibling's row throws `WrongClassException`.
+- A key-owning collection of one subtype refuses the insert of that subtree only, as each element
+  is admitted and before any statement (`HierarchyStatelessWrites.AdmitType`,
+  `OwnerKeyEdge.Owns`); a sibling is inserted without the owner key columns.
+
+Not built here: the generator emit (Slice 5's other half, with `TORP0037` and `TORP0159`).
 
 ### 5. Polymorphic queries, criteria, and native SQL
 

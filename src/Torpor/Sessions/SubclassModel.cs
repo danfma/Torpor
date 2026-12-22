@@ -44,7 +44,10 @@ internal interface ISubtypeTrackerSource<in TRoot>
 internal interface ISubtypeReaderSource<in TRoot>
     where TRoot : class
 {
-    UntrackedEntities<TSub> CreateSubtypeReader<TSub>(UntrackedEntities rootReader)
+    UntrackedEntities<TSub> CreateSubtypeReader<TSub>(
+        UntrackedEntities rootReader,
+        DiscriminatorFilter? discriminator
+    )
         where TSub : class, TRoot;
 }
 
@@ -144,5 +147,8 @@ internal sealed class SubclassModel<TRoot, TSub>(
         new SubtypeStatelessAdmission<TRoot, TSub>((StatelessWrites<TRoot>)rootWrites);
 
     public override UntrackedEntities CreateSubtypeReader(UntrackedEntities rootReader) =>
-        ((ISubtypeReaderSource<TRoot>)RootModel).CreateSubtypeReader<TSub>(rootReader);
+        ((ISubtypeReaderSource<TRoot>)RootModel).CreateSubtypeReader<TSub>(
+            rootReader,
+            DiscriminatorFilter
+        );
 }

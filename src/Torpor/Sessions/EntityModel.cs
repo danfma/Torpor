@@ -243,10 +243,14 @@ internal abstract class EntityModel<TEntity, TId>
         );
 
     /// <inheritdoc />
-    public UntrackedEntities<TSub> CreateSubtypeReader<TSub>(UntrackedEntities rootReader)
+    public UntrackedEntities<TSub> CreateSubtypeReader<TSub>(
+        UntrackedEntities rootReader,
+        DiscriminatorFilter? discriminator
+    )
         where TSub : class, TEntity =>
         new SubtypeUntrackedEntities<TEntity, TSub, TId>(
-            (UntrackedEntities<TEntity, TId>)rootReader
+            (UntrackedEntities<TEntity, TId>)rootReader,
+            discriminator
         );
 
     /// <inheritdoc />

@@ -48,6 +48,9 @@ internal class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership
     /// <summary>Gets the entities of the running call, in the order they were given.</summary>
     protected ReadOnlySpan<TEntity> Elements => _elements.AsSpan();
 
+    /// <summary>Gets the key-owning collection the entity type is the child of, if any.</summary>
+    protected OwnerKeyEdge? OwnerKey => _ownerKey;
+
     /// <summary>Gets the writer of the entity type.</summary>
     protected EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOwnership> Writer => _writer;
 
@@ -369,13 +372,13 @@ internal class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership
     protected override ColumnSet ChangesOf(WriteKind kind) =>
         kind == WriteKind.Update ? _updatable : default;
 
+    // A collection of one subtype of a hierarchy owns only that subtree, which only the entity
+    // tells: HierarchyStatelessWrites refuses those as it admits them (ADR-0034, §3.3).
     private string RefuseInsert()
     {
-        if (_ownerKey is { } edge)
+        if (_ownerKey is { Child: null } edge)
         {
-            throw new InvalidOperationException(
-                $"'{typeof(TEntity).Name}' is the child of the key-owning collection '{edge.Owner}.{edge.Collection}' (ADR-0019): its owner's key is not part of the entity, so a stateless session cannot insert it. Insert it through its owner's collection in an ISession."
-            );
+            throw OwnedInsertRefused(edge, typeof(TEntity));
         }
 
         return TenantOperations.Insert;
@@ -448,4 +451,10 @@ internal class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership
         Count == 1 ? _returnedVersion : _returnedVersions?[index];
 
     private TId IdAt(int index) => TPersistence.IdOf(_elements.At(index));
+
+    /// <summary>The refusal to insert a child whose owner's key is not part of the entity (ADR-0019).</summary>
+    protected static InvalidOperationException OwnedInsertRefused(OwnerKeyEdge edge, Type child) =>
+        new(
+            $"'{child.Name}' is the child of the key-owning collection '{edge.Owner}.{edge.Collection}' (ADR-0019): its owner's key is not part of the entity, so a stateless session cannot insert it. Insert it through its owner's collection in an ISession."
+        );
 }

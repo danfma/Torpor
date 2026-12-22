@@ -33,7 +33,11 @@ internal abstract class UntrackedEntities<TEntity>(AssociationLoaders loaders)
     /// <inheritdoc />
     public abstract void BindTenant(ParameterSink sink);
 
-    void ICollectionScopeBinder.BindScope(ParameterSink sink) => BindTenant(sink);
+    /// <summary>
+    /// Binds what follows the key in a select of a collection of this type: the tenant, and for a
+    /// subclass of a hierarchy its discriminator values before it.
+    /// </summary>
+    public virtual void BindScope(ParameterSink sink) => BindTenant(sink);
 
     /// <summary>Prepares <c>SELECT</c> (with optional row lock) for <c>Refresh</c> by the entity's identifier.</summary>
     public abstract void PrepareRefresh(
