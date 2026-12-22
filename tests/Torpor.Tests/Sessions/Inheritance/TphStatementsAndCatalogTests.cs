@@ -232,7 +232,7 @@ public sealed class TphStatementsAndCatalogTests
     }
 
     [Test]
-    public async Task EntityWriterRefusesUnimplementedTphStatelessUpdates()
+    public async Task EntityWriterUpdatesAHierarchyOnlyPerTypeTag()
     {
         var statements = new EntityStatements(
             PaymentPersistence.Shape,
@@ -255,19 +255,19 @@ public sealed class TphStatementsAndCatalogTests
         var card = new CardPayment(Guid.NewGuid(), 10m, "4242");
         var dataSource = new ScriptedDataSource(new ScriptedDriver());
 
-        await Assert
-            .That(() => writer.FullUpdate(card, new RecordingBinder().Sink()))
-            .Throws<NotSupportedException>();
+        var full = writer.FullUpdate(card, new RecordingBinder().Sink());
 
-        await Assert.That(() => writer.ColumnArrayFullUpdate).Throws<NotSupportedException>();
+        await Assert.That(full).IsEqualTo(statements.FullUpdateFor(PaymentDiscriminator.CardTag));
+
+        await Assert.That(() => writer.ColumnArrayFullUpdate).Throws<InvalidOperationException>();
 
         await Assert
             .That(() => writer.IsColumnArrayUpdateDisabledFor(dataSource))
-            .Throws<NotSupportedException>();
+            .Throws<InvalidOperationException>();
 
         await Assert
             .That(() => writer.DisableColumnArrayUpdateFor(dataSource))
-            .Throws<NotSupportedException>();
+            .Throws<InvalidOperationException>();
     }
 
     [Test]

@@ -93,7 +93,8 @@ internal static class PaymentDiscriminator
         };
 }
 
-internal sealed class PaymentPersistence : IEntityPersistence<Payment, Guid, PaymentSnapshot>
+internal sealed partial class PaymentPersistence
+    : IEntityPersistence<Payment, Guid, PaymentSnapshot>
 {
     public const int IdOrdinal = 0;
     public const int AmountOrdinal = 1;
@@ -549,7 +550,7 @@ internal readonly record struct ScopedVoucherSnapshot(
     string? S1Campaign
 );
 
-internal sealed class ScopedVoucherPersistence
+internal sealed partial class ScopedVoucherPersistence
     : IEntityPersistence<ScopedVoucher, string, ScopedVoucherSnapshot>
 {
     public const int CodeOrdinal = 0;

@@ -20,6 +20,12 @@ internal readonly struct EntitySlotCache<TBase>(int slotCount)
         return (uint)index < (uint)_bySlot.Length ? _bySlot[index] : null;
     }
 
+    /// <summary>Gets the cached instance at an entity slot, such as a hierarchy root's.</summary>
+    public TBase? At(int slot) => _bySlot[slot];
+
+    /// <summary>Caches an entry at an entity slot.</summary>
+    public TBase StoreAt(int slot, TBase created) => _bySlot[slot] = created;
+
     /// <summary>Caches an entry created by <see cref="CompiledCatalog"/> for <typeparamref name="TEntity"/>.</summary>
     public TValue Store<TEntity, TValue>(TValue created)
         where TEntity : class

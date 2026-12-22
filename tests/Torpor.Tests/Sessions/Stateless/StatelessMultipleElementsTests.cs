@@ -110,6 +110,21 @@ public sealed class StatelessMultipleElementsTests
     }
 
     [Test]
+    public async Task ARefusedOperationNeverReadsTheCallersCount()
+    {
+        var world = new StatelessWorld();
+        var notices = new CountWatched<Notice>([new Notice(1, "text")]);
+        await using var session = world.Open();
+
+        await Assert
+            .That(() => session.UpdateMultiple(notices))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Mutable(false)");
+
+        await Assert.That(notices.CountReads).IsEqualTo(0);
+    }
+
+    [Test]
     [MatrixDataSource]
     public async Task ANullElementNamesItsPositionAndSendsAndFillsNothing(
         [Matrix(ManyWrites.Insert, ManyWrites.Update, ManyWrites.Delete)] ManyWrites many,
