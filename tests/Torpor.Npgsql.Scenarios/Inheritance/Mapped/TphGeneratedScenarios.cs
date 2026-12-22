@@ -272,8 +272,6 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
         await Assert
             .That(api == SessionApi.Sync ? query.Count() : await query.CountAsync())
             .IsEqualTo(3L);
-
-        await Assert.That(() => session.Query<Laptop>()).Throws<NotSupportedException>();
         await Assert.That(assets.Count).IsEqualTo(3);
         await Assert.That(assets.Single(asset => asset.Id == fleet.Laptop) is Laptop).IsTrue();
         await Assert.That(assets.Single(asset => asset.Id == fleet.Server) is Server).IsTrue();
@@ -437,7 +435,7 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
                 static catalog =>
                 {
                     catalog.Add<DevicePersistence, Device, Guid, DeviceSnapshot>();
-                    catalog.AddSubclass<Device, Phone>();
+                    catalog.AddSubclass<Device, Phone>(DiscriminatorFilter.Of("phone"));
                 }
             );
 

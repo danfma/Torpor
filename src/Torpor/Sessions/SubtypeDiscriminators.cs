@@ -7,12 +7,13 @@ namespace Torpor.Sessions;
 /// Checks the discriminator filters of the registered subclasses against their inheritance
 /// (ADR-0034, §3.3): a subclass lists every value of its subtree, so a parent holds the values of
 /// each of its subclasses and two unrelated subclasses of one root hold none in common. All bind the
-/// type of the one column. A filter that breaks this would select a sibling's rows, or leave a
+/// type of the one column, which <see cref="CompiledCatalog.VerifyFilterType"/> checks against a
+/// described column; among the filters themselves it matters for a root that describes none. A filter that breaks this would select a sibling's rows, or leave a
 /// subclass's rows out.
 /// </summary>
 internal static class SubtypeDiscriminators
 {
-    /// <summary>Verifies every pair of subclasses that share a root; a subclass without a filter is skipped.</summary>
+    /// <summary>Verifies every pair of subclasses that share a root.</summary>
     /// <exception cref="InvalidOperationException">Two filters disagree with the inheritance of their types.</exception>
     public static void Verify(IReadOnlyCollection<SubclassEntry> subclasses)
     {
@@ -30,10 +31,8 @@ internal static class SubtypeDiscriminators
 
     private static void VerifyPair(SubclassEntry entry, SubclassEntry other)
     {
-        if (entry.Discriminator is not { } values || other.Discriminator is not { } others)
-        {
-            return;
-        }
+        var values = entry.Discriminator;
+        var others = other.Discriminator;
 
         if (!values.BindsSameTypeAs(others))
         {

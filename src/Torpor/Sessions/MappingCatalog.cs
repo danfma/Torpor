@@ -235,31 +235,19 @@ public sealed class MappingCatalog
     }
 
     /// <summary>
-    /// Registers a subclass belonging to a table-per-hierarchy root entity (ADR-0034). The root
-    /// entity may be registered before or after its subclasses; <see cref="CompiledCatalog.Compile"/>
-    /// verifies the root exists, uses a discriminator, and is not itself a subclass.
-    /// <para>
-    /// <b>Temporary</b> (Refs #93): this overload stays only while the generator emits it, and is
-    /// removed before the release, once the generator emits the discriminator filter. A subclass
-    /// registered with it cannot be the member type of a collection: the session factory refuses a
-    /// collection of <typeparamref name="TSub"/>, whose rows it could not tell from its siblings'.
-    /// Use <see cref="AddSubclass{TRoot, TSub}(DiscriminatorFilter)"/> in a hand-written catalog.
-    /// </para>
-    /// </summary>
-    /// <typeparam name="TRoot">The mapped root entity type.</typeparam>
-    /// <typeparam name="TSub">The subclass entity type.</typeparam>
-    /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="TSub"/> equals <typeparamref name="TRoot"/> or is already registered in
-    /// this catalog.
-    /// </exception>
-    public void AddSubclass<TRoot, TSub>()
-        where TRoot : class
-        where TSub : class, TRoot => RegisterSubclass<TRoot, TSub>(discriminator: null);
-
-    /// <summary>
     /// Registers <typeparamref name="TSub"/> as a table-per-hierarchy subclass of
     /// <typeparamref name="TRoot"/> with the discriminator values of every concrete type in its
-    /// subtree (ADR-0034, §3.3), which a collection of <typeparamref name="TSub"/> needs.
+    /// subtree (ADR-0034, §3.3), which its queries filter by. The root may be
+    /// registered before or after its subclasses; <see cref="CompiledCatalog.Compile"/> verifies
+    /// that it exists, uses a discriminator and is not itself a subclass.
+    /// <para>
+    /// <see cref="CompiledCatalog.Compile"/> refuses a filter whose provider type, or native enum
+    /// type, is not that of the root's discriminator column, when the root's persistence describes
+    /// its columns. The values themselves stay the caller's duty: they must be those of every
+    /// concrete type in the subtree of <typeparamref name="TSub"/>, as the column stores them. A
+    /// missing or foreign value makes a query of <typeparamref name="TSub"/> miss rows or fail with
+    /// <see cref="WrongClassException"/>.
+    /// </para>
     /// </summary>
     /// <typeparam name="TRoot">The mapped root entity type.</typeparam>
     /// <typeparam name="TSub">The subclass entity type.</typeparam>
@@ -274,13 +262,6 @@ public sealed class MappingCatalog
     {
         ArgumentNullException.ThrowIfNull(discriminator);
 
-        RegisterSubclass<TRoot, TSub>(discriminator);
-    }
-
-    private void RegisterSubclass<TRoot, TSub>(DiscriminatorFilter? discriminator)
-        where TRoot : class
-        where TSub : class, TRoot
-    {
         if (typeof(TRoot) == typeof(TSub))
         {
             throw new InvalidOperationException(

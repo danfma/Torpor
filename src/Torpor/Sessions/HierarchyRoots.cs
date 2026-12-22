@@ -41,6 +41,7 @@ internal sealed class HierarchyRoots
             }
 
             VerifyRoot(entry, models, subclasses);
+            CompiledCatalog.VerifyFilterType(entry, models[entry.RootSlot]!);
             indexed[entry.SubType] = entry;
         }
 
@@ -67,15 +68,8 @@ internal sealed class HierarchyRoots
     /// Gets the discriminator filter a select of <paramref name="type"/> alone needs, or
     /// <see langword="null"/> for a type that is not a subclass.
     /// </summary>
-    /// <returns>Whether the type is a registered subclass.</returns>
-    public bool TryGetFilter(Type type, out DiscriminatorFilter? filter)
-    {
-        var found = _subclasses.TryGetValue(type, out var entry);
-
-        filter = entry?.Discriminator;
-
-        return found;
-    }
+    public DiscriminatorFilter? FilterOf(Type type) =>
+        _subclasses.TryGetValue(type, out var entry) ? entry.Discriminator : null;
 
     private void VerifyDeclaringTypes(EntityModel model)
     {
@@ -103,7 +97,7 @@ internal sealed class HierarchyRoots
         if (declaring != model.EntityType && RootOf(declaring) != model.EntityType)
         {
             throw new InvalidOperationException(
-                $"Entity '{model.EntityName}' maps an association of '{declaring.FullName}', which is not registered as its subclass. Register it with AddSubclass."
+                $"Entity '{model.EntityName}' maps an association of '{declaring.FullName}', which is not the entity or one of its registered subclasses. Register a subclass with AddSubclass."
             );
         }
     }

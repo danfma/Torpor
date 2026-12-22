@@ -16,8 +16,8 @@ public sealed class DiscriminatorFilterTests
     [Test]
     public async Task EveryFactoryRefusesAnEmptyOrDuplicatedList()
     {
-        var refused = new Action[]
-        {
+        Action[] refused =
+        [
             static () => DiscriminatorFilter.Of(Array.Empty<string>()),
             static () => DiscriminatorFilter.Of(Array.Empty<int>()),
             static () => DiscriminatorFilter.Of("card", "card"),
@@ -28,7 +28,8 @@ public sealed class DiscriminatorFilterTests
             static () => DiscriminatorFilter.Of("card", null!),
             static () => DiscriminatorFilter.NativeEnum(" ", "card"),
             static () => DiscriminatorFilter.NativeEnum("billing.kind"),
-        };
+            static () => DiscriminatorFilter.NativeEnum("a.billing.kind", "card"),
+        ];
 
         foreach (var factory in refused)
         {
@@ -98,14 +99,6 @@ public sealed class DiscriminatorFilterTests
         await Assert
             .That(Bind(DiscriminatorFilter.NativeEnum("billing.kind", "card")))
             .IsEqualTo("billing.kind:card");
-    }
-
-    [Test]
-    public async Task ANativeEnumFilterRefusesWhatIsNotATypeName()
-    {
-        await Assert
-            .That(() => DiscriminatorFilter.NativeEnum("a.b.c", "card"))
-            .Throws<ArgumentException>();
     }
 
     private static string Render(DiscriminatorFilter filter) =>

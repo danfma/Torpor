@@ -103,7 +103,9 @@ public sealed class PublicAssociationContractTests
 
         public const string IdentifierCriteria =
             "IdentifierCriteria.Eq<TEntity : class, TId : IEquatable<TId>, TSnapshot : struct, "
-            + "TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>>(TId)";
+            + "TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>>(TId) | "
+            + "IdentifierCriteria.RootEq<TSub : class, TRoot, TRoot : class, TId : IEquatable<TId>, "
+            + "TSnapshot : struct, TPersistence : IEntityPersistence<TRoot, TId, TSnapshot>>(TId)";
 
         public const string EntityAssociations =
             "EntityAssociations.Boolean HasCollections { get; } | "

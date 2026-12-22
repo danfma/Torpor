@@ -18,7 +18,7 @@ namespace Torpor.Sessions.Stateless;
 /// <typeparam name="TId">The identifier type of the hierarchy.</typeparam>
 internal sealed class SubtypeUntrackedEntities<TRoot, TSub, TId>(
     UntrackedEntities<TRoot, TId> root,
-    DiscriminatorFilter? discriminator
+    DiscriminatorFilter discriminator
 ) : UntrackedEntities<TSub, TId>(root.Loaders)
     where TRoot : class
     where TSub : class, TRoot
@@ -32,18 +32,7 @@ internal sealed class SubtypeUntrackedEntities<TRoot, TSub, TId>(
 
     public override void BindTenant(ParameterSink sink) => root.BindTenant(sink);
 
-    // A collection of a subclass registered without a filter is refused when the factory is created.
-    public override void BindScope(ParameterSink sink)
-    {
-        if (discriminator is null)
-        {
-            root.BindScope(sink);
-
-            return;
-        }
-
-        discriminator.BindScope(sink, root);
-    }
+    public override void BindScope(ParameterSink sink) => discriminator.BindScope(sink, root);
 
     public override TId IdOf(TSub entity) => root.IdOf(entity);
 

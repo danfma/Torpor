@@ -63,9 +63,7 @@ public abstract partial class TphAssociationScenarios
     {
         await FactoryAsync();
 
-        var factory = Compile(static catalog =>
-            RegisterFleet<SiblingKeyMap>(catalog, filtered: true)
-        );
+        var factory = Compile(static catalog => RegisterFleet<SiblingKeyMap>(catalog));
 
         var garageId = Guid.NewGuid();
         var carId = Guid.NewGuid();

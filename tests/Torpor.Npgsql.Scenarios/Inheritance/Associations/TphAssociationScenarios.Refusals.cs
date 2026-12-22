@@ -8,19 +8,6 @@ namespace Torpor.Npgsql.Scenarios.Inheritance.Associations;
 public abstract partial class TphAssociationScenarios
 {
     [Test]
-    public async Task ASubtypeCollectionWithoutADiscriminatorFilterIsRefused()
-    {
-        await FactoryAsync();
-
-        await Assert
-            .That(() =>
-                Compile(static catalog => RegisterFleet<GarageMap>(catalog, filtered: false))
-            )
-            .Throws<InvalidOperationException>()
-            .WithMessageContaining("DiscriminatorFilter");
-    }
-
-    [Test]
     public async Task AnAssociationOfAnUnregisteredSubtypeIsRefused()
     {
         await FactoryAsync();
@@ -46,9 +33,7 @@ public abstract partial class TphAssociationScenarios
         await FactoryAsync();
 
         await Assert
-            .That(() =>
-                Compile(static catalog => RegisterFleet<SharedKeyMap>(catalog, filtered: true))
-            )
+            .That(() => Compile(static catalog => RegisterFleet<SharedKeyMap>(catalog)))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("garage_id");
     }
@@ -125,7 +110,7 @@ public abstract partial class TphAssociationScenarios
                 )
             )
             .Throws<InvalidOperationException>()
-            .WithMessageContaining("not the entity or one of its subtypes");
+            .WithMessageContaining("not the entity or one of its registered subclasses");
     }
 
     [Test]
@@ -209,7 +194,7 @@ public abstract partial class TphAssociationScenarios
         where TVehicleMap : ITableMap<Vehicle, Guid>
     {
         catalog.Add<TablePersistence<Vehicle, Guid, TVehicleMap>, Vehicle, Guid, TableSnapshot>();
-        catalog.AddSubclass<Vehicle, Car>(Filters.Default.Car!);
+        catalog.AddSubclass<Vehicle, Car>(Filters.Default.Car);
         catalog.AddSubclass<Vehicle, Truck>(Filters.Default.Truck);
         catalog.Add<TablePersistence<Trip, Guid, VehicleTripMap>, Trip, Guid, TableSnapshot>();
         catalog.Add<TablePersistence<Garage, Guid, GarageMap>, Garage, Guid, TableSnapshot>();
@@ -217,16 +202,13 @@ public abstract partial class TphAssociationScenarios
 
     private static void RegisterSecondKeyOwner(MappingCatalog catalog)
     {
-        RegisterFleet<GarageMap>(catalog, filtered: true);
+        RegisterFleet<GarageMap>(catalog);
         catalog.Add<TablePersistence<Yard, Guid, SecondKeyOwnerMap>, Yard, Guid, TableSnapshot>();
     }
 
-    private static void RegisterFleet<TGarageMap>(MappingCatalog catalog, bool filtered)
+    private static void RegisterFleet<TGarageMap>(MappingCatalog catalog)
         where TGarageMap : ITableMap<Garage, Guid> =>
-        RegisterFleet<VehicleMap, TGarageMap>(
-            catalog,
-            filtered ? Filters.Default : Filters.Default with { Car = null }
-        );
+        RegisterFleet<VehicleMap, TGarageMap>(catalog, Filters.Default);
 
     private static void RegisterFleet<TVehicleMap, TGarageMap>(
         MappingCatalog catalog,
@@ -237,15 +219,7 @@ public abstract partial class TphAssociationScenarios
     {
         catalog.Add<TablePersistence<Vehicle, Guid, TVehicleMap>, Vehicle, Guid, TableSnapshot>();
 
-        if (filters.Car is { } car)
-        {
-            catalog.AddSubclass<Vehicle, Car>(car);
-        }
-        else
-        {
-            catalog.AddSubclass<Vehicle, Car>();
-        }
-
+        catalog.AddSubclass<Vehicle, Car>(filters.Car);
         catalog.AddSubclass<Vehicle, Truck>(filters.Truck);
         catalog.AddSubclass<Vehicle, Trailer>(DiscriminatorFilter.Of("trailer"));
         catalog.Add<TablePersistence<Trip, Guid, TripMap>, Trip, Guid, TableSnapshot>();
@@ -259,7 +233,7 @@ public abstract partial class TphAssociationScenarios
             register
         );
 
-    private sealed record Filters(DiscriminatorFilter? Car, DiscriminatorFilter Truck)
+    private sealed record Filters(DiscriminatorFilter Car, DiscriminatorFilter Truck)
     {
         public static Filters Default { get; } =
             new(DiscriminatorFilter.Of("car"), DiscriminatorFilter.Of("truck"));

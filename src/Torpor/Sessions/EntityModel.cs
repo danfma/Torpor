@@ -4,6 +4,7 @@ using System.Linq;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -37,37 +38,23 @@ internal abstract class EntityModel
         Shape = shape;
         Associations = associations;
 
-        // A table-per-hierarchy root also holds the associations its subtypes declare (ADR-0034).
-        bool Declares(Type declaring) =>
-            declaring == entityType
-            || (shape.DiscriminatorOrdinal >= 0 && declaring.IsAssignableTo(entityType));
-
+        // Which type may declare an edge depends on the registered subclasses: HierarchyRoots checks it.
         foreach (var edge in associations.ManyToOne)
         {
-            if (
-                edge.Field is { } field
-                && (!Declares(field.EntityType) || field.TargetType != edge.Target)
-            )
+            if (edge.Field is { } field && field.TargetType != edge.Target)
             {
                 throw new InvalidOperationException(
-                    $"The field of the reference to '{edge.Target}' of entity '{entityName}' reads '{field.EntityType}' and '{field.TargetType}': it must read the owner and the target of its edge."
-                );
-            }
-
-            if (edge.Field is null && edge.DeclaringType is { } declaring && !Declares(declaring))
-            {
-                throw new InvalidOperationException(
-                    $"The key-only reference to '{edge.Target}' of entity '{entityName}' is declared by '{declaring}', which is not the entity or one of its subtypes."
+                    $"The field of the reference to '{edge.Target}' of entity '{entityName}' reads '{field.TargetType}': it must read the target of its edge."
                 );
             }
         }
 
         foreach (var edge in associations.OneToMany)
         {
-            if (!Declares(edge.Field.EntityType) || edge.Field.ChildType != edge.Child)
+            if (edge.Field.ChildType != edge.Child)
             {
                 throw new InvalidOperationException(
-                    $"The field reader of the collection '{edge.Collection}' of entity '{entityName}' reads '{edge.Field.EntityType}' and '{edge.Field.ChildType}': it must read the owner and the child of its edge."
+                    $"The field reader of the collection '{edge.Collection}' of entity '{entityName}' reads '{edge.Field.ChildType}': it must read the child of its edge."
                 );
             }
 
@@ -81,16 +68,6 @@ internal abstract class EntityModel
             {
                 throw new InvalidOperationException(
                     $"The owner reference of the collection '{edge.Collection}' of entity '{entityName}' writes '{ownerReference.OwnerType}' into '{ownerReference.ChildType}': it must write the owner into the child of its edge."
-                );
-            }
-        }
-
-        foreach (var edge in associations.ElementCollections)
-        {
-            if (!Declares(edge.OwnerType))
-            {
-                throw new InvalidOperationException(
-                    $"The element collection '{edge.Collection}' of entity '{entityName}' belongs to '{edge.OwnerType}', not '{entityType}'."
                 );
             }
         }
@@ -125,6 +102,9 @@ internal abstract class EntityModel
     public virtual ColumnSet UpdatableColumnsFor(byte typeTag) => default;
 
     public virtual ColumnSet InsertColumnsFor(byte typeTag) => default;
+
+    /// <summary>What the criteria queries of the entity read.</summary>
+    public virtual CriteriaSource CreateCriteriaSource() => new(Shape);
 
     public abstract void Verify();
 
@@ -234,7 +214,7 @@ internal abstract class EntityModel<TEntity, TId>
     /// <inheritdoc />
     public EntityTracker CreateSubtypeTracker<TSub>(
         EntityTracker rootTracker,
-        DiscriminatorFilter? discriminator
+        DiscriminatorFilter discriminator
     )
         where TSub : class, TEntity =>
         new SubtypeTracker<TEntity, TSub, TId>(
@@ -245,7 +225,7 @@ internal abstract class EntityModel<TEntity, TId>
     /// <inheritdoc />
     public UntrackedEntities<TSub> CreateSubtypeReader<TSub>(
         UntrackedEntities rootReader,
-        DiscriminatorFilter? discriminator
+        DiscriminatorFilter discriminator
     )
         where TSub : class, TEntity =>
         new SubtypeUntrackedEntities<TEntity, TSub, TId>(

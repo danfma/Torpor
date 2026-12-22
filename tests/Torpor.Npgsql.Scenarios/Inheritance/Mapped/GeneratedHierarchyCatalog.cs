@@ -13,21 +13,25 @@ internal static class GeneratedHierarchyCatalog
     public static void AddTo(MappingCatalog catalog)
     {
         catalog.Add<AssetPersistence, Asset, Guid, AssetSnapshot>();
-        catalog.AddSubclass<Asset, Equipment>();
-        catalog.AddSubclass<Asset, Laptop>();
-        catalog.AddSubclass<Asset, RuggedLaptop>();
-        catalog.AddSubclass<Asset, Server>();
-        catalog.AddSubclass<Asset, SoftwareLicense>();
+        catalog.AddSubclass<Asset, Equipment>(DiscriminatorFilter.Of("laptop", "rugged", "server"));
+        catalog.AddSubclass<Asset, Laptop>(DiscriminatorFilter.Of("laptop", "rugged"));
+        catalog.AddSubclass<Asset, RuggedLaptop>(DiscriminatorFilter.Of("rugged"));
+        catalog.AddSubclass<Asset, Server>(DiscriminatorFilter.Of("server"));
+        catalog.AddSubclass<Asset, SoftwareLicense>(DiscriminatorFilter.Of("license"));
         catalog.Add<WorkTicketPersistence, WorkTicket, Guid, WorkTicketSnapshot>();
-        catalog.AddSubclass<WorkTicket, EscalatedTicket>();
+
+        catalog.AddSubclass<WorkTicket, EscalatedTicket>(
+            DiscriminatorFilter.NativeEnum("tph_gen.ticket_kind", "escalated")
+        );
+
         catalog.Add<MeterPersistence, Meter, Guid, MeterSnapshot>();
-        catalog.AddSubclass<Meter, FlowMeter>();
+        catalog.AddSubclass<Meter, FlowMeter>(DiscriminatorFilter.Of(7));
         catalog.Add<EntryPassPersistence, EntryPass, Guid, EntryPassSnapshot>();
-        catalog.AddSubclass<EntryPass, VipPass>();
+        catalog.AddSubclass<EntryPass, VipPass>(DiscriminatorFilter.Of('v'));
         catalog.Add<FigurePersistence, Figure, Guid, FigureSnapshot>();
-        catalog.AddSubclass<Figure, Circle>();
+        catalog.AddSubclass<Figure, Circle>(DiscriminatorFilter.Of((int)FigureShape.Round));
         catalog.Add<WorkerPersistence, Worker, Guid, WorkerSnapshot>();
-        catalog.AddSubclass<Worker, Lead>();
+        catalog.AddSubclass<Worker, Lead>(DiscriminatorFilter.Of("team_lead"));
 
         var everything = new MappingCatalog();
 

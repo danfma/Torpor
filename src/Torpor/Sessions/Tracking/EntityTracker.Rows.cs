@@ -69,10 +69,17 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         DbDataReader reader,
         TColumns columns
     )
+        where TColumns : struct, IColumnMap =>
+        VerifyRowClass(_entries.EntityAt(index), id, reader, columns);
+
+    private void VerifyRowClass<TColumns>(
+        TEntity existing,
+        TId id,
+        DbDataReader reader,
+        TColumns columns
+    )
         where TColumns : struct, IColumnMap
     {
-        var existing = _entries.EntityAt(index);
-
         if (IsOrdered<TColumns>())
         {
             VerifyTypeTagOrdered(existing, id, reader);

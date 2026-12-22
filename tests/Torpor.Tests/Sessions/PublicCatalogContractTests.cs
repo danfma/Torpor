@@ -29,7 +29,6 @@ public sealed class PublicCatalogContractTests
                     + "MappingCatalog.Void AddJsonbStructConversion(JsonTypeInfo<TDocument>) | "
                     + "MappingCatalog.Void AddNativeEnumConversion(String, String) | "
                     + "MappingCatalog.Void AddStructConversion() | "
-                    + "MappingCatalog.Void AddSubclass() | "
                     + "MappingCatalog.Void AddSubclass(DiscriminatorFilter)"
             );
     }
@@ -53,7 +52,6 @@ public sealed class PublicCatalogContractTests
                     + "TConverter : IValueConverter<TEnum, String>>(String, String) | "
                     + "MappingCatalog.AddStructConversion<TDomain : struct, TProvider, "
                     + "TConverter : IValueConverter<TDomain, TProvider>>() | "
-                    + "MappingCatalog.AddSubclass<TRoot : class, TSub : class, TRoot>() | "
                     + "MappingCatalog.AddSubclass<TRoot : class, TSub : class, TRoot>(DiscriminatorFilter)"
             );
     }

@@ -42,6 +42,16 @@ public abstract partial class TphAssociationScenarios(ScenarioDatabase database)
         OneToManyAssociation<Depot, Trailer>.Generated(DepotMap.Shape, 0, "Trailers");
 
     [Test]
+    public async Task ValidateSchemaAcceptsTheAssociationHierarchies()
+    {
+        var factory = await FactoryAsync();
+        var contracts = Compile(ContractSchema.Register);
+
+        await factory.ValidateSchemaAsync();
+        await contracts.ValidateSchemaAsync();
+    }
+
+    [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task RootAndSubtypeReferencesToOneRowResolveToOneInstance(SessionApi api)

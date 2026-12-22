@@ -120,7 +120,9 @@ internal static class MappingRegistryEmitter
 
             foreach (var subclass in mapping.Subclasses)
             {
-                code.Line($"catalog.AddSubclass<{mapping.Entity}, {subclass}>();");
+                code.Line(
+                    $"catalog.AddSubclass<{mapping.Entity}, {subclass.EntityType}>({subclass.Filter});"
+                );
             }
         }
 

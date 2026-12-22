@@ -121,7 +121,7 @@ internal static class CollectionEdges
                     $"'{edge.Child.FullName}' has no mapping in this session factory. Register its mapping too"
                 );
 
-            var filter = FilterOf(owner, edge, roots);
+            var filter = roots.FilterOf(edge.Child);
 
             if (edge.OwnsKey)
             {
@@ -347,26 +347,6 @@ internal static class CollectionEdges
                 $"it owns its key, so it must cascade Cascade.All | Cascade.DeleteOrphans, not {edge.Cascade}"
             );
         }
-    }
-
-    /// <summary>The filter a collection of one subtype adds to its selects; a collection of a root or a flat entity has none.</summary>
-    private static DiscriminatorFilter? FilterOf(
-        EntityModel owner,
-        OneToManyEdge edge,
-        HierarchyRoots roots
-    )
-    {
-        if (!roots.TryGetFilter(edge.Child, out var filter))
-        {
-            return null;
-        }
-
-        return filter
-            ?? throw Fail(
-                owner,
-                edge,
-                $"'{edge.Child.Name}' is a subclass registered without its discriminator values, so its rows cannot be told from its siblings'; register it with AddSubclass<TRoot, TSub>(DiscriminatorFilter)"
-            );
     }
 
     private static string Quoted(List<KeyColumns> columns) =>

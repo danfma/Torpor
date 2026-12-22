@@ -67,10 +67,17 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>, IRowR
     /// </exception>
     public static DiscriminatorFilter NativeEnum(string databaseType, params string[] labels)
     {
-        return new DiscriminatorFilter(
-            NativeEnumValues.From(DatabaseTypeName.From(databaseType), labels)
-        );
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
+
+        return new DiscriminatorFilter(NativeEnumValues.From(databaseType, labels));
     }
+
+    /// <summary>
+    /// Whether the values are bound as <paramref name="column"/> stores its own: the same provider
+    /// type, and the same database type for a native enum.
+    /// </summary>
+    internal bool CanFilter(ColumnDefinition column) =>
+        _values.ProviderType == column.ProviderType && _values.DatabaseType == column.DatabaseType;
 
     /// <summary>
     /// Binds what follows the key in a select of one subtype's collection, in a tracked or a
@@ -83,7 +90,9 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>, IRowR
     }
 
     /// <summary>Tells whether the two filters bind their values as the same type.</summary>
-    internal bool BindsSameTypeAs(DiscriminatorFilter other) => _values.SameType(other._values);
+    internal bool BindsSameTypeAs(DiscriminatorFilter other) =>
+        _values.ProviderType == other._values.ProviderType
+        && _values.DatabaseType == other._values.DatabaseType;
 
     /// <summary>Tells whether every value of <paramref name="other"/> is one of these.</summary>
     internal bool Includes(DiscriminatorFilter other) => _values.Includes(other._values);

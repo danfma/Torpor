@@ -10,12 +10,15 @@ internal abstract class DiscriminatorValues
 {
     public abstract int Count { get; }
 
+    /// <summary>Gets the type the values are bound as.</summary>
+    public abstract Type ProviderType { get; }
+
+    /// <summary>Gets the database type the values are bound with, or <see langword="null"/> when none is named.</summary>
+    public virtual DatabaseTypeName? DatabaseType => null;
+
     public abstract void Bind(ParameterSink sink);
 
     public abstract bool SameValues(DiscriminatorValues other);
-
-    /// <summary>Tells whether the two bind their values as the same type.</summary>
-    public virtual bool SameType(DiscriminatorValues other) => other.GetType() == GetType();
 
     /// <summary>Tells whether every value of <paramref name="other"/>, of the same type, is one of these.</summary>
     public abstract bool Includes(DiscriminatorValues other);
@@ -34,6 +37,8 @@ internal class DiscriminatorValues<T> : DiscriminatorValues
 
     public override int Count => Values.Length;
 
+    public override Type ProviderType => typeof(T);
+
     protected T[] Values { get; }
 
     public static DiscriminatorValues<T> From(T[] values) => new(Sorted(values));
@@ -47,7 +52,8 @@ internal class DiscriminatorValues<T> : DiscriminatorValues
     }
 
     public override bool SameValues(DiscriminatorValues other) =>
-        SameType(other) && Values.AsSpan().SequenceEqual(((DiscriminatorValues<T>)other).Values);
+        other.GetType() == GetType()
+        && Values.AsSpan().SequenceEqual(((DiscriminatorValues<T>)other).Values);
 
     public override bool Includes(DiscriminatorValues other)
     {
@@ -151,8 +157,10 @@ internal sealed class NativeEnumValues : DiscriminatorValues<string>
         _databaseTypeText = databaseType.ToString();
     }
 
-    public static NativeEnumValues From(DatabaseTypeName databaseType, string[] labels) =>
-        new(databaseType, Sorted(labels));
+    public override DatabaseTypeName? DatabaseType => _databaseType;
+
+    public static NativeEnumValues From(string databaseType, string[] labels) =>
+        new(DatabaseTypeName.From(databaseType), Sorted(labels));
 
     public override void Bind(ParameterSink sink)
     {
@@ -162,8 +170,8 @@ internal sealed class NativeEnumValues : DiscriminatorValues<string>
         }
     }
 
-    public override bool SameType(DiscriminatorValues other) =>
-        base.SameType(other) && _databaseType == ((NativeEnumValues)other)._databaseType;
+    public override bool SameValues(DiscriminatorValues other) =>
+        base.SameValues(other) && _databaseType == ((NativeEnumValues)other)._databaseType;
 
     public override int Hash() => HashCode.Combine(base.Hash(), _databaseType);
 }

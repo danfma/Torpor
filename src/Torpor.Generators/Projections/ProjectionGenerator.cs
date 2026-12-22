@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis;
 using Torpor.Generators.Pipeline;
 using Torpor.Generators.Projections.Emission;
 using Torpor.Generators.Projections.Reading;
+using Torpor.Layout;
 
 namespace Torpor.Generators.Projections;
 
