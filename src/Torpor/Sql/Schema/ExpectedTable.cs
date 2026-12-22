@@ -1,16 +1,22 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Layout;
 
 namespace Torpor.Sql.Schema;
 
 /// <summary>
-/// A table the mappings use, with every column they read or write (ADR-0029). Two entities that
-/// map one table share one expected table: the first one names it in messages, and a column is
-/// expected once.
+/// A table the mappings use, with every column they read or write (ADR-0029) and the keys and
+/// indexes they imply (ADR-0040, Decision 4), which validation does not compare. Two entities that
+/// map one table share one expected table: the first one names it in messages, and a column, a
+/// foreign key and an index are expected once.
 /// </summary>
 internal sealed class ExpectedTable(TableName table, string entity)
 {
     private readonly List<ExpectedColumn> _columns = [];
+    private readonly List<ExpectedForeignKey> _foreignKeys = [];
+    private readonly List<ExpectedIndex> _indexes = [];
+
+    private string? _keyOwner;
 
     /// <summary>Gets the table as the mapping names it.</summary>
     public TableName Table { get; } = table;
@@ -20,6 +26,75 @@ internal sealed class ExpectedTable(TableName table, string entity)
 
     /// <summary>Gets the expected columns, in the order they were added.</summary>
     public IReadOnlyList<ExpectedColumn> Columns => _columns;
+
+    /// <summary>Gets the primary key; <see langword="null"/> for an element table, which has none.</summary>
+    public ExpectedPrimaryKey? PrimaryKey { get; private set; }
+
+    /// <summary>Gets the foreign keys, in the order they were added.</summary>
+    public IReadOnlyList<ExpectedForeignKey> ForeignKeys => _foreignKeys;
+
+    /// <summary>Gets the indexes, in the order they were added.</summary>
+    public IReadOnlyList<ExpectedIndex> Indexes => _indexes;
+
+    /// <summary>
+    /// Sets the primary key as <paramref name="entity"/> declares it. Of the entities of a shared
+    /// table, the first by ordinal name wins, so the key does not depend on the order entity types
+    /// were first used in.
+    /// </summary>
+    /// <param name="entity">The entity that declares the key.</param>
+    /// <param name="columns">The columns, in key order.</param>
+    public void ClaimPrimaryKey(string entity, KeyColumns columns)
+    {
+        if (_keyOwner is not null && string.CompareOrdinal(_keyOwner, entity) <= 0)
+        {
+            return;
+        }
+
+        _keyOwner = entity;
+        PrimaryKey = new ExpectedPrimaryKey(DerivedIdentifier.For(Table.Name, "_pkey"), columns);
+    }
+
+    /// <summary>Adds a foreign key, unless an identical one is expected already.</summary>
+    /// <param name="columns">The referencing columns.</param>
+    /// <param name="target">The referenced table.</param>
+    /// <param name="targetColumns">The referenced columns.</param>
+    public void AddForeignKey(KeyColumns columns, TableName target, KeyColumns targetColumns)
+    {
+        var foreignKey = new ExpectedForeignKey(
+            NameOf(columns, "_fkey"),
+            columns,
+            target,
+            targetColumns
+        );
+
+        if (!_foreignKeys.Contains(foreignKey))
+        {
+            _foreignKeys.Add(foreignKey);
+        }
+    }
+
+    /// <summary>
+    /// Adds an index, unless an identical one is expected already or the primary key starts with its
+    /// columns. The primary key has to be claimed first.
+    /// </summary>
+    /// <param name="columns">The indexed columns.</param>
+    public void AddIndex(KeyColumns columns)
+    {
+        if (
+            PrimaryKey is { } key
+            && key.Columns.Names.StartsWith(columns.Names, StringComparer.Ordinal)
+        )
+        {
+            return;
+        }
+
+        var index = new ExpectedIndex(NameOf(columns, "_idx"), columns);
+
+        if (!_indexes.Contains(index))
+        {
+            _indexes.Add(index);
+        }
+    }
 
     /// <summary>Adds a column, unless a column of that name is expected already.</summary>
     /// <param name="column">The column.</param>
@@ -36,4 +111,16 @@ internal sealed class ExpectedTable(TableName table, string entity)
     /// <returns><see langword="true"/> when it is.</returns>
     public bool Contains(string name) =>
         _columns.Exists(column => string.Equals(column.Name, name, StringComparison.Ordinal));
+
+    private string NameOf(KeyColumns columns, string suffix)
+    {
+        var stem = Table.Name;
+
+        foreach (var column in columns.Names)
+        {
+            stem += "_" + column;
+        }
+
+        return DerivedIdentifier.For(stem, suffix);
+    }
 }
