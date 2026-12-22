@@ -1,47 +1,37 @@
-# ADR-0039: Second-level cache
+# ADR-0039: Second-level cache: deferred, with the rules any design must meet
 
 - **Status:** Proposed
 - **Date:** 2026-12-22
 - **Issue:** [#100](https://github.com/danfma/torpor/issues/100)
-- **Diagnostics:** TORP0260 to TORP0269 (reserved; TORP0260 to TORP0263 assigned below)
-- **Builds on:** [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (unknown outcome),
-  [ADR-0006](0006-query-runtime-contract.md) (typed reads, column maps),
-  [ADR-0012](0012-hosting.md) (core without hosting), [ADR-0013](0013-multi-tenancy.md) (tenancy),
-  [ADR-0016](0016-database-generated-version.md) (`xmin`),
+- **Diagnostics:** TORP0260 to TORP0269 stay reserved. None is assigned.
+- **Builds on:** [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (unknown outcome, ambient
+  transactions), [ADR-0013](0013-multi-tenancy.md) (tenancy),
+  [ADR-0017](0017-fetch-strategies.md) (batched loads),
   [ADR-0018](0018-supplied-connection.md) (supplied transaction),
-  [ADR-0020](0020-pessimistic-locking.md) (`LockMode`),
-  [ADR-0022](0022-explicit-reference-state.md) (references),
   [ADR-0032](0032-read-only-entities.md) (`Mutable(false)`),
-  [ADR-0033](0033-stateless-session.md) (stateless session),
-  [ADR-0034](0034-table-per-hierarchy-inheritance.md) (hierarchies).
+  [ADR-0033](0033-stateless-session.md) (stateless session).
 - **Evidence:** Torpor code at `875e020e`. NHibernate source and manual at tag `5.7.1`.
   [HybridCache documentation](https://learn.microsoft.com/en-us/aspnet/core/performance/caching/hybrid)
-  updated 2026-12-03, and package `Microsoft.Extensions.Caching.Hybrid` 11.1.0. A throwaway probe
-  on .NET 10, run under JIT and Native AOT (see [Probe](#probe)). Nothing here is built.
+  updated 2026-12-03, and package `Microsoft.Extensions.Caching.Hybrid` 11.1.0. A throwaway probe on
+  .NET 10 (see [Probe](#probe)). Nothing here is built, and nothing was run against PostgreSQL.
 
 ## Decisions for the owner
 
-**Recommendation: do not build it now. Accept the small design below, so that a real need can start
-from it.** No user asked for it (issue #100 says so). A cache adds a way to read stale data, and
-with tenants a way to leak data. Today it would save one round trip per primary-key read, and only
-for rows that never change.
-
 | # | Question | Options | Recommendation and cost |
 |---|---|---|---|
-| 1 | Build it now? | (a) no; (b) slices 1 to 4; (c) more of NHibernate | **(a)**. Cost: users cache reference data themselves (see [Worth](#what-it-is-worth-today)). Trigger: the numbers of slice 0, from a real application. |
-| 2 | Which entities, when it is built? | (a) only `Mutable(false)`; (b) also versioned, mutable entities; (c) all | **(a)**. Cost: no help for "read often, changed rarely" data. (b) needs the rules in [Later](#later-mutable-entities) and its own approval. |
-| 3 | Where do entries live? | (a) memory of the process, in the core, no new package; (b) `HybridCache`; (c) `IDistributedCache` | **(a)**. Cost: each node warms its own cache, and Torpor owns about one small class of storage. |
-| 4 | How stale may a deleted row be on another node? | (a) until a lifetime ends, 5 minutes by default; (b) a message between nodes | **(a)**. Cost: for up to that time, a node can return a row that another node deleted. |
-| 5 | May a read inside a transaction fill the cache? | (a) no; (b) yes, until the session writes | **(a)**. Cost: an application that opens a transaction for every request never warms the cache. (b) can store a row from an old snapshot. |
-| 6 | Query cache and collection cache? | (a) out of scope; (b) planned | **(a)**. Cost: a list query always reaches PostgreSQL. |
-| 7 | `README.md:10` and `docs/specification.md:191` promise a second-level cache. Keep them? | (a) say "designed, not built"; (b) keep | **(a)**, if question 1 is (a). Cost: a two-line change in another commit. |
+| 1 | Defer the second-level cache? | (a) defer; (b) approve a design now | **(a)**. Cost: users cache reference data themselves. (b) is not ready: the sketch below is not proven. |
+| 2 | What reopens it? | (a) a measurement from a real application; (b) any user request | **(a)**, with the numbers in [Trigger](#trigger). Cost: a user who asks must measure first. |
+| 3 | The README and the specification promise this cache. Correct them? | (a) yes, all five places in [The public promise](#the-public-promise); (b) keep them | **(a)**. Cost: a small documentation change in its own commit. |
+
+**Why defer.** No user asked for it (issue #100 says so). It saves one round trip for each read by
+primary key, and only for rows that never change. In exchange it adds ways to read stale data and,
+with tenants, a way to leak data. The first pilot would gain nothing: it runs in its own transaction
+and sets `app.tenant_id` for row-level security (ADR-0018, "Why now"). Rules 1, 3 and 5 below refuse
+the cache in each of those cases.
 
 ## Context
 
 ### What it is worth today
-
-The cache can only save a read by primary key: `Get`, or the load of a reference. The measured cost
-of that read is almost all round trip:
 
 | Read of one row by key | Time | Source |
 |---|---:|---|
@@ -49,346 +39,261 @@ of that read is almost all round trip:
 | Torpor, Linux sandbox | 98 to 129 µs | `docs/benchmarks/0009-developer-journey-audit.md:114` |
 | Lookup plus typed reads of a cached row | about 0.05 µs | the probe; no entity, no tracking, no strings |
 
-So a hit saves about 100 to 330 µs in these setups. A real network differs; it was not measured.
-A hit also needs no pooled connection. It still creates the entity, its strings and its entry in the
-identity map.
+A hit saves about 100 to 330 µs in these setups. A production network was not measured. The real
+saving is often smaller:
 
-The saving is often smaller than it looks:
+- **`Initialize` and `Fetch` already batch.** One statement reads all missing targets of a call
+  (`src/Torpor/Sessions/Queries/ReferenceTargetsReader.cs`), so the cache saves one round trip per
+  call, and only when every key hits. Lazy access batches only with `BatchSize(n)`, n > 1
+  (ADR-0017, Decision 4). Without it, each lazy reference is one round trip. That is the best case
+  for a cache, and `BatchSize` or `Fetch` already reduces it.
+- **Lists do not use it,** and a remote cache does not remove the network: Redis is a round trip too.
 
-- **References already load in batches.** One statement reads all missing targets of a call
-  (`src/Torpor/Sessions/Queries/ReferenceTargetsReader.cs`). The cache saves one round trip per
-  call, not one per row, and only when every key hits.
-- **Lists do not use it.** Most screens run queries.
-- **A remote cache does not help.** Reading Redis is a round trip too. It can take load off
-  PostgreSQL, but it does not remove the network from a primary-key read. Only process memory does.
-
-What a user can do now: load the reference rows once into a singleton dictionary of immutable DTOs,
-or put `HybridCache` in front of a projection. This covers most needs, and the application knows its
-own rules for stale data. The one thing it cannot do is fill a mapped reference with a tracked
-entity. That is the real value of this feature.
+**What a user can do now:** keep reference rows in a dictionary of immutable DTOs, or put
+`HybridCache` in front of a projection. The application knows its own rules for stale data. The one
+thing it cannot do is fill a mapped reference with a tracked entity without a statement.
 
 ### What NHibernate does
 
-- **Regions and strategies.** Each class or collection picks a region and `read-only`,
-  `nonstrict-read-write` or `read-write` (`doc/reference/modules/performance.xml:719-741`).
-- **Entries are dehydrated state**, not instances (`CacheEntry`, written by
-  `Engine/TwoPhaseLoad.cs:154-172`). The key holds root entity name, id and tenant
+- Each class or collection picks a region and `read-only`, `nonstrict-read-write` or `read-write`
+  (`doc/reference/modules/performance.xml:719-741`). The key holds entity name, id and tenant
   (`Cache/CacheKey.cs:67`).
-- **`read-write` uses soft locks.** The writer locks the key before the `UPDATE`
-  (`Action/EntityUpdateAction.cs:77`) and replaces or releases it after the transaction (`:149`,
-  `:158`). A locked key sends readers to the database. Locks time out.
-- **The query cache** stores identifiers. `UpdateTimestampsCache` holds the last write time of each
-  table, and any later write to a table makes every cached query on it stale
-  (`Cache/UpdateTimestampsCache.cs:94-101`).
-- **Stateless sessions ignore the cache** (`Impl/StatelessSessionImpl.cs:412-414`).
-
-The parts that cause trouble:
-
-1. **Query cache.** One write to a busy table empties it in effect. It holds only ids, so without an
-   entity cache every hit loads its entities by id. The manual says most queries do not benefit
-   (`performance.xml:971`), and warns about stale results when the timestamps region expires first.
-   Since 5.4 it takes no locks, which the release notes say may slightly increase stale results.
-2. **`read-write` in a cluster.** It needs a provider with distributed locks. The built-in ones have
-   none (`performance.xml:788-790`).
-3. **Transactions are mandatory.** Without an explicit transaction the cache does not work as intended
-   (`performance.xml:669-671`).
-4. **Native SQL.** A native update with no declared query space evicts every entity region
-   (`Engine/Query/NativeSQLQueryPlan.cs:49`, `Impl/SessionFactoryImpl.cs:644-649`).
-5. **Collection cache.** It holds ids, so it has the same "ids, then N loads" problem, and it must be
-   evicted when a child changes, even through another owner.
-
-EF Core's page on
-[advanced performance](https://learn.microsoft.com/en-us/ef/core/performance/advanced-performance-topics)
-describes no shared entity cache, so it gives no design to follow.
-
-Only `read-only` avoids the locks and the write races. The manual calls it the simplest, the fastest
-and safe in a cluster (`performance.xml:767-772`). **That is the subset worth having.**
-
-### What Torpor has that helps
-
-- `Hydrate`, `ReadId`, `Refresh` and `MatchesRowVersion` take any `DbDataReader`
-  (`src/Torpor/Sessions/IEntityPersistence.cs:75-101`, `:229`). `EntityTracker.Load` does too
-  (`src/Torpor/Sessions/Tracking/EntityTracker.cs:837`).
-- Every converter works over one of 19 provider types (`src/Torpor/Conversion/ProviderTypes.cs`).
-- An immutable entity already has no update and no dirty check (ADR-0032, Decision 7).
-
-And one false friend. `docs/specification.md:191` says the cache serializes `<Entity>Snapshot`.
-**That cannot work for the entities we want:** a `Mutable(false)` entity has an empty snapshot, and
-`Capture` returns `default` (`src/Torpor.Generators/Mapping/Emission/PersistenceEmitter.cs:595-604`).
-Other snapshots hold domain values, so they would need a serializer for every domain type.
+- `read-write` locks the key before the `UPDATE` and releases it after the transaction
+  (`Action/EntityUpdateAction.cs:77`, `:149`, `:158`). The built-in providers have no distributed
+  locks (`performance.xml:788-790`).
+- Explicit transactions are required (`performance.xml:669-671`).
+- The query cache goes stale when any of its tables is written
+  (`Cache/UpdateTimestampsCache.cs:94-101`). The manual says most queries do not benefit
+  (`performance.xml:971`).
+- Only `read-only` avoids the locks. The manual calls it the simplest, and safe in a cluster
+  (`performance.xml:767-772`).
 
 ## Decision
 
-These decisions apply only if question 1 becomes "yes".
+1. **Torpor does not build a second-level cache now.**
+2. **The public promise is corrected** in the five places below.
+3. **Whoever reopens it starts here:** the trigger, then the rules, then a new design in an amendment
+   of this ADR. The sketch at the end is input, not a decision.
 
-### 1. The surface
+### Trigger
 
-```csharp
-// In a ClassMapping<Currency>:
-Table("currencies");
-Mutable(false);
-Cache(CacheUsage.ReadOnly);
+A real application shows all three, with the statement traces of ADR-0028:
 
-// The factory opts in. Without this, the mapping flag does nothing.
-new SecondLevelCacheOptions
-{
-    Expiration = TimeSpan.FromMinutes(5),
-    MaximumEntriesPerRegion = 10_000,
-};
+- reads of `Mutable(false)` rows by key take at least 10% of the p50 time of an important request;
+- at least 90% of them would hit, **after** removing the reads that the rules refuse (inside a
+  transaction, after native SQL, over row-level security);
+- `Fetch`, `BatchSize` or a DTO cache cannot remove them.
 
-session.CacheMode = CacheMode.Ignore;                    // this session never reads or fills it
-factory.Evict<Currency, CurrencyCode>(code);             // one row
-factory.Evict<Currency>();                               // the whole region
-```
+The numbers are a judgement, not a measurement.
 
-`SessionFactory.Create` gets one more overload with the options, and `TorporOptions` one property.
-Names follow NHibernate: `Cache`, `CacheUsage`, `CacheMode`, `Evict` on the factory. `CacheUsage` has
-only `ReadOnly` and `CacheMode` only `Normal` and `Ignore`; a value with no behaviour is not added.
-On a factory with tenants, `Evict` of one row also takes the tenant.
+### The public promise
 
-### 2. The entry is the row, in provider values
-
-An entry is a `byte[]` with every mapped column in shape order: an offset table with a NULL mark,
-then the values. The values are what the driver returned, **before** any converter.
-
-- **Write.** The generator emits one new static member for cached entities. It reads each column with
-  the typed getter that `Hydrate` uses and appends it to a writer. The row is buffered
-  (`CommandBehavior.SingleRow`, not sequential, `src/Torpor/Sessions/Session.cs:936`), so reading a
-  column twice is allowed.
-- **Read.** `CachedRowReader`, an internal `DbDataReader` over the `byte[]`, goes through the normal
-  path: `Load`, then `Hydrate`, converters, loaders and tracking. There is no second hydration.
-- **No reflection and no boxing.** `GetFieldValue<T>` compares `typeof(T)` with the 19 types. The
-  probe read `Guid`, `long`, `decimal`, `uint` and `DateTimeOffset` with 0 B under Native AOT.
-- **Converters** run on a hit exactly as on a row. If a converter changes, old entries stay valid,
-  because they do not contain its output.
-- **`jsonb`** is stored as the text the driver returned. It is parsed again on each hit, so each
-  session has its own document. `JsonbSnapshot` is not used: it is the serializer's output, for dirty
-  checks.
-- **`DateTime` and `decimal`** keep their kind and scale. A test covers every provider type.
-
-**Schema or mapping change.** Entries live in the memory of one factory, and a factory has one
-compiled mapping. An old mapping can never read a new entry, so version 1 needs no version in the
-key. A store shared by processes would need one: a hash, emitted by the generator, of the table, the
-columns in order, their provider types and the entry format. This is a rule for any later provider.
-
-### 3. The key, and the tenant
-
-Each region belongs to one factory and one root entity: `(CacheScope, TId)`. `TId` is the domain key,
-compared by its own `IEquatable<TId>`, so a lookup does not box. Two factories never share entries.
-
-`CacheScope` has no default. Only the code that opens a session creates it, from the tenant strategy:
-
-| Factory | Entity | Scope |
+| Place | It says today | Proposed |
 |---|---|---|
-| `TenantIsolation.Database` | any | the session's tenant **and** its `DatabaseProvider` instance; the explicit global session has its own scope |
-| Column tenancy | has a tenant column | the session's tenant |
-| Column tenancy | global | shared by all tenants |
-| No tenancy | any | shared |
+| `README.md:10` | the NHibernate feature set includes "second-level cache" | remove the words |
+| `docs/specification.md:191-192` | direct binary serialisation of `<Entity>Snapshot`, generated at build time | "**Second-level (L2) cache.** Deferred. See ADR-0039." |
+| `docs/specification.md:250` | "Planned, not implemented: ... and the L2 cache" | remove it from the list |
+| `docs/specification.md:556` | the core contains an "L2 cache store" port | remove it: no such port exists |
+| `docs/specification.md:631-633` | open item 7, snapshot versioning | close it: "Deferred with the cache. See ADR-0039." |
 
-The trap is in the first row. `IEntityOwnership.TenantGuid` is `null` for an entity with no tenant
-column (`src/Torpor/Sessions/Tracking/EntityOwnership.cs:36`). With database or schema routing that
-is usually every entity, so a key built from it would **mix tenants**. The scope must come from
-`SessionOpening` (`src/Torpor/Sessions/MultiTenancy/SessionOpening.cs:11-15`). The provider is in the
-key because an application may move a tenant to another database while it runs. ADR-0013 (Decision 8)
-already asks for this.
+Line 191 is also wrong as a design. A `Mutable(false)` entity has an empty snapshot: `Capture` returns
+`default` (`src/Torpor.Generators/Mapping/Emission/PersistenceEmitter.cs:595-604`).
 
-There is a second barrier for column tenancy only: the cached row holds the tenant column, and
-`VerifyRow` checks it before the key is read (`EntityOwnership.cs:84-95`). With routing the row usually has
-no tenant, so the key is the only barrier.
+## Rules any design must meet
 
-**Row-level security is not compatible with this cache.** PostgreSQL hides rows for each role or
-setting; a cache does not know them. A table with row-level security must not be cached.
-`ValidateSchemaAsync` reports a cached entity whose table has `relrowsecurity`. An application that
-does not run the validation gets no warning, so the guide must say it clearly.
+These rules are the lasting part of this ADR. An "eviction" makes every entry of a key, and every fill
+already in progress for it, unusable. A "closed" region gives no hits and accepts no fills.
 
-### 4. When it is read and filled
+**When in doubt, refuse.** A refused read costs one round trip. A wrong hit costs correct data.
 
-| Operation | Reads the cache | Fills the cache |
-|---|---|---|
-| `Get` that misses the identity map | yes | yes, outside a transaction |
-| Reference load (`Initialize`, `Fetch`) | yes, key by key; one statement for the rest | yes, outside a transaction |
-| `Get` with a `LockMode` other than `None` | no | no |
-| `Get` with a fetched association | no (version 1) | no |
-| Criteria, native SQL, any `EntityRefresh` | no | no |
-| Stateless session | no, as NHibernate | no |
-| Supplied transaction (ADR-0018) | no | no |
-| Owned transaction that already flushed a write or ran `ExecuteUpdate` | no, until it ends | no |
+### Rule 1: no read and no fill inside any transaction
 
-- **Fills happen only outside a transaction.** Then the statement has its own new snapshot. A
-  repeatable-read transaction could store a row that is long gone, and a transaction that inserted
-  the row could store it before a rollback.
-- **A missing row is never stored.** Otherwise a later insert would stay invisible.
-- **The identity map comes first.** `Evict` and `Clear` of a session (ADR-0031) do not touch the
-  second level. After them, a `Get` may be answered from the cache.
-- **Read-only.** The entity is tracked read-only, as every `Mutable(false)` instance.
-- **Hierarchies (ADR-0034).** The region is the root's, and the row holds the discriminator, so a hit
-  chooses the subtype and raises `WrongClassException` as a row does.
+- **Hazard.** A row read in a transaction may be uncommitted, or come from an old snapshot. A hit is
+  not in the transaction's snapshot, and under `Serializable` it takes no predicate lock, so
+  PostgreSQL cannot see the conflict.
+- **Rule.** Refuse in an owned, implicit or supplied transaction. Refuse also under an ambient
+  `TransactionScope`, which the session does not see: `InTransaction` is false there. Check
+  `Transaction.Current` at the statement **and** when the connection opened, because the connection
+  stays enlisted.
+- **Source.** ADR-0004, "An ambient `System.Transactions.TransactionScope`" (lines 981-996);
+  `docs/specification.md:683-688`.
+- **Test.** For each kind of transaction: insert, `Get`, roll back; a new session reads `null`. Delete
+  in an open scope, `Get` in another session, complete the scope; a new session reads `null`. On a
+  warm cache, a `Get` in a transaction sends its statement.
+- **Cost.** An application with one transaction per request gets nothing. NHibernate requires explicit
+  transactions for its cache, so this is a large deviation.
 
-### 5. Eviction, commit and races
+### Rule 2: a write evicts whatever its outcome, and an outcome Torpor cannot see closes the region
 
-An immutable row can still be deleted by the session. It can also be changed by a native
-`ExecuteUpdate`, which is what our own error message recommends
-(`src/Torpor/Sessions/Tracking/EntityTracker.ReadOnly.cs:109`).
+- **Hazard.** The server may commit after the client sees a failure. A read between the two stores the
+  old row again.
+- **Rule.** Every delete, and every native `ExecuteUpdate`, that was **sent** evicts when its outcome
+  is known. If the outcome is unknown, or if it belongs to someone else (supplied transaction,
+  ambient scope), the region closes for one entry lifetime. `ExecuteUpdate` acts on every region of
+  the factory, because Torpor does not parse the SQL.
+- **All the paths, not only `TransactionOutcome.Unknown`:**
+  - the commit of an implicit transaction discards the session and reports no outcome
+    (`src/Torpor/Sessions/Transactions/ImplicitTransaction.cs:105-151`);
+  - an autocommit flush (`src/Torpor/Sessions/Writes/AutocommitOutcome.cs:45-58`);
+  - an autocommit `ExecuteUpdate`: its failure reaction does nothing outside the user's transaction
+    (`src/Torpor/Sessions/Transactions/UserTransactionOnFailure.cs`), so no code reports it today.
+- **Test.** Break the connection after the statement is sent, once per path, and let the server commit
+  late. No new session reads the old row from the cache.
+- **Limit.** A server transaction that lives longer than the closed time can still leave a stale
+  entry, until the entry's lifetime ends.
 
-**Mechanism.** Each region has an array of counters, and each key maps to one. A reader takes the
-counter **before** it sends the `SELECT` and stores it in the entry. A hit is valid only when the
-entry's counter equals the current one. To evict is to increment. So a slow reader that puts an old
-row after an eviction stores an entry that nobody will use. No lock is needed, and two keys on one
-counter only cost an extra miss.
+### Rule 3: a session that ran native SQL no longer reads or fills
 
-| Event | Action |
-|---|---|
-| Delete flushed, commit succeeds | evict the key after the commit, before the call returns |
-| Native `ExecuteUpdate` succeeds and commits | evict all regions of the factory: Torpor does not parse the SQL |
-| Rollback | nothing: no other session could see the change |
-| **Unknown outcome** (`TransactionOutcome.Unknown`, or `AutocommitOutcome` discards the session) | evict, then refuse fills on that counter for a fence time |
-| Write in a supplied transaction | the same, at the flush: Torpor never sees the application's commit |
-| Stateless delete | the same rules. NHibernate's stateless `Delete` makes no cache call (`Impl/StatelessSessionImpl.cs:547-554`) |
+- **Hazard.** `SET search_path`, `SET ROLE` or `set_config` changes what the same generated SQL
+  returns. The change lasts until the connection is released (ADR-0013, line 108).
+- **Rule.** After any native SQL, the session neither reads nor fills until it ends. A supplied
+  connection never does: Torpor does not know its state.
+- **Test.** Run a native `SET search_path` to tenant B, then `Get`. The row is not stored for tenant A,
+  and a warm entry of A is not returned.
 
-The fence exists because the server may commit **after** the client sees the failure. A read between
-the two would store the old row with a current counter. The fence is 60 seconds. A transaction that
-lives longer can still leave a stale entry, until its lifetime ends. NHibernate's soft locks have the
-same limit. Eviction does no I/O, so it cannot fail and make a good commit look failed.
+### Rule 4: the key holds the route, and never comes from the entity
 
-**What the cache cannot see:** other nodes, other systems, `ON DELETE CASCADE`, and SQL that writes
-inside a query (`INSERT ... RETURNING` through `List`). For these the only limit is `Expiration`, which
-is absolute, not sliding. A data source that reads from a replica adds the replica's delay.
+- **Hazard.** `IEntityOwnership.TenantGuid` is `null` for an entity with no tenant column
+  (`src/Torpor/Sessions/Tracking/EntityOwnership.cs:36`). With database or schema routing that is
+  usually every entity, so a key built from it **mixes tenants**. `VerifyRow` (`:84-95`) does not help,
+  because the row has no tenant either.
+- **Rule.** The scope comes from the session's opening
+  (`src/Torpor/Sessions/MultiTenancy/SessionOpening.cs:11-15`): the tenant, and the
+  `DatabaseProvider` instance under routing. It has no default value. A global entity is shared by
+  all tenants **only under column tenancy**. ADR-0013 (Decision 8) already asks for catalog, tenant,
+  entity and route generation. The provider is held weakly, as ADR-0013 (lines 267-268) does for its
+  own memo; each route must keep one provider instance, or nothing hits.
+- **Test.** `ACachedRowIsNeverServedToAnotherTenant`, for column, database and schema tenancy. Two
+  tenants have the same id with different content; one warms the cache, and the other reads its own
+  row, or `null`. The same for the explicit global session, and for a tenant moved to another
+  database. **Mutation check:** without the tenant **and** the provider in the key, the routing cases
+  must fail. Removing only the tenant proves nothing when each tenant has its own provider.
 
-### 6. The provider
+### Rule 5: only plain tables whose rows do not depend on the role or on a setting
 
-| | Process memory (chosen) | `HybridCache` 11.1.0 | `IDistributedCache` |
-|---|---|---|---|
-| Synchronous `Get` | yes | no synchronous method | yes |
-| Refuses a stale fill after an eviction | yes, with the counters | **no** (probe) | no: no compare-and-set |
-| Other nodes | lifetime | the memory of other servers is not invalidated (documented) | shared, one round trip |
-| Native AOT | no warnings expected | works with `byte[]`, but publishes with IL2026, IL2104 and IL3053 (probe) | depends on the provider |
-| Cost of a hit | the array itself | 136 B and a copy of the array | a round trip |
-| New dependency | none | one package | abstractions package |
+- **Hazard.** Row-level security, or a view over `current_setting` or `current_user`, returns different
+  rows for the same key. A check of `relrowsecurity` alone misses the views, and ADR-0032 names a view
+  as a normal case for `Mutable(false)`.
+- **Rule.** Refuse row-level security and every view. The check must run when the factory opts in,
+  not only in `ValidateSchemaAsync`, which an application may never call.
+- **Test.** A table with a policy and a view over `current_setting` are both refused.
 
-The second row decides it. In the probe, a fill was in progress while `RemoveAsync` ran, and
-the next read returned the **old** value. `RemoveByTagAsync` gave the same result. That is acceptable
-for a cache of pages. It is not acceptable for an ORM that promises to evict on commit.
+### Rule 6: one eviction reaches every scope
 
-Tags are also logical: they mark older entries as invalid and delete nothing (documented).
+- **Hazard.** One physical row can be in several scopes: tenants that share a provider (ADR-0013,
+  lines 279-281), an entity with `Schema(...)`, which routing does not route (lines 298-301), or a
+  global session on a tenant's database.
+- **Rule.** An eviction is by entity and id, in all scopes. With counters, the counter is chosen by the
+  hash of the id **alone**. The public `Evict` of one row does the same and takes no tenant.
+- **Test.** Two tenants share one `Schema(...)` table and both have the row cached. One deletes it. The
+  other reads `null`.
 
-There is no public provider interface in version 1. One implementation does not show which interface is
-right. If a remote store is needed later, it goes in its own package, as `Torpor.Hosting` keeps
-hosting out of the core (ADR-0012, rejected alternative 1).
+### Rule 7: a fill that started before an eviction, or while closed, is never used
 
-The store has a hard entry limit. When a region is full, an expired or arbitrary entry is dropped. It
-is not a general-purpose cache.
+- **Hazard.** A slow reader has the old row, an eviction runs, and then the reader stores the row.
+  Closing adds a second race: a reader starts while the region is closed and stores after it opens.
+- **Rule.** The reader takes the counter and the closed state **together, before** the `SELECT`. If
+  closed, it never stores. An entry is valid only while its counter is current. The counter increases
+  when the region closes and again when it opens.
+- **Test.** Hold a reader between its `SELECT` and its fill. Evict, then release it: the next `Get`
+  sends a statement. Repeat with the reader starting before the region closes, and while it is closed.
+- **`HybridCache` fails this rule.** In the probe, `RemoveAsync` and `RemoveByTagAsync` ran during a
+  fill, and the next read returned the **old** value both times. Its documentation also says that the
+  memory of other servers is not invalidated.
 
-### 7. Deviations from NHibernate
+### Rule 8: a stale entity must not survive its own error
 
-| NHibernate | Torpor | Reason |
-|---|---|---|
-| Three strategies | `ReadOnly` only | correctness: the others need locks or accept lost updates |
-| `read-only` allowed on a mutable class | requires `Mutable(false)` | correctness, checked at build time |
-| Transactions required | fills only outside one | correctness: Torpor's autocommit reads have a fresh snapshot |
-| Query and collection cache | none | see [Context](#what-nhibernate-does) |
-| Stateless writes do not evict | they evict | correctness |
-| Pluggable provider | process memory | no provider met the eviction rule |
+- **Hazard.** A delete of 0 rows throws `StaleObjectStateException`, also for a `Mutable(false)` entity
+  (`src/Torpor/Sessions/Tracking/EntityTracker.cs:748-756`). If the entry stays, every retry reads it
+  and fails again.
+- **Rule.** That exception evicts the key. Rule 2 covers it only if "sent" is what counts, not "rows
+  affected".
+- **Test.** Cache a row, delete it with another client, delete it through a session: it throws. A new
+  session reads `null`.
 
-### 8. Diagnostics
+### Rule 9: turning the cache off turns off reads and fills, never evictions
 
-| Id | Severity | When |
-|---|---|---|
-| TORP0260 | Error | `Cache` on an entity that is not `Mutable(false)` |
-| TORP0261 | Error | the `Cache` argument is not a constant, or `Cache` is called twice |
-| TORP0262 | Error | a column is read as a type outside the 19 provider types |
-| TORP0263 | Error | `Cache` on a `SubclassMapping`; it belongs to the root |
-| TORP0264 to TORP0269 | | reserved |
+- **Hazard.** A session with `CacheMode.Ignore`, or a stateless session, deletes a row that others still
+  read from the cache. NHibernate's stateless `Delete` makes no cache call
+  (`Impl/StatelessSessionImpl.cs:547-554`).
+- **Rule.** Every write path evicts, whatever the session's mode or type.
+- **Test.** Delete through each session type and mode on a warm cache. A new session reads `null`.
 
-### Later: mutable entities
+### Stale data that no rule removes
 
-Not proposed. These are the facts a future ADR must respect:
+Other nodes, other systems, `ON DELETE CASCADE`, and SQL that writes inside a query
+(`INSERT ... RETURNING` through `List`) do not evict. This is about **changed** rows too, not only
+deleted ones: ADR-0032 names "a table fed by another system", and our own error message recommends a
+native `ExecuteUpdate` for an immutable row (`src/Torpor/Sessions/Tracking/EntityTracker.ReadOnly.cs:109`).
+On another node that change is invisible until the entry's lifetime ends. The lifetime must be
+absolute, not sliding, and its default needs the owner's approval.
 
-- **A stale hit makes a retry fail again.** The write throws `StaleObjectStateException`, the
-  application opens a new session, reads the same stale entry, and fails again until it expires. So
-  that exception must evict the key.
-- **An entity without a version must be refused.** A stale read followed by a write would lose an
-  update in silence.
-- **`xmin` cannot order two entries.** NHibernate keeps the entry with the higher version. PostgreSQL
-  defines only equality for `xid` (ADR-0016, Context), and a later write can have a lower id. The
-  counters of Decision 5 do not compare versions, so they still work.
-- **`Lock` and `LockMode.Force`** compare the tracked version with the row, so a stale entity is
-  detected. They must evict too.
-- **More nodes means more conflicts,** because each node is stale until its lifetime ends.
+## Sketch (not accepted, not proven)
+
+The smallest design that seems able to meet the rules. Only the reader over bytes was tried.
+
+- **Scope.** `Cache(CacheUsage.ReadOnly)` on a `Mutable(false)` root entity, plus an explicit opt-in on
+  the factory. Names follow NHibernate: `Cache`, `CacheUsage`, `CacheMode`, `Evict` on the factory.
+  No query cache, no collection cache, no mutable entity.
+- **Reads and fills.** `Get` and reference loads, lazy ones included, outside every transaction.
+  Locks, `Refresh`, criteria, native SQL and stateless sessions go to the database. A missing row is
+  never stored, or a later insert would stay invisible.
+- **Entry.** The row as `byte[]`, in the driver's values before any converter. An internal
+  `DbDataReader` over it feeds the generated code: `Hydrate` and `ReadId` take any `DbDataReader`
+  (`src/Torpor/Sessions/IEntityPersistence.cs:75-101`), and `EntityTracker.Load` does too
+  (`src/Torpor/Sessions/Tracking/EntityTracker.cs:837`). No reflection, and no second hydration.
+- **Store.** Memory of the process, with a hard entry limit and the counters of rule 7. Entries belong
+  to one factory, so one compiled mapping. A store shared by processes would also need a hash of the
+  mapping in the key.
+- **Not decided:** the closed time, the lifetime, the limit, and how the opt-in check of rule 5 runs.
 
 ## Alternatives
 
-1. **Nothing in Torpor, a guide page instead.** The page shows a DTO dictionary and `HybridCache` over
-   a projection. It is the best value today, and slice 0 includes it.
+1. **Approve the design now.** Rejected: a review of its first version found cases that broke most of
+   these rules, before any code existed.
 2. **Cache entity instances.** Rejected: they are mutable, tracked, and hold loaders of a session.
-3. **Serialize `<Entity>Snapshot`.** Rejected in Context.
-4. **Generate a second `Hydrate` over a byte reader.** Faster by some virtual calls, but it doubles
-   the generated code and the rules to test. Against a round trip the gain is not visible.
-5. **`HybridCache` as the only store.** Rejected in Decision 6.
-6. **`LISTEN`/`NOTIFY` between nodes.** It needs a dedicated connection and a trigger or a statement
-   in each write, and a lost connection loses messages. It can shorten the stale time later, never
-   replace the lifetime.
+3. **`HybridCache` as the store.** Rejected: it fails rule 7, and has no synchronous methods.
+4. **`IDistributedCache` as the store.** Rejected: no compare-and-set, so it cannot meet rule 7 alone,
+   and each hit is a round trip.
+5. **Mutable entities.** Rejected even for the sketch. A stale hit makes writes fail, an entity without a
+   version would lose updates, and `xmin` cannot order two entries
+   ([ADR-0016](0016-database-generated-version.md)).
 
 ## Slices
 
-Slice 0 can start now. The others wait for question 1.
+Only slice 0 may start before the trigger.
 
-0. **Measure, and write the guide page.** Take a real application and count, with the statement
-   traces of ADR-0028: the share of statements that read `Mutable(false)` rows by key, the distinct
-   keys, and the time they add to a request. *Exit:* a note in `docs/benchmarks/`. *Proposed trigger
-   for slice 1 (a judgement, not a measurement):* these reads are at least 10% of the p50 time of an
-   important request, a DTO cache cannot replace them, and at least 90% would hit.
-1. **DSL, diagnostics and the row codec.** `Cache`, TORP0260 to TORP0263, the generated writer and
-   `CachedRowReader`. *Exit:* a round trip of every provider type, NULL, `jsonb`, an enum, a component
-   and a composite key equals a hydrated row; Native AOT publishes with no warning.
-2. **Region, scope and `Get`.** The store, the counters, `CacheScope`, the options and `CacheMode`.
-   *Exit:* the tenant tests pass; a hit opens no connection; entities without `Cache` allocate the same
-   bytes as before.
-3. **Eviction.** Every row of the Decision 5 table, for both session types, and the factory's `Evict`.
-   *Exit:* the race and unknown-outcome tests pass. **Slices 2 and 3 ship in the same release**: a
-   cache without eviction is wrong.
-4. **References, hierarchies, schema check, hosting, metrics and guide.** Hit and miss counters go on
-   the existing `Torpor` meter. *Exit:* a reference batch with some hits sends one statement with only
-   the missing keys; a benchmark compares hit, miss and uncached.
+0. **Correct the public promise.** *Exit:* no public document promises this cache. Optional: a guide page
+   with the DTO dictionary and `HybridCache` over a projection.
+1. **After the trigger: amend this ADR** with a proven design. *Exit:* a prototype passes the tests of
+   rules 1 to 9 under JIT and Native AOT, and the owner accepts the lifetime.
+2. **Row codec and mapping.** *Exit:* every provider type, NULL and `jsonb` round-trip equal to a hydrated
+   row.
+3. **`Get` with every eviction path,** in one release. *Exit:* the tests of all rules pass, and `Get`
+   without `Cache` allocates the same bytes as before.
+4. **Reference loads.** *Exit:* a batch with some hits asks only for the missing keys.
 
-**Conflicts with current work.** #93 (ADR-0034, slices 4 to 7) is splitting `PersistenceEmitter.cs`
-into several writers, so slice 1 must wait for it to merge. Slice 4 needs its hierarchies. #94
-(ADR-0035) changes `FlushOrder`, the write cursor and collection loading; slice 3 changes what happens
-after a flush, so it should come after #94's slice 3.
+**Conflicts.** Deferring has none. If it is reopened, slice 2 touches `PersistenceEmitter.cs`, which #93
+(ADR-0034, slices 4 to 7) is splitting, and slice 3 touches what follows a flush, which #94 (ADR-0035)
+changes. Both should merge first.
 
 ## Test plan
 
-- **The leak test: `ACachedRowIsNeverServedToAnotherTenant`.** It runs in
-  `tests/Torpor.Npgsql.Scenarios/Tenancy`, for column tenancy, database routing and schema routing,
-  sync and async. Tenants A and B have a row with the **same id** and different content. A warms the
-  cache. B must read its own row, and `null` when it has none. The same for the explicit global session
-  and for a reference load, and for a tenant whose route moves to another database. **To prove that the test works, remove the tenant from the key: the
-  routing cases must fail.**
-- **A global entity is shared:** tenant A deletes it, and tenant B no longer sees it.
-- **Race:** hold a reader between its `SELECT` and its fill, delete and commit in another session, then
-  release it. The next `Get` returns `null`. This is the case `HybridCache` failed.
-- **Outcomes:** commit, rollback, failed commit, lost connection in an autocommit delete, supplied
-  transaction. After each, no new session reads a wrong row, and fills are refused during the fence.
-- **Transactions:** an insert followed by a `Get` in a transaction that rolls back leaves no entry; a
-  repeatable-read transaction leaves no entry.
-- **Bypass:** `LockMode`, `EntityRefresh`, criteria, stateless and supplied sessions send their
-  statement on a warm cache.
-- **Row-level security:** `ValidateSchemaAsync` reports the cached entity.
-- **Allocations:** `Get` without `Cache` is unchanged; a hit does not box.
+Slice 0 needs only a search of the public documents. Later, each rule names its test. Tests run sync and
+async, in `tests/Torpor.Npgsql.Scenarios`, so they also run under Native AOT.
 
 ## Probe
 
-A console application on an Apple M1 Pro, `net10.0`, `Microsoft.Extensions.Caching.Hybrid` 11.1.0, run
-with `dotnet run -c Release` and as a Native AOT binary. The machine was busy (load about 41), so read
-the times as sizes, not as a benchmark.
+A console application on an Apple M1 Pro, `net10.0`, under JIT and as a Native AOT binary. The machine
+was busy (load about 41), so read the times as sizes, not as a benchmark.
 
 | Check | JIT | Native AOT |
 |---|---|---|
 | Seven columns through a `DbDataReader` over `byte[]`, one NULL | equal | equal |
 | Dictionary lookup and six typed reads, no string | 43 to 51 ns, 0 B | 46 to 47 ns, 0 B |
-| `HybridCache` hit of the same 105 B, from memory | 64 to 76 ns, 136 B, a new array | 69 to 72 ns, 136 B, a new array |
-| `RemoveAsync` while a fill is in progress, then read | old value | old value |
-| `RemoveByTagAsync` while a fill is in progress, then read | old value | old value |
+| `HybridCache` hit from memory, 105 B | 64 to 76 ns, 136 B | 69 to 72 ns, 136 B |
+| `RemoveAsync` during a fill, then read | old value | old value |
+| `RemoveByTagAsync` during a fill, then read | old value | old value |
 
-**Not verified:** the round trip on a production network; `HybridCache` with a remote store; the cost
-of a full hit with entity and tracking; how often a real application reads immutable rows by key; and
-whether the 60-second fence suits real transactions.
+**Not verified:** every rule's test; a production network; `HybridCache` with a remote store; the cost of
+a full hit with entity and tracking; how often a real application reads immutable rows by key.
