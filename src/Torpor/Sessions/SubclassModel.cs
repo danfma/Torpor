@@ -8,8 +8,9 @@ using Torpor.Sessions.Tracking;
 namespace Torpor.Sessions;
 
 /// <summary>
-/// A registration recorded by <see cref="MappingCatalog.AddSubclass{TRoot, TSub}(DiscriminatorFilter)"/> before the
-/// root model is resolved during <see cref="CompiledCatalog.Compile"/>.
+/// A registration recorded by
+/// <see cref="MappingCatalog.AddSubclass{TRoot, TSub}(DiscriminatorFilter)"/> before the root model
+/// is resolved during <see cref="CompiledCatalog.Compile"/>.
 /// </summary>
 internal sealed record SubclassEntry(
     int RootSlot,

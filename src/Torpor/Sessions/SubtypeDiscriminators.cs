@@ -8,8 +8,8 @@ namespace Torpor.Sessions;
 /// (ADR-0034, §3.3): a subclass lists every value of its subtree, so a parent holds the values of
 /// each of its subclasses and two unrelated subclasses of one root hold none in common. All bind the
 /// type of the one column, which <see cref="CompiledCatalog.VerifyFilterType"/> checks against a
-/// described column; among the filters themselves it matters for a root that describes none. A filter that breaks this would select a sibling's rows, or leave a
-/// subclass's rows out.
+/// described column; among the filters themselves it matters for a root that describes none. A
+/// filter that breaks this would select a sibling's rows, or leave a subclass's rows out.
 /// </summary>
 internal static class SubtypeDiscriminators
 {
