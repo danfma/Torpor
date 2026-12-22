@@ -8,7 +8,7 @@ namespace Torpor.Generators.Tests.Contexts;
 public sealed class TextQueryRefusalTests
 {
     private const string Supported =
-        "; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else";
+        "; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else";
 
     private const string Rows = "public partial ValueTask<IList<Order>> Find";
 
@@ -94,14 +94,44 @@ public sealed class TextQueryRefusalTests
         "'??' is not supported yet; test for null with '||' instead"
     )]
     [Arguments(
-        "from o in Orders where o.Priority == 1 select o",
-        "1",
-        "the literal '1' is not supported yet; pass it as a parameter of the method"
+        "from o in Orders where o.Priority == 'c' select o",
+        "'c'",
+        "the literal ''c'' is not supported yet; pass it as a parameter of the method"
     )]
     [Arguments(
-        "from o in Orders where o.Priority == -1 select o",
+        "from o in Orders where o.Total.Amount > 100 select o",
+        "100",
+        "the int literal '100' compared with 'o.Total.Amount' of type 'decimal' is not supported yet; write '100m'"
+    )]
+    [Arguments(
+        "from o in Orders where 1.5 < o.Total.Amount select o",
+        "1.5",
+        "the double literal '1.5' compared with 'o.Total.Amount' of type 'decimal' is not supported yet; write '1.5m'"
+    )]
+    [Arguments(
+        "from o in Orders where o.Quantity == -1 select o",
         "-1",
-        "the literal '-1' is not supported yet; pass it as a parameter of the method"
+        "the int literal '-1' compared with 'o.Quantity' of type 'long' is not supported yet; write '-1L'"
+    )]
+    [Arguments(
+        "from o in Orders where o.Priority == 1L select o",
+        "1L",
+        "the long literal '1L' compared with 'o.Priority' of type 'int' is not supported yet; pass it as a parameter of type 'int'"
+    )]
+    [Arguments(
+        "from o in Orders where o.Number == null || o.Number == \\\"A-1\\\" select o",
+        "\\\"A-1\\\"",
+        "the string literal '\"A-1\"' compared with 'o.Number' of type 'Shop.OrderNumber' is not supported yet; pass it as a parameter of type 'Shop.OrderNumber'"
+    )]
+    [Arguments(
+        "from o in Orders where o.Status == \\\"Placed\\\" select o",
+        "\\\"Placed\\\"",
+        "the string literal '\"Placed\"' compared with 'o.Status' of type 'Shop.OrderStatus' is not supported yet; write a constant of the enum, such as 'OrderStatus.Draft'"
+    )]
+    [Arguments(
+        "from o in Orders where o.Priority + 1 == 2 select o",
+        "+",
+        "'+' is not supported yet; compute the value before the call and pass it as a parameter"
     )]
     [Arguments(
         "from o in Orders where o.Notes?.Length == null select o",

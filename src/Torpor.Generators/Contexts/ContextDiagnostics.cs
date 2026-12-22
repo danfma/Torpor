@@ -190,7 +190,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor UnsupportedInQuery = new(
         "TORP0092",
         "The query uses a construct [Query] does not support",
-        "Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else",
+        "Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

@@ -687,7 +687,8 @@ internal sealed record MappedColumn(
     bool ProviderIsText,
     bool ProviderIsReference = false,
     bool SupportsColumnSlice = true,
-    bool IsEnum = false
+    bool IsEnum = false,
+    EquatableArray<string> EnumMembers = default
 )
 {
     /// <summary>The type exchanged with the provider: read from the reader and bound as a parameter.</summary>

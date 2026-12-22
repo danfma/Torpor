@@ -3468,9 +3468,21 @@ internal sealed class MappingReader
                 ?? ReadValueType(target.FieldType).SpecialType == SpecialType.System_String,
             providerIsReference,
             supportsColumnSlice,
-            ReadValueType(target.FieldType).TypeKind == TypeKind.Enum
+            ReadValueType(target.FieldType).TypeKind == TypeKind.Enum,
+            EnumMembersOf(ReadValueType(target.FieldType))
         );
     }
+
+    /// <summary>The names of an enum's constants, which a query written as text may name; empty for any other type.</summary>
+    private static EquatableArray<string> EnumMembersOf(ITypeSymbol type) =>
+        type.TypeKind == TypeKind.Enum
+            ? EquatableArray.From(
+                type.GetMembers()
+                    .OfType<IFieldSymbol>()
+                    .Where(field => field.HasConstantValue)
+                    .Select(field => field.Name)
+            )
+            : default;
 
     private static (bool ProviderIsReference, bool SupportsColumnSlice) SliceCapabilitiesOf(
         ITypeSymbol fieldType,

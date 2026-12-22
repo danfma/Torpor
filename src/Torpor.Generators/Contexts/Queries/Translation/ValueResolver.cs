@@ -12,6 +12,7 @@ internal sealed class ValueResolver(
     QueryMethod method,
     ContextEntity entity,
     MemberResolver members,
+    ConstantResolver constants,
     string variable,
     QueryBinding binding
 )
@@ -23,7 +24,13 @@ internal sealed class ValueResolver(
     /// <summary>The argument of a comparison with the column, as generated code writes it.</summary>
     public string? Compared(ValueOperand value, ContextColumn column)
     {
-        if (ParameterOf(value) is not { } parameter)
+        // A parameter hides a type of its name, as in C#.
+        if (Named(value.Names[0].Text) is null && ConstantResolver.NamesTheEnumOf(value, column))
+        {
+            return constants.EnumConstant(value, column, variable, method.Name);
+        }
+
+        if (ParameterOf(value, column) is not { } parameter)
         {
             return null;
         }
@@ -48,7 +55,7 @@ internal sealed class ValueResolver(
     /// <summary>The array or collection that <c>Contains</c> tests the column with.</summary>
     public QueryParameter? Contained(ValueOperand value, ContextColumn column)
     {
-        if (ParameterOf(value) is not { } parameter)
+        if (ParameterOf(value, column) is not { } parameter)
         {
             return null;
         }
@@ -84,7 +91,7 @@ internal sealed class ValueResolver(
     private QueryParameter? Named(string name) =>
         method.Parameters.FirstOrDefault(parameter => parameter.Name.TrimStart('@') == name);
 
-    private QueryParameter? ParameterOf(ValueOperand value)
+    private QueryParameter? ParameterOf(ValueOperand value, ContextColumn column)
     {
         var head = value.Names[0];
 
@@ -97,7 +104,7 @@ internal sealed class ValueResolver(
                     head.Text,
                     variable,
                     method.Name,
-                    HintFor(value)
+                    HintFor(value, column)
                 )
             );
 
@@ -136,15 +143,22 @@ internal sealed class ValueResolver(
     }
 
     /// <summary>What a name that is no parameter may have meant: a member written without the variable, or a constant.</summary>
-    private string HintFor(ValueOperand value)
+    private string HintFor(ValueOperand value, ContextColumn column)
     {
         if (value.Names.Count > 1)
         {
             return $"; pass '{value.Text}' as a parameter of the method";
         }
 
-        var meant = entity.Columns.FirstOrDefault(column =>
-            string.Equals(column.Name, value.Text, StringComparison.OrdinalIgnoreCase)
+        if (column.IsEnum && column.EnumMembers.Contains(value.Text))
+        {
+            var type = column.ComparedTypeDisplay.Split('.').Last();
+
+            return $"; write '{type}.{value.Text}' for the constant";
+        }
+
+        var meant = entity.Columns.FirstOrDefault(candidate =>
+            string.Equals(candidate.Name, value.Text, StringComparison.OrdinalIgnoreCase)
         );
 
         return meant is null

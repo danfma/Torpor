@@ -12,6 +12,7 @@ internal sealed class ConditionBinder(
     ContextEntity entity,
     MemberResolver members,
     ValueResolver values,
+    ConstantResolver constants,
     QueryBinding binding
 )
 {
@@ -78,6 +79,20 @@ internal sealed class ConditionBinder(
                 value,
                 negated
             ),
+            (MemberOperand member, LiteralOperand literal) => Value(
+                comparison,
+                member,
+                comparison.Operator,
+                literal,
+                negated
+            ),
+            (LiteralOperand literal, MemberOperand member) => Value(
+                comparison,
+                member,
+                Mirrored(comparison.Operator),
+                literal,
+                negated
+            ),
             (MemberOperand member, NullOperand) => Null(comparison, member),
             (NullOperand, MemberOperand member) => Null(comparison, member),
             (MemberOperand, MemberOperand) => Stop(
@@ -103,13 +118,13 @@ internal sealed class ConditionBinder(
         ComparisonCondition comparison,
         MemberOperand member,
         ComparisonOperator op,
-        ValueOperand value,
+        QueryOperand value,
         bool negated
     )
     {
         if (members.Resolve(member) is not { } column)
         {
-            values.MarkUsed(value);
+            Used(value);
 
             return null;
         }
@@ -118,7 +133,7 @@ internal sealed class ConditionBinder(
 
         if (isOrderTest && column.IsEnum)
         {
-            values.MarkUsed(value);
+            Used(value);
 
             return Stop(
                 comparison.Range,
@@ -127,7 +142,11 @@ internal sealed class ConditionBinder(
             );
         }
 
-        if (values.Compared(value, column) is not { } bound)
+        var argument = value is LiteralOperand literal
+            ? constants.Literal(literal, column)
+            : values.Compared((ValueOperand)value, column);
+
+        if (argument is not { } bound)
         {
             return null;
         }
@@ -140,6 +159,14 @@ internal sealed class ConditionBinder(
         );
 
         return _calls.Compare(column, op, bound);
+    }
+
+    private void Used(QueryOperand value)
+    {
+        if (value is ValueOperand named)
+        {
+            values.MarkUsed(named);
+        }
     }
 
     private string? Null(ComparisonCondition comparison, MemberOperand member)

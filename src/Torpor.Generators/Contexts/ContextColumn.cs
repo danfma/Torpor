@@ -1,3 +1,5 @@
+using Torpor.Generators.Pipeline;
+
 namespace Torpor.Generators.Contexts;
 
 /// <summary>
@@ -8,7 +10,8 @@ namespace Torpor.Generators.Contexts;
 /// says the member that holds the component and its own name in it (<c>Total</c> and
 /// <c>Amount</c>), which is how a query writes its path. <see cref="IsNullable"/> says a row may
 /// hold NULL in it, which <see cref="ValueType"/> does not keep for a reference type, and
-/// <see cref="IsEnum"/> that its values are an enum's, however they are stored.
+/// <see cref="IsEnum"/> that its values are an enum's, however they are stored, with the names of
+/// its constants in <see cref="EnumMembers"/>.
 /// </summary>
 internal sealed record ContextColumn(
     string Name,
@@ -19,7 +22,8 @@ internal sealed record ContextColumn(
     string? ComponentField,
     string? NonComparabilityReason = null,
     bool IsNullable = false,
-    bool IsEnum = false
+    bool IsEnum = false,
+    EquatableArray<string> EnumMembers = default
 )
 {
     private const string GlobalPrefix = "global::";

@@ -156,6 +156,11 @@ internal sealed class ConditionReader(string variable)
             return new NullOperand(text, range);
         }
 
+        if (LiteralReader.Read(expression) is { } literal)
+        {
+            return literal;
+        }
+
         if (NamesOf(expression) is not { } names)
         {
             return Refuse<QueryOperand>(UnsupportedConstructs.Of(expression));

@@ -1,0 +1,106 @@
+using System;
+using System.Linq;
+using Torpor.Generators.Contexts.Queries.Language;
+
+namespace Torpor.Generators.Contexts.Queries.Translation;
+
+/// <summary>
+/// The constants a column compares with (ADR-0023, Open question 6): a constant of the column's own
+/// enum type, and a <c>bool</c>, number or string literal of exactly the column's type. A value
+/// object takes neither. A constant that gives <see langword="null"/> has left its finding in the
+/// binding.
+/// </summary>
+internal sealed class ConstantResolver(MemberResolver members, QueryBinding binding)
+{
+    /// <summary>
+    /// Whether a name is written as a constant of the column's enum: <c>OrderStatus.Placed</c>,
+    /// however much of the type's namespace comes before it.
+    /// </summary>
+    public static bool NamesTheEnumOf(ValueOperand value, ContextColumn column)
+    {
+        if (!column.IsEnum || value.Names.Count < 2)
+        {
+            return false;
+        }
+
+        var type = column.ComparedTypeDisplay.Split('.');
+        var written = value.Names.Take(value.Names.Count - 1).Select(name => name.Text).ToList();
+
+        return written.Count <= type.Length
+            && written.SequenceEqual(type.Skip(type.Length - written.Count));
+    }
+
+    public string? EnumConstant(
+        ValueOperand value,
+        ContextColumn column,
+        string variable,
+        string method
+    )
+    {
+        var constant = value.Names[value.Names.Count - 1].Text;
+
+        if (column.EnumMembers.Contains(constant))
+        {
+            return $"{column.ComparedType}.@{constant}";
+        }
+
+        binding.Refuse(
+            QueryFinding.Of(
+                ContextDiagnostics.UnknownQueryName,
+                value.Range,
+                value.Text,
+                variable,
+                method,
+                $"; '{column.ComparedTypeDisplay}' has the constants: {string.Join(", ", column.EnumMembers)}"
+            )
+        );
+
+        return null;
+    }
+
+    public string? Literal(LiteralOperand literal, ContextColumn column)
+    {
+        if (!column.IsEnum && literal.Type == column.ComparedType)
+        {
+            return literal.Code;
+        }
+
+        binding.Stop(
+            QueryFinding.Of(
+                ContextDiagnostics.UnsupportedInQuery,
+                literal.Range,
+                $"the {literal.Type} literal '{literal.Text}' compared with '{members.Written(column)}' of type '{column.ComparedTypeDisplay}'",
+                "; " + InsteadOf(literal, column)
+            )
+        );
+
+        return null;
+    }
+
+    private static string InsteadOf(LiteralOperand literal, ContextColumn column)
+    {
+        if (column.IsEnum && column.EnumMembers.Count > 0)
+        {
+            var type = column.ComparedTypeDisplay.Split('.').Last();
+
+            return $"write a constant of the enum, such as '{type}.{column.EnumMembers[0]}'";
+        }
+
+        return SuffixFor(literal.Type, column.ComparedType) is { } suffix
+            ? $"write '{literal.Text}{suffix}'"
+            : $"pass it as a parameter of type '{column.ComparedTypeDisplay}'";
+    }
+
+    /// <summary>The suffix that makes an unsuffixed number a literal of the column's type, when one does.</summary>
+    private static string? SuffixFor(string literal, string column) =>
+        (literal, column) switch
+        {
+            ("int" or "double", "decimal") => "m",
+            ("int" or "double", "float") => "f",
+            ("int", "double") => "d",
+            ("int", "long") => "L",
+            ("int", "ulong") => "UL",
+            ("int", "uint") => "U",
+            _ => null,
+        };
+}
