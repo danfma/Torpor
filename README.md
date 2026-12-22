@@ -7,7 +7,7 @@ no dynamic proxies, no boxing on the hot path, and domain models that stay free 
 concerns (sealed entities, no `virtual`, no ORM interfaces in the domain).
 
 It aims to bring the enterprise feature set of NHibernate (identity map, dirty checking, lazy
-loading, second-level cache, HQL) to an architecture built entirely on Roslyn incremental source
+loading, HQL) to an architecture built entirely on Roslyn incremental source
 generators and C# interceptors.
 
 ## Status

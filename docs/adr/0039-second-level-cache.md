@@ -72,7 +72,7 @@ thing it cannot do is fill a mapped reference with a tracked entity without a st
 ## Decision
 
 1. **Torpor does not build a second-level cache now.**
-2. **The public promise is corrected** in the five places below.
+2. **The public promise is corrected** in the five places below (done).
 3. **Whoever reopens it starts here:** the trigger, then the rules, then a new design in an amendment
    of this ADR. The sketch at the end is input, not a decision.
 
@@ -89,15 +89,17 @@ The numbers are a judgement, not a measurement.
 
 ### The public promise
 
-| Place | It says today | Proposed |
-|---|---|---|
-| `README.md:10` | the NHibernate feature set includes "second-level cache" | remove the words |
-| `docs/specification.md:191-192` | direct binary serialisation of `<Entity>Snapshot`, generated at build time | "**Second-level (L2) cache.** Deferred. See ADR-0039." |
-| `docs/specification.md:250` | "Planned, not implemented: ... and the L2 cache" | remove it from the list |
-| `docs/specification.md:556` | the core contains an "L2 cache store" port | remove it: no such port exists |
-| `docs/specification.md:631-633` | open item 7, snapshot versioning | close it: "Deferred with the cache. See ADR-0039." |
+Corrected on 2026-12-22. The lines are those of `875e020e`, before the correction.
 
-Line 191 is also wrong as a design. A `Mutable(false)` entity has an empty snapshot: `Capture` returns
+| Place | It said | Now |
+|---|---|---|
+| `README.md:10` | the NHibernate feature set includes "second-level cache" | removed |
+| `docs/specification.md:191-192` | direct binary serialisation of `<Entity>Snapshot`, generated at build time | deferred, with a link to this ADR |
+| `docs/specification.md:250` | "Planned, not implemented: ... and the L2 cache" | removed from the list |
+| `docs/specification.md:556` | the core contains an "L2 cache store" port | removed: no such port exists |
+| `docs/specification.md:631-633` | open item 7, snapshot versioning | deferred with the cache |
+
+Line 191 was also wrong as a design. A `Mutable(false)` entity has an empty snapshot: `Capture` returns
 `default` (`src/Torpor.Generators/Mapping/Emission/PersistenceEmitter.cs:595-604`).
 
 ## Rules any design must meet
@@ -117,7 +119,7 @@ already in progress for it, unusable. A "closed" region gives no hits and accept
   `Transaction.Current` at the statement **and** when the connection opened, because the connection
   stays enlisted.
 - **Source.** ADR-0004, "An ambient `System.Transactions.TransactionScope`" (lines 981-996);
-  `docs/specification.md:683-688`.
+  `docs/specification.md`, §7, risk 14.
 - **Test.** For each kind of transaction: insert, `Get`, roll back; a new session reads `null`. Delete
   in an open scope, `Get` in another session, complete the scope; a new session reads `null`. On a
   warm cache, a `Get` in a transaction sends its statement.
@@ -262,7 +264,7 @@ The smallest design that seems able to meet the rules. Only the reader over byte
 
 ## Slices
 
-Only slice 0 may start before the trigger.
+Slice 0 is done, except for its optional page. The others wait for the trigger.
 
 0. **Correct the public promise.** *Exit:* no public document promises this cache. Optional: a guide page
    with the DTO dictionary and `HybridCache` over a projection.
@@ -280,7 +282,7 @@ changes. Both should merge first.
 
 ## Test plan
 
-Slice 0 needs only a search of the public documents. Later, each rule names its test. Tests run sync and
+Slice 0 needed only a search of the public documents. Later, each rule names its test. Tests run sync and
 async, in `tests/Torpor.Npgsql.Scenarios`, so they also run under Native AOT.
 
 ## Probe
