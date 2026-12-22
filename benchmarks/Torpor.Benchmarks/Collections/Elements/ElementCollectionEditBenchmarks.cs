@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using BenchmarkDotNet.Attributes;
 using Torpor.Sessions;
 
@@ -40,7 +41,7 @@ public class ElementCollectionEditBenchmarks
     {
         using var session = _storage.Sessions.OpenSession();
 
-        return LoadBag(session, NextId()).Allocations.Count;
+        return LoadBag(session, IdOf(NextOperation())).Allocations.Count;
     }
 
     /// <summary>Reads an invoice and its document: one statement.</summary>
@@ -49,16 +50,67 @@ public class ElementCollectionEditBenchmarks
     {
         using var session = _storage.Sessions.OpenSession();
 
-        return LoadDocument(session, NextId()).Allocations.Count;
+        return LoadDocument(session, IdOf(NextOperation())).Allocations.Count;
     }
 
     /// <summary>Changes one allocation of a bag: the version guard, one DELETE and an INSERT per allocation.</summary>
     [Benchmark]
-    public void EditBag() => EditBag(NextId(), _operation);
+    public void EditBag() => EditBag(NextOperation());
 
     /// <summary>Changes one allocation of a document: one UPDATE of the version and the column.</summary>
     [Benchmark]
-    public void EditDocument() => EditDocument(NextId(), _operation);
+    public void EditDocument() => EditDocument(NextOperation());
+
+    private void EditBag(int operation)
+    {
+        using var session = _storage.Sessions.OpenSession();
+
+        Change(LoadBag(session, IdOf(operation)).Allocations, CentsOf(operation));
+        session.Flush();
+    }
+
+    private void EditDocument(int operation)
+    {
+        using var session = _storage.Sessions.OpenSession();
+
+        Change(LoadDocument(session, IdOf(operation)).Allocations, CentsOf(operation));
+        session.Flush();
+    }
+
+    private int NextOperation() => ++_operation;
+
+    private Guid IdOf(int operation) => _storage.Ids[operation % InvoiceStorage.InvoiceCount];
+
+    private void VerifyEdits()
+    {
+        var operation = NextOperation();
+
+        EditBag(operation);
+        EditDocument(operation);
+
+        using var session = _storage.Sessions.OpenSession();
+
+        var bag = LoadBag(session, IdOf(operation));
+        var document = LoadDocument(session, IdOf(operation));
+
+        EnsureEdited(bag.Version, bag.Allocations, CentsOf(operation));
+        EnsureEdited(document.Version, document.Allocations, CentsOf(operation));
+    }
+
+    private void EnsureEdited(int version, IList<Allocation> allocations, int cents)
+    {
+        var edited = allocations.Count(allocation => allocation.Cents == cents);
+
+        if (version != 2 || allocations.Count != Elements || edited != 1)
+        {
+            throw new InvalidOperationException(
+                $"The edit stored version {version}, {allocations.Count} allocations, {edited} changed."
+            );
+        }
+    }
+
+    // Negative, so it never equals a seeded amount and every edit is a change.
+    private static int CentsOf(int operation) => -operation;
 
     private static BagInvoice LoadBag(ISession session, Guid id) =>
         session.Get<BagInvoice, Guid>(id, BagInvoiceAssociations.Allocations)
@@ -70,56 +122,4 @@ public class ElementCollectionEditBenchmarks
 
     private static void Change(IList<Allocation> allocations, int cents) =>
         allocations[0] = allocations[0] with { Cents = cents };
-
-    private void EditBag(Guid id, int cents)
-    {
-        using var session = _storage.Sessions.OpenSession();
-
-        Change(LoadBag(session, id).Allocations, cents);
-        session.Flush();
-    }
-
-    private void EditDocument(Guid id, int cents)
-    {
-        using var session = _storage.Sessions.OpenSession();
-
-        Change(LoadDocument(session, id).Allocations, cents);
-        session.Flush();
-    }
-
-    // Negative, so it never equals a seeded amount and every edit is a change.
-    private Guid NextId() => _storage.Ids[-(--_operation) % InvoiceStorage.InvoiceCount];
-
-    private void VerifyEdits()
-    {
-        var id = NextId();
-
-        EditBag(id, _operation);
-        EditDocument(id, _operation);
-
-        using var session = _storage.Sessions.OpenSession();
-
-        var bag = LoadBag(session, id);
-        var document = LoadDocument(session, id);
-
-        EnsureEdited(bag.Version, bag.Allocations);
-        EnsureEdited(document.Version, document.Allocations);
-    }
-
-    private void EnsureEdited(int version, IList<Allocation> allocations)
-    {
-        var edited = 0;
-
-        foreach (var allocation in allocations)
-        {
-            edited += allocation.Cents == _operation ? 1 : 0;
-        }
-
-        if (version != 2 || allocations.Count != Elements || edited != 1)
-        {
-            throw new InvalidOperationException(
-                $"The edit stored version {version}, {allocations.Count} allocations, {edited} changed."
-            );
-        }
-    }
 }

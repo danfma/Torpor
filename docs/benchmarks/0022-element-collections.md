@@ -9,13 +9,14 @@ Written on 2026-12-22. **Development notes, not a public claim.**
 
 **Read this first.**
 
-- An unchanged bag adds **0 B** and about **13 ns** per loaded owner to a flush, whether or not it
-  was read. A `jsonb` list of 10 values adds about **818 ns**, because the flush serializes it to
-  compare it.
+- With 100 loaded owners, an unchanged bag adds **0 B** and about **13 ns** per owner to a flush,
+  whether or not it was read. A `jsonb` list of 10 values adds about **818 ns**, because the flush
+  serializes it to compare it. With a single owner the bag adds about 47 ns, so part of its cost is
+  fixed per flush.
 - Reading an invoice with its bag took about **96 μs** more than with its document (1.5× at 10
   values, 1.4× at 50): it is a second statement.
 - Changing one value is where the bag loses: load, edit and flush took **2.9×** as long as the
-  document at 10 values and **5.2×** at 50. The write alone was about 3.9× and 7.3×.
+  document at 10 values and **5.2×** at 50. The write alone was an estimated 3.9× and 7.3×.
 - A bag read allocated less than a document read: 6.82 KB against 7.89 KB at 10 values, 11.77 KB
   against 24.85 KB at 50. A bag edit allocated about twice as much as a document edit.
 
@@ -73,14 +74,16 @@ flushes.
 | EditBag | 50 | 3,163.9 μs | 280.89 μs | 3,052.1 μs | 3,784.3 μs | 69.93 KB |
 | EditDocument | 50 | 596.0 μs | 19.98 μs | 592.4 μs | 630.8 μs | 34.54 KB |
 
-The write alone, as the P50 of the edit minus the P50 of the read:
+The write alone was not measured. This estimates it as the P50 of the edit minus the P50 of the
+read. A difference of medians is not the median of the difference, and the read ran on freshly
+vacuumed tables while the edit also reads past the dead rows of earlier edits:
 
 | Values | Bag | Document | Ratio |
 |---:|---:|---:|---:|
 | 10 | 1,067.9 μs | 271.3 μs | 3.9× |
 | 50 | 2,737.4 μs | 373.6 μs | 7.3× |
 
-Each extra value in the bag added about 42 μs to the write.
+Between those two sizes, that is roughly 42 μs more per extra value in the bag.
 
 ## Limits
 
@@ -91,6 +94,11 @@ Each extra value in the bag added about 42 μs to the write.
   sends no guard; that was not measured.
 - Every edit leaves dead rows. The edits cycle over 100 invoices to spread them, but the bag at 50
   values still had the widest spread (StdDev 9% of the mean).
+- BenchmarkDotNet reported `MultimodalDistribution` on `WithoutCollection` (`mValue = 3.03`),
+  `ReadBag` (2.84), `ReadDocument` (3.03) and `EditDocument` (2.83), and removed 9 outliers of
+  `EditBag` (3.77 to 3.89 ms). With one run, read the ratios as approximate.
+- The setup checks and the names of the benchmark code changed after `74da5539`, from review; the
+  measured operations did not, so the run was not repeated.
 - Only JIT was measured. Native AOT runs the same scenarios in the `npgsql-aot` CI job, untimed.
 
 ## What it means for the ADR

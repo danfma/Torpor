@@ -382,7 +382,8 @@ nobody read loads it first.
 
 **A changed bag is rewritten whole.** The flush deletes the owner's rows and inserts the current
 values, so changing one of 50 values sends one `DELETE` and 50 `INSERT`s, and row triggers fire for
-all of them. An unchanged bag sends nothing. Deleting the owner deletes the rows without loading
+all of them. Any mutation counts as a change, also one that is undone or sets an equal value. A bag
+nobody mutated sends nothing. Deleting the owner deletes the rows without loading
 them. A change increments the version of a versioned owner, unless the bag is mapped with
 `.OptimisticLock(false)`.
 

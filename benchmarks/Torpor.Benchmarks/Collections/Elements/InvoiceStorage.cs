@@ -48,6 +48,7 @@ internal sealed class InvoiceStorage : IDisposable
 
         storage.CreateSchema();
         storage.Seed(elements);
+
         storage.Execute(
             """
             VACUUM ANALYZE element_bench_plain, element_bench_bag, element_bench_bag_allocations,

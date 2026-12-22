@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using BenchmarkDotNet.Attributes;
 using Torpor.Sessions;
 
@@ -26,6 +27,7 @@ public class ElementCollectionCleanFlushBenchmarks
     public void LoadPlain()
     {
         Open();
+
         EnsureLoaded(
             _session
                 .Query<PlainInvoice>()
@@ -40,9 +42,14 @@ public class ElementCollectionCleanFlushBenchmarks
     public void LoadUnreadBags()
     {
         Open();
-        EnsureLoaded(
-            _session.Query<BagInvoice>().Where(BagInvoiceColumns.Id.In(SelectedIds())).List().Count
-        );
+
+        var invoices = _session
+            .Query<BagInvoice>()
+            .Where(BagInvoiceColumns.Id.In(SelectedIds()))
+            .List();
+
+        EnsureLoaded(invoices.Count);
+        EnsureBags(invoices.All(static invoice => !IsRead(invoice)), "unread");
     }
 
     /// <summary>Loads invoices together with their bags.</summary>
@@ -51,13 +58,18 @@ public class ElementCollectionCleanFlushBenchmarks
     {
         Open();
 
-        EnsureLoaded(
-            _session
-                .Query<BagInvoice>()
-                .Where(BagInvoiceColumns.Id.In(SelectedIds()))
-                .Fetch(BagInvoiceAssociations.Allocations)
-                .List()
-                .Count
+        var invoices = _session
+            .Query<BagInvoice>()
+            .Where(BagInvoiceColumns.Id.In(SelectedIds()))
+            .Fetch(BagInvoiceAssociations.Allocations)
+            .List();
+
+        EnsureLoaded(invoices.Count);
+        EnsureBags(
+            invoices.All(static invoice =>
+                IsRead(invoice) && invoice.Allocations.Count == ElementsPerInvoice
+            ),
+            "read"
         );
     }
 
@@ -115,6 +127,18 @@ public class ElementCollectionCleanFlushBenchmarks
             throw new InvalidOperationException(
                 $"Expected {Owners} clean invoices, loaded {count}."
             );
+        }
+    }
+
+    private static bool IsRead(BagInvoice invoice) =>
+        LazyCollections.IsInitialized(invoice.Allocations);
+
+    // The two bag cases measure almost the same time, so a wrong state would not show in the numbers.
+    private static void EnsureBags(bool expected, string state)
+    {
+        if (!expected)
+        {
+            throw new InvalidOperationException($"Expected every bag to be {state}.");
         }
     }
 }

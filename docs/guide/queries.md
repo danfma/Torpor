@@ -485,8 +485,9 @@ data source needs `EnableArrays()` ([getting started](getting-started.md#the-dat
 `IStatelessSession`, `Query<T>().Fetch(...)` loads both many-to-one references (sharing loaded
 targets within that call) and one-to-many and element collections (returned initialized and
 read-only, where mutating members throw `NotSupportedException`); there is no `Initialize`, and
-unfetched collection fields hold detached bags that throw `LazyInitializationException` on read or
-mutation ([stateless reading](sessions.md#reading)).
+unfetched collection fields hold detached bags that throw `LazyInitializationException` on read.
+Changing an unfetched one throws the same for a one-to-many, and `NotSupportedException` for an
+element collection ([stateless reading](sessions.md#reading)).
 
 (Snippets from tests use the suite's `api` helpers; see the
 [guide's conventions](README.md#about-the-snippets).)

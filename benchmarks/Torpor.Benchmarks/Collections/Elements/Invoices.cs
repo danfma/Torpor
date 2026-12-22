@@ -133,6 +133,7 @@ public sealed class BagInvoiceMapping : ClassMapping<BagInvoice>
         Id<Guid>("_id");
         Version<int>("_version");
         Field<string>("_number");
+
         Bag<Allocation>("_allocations")
             .Table("element_bench_bag_allocations")
             .Key("invoice_id")
@@ -155,6 +156,7 @@ public sealed class DocumentInvoiceMapping : ClassMapping<DocumentInvoice>
         Id<Guid>("_id");
         Version<int>("_version");
         Field<string>("_number");
+
         Field<IList<Allocation>>("_allocations")
             .AsJsonb(InvoiceJsonContext.Default.IListAllocation);
     }

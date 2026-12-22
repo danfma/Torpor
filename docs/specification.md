@@ -708,13 +708,13 @@ corresponding feature is implemented.
        in `WriteExecutionFactory`, not in the executions (ADR-0004, "Not decided here").
 2. **Optimistic concurrency and transactions.** `Version` / `RowVersion` mapping without polluting
    the domain; soft delete and static global filters; transaction integration. *The `int`/`long`
-   version and `StaleObjectStateException` are in [ADR-0010](adr/0010-optimistic-concurrency.md); a
-   version the database generates, PostgreSQL's `xmin`, is in
+   version and `StaleObjectStateException` are in [ADR-0010](adr/0010-optimistic-concurrency.md);
+   a version the database generates, PostgreSQL's `xmin`, is in
    [ADR-0016](adr/0016-database-generated-version.md); nullable and converted struct versions
    (`int?`, `long?`, `uint?`, `ConvertedBy`, seed `1` on insert) are in
-   [ADR-0030](adr/0030-converted-versions.md); timestamp versions, soft delete and global filters
-   remain open. A change of a collection's membership increments and checks the version of its
-   loaded, versioned owner, in a version-only `UPDATE` sent first and verified before the rest of
+   [ADR-0030](adr/0030-converted-versions.md); timestamp versions, soft delete and global
+   filters remain open. A change of a collection's membership increments and checks the version of
+   its loaded, versioned owner, in a version-only `UPDATE` sent first and verified before the rest of
    the flush, so two transactions that add children of one root conflict as a stale write instead of
    deadlocking; `OneToMany(...).OptimisticLock(false)`, or `Bag(...)`'s, opts a collection out
    ([ADR-0024](adr/0024-owner-version-on-collection-change.md)).*

@@ -31,7 +31,9 @@
   [ADR-0031](0031-evict-clear-contains.md) (`Evict`, `Clear`, `Contains`),
   [ADR-0032](0032-read-only-entities.md) (read-only queries, read-only entities, `Mutable(false)`),
   [ADR-0033](0033-stateless-session.md) (stateless session and read-only collection fetch `#140`).
-- **Evidence:** the codebase at `72d3fbb` (branch `docs/95-element-collections-adr`). NHibernate
+- **Evidence:** Context cites the codebase before the feature, at `72d3fbb` (branch
+  `docs/95-element-collections-adr`) or `4f07e1cf`; Decisions cites the built code, at `a9b82a0b`,
+  unless it names another commit. The same symbol can therefore have two line spans. NHibernate
   5.7.1 mapping-by-code behaviors cited below are **pinned** by executable PostgreSQL probes in
   `tests/Torpor.Reference.NHibernate/ElementCollections/` (`ElementCollectionsReference.cs` and
   `WorkOrderMapping.cs`) unless marked otherwise.
@@ -657,7 +659,9 @@ Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch.
 
 - `Torpor.Sql.Syntax`: `ElementTable` (`TableName`, `ForeignKey`, tenant column, element columns,
   `ColumnDefinition[]`).
-- `Torpor.Sessions.Associations`: `ElementCollectionEdge` (plus typed read/bind descriptors).
+- `Torpor.Sessions.Associations`: the public `ElementCollectionAssociation<TEntity, TElement>` that
+  `Fetch`, `Get` and `Initialize` take, and `ElementCollectionEdge` (plus typed read/bind
+  descriptors).
 - `Torpor.Sessions.Collections`: `PersistentElementBag<TElement>`,
   `ElementCollectionLoader<TElement>`, `StoredRowsState`, `ElementBagDetacher`,
   `OwnerVersionChange.IsElementDue`, and internal layer-cycle interfaces
@@ -769,8 +773,8 @@ table-per-hierarchy mapping (ADR-0034) rejects the whole hierarchy.
 4. **Slice 4 — Batching, fetch, stateless read-only fetch, and `Initialize` break.**
    Drop `where TElement : class` on `ISession.Initialize` / `InitializeAsync` / `PersistentOf`
    (`!`), updating `RoutingSession`, `RecordingSession`, and `SessionCalls`; reuse
-   `AllowDatabaseTypes` on `CollectionBatchRequest` (`L30`, sourced from
-   `EntityStatements.HasDatabaseTypedKeys` at `L94`); add `ElementCollectionFetch<TElement>`,
+   `AllowDatabaseTypes` on `CollectionBatchRequest` (sourced from
+   `EntityStatements.HasDatabaseTypedKeys`); add `ElementCollectionFetch<TElement>`,
    `IElementCollectionFetchSource`, `IElementCollectionSource` (implemented directly by `Session`),
    `StatelessElementCollectionLoader<TElement>`, `StatelessElementCollectionSource`, and key-based
    owner deduplication. *Gate:* statement-count tests (no N+1), composite native-enum owner fetch
