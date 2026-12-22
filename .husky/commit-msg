@@ -1,5 +1,8 @@
 #!/bin/sh
-. "$(dirname "$0")/_/husky.sh"
+# Does not source _/husky.sh: a new worktree only gets that file on its first .NET build.
+if [ "${HUSKY:-}" = "0" ] || [ "${HUSKY:-}" = "false" ]; then
+  exit 0
+fi
 
 subject="$(head -n 1 "$1")"
 sh "$(git rev-parse --show-toplevel)/scripts/check-commit-message.sh" "$subject"
