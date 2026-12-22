@@ -605,7 +605,8 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
 - The generator emits `SupportsUpdateSlicesFor` and `BindUpdateSlicesFor` for each concrete type
   whose columns can be bound as arrays, so a generated hierarchy updates as a hand-written one
   does. The PostgreSQL scenarios of Slice 6 run over hand-written persistences and over a
-  generated hierarchy.
+  generated hierarchy. They cannot show that each returned version reached its own object, since
+  one transaction gives every row the same `xmin`; a scripted test pins that.
 
 ### 4. Session identity map and associations
 
