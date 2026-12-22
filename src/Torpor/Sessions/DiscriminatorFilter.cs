@@ -16,6 +16,11 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>, IRowR
 
     private DiscriminatorFilter(DiscriminatorValues values) => _values = values;
 
+    /// <summary>Gets the number of parameters <see cref="Bind"/> appends.</summary>
+    internal int ParameterCount => _values.Count;
+
+    int IRowRestriction.ParameterCount => ParameterCount;
+
     /// <summary>Creates the filter of a text discriminator, or of an enum stored as text.</summary>
     /// <param name="values">The stored texts; at least one, without nulls or duplicates.</param>
     /// <returns>The filter.</returns>
@@ -74,11 +79,6 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>, IRowR
 
     /// <inheritdoc />
     public override int GetHashCode() => _values.Hash();
-
-    /// <summary>Gets the number of parameters <see cref="Bind"/> appends.</summary>
-    internal int ParameterCount => _values.Count;
-
-    int IRowRestriction.ParameterCount => ParameterCount;
 
     /// <summary>
     /// The predicate on <paramref name="column"/>: an equality for one value, a membership test for
