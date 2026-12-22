@@ -19,24 +19,18 @@ internal sealed class HierarchyLayout
         _model = map.Hierarchy!;
         Root = EmittedEntity.Flat(map);
 
-        var subtypeMembers = _model
-            .SubtypeMembers.Select(member => Emission(member, map))
-            .ToDictionary(member => member.FirstOrdinal);
-
         Members = Root
-            .Members.Concat(subtypeMembers.Values.OrderBy(member => member.FirstOrdinal))
+            .Members.Concat(
+                _model.Subtypes.SelectMany(subtype =>
+                    DeclaredBy(subtype, EmittedOf(subtype.EntityType, subtype.Members))
+                )
+            )
             .ToList();
 
         Types = _model
             .ConcreteTypes.Select(type => new HierarchyType(
                 type,
-                new EmittedEntity(
-                    map,
-                    type.EntityType,
-                    Root.Members.Concat(
-                        type.Members.Select(member => subtypeMembers[member.FirstOrdinal])
-                    )
-                ),
+                EmittedOf(type.EntityType, type.Members),
                 _model.ReservedPrefix
             ))
             .ToList();
@@ -54,7 +48,7 @@ internal sealed class HierarchyLayout
     public IReadOnlyList<HierarchyType> Types { get; }
 
     /// <summary>The ordinal of the discriminator, which is the number of root columns.</summary>
-    public int DiscriminatorOrdinal => Root.Columns.Count();
+    public int DiscriminatorOrdinal => _model.DiscriminatorOrdinal;
 
     public MappedColumn Discriminator => Map.Discriminator!.Column;
 
@@ -113,8 +107,30 @@ internal sealed class HierarchyLayout
         code.Close();
     }
 
-    private static MemberEmission Emission(HierarchyMember member, EntityMap map) =>
-        new(member.Member, MemberWriter.For(member.Member, map), member.FirstOrdinal);
+    /// <summary>The members of a class of the hierarchy, each writer looking up only its class.</summary>
+    private EmittedEntity EmittedOf(string entityType, IEnumerable<HierarchyMember> members) =>
+        new(
+            Map,
+            new MemberScope(
+                entityType,
+                Map.Table.Display,
+                members
+                    .Select(member => new ScopedMember(member.Member, member.FirstOrdinal))
+                    .ToList()
+            )
+        );
+
+    private static IEnumerable<MemberEmission> DeclaredBy(
+        HierarchySubtype subtype,
+        EmittedEntity entity
+    )
+    {
+        var declared = new HashSet<int>(
+            subtype.DeclaredMembers.Select(member => member.FirstOrdinal)
+        );
+
+        return entity.Members.Where(member => declared.Contains(member.FirstOrdinal));
+    }
 }
 
 /// <summary>One concrete type of a hierarchy and the names of what is generated for it.</summary>

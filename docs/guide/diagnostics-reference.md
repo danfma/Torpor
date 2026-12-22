@@ -987,12 +987,22 @@ Temporary: it goes away as the features it names are implemented.
 - a root or subclass mapping declares a `ManyToOne`, a `OneToMany` or a `Bag`;
 - another mapping references, or collects, a type of a hierarchy;
 - a session context lists a type of a hierarchy as an `[Aggregate]`, or a query method returns,
-  takes or names one;
-- an abstract subclass maps columns that no concrete type of its hierarchy stores, and no
-  concrete type has a column of its own.
+  takes or names one.
 
-**Fix.** Keep associations out of the hierarchy and use `ISession` directly for its types. For the
-last case, map a concrete subclass below the abstract one.
+**Fix.** Keep associations out of the hierarchy and use `ISession` directly for its types.
+
+### TORP0167: Hierarchy columns that no concrete type stores
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `'{0}' maps columns that no concrete type stores, which a hierarchy allows only when a concrete type has columns of its own`
+
+**Cause.** An abstract subclass with no concrete type below it maps columns, and no concrete type of
+the hierarchy has a column below the root. No row would ever write a subtype column, which the
+runtime refuses at startup.
+
+**Fix.** Map a concrete subclass below the abstract one, or remove the columns of the abstract
+subclass.
 
 ### TORP0190: Invalid element collection field
 

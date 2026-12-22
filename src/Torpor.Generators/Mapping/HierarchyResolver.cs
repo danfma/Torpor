@@ -83,7 +83,7 @@ internal static class HierarchyResolver
 
         var supported = UnsupportedHierarchyFeatures.Reject(hierarchies, [.. validated]);
 
-        return PropagateRejections(supported);
+        return HierarchyModelPass.Apply(PropagateRejections(supported));
     }
 
     /// <summary>
@@ -501,6 +501,14 @@ internal static class HierarchyResolver
             indexByEntity
         );
 
+        invalid |= !ValidateColumnsAreStored(
+            state,
+            rootMap,
+            subIndices,
+            subByEntity,
+            indexByEntity
+        );
+
         if (invalid)
         {
             RejectHierarchy(rootIndex, subIndices, state.Rejected);
@@ -829,6 +837,58 @@ internal static class HierarchyResolver
         return valid;
     }
 
+    /// <summary>
+    /// The runtime refuses a shape with subtype columns when no concrete type inserts one, which is
+    /// the case when only abstract types with no concrete type below them map columns (TORP0167).
+    /// A hierarchy that lost a subtype is not judged: the lost one may be what stores them.
+    /// </summary>
+    private static bool ValidateColumnsAreStored(
+        ResolutionState state,
+        EntityMap rootMap,
+        List<int> subIndices,
+        Dictionary<string, SubclassMap> subByEntity,
+        Dictionary<string, int> indexByEntity
+    )
+    {
+        var someTypeStoresColumns = subIndices.Any(idx =>
+            !state.Results[idx].IsAbstract
+            && BuildChain(
+                    state.Results[idx].Subclass!,
+                    state.ParentBySub,
+                    subByEntity,
+                    indexByEntity
+                )
+                .Any(node => node.Members.Count > 0)
+        );
+
+        if (someTypeStoresColumns || state.RootHasRejectedSubclass.Contains(rootMap.EntityIdentity))
+        {
+            return true;
+        }
+
+        var valid = true;
+
+        foreach (var subIdx in subIndices)
+        {
+            var sub = state.Results[subIdx].Subclass!;
+
+            if (sub.Members.Count == 0)
+            {
+                continue;
+            }
+
+            AddDiagnostic(
+                state.Added[subIdx],
+                MappingDiagnostics.HierarchyColumnsNeverStored,
+                state.Results[subIdx].DeclarationSpan,
+                sub.EntityDisplayName
+            );
+            valid = false;
+        }
+
+        return valid;
+    }
+
     private static void ReportImmutableOrphanDeletions(
         ResolutionState state,
         EntityMap rootMap,
@@ -898,24 +958,9 @@ internal static class HierarchyResolver
                 .Distinct(StringComparer.Ordinal)
         );
 
-        var chains = subIndices
-            .Select(idx =>
-                (IReadOnlyList<SubclassMap>)
-                    BuildChain(
-                        state.Results[idx].Subclass!,
-                        state.ParentBySub,
-                        subByEntity,
-                        indexByEntity
-                    )
-            )
-            .ToList();
-
         var finalizedRoot = rootMap with
         {
-            // A hierarchy that lost a subclass to an error gets no persistence: it would be half of one.
-            Hierarchy = state.RootHasRejectedSubclass.Contains(rootMap.EntityIdentity)
-                ? null
-                : HierarchyModel.Of(rootMap, rootItem.IsAbstract, chains),
+            IsHierarchyComplete = !state.RootHasRejectedSubclass.Contains(rootMap.EntityIdentity),
             SubclassIdentities = EquatableArray.From(
                 subIndices.Select(idx => state.Results[idx].EntityIdentity)
             ),

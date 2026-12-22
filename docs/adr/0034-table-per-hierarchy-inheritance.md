@@ -3,8 +3,8 @@
 - **Status:** Accepted (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** [#93](https://github.com/danfma/torpor/issues/93) (milestone `Mapping breadth`)
-- **Diagnostics:** `TORP0150` to `TORP0169` (reserved; `TORP0150`–`TORP0165` assigned in this ADR,
-  `TORP0166` temporary while slices remain, `TORP0167`–`TORP0169` held spare; none existed in the
+- **Diagnostics:** `TORP0150` to `TORP0169` (reserved; `TORP0150`–`TORP0165` and `TORP0167`
+  assigned in this ADR, `TORP0166` temporary while slices remain, `TORP0168`–`TORP0169` held spare; none existed in the
   repository at `72d3fbb`)
 - **Builds on:**
   [ADR-0001](0001-aot-member-access.md) (Native AOT member access),
@@ -689,7 +689,7 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 
 Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the highest code in
 `MappingDiagnostics.cs`; `TORP0140`–`TORP0144` are reserved by ADR-0033). Codes
-`TORP0167`–`TORP0169` stay spare for follow-up slices.
+`TORP0168`–`TORP0169` stay spare for follow-up slices.
 
 | Code | Severity | Trigger | Fix |
 |---|---|---|---|
@@ -709,7 +709,8 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
 | `TORP0163` | Error | Hierarchy exceeds 255 concrete mapped types (`byte` `TypeTag` limit) | Split the model or raise the `TypeTag` width in a future ADR |
 | `TORP0164` | Error | Root `ClassMapping<TRoot>` declares `Discriminator` or `DiscriminatorValue` more than once, or `SubclassMapping<TSub>` declares `DiscriminatorValue` more than once | Keep one `Discriminator` on the root and one `DiscriminatorValue` per concrete type |
 | `TORP0165` | Error | Discriminator column uses enum storage that conflicts with ADR-0021 rules or combines `ConvertedBy` | Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone |
-| `TORP0166` | Error | **Temporary**, removed by Slices 5 and 7: a hierarchy type declares a reference or a collection, another mapping references or collects one, or a session context uses one (also: abstract-only subclass columns that no concrete type stores, when no concrete type has a column of its own) | Keep associations out of the hierarchy and use `ISession` for its types |
+| `TORP0166` | Error | **Temporary**, removed by Slices 5 and 7: a hierarchy type declares a reference or a collection, another mapping references or collects one, or a session context uses one | Keep associations out of the hierarchy and use `ISession` for its types |
+| `TORP0167` | Error | An abstract subclass with no concrete type below it maps columns, and no concrete type of the hierarchy has a column below the root: the runtime refuses such a shape | Map a concrete subclass below the abstract one, or remove its columns |
 
 ### 8. Implementation slices and verification gates
 

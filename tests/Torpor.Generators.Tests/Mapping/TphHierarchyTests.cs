@@ -174,6 +174,45 @@ public sealed class TphHierarchyTests
     }
 
     [Test]
+    public async Task TheModelHoldsEverySubtypeMemberAtItsShapeOrdinal()
+    {
+        var (run, _) = Run(PaymentDomain, PaymentMappings);
+
+        var resolved = run
+            .Results.Single()
+            .TrackedSteps[MappingPipeline.ResolveStep]
+            .SelectMany(entry => entry.Outputs)
+            .Select(output => output.Value)
+            .OfType<MappingResult>()
+            .ToList();
+
+        var model = resolved.Single(item => item.Map is { EntityName: "Payment" }).Map!.Hierarchy!;
+
+        var credit = resolved.Single(item => item.Subclass is { EntityName: "CreditCardPayment" });
+
+        var subtype = model.Subtypes.Single(item => item.EntityIdentity == credit.EntityIdentity);
+
+        // The root, then the discriminator, then each subtype in the order of its mapping's name.
+        await Assert.That(model.DiscriminatorOrdinal).IsEqualTo(2);
+        await Assert
+            .That(
+                subtype.Members.Select(member =>
+                    $"{member.Declaration.FieldName} {member.GeneratedName} {member.FirstOrdinal}"
+                )
+            )
+            .IsEquivalentTo(
+                [
+                    "_id Id 0",
+                    "_amount Amount 1",
+                    "_lastFour __s0_LastFour 3",
+                    "_installments __s1_Installments 4",
+                    "_provider __s2_Provider 5",
+                ],
+                CollectionOrdering.Matching
+            );
+    }
+
+    [Test]
     public async Task FlatMappingEmitsNormallyAlongsideValidTphHierarchy()
     {
         const string domain =

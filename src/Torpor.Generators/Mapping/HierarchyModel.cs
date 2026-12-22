@@ -15,35 +15,78 @@ namespace Torpor.Generators.Mapping;
 /// Starts every name generated code adds beside the members of the user. No member of the root
 /// starts with it, so none of those names can collide.
 /// </param>
+/// <param name="DiscriminatorOrdinal">The shape ordinal of the discriminator, after the root's columns.</param>
+/// <param name="RootMembers">The root's own members at their ordinals.</param>
 /// <param name="Subtypes">Every mapped subtype, abstract ones included, in canonical order.</param>
 /// <param name="ConcreteTypes">The types that have rows, in type tag order.</param>
 internal sealed record HierarchyModel(
     string ReservedPrefix,
+    int DiscriminatorOrdinal,
+    EquatableArray<HierarchyMember> RootMembers,
     EquatableArray<HierarchySubtype> Subtypes,
     EquatableArray<HierarchyConcreteType> ConcreteTypes
 )
 {
-    /// <summary>The members of every subtype in shape order, under the names generated code gives them.</summary>
+    /// <summary>The members every subtype declares, each once, in shape order.</summary>
     public IEnumerable<HierarchyMember> SubtypeMembers =>
-        Subtypes.SelectMany(subtype => subtype.Members);
+        Subtypes.SelectMany(subtype => subtype.DeclaredMembers);
+
+    /// <summary>
+    /// The columns of the shape in shape order, the order the ordinals of the members count in: the
+    /// root's, <paramref name="discriminator"/> at <see cref="DiscriminatorOrdinal"/>, then those of
+    /// the subtypes.
+    /// </summary>
+    public IEnumerable<MappedColumn> ShapeColumns(MappedColumn discriminator) =>
+        RootMembers
+            .SelectMany(member => member.Declaration.Columns)
+            .Append(discriminator)
+            .Concat(SubtypeMembers.SelectMany(member => member.Declaration.Columns));
 
     /// <summary>
     /// Lays out the hierarchy of <paramref name="root"/>. Each entry of <paramref name="chains"/> is
-    /// one subtype in canonical order: its ancestors below the root, then itself. A member of a
-    /// subtype is renamed after its subtype, so siblings may declare the same field.
+    /// one subtype in canonical order: its ancestors below the root, then itself.
     /// </summary>
     public static HierarchyModel Of(
         EntityMap root,
-        bool isRootAbstract,
         IReadOnlyList<IReadOnlyList<SubclassMap>> chains
     )
     {
         var prefix = PrefixFreeIn(root);
+        var discriminatorOrdinal = root.Columns.Count();
+        var rootMembers = RootMembersOf(root);
+        var declared = DeclaredMembersOf(chains, prefix, discriminatorOrdinal + 1);
+        var subtypes = SubtypesOf(chains, rootMembers, declared);
 
-        // The discriminator takes the ordinal after the root's columns.
-        var ordinal = root.Columns.Count() + 1;
-        var subtypes = new List<HierarchySubtype>(chains.Count);
-        var membersOf = new Dictionary<string, List<HierarchyMember>>(StringComparer.Ordinal);
+        return new HierarchyModel(
+            prefix,
+            discriminatorOrdinal,
+            EquatableArray.From(rootMembers),
+            EquatableArray.From(subtypes),
+            EquatableArray.From(ConcreteTypesOf(root, rootMembers, chains, subtypes))
+        );
+    }
+
+    private static List<HierarchyMember> RootMembersOf(EntityMap root) =>
+        root
+            .Members.Select(member => new HierarchyMember(
+                member,
+                member.Name,
+                root.PhysicalOrdinalOf(member)
+            ))
+            .ToList();
+
+    /// <summary>
+    /// The members each subtype declares, by its identity, at the ordinals after the discriminator.
+    /// Each is renamed after its subtype, so siblings may declare the same field.
+    /// </summary>
+    private static Dictionary<string, List<HierarchyMember>> DeclaredMembersOf(
+        IReadOnlyList<IReadOnlyList<SubclassMap>> chains,
+        string prefix,
+        int firstOrdinal
+    )
+    {
+        var declared = new Dictionary<string, List<HierarchyMember>>(StringComparer.Ordinal);
+        var ordinal = firstOrdinal;
 
         for (var index = 0; index < chains.Count; index++)
         {
@@ -52,25 +95,55 @@ internal sealed record HierarchyModel(
 
             foreach (var member in subclass.Members)
             {
-                var renamed = member with { Name = $"{prefix}s{index}_{member.Name}" };
-
-                members.Add(new HierarchyMember(renamed, ordinal));
+                members.Add(
+                    new HierarchyMember(member, $"{prefix}s{index}_{member.Name}", ordinal)
+                );
                 ordinal += member.Columns.Count;
             }
 
-            membersOf.Add(subclass.EntityIdentity, members);
-            subtypes.Add(
-                new HierarchySubtype(
-                    subclass.EntityType,
-                    subclass.IsAbstract,
-                    EquatableArray.From(members)
-                )
-            );
+            declared.Add(subclass.EntityIdentity, members);
         }
 
+        return declared;
+    }
+
+    private static List<HierarchySubtype> SubtypesOf(
+        IReadOnlyList<IReadOnlyList<SubclassMap>> chains,
+        List<HierarchyMember> rootMembers,
+        Dictionary<string, List<HierarchyMember>> declared
+    ) =>
+        chains
+            .Select(chain =>
+            {
+                var subclass = chain[chain.Count - 1];
+                var members = rootMembers
+                    .Concat(chain.SelectMany(node => declared[node.EntityIdentity]))
+                    .OrderBy(member => member.FirstOrdinal);
+
+                return new HierarchySubtype(
+                    subclass.EntityIdentity,
+                    subclass.EntityType,
+                    subclass.IsAbstract,
+                    EquatableArray.From(declared[subclass.EntityIdentity]),
+                    EquatableArray.From(members)
+                );
+            })
+            .ToList();
+
+    /// <summary>
+    /// The types with rows and their tags: a concrete root first, which is the one that names a
+    /// discriminator value (TORP0154, TORP0155), then the concrete subtypes in canonical order.
+    /// </summary>
+    private static List<HierarchyConcreteType> ConcreteTypesOf(
+        EntityMap root,
+        List<HierarchyMember> rootMembers,
+        IReadOnlyList<IReadOnlyList<SubclassMap>> chains,
+        List<HierarchySubtype> subtypes
+    )
+    {
         var concrete = new List<HierarchyConcreteType>();
 
-        if (!isRootAbstract && root.DiscriminatorValue is { } rootValue)
+        if (root.DiscriminatorValue is { } rootValue)
         {
             concrete.Add(
                 new HierarchyConcreteType(
@@ -78,23 +151,19 @@ internal sealed record HierarchyModel(
                     root.EntityType,
                     root.EntityName,
                     rootValue.LiteralExpression,
-                    default
+                    EquatableArray.From(rootMembers)
                 )
             );
         }
 
-        foreach (var chain in chains)
+        for (var index = 0; index < chains.Count; index++)
         {
-            var subclass = chain[chain.Count - 1];
+            var subclass = chains[index][chains[index].Count - 1];
 
             if (subclass.IsAbstract || subclass.DiscriminatorValue is not { } value)
             {
                 continue;
             }
-
-            var inherited = chain
-                .SelectMany(node => membersOf[node.EntityIdentity])
-                .OrderBy(member => member.FirstOrdinal);
 
             concrete.Add(
                 new HierarchyConcreteType(
@@ -102,16 +171,12 @@ internal sealed record HierarchyModel(
                     subclass.EntityType,
                     subclass.EntityName,
                     value.LiteralExpression,
-                    EquatableArray.From(inherited)
+                    subtypes[index].Members
                 )
             );
         }
 
-        return new HierarchyModel(
-            prefix,
-            EquatableArray.From(subtypes),
-            EquatableArray.From(concrete)
-        );
+        return concrete;
     }
 
     private static string PrefixFreeIn(EntityMap root)
@@ -128,19 +193,40 @@ internal sealed record HierarchyModel(
     }
 }
 
-/// <summary>A subtype of a hierarchy and the members it declares itself.</summary>
+/// <summary>A subtype of a hierarchy, abstract or not.</summary>
+/// <param name="EntityIdentity">The identity its <see cref="SubclassMap"/> has.</param>
+/// <param name="EntityType">The class, as generated code names it.</param>
+/// <param name="IsAbstract">Whether no row is of this type.</param>
+/// <param name="DeclaredMembers">The members the subtype declares itself.</param>
+/// <param name="Members">Every member of the subtype, inherited ones included, in ordinal order.</param>
 internal sealed record HierarchySubtype(
+    string EntityIdentity,
     string EntityType,
     bool IsAbstract,
+    EquatableArray<HierarchyMember> DeclaredMembers,
     EquatableArray<HierarchyMember> Members
 );
 
-/// <summary>A member of a subtype at the shape ordinal of its first column.</summary>
-internal sealed record HierarchyMember(MemberMap Member, int FirstOrdinal);
+/// <summary>A member of a type of a hierarchy at the shape ordinal of its first column.</summary>
+/// <param name="Declaration">The member as its mapping declares it, under the name the user gave it.</param>
+/// <param name="GeneratedName">
+/// The name generated persistence code gives it, which no sibling shares; the declared one for a
+/// member of the root.
+/// </param>
+/// <param name="FirstOrdinal">The shape ordinal of its first column.</param>
+internal sealed record HierarchyMember(
+    MemberMap Declaration,
+    string GeneratedName,
+    int FirstOrdinal
+)
+{
+    /// <summary>The member as generated persistence code names it.</summary>
+    public MemberMap Member => Declaration with { Name = GeneratedName };
+}
 
 /// <summary>
 /// A type of a hierarchy that has rows: its type tag, its discriminator value as C# writes it, and
-/// the members it has below the root, its own and inherited, in ordinal order.
+/// every member it has, inherited ones included, in ordinal order.
 /// </summary>
 internal sealed record HierarchyConcreteType(
     byte Tag,

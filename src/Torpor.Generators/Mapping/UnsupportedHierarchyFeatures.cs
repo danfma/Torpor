@@ -22,9 +22,9 @@ internal static class UnsupportedHierarchyFeatures
         ImmutableArray<MappingResult> resolved
     )
     {
-        var members = HierarchyTypesOf(hierarchies);
+        var hierarchyTypes = HierarchyTypesOf(hierarchies);
 
-        if (members.Types.Count == 0)
+        if (hierarchyTypes.Count == 0)
         {
             return resolved;
         }
@@ -33,17 +33,19 @@ internal static class UnsupportedHierarchyFeatures
         [
             .. resolved.Select(result =>
             {
-                var features = FeaturesOf(result, members).ToList();
+                var features = FeaturesOf(result, hierarchyTypes).ToList();
 
                 return features.Count == 0 ? result : Rejected(result, features);
             }),
         ];
     }
 
-    private static HierarchyTypes HierarchyTypesOf(EquatableArray<MappingResult> hierarchies)
+    /// <summary>The display name of every type of a hierarchy, by identity.</summary>
+    private static Dictionary<string, string> HierarchyTypesOf(
+        EquatableArray<MappingResult> hierarchies
+    )
     {
         var types = new Dictionary<string, string>(StringComparer.Ordinal);
-        var layouts = new Dictionary<string, HierarchyModel>(StringComparer.Ordinal);
 
         foreach (var result in hierarchies)
         {
@@ -59,31 +61,25 @@ internal static class UnsupportedHierarchyFeatures
             else if (result.Map is { } root)
             {
                 types[result.EntityIdentity] = root.EntityDisplayName;
-
-                if (root.Hierarchy is { } layout)
-                {
-                    layouts[result.EntityIdentity] = layout;
-                }
             }
         }
 
-        return new HierarchyTypes(types, layouts);
+        return types;
     }
 
     private static IEnumerable<(string Feature, SourceSpan? Call)> FeaturesOf(
         MappingResult result,
-        HierarchyTypes hierarchies
+        Dictionary<string, string> hierarchyTypes
     ) =>
         result switch
         {
             { HierarchyRootIdentity: not null, Map: { } root } => AssociationsOf(root),
-            { HierarchyRootIdentity: { } rootIdentity, Subclass: { } subclass } => Associations(
-                    subclass.EntityDisplayName,
-                    subclass.Members,
-                    subclass.Collections
-                )
-                .Concat(ColumnsNoTypeStores(rootIdentity, subclass, hierarchies)),
-            { Map: { IsTph: false } flat } => AssociationsWith(flat, hierarchies.Types),
+            { HierarchyRootIdentity: not null, Subclass: { } subclass } => Associations(
+                subclass.EntityDisplayName,
+                subclass.Members,
+                subclass.Collections
+            ),
+            { Map: { IsTph: false } flat } => AssociationsWith(flat, hierarchyTypes),
             _ => [],
         };
 
@@ -139,29 +135,6 @@ internal static class UnsupportedHierarchyFeatures
                     )
             );
 
-    /// <summary>
-    /// Columns of an abstract type with no concrete type below, in a hierarchy where no concrete type
-    /// has a column of its own: the runtime refuses such a shape at startup.
-    /// </summary>
-    private static IEnumerable<(string Feature, SourceSpan? Call)> ColumnsNoTypeStores(
-        string rootIdentity,
-        SubclassMap subclass,
-        HierarchyTypes hierarchies
-    )
-    {
-        if (
-            subclass is { IsAbstract: true, Members.Count: > 0 }
-            && hierarchies.Layouts.TryGetValue(rootIdentity, out var layout)
-            && layout.ConcreteTypes.All(type => type.Members.Count == 0)
-        )
-        {
-            yield return (
-                $"The abstract '{subclass.EntityDisplayName}', which maps columns that no concrete type of its hierarchy stores,",
-                null
-            );
-        }
-    }
-
     private static MappingResult Rejected(
         MappingResult result,
         IEnumerable<(string Feature, SourceSpan? Call)> features
@@ -182,10 +155,4 @@ internal static class UnsupportedHierarchyFeatures
                 )
             ),
         };
-
-    /// <summary>The display name of every type of a hierarchy by identity, and each root's layout.</summary>
-    private sealed record HierarchyTypes(
-        Dictionary<string, string> Types,
-        Dictionary<string, HierarchyModel> Layouts
-    );
 }

@@ -115,11 +115,13 @@ internal sealed class HierarchyDirtyCheckWriter(
     /// <summary>The members of the other types take their default, which nothing compares.</summary>
     private void WriteCaptureOf(HierarchyType type)
     {
-        var own = type.Entity.Members.Select(member => member.FirstOrdinal).ToList();
+        var own = type.Entity.Members.ToDictionary(member => member.FirstOrdinal);
 
         var arguments = layout
             .Members.Select(member =>
-                own.Contains(member.FirstOrdinal) ? member.Writer.SnapshotValue() : "default!"
+                own.TryGetValue(member.FirstOrdinal, out var mine)
+                    ? mine.Writer.SnapshotValue()
+                    : "default!"
             )
             .Prepend($"{type.Tag}");
 

@@ -42,7 +42,8 @@ internal sealed record EntityMap(
     EquatableArray<string> HierarchyUnlentColumns = default,
     EquatableArray<string> HierarchyReferences = default,
     EquatableArray<ElementBagMap> ElementCollections = default,
-    HierarchyModel? Hierarchy = null
+    HierarchyModel? Hierarchy = null,
+    bool IsHierarchyComplete = false
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
@@ -52,8 +53,9 @@ internal sealed record EntityMap(
     public bool IsTph => Discriminator is not null;
 
     /// <summary>
-    /// Whether code is generated for the mapping. A root whose hierarchy was never laid out, one of
-    /// two mappings of an entity (TORP0023), has none.
+    /// Whether code is generated for the mapping. A table-per-hierarchy root has none when its
+    /// hierarchy was never laid out, for one of two reasons: it is one of two mappings of an entity
+    /// (TORP0023), or a subtype was lost to an error, and half a hierarchy is never generated.
     /// </summary>
     public bool HasPersistence => Discriminator is null || Hierarchy is not null;
 
@@ -68,11 +70,7 @@ internal sealed record EntityMap(
     /// mapping, followed by the discriminator and the subtypes' columns for a hierarchy.
     /// </summary>
     public IEnumerable<MappedColumn> ShapeColumns =>
-        Hierarchy is null
-            ? Columns
-            : Columns
-                .Append(Discriminator!.Column)
-                .Concat(Hierarchy.SubtypeMembers.SelectMany(member => member.Member.Columns));
+        Hierarchy is null ? Columns : Hierarchy.ShapeColumns(Discriminator!.Column);
 
     public string SnapshotType => GeneratedCodeNames.SnapshotTypeOf(TypeStem);
 

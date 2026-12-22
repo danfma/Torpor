@@ -10,11 +10,18 @@ namespace Torpor.Generators.Mapping.Emission;
 /// </summary>
 internal sealed class EmittedEntity
 {
-    public EmittedEntity(EntityMap map, string entityType, IEnumerable<MemberEmission> members)
+    public EmittedEntity(EntityMap map, MemberScope scope)
     {
         Map = map;
-        EntityType = entityType;
-        Members = members.OrderBy(member => member.FirstOrdinal).ToList();
+        EntityType = scope.EntityType;
+        Members = scope
+            .Members.Select(member => new MemberEmission(
+                member.Member,
+                MemberWriter.For(member.Member, scope),
+                member.FirstOrdinal
+            ))
+            .OrderBy(member => member.FirstOrdinal)
+            .ToList();
         Identity = Members.Single(member => member.Map.IsIdentity);
         Version = VersionColumnOf();
     }
@@ -65,16 +72,7 @@ internal sealed class EmittedEntity
     }
 
     /// <summary>The single entity of a flat mapping.</summary>
-    public static EmittedEntity Flat(EntityMap map) =>
-        new(
-            map,
-            map.EntityType,
-            map.Members.Select(member => new MemberEmission(
-                member,
-                MemberWriter.For(member, map),
-                map.PhysicalOrdinalOf(member)
-            ))
-        );
+    public static EmittedEntity Flat(EntityMap map) => new(map, MemberScope.Of(map));
 
     public bool IsGeneratedVersion(BoundColumn column) =>
         Version is { IsGenerated: true } generated && generated.Ordinal == column.Ordinal;

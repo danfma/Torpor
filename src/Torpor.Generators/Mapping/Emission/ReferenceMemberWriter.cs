@@ -14,7 +14,7 @@ namespace Torpor.Generators.Mapping.Emission;
 /// </summary>
 internal sealed class ReferenceMemberWriter(
     MemberMap member,
-    EntityMap map,
+    MemberScope scope,
     bool probesReferenceType
 ) : IMemberWriter, IAssociationWriter
 {
@@ -477,7 +477,7 @@ internal sealed class ReferenceMemberWriter(
     private void WriteSharedLeafCheck(CodeWriter code, ReferenceLeaf leaf)
     {
         var owner = SharedOwner(leaf.Column.ColumnName);
-        var ownerValue = MemberWriter.For(owner.Member, map).ColumnValues()[
+        var ownerValue = MemberWriter.For(owner.Member, scope).ColumnValues()[
             owner.Member.Columns.ToList().IndexOf(owner.Column)
         ];
         var leafValue = leaf.Column.ToProviderValue($"{Accessor(LeafAccessor(leaf))}(ref present)");
@@ -507,7 +507,7 @@ internal sealed class ReferenceMemberWriter(
 
     private string FullEdge() =>
         $"{TorporRuntime.ManyToOneEdge}.Reference(typeof({Reference.TargetType}), {KeyColumnsExpression()}, "
-        + $"{TorporRuntime.ReferenceField}.For<{map.EntityType}, {Reference.TargetType}, {Reference.IdType}>("
+        + $"{TorporRuntime.ReferenceField}.For<{scope.EntityType}, {Reference.TargetType}, {Reference.IdType}>("
         + $"{Accessor(ReferenceReadKey)}, {Accessor(ReferenceWriteTarget)}))";
 
     private static string LeafAccessor(ReferenceLeaf leaf) => leaf.Name;
@@ -631,7 +631,7 @@ internal sealed class ReferenceMemberWriter(
 
     /// <summary>The column of another member of the entity that a shared leaf is in: that member writes it.</summary>
     private PhysicalColumn SharedOwner(string columnName) =>
-        map.PhysicalColumns.First(physical =>
+        scope.PhysicalColumns.First(physical =>
             physical.Member.LendsItsColumns && physical.Column.ColumnName == columnName
         );
 
@@ -658,7 +658,7 @@ internal sealed class ReferenceMemberWriter(
         var written = $"{Name}{WrittenLeaf(leaf)}";
         var type = Reference.IsNullable ? field.FieldType + "?" : field.FieldType;
         var absent = GeneratedSyntax.Literal(
-            $"Column {field.ColumnName} of {map.Table.Display} cannot be written: the reference {member.FieldName} is not set but not nullable"
+            $"Column {field.ColumnName} of {scope.Table} cannot be written: the reference {member.FieldName} is not set but not nullable"
         );
 
         code.Line();

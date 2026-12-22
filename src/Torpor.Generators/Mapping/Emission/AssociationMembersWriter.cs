@@ -7,7 +7,8 @@ namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>
 /// Writes the members of the runtime contract that handle the associations of an entity: their
-/// descriptors, the loaders and the cascade. An entity with none gets the empty forms.
+/// descriptors, and the signatures of the loaders and the cascade, whose bodies
+/// <see cref="AssociationBodyWriter"/> writes. An entity with none gets the empty forms.
 /// </summary>
 internal sealed class AssociationMembersWriter(
     CodeWriter code,
@@ -94,64 +95,9 @@ internal sealed class AssociationMembersWriter(
 
         code.Line(InheritDoc);
         code.Open($"static void {contract}.AttachLoaders({parameters})");
-
-        WriteCollectionChecks();
-
-        WriteCollectionAttachments();
-
+        Body.WriteLoaderAttachment();
         code.Close();
         code.Line();
-    }
-
-    /// <summary>
-    /// Looks every collection's loader up and checks every field before anything is assigned, so an
-    /// entity the session refuses keeps all of its fields. An entity without collections writes
-    /// nothing here.
-    /// </summary>
-    private void WriteCollectionChecks()
-    {
-        foreach (var collection in collections)
-        {
-            collection.WriteLoaderLookup(code);
-        }
-
-        foreach (var element in elementCollections)
-        {
-            element.WriteLoaderLookup(code);
-        }
-
-        foreach (var collection in collections)
-        {
-            collection.WriteAdoptionCheck(code);
-        }
-
-        foreach (var element in elementCollections)
-        {
-            element.WriteAdoptionCheck(code);
-        }
-
-        if (collections.Count > 0 || elementCollections.Count > 0)
-        {
-            code.Line();
-        }
-    }
-
-    private void WriteCollectionAttachments()
-    {
-        if (collections.Count > 0 || elementCollections.Count > 0)
-        {
-            code.Line();
-        }
-
-        foreach (var collection in collections)
-        {
-            collection.WriteLoaderAttachment(code);
-        }
-
-        foreach (var element in elementCollections)
-        {
-            element.WriteLoaderAttachment(code);
-        }
     }
 
     /// <summary>
@@ -164,17 +110,9 @@ internal sealed class AssociationMembersWriter(
 
         code.Line(InheritDoc);
         code.Open($"static void {contract}.CascadeCollections({parameters})");
-
-        foreach (var collection in collections)
-        {
-            collection.WriteCascade(code);
-        }
-
-        foreach (var element in elementCollections)
-        {
-            element.WriteCascade(code);
-        }
-
+        Body.WriteCascade();
         code.Close();
     }
+
+    private AssociationBodyWriter Body => new(code, collections, elementCollections);
 }

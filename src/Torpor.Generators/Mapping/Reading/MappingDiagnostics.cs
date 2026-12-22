@@ -863,6 +863,15 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor HierarchyColumnsNeverStored = new(
+        "TORP0167",
+        "Hierarchy columns that no concrete type stores",
+        "'{0}' maps columns that no concrete type stores, which a hierarchy allows only when a concrete type has columns of its own",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor InvalidElementBagField = new(
         "TORP0190",
         "Invalid element collection field",

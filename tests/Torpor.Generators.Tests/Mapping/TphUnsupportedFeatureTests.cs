@@ -250,7 +250,9 @@ public sealed class TphUnsupportedFeatureTests
         var run = Run(mappings);
 
         await Assert.That(run.Results.Single().Exception).IsNull();
-        await Assert.That(Messages(run)).Contains("TORP0166");
+        await Assert
+            .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
+            .IsEquivalentTo(["TORP0167"], CollectionOrdering.Any);
         await Assert.That(Messages(run)).Contains("Shop.Coupon");
         await Assert.That(run.GeneratedTrees).IsEmpty();
     }
