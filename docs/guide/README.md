@@ -9,7 +9,7 @@ decision was taken; the guide links to them instead of repeating them.
 1. [Getting started](getting-started.md): the projects, Native AOT, the Npgsql data source, a
    factory without a host, `AddTorpor` with the generic host.
 2. [Mapping](mapping.md): columns, converters, components, enums, `jsonb` documents, many-to-one
-   references, collections, composite keys.
+   references, entity and element collections, composite keys.
 3. [Sessions, transactions and flush](sessions.md): the identity map, what a flush writes and in
    which order, flush modes, transactions, session state, `EntityRefresh`.
 4. [Queries](queries.md): criteria, repositories and signature queries, `[Sql]` methods, native SQL,

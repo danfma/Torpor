@@ -142,7 +142,8 @@ A membership change of a collection (an added or removed child, `Clear`) increme
 a loaded, versioned owner in the same flush, before any child row is written
 ([ADR-0024](../adr/0024-owner-version-on-collection-change.md)). Two sessions that add children to
 the same aggregate therefore conflict, as in NHibernate. A child's own change does not touch the
-owner.
+owner. Any change of an [element collection](mapping.md#element-collections-values-in-a-child-table)
+does, since its values belong to the owner.
 
 To let a collection change without contending on its owner, opt out per collection:
 

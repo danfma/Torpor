@@ -480,13 +480,13 @@ var loaded = (await ordering.Orders.GetAsync(order.Id, OrderAssociations.Lines))
 
 `<Entity>Associations` holds one descriptor per reference and collection; a key-only member has
 none. A target the session already tracks costs no statement. A reference whose key has no row
-throws `ObjectNotFoundException`. Batched and fetched loads bind their keys as one array, so the data
-source needs `EnableArrays()` ([getting started](getting-started.md#the-data-source)). On an
+throws `ObjectNotFoundException`. Batched and fetched loads bind their keys as one array, so the
+data source needs `EnableArrays()` ([getting started](getting-started.md#the-data-source)). On an
 `IStatelessSession`, `Query<T>().Fetch(...)` loads both many-to-one references (sharing loaded
-targets within that call) and one-to-many collections (returned initialized and read-only, where
-mutating members throw `NotSupportedException`); there is no `Initialize`, and unfetched
-collection fields hold detached bags that throw `LazyInitializationException` on read or mutation
-([stateless reading](sessions.md#reading)).
+targets within that call) and one-to-many and element collections (returned initialized and
+read-only, where mutating members throw `NotSupportedException`); there is no `Initialize`, and
+unfetched collection fields hold detached bags that throw `LazyInitializationException` on read or
+mutation ([stateless reading](sessions.md#reading)).
 
 (Snippets from tests use the suite's `api` helpers; see the
 [guide's conventions](README.md#about-the-snippets).)

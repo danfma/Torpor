@@ -284,7 +284,7 @@ to run the sample by hand.
 
 ## Next
 
-- [Mapping](mapping.md): columns, value objects, enums, documents, references, collections and
-  composite keys.
+- [Mapping](mapping.md): columns, value objects, enums, documents, references, entity and element
+  collections, and composite keys.
 - [Sessions, transactions and flush](sessions.md).
 - [Queries](queries.md).

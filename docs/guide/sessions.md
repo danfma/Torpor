@@ -73,7 +73,9 @@ loaded, and send only what changed:
 - an `INSERT` per added entity;
 - an `UPDATE` of only the changed columns per changed entity, and nothing for a clean one;
 - a `DELETE` per deleted entity;
-- the cascades of collections ([mapping](mapping.md#one-to-many-collections)).
+- the cascades of collections ([mapping](mapping.md#one-to-many-collections));
+- a `DELETE` and an `INSERT` per value for each changed
+  [element collection](mapping.md#element-collections-values-in-a-child-table).
 
 A change reverted before the flush is not written. A flush with nothing to write opens no
 connection.
@@ -84,7 +86,8 @@ connection.
 1. a version-only update of each versioned owner whose collection changed (the owner guard);
 2. every insert, parents before the entities that reference them;
 3. every update;
-4. every delete, children before their parents.
+4. the deletes, then the inserts, of element collection rows;
+5. every delete, children before their parents.
 
 The order follows the mappings' references, not the order of the calls:
 
@@ -530,16 +533,18 @@ no unit of work is pending.
   row), sharing each loaded target instance by key *within that call* (not across separate reads or
   across two associations to the same target type).
 - **Collections.** Entities read by a stateless session receive a detached bag in their collection
-  fields. Unfetched collections stay uninitialized (`LazyCollections.IsInitialized` is `false`),
-  and enumerating or mutating them throws `LazyInitializationException` naming the stateless
-  session. To load a collection eagerly, call `Query<T>().Fetch(association)`: the collection returns
+  fields. Unfetched collections stay uninitialized (`LazyCollections.IsInitialized` is `false`), and
+  enumerating or mutating them throws `LazyInitializationException` naming the stateless session. To
+  load a collection eagerly, call `Query<T>().Fetch(association)`: the collection returns
   initialized (`LazyCollections.IsInitialized` is `true`, `IList<T>.IsReadOnly` is `true`) and
   **read-only** (with inverse owner references linked), so reads, `Count` and enumeration work,
   while `Add`, `Insert`, `Remove`, `RemoveAt`, `Clear` and the indexer setter throw
   `NotSupportedException`. If you pass such an instance to an `ISession` later,
-  `ISession.Initialize` refuses it (`ArgumentException`), `Add` rebinds it into a writable collection
-  of that `ISession`, and `Delete` replaces it with an uninitialized bag so flush deletes reload
-  the children from the database by the owner's key.
+  `ISession.Initialize` refuses it (`ArgumentException`), `Add` rebinds it into a writable
+  collection of that `ISession`, and `Delete` replaces it with an uninitialized bag so flush deletes
+  reload the children from the database by the owner's key. An
+  [element collection](mapping.md#element-collections-values-in-a-child-table) works the same way,
+  except that changing an unfetched one throws `NotSupportedException` too.
 - **Keyset paging with `UpdateMultiple`.** Read one page with `Query<T>()`, mutate its instances,
   and send the page with `UpdateMultiple` so memory holds one page at a time:
 

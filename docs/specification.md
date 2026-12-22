@@ -51,7 +51,8 @@ Torpor recognizes it by shape.
 2. **Collections (1:N, N:N)** — declared with standard interfaces on a private field
    (`private IList<Item> _items = new List<Item>();`) and exposed as `IReadOnlyCollection<T>` or
    `IList<T>`. On hydration/attach, Torpor replaces the instance with a pre-compiled persistent
-   collection (`PersistentBag<T>`) through `[UnsafeAccessor]`.
+   collection (`PersistentBag<T>`, or `PersistentElementBag<T>` for a collection of values) through
+   `[UnsafeAccessor]`.
 3. **Many-to-one references (N:1)** — a private field of the domain's own `Reference<T, TId>`, a
    struct whose load state the domain can see ([ADR-0022](adr/0022-explicit-reference-state.md)):
    no target (`default`), the key only (`Unloaded<TId>`), or the target (`Loaded<T>`). The type is
@@ -84,8 +85,11 @@ without an `object`-based `IUserType`.
     own mode, below (§3.1).
   - **JSON document (opt-in):** a value object, a collection of value objects or a polymorphic
     graph stored in one `jsonb` column with `AsJsonb` (§3.1, roadmap item 4). Unlike NHibernate,
-    which needs a custom `IUserType`, this is a first-class mapping mode; querying inside the
-    document is deferred to #106.
+    which needs a custom `IUserType`, this is a first-class mapping mode, with typed criteria
+    inside the document ([ADR-0037](adr/0037-jsonb-criteria-queries.md)).
+  - **Element collection (opt-in):** a bag of scalars, enums or value objects with one row per value
+    in a child table the entity owns, mapped with `Bag<T>`
+    ([ADR-0036](adr/0036-element-collections.md)).
 - **Static converters.** Static abstract interface members
   (`Torpor.Conversion.IValueConverter<TDomain, TProvider>`) allow full inlining by the
   AOT compiler with no allocations.
@@ -413,14 +417,14 @@ await factory.ValidateSchemaAsync(tenant);    // TenantIsolation.Database: one t
 ```
 
 - **Compared:** every mapped table (a schema-qualified one in its schema, an unqualified one through
-  the connection's search path, as Torpor's statements resolve it); every mapped column, its type and
-  its nullability (both ways); the version column (`int4`/`int8` for a counter, the `xid` system
-  column `xmin` for a generated version, both always `NOT NULL` even when the mapped member is nullable);
-  the tenant column; the owner key a key-owning collection
-  adds to its child's table (by type); ADR-0021's native enum types (exactly the mapping's labels)
-  and check constraints (present, on the column, listing exactly the values or labels; a flags
-  constraint by presence); and the columns no mapping writes that are `NOT NULL` without a default,
-  which every insert would miss.
+  the connection's search path, as Torpor's statements resolve it); every mapped column, its type
+  and its nullability (both ways); the version column (`int4`/`int8` for a counter, the `xid` system
+  column `xmin` for a generated version, both always `NOT NULL` even when the mapped member is
+  nullable); the tenant column; the owner key a key-owning collection adds to its child's table (by
+  type); every element collection's table (ADR-0036), whose key and tenant columns must be
+  `NOT NULL`; ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present,
+  on the column, listing exactly the values or labels; a flags constraint by presence); and the
+  columns no mapping writes that are `NOT NULL` without a default, which every insert would miss.
 - **Types** are judged by the provider type: `int` needs `int4` exactly, a `string` takes `text`,
   `varchar(n)`, `bpchar`, `citext` or `name`, a `uint` `xid` only (ADR-0030), a `decimal` any
   `numeric(p, s)`, a `DateTime` `timestamptz` or `timestamp`, a document exactly `jsonb`, a native
@@ -529,6 +533,13 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 > NULL-then-UPDATE), removal from the collection deletes the row, and a child cannot change owner.
 > The same ADR makes every UPDATE and DELETE check its affected rows (`StaleObjectStateException`
 > when none), versioned or not.
+
+> A collection of values has a child table without an entity
+> ([ADR-0036](adr/0036-element-collections.md)): `Bag<T>(field).Table("...").Key("...")` with
+> `.Element(...)` or `.Component(...)`. A changed bag is replaced whole, one `DELETE` by the owner's
+> key and one `INSERT` per value, after the owner's version guard; an unchanged one costs a flag
+> check. It loads through the same lazy read, `BatchSize`, `Fetch` and `Initialize`. Ordered lists,
+> sets and maps are not built.
 
 > Superseded by [ADR-0017](adr/0017-fetch-strategies.md): a lazy collection with
 > `OneToMany(...).BatchSize(n)` loads up to n bags with one `fk = ANY($1)` statement (shipped);
@@ -697,15 +708,15 @@ corresponding feature is implemented.
        in `WriteExecutionFactory`, not in the executions (ADR-0004, "Not decided here").
 2. **Optimistic concurrency and transactions.** `Version` / `RowVersion` mapping without polluting
    the domain; soft delete and static global filters; transaction integration. *The `int`/`long`
-   version and `StaleObjectStateException` are in [ADR-0010](adr/0010-optimistic-concurrency.md);
-   a version the database generates, PostgreSQL's `xmin`, is in
+   version and `StaleObjectStateException` are in [ADR-0010](adr/0010-optimistic-concurrency.md); a
+   version the database generates, PostgreSQL's `xmin`, is in
    [ADR-0016](adr/0016-database-generated-version.md); nullable and converted struct versions
    (`int?`, `long?`, `uint?`, `ConvertedBy`, seed `1` on insert) are in
-   [ADR-0030](adr/0030-converted-versions.md); timestamp versions, soft delete and global
-   filters remain open. A change of a collection's membership increments and checks the version of
-   its loaded, versioned owner, in a version-only `UPDATE` sent first and verified before the rest of
+   [ADR-0030](adr/0030-converted-versions.md); timestamp versions, soft delete and global filters
+   remain open. A change of a collection's membership increments and checks the version of its
+   loaded, versioned owner, in a version-only `UPDATE` sent first and verified before the rest of
    the flush, so two transactions that add children of one root conflict as a stale write instead of
-   deadlocking; `OneToMany(...).OptimisticLock(false)` opts a collection out
+   deadlocking; `OneToMany(...).OptimisticLock(false)`, or `Bag(...)`'s, opts a collection out
    ([ADR-0024](adr/0024-owner-version-on-collection-change.md)).*
 3. **Mapping DSL in the infrastructure.** A static fluent syntax (`ClassMapping<T>` style) that
    Roslyn can extract without executing code (see risk 2). *First version in
@@ -733,7 +744,8 @@ corresponding feature is implemented.
      so an in-place edit is written and a reverted one is not. Avoiding serialization itself at
      every flush is outside #97 and remains open if ever needed.
    - **Use cases:**
-     - collections of value objects instead of a child table;
+     - collections of value objects kept in order, or read and written whole, instead of the child
+       table of an element collection ([ADR-0036](adr/0036-element-collections.md));
      - polymorphism via `[JsonDerivedType]`;
      - large documents behind `LazyValue<T>` (§2.3), later.
    - **Querying inside documents — built ([ADR-0037](adr/0037-jsonb-criteria-queries.md)).**

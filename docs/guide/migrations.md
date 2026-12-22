@@ -21,7 +21,8 @@ Write the tables to match the mappings. The defaults:
 - **Enums**: `smallint`, `integer` or `bigint` for integer storage (by the enum's underlying
   type), `text` for `AsString`, the named type for `AsNativeEnum`.
 - **Keys**: the primary key is the identifier's columns. Index the foreign key a collection loads
-  by; Torpor uses no index itself, but every lazy load and cascade filters on it.
+  by; Torpor uses no index itself, but every lazy load and cascade filters on it. The table of an
+  [element collection](mapping.md#element-collections-values-in-a-child-table) has no primary key.
 
 The sample's schema shows most of them; here are its `orders` and `order_lines` tables and their
 index (the script also creates `customers` and `order_notes`, adds `customer_id` to an older
@@ -202,6 +203,8 @@ builder.Services.AddTorpor(
 - every mapped column: its type and its nullability, both ways;
 - the version column (`int4` or `int8` for a counter, the `xid` system column for `xmin`), the
   tenant column, and the key column a key-owning collection adds to its child's table (by type);
+- every element collection's table: its key, tenant and element columns, the key and tenant ones
+  `NOT NULL`;
 - ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present, on
   the column, listing exactly the values or labels; a flags constraint by presence only);
 - columns no mapping writes that are `NOT NULL` without a default: every insert would fail.
