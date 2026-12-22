@@ -597,8 +597,9 @@ Built as Decision 8 and Amendment 3 say. This amendment records what was built w
 
 ### Recommendations built without an answer
 
-The owner has not answered questions b to g of Amendment 3's table. The following are **built as recommended, not confirmed by the owner**:
+The owner has not answered the questions of Amendment 3's table. The following are **built as recommended, not confirmed by the owner**:
 
+- **a (Open question 6), literals.** `null`, a constant of the compared column's own enum type, and a `bool`, number or string literal whose C# type is exactly the column's. A value object takes no literal, and an `int` literal is refused against a `decimal`, with the suffix to write. The model carries the names of the enum's constants.
 - **c.** An `Association<TEntity>` parameter on a count or exists query is TORP0077.
 - **d.** Only `o.Total.Amount` names a component's field. TORP0085 on `o.TotalAmount` names that path.
 - **e.** `<`, `<=`, `>` and `>=` on an enum column are TORP0092. `orderby` on an enum is accepted: the question covers comparisons.
