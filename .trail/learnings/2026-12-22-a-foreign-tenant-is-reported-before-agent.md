@@ -1,0 +1,33 @@
+---
+title: "A foreign tenant is reported before a wrong subclass, so a subtype row check must not run ahead of promotion"
+author: Agent
+date: 2026-12-22
+branch: feat/93-tph-criteria
+cost: { minutes: 9, tokens: 309686 }
+id: l-1000b729
+scope: repo
+status: active
+src: agent
+touches:
+  - src/Torpor/Sessions/CompiledCatalog.cs
+  - src/Torpor/Sessions/EntityModel.cs
+  - src/Torpor/Sessions/Queries/Criteria/CriteriaCommandBuilder.cs
+  - src/Torpor/Sessions/Queries/Criteria/CriteriaDefinition.cs
+  - src/Torpor/Sessions/Queries/Criteria/CriteriaRenderContext.cs
+  - src/Torpor/Sessions/Queries/Criteria/IdentifierCriteria.cs
+  - src/Torpor/Sessions/Session.cs
+  - src/Torpor/Sessions/Stateless/StatelessSession.cs
+  - src/Torpor/Sessions/Stateless/SubtypeUntrackedEntities.cs
+  - src/Torpor/Sessions/SubclassModel.cs
+---
+
+## Decided
+A native query of a table-per-hierarchy subtype checks a tracked row's discriminator before the entry changes, except when the hit promotes a read-only entry. Promotion verifies the tenant first and the discriminator second, so it keeps doing both itself.
+
+## Tried and ruled out
+Checking the discriminator on every subtype hit, ahead of the hit handling: an existing test failed, because the wrong-class error replaced the tenant mismatch error for an entry whose tenant had been altered.
+
+## Watch out
+Any new pre-mutation check on the tracked-hit path has to keep that order: a wrong-class error must never hide a tenant violation.
+
+In the code: RequireSubtypeRow in src/Torpor/Sessions/Tracking/EntityTracker.Subtype.cs; the precedence is pinned in tests/Torpor.Tests/Sessions/Inheritance/TphTrackerAndIdentityTests.cs.
