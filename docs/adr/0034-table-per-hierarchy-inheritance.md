@@ -378,17 +378,20 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   3. Subtype columns grouped by subtype in canonical metadata-name order: `D+1 .. N-1`.
 - **Type tags:** the generator assigns a `byte` constant `TypeTag` to each concrete mapped type
   (`0` for concrete root or first concrete subclass, `1..K-1` for the rest; max 255 concrete
-  types per hierarchy, refused above that with `TORP0163`). `TypeTagOf(TRoot entity)` switches on
-  runtime type **most-derived first** (e.g. `CreditCardPayment` before `CardPayment` before
-  `Payment`), throwing `InvalidOperationException` for an unmapped CLR subtype.
+  types per hierarchy, refused above that with `TORP0163`). `TypeTagOf(TRoot entity)` compares
+  `entity.GetType()` **exactly** with each concrete type, so a CLR subtype that nothing maps throws
+  `InvalidOperationException` instead of being written as its mapped base.
 - **Snapshot (`<RootStem>Snapshot`) and member disambiguation:**
   - If `Mutable(false)` on root: empty struct (same as `PersistenceEmitter.cs:L97-L102`).
-  - Otherwise: a `readonly struct` containing `byte TypeTag`, root member fields (unchanged
-    names), and flattened fields for every subtype member **qualified by a reserved prefix plus
-    `TypeTag`** (e.g. `__s{typeTag}_{member.Name}`, checking explicitly against root snapshot
-    field names so a root member such as `_s0_code` or `S0_code` can never collide). Qualifying
-    subtype fields prevents `CS0100`/`CS0102` when two sibling subtypes declare `_code` or a
-    subclass uses `new` shadowing.
+  - Otherwise: a `readonly struct` containing the type tag `__typeTag`, root member fields
+    (unchanged names), and one field per subtype member, `__s{subtypeIndex}_{member.Name}`, where
+    the index is that of the declaring subtype in canonical order, abstract subtypes included. The
+    prefix `__` grows by `_` until no root member starts with it, so a root member can never
+    collide. Qualifying subtype fields prevents `CS0100`/`CS0102` when two sibling subtypes
+    declare `_code`.
+  - **`new` shadowing is refused today:** a subtype member whose accessor name matches one of its
+    ancestors, compared without letter case, is `TORP0008`, whether or not the class hides the
+    member with `new`.
   - **Do not use `[StructLayout(LayoutKind.Explicit)]`** to overlap subtype fields: CoreCLR and
     Native AOT reject overlapping object references with value types or mismatched offsets. Flat
     fields are GC-safe, zero-allocation, and trivial to compare.
@@ -415,8 +418,8 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   leaves the instance unchanged — **pinned** in
   `InheritanceReference.RefreshAfterExternalDiscriminatorChangeLeavesInstanceUnchanged`).
   Otherwise refreshes root members plus that concrete type's chain only.
-- **`Capture(entity)` and `Changes(entity, in snapshot)`:** switch on runtime type
-  **most-derived first**, capturing/comparing only root members plus that subtype's chain.
+- **`Capture(entity)` and `Changes(entity, in snapshot)`:** switch on `TypeTagOf(entity)`, which
+  compares runtime types exactly, capturing/comparing only root members plus that subtype's chain.
   `Changes` returns a `ColumnSet` containing only those ordinals — never the discriminator
   ordinal. If `snapshot.TypeTag != TypeTagOf(entity)`, throws `InvalidOperationException`.
 
@@ -447,7 +450,7 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   - **Root-only members (unchanged, operate on `TRoot` fields):** `BindId`, `BindVersion`,
     `RefreshVersion`, `MatchesRowVersion`, `AdvanceVersion`, `AcceptGeneratedVersion`,
     `AcceptInsertedVersion`, `VerifyGeneratedVersion`, and `FillTenant`.
-  - **Polymorphic members (switch most-derived-first over the concrete subtype chain):**
+  - **Polymorphic members (dispatch on `TypeTagOf(entity)`, the exact runtime type):**
     `AttachLoaders` (`WriteAttachLoaders`, `WriteCollectionChecks`, `WriteCollectionAttachments`
     at `PersistenceEmitter.cs:L1140-L1190`), `BindUpdate` (validates every ordinal in `changes`
     belongs to `TypeTagOf(entity)` — rejecting sibling ordinals with
@@ -458,6 +461,12 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     when unused):**
     - `static virtual int ConcreteTypeCount => 1;`
     - `static virtual byte TypeTagOf(TEntity entity) => 0;`
+    - `static virtual ColumnSet InsertColumnsFor(byte typeTag) => default;`
+      (the subtype columns of the `INSERT` of that tag, which `EntityStatements` renders
+      `InsertFor` from).
+    - `static virtual void VerifyTypeTag<TColumns>(DbDataReader reader, TColumns columns, TId id,
+      byte expectedTag, Type expectedType) where TColumns : struct, IColumnMap { }`
+      (throws `WrongClassException` when the discriminator of the row is not that of the tag).
     - `static virtual ColumnSet UpdatableColumnsFor(byte typeTag) => default;`
       (callers branch on `shape.DiscriminatorOrdinal >= 0`, using
       `EntityStatements.UpdatableColumns`
@@ -756,7 +765,8 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
   reflection warnings.
 - **Slice 5 (associations, guards, tenancy):** Emit `AttachLoaders` (`WriteAttachLoaders`,
   `WriteCollectionChecks`, `WriteCollectionAttachments`), `EnsureTenant`, and
-  `CascadeCollections` switching most-derived-first. Apply all `RootSlot` redirections across
+  `CascadeCollections` switching on the type tag, and allow `Bag` element collections
+  (ADR-0036) in a hierarchy, which `TORP0166` refuses until then. Apply all `RootSlot` redirections across
   `FlushRanks`, `CollectionEdges`, `CompiledCatalog`, `EntityModel`, `CollectionFetch.TryAddOwner`,
   and `Association.Validate`. Append `OwnerKeyColumns` only inside `edge.Child`'s subtree. Gate:
   PostgreSQL tests cover `Reference<TRoot>` + `Reference<TSub>` (single and composite keys),

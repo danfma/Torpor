@@ -984,12 +984,22 @@ Temporary: it goes away as the features it names are implemented.
 
 **Cause.** One of the following, none of which table-per-hierarchy inheritance supports yet:
 
-- a root or subclass mapping declares a `ManyToOne`, a `OneToMany` or a `Bag`;
+- a root or subclass mapping declares a `ManyToOne` or a `OneToMany`;
+- a root mapping declares a `Bag` (`SubclassMapping` has none);
 - another mapping references, or collects, a type of a hierarchy;
 - a session context lists a type of a hierarchy as an `[Aggregate]`, or a query method returns,
   takes or names one.
 
 **Fix.** Keep associations out of the hierarchy and use `ISession` directly for its types.
+
+Other limits of a hierarchy are not diagnostics, and fail when called:
+
+- a criteria query over a subclass, `Query<TSub>()`, throws `NotSupportedException` on either kind
+  of session: query the root (ADR-0034, Slice 4);
+- an update of a hierarchy on a stateless session throws `NotSupportedException` (ADR-0034,
+  Slice 6);
+- `Get` of a subclass on a stateless session throws `InvalidOperationException` (ADR-0034,
+  Slice 6).
 
 ### TORP0167: Hierarchy columns that no concrete type stores
 
