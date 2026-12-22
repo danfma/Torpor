@@ -5,7 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using TUnit.Assertions.Enums;
-using static Torpor.Tests.Sessions.SchemaCreation.DeclaredSchema;
+using static Torpor.Tests.Sessions.SchemaCreation.ScriptedSchema;
 
 namespace Torpor.Tests.Sessions.SchemaCreation;
 

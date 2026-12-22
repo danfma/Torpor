@@ -15,7 +15,7 @@ using Torpor.Tests.Sql.Providers;
 namespace Torpor.Tests.Sessions.SchemaCreation;
 
 /// <summary>Declares tables with typed columns and writes their creation script.</summary>
-internal static class DeclaredSchema
+internal static class ScriptedSchema
 {
     public static void Declare<TEntity>(
         string table,
@@ -26,13 +26,16 @@ internal static class DeclaredSchema
         string? schema = null
     )
     {
-        Declared<TEntity>.Table = table;
-        Declared<TEntity>.Schema = schema;
-        Declared<TEntity>.Columns = [.. columns.Select(column => column.Name)];
+        SchemaModelFixtures.DeclaredSchema.Declare<TEntity>(
+            table,
+            [.. columns.Select(column => column.Name)],
+            key,
+            tenant,
+            associations,
+            schema
+        );
+
         Declared<TEntity>.Definitions = columns;
-        Declared<TEntity>.Key = key ?? ["id"];
-        Declared<TEntity>.Tenant = tenant;
-        Declared<TEntity>.Associations = associations ?? EntityAssociations.None;
     }
 
     public static ColumnDefinition Column<T>(
@@ -43,22 +46,10 @@ internal static class DeclaredSchema
 
     public static void Register<TEntity>(MappingCatalog catalog)
         where TEntity : class, new() =>
-        catalog.Add<DeclaredPersistence<TEntity>, TEntity, int, DeclaredSnapshot>();
+        SchemaModelFixtures.DeclaredSchema.Register<TEntity>(catalog);
 
-    public static CompiledCatalog Compile(params Action<MappingCatalog>[] registrations)
-    {
-        var catalog = new MappingCatalog();
-
-        foreach (var register in registrations)
-        {
-            register(catalog);
-        }
-
-        return CompiledCatalog.Compile(
-            catalog,
-            new DatabaseProvider(PostgreSqlDialect.Instance, new NoopBinder(), new NoopDataSource())
-        );
-    }
+    public static CompiledCatalog Compile(params Action<MappingCatalog>[] registrations) =>
+        SchemaModelFixtures.DeclaredSchema.Compile(registrations);
 
     public static SchemaCreationScript Script(params Action<MappingCatalog>[] registrations) =>
         Compile(registrations).CreationScript(PostgreSqlDialect.Instance);
@@ -89,18 +80,7 @@ internal static class DeclaredSchema
     public static EntityAssociations OwnsKey<TOwner, TChild>(string column)
         where TOwner : class
         where TChild : class =>
-        EntityAssociations.Create(
-            [],
-            [
-                new OneToManyEdge(
-                    typeof(TChild),
-                    KeyColumns.Of(column),
-                    Cascade.All | Cascade.DeleteOrphans,
-                    "_members",
-                    BatchSize.One,
-                    CollectionFieldReader.For<TOwner, TChild>(static _ => new List<TChild>()),
-                    OwnsKey: true
-                ),
-            ]
+        SchemaModelFixtures.DeclaredSchema.Collections(
+            SchemaModelFixtures.DeclaredSchema.Collection<TOwner, TChild>(column, ownsKey: true)
         );
 }

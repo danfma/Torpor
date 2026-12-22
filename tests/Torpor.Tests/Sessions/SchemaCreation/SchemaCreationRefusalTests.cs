@@ -4,7 +4,7 @@ using Torpor.Sql.Enums;
 using Torpor.Tests.Sessions.Inheritance;
 using Torpor.Tests.Sessions.SchemaModelFixtures;
 using Torpor.Tests.Sql.Syntax;
-using static Torpor.Tests.Sessions.SchemaCreation.DeclaredSchema;
+using static Torpor.Tests.Sessions.SchemaCreation.ScriptedSchema;
 
 namespace Torpor.Tests.Sessions.SchemaCreation;
 

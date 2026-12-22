@@ -18,6 +18,9 @@ internal static class Declared<TEntity>
 
     public static string? Schema { get; set; }
 
+    /// <summary>The discriminator column, which makes the entity the root of a hierarchy.</summary>
+    public static string? Discriminator { get; set; }
+
     public static string[] Columns { get; set; } = ["id"];
 
     public static string[] Key { get; set; } = ["id"];
@@ -41,18 +44,29 @@ internal sealed class DeclaredPersistence<TEntity>
     : IEntityPersistence<TEntity, int, DeclaredSnapshot>
     where TEntity : class, new()
 {
-    public static EntityShape Shape =>
-        EntityShape.Create(
-            Declared<TEntity>.Schema is { } schema
-                ? TableName.From(schema, Declared<TEntity>.Table)
-                : TableName.From(Declared<TEntity>.Table),
-            Declared<TEntity>.Columns,
-            Declared<TEntity>.Key,
-            Declared<TEntity>.Version,
-            Declared<TEntity>.Tenant,
-            Declared<TEntity>.Tenant is null ? null : typeof(Guid),
-            Declared<TEntity>.VersionGenerated
-        );
+    public static EntityShape Shape
+    {
+        get
+        {
+            var columns = Declared<TEntity>.Columns;
+            var discriminator = Array.IndexOf(columns, Declared<TEntity>.Discriminator);
+
+            return EntityShape.Create(
+                Declared<TEntity>.Schema is { } schema
+                    ? TableName.From(schema, Declared<TEntity>.Table)
+                    : TableName.From(Declared<TEntity>.Table),
+                columns,
+                Declared<TEntity>.Key,
+                Declared<TEntity>.Version,
+                Declared<TEntity>.Tenant,
+                Declared<TEntity>.Tenant is null ? null : typeof(Guid),
+                Declared<TEntity>.VersionGenerated,
+                mutable: true,
+                rootColumnCount: discriminator < 0 ? columns.Length : discriminator,
+                discriminatorOrdinal: discriminator
+            );
+        }
+    }
 
     public static IReadOnlyList<ColumnDefinition> ColumnDefinitions =>
         Declared<TEntity>.Definitions;

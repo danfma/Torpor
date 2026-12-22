@@ -142,7 +142,7 @@ internal sealed class ExpectedTable(TableName table, string entity)
 
     private string NameOf(KeyColumns columns, string suffix)
     {
-        string[] parts = [Table.Name, .. columns.Names];
+        var parts = (string[])[Table.Name, .. columns.Names];
 
         return DerivedIdentifier.For(string.Join('_', parts), suffix);
     }

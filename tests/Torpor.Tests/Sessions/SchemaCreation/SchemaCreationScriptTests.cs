@@ -7,7 +7,7 @@ using Torpor.Sql.Enums;
 using Torpor.Sql.Schema;
 using Torpor.Tests.Sessions.SchemaModelFixtures;
 using TUnit.Assertions.Enums;
-using static Torpor.Tests.Sessions.SchemaCreation.DeclaredSchema;
+using static Torpor.Tests.Sessions.SchemaCreation.ScriptedSchema;
 
 namespace Torpor.Tests.Sessions.SchemaCreation;
 
