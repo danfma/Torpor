@@ -33,14 +33,20 @@ public class TrackerRowDispatchTests
         await Assert
             .That(
                 callers
-                    .Where(call => call.method.IsGenericMethod)
+                    .Where(call => IsGeneric(call.method))
                     .Select(call => $"{call.method.Name} calls {call.called.Name}")
             )
             .IsEmpty();
 
         // Without a match in the non-generic methods, the scan itself would be broken.
-        await Assert.That(callers.Any(call => !call.method.IsGenericMethod)).IsTrue();
+        await Assert.That(callers.Any(call => !IsGeneric(call.method))).IsTrue();
     }
+
+    /// <summary>A lambda of a generic method is a plain method of a nested type that adds its type parameters.</summary>
+    private static bool IsGeneric(MethodInfo method) =>
+        method.IsGenericMethod
+        || method.DeclaringType!.GetGenericArguments().Length
+            > Tracker.GetGenericArguments().Length;
 
     /// <summary>The methods of the tracker and of its nested types, compiler-generated ones included.</summary>
     private static MethodInfo[] TrackerMethods() =>
