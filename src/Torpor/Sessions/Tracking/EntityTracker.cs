@@ -1879,7 +1879,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         if (edge.SharedOrdinals is null)
         {
             var sink = new ParameterSink(parameters, binder);
-            var statement = writer.Insert(entity, sink);
+            var statement = writer.Insert(entity, sink, withOwnerKey: true);
 
             BindOwnerKey(index, edge, sink);
 
@@ -1889,7 +1889,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         // One per insert, so only a composite owner key that shares a column pays for it.
         var check = new SharedOwnerKeyCheck(edge).Start(binder);
         var checkedSink = new ParameterSink(parameters, check);
-        var checkedStatement = writer.Insert(entity, checkedSink);
+        var checkedStatement = writer.Insert(entity, checkedSink, withOwnerKey: true);
 
         check.BeginOwnerKey();
         BindOwnerKey(index, edge, checkedSink);

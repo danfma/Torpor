@@ -221,7 +221,7 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
 
         return write.Kind switch
         {
-            WriteKind.Insert => _writer.Insert(entity, sink),
+            WriteKind.Insert => _writer.Insert(entity, sink, withOwnerKey: false),
             WriteKind.Update => _writer.FullUpdate(entity, sink),
             WriteKind.Delete => _writer.Delete(IdAt(write.Index), entity, sink),
             _ => throw new ArgumentOutOfRangeException(

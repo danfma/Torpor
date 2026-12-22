@@ -20,5 +20,5 @@ internal interface IQueuedRowBag
 
 /// <summary>A registered unloaded collection, indexed by the type of its members.</summary>
 /// <typeparam name="TChild">The member entity type.</typeparam>
-internal interface IQueuedRowBag<in TChild> : IQueuedRowBag
+internal interface IQueuedRowBag<TChild> : IQueuedRowBag
     where TChild : class;

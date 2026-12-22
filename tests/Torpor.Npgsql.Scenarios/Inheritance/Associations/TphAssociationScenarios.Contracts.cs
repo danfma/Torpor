@@ -56,6 +56,7 @@ public abstract partial class TphAssociationScenarios
         await session.Initialize(api, note, NoteContract);
 
         await Assert.That(ReferenceEquals(note.Contract.Target, note.Lease.Target)).IsTrue();
+
         await Assert
             .That(async () => await session.Initialize(api, wrong, NoteLease))
             .Throws<WrongClassException>();
@@ -117,6 +118,7 @@ public abstract partial class TphAssociationScenarios
         await batched.Initialize(api, [one, two], PortfolioLeases);
 
         await Assert.That(one.Leases.Single().Id).IsEqualTo(leases[0]);
+
         await Assert
             .That(string.Join(' ', two.Leases.Select(lease => lease.Id.Region).Order()))
             .IsEqualTo(string.Join(' ', new[] { leases[1].Region, sublease.Region }.Order()));
@@ -143,6 +145,7 @@ public abstract partial class TphAssociationScenarios
         var note = (await session.Get<Note, ContractId>(api, noteId))!;
 
         await Assert.That(await session.Get<Lease, ContractId>(api, foreign)).IsNull();
+
         await Assert
             .That(async () => await session.Initialize(api, note, NoteLease))
             .Throws<ObjectNotFoundException>();

@@ -78,6 +78,8 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>, IRowR
     /// <summary>Gets the number of parameters <see cref="Bind"/> appends.</summary>
     internal int ParameterCount => _values.Count;
 
+    int IRowRestriction.ParameterCount => ParameterCount;
+
     /// <summary>
     /// The predicate on <paramref name="column"/>: an equality for one value, a membership test for
     /// several, with one parameter per value from <paramref name="firstParameter"/> on.
@@ -101,8 +103,6 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>, IRowR
 
     /// <summary>Appends the values, in the order <see cref="Predicate"/> numbers them.</summary>
     internal void Bind(ParameterSink sink) => _values.Bind(sink);
-
-    int IRowRestriction.ParameterCount => ParameterCount;
 
     SqlExpression IRowRestriction.Predicate(ColumnReference column, int firstParameter) =>
         Predicate(column, firstParameter);
