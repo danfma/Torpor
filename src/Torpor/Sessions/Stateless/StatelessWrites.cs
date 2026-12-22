@@ -9,9 +9,12 @@ namespace Torpor.Sessions.Stateless;
 /// <see cref="PendingWrite.Index"/>, the same <see cref="PendingWrite.Kind"/> for every element. It
 /// holds what the call gives it only while the call runs, and nothing is pending between calls.
 /// </summary>
-internal abstract class StatelessWrites : WriteSource
+internal abstract class StatelessWrites : WriteSource, IStatelessAdmission
 {
     private WriteKind _kind;
+
+    /// <inheritdoc />
+    public StatelessWrites Target => this;
 
     /// <summary>Gets how many elements the current call writes; zero when no call is running.</summary>
     public abstract int Count { get; }

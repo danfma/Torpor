@@ -11,7 +11,7 @@ internal sealed class StatelessWriteSources
 {
     private readonly CompiledCatalog _catalog;
     private readonly TenantIdentifier? _tenant;
-    private readonly EntitySlotCache<object> _cache;
+    private readonly EntitySlotCache<IStatelessAdmission> _cache;
 
     /// <summary>Initializes the sources of a session.</summary>
     /// <param name="catalog">The compiled catalog the sources are created from.</param>
@@ -20,7 +20,7 @@ internal sealed class StatelessWriteSources
     {
         _catalog = catalog;
         _tenant = tenant;
-        _cache = new EntitySlotCache<object>(catalog.SlotCount);
+        _cache = new EntitySlotCache<IStatelessAdmission>(catalog.SlotCount);
     }
 
     /// <summary>Finds or creates what admits the writes of an entity type.</summary>

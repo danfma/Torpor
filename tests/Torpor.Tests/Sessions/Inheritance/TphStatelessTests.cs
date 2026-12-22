@@ -123,6 +123,7 @@ public sealed class TphStatelessTests
             .That(() => session.UpdateMultiple(badges))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("Badge");
+
         await Assert.That(world.Texts).IsEmpty();
     }
 
@@ -403,7 +404,9 @@ public sealed class TphStatelessTests
             batching: WriteBatching.Atomic,
             unnestUpdates: true
         );
+
         var tenant = StatelessWorld.Tenant;
+
         ScopedVoucher[] batch =
         [
             new GiftVoucher("g1", tenant, 1m, "ana"),
@@ -422,6 +425,7 @@ public sealed class TphStatelessTests
         await Assert.That(world.Texts[0]).Contains("\"tenant_id\" = $6");
         await Assert.That(world.Texts[1]).Contains("\"tenant_id\" = $6");
         await Assert.That(batch[2].TenantId).IsEqualTo(tenant);
+
         await Assert
             .That(world.Binder.Calls.Count(call => call.Contains(tenant.ToString())))
             .IsEqualTo(2);

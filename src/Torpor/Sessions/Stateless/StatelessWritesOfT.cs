@@ -12,9 +12,6 @@ namespace Torpor.Sessions.Stateless;
 internal abstract class StatelessWrites<TEntity> : StatelessWrites, IStatelessAdmission<TEntity>
     where TEntity : class
 {
-    /// <inheritdoc />
-    public StatelessWrites Target => this;
-
     /// <summary>
     /// Admits an entity for a single write: refuses what the call cannot do (usage errors), verifies
     /// or fills its tenant, and holds it until <see cref="StatelessWrites.Release"/>. Nothing is held when it throws.

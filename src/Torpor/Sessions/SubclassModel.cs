@@ -79,7 +79,7 @@ internal abstract class SubclassModel : EntityModel
     public abstract EntityTracker CreateSubtypeTracker(EntityTracker rootTracker);
 
     /// <summary>Creates what admits this subclass into the root's write source.</summary>
-    public abstract object CreateSubtypeAdmission(StatelessWrites rootWrites);
+    public abstract IStatelessAdmission CreateSubtypeAdmission(StatelessWrites rootWrites);
 
     /// <summary>Creates the adapter that reads this subclass through the root's untracked reader.</summary>
     public abstract UntrackedEntities CreateSubtypeReader(UntrackedEntities rootReader);
@@ -118,7 +118,7 @@ internal sealed class SubclassModel<TRoot, TSub>(int rootSlot, EntityModel rootM
     public override EntityTracker CreateSubtypeTracker(EntityTracker rootTracker) =>
         ((ISubtypeTrackerSource<TRoot>)RootModel).CreateSubtypeTracker<TSub>(rootTracker);
 
-    public override object CreateSubtypeAdmission(StatelessWrites rootWrites) =>
+    public override IStatelessAdmission CreateSubtypeAdmission(StatelessWrites rootWrites) =>
         new SubtypeStatelessAdmission<TRoot, TSub>((StatelessWrites<TRoot>)rootWrites);
 
     public override UntrackedEntities CreateSubtypeReader(UntrackedEntities rootReader) =>

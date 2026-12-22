@@ -84,9 +84,11 @@ internal sealed partial class ScopedVoucherPersistence
             var entity = entities[i];
 
             amounts[i] = entity.Amount;
+
             texts[i] = entity is GiftVoucher gift
                 ? gift.Recipient
                 : ((PromoVoucher)entity).Campaign;
+
             nextVersions[i] = entity.Version + 1;
             codes[i] = entity.Code;
             versions[i] = entity.Version;

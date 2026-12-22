@@ -232,6 +232,7 @@ public abstract class TphStatelessScenarios(ScenarioDatabase database)
             await using var command = database.DataSource.CreateCommand(
                 $"SELECT title, xmin::text, rate, overdraft FROM tph_stateless.accounts WHERE id = '{account.Id}'"
             );
+
             await using var reader = await command.ExecuteReaderAsync();
 
             await Assert.That(await reader.ReadAsync()).IsTrue();
