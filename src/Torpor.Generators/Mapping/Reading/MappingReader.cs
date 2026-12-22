@@ -216,6 +216,10 @@ internal sealed class MappingReader
                 _collections
             );
         }
+        else
+        {
+            _elementBags.ValidateDeclared(declaration, _members, _collections);
+        }
 
         ShareReferenceColumns();
         ReportDuplicateColumns(declaration);
@@ -295,7 +299,8 @@ internal sealed class MappingReader
                     entry.Field,
                     SourceSpan.Of(entry.Call)
                 ))
-            )
+            ),
+            ElementCollections: _elementBags.Maps
         );
 
     /// <summary>
@@ -433,15 +438,7 @@ internal sealed class MappingReader
                 break;
 
             case TorporNames.Bag:
-                _elementBags.Add(
-                    new ElementBagReader.BagCall(root.Call, root.Method),
-                    [
-                        .. chain.Modifiers.Select(modifier => new ElementBagReader.BagCall(
-                            modifier.Call,
-                            modifier.Method
-                        )),
-                    ]
-                );
+                AddBag(root, chain.Modifiers);
 
                 break;
 
@@ -505,12 +502,28 @@ internal sealed class MappingReader
 
                 break;
 
+            case TorporNames.Bag:
+                AddBag(root, chain.Modifiers);
+
+                break;
+
             default:
                 Report(MappingDiagnostics.UnsupportedStatement, root.Call, root.Call.ToString());
 
                 break;
         }
     }
+
+    private void AddBag(DslCall root, IReadOnlyList<DslCall> modifiers) =>
+        _elementBags.Add(
+            new ElementBagReader.BagCall(root.Call, root.Method),
+            [
+                .. modifiers.Select(modifier => new ElementBagReader.BagCall(
+                    modifier.Call,
+                    modifier.Method
+                )),
+            ]
+        );
 
     private void AddDiscriminator(DslCall root, IReadOnlyList<DslCall> modifiers)
     {
@@ -3231,8 +3244,13 @@ internal sealed class MappingReader
     /// <summary>The types the mapping generates; the association descriptors only for an entity with a reference or a collection (ADR-0017, Decision 5; ADR-0022).</summary>
     private string[] GeneratedTypesOf(string typeStem)
     {
+        // A subclass inherits the associations of its ancestors, which only the hierarchy knows.
         string[] generated = _isSubclass
-            ? [GeneratedCodeNames.CriteriaTypeOf(typeStem)]
+            ?
+            [
+                GeneratedCodeNames.CriteriaTypeOf(typeStem),
+                GeneratedCodeNames.AssociationsTypeOf(typeStem),
+            ]
             :
             [
                 GeneratedCodeNames.SnapshotTypeOf(typeStem),
@@ -3241,9 +3259,12 @@ internal sealed class MappingReader
             ];
 
         return
-            _collections.Count > 0
-            || _elementBags.Maps.Count > 0
-            || _members.Any(member => member.IsReference && !member.Reference!.IsKeyOnly)
+            !_isSubclass
+            && (
+                _collections.Count > 0
+                || _elementBags.Maps.Count > 0
+                || _members.Any(member => member.IsReference && !member.Reference!.IsKeyOnly)
+            )
             ? [.. generated, GeneratedCodeNames.AssociationsTypeOf(typeStem)]
             : generated;
     }

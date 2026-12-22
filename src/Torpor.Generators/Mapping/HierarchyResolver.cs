@@ -81,9 +81,7 @@ internal static class HierarchyResolver
 
         var validated = ElementTableResolver.Validate(EquatableArray.From(resolved));
 
-        var supported = UnsupportedHierarchyFeatures.Reject(hierarchies, [.. validated]);
-
-        return HierarchyModelPass.Apply(PropagateRejections(supported));
+        return HierarchyModelPass.Apply(PropagateRejections([.. validated]));
     }
 
     /// <summary>
@@ -504,6 +502,8 @@ internal static class HierarchyResolver
             indexByEntity
         );
 
+        invalid |= !ValidateSubclassElementBags(state, rootMap, subIndices);
+
         if (invalid)
         {
             RejectHierarchy(rootIndex, subIndices, state.Rejected);
@@ -832,6 +832,7 @@ internal static class HierarchyResolver
                 var name in rootMap
                     .Members.SelectMany(member => member.AccessorNames)
                     .Concat(rootMap.Collections.SelectMany(collection => collection.AccessorNames))
+                    .Concat(rootMap.ElementCollections.SelectMany(bag => bag.AccessorNames))
             )
             {
                 taggedNames.Add((rootIndex, name));
@@ -845,6 +846,7 @@ internal static class HierarchyResolver
                     var name in node
                         .Members.SelectMany(member => member.AccessorNames)
                         .Concat(node.Collections.SelectMany(collection => collection.AccessorNames))
+                        .Concat(node.ElementCollections.SelectMany(bag => bag.AccessorNames))
                 )
                 {
                     taggedNames.Add((nodeIdx, name));
@@ -869,6 +871,42 @@ internal static class HierarchyResolver
 
                 state.Rejected[subIdx] = true;
                 valid = false;
+            }
+        }
+
+        return valid;
+    }
+
+    /// <summary>
+    /// What an element collection of a subtype needs of its owner comes from the root: its key, its
+    /// tenant and its version.
+    /// </summary>
+    private static bool ValidateSubclassElementBags(
+        ResolutionState state,
+        EntityMap rootMap,
+        List<int> subIndices
+    )
+    {
+        var valid = true;
+
+        foreach (var subIdx in subIndices)
+        {
+            var sub = state.Results[subIdx].Subclass!;
+
+            var owner = new ElementBagOwner(
+                sub.EntityName,
+                sub.EntityDisplayName,
+                rootMap.Identity.Columns.Count,
+                rootMap.Tenant?.Columns[0].ColumnName,
+                rootMap.Version is not null,
+                rootMap.IsMutable
+            );
+
+            foreach (var bag in sub.ElementCollections)
+            {
+                valid &= ElementBagOwnerRules.Inherited(owner, bag, (descriptor, arguments) =>
+                    AddDiagnostic(state.Added[subIdx], descriptor, bag.Call, arguments)
+                );
             }
         }
 

@@ -1,0 +1,246 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Npgsql;
+using Torpor.Npgsql.Scenarios.Database;
+using Torpor.Sessions;
+using Torpor.Sessions.MultiTenancy;
+using Torpor.Testing.Sessions;
+
+namespace Torpor.Npgsql.Scenarios.Inheritance.Mapped;
+
+/// <summary>
+/// Live PostgreSQL scenarios for the associations of a generated table-per-hierarchy mapping
+/// (ADR-0034, Slice 5), under a composite key and a tenant. A suite inherits these tests with
+/// <c>[InheritsTests]</c> and supplies the database.
+/// </summary>
+public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database)
+{
+    [Test]
+    public async Task TheGeneratedMappingsPassStartupVerification()
+    {
+        await using var dataSource = await CampaignDatabase.OpenAsync(database);
+
+        // Creating the factory probes every accessor and reference type, subtypes included.
+        await Assert.That(Factory(dataSource)).IsNotNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task CascadeSavesWhatEachTypeDeclaresAndReadsItBack(SessionApi api)
+    {
+        await using var dataSource = await CampaignDatabase.OpenAsync(database);
+        var factory = Factory(dataSource);
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        var seeded = await SeedAsync(factory, tenant, api);
+
+        await using var session = factory.OpenSession(tenant);
+
+        var email = (await session.Get<EmailCampaign, CampaignKey>(api, seeded.Email))!;
+        var sms = (await session.Get<SmsCampaign, CampaignKey>(api, seeded.Sms))!;
+
+        await session.Initialize(api, email, EmailCampaignAssociations.Recipients);
+        await session.Initialize(api, email, EmailCampaignAssociations.Tags);
+        await session.Initialize(api, email, EmailCampaignAssociations.Notes);
+        await session.Initialize(api, email, EmailCampaignAssociations.Planner);
+        await session.Initialize(api, email, EmailCampaignAssociations.Sender);
+        await session.Initialize(api, sms, SmsCampaignAssociations.Recipients);
+        await session.Initialize(api, sms, SmsCampaignAssociations.Tags);
+
+        await Assert.That(email.Recipients.Single().Address).IsEqualTo("a@example.org");
+        await Assert.That(email.Tags.Single()).IsEqualTo("launch");
+        await Assert.That(email.Notes.Single().Text).IsEqualTo("draft");
+        await Assert.That(email.Planner.Target.Name).IsEqualTo("Ada");
+        await Assert.That(email.Sender.Target).IsSameReferenceAs(email.Planner.Target);
+        await Assert.That(email.ReviewerId).IsEqualTo(seeded.Planner);
+        await Assert.That(sms.Recipients.Single().Number).IsEqualTo("555");
+        await Assert.That(sms.Tags.Single()).IsEqualTo("urgent");
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ACollectionThatPointsToASubtypeLoadsItAndItsOwnAssociations(SessionApi api)
+    {
+        await using var dataSource = await CampaignDatabase.OpenAsync(database);
+        var factory = Factory(dataSource);
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        var seeded = await SeedAsync(factory, tenant, api);
+
+        await using var session = factory.OpenSession(tenant);
+
+        var planner = (await session.Get<Planner, Guid>(api, seeded.Planner))!;
+
+        await session.Initialize(api, planner, PlannerAssociations.Campaigns);
+
+        await session.Initialize(
+            api,
+            planner.Campaigns.Single(),
+            EmailCampaignAssociations.Recipients
+        );
+
+        await Assert.That(planner.Campaigns.Single().Id).IsEqualTo(seeded.Email);
+        await Assert.That(planner.Campaigns.Single().Recipients.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task RemovedMembersOfASubtypeCollectionAreDeleted(SessionApi api)
+    {
+        await using var dataSource = await CampaignDatabase.OpenAsync(database);
+        var factory = Factory(dataSource);
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        var seeded = await SeedAsync(factory, tenant, api);
+
+        await using (var session = factory.OpenSession(tenant))
+        {
+            var email = (await session.Get<EmailCampaign, CampaignKey>(api, seeded.Email))!;
+
+            await session.Initialize(api, email, EmailCampaignAssociations.Recipients);
+            await session.Initialize(api, email, EmailCampaignAssociations.Tags);
+            email.Recipients.Clear();
+            email.Tags.Clear();
+            await session.Flush(api);
+        }
+
+        await Assert.That(await CountAsync(dataSource, "email_recipients", tenant)).IsEqualTo(0);
+        await Assert.That(await CountAsync(dataSource, "email_tags", tenant)).IsEqualTo(0);
+        await Assert.That(await CountAsync(dataSource, "sms_recipients", tenant)).IsEqualTo(1);
+        await Assert.That(await CountAsync(dataSource, "sms_tags", tenant)).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingACampaignDeletesWhatItsOwnTypeOwns(SessionApi api)
+    {
+        await using var dataSource = await CampaignDatabase.OpenAsync(database);
+        var factory = Factory(dataSource);
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        var seeded = await SeedAsync(factory, tenant, api);
+
+        await using (var session = factory.OpenSession(tenant))
+        {
+            session.Delete((await session.Get<Campaign, CampaignKey>(api, seeded.Email))!);
+            await session.Flush(api);
+        }
+
+        await Assert.That(await CountAsync(dataSource, "email_recipients", tenant)).IsEqualTo(0);
+        await Assert.That(await CountAsync(dataSource, "email_tags", tenant)).IsEqualTo(0);
+        await Assert.That(await CountAsync(dataSource, "campaign_notes", tenant)).IsEqualTo(0);
+        await Assert.That(await CountAsync(dataSource, "campaigns", tenant)).IsEqualTo(1);
+        await Assert.That(await CountAsync(dataSource, "sms_tags", tenant)).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task FetchLoadsTheAssociationsOfASubtype(SessionApi api)
+    {
+        await using var dataSource = await CampaignDatabase.OpenAsync(database);
+        var factory = Factory(dataSource);
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        await SeedAsync(factory, tenant, api);
+
+        await using var session = factory.OpenSession(tenant);
+
+        var query = session
+            .Query<EmailCampaign>()
+            .Fetch(EmailCampaignAssociations.Recipients)
+            .Fetch(EmailCampaignAssociations.Planner);
+
+        var emails = api == SessionApi.Sync ? query.List() : await query.ListAsync();
+
+        await Assert.That(emails.Single().Recipients.Count).IsEqualTo(1);
+        await Assert.That(emails.Single().Planner.Target.Name).IsEqualTo("Ada");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AStatelessFetchLoadsTheAssociationsOfASubtype(SessionApi api)
+    {
+        await using var dataSource = await CampaignDatabase.OpenAsync(database);
+        var factory = Factory(dataSource);
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        await SeedAsync(factory, tenant, api);
+
+        await using var session = factory.OpenStatelessSession(tenant);
+
+        var query = session
+            .Query<EmailCampaign>()
+            .Fetch(EmailCampaignAssociations.Recipients)
+            .Fetch(EmailCampaignAssociations.Planner);
+
+        var emails = api == SessionApi.Sync ? query.List() : await query.ListAsync();
+
+        await Assert.That(emails.Single().Recipients.Count).IsEqualTo(1);
+        await Assert.That(emails.Single().Planner.Target.Name).IsEqualTo("Ada");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ASubtypeReferenceToAnotherTenantIsRefused(SessionApi api)
+    {
+        await using var dataSource = await CampaignDatabase.OpenAsync(database);
+        var factory = Factory(dataSource);
+        var other = TenantIdentifier.From(Guid.NewGuid());
+        var seeded = await SeedAsync(factory, other, api);
+
+        await using var foreign = factory.OpenSession(other);
+        await using var session = factory.OpenSession(TenantIdentifier.From(Guid.NewGuid()));
+
+        var planner = (await foreign.Get<Planner, Guid>(api, seeded.Planner))!;
+        var email = new EmailCampaign(new CampaignKey("eu", Guid.NewGuid())) { Planner = planner };
+
+        await Assert.That(() => session.Add(email)).Throws<TenantMismatchException>();
+    }
+
+    private static SessionFactory Factory(NpgsqlDataSource dataSource) =>
+        SessionFactory.Create(NpgsqlProvider.Create(dataSource), TorporMappings.AddTo);
+
+    private static Task<long> CountAsync(
+        NpgsqlDataSource dataSource,
+        string table,
+        TenantIdentifier tenant
+    ) => CampaignDatabase.CountAsync(dataSource, table, tenant.Value);
+
+    private static async Task<Seeded> SeedAsync(
+        SessionFactory factory,
+        TenantIdentifier tenant,
+        SessionApi api
+    )
+    {
+        await using var session = factory.OpenSession(tenant);
+
+        var planner = new Planner(Guid.NewGuid(), "Ada");
+
+        var email = new EmailCampaign(new CampaignKey("eu", Guid.NewGuid()))
+        {
+            Sender = planner,
+            Planner = planner,
+            ReviewerId = planner.Id,
+        };
+
+        var sms = new SmsCampaign(new CampaignKey("us", Guid.NewGuid()));
+
+        email.Recipients.Add(new EmailRecipient(Guid.NewGuid(), email, "a@example.org"));
+        email.Tags.Add("launch");
+        email.Notes.Add(new CampaignNote(Guid.NewGuid(), email, "draft"));
+        sms.Recipients.Add(new SmsRecipient(Guid.NewGuid(), sms, "555"));
+        sms.Tags.Add("urgent");
+
+        session.Add(planner);
+        session.Add(email);
+        session.Add(sms);
+        await session.Flush(api);
+
+        return new Seeded(planner.Id, email.Id, sms.Id);
+    }
+
+    private sealed record Seeded(Guid Planner, CampaignKey Email, CampaignKey Sms);
+}

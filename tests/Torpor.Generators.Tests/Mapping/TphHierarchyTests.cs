@@ -1913,8 +1913,7 @@ public sealed class TphHierarchyTests
         var (run, output) = Run(domain, mappings);
 
         await Assert.That(RunHasNoException(run)).IsTrue();
-        // The collection is also refused until ADR-0034 Slice 5.
-        await Assert.That(Ids(run)).IsEqualTo("TORP0136,TORP0166");
+        await Assert.That(Ids(run)).IsEqualTo("TORP0136");
 
         await Assert
             .That(run.Diagnostics.Single(diagnostic => diagnostic.Id == "TORP0136").Severity)
@@ -2378,8 +2377,7 @@ public sealed class TphHierarchyTests
         var (run, output) = Run(domain, mappings);
 
         await Assert.That(RunHasNoException(run)).IsTrue();
-        // The mapping that only references the hierarchy is refused until ADR-0034 Slice 5.
-        await Assert.That(Ids(run)).IsEqualTo("TORP0063,TORP0166");
+        await Assert.That(Ids(run)).IsEqualTo("TORP0063");
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
     }
 

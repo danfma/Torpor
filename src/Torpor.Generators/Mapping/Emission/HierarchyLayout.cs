@@ -29,10 +29,61 @@ internal sealed class HierarchyLayout
             .ConcreteTypes.Select(type => new HierarchyType(
                 type,
                 EmittedOf(type.EntityType, type.Members),
-                _model.ReservedPrefix
+                _model.ReservedPrefix,
+                ChainOf(type)
             ))
             .ToList();
+
+        AssociationMembers = Root
+            .Members.Concat(
+                _model
+                    .Subtypes.Where(subtype => subtype.HasRows)
+                    .SelectMany(subtype =>
+                        DeclaredBy(subtype, EmittedOf(subtype.EntityType, subtype.Members))
+                    )
+            )
+            .ToList();
+
+        Collections = _model
+            .Collections.Select(collection => new DeclaredAssociation<ICollectionWriter>(
+                new CollectionMemberWriter(
+                    collection.Collection,
+                    collection.DeclaringType,
+                    map.Identity
+                ),
+                collection.DeclaringIdentity
+            ))
+            .ToList();
+
+        ElementCollections = _model
+            .ElementCollections.Select(
+                element => new DeclaredAssociation<ElementCollectionMemberWriter>(
+                    new ElementCollectionMemberWriter(
+                        element.Bag,
+                        element.DeclaringType,
+                        map.Identity
+                    ),
+                    element.DeclaringIdentity
+                )
+            )
+            .ToList();
     }
+
+    /// <summary>The members whose references have an edge: those of every type that has rows, in shape order.</summary>
+    public IReadOnlyList<MemberEmission> AssociationMembers { get; }
+
+    /// <summary>The collections of every type, in the order of their index.</summary>
+    public IReadOnlyList<DeclaredAssociation<ICollectionWriter>> Collections { get; }
+
+    /// <summary>The element collections of every type, in the order of their index.</summary>
+    public IReadOnlyList<
+        DeclaredAssociation<ElementCollectionMemberWriter>
+    > ElementCollections { get; }
+
+    /// <summary>Whether some types of the hierarchy have collections others do not.</summary>
+    public bool SubtypesDeclareCollections =>
+        Collections.Any(collection => collection.DeclaringIdentity != Map.EntityIdentity)
+        || ElementCollections.Any(element => element.DeclaringIdentity != Map.EntityIdentity);
 
     public EntityMap Map { get; }
 
@@ -44,6 +95,13 @@ internal sealed class HierarchyLayout
 
     /// <summary>The types that have rows, in type tag order.</summary>
     public IReadOnlyList<HierarchyType> Types { get; }
+
+    /// <summary>Each class of the hierarchy that has rows, with the tag of the type a probe of it builds.</summary>
+    public IEnumerable<(string EntityType, byte Tag)> ProbedTypes =>
+        _model
+            .Subtypes.Where(subtype => subtype.ProbeTag is not null)
+            .Select(subtype => (subtype.EntityType, subtype.ProbeTag!.Value))
+            .Prepend((Map.EntityType, (byte)0));
 
     /// <summary>The ordinal of the discriminator, which is the number of root columns.</summary>
     public int DiscriminatorOrdinal => _model.DiscriminatorOrdinal;
@@ -65,9 +123,23 @@ internal sealed class HierarchyLayout
                 Map.Table.Display,
                 members
                     .Select(member => new ScopedMember(member.Member, member.FirstOrdinal))
-                    .ToList()
+                    .ToList(),
+                Map.EntityType
             )
         );
+
+    /// <summary>The identities of the classes a concrete type is: the root, its ancestors and itself.</summary>
+    private HashSet<string> ChainOf(HierarchyConcreteType type)
+    {
+        var chain = new HashSet<string> { Map.EntityIdentity };
+
+        foreach (var subtype in _model.Subtypes.Where(other => other.EntityType == type.EntityType))
+        {
+            chain.UnionWith(subtype.ChainIdentities);
+        }
+
+        return chain;
+    }
 
     private static IEnumerable<MemberEmission> DeclaredBy(
         HierarchySubtype subtype,
@@ -86,7 +158,8 @@ internal sealed class HierarchyLayout
 internal sealed class HierarchyType(
     HierarchyConcreteType model,
     EmittedEntity entity,
-    string reservedPrefix
+    string reservedPrefix,
+    HashSet<string> chain
 )
 {
     public byte Tag => model.Tag;
@@ -108,6 +181,10 @@ internal sealed class HierarchyType(
 
     /// <summary>The private method that does <paramref name="operation"/> for this type.</summary>
     public string Method(string operation) => $"{operation}Type{Tag}";
+
+    /// <summary>Whether a row of this type has the association: it or an ancestor declares it.</summary>
+    public bool Has<TWriter>(DeclaredAssociation<TWriter> association) =>
+        chain.Contains(association.DeclaringIdentity);
 
     /// <summary><paramref name="expression"/> of the root type, as this type.</summary>
     public string Cast(string expression) => $"({EntityType}){expression}";

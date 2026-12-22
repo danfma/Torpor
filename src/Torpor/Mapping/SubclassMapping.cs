@@ -60,4 +60,14 @@ public abstract class SubclassMapping<TSub>
     /// <returns>Modifiers for the collection.</returns>
     protected OneToManyMapping<TChild> OneToMany<TChild>(string field)
         where TChild : class => throw MappingIsCompiled.Error();
+
+    /// <summary>
+    /// Declares an element collection bag (ADR-0036) declared on <typeparamref name="TSub"/>. The
+    /// rows of its table are keyed by the identifier of the hierarchy and, when the root maps a
+    /// tenant, carry it.
+    /// </summary>
+    /// <typeparam name="TElement">The element type; must be non-nullable and shallowly immutable.</typeparam>
+    /// <param name="field">Field name, as a literal or constant; declared <c>IList&lt;TElement&gt;</c>.</param>
+    /// <returns>Modifiers for the element collection bag.</returns>
+    protected BagMapping<TElement> Bag<TElement>(string field) => throw MappingIsCompiled.Error();
 }

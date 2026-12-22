@@ -189,6 +189,7 @@ internal sealed class ElementBagReader
         );
     }
 
+    /// <summary>Checks the bags of a flat mapping or a hierarchy root, which owns its key.</summary>
     public void Validate(
         ClassDeclarationSyntax declaration,
         MappedTable? entityTable,
@@ -196,6 +197,38 @@ internal sealed class ElementBagReader
         MemberMap? ownerTenant,
         MemberMap? version,
         bool mutable,
+        IReadOnlyList<MemberMap> members,
+        IReadOnlyList<CollectionMap> collections
+    ) =>
+        Validate(
+            declaration,
+            entityTable,
+            new ElementBagOwner(
+                _entity.Name,
+                TypeDisplay.Readable(_entity),
+                idLeafCount,
+                ownerTenant?.Columns[0].ColumnName,
+                version is not null,
+                mutable
+            ),
+            members,
+            collections
+        );
+
+    /// <summary>
+    /// Checks the bags of a subclass mapping by what the mapping itself says; what they need of the
+    /// root is checked once the hierarchy is resolved (<see cref="ElementBagOwnerRules"/>).
+    /// </summary>
+    public void ValidateDeclared(
+        ClassDeclarationSyntax declaration,
+        IReadOnlyList<MemberMap> members,
+        IReadOnlyList<CollectionMap> collections
+    ) => Validate(declaration, entityTable: null, owner: null, members, collections);
+
+    private void Validate(
+        ClassDeclarationSyntax declaration,
+        MappedTable? entityTable,
+        ElementBagOwner? owner,
         IReadOnlyList<MemberMap> members,
         IReadOnlyList<CollectionMap> collections
     )
@@ -216,16 +249,7 @@ internal sealed class ElementBagReader
 
         foreach (var bag in _pending)
         {
-            ValidateBag(
-                bag,
-                declaration,
-                idLeafCount,
-                ownerTenant,
-                version,
-                mutable,
-                seenTables,
-                takenAccessors
-            );
+            ValidateBag(bag, declaration, owner, seenTables, takenAccessors);
         }
     }
 
@@ -549,22 +573,19 @@ internal sealed class ElementBagReader
     private void ValidateBag(
         PendingBag bag,
         ClassDeclarationSyntax declaration,
-        int idLeafCount,
-        MemberMap? ownerTenant,
-        MemberMap? version,
-        bool mutable,
+        ElementBagOwner? owner,
         List<(MappedTable Table, string Label)> seenTables,
         Dictionary<string, string> takenAccessors
     )
     {
         var hasError = bag.HasError;
 
-        if (ValidateKeyColumns(bag, idLeafCount))
+        if (ValidateKeyColumns(bag, owner))
         {
             hasError = true;
         }
 
-        var (effectiveTenant, tenantError) = ValidateTenantColumn(bag, ownerTenant);
+        var (effectiveTenant, tenantError) = ValidateTenantColumn(bag, owner);
 
         if (tenantError)
         {
@@ -586,12 +607,13 @@ internal sealed class ElementBagReader
             hasError = true;
         }
 
-        if (bag.ExplicitOptimisticLockTrue && (!mutable || version is null))
+        if (owner is not null)
         {
-            _report(
-                MappingDiagnostics.IneffectiveElementOptimisticLock,
-                bag.Call,
-                [_entity.Name, !mutable ? "immutable" : "unversioned", bag.FieldName]
+            ElementBagOwnerRules.OptimisticLock(
+                owner,
+                bag.FieldName,
+                bag.ExplicitOptimisticLockTrue,
+                ReportAt(bag)
             );
         }
 
@@ -616,14 +638,19 @@ internal sealed class ElementBagReader
                 bag.BatchSize,
                 bag.OptimisticLock,
                 SourceSpan.Of(bag.Call),
-                ProviderTypes.Contains(bag.ElementType)
+                ProviderTypes.Contains(bag.ElementType),
+                bag.TenantDeclared,
+                bag.ExplicitOptimisticLockTrue
             )
         );
 
         RecordFieldUse(bag);
     }
 
-    private bool ValidateKeyColumns(PendingBag bag, int idLeafCount)
+    private Action<DiagnosticDescriptor, string[]> ReportAt(PendingBag bag) =>
+        (descriptor, arguments) => _report(descriptor, bag.Call, arguments);
+
+    private bool ValidateKeyColumns(PendingBag bag, ElementBagOwner? owner)
     {
         if (bag.KeyColumns is not { } keys)
         {
@@ -632,19 +659,11 @@ internal sealed class ElementBagReader
 
         var hasError = false;
 
-        if (idLeafCount > 0 && keys.Count != idLeafCount)
+        if (
+            owner is not null
+            && !ElementBagOwnerRules.KeyColumnCount(owner, bag.FieldName, keys.Count, ReportAt(bag))
+        )
         {
-            _report(
-                MappingDiagnostics.KeyColumnCountMismatch,
-                bag.Call,
-                [
-                    bag.FieldName,
-                    keys.Count.ToString(CultureInfo.InvariantCulture),
-                    TypeDisplay.Readable(_entity),
-                    idLeafCount.ToString(CultureInfo.InvariantCulture),
-                ]
-            );
-
             hasError = true;
         }
 
@@ -658,25 +677,19 @@ internal sealed class ElementBagReader
 
     private (string? EffectiveTenant, bool HasError) ValidateTenantColumn(
         PendingBag bag,
-        MemberMap? ownerTenant
+        ElementBagOwner? owner
     )
     {
-        var hasError = false;
-
-        if (bag.TenantDeclared && ownerTenant is null)
-        {
-            _report(
-                MappingDiagnostics.InvalidElementBagTenantColumn,
-                bag.Call,
-                [bag.FieldName, $"owner '{_entity.Name}' has no TenantId(...) mapping"]
+        var hasError =
+            owner is not null
+            && !ElementBagOwnerRules.DeclaredTenant(
+                owner,
+                bag.FieldName,
+                bag.TenantDeclared,
+                ReportAt(bag)
             );
 
-            hasError = true;
-        }
-
-        var effectiveTenant = bag.TenantDeclared
-            ? bag.ExplicitTenantColumn
-            : ownerTenant?.Columns[0].ColumnName;
+        var effectiveTenant = bag.TenantDeclared ? bag.ExplicitTenantColumn : owner?.TenantColumn;
 
         if (effectiveTenant is null || bag.KeyColumns is not { } tenantKeys)
         {

@@ -49,6 +49,14 @@ internal static class ElementTableResolver
 
         for (var i = 0; i < results.Count; i++)
         {
+            if (results[i].Subclass is { } subclass)
+            {
+                foreach (var bag in subclass.ElementCollections)
+                {
+                    allBags.Add(new BagTableEntry(i, bag, subclass.EntityIdentity));
+                }
+            }
+
             if (results[i].Map is not { } map)
             {
                 continue;
@@ -208,6 +216,7 @@ internal static class ElementTableResolver
                 ? result with
                 {
                     Map = null,
+                    Subclass = null,
                     Diagnostics = EquatableArray.From(result.Diagnostics.Concat(diagnostics)),
                 }
                 : result;

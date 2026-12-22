@@ -75,6 +75,7 @@ internal sealed class HierarchyPersistenceEmitter
         );
 
         shape.WriteColumnDefinitionsField(columns);
+        Associations.WriteField();
         _code.Line();
         discriminator.WriteValues();
         _code.Line();
@@ -117,7 +118,15 @@ internal sealed class HierarchyPersistenceEmitter
     {
         var identity = new IdentityWriter(_code, _layout.Root, _contract);
         var version = new VersionLifecycleWriter(_code, _layout.Root, _contract);
-        var tenant = new TenantWriter(_code, _layout.Root, _contract, _layout.SupportsUpdateSlices);
+
+        var tenant = new TenantWriter(
+            _code,
+            _layout.Root,
+            _contract,
+            _layout.SupportsUpdateSlices,
+            Associations.WriteTenantDispatch
+        );
+
         var statements = new HierarchyStatementWriter(_code, _layout, _contract);
 
         tenant.WriteEnsureTenant();
@@ -151,8 +160,11 @@ internal sealed class HierarchyPersistenceEmitter
         var associations = Associations;
         var members = _layout.Members.Select(member => member.Writer).ToList();
 
-        associations.WriteAttachLoaders();
-        associations.WriteCascadeCollections();
+        var collections = _layout.Collections.Select(collection => collection.Writer).ToList();
+        var elements = _layout.ElementCollections.Select(element => element.Writer).ToList();
+
+        associations.WriteLoaderAttachment();
+        associations.WriteCascade();
         new HierarchySliceWriter(_code, _layout, _contract).Write();
         _code.Line();
 
@@ -161,7 +173,8 @@ internal sealed class HierarchyPersistenceEmitter
             _map,
             _contract,
             members,
-            [],
+            collections,
+            elements,
             constructors: _layout
                 .Types.Select(type => new ConstructorProbe(type.EntityName, type.Instantiate))
                 .ToList()
@@ -170,8 +183,18 @@ internal sealed class HierarchyPersistenceEmitter
         verification.WriteVerify();
         _code.Line();
         verification.WriteProbes();
+
+        foreach (var element in elements)
+        {
+            _code.Line();
+            element.WriteHelpers(_code);
+        }
+
+        associations.WriteTenantChecks();
         _code.Line();
         ConversionHelperWriter.Write(_code);
+        _code.Line();
+        WriteProbeInstance();
         _code.Line();
 
         AccessorsWriter.Write(
@@ -181,11 +204,40 @@ internal sealed class HierarchyPersistenceEmitter
                 type.Instantiate
             )),
             members,
-            [],
-            []
+            collections,
+            elements
         );
     }
 
-    /// <summary>A hierarchy has no associations yet (ADR-0034, Slice 5), so these are the empty forms.</summary>
-    private AssociationMembersWriter Associations => new(_code, _layout.Root, _contract, [], []);
+    private HierarchyAssociationWriter Associations => new(_code, _layout, _contract);
+
+    /// <summary>
+    /// A new instance of a type of the hierarchy for the startup probe of a reference to it
+    /// (ADR-0022, Decision 2): the first concrete type that is one.
+    /// </summary>
+    private void WriteProbeInstance()
+    {
+        _code.Open(
+            $"internal static TTarget {ProbeInstance}<TTarget>() where TTarget : {_map.EntityType}"
+        );
+
+        foreach (var (type, tag) in _layout.ProbedTypes)
+        {
+            _code.Open($"if (typeof(TTarget) == typeof({type}))");
+
+            _code.Line(
+                $"return (TTarget)({_map.EntityType}){AccessorsClass}.{_layout.Types[tag].Instantiate}();"
+            );
+
+            _code.Close();
+        }
+
+        _code.Line();
+
+        _code.Line(
+            $"throw new global::System.InvalidOperationException({GeneratedSyntax.Literal($"No type of {_map.EntityDisplayName} to probe.")});"
+        );
+
+        _code.Close();
+    }
 }

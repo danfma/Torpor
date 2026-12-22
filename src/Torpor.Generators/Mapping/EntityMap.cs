@@ -139,10 +139,6 @@ internal sealed record EntityMap(
     /// <summary>Whether the entity owns element collections (ADR-0036).</summary>
     public bool HasElementCollections => ElementCollections.Count > 0;
 
-    /// <summary>Whether the entity has anything the generated associations class describes: a reference or a collection (ADR-0017, ADR-0022, ADR-0036).</summary>
-    public bool HasAssociations =>
-        LoadableReferences.Any() || HasCollections || HasElementCollections;
-
     /// <summary>The references an association descriptor can name: a key-only member has none (ADR-0022, Decision 3).</summary>
     public IEnumerable<MemberMap> LoadableReferences =>
         References.Where(member => !member.Reference!.IsKeyOnly);

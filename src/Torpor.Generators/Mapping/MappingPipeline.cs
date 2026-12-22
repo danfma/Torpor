@@ -308,15 +308,26 @@ internal static class MappingPipeline
                     subtype.Mapping.MappingMetadataName + ".Columns.g.cs",
                     ColumnsEmitter.Emit(ColumnsTarget.Of(map, subtype))
                 );
+
+                AddAssociations(production, AssociationsTarget.Of(map, subtype));
             }
 
-            if (map.HasAssociations)
-            {
-                production.AddSource(
-                    map.MappingMetadataName + ".Associations.g.cs",
-                    AssociationsEmitter.Emit(map)
-                );
-            }
+            AddAssociations(production, AssociationsTarget.Of(map));
+        }
+    }
+
+    /// <summary>A class with no reference and no collection gets no associations file.</summary>
+    private static void AddAssociations(
+        SourceProductionContext production,
+        AssociationsTarget target
+    )
+    {
+        if (!target.IsEmpty)
+        {
+            production.AddSource(
+                target.MappingMetadataName + ".Associations.g.cs",
+                AssociationsEmitter.Emit(target)
+            );
         }
     }
 
