@@ -169,9 +169,11 @@ Property(dossier => dossier.Frame).AsJsonb(DocumentsJsonContext.Default.Geometry
     and bound as `jsonb` (no `EnableDynamicJson` or `EnableArrays` required).
   - Caveats: `WhenWritingDefault` omits default value-type values (`TORP0219`); .NET 7-digit
     fractional seconds round to PostgreSQL 6-digit microseconds on cast; `DateTime` expects UTC
-    (`Unspecified` is rejected by Npgsql for `timestamptz`); dirty rows with mismatched JSON types
-    propagate `22P02`; and B-tree indexes on `::timestamptz`, `::timestamp`, `::date`, and
-    `::interval` casts fail with `42P17` (use fixed-width UTC strings or an `IMMUTABLE` helper).
+    (in Npgsql 11 on a plain slim data source, `Unspecified` binds as `timestamp` without throwing
+    and is coerced via the session `TimeZone` GUC — prefer `DateTimeOffset`); dirty rows with
+    mismatched JSON types propagate `22P02` (and reject at `INSERT` if a cast expression index is
+    present); and B-tree indexes on `::timestamptz`, `::timestamp`, `::date`, and `::interval`
+    casts fail with `42P17` (use fixed-width UTC strings or an `IMMUTABLE` helper).
   - Native SQL holes continue to bind documents as `jsonb`:
 
 ```csharp

@@ -99,6 +99,17 @@ public sealed class JsonbCriteriaOrder
     }
 }
 
+public sealed class JsonbDirtyOrder
+{
+    public Guid Id { get; private set; }
+
+    public Guid Tenant { get; private set; }
+
+    public JsonbOrderPayload? Payload { get; set; }
+
+    private JsonbDirtyOrder() { }
+}
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(JsonbOrderPayload))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
@@ -116,5 +127,17 @@ public sealed class JsonbCriteriaOrderMapping : ClassMapping<JsonbCriteriaOrder>
             .AsJsonb(JsonbCriteriaJsonContext.Default.JsonbOrderPayload);
         Property(order => order.Meta)
             .AsJsonb(JsonbCriteriaJsonContext.Default.DictionaryStringString);
+    }
+}
+
+public sealed class JsonbDirtyOrderMapping : ClassMapping<JsonbDirtyOrder>
+{
+    public JsonbDirtyOrderMapping()
+    {
+        Table("jsonb_dirty_orders");
+        Id<Guid>("<Id>k__BackingField");
+        TenantId(order => order.Tenant);
+        Property(order => order.Payload)
+            .AsJsonb(JsonbCriteriaJsonContext.Default.JsonbOrderPayload);
     }
 }

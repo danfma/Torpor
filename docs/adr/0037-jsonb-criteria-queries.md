@@ -649,11 +649,11 @@ into the neutral AST). `PostgreSqlDialect` writes each cast keyword raw:
   PostgreSQL `time`, `timestamp`, and `timestamptz` store 6 digits (microseconds) and round on
   cast. `Eq` against a value with non-zero 100 ns ticks can therefore mismatch or collide after
   rounding; document this clearly and test it in Slice 4.
-- **`DateTime` `Kind` hazard:** Npgsql maps `DateTimeKind.Utc` to `timestamptz`, and
-  `Unspecified`/`Local` differently. Casting a `jsonb` string without an explicit offset to
-  `::timestamptz` depends on PostgreSQL's session `TimeZone` GUC (`DateTimeKind.Unspecified`
-  hazard), and Npgsql rejects binding `Unspecified` against `timestamptz`. Prefer
-  `DateTimeOffset`; see Open Question 6.
+- **`DateTime` `Kind` hazard:** Npgsql 11 on a plain slim data source maps `DateTimeKind.Utc` to
+  `timestamptz`, while `DateTimeKind.Unspecified` binds as `timestamp` (without throwing) and
+  PostgreSQL implicitly coerces it to `timestamptz` using the session `TimeZone` GUC — matching
+  under `UTC` and missing under `America/Sao_Paulo`. Prefer `DateTimeOffset` (see Open Question
+  6).
 - **`TimeSpan` dropped (`TORP0218`):** `System.Text.Json` formats `TimeSpan` using `"c"`
   (e.g., `"2.03:04:05"`), which PostgreSQL rejects in `::interval` with `22007`. Applications
   that query durations must use a custom ISO-8601 converter or native SQL.

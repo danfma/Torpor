@@ -41,6 +41,12 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
 
         CREATE INDEX IF NOT EXISTS ix_jco_attempts
             ON jsonb_criteria_orders (((payload->>'attempts')::integer));
+
+        CREATE TABLE IF NOT EXISTS jsonb_dirty_orders (
+            id uuid PRIMARY KEY,
+            tenant_id uuid NOT NULL,
+            payload jsonb NULL
+        );
         """;
 
     private static readonly ConditionalWeakTable<ScenarioDatabase, SchemaGate> SchemaGates = new();
@@ -191,22 +197,53 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
         await Assert.That(Joined(matchedTime)).IsEqualTo("ticks");
         await Assert.That(Joined(matchedDto)).IsEqualTo("ticks");
 
-        // Npgsql rejects DateTimeKind.Unspecified against timestamptz.
+        // In Npgsql 11 on a plain slim data source, DateTimeKind.Unspecified binds as `timestamp`
+        // (without throwing) and PostgreSQL implicitly coerces it to `timestamptz` using the
+        // session TimeZone GUC — matching under UTC and missing under a non-UTC TimeZone.
         var unspecified = DateTime.SpecifyKind(
-            new DateTime(2026, 5, 1, 8, 0, 0),
+            new DateTime(2026, 5, 1, 8, 0, 0).AddTicks(1_234_570),
             DateTimeKind.Unspecified
         );
 
-        await Assert
-            .That(async () =>
-                await ListAsync(
-                    session
-                        .Query<JsonbCriteriaOrder>()
-                        .Where(JsonbCriteriaOrderColumns.Payload.HappenedAt.Eq(unspecified)),
-                    api
-                )
-            )
-            .Throws<ArgumentException>();
+        await using var utcConn = await database.DataSource.OpenConnectionAsync();
+        await using (var utcTx = await utcConn.BeginTransactionAsync())
+        {
+            await ExecuteOnAsync(utcConn, "SET LOCAL TimeZone = 'UTC';", utcTx);
+            await using var utcSession = Factory()
+                .WithOptions()
+                .Connection(utcConn)
+                .Transaction(utcTx)
+                .Tenant(TenantIdentifier.From(tenant))
+                .OpenSession();
+
+            var underUtc = await ListAsync(
+                utcSession
+                    .Query<JsonbCriteriaOrder>()
+                    .Where(JsonbCriteriaOrderColumns.Payload.HappenedAt.Eq(unspecified)),
+                api
+            );
+            await Assert.That(Joined(underUtc)).IsEqualTo("ticks");
+        }
+
+        await using var offsetConn = await database.DataSource.OpenConnectionAsync();
+        await using (var offsetTx = await offsetConn.BeginTransactionAsync())
+        {
+            await ExecuteOnAsync(offsetConn, "SET LOCAL TimeZone = 'America/Sao_Paulo';", offsetTx);
+            await using var offsetSession = Factory()
+                .WithOptions()
+                .Connection(offsetConn)
+                .Transaction(offsetTx)
+                .Tenant(TenantIdentifier.From(tenant))
+                .OpenSession();
+
+            var underOffset = await ListAsync(
+                offsetSession
+                    .Query<JsonbCriteriaOrder>()
+                    .Where(JsonbCriteriaOrderColumns.Payload.HappenedAt.Eq(unspecified)),
+                api
+            );
+            await Assert.That(underOffset).IsEmpty();
+        }
     }
 
     [Test]
@@ -217,6 +254,7 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
         await EnsureSchemaAsync();
 
         var tenant = Guid.NewGuid();
+        var dirtyTenant = Guid.NewGuid();
         var sqlNullId = Guid.NewGuid();
         var jsonNullParentId = Guid.NewGuid();
         var missingLeafId = Guid.NewGuid();
@@ -234,7 +272,7 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
             """{"customer":{"tier":null}}"""
         );
         await InsertRawAsync(presentId, tenant, "present", """{"customer":{"tier":"gold"}}""");
-        await InsertRawAsync(scalarStringId, tenant, "dirty-scalar", "\"gold\"");
+        await InsertRawAsync(scalarStringId, dirtyTenant, "dirty-scalar", "\"gold\"");
 
         await using var session = Factory().OpenSession(TenantIdentifier.From(tenant));
 
@@ -247,7 +285,7 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
 
         await Assert
             .That(Joined(nulls))
-            .IsEqualTo("dirty-scalar,json-null-leaf,json-null-parent,missing-leaf,sql-null");
+            .IsEqualTo("json-null-leaf,json-null-parent,missing-leaf,sql-null");
 
         var hasTierKey = await ListAsync(
             session
@@ -269,17 +307,19 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
 
         await Assert
             .That(Joined(allEmpty))
-            .IsEqualTo("dirty-scalar,json-null-leaf,json-null-parent,missing-leaf,present");
+            .IsEqualTo("json-null-leaf,json-null-parent,missing-leaf,present");
 
-        // Dirty-row PostgreSQL `?` also matches a JSON string scalar equal to the key.
-        var scalarMatch = await ListAsync(
-            session
+        // Dirty-row PostgreSQL `?` also matches a JSON string scalar equal to the key. Use Count
+        // so hydration does not try to deserialize the dirty scalar string into JsonbOrderPayload.
+        await using var dirtySession = Factory().OpenSession(TenantIdentifier.From(dirtyTenant));
+        var scalarMatchCount = await CountAsync(
+            dirtySession
                 .Query<JsonbCriteriaOrder>()
                 .Where(JsonbCriteriaOrderColumns.Payload.HasKey("gold")),
             api
         );
 
-        await Assert.That(Joined(scalarMatch)).IsEqualTo("dirty-scalar");
+        await Assert.That(scalarMatchCount).IsEqualTo(1L);
     }
 
     [Test]
@@ -290,7 +330,9 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
         await EnsureSchemaAsync();
 
         var tenant = Guid.NewGuid();
-        await InsertRawAsync(Guid.NewGuid(), tenant, "dirty", """{"attempts":"abc"}""");
+        // Use a table without the `::integer` expression index so PostgreSQL lets the dirty row be
+        // inserted and raises 22P02 at query time instead of INSERT time.
+        await InsertDirtyAsync(Guid.NewGuid(), tenant, """{"attempts":"abc"}""");
 
         await using var session = Factory().OpenSession(TenantIdentifier.From(tenant));
 
@@ -298,8 +340,8 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
             .That(async () =>
                 await ListAsync(
                     session
-                        .Query<JsonbCriteriaOrder>()
-                        .Where(JsonbCriteriaOrderColumns.Payload.Attempts.Gt(3)),
+                        .Query<JsonbDirtyOrder>()
+                        .Where(JsonbDirtyOrderColumns.Payload.Attempts.Gt(3)),
                     api
                 )
             )
@@ -643,14 +685,40 @@ public abstract class JsonbCriteriaScenarios(ScenarioDatabase database)
     private static string Ordered(IEnumerable<JsonbCriteriaOrder> rows) =>
         string.Join(",", rows.Select(o => o.Code));
 
-    private static async ValueTask<IList<JsonbCriteriaOrder>> ListAsync(
-        ICriteria<JsonbCriteriaOrder> query,
-        SessionApi api
-    ) => api == SessionApi.Sync ? query.List() : await query.ListAsync();
-
-    private static async Task ExecuteOnAsync(NpgsqlConnection connection, string sql)
+    private async Task InsertDirtyAsync(Guid id, Guid tenant, string payloadJson)
     {
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var command = database.DataSource.CreateCommand(
+            "INSERT INTO jsonb_dirty_orders (id, tenant_id, payload) VALUES ($1, $2, $3)"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenant });
+        command.Parameters.Add(
+            new NpgsqlParameter<string> { TypedValue = payloadJson, DataTypeName = "jsonb" }
+        );
+
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async ValueTask<IList<TEntity>> ListAsync<TEntity>(
+        ICriteria<TEntity> query,
+        SessionApi api
+    )
+        where TEntity : class => api == SessionApi.Sync ? query.List() : await query.ListAsync();
+
+    private static async ValueTask<long> CountAsync<TEntity>(
+        ICriteria<TEntity> query,
+        SessionApi api
+    )
+        where TEntity : class => api == SessionApi.Sync ? query.Count() : await query.CountAsync();
+
+    private static async Task ExecuteOnAsync(
+        NpgsqlConnection connection,
+        string sql,
+        NpgsqlTransaction? transaction = null
+    )
+    {
+        await using var cmd = new NpgsqlCommand(sql, connection, transaction);
         await cmd.ExecuteNonQueryAsync();
     }
 
