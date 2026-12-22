@@ -111,31 +111,31 @@ internal class DiscriminatorValues<T> : DiscriminatorValues
 /// <summary>The labels of a native enum discriminator, bound with the database type.</summary>
 internal sealed class NativeEnumValues : DiscriminatorValues<string>
 {
-    private readonly string _databaseType;
+    private readonly DatabaseTypeName _databaseType;
+    private readonly string _databaseTypeText;
 
-    private NativeEnumValues(string databaseType, string[] labels)
-        : base(labels) => _databaseType = databaseType;
+    private NativeEnumValues(DatabaseTypeName databaseType, string[] labels)
+        : base(labels)
+    {
+        _databaseType = databaseType;
+        _databaseTypeText = databaseType.ToString();
+    }
 
-    public override DatabaseTypeName? DatabaseType => DatabaseTypeName.From(_databaseType);
+    public override DatabaseTypeName? DatabaseType => _databaseType;
 
     public static NativeEnumValues From(string databaseType, string[] labels) =>
-        new(databaseType, Sorted(labels));
+        new(DatabaseTypeName.From(databaseType), Sorted(labels));
 
     public override void Bind(ParameterSink sink)
     {
         foreach (var label in Values)
         {
-            sink.AddWithDatabaseType(label, _databaseType);
+            sink.AddWithDatabaseType(label, _databaseTypeText);
         }
     }
 
     public override bool SameValues(DiscriminatorValues other) =>
-        base.SameValues(other)
-        && string.Equals(
-            _databaseType,
-            ((NativeEnumValues)other)._databaseType,
-            StringComparison.Ordinal
-        );
+        base.SameValues(other) && _databaseType == ((NativeEnumValues)other)._databaseType;
 
     public override int Hash() => HashCode.Combine(base.Hash(), _databaseType);
 }

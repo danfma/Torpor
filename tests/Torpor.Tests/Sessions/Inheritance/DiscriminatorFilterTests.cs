@@ -28,6 +28,7 @@ public sealed class DiscriminatorFilterTests
             static () => DiscriminatorFilter.Of("card", null!),
             static () => DiscriminatorFilter.NativeEnum(" ", "card"),
             static () => DiscriminatorFilter.NativeEnum("billing.kind"),
+            static () => DiscriminatorFilter.NativeEnum("a.billing.kind", "card"),
         ];
 
         foreach (var factory in refused)

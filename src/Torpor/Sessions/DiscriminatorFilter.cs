@@ -60,7 +60,7 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>
     /// <param name="labels">The stored labels; at least one, without nulls or duplicates.</param>
     /// <returns>The filter.</returns>
     /// <exception cref="ArgumentException">
-    /// A blank type name, no label, a null label or a duplicate.
+    /// A blank or malformed type name, no label, a null label or a duplicate.
     /// </exception>
     public static DiscriminatorFilter NativeEnum(string databaseType, params string[] labels)
     {
