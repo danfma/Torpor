@@ -37,7 +37,15 @@ internal static class ContextPipeline
         IncrementalGeneratorInitializationContext context,
         IncrementalValuesProvider<MappingResult> mappings
     ) =>
-        Register(context, mappings, new QueryKinds([new SignatureQueryKind(), new SqlQueryKind()]));
+        Register(
+            context,
+            mappings,
+            new QueryKinds([
+                new AmbiguousLanguageKind(),
+                new SignatureQueryKind(),
+                new SqlQueryKind(),
+            ])
+        );
 
     public static void Register(
         IncrementalGeneratorInitializationContext context,
