@@ -1136,9 +1136,9 @@ Info, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
 
 > `'{0}' cannot have nested JSON path descriptors inferred because {1}; use HasKey, Contains, or ContainsJson`
 
-**Cause.** A custom `JsonConverter`, `JsonConverterFactory`, or `ReferenceHandler.Preserve` wraps
-or replaces the JSON wire shape in a way the generator cannot infer statically. This diagnostic
-is non-blocking (`NonBlockingTag`).
+**Cause.** A custom `JsonConverter`, a custom `JsonConverterAttribute` subclass, a
+`JsonConverterFactory`, or `ReferenceHandler.Preserve` wraps or replaces the JSON wire shape in a
+way the generator cannot infer statically. This diagnostic is non-blocking (`NonBlockingTag`).
 
 **Fix.** Query through `HasKey`, `Contains`, or `ContainsJson`, or use a recognized
 `JsonStringEnumConverter` without a custom naming-policy argument.

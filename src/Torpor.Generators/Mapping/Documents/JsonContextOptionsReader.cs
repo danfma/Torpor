@@ -295,7 +295,11 @@ internal static class JsonContextOptionsReader
                 && JsonNamingPolicyTransform.TryFromInt(naming, out var parsed)
             )
             {
-                _propertyNamingPolicy = parsed;
+                if (parsed != JsonKnownNamingPolicyKind.Unspecified)
+                {
+                    _propertyNamingPolicy = parsed;
+                }
+
                 return;
             }
 

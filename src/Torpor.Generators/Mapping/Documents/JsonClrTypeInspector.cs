@@ -85,10 +85,12 @@ internal static class JsonClrTypeInspector
                         IncludeAttribute
                     );
 
+                    var getter = EffectiveGetter(property);
+
                     var getterAccessible =
-                        property.GetMethod is not null
+                        getter is not null
                         && (
-                            property.GetMethod.DeclaredAccessibility == Accessibility.Public
+                            getter.DeclaredAccessibility == Accessibility.Public
                             || (
                                 property.DeclaredAccessibility == Accessibility.Public && hasInclude
                             )
@@ -101,10 +103,12 @@ internal static class JsonClrTypeInspector
 
                     if (options.IgnoreReadOnlyProperties)
                     {
+                        var setter = EffectiveSetter(property);
+
                         var setterAccessible =
-                            property.SetMethod is not null
+                            setter is not null
                             && (
-                                property.SetMethod.DeclaredAccessibility == Accessibility.Public
+                                setter.DeclaredAccessibility == Accessibility.Public
                                 || (
                                     property.DeclaredAccessibility == Accessibility.Public
                                     && hasInclude
@@ -504,6 +508,32 @@ internal static class JsonClrTypeInspector
                 && attributeClass.Name == name
                 && attributeClass.ContainingNamespace?.ToDisplayString() == ns
             );
+
+    private static IMethodSymbol? EffectiveGetter(IPropertySymbol property)
+    {
+        for (var current = property; current is not null; current = current.OverriddenProperty)
+        {
+            if (current.GetMethod is { } getter)
+            {
+                return getter;
+            }
+        }
+
+        return null;
+    }
+
+    private static IMethodSymbol? EffectiveSetter(IPropertySymbol property)
+    {
+        for (var current = property; current is not null; current = current.OverriddenProperty)
+        {
+            if (current.SetMethod is { } setter)
+            {
+                return setter;
+            }
+        }
+
+        return null;
+    }
 
     private static IEnumerable<AttributeData> AttributesOf(ISymbol symbol)
     {

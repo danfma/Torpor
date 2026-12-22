@@ -1152,12 +1152,20 @@ public sealed class JsonbCriteriaGeneratorTests
 
             public sealed class Doc { public string FirstName { get; set; } = ""; }
             public sealed class WebItem { private Guid _id; private Doc _doc = new(); }
+            public sealed class WebUnspecifiedItem { private Guid _id; private Doc _doc = new(); }
             public sealed class OverrideItem { private Guid _id; private Doc _doc = new(); }
             public sealed class InvalidItem { private Guid _id; private Doc _doc = new(); }
 
             [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
             [JsonSerializable(typeof(Doc))]
             public sealed partial class WebCtx : JsonSerializerContext;
+
+            [JsonSourceGenerationOptions(
+                JsonSerializerDefaults.Web,
+                PropertyNamingPolicy = JsonKnownNamingPolicy.Unspecified
+            )]
+            [JsonSerializable(typeof(Doc))]
+            public sealed partial class WebUnspecifiedCtx : JsonSerializerContext;
 
             [JsonSourceGenerationOptions(
                 JsonSerializerDefaults.Web,
@@ -1177,6 +1185,16 @@ public sealed class JsonbCriteriaGeneratorTests
                     Table("web_items");
                     Id<Guid>("_id");
                     Field<Doc>("_doc").AsJsonb(WebCtx.Default.Doc);
+                }
+            }
+
+            public sealed class WebUnspecifiedItemMapping : ClassMapping<WebUnspecifiedItem>
+            {
+                public WebUnspecifiedItemMapping()
+                {
+                    Table("web_unspecified_items");
+                    Id<Guid>("_id");
+                    Field<Doc>("_doc").AsJsonb(WebUnspecifiedCtx.Default.Doc);
                 }
             }
 
@@ -1204,12 +1222,16 @@ public sealed class JsonbCriteriaGeneratorTests
         var (run, _) = RunSingle(
             source,
             ContextStub("Shop", "WebCtx", ("Doc", "Doc")),
+            ContextStub("Shop", "WebUnspecifiedCtx", ("Doc", "Doc")),
             ContextStub("Shop", "OverrideCtx", ("Doc", "Doc")),
             ContextStub("Shop", "InvalidCtx", ("Doc", "Doc"))
         );
 
         await Assert
             .That(ColumnsOf(run, "WebItemMapping.Columns.g.cs"))
+            .Contains("[\"firstName\"]");
+        await Assert
+            .That(ColumnsOf(run, "WebUnspecifiedItemMapping.Columns.g.cs"))
             .Contains("[\"firstName\"]");
         await Assert
             .That(ColumnsOf(run, "OverrideItemMapping.Columns.g.cs"))
@@ -1609,8 +1631,16 @@ public sealed class JsonbCriteriaGeneratorTests
 
             namespace Shop;
 
-            public sealed class Doc
+            public class BaseDoc
             {
+                public virtual string InheritedSetter { get; set; } = "";
+                public virtual string InheritedGetter { get; set; } = "";
+            }
+
+            public sealed class Doc : BaseDoc
+            {
+                public override string InheritedSetter { get => base.InheritedSetter; }
+                public override string InheritedGetter { set => base.InheritedGetter = value; }
                 public string Writable { get; set; } = "";
                 public string InitOnly { get; init; } = "";
                 public string Computed => Writable;
@@ -1649,6 +1679,8 @@ public sealed class JsonbCriteriaGeneratorTests
 
         var columns = ColumnsOf(run, "ItemMapping.Columns.g.cs");
 
+        await Assert.That(columns).Contains("InheritedSetter");
+        await Assert.That(columns).Contains("InheritedGetter");
         await Assert.That(columns).Contains("Writable");
         await Assert.That(columns).Contains("InitOnly");
         await Assert.That(columns).Contains("IncludedPrivateSetter");
