@@ -108,6 +108,97 @@ public abstract partial class NpgsqlScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task CriterionOperatorsSendTheStatementAndParametersOfRestrictions(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var draft = NewOrder(Guid.NewGuid());
+        var placed = NewOrder(Guid.NewGuid());
+        var annotated = NewOrder(Guid.NewGuid());
+        placed.Place(DateTimeOffset.UtcNow);
+        annotated.Annotate("fragile");
+
+        await using (var seed = scenario.Factory.OpenSession())
+        {
+            seed.Add(draft);
+            seed.Add(placed);
+            seed.Add(annotated);
+            await seed.Flush(api);
+        }
+
+        try
+        {
+            var seeded = OrderColumns.Id.In(draft.Id, placed.Id, annotated.Id);
+            var isDraft = OrderColumns.Status.Eq(OrderStatus.Draft);
+            var isPlaced = OrderColumns.Status.Eq(OrderStatus.Placed);
+            var unannotated = OrderColumns.Notes.IsNull();
+
+            var operators = seeded && (isPlaced || !unannotated) & (isDraft | isPlaced);
+
+            var restrictions = Restrictions.And(
+                seeded,
+                Restrictions.And(
+                    Restrictions.Or(isPlaced, Restrictions.Not(unannotated)),
+                    Restrictions.Or(isDraft, isPlaced)
+                )
+            );
+
+            await using var session = scenario.Factory.OpenSession();
+            await using var stateless = scenario.Factory.OpenStatelessSession();
+
+            foreach (var root in new[] { session.Query<Order>(), stateless.Query<Order>() })
+            {
+                var expected = await Sent(scenario, root.Where(restrictions), api);
+                var actual = await Sent(scenario, root.Where(operators), api);
+
+                await Assert.That(actual.Statement).IsEqualTo(expected.Statement);
+                await Assert.That(actual.Parameters).IsEqualTo(expected.Parameters);
+                await Assert.That(actual.Ids).IsEqualTo(expected.Ids);
+
+                await Assert
+                    .That(actual.Ids)
+                    .IsEqualTo(
+                        string.Join(",", new[] { placed.Id.Value, annotated.Id.Value }.Order())
+                    );
+            }
+        }
+        finally
+        {
+            await scenario.Orders.DeleteAsync(draft.Id.Value);
+            await scenario.Orders.DeleteAsync(placed.Id.Value);
+            await scenario.Orders.DeleteAsync(annotated.Id.Value);
+        }
+    }
+
+    /// <summary>Lists the orders and returns what that one query sent and read.</summary>
+    private static async Task<(string Statement, string Parameters, string Ids)> Sent(
+        NpgsqlScenario scenario,
+        ICriteria<Order> query,
+        SessionApi api
+    )
+    {
+        var statements = scenario.Statements.Length;
+        var parameters = scenario.Binder.Parameters.Count;
+        var rows = api == SessionApi.Sync ? query.List() : await query.ListAsync();
+
+        return (
+            scenario.Statements[statements..].Trim(),
+            string.Join(
+                " | ",
+                scenario
+                    .Binder.Parameters.Skip(parameters)
+                    .Select(parameter =>
+                        parameter.Value is Array array
+                            ? string.Join(",", array.Cast<object>())
+                            : $"{parameter.Value}"
+                    )
+            ),
+            string.Join(",", rows.Select(order => order.Id.Value).Order())
+        );
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task CriteriaTakeZeroAndCountFlushMembershipOnlyCascades(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(_database);
