@@ -9,8 +9,9 @@ namespace Torpor.Sessions.Schema;
 /// <summary>
 /// Gives the expected tables the primary keys, foreign keys and indexes the mappings imply
 /// (ADR-0040, Decision 4). It only describes: what a script cannot write is left out here and is
-/// refused where the script is written. Join tables and class hierarchies are not described yet:
-/// the models of subclasses are skipped.
+/// refused where the script is written. Join tables are not described yet. Of a class hierarchy,
+/// the root gets its primary key, foreign keys and indexes, and only the models of the subclasses
+/// are skipped.
 /// </summary>
 internal sealed class ImpliedKeysAndIndexes
 {
@@ -91,6 +92,8 @@ internal sealed class ImpliedKeysAndIndexes
         EntityShape target
     )
     {
+        // Left out unrecorded. Refusing it (ADR-0040, Decision 6, "tenant-owned owner, key-owning
+        // collection, global child") is slice 2's, which has the model record the conflict.
         if (target.IsTenantScoped && tenant is null)
         {
             return;

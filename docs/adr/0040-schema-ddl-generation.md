@@ -215,9 +215,8 @@ ordinary key column, and nothing is added for it.
   digits of the FNV-1a hash of the **whole** stem, then the suffix. Example:
   `regional_distribution_storage_bins_tenant_id_regi_2146247b_fkey` (columns `tenant_id`,
   `regional_warehouse_id`).
-- This is today's `EnumConstraintName` rule with the suffix as a parameter
-  (`src/Torpor.Generators/Mapping/Enums/EnumConstraintName.cs:21-35`). It and `StableHash` move to
-  `src/Shared`, which both projects already compile.
+- This is the `EnumConstraintName` rule of ADR-0021 with the suffix as a parameter. It is in
+  `src/Shared/DerivedIdentifier.cs`, with `StableHash` beside it, and both projects compile it.
 
 ### 6. Refusals: loud, complete, never a guess
 
@@ -353,9 +352,17 @@ if (args is ["schema"])
      key. Slice 2 refuses it; the model does not yet record it.
    - For both refusals slice 2 has `ImpliedKeysAndIndexes` record the conflict in the model, as data,
      and `Torpor.Sql.Schema` writes the message.
-   - Subclass models are skipped. Today `CompiledCatalog.Compile` refuses a reference or a collection
-     that names a subtype. When that is allowed (#93), the edge gets no foreign key and no index
-     until slice 3 resolves it to the root's table.
+   - The root of a class hierarchy gets its primary key, foreign keys and indexes; only the subclass
+     models are skipped. Today `CompiledCatalog.Compile` refuses a reference or a collection that
+     names a subtype. When that is allowed (#93), the edge gets no foreign key and no index until
+     slice 3 resolves it to the root's table.
+   - What the model still lacks for slice 2:
+     - a column that two entities of a shared table define differently is dropped: the first one
+       wins, and the disagreement is not recorded;
+     - columns are in the order of the catalog slots (`CompiledCatalog.cs:154-176`), not in the
+       ordinal entity order of Decision 7;
+     - the generated version column (`xmin`) and the root of a hierarchy are not marked;
+     - the column count of a many-to-one is not compared with that of its target's key.
 2. **The script.** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7 below.
    A class hierarchy is refused.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype

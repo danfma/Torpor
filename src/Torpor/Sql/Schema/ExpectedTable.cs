@@ -49,6 +49,8 @@ internal sealed class ExpectedTable(TableName table, string entity)
     /// <param name="columns">The columns, in key order.</param>
     public void ClaimPrimaryKey(string entity, KeyColumns columns)
     {
+        // The other key is dropped unrecorded. Refusing it (ADR-0040, Decision 6, "another key") is
+        // slice 2's, which has the model record the disagreement.
         if (_keyOwner is not null && string.CompareOrdinal(_keyOwner, entity) <= 0)
         {
             return;
@@ -111,7 +113,7 @@ internal sealed class ExpectedTable(TableName table, string entity)
 
     private string NameOf(KeyColumns columns, string suffix)
     {
-        string[] parts = [Table.Name, .. columns.Names];
+        var parts = (string[])[Table.Name, .. columns.Names];
 
         return DerivedIdentifier.For(string.Join('_', parts), suffix);
     }

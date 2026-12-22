@@ -1,23 +1,14 @@
-using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using Torpor.Mapping;
-using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sql;
-using Torpor.Sql.Dialects;
-using Torpor.Sql.Providers;
-using Torpor.Sql.Schema;
-using Torpor.Tests.Sessions.SchemaModelFixtures;
-using Torpor.Tests.Sql.Providers;
-using TUnit.Assertions.Enums;
+using static Torpor.Tests.Sessions.SchemaModelFixtures.DeclaredSchema;
 
 namespace Torpor.Tests.Sessions;
 
 /// <summary>
-/// The keys, foreign keys and indexes of the expected tables (ADR-0040, Decision 4), over
-/// hand-declared mappings. Each test names its own entity types.
+/// The keys, foreign keys and indexes of the expected tables of entities (ADR-0040, Decision 4) and
+/// their names (Decision 5), over hand-declared mappings. Each test names its own entity types.
 /// </summary>
 public sealed class SchemaModelTests
 {
@@ -72,128 +63,6 @@ public sealed class SchemaModelTests
             "picks",
             "pk picks_pkey (id)",
             "fk picks_bin_warehouse_bin_code_fkey (bin_warehouse, bin_code) -> bins (warehouse_id, code)"
-        );
-    }
-
-    [Test]
-    public async Task AKeyOwningCollectionGivesItsChildAForeignKeyAndAnIndex()
-    {
-        Declare<Crate>(
-            "crates",
-            ["id", "tenant_id"],
-            tenant: "tenant_id",
-            associations: Collections(Collection<Crate, Slot>("crate_id", ownsKey: true))
-        );
-
-        Declare<Slot>("slots", ["id", "org_id"], tenant: "org_id");
-
-        var catalog = Compile(Register<Crate>, Register<Slot>);
-
-        await Matches(
-            catalog,
-            "slots",
-            "pk slots_pkey (org_id, id)",
-            "fk slots_org_id_crate_id_fkey (org_id, crate_id) -> crates (tenant_id, id)",
-            "ix slots_org_id_crate_id_idx (org_id, crate_id)"
-        );
-
-        await Matches(catalog, "crates", "pk crates_pkey (tenant_id, id)");
-    }
-
-    [Test]
-    public async Task AnInverseCollectionAddsOnlyTheIndexOfTheForeignKeyOfItsChild()
-    {
-        Declare<Invoice>(
-            "invoices",
-            associations: Collections(Collection<Invoice, Charge>("invoice_id", ownsKey: false))
-        );
-
-        Declare<Charge>(
-            "charges",
-            ["id", "invoice_id"],
-            associations: References<Invoice>("invoice_id")
-        );
-
-        var catalog = Compile(Register<Invoice>, Register<Charge>);
-
-        await Matches(
-            catalog,
-            "charges",
-            "pk charges_pkey (id)",
-            "fk charges_invoice_id_fkey (invoice_id) -> invoices (id)",
-            "ix charges_invoice_id_idx (invoice_id)"
-        );
-    }
-
-    [Test]
-    public async Task AKeyOwningCollectionOfAGlobalChildOfATenantOwnerHasNoForeignKey()
-    {
-        Declare<Silo>(
-            "silos",
-            ["id", "tenant_id"],
-            tenant: "tenant_id",
-            associations: Collections(Collection<Silo, Grain>("silo_id", ownsKey: true))
-        );
-
-        Declare<Grain>("grains");
-
-        var catalog = Compile(Register<Silo>, Register<Grain>);
-
-        await Matches(catalog, "grains", "pk grains_pkey (id)", "ix grains_silo_id_idx (silo_id)");
-    }
-
-    [Test]
-    public async Task AnElementTableOfATenantOwnerHasNoPrimaryKey()
-    {
-        Declare<Album>(
-            "albums",
-            ["id", "tenant_id"],
-            tenant: "tenant_id",
-            associations: Elements<Album>("album_tags", "album_id")
-        );
-
-        var catalog = Compile(Register<Album>);
-
-        await Matches(
-            catalog,
-            "album_tags",
-            "fk album_tags_tenant_id_album_id_fkey (tenant_id, album_id) -> albums (tenant_id, id)",
-            "ix album_tags_tenant_id_album_id_idx (tenant_id, album_id)"
-        );
-    }
-
-    [Test]
-    public async Task AnElementTableReferencesItsOwnerWithItsOwnTenantColumn()
-    {
-        Declare<Atlas>(
-            "atlases",
-            ["id", "tenant_id"],
-            tenant: "tenant_id",
-            associations: Elements<Atlas>("atlas_tags", "atlas_id", tenantColumn: "org_id")
-        );
-
-        var catalog = Compile(Register<Atlas>);
-
-        await Matches(
-            catalog,
-            "atlas_tags",
-            "fk atlas_tags_org_id_atlas_id_fkey (org_id, atlas_id) -> atlases (tenant_id, id)",
-            "ix atlas_tags_org_id_atlas_id_idx (org_id, atlas_id)"
-        );
-    }
-
-    [Test]
-    public async Task AnElementTableOfAGlobalOwnerHasNoTenant()
-    {
-        Declare<Film>("films", associations: Elements<Film>("film_tags", "film_id"));
-
-        var catalog = Compile(Register<Film>);
-
-        await Matches(
-            catalog,
-            "film_tags",
-            "fk film_tags_film_id_fkey (film_id) -> films (id)",
-            "ix film_tags_film_id_idx (film_id)"
         );
     }
 
@@ -297,115 +166,96 @@ public sealed class SchemaModelTests
         );
     }
 
-    private static async Task Matches(
-        CompiledCatalog catalog,
-        string table,
-        params string[] expected
-    )
+    [Test]
+    public async Task ConstraintNamesLeaveOutTheSchemaOfTheirTable()
     {
-        var found = catalog.ExpectedTables().Single(candidate => candidate.Table.Name == table);
-
-        await Assert.That(Described(found)).IsEquivalentTo(expected, CollectionOrdering.Matching);
-    }
-
-    private static List<string> Described(ExpectedTable table)
-    {
-        var lines = new List<string>();
-
-        if (table.PrimaryKey is { } key)
-        {
-            lines.Add($"pk {key.Name} ({Listed(key.Columns)})");
-        }
-
-        lines.AddRange(
-            table.ForeignKeys.Select(foreign =>
-                $"fk {foreign.Name} ({Listed(foreign.Columns)}) -> {foreign.Target} ({Listed(foreign.TargetColumns)})"
+        Declare<Ledger>(
+            "ledgers",
+            schema: "sales",
+            associations: EntityAssociations.Create(
+                [],
+                [Collection<Ledger, Entry>("ledger_id", ownsKey: false)],
+                [Element<Ledger>(TableName.From("sales", "ledger_tags"), "ledger_id")]
             )
         );
 
-        lines.AddRange(table.Indexes.Select(index => $"ix {index.Name} ({Listed(index.Columns)})"));
+        Declare<Entry>(
+            "entries",
+            ["id", "ledger_id"],
+            schema: "sales",
+            associations: References<Ledger>("ledger_id")
+        );
 
-        return lines;
-    }
+        var catalog = Compile(Register<Ledger>, Register<Entry>);
 
-    private static string Listed(KeyColumns columns) => string.Join(", ", columns.Names.ToArray());
+        await Matches(catalog, "ledgers", "pk ledgers_pkey (id)");
 
-    private static void Declare<TEntity>(
-        string table,
-        string[]? columns = null,
-        string[]? key = null,
-        string? tenant = null,
-        EntityAssociations? associations = null
-    )
-    {
-        Declared<TEntity>.Table = table;
-        Declared<TEntity>.Columns = columns ?? ["id"];
-        Declared<TEntity>.Key = key ?? ["id"];
-        Declared<TEntity>.Tenant = tenant;
-        Declared<TEntity>.Associations = associations ?? EntityAssociations.None;
-    }
-
-    private static void Register<TEntity>(MappingCatalog catalog)
-        where TEntity : class, new() =>
-        catalog.Add<DeclaredPersistence<TEntity>, TEntity, int, DeclaredSnapshot>();
-
-    private static CompiledCatalog Compile(params Action<MappingCatalog>[] registrations)
-    {
-        var catalog = new MappingCatalog();
-
-        foreach (var register in registrations)
-        {
-            register(catalog);
-        }
-
-        return CompiledCatalog.Compile(
+        await Matches(
             catalog,
-            new DatabaseProvider(PostgreSqlDialect.Instance, new NoopBinder(), new NoopDataSource())
+            "entries",
+            "pk entries_pkey (id)",
+            "fk entries_ledger_id_fkey (ledger_id) -> sales.ledgers (id)",
+            "ix entries_ledger_id_idx (ledger_id)"
+        );
+
+        await Matches(
+            catalog,
+            "ledger_tags",
+            "fk ledger_tags_ledger_id_fkey (ledger_id) -> sales.ledgers (id)",
+            "ix ledger_tags_ledger_id_idx (ledger_id)"
         );
     }
 
-    private static EntityAssociations References<TTarget>(string column) =>
-        EntityAssociations.Create([ManyToOneEdge.KeyOnly(typeof(TTarget), column)]);
-
-    private static EntityAssociations Collections(params OneToManyEdge[] edges) =>
-        EntityAssociations.Create([], edges);
-
-    private static OneToManyEdge Collection<TOwner, TChild>(string column, bool ownsKey)
-        where TOwner : class
-        where TChild : class =>
-        new(
-            typeof(TChild),
-            column,
-            ownsKey ? Cascade.All | Cascade.DeleteOrphans : Cascade.None,
-            "_members",
-            BatchSize.One,
-            CollectionFieldReader.For<TOwner, TChild>(static _ => new List<TChild>()),
-            OwnsKey: ownsKey
+    [Test]
+    public async Task AHierarchyRootHasItsKeysAndIndexesAndItsSubclassesAddNothing()
+    {
+        Declare<Garage>(
+            "garages",
+            associations: Collections(Collection<Garage, Vehicle>("garage_id", ownsKey: false))
         );
 
-    private static EntityAssociations Elements<TOwner>(
-        string table,
-        string column,
-        string? tenantColumn = null
-    )
-        where TOwner : class =>
-        EntityAssociations.Create(
-            [],
-            [],
-            [
-                new ElementCollectionEdge<TOwner, string>(
-                    TableName.From(table),
-                    KeyColumns.Of(column),
-                    [new ColumnDefinition("tag", typeof(string), isNullable: false)],
-                    "_tags",
-                    BatchSize.One,
-                    static _ => [],
-                    static (reader, ordinals) => reader.GetString(ordinals[0]),
-                    static (value, sink) => sink.Add(value),
-                    tenantColumn: tenantColumn
-                ),
-            ]
+        Declare<Vehicle>(
+            "vehicles",
+            ["id", "garage_id", "kind"],
+            discriminator: "kind",
+            associations: EntityAssociations.Create(
+                [ManyToOneEdge.KeyOnly(typeof(Garage), "garage_id")],
+                [],
+                [Element<Vehicle>(TableName.From("vehicle_tags"), "vehicle_id")]
+            )
         );
+
+        // The subclasses register first, so they take the earlier slots.
+        var catalog = Compile(
+            catalog => catalog.AddSubclass<Vehicle, Truck>(),
+            catalog => catalog.AddSubclass<Vehicle, Van>(),
+            Register<Garage>,
+            Register<Vehicle>
+        );
+
+        await Matches(
+            catalog,
+            "vehicles",
+            "pk vehicles_pkey (id)",
+            "fk vehicles_garage_id_fkey (garage_id) -> garages (id)",
+            "ix vehicles_garage_id_idx (garage_id)"
+        );
+
+        await Matches(
+            catalog,
+            "vehicle_tags",
+            "fk vehicle_tags_vehicle_id_fkey (vehicle_id) -> vehicles (id)",
+            "ix vehicle_tags_vehicle_id_idx (vehicle_id)"
+        );
+
+        var tables = catalog.ExpectedTables();
+
+        await Assert.That(tables.Count).IsEqualTo(3);
+
+        await Assert
+            .That(tables.Single(table => table.Table.Name == "vehicles").Entity)
+            .IsEqualTo(typeof(Vehicle).FullName);
+    }
 
     private sealed class Currency;
 
@@ -415,23 +265,7 @@ public sealed class SchemaModelTests
 
     private sealed class Pick;
 
-    private sealed class Crate;
-
-    private sealed class Slot;
-
-    private sealed class Invoice;
-
-    private sealed class Charge;
-
-    private sealed class Silo;
-
-    private sealed class Grain;
-
-    private sealed class Album;
-
-    private sealed class Film;
-
-    private sealed class Atlas;
+    private sealed class Team;
 
     private sealed class Country;
 
@@ -451,5 +285,15 @@ public sealed class SchemaModelTests
 
     private sealed class Float;
 
-    private sealed class Team;
+    private sealed class Ledger;
+
+    private sealed class Entry;
+
+    private sealed class Garage;
+
+    private class Vehicle;
+
+    private sealed class Truck : Vehicle;
+
+    private sealed class Van : Vehicle;
 }
