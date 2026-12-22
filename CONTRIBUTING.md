@@ -29,8 +29,9 @@
 - The `post-checkout`, `post-merge` and `post-rewrite` hooks refresh the local
   [Trail](https://www.npmjs.com/package/@trailhq/trail-code) code map (`.trail/cache/`, not
   committed) via `scripts/update-trail.sh` after a switch, new worktree, pull, merge or rebase. They
-  do nothing when `trail` is not installed. Git has no hook for `reset`, `cherry-pick` or
-  `stash pop`: run `trail build --no-gitignore --no-ignore` after those. `HUSKY=0` skips the hooks.
+  do nothing when `trail` is not installed, and otherwise add about 3 seconds per refresh. They do
+  not run on `reset`, `cherry-pick` or `stash pop`: run `trail build --no-gitignore --no-ignore`
+  after those. `HUSKY=0` skips the hooks.
 
 ## Run the sample
 
