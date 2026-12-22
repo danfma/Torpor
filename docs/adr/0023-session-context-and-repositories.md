@@ -1,6 +1,6 @@
 # ADR-0023: A session context with typed repositories and compile-time queries
 
-- **Status:** Accepted in direction by the owner on 2026-12-08; details below are proposed where marked. **Partially implemented:** slice 1 (the context, typed repositories, signature queries) shipped (Amendment 1); slice 2 (`[Sql]`, the mapped-name hole, the refresh of tracked rows) shipped (Amendment 2); slices 3 and 4 are designed and not built.
+- **Status:** Accepted in direction by the owner on 2026-12-08; details below are proposed where marked. **Partially implemented:** slice 1 (the context, typed repositories, signature queries) shipped (Amendment 1); slice 2 (`[Sql]`, the mapped-name hole, the refresh of tracked rows) shipped (Amendment 2); slices 3 and 4 are designed and not built; read Amendment 3 (2026-12-22) before starting slice 3.
 - **Date:** 2026-12-08
 - **Note** ([ADR-0022](0022-explicit-reference-state.md), 2026-12-10): `LazyRef` and `Torpor.Domain`, named in item 13 below, no longer exist; `CascadeFlags` still sits in the namespace `Torpor.Layout`, whose rename is a follow-up.
 - **Closes** specification §8 item 7 (typed entity accessors) and item 8 (mapped identifiers in native SQL). **Amends** [ADR-0006](0006-query-runtime-contract.md) (Decision 3: the interpolated handler gains a mapped-name hole, slice 2; Decision 1: one more public AST node and one more required `ISqlDialect` overload, slice 4) and [ADR-0011](0011-criteria-queries.md) (Exclusions: criteria gain function expressions, slice 4). [ADR-0014](0014-compiled-linq.md) stays deferred; Decision 12 says what of its goal this route meets. Slice 4 adds a required dialect overload: its commit is marked `!`.
@@ -536,6 +536,58 @@ Two commits on top of this amendment: `feat(sql)!` (the runtime) and `feat(conte
 5. **An array parameter binds** as one hole (`= ANY(:ids)`), the empty array included: the question of "Not verified" is answered.
 6. **A `{Entity}` simple name that two mapped entities share** is TORP0084 with the entities listed by full name, but no test pins it: the sample mappings have no two entities of one simple name.
 7. **The hook.** On the shared PostgreSQL host the Native AOT suite fails the tenant-routing scenarios when it runs with the default parallelism (also on `main`: 21 of 472 on `41ee2d2`), and passes with `TUNIT_MAX_PARALLEL_TESTS=1`.
+
+## Amendment 3 (2026-12-22): before slice 3 starts
+
+Written with [ADR-0038](0038-compiled-linq-queries.md), against `main` at `875e020e`. Nothing of slice 3 is built yet.
+
+### Decided by the owner (2026-12-22)
+
+1. **`[Query]` text is the query language Torpor builds.** Decision 8 and slices 3 and 4 stand. C# LINQ (ADR-0014) waits until this language works (ADR-0038, Decision 1).
+2. **SQL null semantics, with a warning.** Decision 8 did not say what `o.CustomerId != customer` means for a row with no customer. It means what SQL says: the row is dropped, although C# would keep it. The build reports **TORP0230** (warning, category `Torpor.Context`) on the comparison, by the rule of ADR-0038, Decision 4. It is part of slice 3. Message: `Query: '{path}' can be null, and SQL drops its null rows from this test, where C# would keep them; add '|| {path} == null' to keep them, or '&& {path} != null' to say they are not wanted`. The id is out of this ADR's range because TORP0089 to TORP0095 are all assigned. It travels in `BoundQuery.Warnings`, so it does not stop the query.
+3. **One query model and one binder.** A second form of `[Query]` may come later, so slice 3 separates reading from binding (ADR-0038, Decision 3): the text is read into a neutral, value-equal query model with source positions and no Roslyn node, and the binder sees only that model and the mapping.
+
+### Corrections to the text above
+
+These follow from what shipped since, or from two places of this ADR that disagree.
+
+1. **Slice 3 reports TORP0077 and TORP0078 too.** Its list in Decision 14 omits both. Decision 4 needs them for `[Query]`: the declaration rules, and a return type the kind does not produce, including one written without nullable annotations.
+2. **TORP0077 and TORP0080 get their `[Query]` tails** (Amendment 1, follow-up 3). Today both messages name only `[Sql]`.
+3. **`jsonb` mapping exists** (ADR-0027), and so do typed paths in criteria (ADR-0037). The first row of Decision 11 says it does not. The extension is now possible, and is still outside slice 3: `ContextColumn` holds flat columns only. Until it is built, a `jsonb` member in `[Query]` is TORP0082 with the reason the column already carries, also in `o.Payload == null`, which criteria can run.
+4. **`LockMode` exists** (ADR-0020), so its row in Decision 11 has its dependency. It is still outside slice 3: a locked query is written over `Query()` with `SetLockMode`.
+5. **The read-only mode came later** (ADR-0032). A `[Query]` method follows the session's `DefaultReadOnly`, as a signature query does. `SetReadOnly` is written over `Query()`.
+6. **Join syntax exists, joins in criteria do not.** ADR-0035 added `JoinSelectStatement`; the row of Decision 11 still waits for criteria (ADR-0038, Decision 6).
+7. **Open questions already settled** by what shipped: 1, 2, 7 and 9 took their defaults in slice 1; 8 was decided in Amendment 2. Questions 4, 5, 10 and 12 keep their defaults and do not block slice 3. Question 11 belongs to slice 4.
+
+### What the code needs before a translator works
+
+1. **A method with both `[Query]` and `[Sql]` would be ignored in silence.** Each kind accepts a method only when it recognises every attribute (`SqlQueryKind.Accepts`), so neither would take it, and `QueryKinds.EligibilityOf` reports TORP0097 only for an attribute that *no* kind recognises. The registry must report TORP0077 when two language attributes meet.
+2. **`QueryParameter` knows only `IsCancellationToken`.** Slice 3 also needs the element type of a collection parameter, for `values.Contains(o.X)`, and whether a parameter is an `Association<TEntity>`.
+3. **`Column.In` takes a `ReadOnlySpan<TValue>`,** so an array converts and a list does not. The generated call must spread the collection.
+4. **`SourceTextMap` and its reader live in `Contexts.Queries.Sql`** and do not map a literal with an escape or a multi-line raw literal. Slice 3 moves them to `Contexts.Queries` and completes them, as Decision 8 says.
+5. **Half-typed text must never throw** (Amendment 1, implemented rule 2). `ParseExpression` was probed on empty, cut and wrong text: it did not throw. Two results need care. `from` alone parses *without an error*, as an identifier, so the check that the root is a query expression is required. Extra text after the query (`select o;`) is reported over the whole string, not on the extra token.
+6. **The context model does not know which columns are nullable.** `ContextColumn.ValueType` comes from the column's read type, which drops the `?` (`ColumnValueType.Of`), so `CustomerId` looks the same with and without null. TORP0230 needs it: carry `NullHandling` (or a `bool`) from `MappedColumn` into `ContextColumn`. Without this the warning can never be reported.
+
+### Work in progress it meets
+
+- **#93 (ADR-0034).** `feat/93-tph-generator` changes `ContextBinder`, `ContextSelection` and `KnownEntity`, and refuses the types of a hierarchy in a context (TORP0166) until ADR-0034 slice 7. Slice 3 should start after that branch merges, and needs nothing else from it. When slice 7 lands, `from p in CardPayments` reads that subtype through its own repository. A test of the subtype inside the text (`p is CardPayment`) stays refused: ADR-0034 defers it to a later ADR. A member of a subtype on its root's source is TORP0085.
+- **#94 (ADR-0035).** A many-to-many collection is fetched through its `Association<TEntity>`, like any other. A test on its members inside `where` is refused (TORP0092).
+
+### Still open
+
+Each has a recommendation. Until the owner answers, slice 3 builds the default.
+
+| # | Question | Default | Recommendation |
+|---|---|---|---|
+| a | Literals in comparisons (Open question 6) | `null` only | Accept them as question 6 proposes: `o.Status == OrderStatus.Placed` is the first thing a user will write. The model must then carry the names of the enum's members, because the text has no semantic model |
+| b | Paging (Open question 3) | Not built | Build it right after slice 3, as a value recognized by type. A query language without paging sends every list screen back to criteria |
+| c | A `Fetch` parameter on a count or exists query | Not said | Refuse it with TORP0077: it would do nothing |
+| d | `o.TotalAmount` beside `o.Total.Amount` (`[Sql]` accepts both) | Not said | Accept only `o.Total.Amount`. It is what C# would accept, so one binder can serve both forms. TORP0085 names the right path |
+| e | `<`, `<=`, `>`, `>=` on an enum column | Not said | Refuse with TORP0092: an enum stored as text would be compared by its text |
+| f | A range variable with the name of a parameter | Not said | Refuse with TORP0092, as C# does |
+| g | A source other than the repository's own, for a count or exists query | Not said: TORP0079 covers returned entities only | Refuse, so that a repository reads its own root. TORP0079 needs a second form of its message |
+
+For c to g, "not said" means the implementer has no default: the recommendation is what to build if the owner does not object.
 
 ## Alternatives considered
 
