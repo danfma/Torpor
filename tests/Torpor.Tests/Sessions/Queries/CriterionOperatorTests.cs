@@ -143,7 +143,7 @@ public sealed class CriterionOperatorTests
 
     private static (string Sql, string Parameters) Rendered(Criterion<object> criterion)
     {
-        var query = new CriteriaDefinition<object>(Shape).Where(criterion);
+        var query = new CriteriaDefinition<object>(new CriteriaSource(Shape)).Where(criterion);
         var binder = new Conversion.Fakes.RecordingBinder();
 
         query.BindForTest(binder.Sink(), query.Select);
