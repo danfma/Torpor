@@ -87,6 +87,7 @@ public sealed class CriteriaDefinitionTests
         var query = new CriteriaDefinition<object>(new CriteriaSource(Shape)).Where(
             column.Eq(value)
         );
+
         value[0] = 88;
         var sink = new Conversion.Fakes.RecordingBinder().Sink();
         query.BindForTest(sink, query.Select);

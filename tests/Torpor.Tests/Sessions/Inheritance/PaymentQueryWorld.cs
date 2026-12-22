@@ -26,6 +26,7 @@ internal sealed class PaymentQueryWorld
     public PaymentQueryWorld()
     {
         var driver = new ScriptedDriver { ReaderFor = Read, AffectedFor = static _ => 1 };
+
         var provider = new DatabaseProvider(
             PostgreSqlDialect.Instance,
             Binder,
@@ -35,9 +36,11 @@ internal sealed class PaymentQueryWorld
         Factory = SessionFactory.Create(provider, static catalog =>
         {
             catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
+
             catalog.AddSubclass<Payment, CardPayment>(
                 DiscriminatorFilter.Of("card", "credit_card")
             );
+
             catalog.AddSubclass<Payment, CreditCardPayment>(DiscriminatorFilter.Of("credit_card"));
             catalog.AddSubclass<Payment, WirePayment>(DiscriminatorFilter.Of("wire"));
         });

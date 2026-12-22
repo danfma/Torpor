@@ -73,6 +73,7 @@ public abstract class TphCriteriaScenarios(ScenarioDatabase database)
         var server = (await List(session.Query<Server>().Where(ServerColumns.Name.Eq(name)), api))[
             0
         ];
+
         var locked = await List(
             session
                 .Query<Server>()
@@ -193,6 +194,64 @@ public abstract class TphCriteriaScenarios(ScenarioDatabase database)
         await Assert.That((await laptops.ListAsync()).Count).IsEqualTo(3);
     }
 
+    /// <summary>
+    /// One row per discriminator kind next to one of another value, which the subtype query must
+    /// leave out.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task SubtypeQueriesFilterEveryDiscriminatorKind(SessionApi api)
+    {
+        await using var dataSource = await GeneratedHierarchyDatabase.OpenAsync(database);
+        var factory = Factory(dataSource);
+        var meterId = Guid.NewGuid();
+        var vipId = Guid.NewGuid();
+        var circleId = Guid.NewGuid();
+        var leadId = Guid.NewGuid();
+        var passId = Guid.NewGuid();
+        var otherMeterId = Guid.NewGuid();
+        var otherFigureId = Guid.NewGuid();
+        var otherWorkerId = Guid.NewGuid();
+
+        await using (var write = factory.OpenSession(TenantScope.Global))
+        {
+            write.Add<Meter>(new FlowMeter(meterId, 1.25m));
+            write.Add(new EntryPass(passId));
+            write.Add<EntryPass>(new VipPass(vipId, "north"));
+            write.Add<Figure>(new Circle(circleId, 2.5));
+            write.Add<Worker>(new Lead(leadId, "core"));
+            await write.Flush(api);
+        }
+
+        // Values no mapped class of these abstract roots has, or has only in the database's check.
+        await GeneratedHierarchyDatabase.ExecuteAsync(
+            dataSource,
+            $"INSERT INTO tph_gen.meters (id, kind) VALUES ('{otherMeterId}', 8); "
+                + $"INSERT INTO tph_gen.figures (id, shape) VALUES ('{otherFigureId}', 4); "
+                + $"INSERT INTO tph_gen.workers (id, grade) VALUES ('{otherWorkerId}', 'junior')"
+        );
+
+        await using var session = factory.OpenSession(TenantScope.Global);
+
+        var meters = session
+            .Query<FlowMeter>()
+            .Where(FlowMeterColumns.Id.In(meterId, otherMeterId));
+
+        var passes = session.Query<VipPass>().Where(VipPassColumns.Id.In(vipId, passId));
+        var circles = session.Query<Circle>().Where(CircleColumns.Id.In(circleId, otherFigureId));
+        var leads = session.Query<Lead>().Where(LeadColumns.Id.In(leadId, otherWorkerId));
+
+        await Assert.That(await Count(meters, api)).IsEqualTo(1);
+        await Assert.That((await List(meters, api)).Single().Id).IsEqualTo(meterId);
+        await Assert.That(await Count(passes, api)).IsEqualTo(1);
+        await Assert.That((await List(passes, api)).Single().Id).IsEqualTo(vipId);
+        await Assert.That(await Count(circles, api)).IsEqualTo(1);
+        await Assert.That((await List(circles, api)).Single().Id).IsEqualTo(circleId);
+        await Assert.That(await Count(leads, api)).IsEqualTo(1);
+        await Assert.That((await List(leads, api)).Single().Id).IsEqualTo(leadId);
+    }
+
     private static SessionFactory Factory(NpgsqlDataSource dataSource) =>
         SessionFactory.Create(NpgsqlProvider.Create(dataSource), TorporMappings.AddTo);
 
@@ -222,9 +281,11 @@ public abstract class TphCriteriaScenarios(ScenarioDatabase database)
         session.Add(new Laptop(Guid.NewGuid(), name, "L-1", new Dimensions(35, null)));
         session.Add(new Laptop(Guid.NewGuid(), name, "L-2", new Dimensions(36, 1)));
         session.Add(new RuggedLaptop(Guid.NewGuid(), name, "R-1", 8));
+
         session.Add(
             new Server(Guid.NewGuid(), name, "S-1", AssetRole.WebServer, new AssetSpec("acme", 32))
         );
+
         session.Add(new SoftwareLicense(Guid.NewGuid(), name, 10));
         await session.Flush(api);
 

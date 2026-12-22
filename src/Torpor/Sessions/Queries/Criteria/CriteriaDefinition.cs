@@ -86,6 +86,7 @@ internal sealed class CriteriaDefinition<TEntity>
     {
         ArgumentNullException.ThrowIfNull(order);
         order.Validate(Shape);
+
         return new(
             Source,
             _predicate,

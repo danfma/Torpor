@@ -711,9 +711,11 @@ public sealed class TphTrackerAndIdentityTests
         private static void Register(MappingCatalog catalog)
         {
             catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
+
             catalog.AddSubclass<Payment, CardPayment>(
                 DiscriminatorFilter.Of("card", "credit_card")
             );
+
             catalog.AddSubclass<Payment, CreditCardPayment>(DiscriminatorFilter.Of("credit_card"));
             catalog.AddSubclass<Payment, WirePayment>(DiscriminatorFilter.Of("wire"));
         }

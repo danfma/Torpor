@@ -19,9 +19,11 @@ internal static class GeneratedHierarchyCatalog
         catalog.AddSubclass<Asset, Server>(DiscriminatorFilter.Of("server"));
         catalog.AddSubclass<Asset, SoftwareLicense>(DiscriminatorFilter.Of("license"));
         catalog.Add<WorkTicketPersistence, WorkTicket, Guid, WorkTicketSnapshot>();
+
         catalog.AddSubclass<WorkTicket, EscalatedTicket>(
             DiscriminatorFilter.NativeEnum("tph_gen.ticket_kind", "escalated")
         );
+
         catalog.Add<MeterPersistence, Meter, Guid, MeterSnapshot>();
         catalog.AddSubclass<Meter, FlowMeter>(DiscriminatorFilter.Of(7));
         catalog.Add<EntryPassPersistence, EntryPass, Guid, EntryPassSnapshot>();

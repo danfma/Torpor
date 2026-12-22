@@ -221,6 +221,7 @@ public sealed class TenantCriteriaTests
             new(PostgreSqlDialect.Instance, Torpor.Sql.PlaceholderStyle.Positional),
             definition.Select
         );
+
         var filtered = definition.Render(
             new(
                 PostgreSqlDialect.Instance,
@@ -229,6 +230,7 @@ public sealed class TenantCriteriaTests
             ),
             definition.Select
         );
+
         var reused = definition.Render(
             new(
                 PostgreSqlDialect.Instance,
@@ -241,6 +243,7 @@ public sealed class TenantCriteriaTests
         await Assert.That(unfiltered).DoesNotContain("WHERE");
         await Assert.That(filtered).Contains("\"tenant_id\" = $1");
         await Assert.That(reused).IsSameReferenceAs(filtered);
+
         await Assert
             .That(
                 definition.Render(
@@ -253,6 +256,7 @@ public sealed class TenantCriteriaTests
                 )
             )
             .Contains("\"tenant_id\" = @p0");
+
         await Assert
             .That(
                 definition.Render(

@@ -356,9 +356,11 @@ public sealed class TphStatementsAndCatalogTests
         var chainedUnregistered = new MappingCatalog();
 
         chainedUnregistered.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
+
         chainedUnregistered.AddSubclass<Payment, CardPayment>(
             DiscriminatorFilter.Of("card", "credit_card")
         );
+
         chainedUnregistered.AddSubclass<CardPayment, CreditCardPayment>(
             DiscriminatorFilter.Of("credit_card")
         );
@@ -461,6 +463,7 @@ public sealed class TphStatementsAndCatalogTests
         var catalog = new MappingCatalog();
 
         catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
+
         catalog.AddSubclass<Payment, WirePayment>(
             kind switch
             {

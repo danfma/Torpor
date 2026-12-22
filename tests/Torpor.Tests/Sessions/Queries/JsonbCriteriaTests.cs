@@ -326,6 +326,7 @@ public sealed partial class JsonbCriteriaTests
             var query = new CriteriaDefinition<object>(new CriteriaSource(Shape)).Where(
                 predicates[i]
             );
+
             var binder = new RecordingBinder();
             query.BindForTest(binder.Sink(), query.Select);
 

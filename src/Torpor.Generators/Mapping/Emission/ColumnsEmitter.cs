@@ -142,9 +142,11 @@ internal static class ColumnsEmitter
         code.Line(
             "/// <summary>Compares every column of the identifier with the key, in key order.</summary>"
         );
+
         code.Line(
             $"public static {criterion} {GeneratedCodeNames.IdentifierEquality}({target.Identity.FieldType} id) =>"
         );
+
         code.Line($"    {target.IdentifierFactory};");
     }
 

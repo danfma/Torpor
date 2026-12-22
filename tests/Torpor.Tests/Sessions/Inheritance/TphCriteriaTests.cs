@@ -57,6 +57,7 @@ public sealed class TphCriteriaTests
                     + " WHERE \"amount\" > $1 AND \"payment_kind\" IN ($2, $3)"
                     + " ORDER BY \"amount\" ASC LIMIT $4 OFFSET $5"
             );
+
         await Assert
             .That(string.Join(' ', world.Binder.Calls))
             .IsEqualTo(
@@ -87,6 +88,7 @@ public sealed class TphCriteriaTests
         var wires = session.Query<WirePayment>().SetLockMode(LockMode.Upgrade).List();
 
         await Assert.That(wires.Count).IsEqualTo(1);
+
         await Assert
             .That(world.Texts.Single())
             .IsEqualTo(Select + " WHERE \"payment_kind\" = $1 FOR UPDATE");
@@ -116,11 +118,13 @@ public sealed class TphCriteriaTests
     {
         var world = new PaymentQueryWorld();
         var id = Guid.NewGuid();
+
         world.Rows.Add(
             kind == "wire"
                 ? Wire(id)
                 : [id, 10m, 1, kind, "4242", kind == "card" ? DBNull.Value : 3, DBNull.Value]
         );
+
         using var session = world.Factory.OpenSession();
         var query = session.CreateSQLQuery($"SELECT * FROM p").AddEntity<CardPayment>();
 
@@ -205,6 +209,7 @@ public sealed class TphCriteriaTests
         {
             Header = ["id", "amount", "version", "last_four", "installments", "iban"],
         };
+
         using var session = world.Factory.OpenSession();
 
         await Assert
@@ -283,6 +288,7 @@ public sealed class TphCriteriaTests
         await Assert
             .That(world.Texts.Single())
             .IsEqualTo(Select + " WHERE \"id\" = $1 AND \"payment_kind\" = $2");
+
         await Assert
             .That(string.Join(' ', world.Binder.Calls))
             .IsEqualTo($"Add<Guid>({id}) Add<String>(wire)");
@@ -304,6 +310,7 @@ public sealed class TphCriteriaTests
 
         await Assert.That(Context(cards).Equals(Context(wires))).IsFalse();
         await Assert.That(Context(cards).Equals(Context(null))).IsFalse();
+
         await Assert
             .That(Context(cards).Equals(Context(DiscriminatorFilter.Of("credit_card", "card"))))
             .IsTrue();

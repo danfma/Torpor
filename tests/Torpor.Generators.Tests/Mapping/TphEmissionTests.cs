@@ -43,6 +43,7 @@ public sealed class TphEmissionTests
     public async Task ASubclassIsRegisteredWithTheValuesOfItsSubtree(string type, string values)
     {
         var generated = Generate(LedgerDomain, LedgerMappings);
+
         var registration =
             $"catalog.AddSubclass<global::Shop.Entry, global::Shop.{type}>(global::Torpor.Sessions.DiscriminatorFilter.Of({values}));";
 
@@ -60,9 +61,9 @@ public sealed class TphEmissionTests
                 "Login>(global::Torpor.Sessions.DiscriminatorFilter.Of(2));",
                 "Savings>(global::Torpor.Sessions.DiscriminatorFilter.Of('s'));",
                 "Refund>(global::Torpor.Sessions.DiscriminatorFilter.Of(\"refund\"));",
-                "Circle>(global::Torpor.Sessions.DiscriminatorFilter.Of(global::",
-                "Engineer>(global::Torpor.Sessions.DiscriminatorFilter.Of(global::",
-                "Alto>(global::Torpor.Sessions.DiscriminatorFilter.NativeEnum(\"shop.mood\", global::",
+                "Circle>(global::Torpor.Sessions.DiscriminatorFilter.Of(global::Shop.Persistence.Shop_Shape_AsInteger_c7cf2f3a.ToProvider(global::Shop.Shape.RoundShape)));",
+                "Engineer>(global::Torpor.Sessions.DiscriminatorFilter.Of(global::Shop.Persistence.Shop_Grade_AsString_49207863.ToProvider(global::Shop.Grade.Senior)));",
+                "Alto>(global::Torpor.Sessions.DiscriminatorFilter.NativeEnum(\"shop.mood\", global::Shop.Persistence.Shop_Mood_AsNativeEnum_fd385962.ToProvider(global::Shop.Mood.Calm)));",
             }
         )
         {
@@ -81,9 +82,11 @@ public sealed class TphEmissionTests
         );
 
         await Assert.That(generated.Diagnostics.Count()).IsEqualTo(1);
+
         await Assert
             .That(generated.Diagnostics.Single())
             .Contains("warning TORP0168: 'Shop.Hollow' is abstract");
+
         await Assert.That(generated.CompilerMessages).IsEmpty();
         await Assert.That(generated.Count("global::Shop.Hollow>(")).IsEqualTo(0);
         await Assert.That(generated.Count("static class HollowColumns")).IsEqualTo(0);
@@ -170,6 +173,7 @@ public sealed class TphEmissionTests
 
         await Assert.That(generated.Diagnostics).IsEmpty();
         await Assert.That(generated.CompilerMessages).IsEmpty();
+
         await Assert
             .That(generated.File("RushMapping.Columns"))
             .Contains(
