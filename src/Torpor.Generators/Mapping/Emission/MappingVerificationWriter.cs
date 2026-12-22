@@ -14,12 +14,14 @@ namespace Torpor.Generators.Mapping.Emission;
 /// <param name="contract">The closed runtime contract, the prefix of the explicit implementation.</param>
 /// <param name="members">The writer of each member, which probes the member's own accessors.</param>
 /// <param name="collections">The writer of each collection, which probes its own accessors.</param>
+/// <param name="elementCollections">The writer of each element collection, which probes its own accessors.</param>
 internal sealed class MappingVerificationWriter(
     CodeWriter code,
     EntityMap map,
     string contract,
     IReadOnlyList<IMemberWriter> members,
-    IReadOnlyList<ICollectionWriter> collections
+    IReadOnlyList<ICollectionWriter> collections,
+    IReadOnlyList<ElementCollectionMemberWriter>? elementCollections = null
 )
 {
     private const string ProblemsParameter = $"{GeneratedSyntax.StringList} problems";
@@ -64,6 +66,14 @@ internal sealed class MappingVerificationWriter(
         foreach (var collection in collections)
         {
             collection.WriteVerification(code);
+        }
+
+        if (elementCollections is not null)
+        {
+            foreach (var element in elementCollections)
+            {
+                element.WriteVerification(code);
+            }
         }
 
         code.Line();

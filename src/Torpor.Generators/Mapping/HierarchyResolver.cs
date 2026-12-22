@@ -79,7 +79,9 @@ internal static class HierarchyResolver
             resolved[i] = ReferenceResolver.Resolve(hierarchies[i], entities, referenceType);
         }
 
-        return PropagateRejections([.. resolved]);
+        var validated = ElementTableResolver.Validate(EquatableArray.From(resolved));
+
+        return PropagateRejections([.. validated]);
     }
 
     /// <summary>

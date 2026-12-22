@@ -33,6 +33,7 @@ internal sealed class PersistenceEmitter
     private readonly EntityMap _map;
     private readonly IReadOnlyList<MemberEmission> _members;
     private readonly List<ICollectionWriter> _collections;
+    private readonly List<ElementCollectionMemberWriter> _elementCollections;
     private readonly MemberEmission _identity;
     private readonly BoundColumn? _versionColumn;
     private readonly CodeWriter _code = new();
@@ -52,6 +53,11 @@ internal sealed class PersistenceEmitter
         _collections = map
             .Collections.OrderBy(collection => collection.Index)
             .Select(collection => (ICollectionWriter)new CollectionMemberWriter(collection, map))
+            .ToList();
+
+        _elementCollections = map
+            .ElementCollections.OrderBy(bag => bag.Index)
+            .Select(bag => new ElementCollectionMemberWriter(bag, map))
             .ToList();
 
         _identity = _members.Single(member => member.Map.IsIdentity);
@@ -340,8 +346,9 @@ internal sealed class PersistenceEmitter
     {
         var edges = string.Join(", ", AssociationWriters().Select(writer => writer.Edge()));
         var collections = string.Join(", ", _collections.Select(writer => writer.Edge()));
+        var elements = string.Join(", ", _elementCollections.Select(writer => writer.Edge()));
 
-        if (edges.Length == 0 && collections.Length == 0)
+        if (edges.Length == 0 && collections.Length == 0 && elements.Length == 0)
         {
             return;
         }
@@ -354,21 +361,30 @@ internal sealed class PersistenceEmitter
 
         _code.Line($"    {TorporRuntime.EntityAssociations}.Create(");
 
-        if (collections.Length == 0)
+        if (collections.Length == 0 && elements.Length == 0)
         {
             _code.Line($"        new {TorporRuntime.ManyToOneEdge}[] {{ {edges} }});");
 
             return;
         }
 
+        if (elements.Length == 0)
+        {
+            _code.Line($"        new {TorporRuntime.ManyToOneEdge}[] {{ {edges} }},");
+            _code.Line($"        new {TorporRuntime.OneToManyEdge}[] {{ {collections} }});");
+
+            return;
+        }
+
         _code.Line($"        new {TorporRuntime.ManyToOneEdge}[] {{ {edges} }},");
-        _code.Line($"        new {TorporRuntime.OneToManyEdge}[] {{ {collections} }});");
+        _code.Line($"        new {TorporRuntime.OneToManyEdge}[] {{ {collections} }},");
+        _code.Line($"        new {TorporRuntime.ElementCollectionEdge}[] {{ {elements} }});");
     }
 
     private void WriteAssociations()
     {
         var associations =
-            AssociationWriters().Any() || _collections.Count > 0
+            AssociationWriters().Any() || _collections.Count > 0 || _elementCollections.Count > 0
                 ? CachedAssociations
                 : $"{TorporRuntime.EntityAssociations}.None";
 
@@ -1165,12 +1181,22 @@ internal sealed class PersistenceEmitter
             collection.WriteLoaderLookup(_code);
         }
 
+        foreach (var element in _elementCollections)
+        {
+            element.WriteLoaderLookup(_code);
+        }
+
         foreach (var collection in _collections)
         {
             collection.WriteAdoptionCheck(_code);
         }
 
-        if (_collections.Count > 0)
+        foreach (var element in _elementCollections)
+        {
+            element.WriteAdoptionCheck(_code);
+        }
+
+        if (_collections.Count > 0 || _elementCollections.Count > 0)
         {
             _code.Line();
         }
@@ -1178,7 +1204,7 @@ internal sealed class PersistenceEmitter
 
     private void WriteCollectionAttachments()
     {
-        if (_collections.Count > 0)
+        if (_collections.Count > 0 || _elementCollections.Count > 0)
         {
             _code.Line();
         }
@@ -1186,6 +1212,11 @@ internal sealed class PersistenceEmitter
         foreach (var collection in _collections)
         {
             collection.WriteLoaderAttachment(_code);
+        }
+
+        foreach (var element in _elementCollections)
+        {
+            element.WriteLoaderAttachment(_code);
         }
     }
 
@@ -1203,6 +1234,11 @@ internal sealed class PersistenceEmitter
         foreach (var collection in _collections)
         {
             collection.WriteCascade(_code);
+        }
+
+        foreach (var element in _elementCollections)
+        {
+            element.WriteCascade(_code);
         }
 
         _code.Close();
@@ -1427,12 +1463,19 @@ internal sealed class PersistenceEmitter
             _map,
             Contract,
             writers,
-            _collections
+            _collections,
+            _elementCollections
         );
 
         verification.WriteVerify();
         _code.Line();
         verification.WriteProbes();
+
+        foreach (var element in _elementCollections)
+        {
+            _code.Line();
+            element.WriteHelpers(_code);
+        }
     }
 
     private void WriteConversions()
@@ -1469,6 +1512,11 @@ internal sealed class PersistenceEmitter
         foreach (var collection in _collections)
         {
             collection.WriteAccessors(_code);
+        }
+
+        foreach (var element in _elementCollections)
+        {
+            element.WriteAccessors(_code);
         }
 
         _code.Close();

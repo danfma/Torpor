@@ -39,6 +39,12 @@ internal static class TorporNames
 
     public const string OneToMany = "OneToMany";
 
+    public const string Bag = "Bag";
+
+    public const string TenantColumn = "TenantColumn";
+
+    public const string Element = "Element";
+
     public const string KeyOnly = "KeyOnly";
 
     public const string Inverse = "Inverse";
@@ -138,6 +144,11 @@ internal static class TorporNames
     public static bool IsOneToManyMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "OneToManyMapping`1");
 
+    public static bool IsBagMapping(INamedTypeSymbol type) => IsMappingType(type, "BagMapping`1");
+
+    public static bool IsBagMappingExtensions(INamedTypeSymbol type) =>
+        type.MetadataName == "BagMappingExtensions" && IsMappingNamespace(type.ContainingNamespace);
+
     /// <summary>Whether a method is one the chain of a column, a discriminator, a reference or a collection can continue with.</summary>
     public static bool IsColumnModifier(INamedTypeSymbol type) =>
         IsColumnMapping(type)
@@ -147,7 +158,9 @@ internal static class TorporNames
         || IsJsonbColumnMapping(type)
         || IsEnumColumnMapping(type)
         || IsReferenceMapping(type)
-        || IsOneToManyMapping(type);
+        || IsOneToManyMapping(type)
+        || IsBagMapping(type)
+        || IsBagMappingExtensions(type);
 
     public static bool IsValueConverter(INamedTypeSymbol type) =>
         type.OriginalDefinition.MetadataName == "IValueConverter`2"

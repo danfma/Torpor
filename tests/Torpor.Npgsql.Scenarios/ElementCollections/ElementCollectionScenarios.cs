@@ -23,6 +23,8 @@ namespace Torpor.Npgsql.Scenarios.ElementCollections;
 /// </summary>
 public abstract class ElementCollectionScenarios(ScenarioDatabase database)
 {
+    private static readonly ConditionalWeakTable<ScenarioDatabase, SchemaGate> SchemaGates = new();
+
     private const string SchemaDdl = """
         CREATE SCHEMA IF NOT EXISTS ec_enums;
         DO $$
@@ -44,7 +46,36 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
             ) THEN
                 CREATE TYPE ec_enums.ticket_region AS ENUM ('North', 'South');
             END IF;
+
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_type t
+                JOIN pg_namespace n ON n.oid = t.typnamespace
+                WHERE n.nspname = 'ec_enums' AND t.typname = 'gen_ticket_flag'
+            ) THEN
+                CREATE TYPE ec_enums.gen_ticket_flag AS ENUM ('Fast', 'Slow');
+            END IF;
         END $$;
+
+        CREATE TABLE IF NOT EXISTS gen_ec_tickets (
+            id uuid PRIMARY KEY,
+            version integer NOT NULL,
+            title text NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS gen_ec_ticket_tags (
+            ticket_id uuid NOT NULL REFERENCES gen_ec_tickets (id),
+            tag text NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS gen_ec_ticket_flags (
+            ticket_id uuid NOT NULL REFERENCES gen_ec_tickets (id),
+            flag ec_enums.gen_ticket_flag NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS gen_ec_ticket_allocations (
+            ticket_id uuid NOT NULL REFERENCES gen_ec_tickets (id),
+            account_code text NOT NULL,
+            amount numeric(18, 2) NOT NULL,
+            note text NULL
+        );
 
         CREATE TABLE IF NOT EXISTS ec_tickets (
             id uuid PRIMARY KEY,
@@ -679,13 +710,165 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
         }
     }
 
+    [Test]
+    public async Task GeneratedClassMappingRoundTripsScalarNativeEnumAndComponentBags()
+    {
+        await EnsureSchemaAsync();
+
+        await using var source = ObservedDataSource.Open(
+            database,
+            "gen-ec-roundtrip",
+            null,
+            null,
+            new CommandLog()
+        );
+
+        var factory = SessionFactory.Create(
+            NpgsqlProvider.Create(source.DataSource),
+            GeneratedElementCollectionCatalog.AddTo
+        );
+
+        var id = Guid.NewGuid();
+
+        await using (var writer = factory.OpenSession())
+        {
+            var ticket = new GeneratedTicket(id, "generated")
+            {
+                Tags = ["alpha", "alpha", "beta"],
+                Flags = [GeneratedTicketLabel.Fast],
+                Allocations =
+                [
+                    new GeneratedAllocation("A1", 10.50m, null),
+                    new GeneratedAllocation("B2", 25.00m, "memo"),
+                ],
+            };
+
+            writer.Add(ticket);
+            await writer.FlushAsync();
+        }
+
+        await using (var reader = factory.OpenSession())
+        {
+            var loaded = (
+                await reader
+                    .Query<GeneratedTicket>()
+                    .Fetch(GeneratedTicketAssociations.Tags)
+                    .Fetch(GeneratedTicketAssociations.Flags)
+                    .Fetch(GeneratedTicketAssociations.Allocations)
+                    .ListAsync()
+            ).Single(t => t.Id == id);
+
+            await Assert.That(Joined(loaded.Tags)).IsEqualTo("alpha,alpha,beta");
+            await Assert.That(loaded.Flags).Contains(GeneratedTicketLabel.Fast);
+            await Assert.That(loaded.Flags.Count).IsEqualTo(1);
+
+            var initialAllocations = loaded
+                .Allocations.OrderBy(a => a.AccountCode, StringComparer.Ordinal)
+                .ToList();
+
+            await Assert.That(initialAllocations.Count).IsEqualTo(2);
+            await Assert.That(initialAllocations[0].AccountCode).IsEqualTo("A1");
+            await Assert.That(initialAllocations[0].Amount).IsEqualTo(10.50m);
+            await Assert.That(initialAllocations[0].Note).IsNull();
+            await Assert.That(initialAllocations[1].AccountCode).IsEqualTo("B2");
+            await Assert.That(initialAllocations[1].Amount).IsEqualTo(25.00m);
+            await Assert.That(initialAllocations[1].Note).IsEqualTo("memo");
+
+            loaded.Tags.Remove("alpha");
+            loaded.Flags.Add(GeneratedTicketLabel.Slow);
+            await reader.FlushAsync();
+        }
+
+        await using (var verify = factory.OpenSession())
+        {
+            var loaded = (await verify.GetAsync<GeneratedTicket, Guid>(id))!;
+
+            await Assert.That(Joined(loaded.Tags)).IsEqualTo("alpha,beta");
+            await Assert.That(loaded.Flags.Count).IsEqualTo(2);
+            await Assert.That(loaded.Flags).Contains(GeneratedTicketLabel.Fast);
+            await Assert.That(loaded.Flags).Contains(GeneratedTicketLabel.Slow);
+            await Assert.That(loaded.Version).IsEqualTo(2);
+
+            var preservedAllocations = loaded
+                .Allocations.OrderBy(a => a.AccountCode, StringComparer.Ordinal)
+                .ToList();
+
+            await Assert.That(preservedAllocations.Count).IsEqualTo(2);
+            await Assert.That(preservedAllocations[0].AccountCode).IsEqualTo("A1");
+            await Assert.That(preservedAllocations[0].Amount).IsEqualTo(10.50m);
+            await Assert.That(preservedAllocations[0].Note).IsNull();
+            await Assert.That(preservedAllocations[1].AccountCode).IsEqualTo("B2");
+            await Assert.That(preservedAllocations[1].Amount).IsEqualTo(25.00m);
+            await Assert.That(preservedAllocations[1].Note).IsEqualTo("memo");
+
+            verify.Delete(loaded);
+            await verify.FlushAsync();
+        }
+
+        await using (var gone = factory.OpenSession())
+        {
+            await Assert.That(await gone.GetAsync<GeneratedTicket, Guid>(id)).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task GeneratedClassMappingValidatesSchemaForElementTablesAndNativeEnum()
+    {
+        await EnsureSchemaAsync();
+
+        var schema = $"gen_ec_sv_{Guid.NewGuid():N}";
+
+        await ExecuteAsync(
+            $"""
+            CREATE SCHEMA "{schema}";
+            CREATE TABLE "{schema}".gen_ec_tickets (
+                id uuid PRIMARY KEY,
+                version integer NOT NULL,
+                title text NOT NULL
+            );
+            CREATE TABLE "{schema}".gen_ec_ticket_tags (
+                ticket_id uuid NULL,
+                tag text NOT NULL
+            );
+            CREATE TABLE "{schema}".gen_ec_ticket_flags (
+                ticket_id uuid NOT NULL,
+                flag ec_enums.gen_ticket_flag NOT NULL
+            );
+            """
+        );
+
+        try
+        {
+            await using var ds = new NpgsqlSlimDataSourceBuilder(
+                $"{database.ConnectionString};Search Path={schema},ec_enums"
+            )
+                .EnableArrays()
+                .Build();
+
+            var factory = SessionFactory.Create(
+                NpgsqlProvider.Create(ds),
+                GeneratedElementCollectionCatalog.AddTo
+            );
+
+            var failure = await Assert
+                .That(async () => await factory.ValidateSchemaAsync())
+                .Throws<SchemaValidationException>();
+
+            await Assert.That(failure!.Message).Contains("gen_ec_ticket_allocations");
+            await Assert.That(failure.Message).Contains("ticket_id");
+            await Assert.That(failure.Message).DoesNotContain("gen_ec_ticket_flags");
+        }
+        finally
+        {
+            await DropSchemaAsync(schema);
+        }
+    }
+
     private static string Joined(IEnumerable<string> values) =>
         string.Join(",", values.Order(StringComparer.Ordinal));
 
     private static SessionFactory CreateFactory(NpgsqlDataSource dataSource) =>
         SessionFactory.Create(NpgsqlProvider.Create(dataSource), ElementCollectionCatalog.AddTo);
-
-    private static readonly ConditionalWeakTable<ScenarioDatabase, SchemaGate> SchemaGates = new();
 
     private async Task EnsureSchemaAsync()
     {
@@ -712,13 +895,6 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
         {
             gate.Lock.Release();
         }
-    }
-
-    private sealed class SchemaGate
-    {
-        public SemaphoreSlim Lock { get; } = new(1, 1);
-
-        public volatile bool Ready;
     }
 
     private Task CreateIsolatedTenantSchemaAsync(string schema) =>
@@ -780,5 +956,12 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
             providers.TryGetValue(tenant.Value, out var provider)
                 ? provider
                 : throw new KeyNotFoundException($"No route registered for tenant '{tenant}'.");
+    }
+
+    private sealed class SchemaGate
+    {
+        public SemaphoreSlim Lock { get; } = new(1, 1);
+
+        public volatile bool Ready;
     }
 }
