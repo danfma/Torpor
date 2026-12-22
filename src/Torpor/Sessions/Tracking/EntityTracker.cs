@@ -202,6 +202,9 @@ internal abstract partial class EntityTracker<TEntity>
     protected EntityTracker(int flushRank)
         : base(flushRank) { }
 
+    /// <summary>Gets the staging target deduplicated by <see cref="CallStaging"/> (returns the root tracker for subtypes).</summary>
+    public virtual IEntityStaging StagingTarget => this;
+
     /// <summary>Gets whether collection members require tenant ownership verification.</summary>
     public abstract bool RequiresMembershipVerification { get; }
 
@@ -849,6 +852,14 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             return TrackLoaded(reader, columns, id, mode.Tracking);
         }
 
+        if (
+            TPersistence.Shape.DiscriminatorOrdinal >= 0
+            && StandingAt(index) == EntityStanding.Loaded
+        )
+        {
+            VerifyRowTypeTag(index, id, reader, columns);
+        }
+
         return IsStaleRow(index, reader, columns)
             ? throw TorporTelemetry.Raised(StaleAt(index), typeof(TEntity))
             : Tracked(index, mode);
@@ -959,6 +970,14 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             return TrackLoaded(reader, columns, id, mode.Tracking);
         }
 
+        if (
+            TPersistence.Shape.DiscriminatorOrdinal >= 0
+            && StandingAt(index) == EntityStanding.Loaded
+        )
+        {
+            VerifyRowTypeTag(index, id, reader, columns);
+        }
+
         // A stale row fails the call once its rows are read, so it promotes nothing, as LoadLocked
         // refuses a stale row before it promotes.
         if (IsStaleRow(index, reader, columns))
@@ -969,7 +988,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         }
 
         stale = null;
-        Hit(index, reader, columns, EntityRefresh.None, mode);
+        Hit(index, reader, columns, EntityRefresh.None, mode, verifyTypeTag: false);
 
         return _entries.EntityAt(index);
     }
@@ -1077,6 +1096,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     {
         ArgumentNullException.ThrowIfNull(entity);
 
+        if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
+        {
+            _ = TPersistence.TypeTagOf(entity);
+        }
+
         var id = TPersistence.IdOf(entity);
 
         if (!_entries.TryFindIndex(id, out var index))
@@ -1129,6 +1153,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     public override bool Delete(TEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
+
+        if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
+        {
+            _ = TPersistence.TypeTagOf(entity);
+        }
 
         var id = TPersistence.IdOf(entity);
 
@@ -2493,6 +2522,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         new(
             $"An instance of '{typeof(TEntity).FullName}' with identifier '{id}' is marked for deletion; flush before adding another instance with this identifier."
         );
+
+    private static WrongClassException WrongClass(
+        Type expectedType,
+        TId id,
+        object? discriminatorValue
+    ) => new(typeof(TEntity), expectedType, id, discriminatorValue);
 
     private static InvalidOperationException AlreadyTracked(TId id) =>
         new(

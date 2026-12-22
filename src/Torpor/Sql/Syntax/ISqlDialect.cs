@@ -170,6 +170,36 @@ public interface ISqlDialect
     /// </exception>
     string QuoteIdentifier(string identifier);
 
+    /// <summary>Writes a joined <c>SELECT</c> statement (ADR-0035, Decision 4).</summary>
+    /// <param name="statement">The statement.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
+    void Write(JoinSelectStatement statement, SqlTextWriter writer);
+
+    /// <summary>Writes a table and its query alias binding (ADR-0035, Decision 4).</summary>
+    /// <param name="tableAlias">The table alias clause.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="tableAlias"/> or <paramref name="writer"/> is null.</exception>
+    void Write(TableAlias tableAlias, SqlTextWriter writer);
+
+    /// <summary>Writes an <c>INNER JOIN</c> clause (ADR-0035, Decision 4).</summary>
+    /// <param name="clause">The join clause.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="clause"/> or <paramref name="writer"/> is null.</exception>
+    void Write(InnerJoinClause clause, SqlTextWriter writer);
+
+    /// <summary>Writes an aliased projection expression (ADR-0035, Decision 4).</summary>
+    /// <param name="expression">The aliased expression.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
+    void Write(AliasedColumn expression, SqlTextWriter writer);
+
+    /// <summary>Writes a column reference qualified by a table alias (ADR-0035, Decision 4).</summary>
+    /// <param name="expression">The qualified column reference.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
+    void Write(QualifiedColumnReference expression, SqlTextWriter writer);
+
     /// <summary>Writes a <c>SELECT</c>.</summary>
     /// <param name="statement">The statement.</param>
     /// <param name="writer">

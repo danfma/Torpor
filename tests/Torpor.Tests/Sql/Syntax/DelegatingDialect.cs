@@ -56,6 +56,21 @@ internal class DelegatingDialect : ISqlDialect, IJsonSqlDialect
     public virtual void Write(NoKeyUpdateLock rowLock, SqlTextWriter writer) =>
         Inner.Write(rowLock, writer);
 
+    public virtual void Write(JoinSelectStatement statement, SqlTextWriter writer) =>
+        Inner.Write(statement, writer);
+
+    public virtual void Write(TableAlias tableAlias, SqlTextWriter writer) =>
+        Inner.Write(tableAlias, writer);
+
+    public virtual void Write(InnerJoinClause clause, SqlTextWriter writer) =>
+        Inner.Write(clause, writer);
+
+    public virtual void Write(AliasedColumn expression, SqlTextWriter writer) =>
+        Inner.Write(expression, writer);
+
+    public virtual void Write(QualifiedColumnReference expression, SqlTextWriter writer) =>
+        Inner.Write(expression, writer);
+
     public virtual void Write(ColumnReference expression, SqlTextWriter writer) =>
         Inner.Write(expression, writer);
 

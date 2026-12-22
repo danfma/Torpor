@@ -142,6 +142,74 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
     }
 
     /// <inheritdoc />
+    public void Write(JoinSelectStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.Write("SELECT ");
+        WriteList(statement.Columns, writer);
+        writer.Write(" FROM ");
+        statement.Table.Accept(writer);
+
+        var joins = statement.Joins;
+
+        for (var i = 0; i < joins.Length; i++)
+        {
+            writer.Write(' ');
+            joins[i].Accept(writer);
+        }
+
+        if (statement.Where is { } where)
+        {
+            WriteWhere(where, writer);
+        }
+    }
+
+    /// <inheritdoc />
+    public void Write(TableAlias tableAlias, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(tableAlias);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        WriteTable(tableAlias.Table, writer);
+        writer.Write(" AS ");
+        writer.WriteIdentifier(tableAlias.Alias);
+    }
+
+    /// <inheritdoc />
+    public void Write(InnerJoinClause clause, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(clause);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.Write("INNER JOIN ");
+        clause.Table.Accept(writer);
+        writer.Write(" ON ");
+        clause.On.Accept(writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(AliasedColumn expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        expression.Expression.Accept(writer);
+        writer.Write(" AS ");
+        writer.WriteIdentifier(expression.Alias);
+    }
+
+    /// <inheritdoc />
+    public void Write(QualifiedColumnReference expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        WriteQualifiedColumn(expression.Alias, expression.Name, writer);
+    }
+
+    /// <inheritdoc />
     public void Write(ColumnReference expression, SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(expression);
@@ -714,7 +782,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
     /// </summary>
     private static void WriteOperand(SqlExpression operand, SqlTextWriter writer)
     {
-        if (operand is ColumnReference or ParameterReference)
+        if (operand is ColumnReference or QualifiedColumnReference or ParameterReference)
         {
             operand.Accept(writer);
 
@@ -747,14 +815,14 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
             WriteSeparator(parameter, writer);
             writer.WriteIdentifier(nextVersion.Name);
             writer.Write(" = ");
-            WriteAliasedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
+            WriteQualifiedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
             parameter++;
         }
         else if (assignments.IsEmpty && statement.TouchedKeyColumn is { } touchedKey)
         {
             writer.WriteIdentifier(touchedKey.Name);
             writer.Write(" = ");
-            WriteAliasedColumn(UnnestTargetAlias, touchedKey.Name, writer);
+            WriteQualifiedColumn(UnnestTargetAlias, touchedKey.Name, writer);
         }
 
         return parameter;
@@ -802,7 +870,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
                 writer.Write(" AND ");
             }
 
-            WriteAliasedColumn(UnnestTargetAlias, keys[i].Column.Name, writer);
+            WriteQualifiedColumn(UnnestTargetAlias, keys[i].Column.Name, writer);
             writer.Write(" = ");
             WriteCastSliceReference(parameter, keys[i].DatabaseType, writer);
             parameter++;
@@ -811,16 +879,16 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
         if (statement.VersionColumn is { } version)
         {
             writer.Write(" AND ");
-            WriteAliasedColumn(UnnestTargetAlias, version.Name, writer);
+            WriteQualifiedColumn(UnnestTargetAlias, version.Name, writer);
             writer.Write(" = ");
-            WriteAliasedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
+            WriteQualifiedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
             parameter++;
         }
 
         if (statement.TenantColumn is { } tenant)
         {
             writer.Write(" AND ");
-            WriteAliasedColumn(UnnestTargetAlias, tenant.Name, writer);
+            WriteQualifiedColumn(UnnestTargetAlias, tenant.Name, writer);
             writer.Write(" = ");
             ParameterReference.At(parameter).Accept(writer);
         }
@@ -832,12 +900,12 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
     )
     {
         writer.Write(" RETURNING ");
-        WriteAliasedColumn(UnnestValuesAlias, UnnestOrdinalAlias, writer);
+        WriteQualifiedColumn(UnnestValuesAlias, UnnestOrdinalAlias, writer);
 
         if (statement.ReturnsVersion)
         {
             writer.Write(", ");
-            WriteAliasedColumn(UnnestTargetAlias, statement.VersionColumn!.Name, writer);
+            WriteQualifiedColumn(UnnestTargetAlias, statement.VersionColumn!.Name, writer);
         }
     }
 
@@ -847,7 +915,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
         SqlTextWriter writer
     )
     {
-        WriteAliasedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
+        WriteQualifiedColumn(UnnestValuesAlias, SliceAlias(parameter), writer);
 
         if (databaseType is { } castType)
         {
@@ -923,7 +991,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
         writer.WriteIdentifier(databaseType.Name);
     }
 
-    private static void WriteAliasedColumn(string alias, string column, SqlTextWriter writer)
+    private static void WriteQualifiedColumn(string alias, string column, SqlTextWriter writer)
     {
         writer.WriteIdentifier(alias);
         writer.Write('.');

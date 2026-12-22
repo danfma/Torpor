@@ -156,6 +156,57 @@ internal sealed class BracketDialect : ISqlDialect
         statement.Where.Accept(writer);
     }
 
+    public void Write(JoinSelectStatement statement, SqlTextWriter writer)
+    {
+        writer.Write("select ");
+        WriteList(statement.Columns, writer);
+        writer.Write(" from ");
+        statement.Table.Accept(writer);
+
+        var joins = statement.Joins;
+
+        for (var i = 0; i < joins.Length; i++)
+        {
+            writer.Write(' ');
+            joins[i].Accept(writer);
+        }
+
+        if (statement.Where is { } where)
+        {
+            writer.Write(" where ");
+            where.Accept(writer);
+        }
+    }
+
+    public void Write(TableAlias tableAlias, SqlTextWriter writer)
+    {
+        WriteTable(tableAlias.Table, writer);
+        writer.Write(" as ");
+        writer.WriteIdentifier(tableAlias.Alias);
+    }
+
+    public void Write(InnerJoinClause clause, SqlTextWriter writer)
+    {
+        writer.Write("inner join ");
+        clause.Table.Accept(writer);
+        writer.Write(" on ");
+        clause.On.Accept(writer);
+    }
+
+    public void Write(AliasedColumn expression, SqlTextWriter writer)
+    {
+        expression.Expression.Accept(writer);
+        writer.Write(" as ");
+        writer.WriteIdentifier(expression.Alias);
+    }
+
+    public void Write(QualifiedColumnReference expression, SqlTextWriter writer)
+    {
+        writer.WriteIdentifier(expression.Alias);
+        writer.Write('.');
+        writer.WriteIdentifier(expression.Name);
+    }
+
     public void Write(ColumnReference expression, SqlTextWriter writer) =>
         writer.WriteIdentifier(expression.Name);
 
@@ -203,7 +254,7 @@ internal sealed class BracketDialect : ISqlDialect
     /// <summary>A column or a parameter as is; any other operand of <c>=</c> in parentheses.</summary>
     private static void WriteOperand(SqlExpression operand, SqlTextWriter writer)
     {
-        if (operand is ColumnReference or ParameterReference)
+        if (operand is ColumnReference or QualifiedColumnReference or ParameterReference)
         {
             operand.Accept(writer);
 

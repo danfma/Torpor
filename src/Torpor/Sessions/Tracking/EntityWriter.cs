@@ -49,17 +49,29 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
 
     /// <summary>Gets whether column-array updates were disabled for <paramref name="dataSource"/> after a local driver rejection.</summary>
     public bool IsColumnArrayUpdateDisabledFor(DbDataSource dataSource) =>
-        _statements.IsColumnArrayUpdateDisabledFor(dataSource);
+        TPersistence.Shape.DiscriminatorOrdinal >= 0
+            ? throw NotSupportedTphStatelessUpdate()
+            : _statements.IsColumnArrayUpdateDisabledFor(dataSource);
 
     /// <summary>Gets the SQL text of the full column-array update statement.</summary>
-    public string ColumnArrayFullUpdate => _statements.ColumnArrayFullUpdate;
+    public string ColumnArrayFullUpdate =>
+        TPersistence.Shape.DiscriminatorOrdinal >= 0
+            ? throw NotSupportedTphStatelessUpdate()
+            : _statements.ColumnArrayFullUpdate;
 
     /// <summary>Gets the session's tenant identifier when tenant-scoped, or <see langword="null"/> otherwise.</summary>
     public Guid? TenantGuid => _ownership.TenantGuid;
 
     /// <summary>Disables column-array updates for this entity on <paramref name="dataSource"/>.</summary>
-    public void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
+    public void DisableColumnArrayUpdateFor(DbDataSource dataSource)
+    {
+        if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
+        {
+            throw NotSupportedTphStatelessUpdate();
+        }
+
         _statements.DisableColumnArrayUpdateFor(dataSource);
+    }
 
     /// <summary>Appends the trailing scalar tenant parameter when the entity is tenant-scoped.</summary>
     /// <param name="sink">The command's parameter sink.</param>
@@ -92,6 +104,15 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
     /// <returns>The statement.</returns>
     public string Insert(TEntity entity, ParameterSink sink)
     {
+        if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
+        {
+            var typeTag = TPersistence.TypeTagOf(entity);
+
+            TPersistence.BindInsertFor(typeTag, entity, sink);
+
+            return _statements.InsertFor(typeTag);
+        }
+
         TPersistence.BindInsert(entity, sink);
 
         return _statements.Insert;
@@ -132,6 +153,11 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
     /// <returns>The statement, <see cref="EntityStatements.FullUpdate"/>, outside the cache of sets.</returns>
     public string FullUpdate(TEntity entity, ParameterSink sink)
     {
+        if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
+        {
+            throw NotSupportedTphStatelessUpdate();
+        }
+
         TPersistence.BindUpdate(entity, _statements.UpdatableColumns, VersionWrite.Checked, sink);
         _ownership.Bind(sink);
 
@@ -193,4 +219,7 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
         new NoReturnedVersionException(
             $"The write of {typeof(TEntity)} returned no generated version (affected rows: {affected}), so its entity cannot learn the new version. The database or the dialect must return it: a dialect must render the RETURNING list of the statement (ADR-0016)."
         );
+
+    private static NotSupportedException NotSupportedTphStatelessUpdate() =>
+        new("TPH stateless updates are not yet implemented (ADR-0034 Slice 6).");
 }
