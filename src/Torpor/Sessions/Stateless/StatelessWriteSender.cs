@@ -161,23 +161,23 @@ internal sealed class StatelessWriteSender : IWriteTarget
         {
             var strategy = StrategyOf(source);
 
-            if (strategy.Buckets is { } buckets)
+            if (strategy.ByType is { } byType)
             {
                 TypeBucketedUpdateExecution.Execute(
                     this,
                     _writeExecutions,
                     _dataSource,
-                    strategy.ArrayBinder!,
-                    buckets
+                    byType.Binder,
+                    byType.Source
                 );
             }
             else if (
-                strategy.Columns is not { } columns
+                strategy.AsColumnArrays is not { } asArrays
                 || !ColumnArrayUpdateExecution.TryExecute(
                     this,
                     _dataSource,
-                    strategy.ArrayBinder!,
-                    columns
+                    asArrays.Binder,
+                    asArrays.Source
                 )
             )
             {
@@ -229,27 +229,27 @@ internal sealed class StatelessWriteSender : IWriteTarget
         {
             var strategy = StrategyOf(source);
 
-            if (strategy.Buckets is { } buckets)
+            if (strategy.ByType is { } byType)
             {
                 await TypeBucketedUpdateExecution
                     .ExecuteAsync(
                         this,
                         _writeExecutions,
                         _dataSource,
-                        strategy.ArrayBinder!,
-                        buckets,
+                        byType.Binder,
+                        byType.Source,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
             }
             else if (
-                strategy.Columns is not { } columns
+                strategy.AsColumnArrays is not { } asArrays
                 || !await ColumnArrayUpdateExecution
                     .TryExecuteAsync(
                         this,
                         _dataSource,
-                        strategy.ArrayBinder!,
-                        columns,
+                        asArrays.Binder,
+                        asArrays.Source,
                         cancellationToken
                     )
                     .ConfigureAwait(false)
@@ -313,12 +313,12 @@ internal sealed class StatelessWriteSender : IWriteTarget
             || _binder is not IColumnArrayBinder arrayBinder
         )
         {
-            return default;
+            return SendStrategy.ElementByElement;
         }
 
         if (source is ITypeBucketedSource buckets && buckets.CanUpdateByType(_dataSource))
         {
-            return new(arrayBinder, buckets, Columns: null);
+            return SendStrategy.BucketedByType(arrayBinder, buckets);
         }
 
         if (
@@ -327,10 +327,10 @@ internal sealed class StatelessWriteSender : IWriteTarget
             && columns.CanExecuteColumnArrayUpdate(_dataSource)
         )
         {
-            return new(arrayBinder, Buckets: null, columns);
+            return SendStrategy.OneColumnArrayStatement(arrayBinder, columns);
         }
 
-        return default;
+        return SendStrategy.ElementByElement;
     }
 
     private FlushProfile ProfileOf(StatelessWrites source) =>
@@ -372,11 +372,33 @@ internal sealed class StatelessWriteSender : IWriteTarget
         }
     }
 
-    // How one call is sent: by type buckets, as one column-array statement, or (both null) element by
-    // element. The binder is set whenever one of the others is.
-    private readonly record struct SendStrategy(
-        IColumnArrayBinder? ArrayBinder,
-        ITypeBucketedSource? Buckets,
-        IColumnArrayUpdateSource? Columns
-    );
+    // How one call is sent: by type buckets, as one column-array statement, or element by element,
+    // when it is neither. Each way that binds arrays carries the binder it needs.
+    private readonly struct SendStrategy
+    {
+        private SendStrategy(
+            (IColumnArrayBinder Binder, ITypeBucketedSource Source)? byType,
+            (IColumnArrayBinder Binder, IColumnArrayUpdateSource Source)? asColumnArrays
+        )
+        {
+            ByType = byType;
+            AsColumnArrays = asColumnArrays;
+        }
+
+        public static SendStrategy ElementByElement => default;
+
+        public (IColumnArrayBinder Binder, ITypeBucketedSource Source)? ByType { get; }
+
+        public (IColumnArrayBinder Binder, IColumnArrayUpdateSource Source)? AsColumnArrays { get; }
+
+        public static SendStrategy BucketedByType(
+            IColumnArrayBinder binder,
+            ITypeBucketedSource source
+        ) => new((binder, source), null);
+
+        public static SendStrategy OneColumnArrayStatement(
+            IColumnArrayBinder binder,
+            IColumnArrayUpdateSource source
+        ) => new(null, (binder, source));
+    }
 }

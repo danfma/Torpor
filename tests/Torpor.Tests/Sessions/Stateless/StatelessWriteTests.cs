@@ -34,6 +34,25 @@ public sealed class StatelessWriteTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task ARefusedSingleUpdateLeavesTheSourceIdle(SessionApi api)
+    {
+        var world = new StatelessWorld(tenanted: true);
+        var foreign = TenantBasket.Create(1, StatelessWorld.Foreign);
+
+        using var session = world.Open();
+
+        var source = ((StatelessSession)session).WritesOf<TenantBasket>();
+
+        await Assert
+            .That(async () => await session.Update(api, foreign))
+            .Throws<TenantMismatchException>();
+
+        await Assert.That(source.IsIdle).IsTrue();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task AnInsertSendsEveryColumnAtOnceAndCommitsOnItsOwn(SessionApi api)
     {
         var world = new StatelessWorld();

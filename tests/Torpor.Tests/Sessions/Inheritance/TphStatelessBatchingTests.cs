@@ -4,8 +4,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Stateless;
+using Torpor.Sessions.Writes;
 using Torpor.Sql.Providers;
-using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Testing.Sessions;
 using Torpor.Tests.Sessions.Stateless;
 using TUnit.Assertions.Enums;
@@ -47,7 +47,9 @@ public sealed class TphStatelessBatchingTests
     }
 
     [Test]
-    public async Task ATypeRejectedInAMixedBatchIsNotTriedAsColumnArraysAgain()
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ATypeRejectedInAMixedBatchIsNotTriedAsColumnArraysAgain(SessionApi api)
     {
         var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
         var rejected = false;
@@ -67,9 +69,9 @@ public sealed class TphStatelessBatchingTests
 
         using var session = world.Open();
 
-        session.UpdateMultiple<Payment>([Card(), Card(), Credit(), Credit()]);
+        await session.UpdateMultiple<Payment>(api, [Card(), Card(), Credit(), Credit()]);
         world.Texts.Clear();
-        session.UpdateMultiple<Payment>([Card(), Card(), Credit(), Credit()]);
+        await session.UpdateMultiple<Payment>(api, [Card(), Card(), Credit(), Credit()]);
 
         var columnArrayUpdates = world.Texts.FindAll(text => text.Contains("unnest"));
 
@@ -95,7 +97,9 @@ public sealed class TphStatelessBatchingTests
     }
 
     [Test]
-    public async Task ASubtypeCollectionThatReportsAWrongCountIsRefused()
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ASubtypeCollectionThatReportsAWrongCountIsRefused(SessionApi api)
     {
         var world = new StatelessWorld();
         var cards = new PureList<CardPayment>([Card(), Card()], reported: 3);
@@ -103,28 +107,35 @@ public sealed class TphStatelessBatchingTests
         using var session = world.Open();
 
         await Assert
-            .That(() => session.UpdateMultiple<CardPayment>(cards))
+            .That(async () => await session.UpdateMultiple(api, cards))
             .Throws<InvalidOperationException>();
 
         await Assert.That(world.Texts).IsEmpty();
     }
 
+    // No mapped hierarchy refuses a kind of write, so an undefined kind stands for the refusal.
     [Test]
-    public async Task ARefusedSingleUpdateOfAFlatEntityLeavesTheSourceIdle()
+    public async Task ARefusedSubtypeOperationNeverReadsTheCallersCount()
     {
-        var world = new StatelessWorld(tenanted: true);
-        var foreign = TenantBasket.Create(1, StatelessWorld.Foreign);
+        var world = new StatelessWorld();
+        var cards = new CountWatched<CardPayment>([Card()]);
 
         using var session = world.Open();
 
-        var source = ((StatelessSession)session).WritesOf<TenantBasket>();
+        var root = (StatelessWrites<Payment>)((StatelessSession)session).WritesOf<Payment>();
+        var admission = new SubtypeStatelessAdmission<Payment, CardPayment>(root);
 
-        await Assert.That(() => session.Update(foreign)).Throws<TenantMismatchException>();
-        await Assert.That(source.IsIdle).IsTrue();
+        await Assert
+            .That(() => admission.TryBeginMany((WriteKind)byte.MaxValue, cards, out _))
+            .Throws<ArgumentOutOfRangeException>();
+
+        await Assert.That(cards.CountReads).IsEqualTo(0);
     }
 
     [Test]
-    public async Task ARefusedSingleUpdateOfAHierarchyLeavesTheSourceIdle()
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ARefusedSingleUpdateOfAHierarchyLeavesTheSourceIdle(SessionApi api)
     {
         var world = new StatelessWorld();
         Payment unmapped = new CryptoPayment(Guid.NewGuid(), 1m, "0xdead");
@@ -133,7 +144,10 @@ public sealed class TphStatelessBatchingTests
 
         var source = ((StatelessSession)session).WritesOf<Payment>();
 
-        await Assert.That(() => session.Update(unmapped)).Throws<InvalidOperationException>();
+        await Assert
+            .That(async () => await session.Update(api, unmapped))
+            .Throws<InvalidOperationException>();
+
         await Assert.That(source.IsIdle).IsTrue();
     }
 

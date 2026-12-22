@@ -505,7 +505,7 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     alongside its entities.
   - Inside **one transaction** (the caller's transaction, or one implicit transaction started
     before the first bucket executes):
-    - **Bucket size `1`:** `TryColumnArrayUpdate` (`StatelessWriteSender.cs:L272-L297`) requires
+    - **Bucket size `1`:** a column-array update (`StatelessWriteSender.StrategyOf`) requires
       `Count >= 2`, so a single-element bucket runs one `FullUpdateFor(typeTag)` command inside
       the shared transaction rather than `unnest`.
     - **Bucket size `>= 2`:** runs one `unnest` `ColumnArrayUpdate` for that `TypeTag`.
