@@ -25,6 +25,44 @@ public abstract partial class TphAssociationScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task ASharedKeyRefusalNamesTheSubtypeOfTheChild(SessionApi api)
+    {
+        await FactoryAsync();
+
+        var factory = Compile(static catalog =>
+        {
+            catalog.Add<
+                TablePersistence<Contract, ContractId, OwnedContractMap>,
+                Contract,
+                ContractId,
+                TableSnapshot
+            >();
+            catalog.AddSubclass<Contract, Lease>(DiscriminatorFilter.Of("lease"));
+            catalog.Add<
+                TablePersistence<Portfolio, ContractId, OwningPortfolioMap>,
+                Portfolio,
+                ContractId,
+                TableSnapshot
+            >();
+        });
+
+        var portfolio = new Portfolio(ContractId.From("north", 1));
+
+        portfolio.Leases.Add(new Lease(ContractId.From("south", 2)));
+
+        await using var session = factory.OpenSession(TenantIdentifier.From(Guid.NewGuid()));
+
+        session.Add(portfolio);
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("'Lease' with identifier");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task CompositeReferencesByRootAndSubtypeAreOneInstanceAndRefuseASibling(
         SessionApi api
     )

@@ -1895,7 +1895,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         if (!check.Matches)
         {
             throw check.Refusal(
-                $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}'"
+                $"'{entity.GetType().Name}' with identifier '{_entries.IdAt(index)}'"
             );
         }
 

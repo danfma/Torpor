@@ -693,6 +693,10 @@ it differs from the text above as follows:
   nullable or have a default, and schema validation reports one that is not
   (`UnmappedRequiredColumn`). The keys and indexes (ADR-0040) skip an edge to a subtype or declared
   on one, until that ADR's slice 3.
+- A hierarchy has one flush rank, its root's. A many-to-one reference or a key-owning collection
+  between two of its types (a subtype and a sibling, or a subtype and the root) is therefore a
+  cycle, which the factory refuses, naming the declaring type and the target of the edge. Such a
+  key is mapped as a plain member.
 - The declaring type of an association is checked by `HierarchyRoots` alone, when the factory is
   created. `EntityModel` checks only that each field reads the target or child of its edge.
 - One back-reference is refused only when one member type includes the other (root and subtype, or

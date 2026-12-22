@@ -159,6 +159,30 @@ public abstract partial class TphAssociationScenarios
     }
 
     [Test]
+    public async Task ACycleBetweenSubtypesNamesTheDeclaringTypeAndTheTarget()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog =>
+                {
+                    catalog.Add<
+                        TablePersistence<Vehicle, Guid, CarTruckKeyMap>,
+                        Vehicle,
+                        Guid,
+                        TableSnapshot
+                    >();
+                    catalog.AddSubclass<Vehicle, Car>(Filters.Default.Car);
+                    catalog.AddSubclass<Vehicle, Truck>(Filters.Default.Truck);
+                })
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Car references")
+            .And.WithMessageContaining("Associations.Truck");
+    }
+
+    [Test]
     public async Task SiblingSubtypesThatShareADiscriminatorValueAreRefused()
     {
         await FactoryAsync();
