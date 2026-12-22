@@ -72,7 +72,9 @@ internal sealed record ContextEntity(
                     column.Ordinal,
                     column.Member.IsComponent ? column.Member.Name : null,
                     column.Member.IsComponent ? column.Column.Name : null,
-                    column.NonComparabilityReason(map.CriteriaType)
+                    column.NonComparabilityReason(map.CriteriaType),
+                    column.Column.NullHandling == NullHandling.ReadAsNull,
+                    column.Column.IsEnum
                 ))
             ),
             EquatableArray.From(map.Collections.Select(ChildCollection.Of)),

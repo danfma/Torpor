@@ -6,7 +6,9 @@ namespace Torpor.Generators.Contexts;
 /// have, as generated code names it, whether it can be compared (a database-generated version has
 /// no descriptor, ADR-0016) and its ordinal in the entity's shape. A field of a component also
 /// says the member that holds the component and its own name in it (<c>Total</c> and
-/// <c>Amount</c>), which is how a query writes its path.
+/// <c>Amount</c>), which is how a query writes its path. <see cref="IsNullable"/> says a row may
+/// hold NULL in it, which <see cref="ValueType"/> does not keep for a reference type, and
+/// <see cref="IsEnum"/> that its values are an enum's, however they are stored.
 /// </summary>
 internal sealed record ContextColumn(
     string Name,
@@ -15,7 +17,9 @@ internal sealed record ContextColumn(
     int Ordinal,
     string? ComponentMember,
     string? ComponentField,
-    string? NonComparabilityReason = null
+    string? NonComparabilityReason = null,
+    bool IsNullable = false,
+    bool IsEnum = false
 )
 {
     private const string GlobalPrefix = "global::";

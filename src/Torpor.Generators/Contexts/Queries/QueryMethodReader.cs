@@ -73,8 +73,63 @@ internal static class QueryMethodReader
             type == ContextNames.CancellationToken,
             parameter.RefKind != RefKind.None,
             parameter.Type.NullableAnnotation == NullableAnnotation.Annotated,
-            SourceAnchor.Of(syntax)
+            SourceAnchor.Of(syntax),
+            ElementOf(parameter.Type),
+            FetchedBy(parameter.Type)
         );
+    }
+
+    /// <summary>What an array or a collection holds; nothing for a <c>string</c>, which is one value.</summary>
+    private static QueryElement? ElementOf(ITypeSymbol type)
+    {
+        if (type.SpecialType == SpecialType.System_String)
+        {
+            return null;
+        }
+
+        var element = type is IArrayTypeSymbol array
+            ? array.ElementType
+            : type
+                .AllInterfaces.Prepend(type as INamedTypeSymbol)
+                .FirstOrDefault(candidate =>
+                    candidate?.OriginalDefinition.SpecialType
+                    == SpecialType.System_Collections_Generic_IEnumerable_T
+                )
+                ?.TypeArguments[0];
+
+        return element is null
+            ? null
+            : new QueryElement(
+                TypeDisplay.Qualified(element),
+                element.NullableAnnotation == NullableAnnotation.Annotated
+                    || element.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            );
+    }
+
+    /// <summary>The entity of an <c>Association&lt;TEntity&gt;</c>, or of a type derived from it.</summary>
+    private static MappedEntityName? FetchedBy(ITypeSymbol type)
+    {
+        for (
+            var current = type as INamedTypeSymbol;
+            current is not null;
+            current = current.BaseType
+        )
+        {
+            if (current.TypeArguments.Length != 1)
+            {
+                continue;
+            }
+
+            var entity = current.TypeArguments[0];
+            var identity = ClrIdentity.KeyOf(entity);
+
+            if (ClrIdentity.KeyOf(current) == $"{ContextNames.AssociationIdentity}<{identity}>")
+            {
+                return new MappedEntityName(entity.Name, identity);
+            }
+        }
+
+        return null;
     }
 
     private static QueryReturn ReturnOf(ITypeSymbol type, TypeSyntax syntax)

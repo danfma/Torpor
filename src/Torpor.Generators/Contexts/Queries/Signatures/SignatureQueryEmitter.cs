@@ -30,8 +30,12 @@ internal static class SignatureQueryEmitter
             $".Where({entity.ColumnsType}.{filter.Column}.Eq(@{filter.Parameter}))"
         );
 
+        var fetches = plan.Fetches.Select(fetch => $".Fetch(@{fetch})");
+
         var criteria =
-            $"this.{target.SessionField}.Query<{entity.Type}>()" + string.Concat(filters);
+            $"this.{target.SessionField}.Query<{entity.Type}>()"
+            + string.Concat(filters)
+            + string.Concat(fetches);
 
         var token = plan.CancellationToken is { } parameter ? "@" + parameter : "";
 

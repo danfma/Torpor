@@ -31,13 +31,14 @@ internal sealed class SignatureQueryBinder
 
     public BoundQuery Bind(QueryMethod method)
     {
-        var values = method.Parameters.Where(parameter => !parameter.IsCancellationToken).ToList();
+        var values = method.Parameters.Where(parameter => !parameter.IsControl).ToList();
 
         var refusals = values
             .Select((parameter, index) => RefusalOf(method, parameter, values.Take(index)))
             .Prepend(ResultRefusalOf(method))
             .Prepend(_declaration.RefusalOf(method))
             .OfType<PipelineDiagnostic>()
+            .Concat(FetchRules.RefusalsOf(method, _entity))
             .ToList();
 
         if (refusals.Count > 0)
@@ -59,7 +60,10 @@ internal sealed class SignatureQueryBinder
             .Select(parameter => parameter.Name)
             .FirstOrDefault();
 
-        return BoundQuery.Planned(method, new SignatureQuery(method.Return.Shape, filters, token));
+        return BoundQuery.Planned(
+            method,
+            new SignatureQuery(method.Return.Shape, filters, FetchRules.Of(method), token)
+        );
     }
 
     /// <summary>The one column a parameter names, or <see langword="null"/> when it names none or more than one.</summary>

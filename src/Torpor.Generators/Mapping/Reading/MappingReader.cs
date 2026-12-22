@@ -3467,7 +3467,8 @@ internal sealed class MappingReader
             settings.ProviderIsText
                 ?? ReadValueType(target.FieldType).SpecialType == SpecialType.System_String,
             providerIsReference,
-            supportsColumnSlice
+            supportsColumnSlice,
+            ReadValueType(target.FieldType).TypeKind == TypeKind.Enum
         );
     }
 
