@@ -367,7 +367,7 @@ Error, `Torpor.Mapping`. See [ADR-0009](../adr/0009-one-to-many.md).
 
 > `The collections {0} name the same back-reference '{1}' of '{2}'; they would load the same rows`
 
-**Cause.** Two collections of the same owner name the same back-reference of the child; they would load the same rows.
+**Cause.** Two collections of the same owner name the same back-reference of the child; they would load the same rows. In a table-per-hierarchy mapping this includes collections declared on different types of the hierarchy, when one member type includes the other.
 
 **Fix.** Give each collection its own `ManyToOne` on the child, or keep one collection.
 
@@ -981,19 +981,14 @@ combining `ConvertedBy`).
 ### TORP0166: Hierarchy feature not supported yet
 
 Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
-Temporary: it goes away as the features it names are implemented.
+Temporary: it goes away when session contexts support hierarchies.
 
 > `{0} is not supported yet by table-per-hierarchy inheritance`
 
-**Cause.** One of the following, none of which table-per-hierarchy inheritance supports yet:
+**Cause.** A session context lists a type of a hierarchy as an `[Aggregate]`, or a query method
+returns, takes or names one.
 
-- a root or subclass mapping declares a `ManyToOne` or a `OneToMany`;
-- a root mapping declares a `Bag` (`SubclassMapping` has none);
-- another mapping references, or collects, a type of a hierarchy;
-- a session context lists a type of a hierarchy as an `[Aggregate]`, or a query method returns,
-  takes or names one.
-
-**Fix.** Keep associations out of the hierarchy and use `ISession` or `IStatelessSession` directly for its types.
+**Fix.** Use `ISession` or `IStatelessSession` directly for the types of the hierarchy.
 
 ### TORP0167: Hierarchy columns that no concrete type stores
 

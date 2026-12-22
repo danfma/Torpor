@@ -711,8 +711,8 @@ it differs from the text above as follows:
   form). Only rows of that type write the column, so an inverse collection of a sibling is refused
   and a sibling's key-only reference does not stop a key-owning collection. Without it the member is
   one every row of the entity has, so the factory refuses it over a column after the discriminator,
-  which only a subtype's rows hold. The generator still refuses associations in a hierarchy
-  (`TORP0166`), so emitting the declaring type is part of its half.
+  which only a subtype's rows hold. The generator passes it for every reference declared on a
+  subtype.
 - The select of a `OneToMany<TSub>` binds the owner key, the discriminator values, then the tenant.
 - Members outside `edge.Child`'s subtree are inserted by a statement without the owner key columns;
   nothing is bound as `NULL`, so the columns must be nullable or have a default.
@@ -737,7 +737,22 @@ Over a stateless session (ADR-0033):
   is admitted and before any statement (`HierarchyStatelessWrites.AdmitType`,
   `OwnerKeyEdge.Owns`); a sibling is inserted without the owner key columns.
 
-Not built here: the generator emit (Slice 5's other half, with `TORP0037` and `TORP0159`).
+Built by the generator half of Slice 5:
+
+- References, collections and element collections (ADR-0036) declared on the root or on a
+  subclass, or pointing to either. `SubclassMapping<TSub>` has `Bag`, as `ClassMapping<T>` does.
+- One numbering per hierarchy of each kind of association: the root's, then each subclass's in
+  hierarchy order. It is the position in `EntityAssociations` and the index of the loader and of the
+  `<SubStem>Associations` descriptor. A type with nothing concrete below it is not numbered.
+- The hierarchy persistence attaches loaders, cascades and checks the tenant of references by type
+  tag, and builds a concrete instance of a root or subtype for the probe of a reference to it.
+  `FillTenant` stays on the root.
+- A child's reference back may be declared on a type the child derives from, and may point to a type
+  the owner derives from within its hierarchy.
+- `TORP0037` also covers two inverse collections of one owner whose member types include one
+  another. `TORP0159` covers key-owning collections. An element collection of a subclass is checked
+  against the root's key, tenant and version (`TORP0112`, `TORP0199`, `TORP0200`).
+- Every subclass reserves the name `<SubStem>Associations`, whether or not it has associations.
 
 ### 5. Polymorphic queries, criteria, and native SQL
 
@@ -747,8 +762,7 @@ Not built here: the generator emit (Slice 5's other half, with `TORP0037` and `T
 > the table and the filter of a mapped type in one object that every criteria of it refers to, so a
 > flat query allocates what it did. A stateless subtype query applies the same predicate.
 >
-> **Left to Slice 5:** `<SubStem>Associations`. A hierarchy cannot declare an association while
-> `TORP0166` stands, so there is nothing for the class to describe.
+> **Built in Slice 5:** `<SubStem>Associations`, with the inherited descriptors and the subtype's own.
 
 - **`Query<TRoot>()`:** emits `SELECT <all shape columns> FROM payments` with no discriminator
   predicate (plus tenant predicate if scoped). Uses `<RootStem>Columns`.
@@ -849,7 +863,7 @@ is spare.
 | `TORP0163` | Error | Hierarchy exceeds 255 concrete mapped types (`byte` `TypeTag` limit) | Split the model or raise the `TypeTag` width in a future ADR |
 | `TORP0164` | Error | Root `ClassMapping<TRoot>` declares `Discriminator` or `DiscriminatorValue` more than once, or `SubclassMapping<TSub>` declares `DiscriminatorValue` more than once | Keep one `Discriminator` on the root and one `DiscriminatorValue` per concrete type |
 | `TORP0165` | Error | Discriminator column uses enum storage that conflicts with ADR-0021 rules or combines `ConvertedBy` | Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone |
-| `TORP0166` | Error | **Temporary**, removed by Slices 5 and 7: a hierarchy type declares a reference or a collection, another mapping references or collects one, or a session context uses one | Keep associations out of the hierarchy and use `ISession` for its types |
+| `TORP0166` | Error | **Temporary**, removed by Slice 7: a session context uses a type of a hierarchy | Use `ISession` for its types |
 | `TORP0167` | Error | An abstract subclass with no concrete type below it maps columns, and no concrete type of the hierarchy has a column below the root: the runtime refuses such a shape | Map a concrete subclass below the abstract one, or remove its columns |
 | `TORP0168` | Warning | An abstract subclass has no concrete type below it: it is not registered by `TorporMappings.AddTo`, has no `<SubStem>Columns` and cannot be queried. A warning, because NHibernate accepts the mapping | Map a concrete subclass below it, or remove the mapping |
 | `TORP0169` | Error | A `DiscriminatorValue` of an enum discriminator that the converter of its storage refuses: an undeclared value, or for a `[Flags]` enum bits it does not declare (the converter would throw in the static initialiser of the persistence) | Use a member of the enum, or for a `[Flags]` enum a combination of its members |
@@ -900,17 +914,17 @@ is spare.
 - **Slice 5 (associations, guards, tenancy):** Emit `AttachLoaders` (`WriteAttachLoaders`,
   `WriteCollectionChecks`, `WriteCollectionAttachments`), `EnsureTenant`, and
   `CascadeCollections` switching on the type tag, and allow `Bag` element collections
-  (ADR-0036) in a hierarchy, which `TORP0166` refuses until then. Apply all `RootSlot` redirections across
+  (ADR-0036) in a hierarchy. Apply all `RootSlot` redirections across
   `FlushRanks`, `CollectionEdges`, `CompiledCatalog`, `EntityModel`, `CollectionFetch.TryAddOwner`,
   and `Association.Validate`. Append `OwnerKeyColumns` only inside `edge.Child`'s subtree, and
   narrow the stateless `RefuseInsert` to that subtree. Gate:
   PostgreSQL tests cover `Reference<TRoot>` + `Reference<TSub>` (single and composite keys),
   `OneToMany<TRoot>` + `OneToMany<TSub>` with `BatchSize`/`Fetch`, ADR-0019 `TORP0159` and
   sibling inserts, ADR-0024 `OwnerGuards`, and ADR-0013 tenant isolation (`TenantMismatchException`
-  before `WrongClassException`). The generator half also needs a `TORP0040` test for an
-  inherited reference `_payer` (descriptor `PayerId`) against a field `_payerId`: their accessors
-  differ, so `TORP0008` does not catch the pair, which `TORP0166` refuses until then.
-  **Runtime built (see §4.2); the generator half is not.**
+  before `WrongClassException`). A reference `_payer` (descriptor `PayerId`) against a field
+  `_payerId` elsewhere in the chain is `TORP0040`: their accessors differ, so `TORP0008` does not
+  catch the pair.
+  **Built (see §4.2).**
 - **Slice 6 (`IStatelessSession` and benchmarks):** Add `SubtypeStatelessWrites` and the
   stateless `Get` of a subtype (`SubtypeUntrackedEntities` was built here, in PR #169: `Get`,
   `Refresh`, `AddEntity`; Slice 4 adds the criteria predicate over it), `TypeTagOf` guards for all
