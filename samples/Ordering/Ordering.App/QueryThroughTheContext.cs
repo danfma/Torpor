@@ -3,9 +3,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
-using Ordering.Persistence.Orders;
 using Ordering.Domain.Pricing;
 using Ordering.Persistence;
+using Ordering.Persistence.Orders;
 
 namespace Ordering.App;
 
