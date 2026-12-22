@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
+using Ordering.Persistence.Orders;
 using Ordering.Domain.Pricing;
 using Ordering.Persistence;
 
@@ -10,7 +11,7 @@ namespace Ordering.App;
 
 /// <summary>
 /// The typed path over the same session (ADR-0023): the generated <see cref="OrderingSession"/>,
-/// its repositories and the queries derived from the signatures of their partial methods.
+/// its repositories and the queries of their partial methods, from signatures and from <c>[Query]</c>.
 /// </summary>
 public sealed class QueryThroughTheContext(OrderingSession ordering) : IOrderWalkthroughStep
 {
@@ -37,6 +38,19 @@ public sealed class QueryThroughTheContext(OrderingSession ordering) : IOrderWal
         var drafts = await ordering.Orders.WithStatus(OrderStatus.Draft, cancellationToken);
         var count = await ordering.Orders.CountAll(cancellationToken);
 
+        var draftsAmong = await ordering.Orders.InStatus(
+            [order.Id],
+            OrderStatus.Draft,
+            cancellationToken
+        );
+
+        var largest = await ordering.Orders.LargestOfCustomer(
+            customer.Id,
+            minimum: 10m,
+            OrderAssociations.Lines,
+            cancellationToken
+        );
+
         var missing = await ordering.Orders.FindByNumber(
             OrderNumber.From($"CTX-{Guid.NewGuid():N}"),
             cancellationToken
@@ -50,6 +64,14 @@ public sealed class QueryThroughTheContext(OrderingSession ordering) : IOrderWal
         Expect.That(
             ReferenceEquals(found, order) && ReferenceEquals(same, order),
             "A query by number did not return the tracked order."
+        );
+
+        Expect.That(
+            draftsAmong.Count == 1
+                && largest.Count == 1
+                && ReferenceEquals(draftsAmong[0], order)
+                && ReferenceEquals(largest[0], order),
+            "A query written as text did not return the tracked order."
         );
 
         Expect.That(missing is null, "A query by an unknown number returned an order.");
@@ -77,7 +99,7 @@ public sealed class QueryThroughTheContext(OrderingSession ordering) : IOrderWal
         await ordering.FlushAsync(cancellationToken);
 
         Report.Write(
-            "Queried orders through the generated context: typed repositories, queries from method signatures, one identity map"
+            "Queried orders through the generated context: typed repositories, queries from method signatures and from query text, one identity map"
         );
     }
 }
