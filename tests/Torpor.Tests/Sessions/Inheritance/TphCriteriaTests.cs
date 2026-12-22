@@ -88,7 +88,7 @@ public sealed class TphCriteriaTests
     {
         var tenant = Guid.Parse("7d3f6f0a-2b1c-4a57-9a53-0d5c8a3e4b11");
         var binder = new RecordingBinder();
-        List<string> texts = [];
+        var texts = new List<string>();
 
         var driver = new ScriptedDriver
         {
