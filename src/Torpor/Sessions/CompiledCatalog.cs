@@ -5,6 +5,7 @@ using Torpor.Mapping;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Schema;
 using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -127,9 +128,10 @@ internal sealed class CompiledCatalog
 
     /// <summary>
     /// Every table the mappings use, with each column they read or write: the shape's columns
-    /// with their definitions, and the owner key a key-owning collection adds to its child's table.
+    /// with their definitions, the owner key a key-owning collection adds to its child's table, and
+    /// the keys and indexes of <see cref="ImpliedKeysAndIndexes"/>. Built on each call, never with the factory.
     /// </summary>
-    private List<ExpectedTable> ExpectedTables()
+    internal List<ExpectedTable> ExpectedTables()
     {
         var tables = new Dictionary<TableName, ExpectedTable>();
         var ordered = new List<ExpectedTable>();
@@ -269,6 +271,8 @@ internal sealed class CompiledCatalog
                 ordered.Add(expected);
             }
         }
+
+        ImpliedKeysAndIndexes.AddTo(tables, _entities);
 
         return ordered;
     }
