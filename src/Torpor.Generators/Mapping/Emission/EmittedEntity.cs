@@ -14,6 +14,7 @@ internal sealed class EmittedEntity
     {
         Map = map;
         EntityType = scope.EntityType;
+
         Members = scope
             .Members.Select(member => new MemberEmission(
                 member.Member,
@@ -22,6 +23,7 @@ internal sealed class EmittedEntity
             ))
             .OrderBy(member => member.FirstOrdinal)
             .ToList();
+
         Identity = Members.Single(member => member.Map.IsIdentity);
         Version = VersionColumnOf();
     }

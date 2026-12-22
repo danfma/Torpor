@@ -31,9 +31,11 @@ internal sealed class HierarchyStatementWriter(
         );
 
         code.Line(InheritDoc);
+
         code.Line(
             $"static void {contract}.BindInsert({parameters}) => InsertByTag(TagOf(entity), entity, sink);"
         );
+
         code.Line();
         code.Line(InheritDoc);
         code.Open($"static void {contract}.BindInsertFor(byte typeTag, {parameters})");
@@ -55,6 +57,7 @@ internal sealed class HierarchyStatementWriter(
         foreach (var type in layout.Types)
         {
             code.Line();
+
             code.Open(
                 $"private static void {type.Method("BindInsert")}({type.EntityType} entity, {Sink})"
             );
@@ -93,6 +96,7 @@ internal sealed class HierarchyStatementWriter(
         foreach (var type in layout.Types)
         {
             code.Line();
+
             code.Open(
                 $"private static void {type.Method("BindUpdate")}({type.EntityType} entity, {rest})"
             );

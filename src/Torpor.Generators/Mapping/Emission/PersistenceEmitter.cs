@@ -88,6 +88,7 @@ internal sealed class PersistenceEmitter
         _code.Line(GeneratedSyntax.Attribute);
         _code.Open($"internal sealed class {_map.PersistenceType} : {Contract}");
         var shape = new ShapeWriter(_code, _map);
+
         var associations = new AssociationMembersWriter(
             _code,
             _entity,
@@ -193,6 +194,7 @@ internal sealed class PersistenceEmitter
         if (!_map.IsMutable)
         {
             _code.Line(InheritDoc);
+
             _code.Line(
                 $"static {_map.SnapshotType} {Contract}.Capture({_map.EntityType} entity) => default;"
             );
@@ -219,6 +221,7 @@ internal sealed class PersistenceEmitter
         {
             // An immutable entity is never compared: nothing of it ever changes (ADR-0032, Decision 7).
             _code.Line(InheritDoc);
+
             _code.Line(
                 $"static {TorporRuntime.ColumnSet} {Contract}.Changes({parameters}) => default;"
             );
@@ -282,6 +285,7 @@ internal sealed class PersistenceEmitter
         _code.Line($"static bool {Contract}.SupportsUpdateSlices => true;");
         _code.Line();
         _code.Line(InheritDoc);
+
         _code.Open(
             $"static {TorporRuntime.ColumnSliceLease} {Contract}.BindUpdateSlices({UpdateSliceWriter.Parameters(_map.EntityType)})"
         );

@@ -81,6 +81,7 @@ public sealed partial class TphGeneratedSliceBindingTests
             updatableColumnsFor: TPersistence.UpdatableColumnsFor,
             insertColumnsFor: TPersistence.InsertColumnsFor
         );
+
         var binder = new RecordingBinder();
 
         using var lease = TPersistence.BindUpdateSlicesFor(

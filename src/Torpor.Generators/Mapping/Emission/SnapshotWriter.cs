@@ -17,6 +17,7 @@ internal static class SnapshotWriter
         code.Line(
             $"/// <summary>State of <see cref=\"{map.EntityType}\"/> as loaded, for dirty checking.</summary>"
         );
+
         code.Line(GeneratedSyntax.Attribute);
         code.Open($"internal readonly struct {map.SnapshotType}");
         code.Open($"public {map.SnapshotType}({parameters})");
@@ -46,6 +47,7 @@ internal static class SnapshotWriter
         code.Line(
             $"/// <summary>Empty: <see cref=\"{map.EntityType}\"/> is mapped <c>Mutable(false)</c>, so no state of it is kept for dirty checking.</summary>"
         );
+
         code.Line(GeneratedSyntax.Attribute);
         code.Line($"internal readonly struct {map.SnapshotType} {{ }}");
     }

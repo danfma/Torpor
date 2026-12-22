@@ -73,6 +73,7 @@ public sealed class TphTrackerAndIdentityTests
             var failure = await Assert.That(query).Throws<NotSupportedException>();
 
             await Assert.That(failure!.Message).Contains(nameof(CardPayment));
+
             await Assert
                 .That(failure.Message)
                 .Contains($"query its root '{typeof(Payment).FullName}' instead");
@@ -90,9 +91,11 @@ public sealed class TphTrackerAndIdentityTests
         using var session = world.Factory.OpenStatelessSession();
 
         await Assert.That(() => session.Query<CardPayment>()).Throws<NotSupportedException>();
+
         await Assert
             .That(() => session.Update<Payment>(new CardPayment(Guid.NewGuid(), 10m, "1111")))
             .Throws<NotSupportedException>();
+
         await Assert.That(world.Texts).IsEmpty();
     }
 

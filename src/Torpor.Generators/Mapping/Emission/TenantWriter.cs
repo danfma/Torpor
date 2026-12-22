@@ -5,9 +5,10 @@ namespace Torpor.Generators.Mapping.Emission;
 /// <summary>
 /// Writes the signatures of <c>EnsureTenant</c> and <c>FillTenant</c>, whose bodies
 /// <see cref="TenantBodyWriter"/> writes. A hierarchy writes them once, for the root's members: its
-/// tenant is one of them, and no type of it has a reference, which the check would also read, until
-/// ADR-0034 Slice 5 dispatches them by concrete type. <paramref name="splitsCore"/> moves the check
-/// into a private method, which column-array binding calls too.
+/// tenant is one of them. <c>FillTenant</c> stays on the root; <c>EnsureTenant</c> also reads the
+/// references, which no type of a hierarchy has until ADR-0034 Slice 5 dispatches it by concrete
+/// type. <paramref name="splitsCore"/> moves the check into a private method, which column-array
+/// binding calls too.
 /// </summary>
 internal sealed class TenantWriter(
     CodeWriter code,
@@ -24,6 +25,7 @@ internal sealed class TenantWriter(
     public void WriteEnsureTenant()
     {
         code.Line(InheritDoc);
+
         code.Open(
             $"static void {contract}.EnsureTenant({entity.EntityType} entity, {EnsureParameters})"
         );
@@ -33,6 +35,7 @@ internal sealed class TenantWriter(
             code.Line("EnsureTenantCore(entity, tenant, assignment, operation);");
             code.Close();
             code.Line();
+
             code.Open(
                 $"private static void EnsureTenantCore({entity.EntityType} entity, {EnsureParameters})"
             );
@@ -46,6 +49,7 @@ internal sealed class TenantWriter(
     public void WriteFillTenant()
     {
         code.Line(InheritDoc);
+
         code.Open(
             $"static void {contract}.FillTenant({entity.EntityType} entity, global::System.Guid tenant)"
         );

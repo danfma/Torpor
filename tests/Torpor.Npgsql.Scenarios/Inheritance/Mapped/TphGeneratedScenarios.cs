@@ -38,14 +38,17 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
         await Assert
             .That(await RowAsync(dataSource, fleet.Laptop))
             .IsEqualTo("laptop|1|work|1500.00|SN-L-1|L-1|35|NULL|NULL|NULL|NULL|NULL|NULL|NULL");
+
         await Assert
             .That(await RowAsync(dataSource, fleet.Rugged))
             .IsEqualTo("rugged|1|field|1500.00|SN-R-1|R-1|40|5|8|NULL|NULL|NULL|NULL|NULL");
+
         await Assert
             .That(await RowAsync(dataSource, fleet.Server))
             .IsEqualTo(
                 "server|1|build|9000.00|SN-S-1|NULL|NULL|NULL|NULL|S-1|web_server|32|NULL|NULL"
             );
+
         await Assert
             .That(await RowAsync(dataSource, fleet.License))
             .IsEqualTo("license|1|ide|250.00|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|10");
@@ -61,9 +64,11 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
         await Assert.That(rugged.Code).IsEqualTo("R-1");
         await Assert.That(rugged.Size).IsEqualTo(new Dimensions(40, 5));
         await Assert.That(rugged.Rating).IsEqualTo(8);
+
         await Assert
             .That(ReferenceEquals(rugged, await session.Get<Laptop, Guid>(api, fleet.Rugged)))
             .IsTrue();
+
         await Assert
             .That(ReferenceEquals(rugged, await session.Get<Equipment, Guid>(api, fleet.Rugged)))
             .IsTrue();
@@ -75,6 +80,7 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
         await Assert.That(server.Role).IsEqualTo(AssetRole.WebServer);
         await Assert.That(server.Spec).IsEqualTo(new AssetSpec("acme", 32));
         await Assert.That(server.Salvage).IsNull();
+
         await Assert
             .That(ReferenceEquals(server, await session.Get<Asset, Guid>(api, fleet.Server)))
             .IsTrue();
@@ -119,14 +125,17 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
         await Assert
             .That(await RowAsync(dataSource, fleet.Laptop))
             .IsEqualTo("laptop|2|work|1500.00|SN-L-1|L-1|36|2|NULL|NULL|NULL|NULL|NULL|NULL");
+
         await Assert
             .That(await RowAsync(dataSource, fleet.Rugged))
             .IsEqualTo("rugged|2|field|1500.00|SN-R-1|R-1|40|5|9|NULL|NULL|NULL|NULL|NULL");
+
         await Assert
             .That(await RowAsync(dataSource, fleet.Server))
             .IsEqualTo(
                 "server|2|build|8000.00|SN-S-1|NULL|NULL|NULL|NULL|S-2|database_server|64|100.50|NULL"
             );
+
         await Assert
             .That(await RowAsync(dataSource, fleet.License))
             .IsEqualTo("license|2|ide|250.00|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL");
@@ -177,9 +186,11 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
         await Assert
             .That(async () => await warm.Get<Server, Guid>(api, fleet.Laptop))
             .Throws<WrongClassException>();
+
         await Assert
             .That(async () => await warm.Get<RuggedLaptop, Guid>(api, fleet.Laptop))
             .Throws<WrongClassException>();
+
         await Assert
             .That(ReferenceEquals(laptop, await warm.Get<Asset, Guid>(api, fleet.Laptop)))
             .IsTrue();
@@ -217,6 +228,7 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
         await Assert
             .That(async () => await RefreshAsync(session, api, fleet.Server))
             .Throws<WrongClassException>();
+
         await Assert.That(server.Code).IsEqualTo("S-9");
     }
 
@@ -254,15 +266,18 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
         var query = session
             .Query<Asset>()
             .Where(AssetColumns.Id.In(fleet.Laptop, fleet.Server, fleet.License));
+
         var assets = api == SessionApi.Sync ? query.List() : await query.ListAsync();
 
         await Assert
             .That(api == SessionApi.Sync ? query.Count() : await query.CountAsync())
             .IsEqualTo(3L);
+
         await Assert.That(() => session.Query<Laptop>()).Throws<NotSupportedException>();
         await Assert.That(assets.Count).IsEqualTo(3);
         await Assert.That(assets.Single(asset => asset.Id == fleet.Laptop) is Laptop).IsTrue();
         await Assert.That(assets.Single(asset => asset.Id == fleet.Server) is Server).IsTrue();
+
         await Assert
             .That(assets.Single(asset => asset.Id == fleet.License) is SoftwareLicense)
             .IsTrue();
@@ -375,12 +390,15 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
         await Assert
             .That(await KindRowAsync(dataSource, "meters", "kind", "rate", meterId))
             .IsEqualTo("7|1.25");
+
         await Assert
             .That(await KindRowAsync(dataSource, "entry_passes", "kind", "lounge", vipId))
             .IsEqualTo("v|south");
+
         await Assert
             .That(await KindRowAsync(dataSource, "figures", "shape", "radius", circleId))
             .IsEqualTo("3|3.5");
+
         await Assert
             .That(await KindRowAsync(dataSource, "workers", "grade", "team", leadId))
             .IsEqualTo("team_lead|edge");
@@ -390,6 +408,7 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
     public async Task ValidatesTheGeneratedColumnDefinitions()
     {
         await using var dataSource = await GeneratedHierarchyDatabase.OpenAsync(database);
+
         var factory = SessionFactory.Create(
             NpgsqlProvider.Create(dataSource),
             GeneratedHierarchyCatalog.AddTo
@@ -486,9 +505,11 @@ public abstract class TphGeneratedScenarios(ScenarioDatabase database)
 
         session.Add(new Laptop(fleet.Laptop, "work", "L-1", new Dimensions(35, null)));
         session.Add<Asset>(new RuggedLaptop(fleet.Rugged, "field", "R-1", 8));
+
         session.Add(
             new Server(fleet.Server, "build", "S-1", AssetRole.WebServer, new AssetSpec("acme", 32))
         );
+
         session.Add(new SoftwareLicense(fleet.License, "ide", 10));
         await session.Flush(api);
 

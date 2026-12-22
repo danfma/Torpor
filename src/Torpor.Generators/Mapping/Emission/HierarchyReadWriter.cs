@@ -49,6 +49,7 @@ internal sealed class HierarchyReadWriter(
         foreach (var type in layout.Types)
         {
             code.Line();
+
             code.Open([
                 $"private static {type.EntityType} {type.Method("Hydrate")}<TColumns>({Parameters}, {IdType} id)",
                 Constraint,
@@ -82,6 +83,7 @@ internal sealed class HierarchyReadWriter(
         foreach (var type in layout.Types)
         {
             code.Line();
+
             code.Open([
                 $"private static void {type.Method("Refresh")}<TColumns>({type.EntityType} target, {Parameters})",
                 Constraint,

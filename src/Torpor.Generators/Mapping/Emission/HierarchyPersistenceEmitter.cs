@@ -20,6 +20,7 @@ internal sealed class HierarchyPersistenceEmitter
     {
         _map = map;
         _layout = new HierarchyLayout(map);
+
         _contract =
             $"{TorporRuntime.EntityPersistence}<{map.EntityType}, {map.Identity.FieldType}, {map.SnapshotType}>";
     }
@@ -45,6 +46,7 @@ internal sealed class HierarchyPersistenceEmitter
         _code.Line(
             $"/// <summary>Generated persistence code for the hierarchy of <see cref=\"{_map.EntityType}\"/>.</summary>"
         );
+
         _code.Line(GeneratedSyntax.Attribute);
         _code.Open($"internal sealed class {_map.PersistenceType} : {_contract}");
 
@@ -71,6 +73,7 @@ internal sealed class HierarchyPersistenceEmitter
             columns,
             $"rootColumnCount: {ordinal}, discriminatorOrdinal: {ordinal}"
         );
+
         shape.WriteColumnDefinitionsField(columns);
         _code.Line();
         discriminator.WriteValues();

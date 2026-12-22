@@ -256,9 +256,11 @@ public sealed class TphUnsupportedFeatureTests
         var run = Run(mappings);
 
         await Assert.That(run.Results.Single().Exception).IsNull();
+
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
             .IsEquivalentTo(["TORP0167"], CollectionOrdering.Any);
+
         await Assert.That(Messages(run)).Contains("Shop.Coupon");
         await Assert.That(run.GeneratedTrees).IsEmpty();
     }
@@ -282,9 +284,11 @@ public sealed class TphUnsupportedFeatureTests
         );
 
         await Assert.That(run.Results.Single().Exception).IsNull();
+
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
             .IsEquivalentTo(["TORP0166"], CollectionOrdering.Any);
+
         await Assert.That(Messages(run)).Contains("The aggregate of 'Payment'");
         await Assert.That(ErrorsOf(output)).IsEqualTo("");
     }
@@ -309,9 +313,11 @@ public sealed class TphUnsupportedFeatureTests
         );
 
         await Assert.That(run.Results.Single().Exception).IsNull();
+
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
             .IsEquivalentTo(["TORP0166"], CollectionOrdering.Any);
+
         await Assert.That(Messages(run)).Contains("The query '");
         await Assert.That(ErrorsOf(output)).IsEqualTo("");
     }

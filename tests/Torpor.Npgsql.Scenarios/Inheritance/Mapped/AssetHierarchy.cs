@@ -208,6 +208,7 @@ public sealed class LaptopMapping : SubclassMapping<Laptop>
     {
         DiscriminatorValue("laptop");
         Field<string>("_code").Column("laptop_code");
+
         Component<Dimensions>("_size", size =>
         {
             size.Property(value => value.Width).Column("width");
@@ -233,6 +234,7 @@ public sealed class ServerMapping : SubclassMapping<Server>
         Field<string>("_code").Column("server_code");
         Field<AssetRole>("_role").Column("role").AsString(EnumNaming.SnakeCase);
         Field<AssetSpec>("_spec").Column("spec").AsJsonb(AssetJsonContext.Default.AssetSpec);
+
         Field<AssetCost?>("_salvage")
             .Column("salvage")
             .ConvertedBy<AssetCostConverter, AssetCost, decimal>();

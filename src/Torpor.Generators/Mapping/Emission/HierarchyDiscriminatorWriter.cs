@@ -57,10 +57,13 @@ internal sealed class HierarchyDiscriminatorWriter(
 
         code.Line(InheritDoc);
         code.Line($"static void {contract}.VerifyTypeTag<TColumns>({parameters}) =>");
+
         code.Line(
             $"    VerifyDiscriminator({ReaderParameter}, {ColumnsParameter}, id, expectedTag, expectedType);"
         );
+
         code.Line();
+
         code.Open([
             $"private static void VerifyDiscriminator<TColumns>({parameters})",
             $"    where TColumns : struct, {TorporRuntime.ColumnMap}",
@@ -132,18 +135,22 @@ internal sealed class HierarchyDiscriminatorWriter(
         }
 
         code.Line();
+
         code.Line(
             $"throw new {GeneratedSyntax.InvalidOperationException}(\"'\" + type.FullName + {message});"
         );
+
         code.Close();
     }
 
     private void WriteIsInstanceOfTag()
     {
         code.Line(InheritDoc);
+
         code.Line(
             $"static bool {contract}.IsInstanceOfTag({RootType} entity, byte expectedTag) =>"
         );
+
         code.Line("    expectedTag switch");
         code.Line("    {");
 

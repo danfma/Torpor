@@ -134,6 +134,7 @@ public sealed class TphHierarchyTests
                 )
             )
             .IsTrue();
+
         await Assert
             .That(
                 files.Any(file =>
@@ -194,6 +195,7 @@ public sealed class TphHierarchyTests
 
         // The root, then the discriminator, then each subtype in the order of its mapping's name.
         await Assert.That(model.DiscriminatorOrdinal).IsEqualTo(2);
+
         await Assert
             .That(
                 subtype.Members.Select(member =>
@@ -1913,9 +1915,11 @@ public sealed class TphHierarchyTests
         await Assert.That(RunHasNoException(run)).IsTrue();
         // The collection is also refused until ADR-0034 Slice 5.
         await Assert.That(Ids(run)).IsEqualTo("TORP0136,TORP0166");
+
         await Assert
             .That(run.Diagnostics.Single(diagnostic => diagnostic.Id == "TORP0136").Severity)
             .IsEqualTo(DiagnosticSeverity.Warning);
+
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
     }
 

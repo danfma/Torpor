@@ -74,12 +74,14 @@ public sealed class TphHalfTypedSourceTests
             GeneratorHarness.CompileReferenceAssembly(domain),
             mappings
         );
+
         var run = GeneratorHarness
             .Driver()
             .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _)
             .GetRunResult();
 
         await Assert.That(run.Results.Single().Exception).IsNull();
+
         await Assert
             .That(
                 string.Join(

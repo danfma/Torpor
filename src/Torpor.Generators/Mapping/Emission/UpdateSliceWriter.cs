@@ -38,9 +38,11 @@ internal sealed class UpdateSliceWriter(CodeWriter code, EmittedEntity entity)
         {
             code.Line();
             code.Open("if (tenant is { } expectedTenant)");
+
             code.Line(
                 $"EnsureTenantCore(entity, expectedTenant, {TorporRuntime.TenantAssignment}.Verify, {TorporRuntime.TenantOperations}.WriteBinding);"
             );
+
             code.Close();
         }
 
