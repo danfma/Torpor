@@ -59,6 +59,7 @@ public sealed class TphStatelessTests
         using var session = world.Open();
 
         await Assert.That(() => session.Query<CardPayment>()).Throws<NotSupportedException>();
+        await Assert.That(world.Texts).IsEmpty();
     }
 
     [Test]
@@ -95,6 +96,20 @@ public sealed class TphStatelessTests
         await Assert.That(world.Texts[0]).Contains("\"iban\" =");
         await Assert.That(world.Texts[0]).DoesNotContain("last_four");
         await Assert.That(world.Texts[0]).DoesNotContain("payment_kind");
+        await Assert.That(wire.Version).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task UpdateThroughTheRootSetsTheColumnsOfTheRuntimeType()
+    {
+        var world = new StatelessWorld();
+        var wire = Wire();
+
+        using var session = world.Open();
+
+        session.Update<Payment>(wire);
+
+        await Assert.That(world.Texts[0]).Contains("\"iban\" =");
         await Assert.That(wire.Version).IsEqualTo(2);
     }
 
@@ -482,7 +497,7 @@ public sealed class TphStatelessTests
     }
 
     [Test]
-    public async Task AGeneratedSubtypeIsReadThroughItsRoot()
+    public async Task AGeneratedSubtypeIsReadThroughItsAbstractParent()
     {
         var id = Guid.NewGuid();
         var world = new StatelessWorld();
