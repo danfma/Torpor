@@ -566,7 +566,11 @@ internal sealed class CompiledCatalog
                 );
             }
 
-            var subclassModel = entry.Create(entry.RootSlot, rootCompiled.Model);
+            var subclassModel = entry.Create(
+                entry.RootSlot,
+                rootCompiled.Model,
+                entry.Discriminator
+            );
 
             entities[index] = new CompiledEntity(
                 subclassModel,

@@ -489,6 +489,15 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   - **`DiscriminatorFilter` lives exclusively on `SubclassModel`**, never as a `System.Type`
     dispatch method on `IEntityPersistence`.
 
+    Built in Slice 5: the public, immutable `Torpor.Sessions.DiscriminatorFilter`
+    (`Of(string[] | int[] | short[] | long[] | char[])` and `NativeEnum(databaseType, labels)`,
+    one provider type per filter, non-empty, without duplicates, value equality that ignores
+    order) and `MappingCatalog.AddSubclass<TRoot, TSub>(DiscriminatorFilter)`, which hands it to
+    `SubclassModel`. The filter lists the values of every concrete type in the subtree of `TSub`
+    and holds no column: the column is the root shape's `DiscriminatorOrdinal`. The parameterless
+    `AddSubclass<TRoot, TSub>()` is **temporary**: it stays only while the generator still emits
+    it, and is removed before the release, once the generator emits the filter.
+
 #### 3.4 `IStatelessSession` writes, `UpdateMultiple` (`unnest`), and `InsertMultiple`
 
 - **Unmapped CLR subtype guard:** `StatelessWritesOfEntity.Begin` and `TryBeginMany` call
