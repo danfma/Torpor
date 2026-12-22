@@ -853,6 +853,16 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    /// <summary>Temporary: removed as ADR-0034 Slices 5 and 7 support what it names.</summary>
+    public static readonly DiagnosticDescriptor HierarchyFeatureNotSupported = new(
+        "TORP0166",
+        "Hierarchy feature not supported yet",
+        "{0} is not supported yet by table-per-hierarchy inheritance",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor InvalidElementBagField = new(
         "TORP0190",
         "Invalid element collection field",

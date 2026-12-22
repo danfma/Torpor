@@ -11,7 +11,7 @@ internal static class SnapshotWriter
     {
         var parameters = string.Join(
             ", ",
-            fields.Select(field => $"{field.Type} {Parameter(field.Name)}")
+            fields.Select(field => $"{field.Type} {field.Parameter}")
         );
 
         code.Line(
@@ -23,7 +23,7 @@ internal static class SnapshotWriter
 
         foreach (var field in fields)
         {
-            code.Line($"{field.Name} = {Parameter(field.Name)};");
+            code.Line($"{field.Name} = {field.Parameter};");
         }
 
         code.Close();
@@ -49,13 +49,16 @@ internal static class SnapshotWriter
         code.Line(GeneratedSyntax.Attribute);
         code.Line($"internal readonly struct {map.SnapshotType} {{ }}");
     }
-
-    private static string Parameter(string name) =>
-        "@" + char.ToLowerInvariant(name[0]) + name.Substring(1);
 }
 
-/// <summary>One property of a snapshot struct.</summary>
-internal sealed record SnapshotField(string Type, string Name)
+/// <summary>One property of a snapshot struct and the constructor parameter that sets it.</summary>
+internal sealed record SnapshotField(string Type, string Name, string Parameter)
 {
-    public static SnapshotField Of(MemberMap member) => new(member.SnapshotType, member.Name);
+    /// <summary>The field of a flat mapping's member, whose parameter is its name in camel case.</summary>
+    public static SnapshotField Of(MemberMap member) =>
+        new(
+            member.SnapshotType,
+            member.Name,
+            "@" + char.ToLowerInvariant(member.Name[0]) + member.Name.Substring(1)
+        );
 }

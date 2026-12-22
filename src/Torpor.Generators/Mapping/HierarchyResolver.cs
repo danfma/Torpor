@@ -81,7 +81,9 @@ internal static class HierarchyResolver
 
         var validated = ElementTableResolver.Validate(EquatableArray.From(resolved));
 
-        return PropagateRejections([.. validated]);
+        var supported = UnsupportedHierarchyFeatures.Reject(hierarchies, [.. validated]);
+
+        return PropagateRejections(supported);
     }
 
     /// <summary>
@@ -896,8 +898,24 @@ internal static class HierarchyResolver
                 .Distinct(StringComparer.Ordinal)
         );
 
+        var chains = subIndices
+            .Select(idx =>
+                (IReadOnlyList<SubclassMap>)
+                    BuildChain(
+                        state.Results[idx].Subclass!,
+                        state.ParentBySub,
+                        subByEntity,
+                        indexByEntity
+                    )
+            )
+            .ToList();
+
         var finalizedRoot = rootMap with
         {
+            // A hierarchy that lost a subclass to an error gets no persistence: it would be half of one.
+            Hierarchy = state.RootHasRejectedSubclass.Contains(rootMap.EntityIdentity)
+                ? null
+                : HierarchyModel.Of(rootMap, rootItem.IsAbstract, chains),
             SubclassIdentities = EquatableArray.From(
                 subIndices.Select(idx => state.Results[idx].EntityIdentity)
             ),

@@ -27,7 +27,28 @@ internal sealed record DiscriminatorSpec(
     string ProviderType,
     TypedGetter Getter,
     EnumStorage? EnumStorage = null
-);
+)
+{
+    /// <summary>
+    /// The discriminator as a column of the shape, so it is defined, read, bound and registered like
+    /// any other: never NULL, and stored by its enum storage when it is an enum.
+    /// </summary>
+    public MappedColumn Column =>
+        new(
+            ColumnSource.Field,
+            "Discriminator",
+            "Discriminator",
+            TypeQualified,
+            TypeDisplay,
+            ProviderType,
+            NullHandling.None,
+            ColumnName,
+            EnumStorage is { } storage ? new EnumConversion(storage) : null,
+            Getter,
+            ValueIsPublic: true,
+            ProviderIsText: ProviderType == "string"
+        );
+}
 
 /// <summary>
 /// Symbol-free, Location-free specification of a concrete entity's compile-time constant

@@ -975,6 +975,25 @@ combining `ConvertedBy`).
 
 **Fix.** Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone on a supported enum.
 
+### TORP0166: Hierarchy feature not supported yet
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+Temporary: it goes away as the features it names are implemented.
+
+> `{0} is not supported yet by table-per-hierarchy inheritance`
+
+**Cause.** One of the following, none of which table-per-hierarchy inheritance supports yet:
+
+- a root or subclass mapping declares a `ManyToOne`, a `OneToMany` or a `Bag`;
+- another mapping references, or collects, a type of a hierarchy;
+- a session context lists a type of a hierarchy as an `[Aggregate]`, or a query method returns,
+  takes or names one;
+- an abstract subclass maps columns that no concrete type of its hierarchy stores, and no
+  concrete type has a column of its own.
+
+**Fix.** Keep associations out of the hierarchy and use `ISession` directly for its types. For the
+last case, map a concrete subclass below the abstract one.
+
 ### TORP0190: Invalid element collection field
 
 Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).

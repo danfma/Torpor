@@ -116,7 +116,7 @@ public sealed class TphHierarchyTests
         """;
 
     [Test]
-    public async Task ResolvesMultiLevelHierarchyAndGatesEmissionInSlice1()
+    public async Task ResolvesMultiLevelHierarchyAndGeneratesOnePersistence()
     {
         var (run, output) = Run(PaymentDomain, PaymentMappings);
         var result = run.Results.Single();
@@ -125,8 +125,23 @@ public sealed class TphHierarchyTests
         await Assert.That(result.Diagnostics).IsEmpty();
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
 
-        // Slice 1 skips TPH persistence/columns/registry emission so nothing uncompilable is emitted.
-        await Assert.That(run.GeneratedTrees).IsEmpty();
+        var files = run.GeneratedTrees.Select(tree => tree.FilePath).ToList();
+
+        await Assert
+            .That(
+                files.Any(file =>
+                    file.EndsWith("Shop.Persistence.PaymentMapping.g.cs", StringComparison.Ordinal)
+                )
+            )
+            .IsTrue();
+        await Assert
+            .That(
+                files.Any(file =>
+                    file.EndsWith("CardPaymentMapping.g.cs", StringComparison.Ordinal)
+                    || file.EndsWith("WirePaymentMapping.g.cs", StringComparison.Ordinal)
+                )
+            )
+            .IsFalse();
 
         // Valid in-assembly hierarchies never enter the cross-assembly orphan check.
         var orphans = result.TrackedSteps.TryGetValue(MappingPipeline.OrphanStep, out var step)
@@ -207,8 +222,8 @@ public sealed class TphHierarchyTests
             .That(files.Any(file => file.EndsWith("TorporMappings.g.cs", StringComparison.Ordinal)))
             .IsTrue();
         await Assert
-            .That(files.Any(file => file.Contains("PaymentMapping", StringComparison.Ordinal)))
-            .IsFalse();
+            .That(files.Any(file => file.EndsWith("PaymentMapping.g.cs", StringComparison.Ordinal)))
+            .IsTrue();
 
         var registry = run
             .GeneratedTrees.Single(tree =>
@@ -217,7 +232,7 @@ public sealed class TphHierarchyTests
             .ToString();
 
         await Assert.That(registry).Contains("ReceiptPersistence");
-        await Assert.That(registry).DoesNotContain("PaymentPersistence");
+        await Assert.That(registry).Contains("PaymentPersistence");
     }
 
     [Test]
@@ -256,7 +271,7 @@ public sealed class TphHierarchyTests
         await Assert.That(run.Results.Single().Exception).IsNull();
         await Assert.That(run.Diagnostics).IsEmpty();
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
-        await Assert.That(run.GeneratedTrees).IsEmpty();
+        await Assert.That(run.GeneratedTrees).IsNotEmpty();
     }
 
     [Test]
@@ -1857,8 +1872,11 @@ public sealed class TphHierarchyTests
         var (run, output) = Run(domain, mappings);
 
         await Assert.That(RunHasNoException(run)).IsTrue();
-        await Assert.That(Ids(run)).IsEqualTo("TORP0136");
-        await Assert.That(run.Diagnostics.Single().Severity).IsEqualTo(DiagnosticSeverity.Warning);
+        // The collection is also refused until ADR-0034 Slice 5.
+        await Assert.That(Ids(run)).IsEqualTo("TORP0136,TORP0166");
+        await Assert
+            .That(run.Diagnostics.Single(diagnostic => diagnostic.Id == "TORP0136").Severity)
+            .IsEqualTo(DiagnosticSeverity.Warning);
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
     }
 
@@ -2317,7 +2335,8 @@ public sealed class TphHierarchyTests
         var (run, output) = Run(domain, mappings);
 
         await Assert.That(RunHasNoException(run)).IsTrue();
-        await Assert.That(Ids(run)).IsEqualTo("TORP0063");
+        // The mapping that only references the hierarchy is refused until ADR-0034 Slice 5.
+        await Assert.That(Ids(run)).IsEqualTo("TORP0063,TORP0166");
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
     }
 
