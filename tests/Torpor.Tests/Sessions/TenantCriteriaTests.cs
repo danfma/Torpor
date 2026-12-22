@@ -216,31 +216,48 @@ public sealed class TenantCriteriaTests
     public async Task RenderCacheSeparatesFilterStructureAndPlaceholderStyle()
     {
         var shape = TenantWidgetPersistence.Shape;
-        var definition = new CriteriaDefinition<TenantWidget>(shape);
+        var definition = new CriteriaDefinition<TenantWidget>(new CriteriaSource(shape));
+
         var unfiltered = definition.Render(
             new(PostgreSqlDialect.Instance, Torpor.Sql.PlaceholderStyle.Positional),
             definition.Select
         );
+
         var filtered = definition.Render(
-            new(PostgreSqlDialect.Instance, Torpor.Sql.PlaceholderStyle.Positional, shape),
+            new(
+                PostgreSqlDialect.Instance,
+                Torpor.Sql.PlaceholderStyle.Positional,
+                new CriteriaSource(shape)
+            ),
             definition.Select
         );
+
         var reused = definition.Render(
-            new(PostgreSqlDialect.Instance, Torpor.Sql.PlaceholderStyle.Positional, shape),
+            new(
+                PostgreSqlDialect.Instance,
+                Torpor.Sql.PlaceholderStyle.Positional,
+                new CriteriaSource(shape)
+            ),
             definition.Select
         );
 
         await Assert.That(unfiltered).DoesNotContain("WHERE");
         await Assert.That(filtered).Contains("\"tenant_id\" = $1");
         await Assert.That(reused).IsSameReferenceAs(filtered);
+
         await Assert
             .That(
                 definition.Render(
-                    new(PostgreSqlDialect.Instance, Torpor.Sql.PlaceholderStyle.Named, shape),
+                    new(
+                        PostgreSqlDialect.Instance,
+                        Torpor.Sql.PlaceholderStyle.Named,
+                        new CriteriaSource(shape)
+                    ),
                     definition.Select
                 )
             )
             .Contains("\"tenant_id\" = @p0");
+
         await Assert
             .That(
                 definition.Render(

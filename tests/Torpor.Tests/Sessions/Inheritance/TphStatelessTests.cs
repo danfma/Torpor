@@ -52,17 +52,6 @@ public sealed class TphStatelessTests
     }
 
     [Test]
-    public async Task CriteriaOverASubtypeAreStillRefused()
-    {
-        var world = new StatelessWorld();
-
-        using var session = world.Open();
-
-        await Assert.That(() => session.Query<CardPayment>()).Throws<NotSupportedException>();
-        await Assert.That(world.Texts).IsEmpty();
-    }
-
-    [Test]
     [Arguments("insert")]
     [Arguments("update")]
     [Arguments("delete")]
@@ -355,25 +344,6 @@ public sealed class TphStatelessTests
         session.UpdateMultiple(batch);
 
         await Assert.That(world.Driver.BatchSizes).IsEquivalentTo([2], CollectionOrdering.Matching);
-    }
-
-    [Test]
-    [Arguments(SessionApi.Sync)]
-    [Arguments(SessionApi.Async)]
-    public async Task RefreshOfARowThatChangedTypeThrowsWrongClass(SessionApi api)
-    {
-        var card = Card();
-        var world = new StatelessWorld();
-
-        ReturnsPayment(world, card.Id, "wire");
-
-        using var session = world.Open();
-
-        await Assert
-            .That(async () => await session.Refresh(api, card))
-            .Throws<WrongClassException>();
-
-        await Assert.That(card.LastFour).IsEqualTo("1111");
     }
 
     [Test]

@@ -1,6 +1,7 @@
 using System;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 
@@ -14,7 +15,8 @@ internal sealed record SubclassEntry(
     int RootSlot,
     Type RootType,
     Type SubType,
-    Func<int, EntityModel, SubclassModel> Create
+    DiscriminatorFilter Discriminator,
+    Func<int, EntityModel, DiscriminatorFilter, SubclassModel> Create
 )
 {
     public string SubName => SubType.FullName ?? SubType.Name;
@@ -52,7 +54,12 @@ internal interface ISubtypeReaderSource<in TRoot>
 /// </summary>
 internal abstract class SubclassModel : EntityModel
 {
-    protected SubclassModel(Type entityType, int rootSlot, EntityModel rootModel)
+    protected SubclassModel(
+        Type entityType,
+        int rootSlot,
+        EntityModel rootModel,
+        DiscriminatorFilter discriminator
+    )
         : base(
             entityType,
             entityType.FullName ?? entityType.Name,
@@ -65,11 +72,17 @@ internal abstract class SubclassModel : EntityModel
     {
         RootSlot = rootSlot;
         RootModel = rootModel;
+        DiscriminatorFilter = discriminator;
     }
 
     public int RootSlot { get; }
 
     public EntityModel RootModel { get; }
+
+    /// <summary>The filter a select of this subclass's rows alone adds.</summary>
+    public DiscriminatorFilter DiscriminatorFilter { get; }
+
+    public override CriteriaSource CreateCriteriaSource() => new(Shape, DiscriminatorFilter);
 
     public override void Verify() { }
 
@@ -110,8 +123,11 @@ internal abstract class SubclassModel : EntityModel
         );
 }
 
-internal sealed class SubclassModel<TRoot, TSub>(int rootSlot, EntityModel rootModel)
-    : SubclassModel(typeof(TSub), rootSlot, rootModel)
+internal sealed class SubclassModel<TRoot, TSub>(
+    int rootSlot,
+    EntityModel rootModel,
+    DiscriminatorFilter discriminator
+) : SubclassModel(typeof(TSub), rootSlot, rootModel, discriminator)
     where TRoot : class
     where TSub : class, TRoot
 {

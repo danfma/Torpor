@@ -52,7 +52,7 @@ public sealed class EntityCriteriaColumnsTests
         await Assert.That(map.CriteriaColumns[7].Name).IsEqualTo("RowVersion");
         await Assert.That(version!.Ordinal).IsEqualTo(7);
         await Assert.That(version.Descriptor).IsNull();
-        await Assert.That(ColumnsEmitter.Emit(map)).DoesNotContain("RowVersion");
+        await Assert.That(ColumnsEmitter.Emit(ColumnsTarget.Of(map))).DoesNotContain("RowVersion");
         await Assert.That(ContextEntity.Of(map).Columns[7].IsComparable).IsFalse();
     }
 

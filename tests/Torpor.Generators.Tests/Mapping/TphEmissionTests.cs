@@ -15,7 +15,7 @@ namespace Torpor.Generators.Tests.Mapping;
 /// The code generated for table-per-hierarchy mappings (ADR-0034, Slice 3): it compiles without
 /// warnings, its accessors resolve against the domain as it runs, and its registry names every type.
 /// </summary>
-public sealed class TphEmissionTests
+public sealed partial class TphEmissionTests
 {
     [Test]
     public async Task ADeepHierarchyGeneratesOnePersistenceThatCompilesAndVerifies()
@@ -31,17 +31,329 @@ public sealed class TphEmissionTests
         await Assert.That(generated.Count("internal readonly struct EntrySnapshot")).IsEqualTo(1);
         await Assert.That(generated.Count("MovementPersistence")).IsEqualTo(0);
         await Assert.That(generated.Count("catalog.Add<")).IsEqualTo(1);
+    }
 
-        foreach (var type in new[] { "Movement", "Credit", "InstallmentCredit", "Debit", "Marker" })
+    /// <summary>A subclass is registered with the values of every concrete type in its subtree.</summary>
+    [Test]
+    [Arguments("Movement", "\"credit\", \"debit\", \"installment\"")]
+    [Arguments("Credit", "\"credit\", \"installment\"")]
+    [Arguments("InstallmentCredit", "\"installment\"")]
+    [Arguments("Debit", "\"debit\"")]
+    [Arguments("Marker", "\"marker\"")]
+    public async Task ASubclassIsRegisteredWithTheValuesOfItsSubtree(string type, string values)
+    {
+        var generated = Generate(LedgerDomain, LedgerMappings);
+
+        var registration =
+            $"catalog.AddSubclass<global::Shop.Entry, global::Shop.{type}>(global::Torpor.Sessions.DiscriminatorFilter.Of({values}));";
+
+        await Assert.That(generated.Count(registration)).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AFilterHoldsTheStoredValueOfEveryDiscriminatorKind()
+    {
+        var generated = Generate(KindsDomain, KindsMappings);
+
+        foreach (
+            var filter in new[]
+            {
+                "Login>(global::Torpor.Sessions.DiscriminatorFilter.Of(2));",
+                "Savings>(global::Torpor.Sessions.DiscriminatorFilter.Of('s'));",
+                "Refund>(global::Torpor.Sessions.DiscriminatorFilter.Of(\"refund\"));",
+                "Circle>(global::Torpor.Sessions.DiscriminatorFilter.Of(global::Shop.Persistence.Shop_Shape_AsInteger_c7cf2f3a.ToProvider(global::Shop.Shape.RoundShape)));",
+                "Engineer>(global::Torpor.Sessions.DiscriminatorFilter.Of(global::Shop.Persistence.Shop_Grade_AsString_49207863.ToProvider(global::Shop.Grade.Senior)));",
+                "Alto>(global::Torpor.Sessions.DiscriminatorFilter.NativeEnum(\"shop.mood\", global::Shop.Persistence.Shop_Mood_AsNativeEnum_fd385962.ToProvider(global::Shop.Mood.Calm)));",
+            }
+        )
         {
-            await Assert
-                .That(
-                    generated.Count(
-                        $"catalog.AddSubclass<global::Shop.Entry, global::Shop.{type}>();"
-                    )
-                )
-                .IsEqualTo(1);
+            await Assert.That(generated.Count(filter)).IsEqualTo(1);
         }
+    }
+
+    /// <summary>No row can be of an abstract class with nothing concrete below it, so nothing reads it.</summary>
+    [Test]
+    public async Task AnAbstractSubclassWithoutAConcreteTypeIsNotRegistered()
+    {
+        var generated = Generate(
+            LedgerDomain + "public abstract class Hollow : Entry { }",
+            LedgerMappings
+                + "public sealed class HollowMapping : SubclassMapping<Hollow> { public HollowMapping() { } }"
+        );
+
+        await Assert.That(generated.Diagnostics.Count()).IsEqualTo(1);
+
+        await Assert
+            .That(generated.Diagnostics.Single())
+            .Contains("warning TORP0168: 'Shop.Hollow' is abstract");
+
+        await Assert.That(generated.CompilerMessages).IsEmpty();
+        await Assert.That(generated.Count("global::Shop.Hollow>(")).IsEqualTo(0);
+        await Assert.That(generated.Count("static class HollowColumns")).IsEqualTo(0);
+        await Assert.That(generated.Count("catalog.AddSubclass<")).IsEqualTo(5);
+        await Assert.That(generated.Count("static class DebitColumns")).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task EverySubclassHasColumnsWithTheInheritedOnes()
+    {
+        var generated = Generate(LedgerDomain, LedgerMappings);
+        var columns = generated.File("InstallmentCreditMapping.Columns");
+
+        await Assert.That(generated.CompilerMessages).IsEmpty();
+        await Assert.That(columns).Contains("static class InstallmentCreditColumns");
+
+        foreach (
+            var declaration in new[]
+            {
+                "TextColumn<global::Shop.InstallmentCredit, string> Reference",
+                "Column<global::Shop.InstallmentCredit, global::Shop.Money> Amount",
+                "TextColumn<global::Shop.InstallmentCredit, string> Code",
+                "Column<global::Shop.InstallmentCredit, int> Installments",
+                "EntryPersistence.CriteriaShape, 14,",
+            }
+        )
+        {
+            await Assert.That(columns).Contains(declaration);
+        }
+
+        await Assert.That(columns).DoesNotContain("debit_code");
+        await Assert.That(columns).DoesNotContain("\"kind\"");
+    }
+
+    [Test]
+    public async Task ASubclassOfACompositeKeyComparesTheWholeKeyThroughItsRoot()
+    {
+        var generated = Generate(
+            """
+            using System;
+
+            namespace Shop;
+
+            public readonly record struct OrderKey(int Shop, int Number);
+
+            public class Order
+            {
+                private OrderKey _id;
+                public OrderKey Id => _id;
+            }
+
+            public sealed class Rush : Order { }
+            """,
+            """
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class OrderMapping : ClassMapping<Order>
+            {
+                public OrderMapping()
+                {
+                    Table("orders");
+                    ComponentAsId<OrderKey>("_id", key =>
+                    {
+                        key.Property(value => value.Shop).Column("shop");
+                        key.Property(value => value.Number).Column("number");
+                    });
+                    Discriminator<string>("kind");
+                    DiscriminatorValue("order");
+                }
+            }
+
+            public sealed class RushMapping : SubclassMapping<Rush>
+            {
+                public RushMapping()
+                {
+                    DiscriminatorValue("rush");
+                }
+            }
+            """
+        );
+
+        await Assert.That(generated.Diagnostics).IsEmpty();
+        await Assert.That(generated.CompilerMessages).IsEmpty();
+
+        await Assert
+            .That(generated.File("RushMapping.Columns"))
+            .Contains(
+                "IdentifierCriteria.RootEq<global::Shop.Rush, global::Shop.Order, global::Shop.OrderKey, "
+            );
+    }
+
+    /// <summary>A subclass column named like a generated member of its columns class, which holds inherited ones.</summary>
+    [Test]
+    [Arguments(
+        "public sealed class Rush : Order { private int _idEq; }",
+        "Field<int>(\"_idEq\").Column(\"ideq\");"
+    )]
+    [Arguments(
+        "public sealed class Rush : Order { private int _rushColumns; }",
+        "Field<int>(\"_rushColumns\").Column(\"c\");"
+    )]
+    public async Task ASubclassColumnNamedLikeAGeneratedMemberIsRefused(
+        string subclass,
+        string field
+    )
+    {
+        var generated = Generate(
+            """
+            using System;
+
+            namespace Shop;
+
+            public readonly record struct OrderKey(int Shop, int Number);
+
+            public class Order
+            {
+                private OrderKey _id;
+            }
+
+            """ + subclass,
+            $$"""
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class OrderMapping : ClassMapping<Order>
+            {
+                public OrderMapping()
+                {
+                    Table("orders");
+                    ComponentAsId<OrderKey>("_id", key =>
+                    {
+                        key.Property(value => value.Shop).Column("shop");
+                        key.Property(value => value.Number).Column("number");
+                    });
+                    Discriminator<string>("kind");
+                    DiscriminatorValue("order");
+                }
+            }
+
+            public sealed class RushMapping : SubclassMapping<Rush>
+            {
+                public RushMapping()
+                {
+                    DiscriminatorValue("rush");
+                    {{field}}
+                }
+            }
+            """
+        );
+
+        await Assert.That(generated.Diagnostics.Single()).Contains("error TORP0040");
+        await Assert.That(generated.CompilerMessages).IsEmpty();
+    }
+
+    /// <summary>The subtype that declares the column reports it, and its descendants say nothing more.</summary>
+    [Test]
+    [Arguments("_idEq", "Rush")]
+    [Arguments("_expressColumns", "Express")]
+    public async Task AConflictingColumnOfAnIntermediateSubclassIsReportedOnce(
+        string field,
+        string columnsOf
+    )
+    {
+        var generated = Generate(
+            $$"""
+            using System;
+
+            namespace Shop;
+
+            public readonly record struct OrderKey(int Shop, int Number);
+
+            public class Order
+            {
+                private OrderKey _id;
+            }
+
+            public class Rush : Order
+            {
+                private int {{field}};
+            }
+
+            public class Express : Rush { }
+
+            public sealed class Overnight : Express { }
+            """,
+            $$"""
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class OrderMapping : ClassMapping<Order>
+            {
+                public OrderMapping()
+                {
+                    Table("orders");
+                    ComponentAsId<OrderKey>("_id", key =>
+                    {
+                        key.Property(value => value.Shop).Column("shop");
+                        key.Property(value => value.Number).Column("number");
+                    });
+                    Discriminator<string>("kind");
+                    DiscriminatorValue("order");
+                }
+            }
+
+            public sealed class RushMapping : SubclassMapping<Rush>
+            {
+                public RushMapping()
+                {
+                    DiscriminatorValue("rush");
+                    Field<int>("{{field}}").Column("c");
+                }
+            }
+
+            public sealed class ExpressMapping : SubclassMapping<Express>
+            {
+                public ExpressMapping()
+                {
+                    DiscriminatorValue("express");
+                }
+            }
+
+            public sealed class OvernightMapping : SubclassMapping<Overnight>
+            {
+                public OvernightMapping()
+                {
+                    DiscriminatorValue("overnight");
+                }
+            }
+            """
+        );
+
+        await Assert.That(generated.Diagnostics.Count()).IsEqualTo(1);
+        await Assert.That(generated.Diagnostics.Single()).Contains("error TORP0040");
+        await Assert.That(generated.Diagnostics.Single()).Contains($"{columnsOf}Columns");
+    }
+
+    /// <summary>
+    /// A subclass field may hide an ancestor's. The two accessors share a name, so TORP0008 refuses
+    /// the pair before the descriptors are compared.
+    /// </summary>
+    [Test]
+    public async Task ASubclassColumnNamedLikeAnInheritedOneIsRefused()
+    {
+        var generated = Generate(
+            LedgerDomain
+                + "public sealed class Shadow : Entry { private string _reference = \"\"; }",
+            LedgerMappings
+                + """
+                public sealed class ShadowMapping : SubclassMapping<Shadow>
+                {
+                    public ShadowMapping()
+                    {
+                        DiscriminatorValue("shadow");
+                        Field<string>("_reference").Column("shadow_reference");
+                    }
+                }
+                """
+        );
+
+        await Assert.That(generated.Diagnostics.Single()).Contains("error TORP0008");
     }
 
     /// <summary>Canonical order: root columns, discriminator, then subtypes by mapping name.</summary>
@@ -378,6 +690,13 @@ public sealed class TphEmissionTests
             run
                 .GeneratedTrees.Single(tree =>
                     tree.FilePath.EndsWith($"{mapping}.g.cs", StringComparison.Ordinal)
+                )
+                .ToString();
+
+        public string File(string hint) =>
+            run
+                .GeneratedTrees.Single(tree =>
+                    tree.FilePath.EndsWith($".{hint}.g.cs", StringComparison.Ordinal)
                 )
                 .ToString();
 
