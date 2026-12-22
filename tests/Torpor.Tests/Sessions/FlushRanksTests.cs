@@ -187,6 +187,29 @@ public sealed class FlushRanksTests
             .And.WithMessageContaining(nameof(Missing));
     }
 
+    [Test]
+    public async Task EntitiesMappedApartMayBeLoadedByTheSameColumnAlthoughOneDerivesTheOther()
+    {
+        Graph<Archive>.Associations = EntityAssociations.Create(
+            [],
+            [
+                Collection<Archive, Document>(ownsKey: true),
+                Collection<Archive, SignedDocument>(ownsKey: true),
+            ]
+        );
+
+        Graph<Document>.Associations = EntityAssociations.None;
+        Graph<SignedDocument>.Associations = EntityAssociations.None;
+
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<Archive>, Archive, int, Snapshot>();
+        catalog.Add<Persistence<Document>, Document, int, Snapshot>();
+        catalog.Add<Persistence<SignedDocument>, SignedDocument, int, Snapshot>();
+
+        await Assert.That(() => Compile(catalog)).ThrowsNothing();
+    }
+
     private static EntityAssociations Associations(params Type[] targets) =>
         EntityAssociations.Create([
             .. targets.Select(target => ManyToOneEdge.KeyOnly(target, "target_id")),
@@ -247,6 +270,12 @@ public sealed class FlushRanksTests
     private sealed class Orphan;
 
     private sealed class Missing;
+
+    private sealed class Archive;
+
+    private class Document;
+
+    private sealed class SignedDocument : Document;
 
     private readonly record struct Snapshot;
 

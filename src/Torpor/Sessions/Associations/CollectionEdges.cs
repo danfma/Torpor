@@ -164,8 +164,9 @@ internal static class CollectionEdges
         return selections;
     }
 
-    // Two collections hold the same rows only when one member type includes the other and one owner
-    // can be of both declaring types: sibling subtypes of a table-per-hierarchy are told apart by
+    // Two collections hold the same rows only when their members are rows of one entity, one member
+    // type includes the other and one owner can be of both declaring types. Types mapped apart are
+    // entities of their own, whatever their CLR inheritance. Within a hierarchy, sibling subtypes of a table-per-hierarchy are told apart by
     // their discriminator, as members and as owners (ADR-0034, §4.2).
     private static void RequireNewBackReference(
         List<BackReferenceClaim> backReferences,
@@ -178,6 +179,7 @@ internal static class CollectionEdges
         {
             if (
                 claim.Key.Equals(edge.ForeignKey)
+                && claim.Rows == child.EntityType
                 && Related(claim.Child, edge.Child)
                 && Related(claim.Declaring, edge.Field.EntityType)
             )
@@ -192,6 +194,7 @@ internal static class CollectionEdges
 
         backReferences.Add(
             new BackReferenceClaim(
+                child.EntityType,
                 edge.Child,
                 edge.Field.EntityType,
                 edge.ForeignKey,
@@ -363,6 +366,7 @@ internal static class CollectionEdges
         first.IsAssignableTo(second) || second.IsAssignableTo(first);
 
     private readonly record struct BackReferenceClaim(
+        Type Rows,
         Type Child,
         Type Declaring,
         KeyColumns Key,
