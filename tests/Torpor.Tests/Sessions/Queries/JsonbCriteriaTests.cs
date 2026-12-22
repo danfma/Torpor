@@ -138,7 +138,7 @@ public sealed partial class JsonbCriteriaTests
         await Assert.That(calls).IsEqualTo(1);
 
         var binder = new RecordingBinder();
-        var query = new CriteriaDefinition<object>(Shape).Where(criterion);
+        var query = new CriteriaDefinition<object>(new CriteriaSource(Shape)).Where(criterion);
         query.BindForTest(binder.Sink(), query.Select);
 
         await Assert
@@ -323,7 +323,10 @@ public sealed partial class JsonbCriteriaTests
 
         for (var i = 0; i < predicates.Length; i++)
         {
-            var query = new CriteriaDefinition<object>(Shape).Where(predicates[i]);
+            var query = new CriteriaDefinition<object>(new CriteriaSource(Shape)).Where(
+                predicates[i]
+            );
+
             var binder = new RecordingBinder();
             query.BindForTest(binder.Sink(), query.Select);
 
@@ -338,7 +341,7 @@ public sealed partial class JsonbCriteriaTests
     [Test]
     public async Task ScalarTextAndDictionaryPathsSupportEmptyWhitespaceAndEscapedKeysInBothStyles()
     {
-        var query = new CriteriaDefinition<object>(Shape)
+        var query = new CriteriaDefinition<object>(new CriteriaSource(Shape))
             .Where(Tier.Like("%gold%"))
             .Where(Attempts.Gt(3))
             .Where(Attempts.In())
@@ -436,7 +439,7 @@ public sealed partial class JsonbCriteriaTests
             static (value, sink) => sink.Add<long>(value)
         );
 
-        var query = new CriteriaDefinition<object>(Shape)
+        var query = new CriteriaDefinition<object>(new CriteriaSource(Shape))
             .Where(bytePath.Eq(7))
             .Where(sbytePath.Le(-3))
             .Where(ushortPath.Ge(500))
@@ -464,7 +467,7 @@ public sealed partial class JsonbCriteriaTests
     {
         var binder = new RecordingBinder();
 
-        var query = new CriteriaDefinition<object>(Shape)
+        var query = new CriteriaDefinition<object>(new CriteriaSource(Shape))
             .Where(TierEnum.Eq(TestTier.Gold))
             .Where(TierEnum.Ne(TestTier.Standard))
             .Where(TierEnum.In(TestTier.Standard, TestTier.Gold))
@@ -615,7 +618,7 @@ public sealed partial class JsonbCriteriaTests
     public async Task RejectsInvalidKeysPathsShapeMismatchAndKeepsBranchesImmutable()
     {
         var other = EntityShape.Create(TableName.From("orders"), ["id", "payload"], ["id"]);
-        var foreign = new CriteriaDefinition<object>(other);
+        var foreign = new CriteriaDefinition<object>(new CriteriaSource(other));
 
         await Assert.That(() => foreign.Where(Tier.Eq("gold"))).Throws<InvalidOperationException>();
         await Assert.That(() => foreign.Where(Tier.IsNull())).Throws<InvalidOperationException>();
@@ -653,7 +656,11 @@ public sealed partial class JsonbCriteriaTests
         path[0] = "mutated";
 
         await Assert
-            .That(new CriteriaDefinition<object>(Shape).Where(copied.Eq("v")).RenderSelect())
+            .That(
+                new CriteriaDefinition<object>(new CriteriaSource(Shape))
+                    .Where(copied.Eq("v"))
+                    .RenderSelect()
+            )
             .Contains("\"payload\"->>'a'");
 
         var generatedObject = JsonObjectPath<object>.Generated(Shape, 1, ["owned"]);
@@ -684,7 +691,7 @@ public sealed partial class JsonbCriteriaTests
         await Assert.That(generatedArray.HasElement("x")).IsNotNull();
         await Assert.That(generatedDict.Entry("k").Eq("v")).IsNotNull();
 
-        var root = new CriteriaDefinition<object>(Shape).Where(Id.Eq(1));
+        var root = new CriteriaDefinition<object>(new CriteriaSource(Shape)).Where(Id.Eq(1));
         var branch = root.Where(Attempts.Gt(2)).OrderBy(Attempts.Desc()).Skip(5).Take(10);
         var selectBinder = new RecordingBinder();
         branch.BindForTest(selectBinder.Sink(), branch.Select);
@@ -830,12 +837,16 @@ public sealed partial class JsonbCriteriaTests
 
         var tenantTier = JsonTextPath<object>.Generated(TenantShape, 2, ["customer", "tier"]);
 
-        var tenantQuery = new CriteriaDefinition<object>(TenantShape).Where(
+        var tenantQuery = new CriteriaDefinition<object>(new CriteriaSource(TenantShape)).Where(
             Restrictions.Or(tenantTier.Eq("gold"), tenantPayload.HasAnyKey("priority", "vip"))
         );
 
         var rendered = tenantQuery.Render(
-            new(PostgreSqlDialect.Instance, PlaceholderStyle.Positional, TenantShape),
+            new(
+                PostgreSqlDialect.Instance,
+                PlaceholderStyle.Positional,
+                new CriteriaSource(TenantShape)
+            ),
             tenantQuery.Select
         );
 

@@ -3,8 +3,8 @@
 - **Status:** Accepted (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** [#93](https://github.com/danfma/torpor/issues/93) (milestone `Mapping breadth`)
-- **Diagnostics:** `TORP0150` to `TORP0169` (reserved; `TORP0150`–`TORP0165`, `TORP0167` and
-  `TORP0169` assigned in this ADR, `TORP0166` temporary while slices remain, `TORP0168` held spare; none existed in the
+- **Diagnostics:** `TORP0150` to `TORP0169` (reserved and all assigned in this ADR, `TORP0166`
+  temporary while slices remain; none existed in the
   repository at `72d3fbb`)
 - **Builds on:**
   [ADR-0001](0001-aot-member-access.md) (Native AOT member access),
@@ -434,7 +434,7 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   and ADR-0021 native enums). For a key-owning child (ADR-0019), the owner key columns append
   **only on `TypeTag`s inside `edge.Child`'s subtree** (see §4.2), and
   `StatelessWritesOfEntity.RefuseInsert` (`StatelessWritesOfEntity.cs:L349-L359`) checks membership
-  in `edge.Child`'s subtree per `TypeTag` so siblings are not refused.
+  in `edge.Child`'s subtree per `TypeTag` so siblings are not refused (Slice 5).
 - **`Update(ColumnSet changes, VersionWrite version)`:** already keyed by `ColumnSet`
   (`EntityStatements.cs:L35-L36`). `EntityStatements.UpdatableColumnsOf`
   (`EntityStatements.cs:L244-L261`) and `EntityStatementSyntax.ValidateUpdatableOrdinal`
@@ -486,8 +486,26 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     - `static virtual ColumnSliceLease BindUpdateSlicesFor(byte typeTag, ReadOnlySpan<TEntity>
       entities, Guid? tenant, DbParameterCollection parameters, IColumnArrayBinder binder) =>
       throw new NotSupportedException(...);`
-  - **`DiscriminatorFilter` lives exclusively on `SubclassModel`**, never as a `System.Type`
-    dispatch method on `IEntityPersistence`.
+  - **`SubclassModel` is the origin of a subclass's `DiscriminatorFilter`**, never a
+    `System.Type` dispatch method on `IEntityPersistence`.
+
+    Built in Slice 4: criteria read the filter through `CriteriaSource`, the projection of the
+    model (the root shape and the filter) that a session factory builds once per mapped type.
+
+    Built with Slice 5 and taken into Slice 4: the public, immutable `Torpor.Sessions.DiscriminatorFilter`
+    (`Of(string[] | int[] | short[] | long[] | char[])` and `NativeEnum(databaseType, labels)`,
+    one provider type per filter, non-empty, without duplicates, value equality that ignores
+    order) and `MappingCatalog.AddSubclass<TRoot, TSub>(DiscriminatorFilter)`, which hands it to
+    `SubclassModel`. The filter lists the values of every concrete type in the subtree of `TSub`
+    and holds no column: the column is the root shape's `DiscriminatorOrdinal`.
+
+    Built in Slice 4: `TorporMappings.AddTo` passes the filter in every call, computed from the
+    laid-out hierarchy; an enum value goes through the storage converter that binds it. The
+    parameterless overload is removed. An abstract subclass with no concrete type below it has no
+    value to filter by and no row to read: it is not registered (`TORP0168`).
+    `CompiledCatalog.Compile` refuses a filter whose provider type, or native enum type, is not
+    that of the root's discriminator column, when the persistence describes its columns. Which
+    values the filter lists stays the duty of a caller of `AddSubclass`.
 
 #### 3.4 `IStatelessSession` writes, `UpdateMultiple` (`unnest`), and `InsertMultiple`
 
@@ -515,7 +533,7 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     alongside its entities.
   - Inside **one transaction** (the caller's transaction, or one implicit transaction started
     before the first bucket executes):
-    - **Bucket size `1`:** `TryColumnArrayUpdate` (`StatelessWriteSender.cs:L272-L297`) requires
+    - **Bucket size `1`:** a column-array update (`StatelessWriteSender.StrategyOf`) requires
       `Count >= 2`, so a single-element bucket runs one `FullUpdateFor(typeTag)` command inside
       the shared transaction rather than `unnest`.
     - **Bucket size `>= 2`:** runs one `unnest` `ColumnArrayUpdate` for that `TypeTag`.
@@ -536,13 +554,60 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     bucket's first stale index only after scanning all buckets) before throwing
     `StaleObjectStateException`, preserving `ColumnArrayUpdateExecution.VerifyOutcome`'s
     lowest-input-index promise instead of throwing in `TypeTag` bucket order.
-- **Mixed `InsertMultiple<TRoot>`:** because `InsertFor(typeTag)` differs per `TypeTag`, mixed
-  inserts run inside one transaction using `BatchInTransaction` (or `StatementsInTransaction`
-  when batching is disabled), binding each element with `BindInsertFor(typeTag, entity, sink)`.
+- **Mixed `InsertMultiple<TRoot>`:** `InsertFor(typeTag)` differs per `TypeTag`, but the call is
+  sent as a flat entity's: an insert checks no affected rows, so under `WriteBatching.Atomic`
+  outside a transaction it is one `AtomicBatch` (all or nothing by that contract, with no `BEGIN`
+  or `COMMIT`), and otherwise it uses `BatchInTransaction` (or `StatementsInTransaction` when
+  batching is disabled). Each element is bound with `BindInsertFor(typeTag, entity, sink)`.
 - **`SubtypeStatelessWrites<TRoot, TSub>` and `SubtypeUntrackedEntities<TRoot, TSub, TId>`:**
   thin adapters (see §4.1) satisfy invariant `StatelessWrites<TSub>` and
   `UntrackedEntities<TSub, TId>` while delegating to the root persistence and checking
   `entity is TSub` / `WrongClassException`.
+
+  Built in Slice 6 (PR #169: `Get`, `Refresh`, `AddEntity`): `SubtypeUntrackedEntities`, which
+  gives `Refresh`/`RefreshAsync` of a subtype, with and without a lock. A refresh whose row has
+  another class throws `WrongClassException` and leaves the instance unchanged; a missing row
+  throws `ObjectNotFoundException`. Slice 4 adds the criteria predicate over it, for stateless
+  subtype queries and native queries.
+
+**Built in Slice 6 (runtime).** Where the code differs from the text above, this is what it does:
+
+- A subclass has no `SubtypeStatelessWrites` deriving from `StatelessWrites<TSub>`. Admission is
+  its own contract, `IStatelessAdmission<TEntity>`; `SubtypeStatelessAdmission<TRoot, TSub>`
+  implements it and the root's source writes, so no adapter repeats the members that send.
+- The type tag stays a `byte`, as §3.1 and the `IEntityPersistence` surface have it, rather than
+  a value object.
+- `RefuseInsert` still refuses by the root, not by the `edge.Child` subtree of §3.3; that waits
+  for the associations of Slice 5.
+- A mixed `InsertMultiple` needs no transaction of its own: statement texts that differ do not
+  change the all-or-nothing guarantee of an atomic batch. Under `WriteBatching.Atomic` a returned
+  version that fails conversion therefore discards the session, the insert being committed, as
+  for a flat entity.
+- What a kind of write is refused for is checked before the caller's `Count` is read, for a
+  subclass too (`StatelessWrites<TEntity>.TryBeginFrom`).
+- The guard and the per-`TypeTag` update refusal run as each element is admitted
+  (`StatelessWritesOfEntity.AdmitType`, overridden by `HierarchyStatelessWrites`), from `Begin`
+  and `TryBeginCounted`. The root-level refusal stays: the root's columns are those of every
+  type, so it applies only to a hierarchy in which no type has a column to set.
+- A mixed `UpdateMultiple` is bucketed (`TypeBucketedUpdateExecution`) when batching is
+  enabled, the driver binds arrays, and at least one type has two or more rows that can go as
+  column arrays. Otherwise it takes the ordinary path of a flat entity: one batch, or one
+  statement per element.
+- A stale bucket does not stop the later ones; the lowest input index is thrown after the last
+  bucket. Any other failure stops at once.
+- Array support is **not** pre-probed per `(DbDataSource, TypeTag)`.
+- A stateless `Get<TSub>` checks `entity is TSub` after hydrating the root, so a row of a
+  descendant of `TSub` is returned. `VerifyTypeTag` compares one exact concrete tag and would
+  refuse it.
+- A stateless `Query<TSub>()` reads through the same `SubtypeUntrackedEntities` as `Get`,
+  `Refresh` and `AddEntity<TSub>()`, with the discriminator predicate of §5.
+- `EntityStatements.FullUpdate` and `ColumnArrayFullUpdate` throw for a hierarchy, which has
+  only the per-`TypeTag` statements.
+- The generator emits `SupportsUpdateSlicesFor` and `BindUpdateSlicesFor` for each concrete type
+  whose columns can be bound as arrays, so a generated hierarchy updates as a hand-written one
+  does. The PostgreSQL scenarios of Slice 6 run over hand-written persistences and over a
+  generated hierarchy. They cannot show that each returned version reached its own object, since
+  one transaction gives every row the same `xmin`; a scripted test pins that.
 
 ### 4. Session identity map and associations
 
@@ -612,17 +677,21 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 | `CompiledCatalog` redirections | `ExpectedTables` (`ModelOf(edge.Child)` at `CompiledCatalog.cs:L169`), `VerifyAssociationOwnership` (`L432-L474`), `VerifyReferenceIdentifier` (`L480-L505`), `VerifyGlobalTarget` (`L507-L522`), and `EntityStatements` `edges.OwnerKeys[index]` (`L382`, `L386`, `L423`) resolve subtype types to `RootSlot`. | Consistent catalog checks across hierarchy. |
 | `EntityModel` & collection owner guards | `EntityModel` validations (`EntityModel.cs:L39-L72`) accept `ManyToOne`/`OneToMany` declared on subtypes in the hierarchy. `ICollectionOwners.Collect`, `CollectionFetch<TChild>.TryAddOwner` (`CollectionFetchOfT.cs:L113-L126`), and `Association.Validate` guard declaring type (`IsInstanceOfTag` / `is TOwner`). | Collections declared on `CardPayment` never touch `WirePayment`. |
 | `OneToMany<TRoot>` / `OneToMany<TSub>` (`BatchSize` / `Fetch`, ADR-0017) | `TRoot` collection selects have no disc filter; `TSub` collection selects append `AND disc = @p` (or `IN (...)`) with parameter order **ownerKey -> discriminator -> tenant**. Rows probe root `_entries`. | Sibling subtypes coexist in `PersistentBag<Payment>`; batched loads work. |
-| Unidirectional key-owning `OneToMany` (ADR-0019) | Owner key columns live on the root table (`TORP0159` allows at most one key-owning edge per hierarchy). `OwnerKeyColumns` append on `INSERT`, `VerifyOwnerLinks` runs, and `StatelessWritesOfEntity.RefuseInsert` (`StatelessWritesOfEntity.cs:L349-L359`) refuses inserts **only** for `TypeTag`s inside `edge.Child`'s subtree, so sibling `WirePayment` neither hits `UnownedChild` (`EntityTracker.cs:L1359-L1380`, `L1804-L1810`) nor fails stateless insert. | Preserves `EntityShape.OwnerKeyColumns` (`EntityShape.cs:L98`). |
+| Unidirectional key-owning `OneToMany` (ADR-0019) | Owner key columns live on the root table (`TORP0159` allows at most one key-owning edge per hierarchy). `OwnerKeyColumns` append on `INSERT`, `VerifyOwnerLinks` runs, and `StatelessWritesOfEntity.RefuseInsert` (`StatelessWritesOfEntity.cs:L349-L359`) refuses inserts **only** for `TypeTag`s inside `edge.Child`'s subtree (Slice 5), so sibling `WirePayment` neither hits `UnownedChild` (`EntityTracker.cs:L1359-L1380`, `L1804-L1810`) nor fails stateless insert. | Preserves `EntityShape.OwnerKeyColumns` (`EntityShape.cs:L98`). |
 | `OwnerGuards` (ADR-0024) | Lives on the single root tracker. Changes on root or subclass collections set `VersionDue.Due` on that entry, sending one version-only `UPDATE` first and alone, then switching the column update to `VersionWrite.AlreadyWritten`. | Single guard, single row version. |
 | `MultiTenancy` (ADR-0013) | `TenantId` lives only on `TRoot` (`TORP0157` on subclasses). `ColumnOwnership.VerifyRow` runs **before** `ReadId` and **before** discriminator switching, so a foreign tenant row throws `TenantMismatchException` without leaking its subtype via `WrongClassException`. `EnsureTenant` dispatches by type tag. | No cross-tenant subtype oracle. |
 | `SessionContext` `[Aggregate]` / `[Sql]` (ADR-0023) | `ContextPipeline` receives both root and subclass entries. `[Aggregate(typeof(Payment))]` and `[Aggregate(typeof(CardPayment))]` may appear on one context as distinct repositories (`SameEntity` compares CLR types); both delegate to the same root identity map. | Zero duplicate instances across repositories. |
 
 ### 5. Polymorphic queries, criteria, and native SQL
 
-> **Until Slice 4:** a subclass query has no discriminator filter, so `Query<TSub>()` of any
-> subclass throws `NotSupportedException` naming the subtype. Query the root instead. On a
-> stateful session the refusal is `CompiledCatalog.QueryShapeOf<TEntity>`, which Slice 4 deletes;
-> a stateless session does not read subtypes yet.
+> **Built in Slice 4:** the discriminator predicate of `Query<TSub>()` (and `Count`, `Skip`,
+> `Take`, `OrderBy`, `SetLockMode`, `SetReadOnly`), `<SubStem>Columns` with
+> `IdentifierCriteria.RootEq`, and the check of `AddEntity<TSub>()` rows. A session factory keeps
+> the table and the filter of a mapped type in one object that every criteria of it refers to, so a
+> flat query allocates what it did. A stateless subtype query applies the same predicate.
+>
+> **Left to Slice 5:** `<SubStem>Associations`. A hierarchy cannot declare an association while
+> `TORP0166` stands, so there is nothing for the class to describe.
 
 - **`Query<TRoot>()`:** emits `SELECT <all shape columns> FROM payments` with no discriminator
   predicate (plus tenant predicate if scoped). Uses `<RootStem>Columns`.
@@ -636,9 +705,8 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
     (`CriteriaCommandShape.cs:L21-L26`) and `CriteriaCommandBuilder.Fill`
     (`CriteriaCommandBuilder.cs:L119-L143`) coordinate `ref int parameter` strictly as:
     **predicate -> discriminator -> tenant -> limit/offset**. `CriteriaRenderContext`
-    (`CriteriaRenderContext.cs:L9-L45`) carries `DiscriminatorFilter` (column ordinal, constant
-    values, optional `databaseType`) in `Equals` and `GetHashCode`, so
-    `CriteriaCommandShape._cached`
+    (`CriteriaRenderContext.cs`) carries the mapped type's `CriteriaSource` (the root shape and the
+    filter, which holds no column) in `Equals` and `GetHashCode`, so `CriteriaCommandShape._cached`
     never collides across `TRoot` and different `TSub` queries on the shared `EntityShape`.
   - **Native enum binding:** `AsNativeEnum` discriminator parameters bind via
     `ParameterSink.AddWithDatabaseType` (`src/Torpor/Sql/Binding/ParameterSink.cs:L47-L48`,
@@ -673,6 +741,12 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
     `AddEntityWrongSubtypeRowThrowsWrongClassWhenWarm`). It never silently drops rows.
   - `<RootStem>Columns.All()` / `All(alias)` and `<SubStem>Columns.All()` / `All(alias)` emit
     the full root shape column list in v1 (see Question 9).
+- **Cost of the check on a tracked hit:** a subtype query or native subtype query that finds its
+  row already tracked reads that row's discriminator before anything changes (§4.2). A `string`
+  discriminator allocates one string per such row; root and flat queries read nothing extra. Without
+  a lock mode, a hit that promotes a read-only entry leaves the check to the promotion, so a foreign
+  tenant is refused before a wrong class. A locked hit checks the row's class before it promotes, as
+  a locked `Get` does.
 - **`IStatelessSession.Query<T>()` and `AddEntity<T>()`:** apply the exact same parameterized
   discriminator filter, subtype check, and hydration switch through `UntrackedRows`.
 
@@ -697,8 +771,8 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 ### 7. Diagnostics (`TORP0150`–`TORP0169`)
 
 Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the highest code in
-`MappingDiagnostics.cs`; `TORP0140`–`TORP0144` are reserved by ADR-0033). Codes
-`TORP0168` stays spare for follow-up slices.
+`MappingDiagnostics.cs`; `TORP0140`–`TORP0144` are reserved by ADR-0033). No code of the range
+is spare.
 
 | Code | Severity | Trigger | Fix |
 |---|---|---|---|
@@ -720,6 +794,7 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
 | `TORP0165` | Error | Discriminator column uses enum storage that conflicts with ADR-0021 rules or combines `ConvertedBy` | Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone |
 | `TORP0166` | Error | **Temporary**, removed by Slices 5 and 7: a hierarchy type declares a reference or a collection, another mapping references or collects one, or a session context uses one | Keep associations out of the hierarchy and use `ISession` for its types |
 | `TORP0167` | Error | An abstract subclass with no concrete type below it maps columns, and no concrete type of the hierarchy has a column below the root: the runtime refuses such a shape | Map a concrete subclass below the abstract one, or remove its columns |
+| `TORP0168` | Warning | An abstract subclass has no concrete type below it: it is not registered by `TorporMappings.AddTo`, has no `<SubStem>Columns` and cannot be queried. A warning, because NHibernate accepts the mapping | Map a concrete subclass below it, or remove the mapping |
 | `TORP0169` | Error | A `DiscriminatorValue` of an enum discriminator that the converter of its storage refuses: an undeclared value, or for a `[Flags]` enum bits it does not declare (the converter would throw in the static initialiser of the persistence) | Use a member of the enum, or for a `[Flags]` enum a combination of its members |
 
 ### 8. Implementation slices and verification gates
@@ -758,7 +833,8 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
   PostgreSQL tests prove `ReferenceEquals` identity, cold/warm `WrongClassException` parity, and
   `Refresh` mismatch refusal.
 - **Slice 4 (criteria, native SQL, Native AOT):** Emit `<SubStem>Columns` (preserving
-  `TextColumn<TSub, TValue>`), `IdentifierCriteria.RootEq`, and `<SubStem>Associations`. Add
+  `TextColumn<TSub, TValue>`) and `IdentifierCriteria.RootEq`; `<SubStem>Associations` waits for
+  Slice 5. Add
   `DiscriminatorFilter` to `CriteriaRenderContext` (`Equals`/`GetHashCode`) with parameter order
   `predicate -> discriminator -> tenant -> limit/offset` and `AddWithDatabaseType` for native
   enum discriminators, plus `AddEntity<TSub>()` enforcement. Gate: Native AOT publish probe
@@ -769,19 +845,25 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
   `CascadeCollections` switching on the type tag, and allow `Bag` element collections
   (ADR-0036) in a hierarchy, which `TORP0166` refuses until then. Apply all `RootSlot` redirections across
   `FlushRanks`, `CollectionEdges`, `CompiledCatalog`, `EntityModel`, `CollectionFetch.TryAddOwner`,
-  and `Association.Validate`. Append `OwnerKeyColumns` only inside `edge.Child`'s subtree. Gate:
+  and `Association.Validate`. Append `OwnerKeyColumns` only inside `edge.Child`'s subtree, and
+  narrow the stateless `RefuseInsert` to that subtree. Gate:
   PostgreSQL tests cover `Reference<TRoot>` + `Reference<TSub>` (single and composite keys),
   `OneToMany<TRoot>` + `OneToMany<TSub>` with `BatchSize`/`Fetch`, ADR-0019 `TORP0159` and
   sibling inserts, ADR-0024 `OwnerGuards`, and ADR-0013 tenant isolation (`TenantMismatchException`
-  before `WrongClassException`).
-- **Slice 6 (`IStatelessSession` and benchmarks):** Add `SubtypeStatelessWrites` /
-  `SubtypeUntrackedEntities`, `TypeTagOf` guards for all `WriteKind`s, per-`TypeTag`
+  before `WrongClassException`). The generator half also needs a `TORP0040` test for an
+  inherited reference `_payer` (descriptor `PayerId`) against a field `_payerId`: their accessors
+  differ, so `TORP0008` does not catch the pair, which `TORP0166` refuses until then.
+- **Slice 6 (`IStatelessSession` and benchmarks):** Add `SubtypeStatelessWrites` and the
+  stateless `Get` of a subtype (`SubtypeUntrackedEntities` was built here, in PR #169: `Get`,
+  `Refresh`, `AddEntity`; Slice 4 adds the criteria predicate over it), `TypeTagOf` guards for all
+  `WriteKind`s, per-`TypeTag`
   `RefuseUpdate` and `(DbDataSource, TypeTag)` array-disable keying, homogeneous `unnest`
   `UpdateMultiple`, mixed-subtype bucketed `unnest` (bucket size `1` single `FullUpdateFor`,
   `InTransaction` fallback to `BatchInTransaction` / `StatementsInTransaction`, `originalIndices`
   attribution), and mixed `InsertMultiple`. Gate: stale-row attribution tests and
   BenchmarkDotNet comparison vs flat entities in `docs/benchmarks/` covering `Get`, `Query`,
   `Flush`, and `UpdateMultiple` (recording zero regression on flat entities).
+  **Runtime built (see §3.4); the BenchmarkDotNet comparison is not.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`

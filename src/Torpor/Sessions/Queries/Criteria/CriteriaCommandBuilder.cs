@@ -130,7 +130,7 @@ internal static class CriteriaCommandBuilder
             new(
                 dialect,
                 binder.Placeholders,
-                definition.Shape.IsTenantScoped ? definition.Shape : null
+                definition.Source.IsRestricted ? definition.Source : null
             ),
             shape
         );
@@ -138,6 +138,7 @@ internal static class CriteriaCommandBuilder
         var sink = new ParameterSink(command.Parameters, binder);
 
         definition.BindPredicate(sink);
+        definition.Source.Discriminator?.Bind(sink);
         tenantBinder.BindTenant(sink);
         shape.Bind(sink);
     }

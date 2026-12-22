@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text;
 using Torpor.Generators.Emission;
 using Torpor.Generators.Pipeline;
+using Torpor.Layout;
 
 namespace Torpor.Generators.Mapping.Enums;
 

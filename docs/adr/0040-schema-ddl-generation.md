@@ -215,9 +215,8 @@ ordinary key column, and nothing is added for it.
   digits of the FNV-1a hash of the **whole** stem, then the suffix. Example:
   `regional_distribution_storage_bins_tenant_id_regi_2146247b_fkey` (columns `tenant_id`,
   `regional_warehouse_id`).
-- This is today's `EnumConstraintName` rule with the suffix as a parameter
-  (`src/Torpor.Generators/Mapping/Enums/EnumConstraintName.cs:21-35`). It and `StableHash` move to
-  `src/Shared`, which both projects already compile.
+- This is the `EnumConstraintName` rule of ADR-0021 with the suffix as a parameter. It is in
+  `src/Shared/DerivedIdentifier.cs`, with `StableHash` beside it, and both projects compile it.
 
 ### 6. Refusals: loud, complete, never a guess
 
@@ -290,8 +289,8 @@ CREATE INDEX "order_lines_order_id_idx" ON "order_lines" ("order_id");
 ### 8. Where the code lives
 
 - `Torpor.Sql.Schema`: `ExpectedTable` gains `PrimaryKey`, `ForeignKeys` and `Indexes`, built by
-  `CompiledCatalog.ExpectedTables()`, so validation and script read **one** model. The names, the
-  refusals and `SchemaCreationScript` are here too.
+  `CompiledCatalog.ExpectedTables()`, so validation and script read **one** model. The refusals and
+  `SchemaCreationScript` are here too; the naming rule is in `src/Shared` (Decision 5).
 - `Torpor.Sql.Syntax`: `CreateSchemaStatement`, `CreateTableStatement`, `AddForeignKeyStatement` and
   `CreateIndexStatement`, written by an optional `ISchemaDdlDialect`. It has one `Write` per node and
   `string? DefaultTypeOf(Type providerType)`. It is separate from `ISqlDialect` for the reason
@@ -332,13 +331,38 @@ if (args is ["schema"])
 
 ## Slices
 
-1. **One schema model and the names.** `ExpectedTable` gains the keys and indexes of Decision 4 for
+1. **One schema model and the names (built).** `ExpectedTable` gains the keys and indexes of Decision 4 for
    entity and element tables; the naming rule of Decision 5 moves to `src/Shared`. No public API and no
    new exception. *Exit:*
    - every existing validation test passes unchanged, and so does every enum constraint name;
    - names at 63 and 64 bytes, with a multi-byte character at the cut, for the three new suffixes;
    - the model of a tenant and a global entity, a composite key, a key-owning and an inverse collection,
      an element table, a shared table, and an index skipped because the primary key starts with it.
+
+   *As built:*
+   - `ExpectedTable` holds `PrimaryKey`, `ForeignKeys` and `Indexes` and names them;
+     `Torpor.Sessions.Schema.ImpliedKeysAndIndexes` fills them from the compiled mappings, so `Torpor.Sql.Schema` keeps
+     not knowing the session. It runs inside `ExpectedTables()`, which only validation calls:
+     building a factory does none of this work.
+   - The naming rule is `src/Shared/DerivedIdentifier.cs`, with `StableHash` beside it.
+   - Entities that share a table and declare different keys: the model keeps the key of the first
+     entity by ordinal full name. Slice 2 refuses the mapping (Decision 6); the model does not yet
+     record the disagreement.
+   - A key-owning collection of a global child of a tenant-owned owner gets its index and no foreign
+     key. Slice 2 refuses it; the model does not yet record it.
+   - For both refusals slice 2 has `ImpliedKeysAndIndexes` record the conflict in the model, as data,
+     and `Torpor.Sql.Schema` writes the message.
+   - The root of a class hierarchy gets its primary key, foreign keys and indexes; only the subclass
+     models are skipped. Today `CompiledCatalog.Compile` refuses a reference or a collection that
+     names a subtype. When that is allowed (#93), the edge gets no foreign key and no index until
+     slice 3 resolves it to the root's table.
+   - What the model still lacks for slice 2:
+     - a column that two entities of a shared table define differently is dropped: the first one
+       wins, and the disagreement is not recorded;
+     - columns are in the order of the catalog slots (`CompiledCatalog.cs:154-176`), not in the
+       ordinal entity order of Decision 7;
+     - the generated version column (`xmin`) and the root of a hierarchy are not marked;
+     - the column count of a many-to-one is not compared with that of its target's key.
 2. **The script.** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7 below.
    A class hierarchy is refused.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype

@@ -453,7 +453,12 @@ input order, and pre-commit version checks. Without arrays enabled, or for entit
 updatable, key, or version columns have provider type `byte`, `byte?`, `sbyte`, `sbyte?`, or an
 array/collection type (other than `byte[]`, while `string` and `jsonb`/enum-converted columns
 remain eligible), it falls back automatically to `NpgsqlBatch` (or individual commands in one
-transaction under `WriteBatching.None` or when `CanCreateBatch` is `false`). Outside a
+transaction under `WriteBatching.None` or when `CanCreateBatch` is `false`). In a
+table-per-hierarchy mapping the rows of one call may be of several concrete types. If at least one
+type has two or more rows that can go as `unnest` arrays, an update is split by type inside one
+transaction: each such type sends its own `unnest` command, another type with two or more rows a
+batch of its own, and a type with one row a single statement. Otherwise the call is not split and is
+sent as any call that cannot use `unnest`. Outside a
 transaction, a call of two rows or more sends an insert in one atomic batch or an implicit
 transaction, and an update or a delete in a transaction of the call's own, because a row that
 affects nothing must undo the others; a call of one row is a single write, one autocommit
