@@ -181,13 +181,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (_entries.TryFindIndex(id, out var index))
         {
-            var typed = RequireSubtypeRow<TSub, TColumns>(index, id, reader, columns, mode);
-
-            // RequireSubtypeRow left the row to a promotion alone.
-            Hit(index, reader, columns, refresh, mode, verifyTypeTag: Promotes(index, mode));
             added = false;
 
-            return typed;
+            return HitAs<TSub, TColumns>(index, id, reader, columns, refresh, mode);
         }
 
         added = true;
@@ -252,43 +248,40 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (_entries.TryFindIndex(id, out var index))
         {
-            var typed = RequireSubtypeRow<TSub, TColumns>(index, id, reader, columns, mode);
-
-            // RequireSubtypeRow left the row to a promotion alone.
-            Hit(index, reader, columns, refresh, mode, verifyTypeTag: Promotes(index, mode));
             added = false;
 
-            return typed;
+            return HitAs<TSub, TColumns>(index, id, reader, columns, refresh, mode);
         }
 
         return StageAs<TSub, TColumns>(staged, reader, columns, id, mode.Tracking, out added);
     }
 
     /// <summary>
-    /// The tracked entity a row of a subtype query hit, after its class and the row's discriminator
-    /// were checked, so a row of another class changes nothing (ADR-0034, Section 4.2). An entry
-    /// that is not written yet has no row of its own to disagree with, and a hit that promotes
-    /// leaves the row to the promotion, which refuses a foreign tenant first.
+    /// Applies the hit of a subtype query's row on a tracked entry, after its class and the row's
+    /// discriminator were checked, so a row of another class changes nothing (ADR-0034,
+    /// Section 4.2). An entry that is not written yet has no row of its own to disagree with, and a
+    /// hit that promotes leaves the row to the promotion, which refuses a foreign tenant first.
     /// </summary>
-    private TSub RequireSubtypeRow<TSub, TColumns>(
+    private TSub HitAs<TSub, TColumns>(
         int index,
         TId id,
         DbDataReader reader,
         TColumns columns,
+        EntityRefresh refresh,
         ReadMode mode
     )
         where TSub : class, TEntity
         where TColumns : struct, IColumnMap
     {
         var typed = RequireSubtype<TSub>(_entries.EntityAt(index), id);
+        var promotes = Promotes(index, mode);
 
-        if (
-            !Promotes(index, mode)
-            && _entries.StateAt(index) is EntryState.Loaded or EntryState.Removed
-        )
+        if (!promotes && _entries.StateAt(index) is EntryState.Loaded or EntryState.Removed)
         {
             VerifyRowTypeTag(index, id, reader, columns);
         }
+
+        Hit(index, reader, columns, refresh, mode, verifyTypeTag: promotes);
 
         return typed;
     }
