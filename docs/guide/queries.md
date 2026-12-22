@@ -110,8 +110,9 @@ private ICriteria<Order> Drafts(OrderId[] ids) =>
 ### Logical operators
 
 `&`, `|` and `!` build what `Restrictions.And`, `Or` and `Not` build, with the same SQL and
-parameters; `&&` and `||` are the same as `&` and `|`, as in NHibernate (ADR-0038, Decision 2). C#
-precedence and your parentheses group the SQL:
+parameters; `&&` and `||` are the same as `&` and `|`, as in NHibernate
+([ADR-0038](../adr/0038-compiled-linq-queries.md), Decision 2). C# precedence and your parentheses
+group the SQL:
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/CriteriaScenarios.cs
