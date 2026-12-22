@@ -99,7 +99,8 @@ Between those two sizes, that is roughly 42 μs more per extra value in the bag.
   `EditBag` (3.77 to 3.89 ms). With one run, read the ratios as approximate.
 - The setup checks and the names of the benchmark code changed after `74da5539`, from review; the
   measured operations did not, so the run was not repeated.
-- Only JIT was measured. Native AOT runs the same scenarios in the `npgsql-aot` CI job, untimed.
+- Only JIT was measured. The `npgsql-aot` CI job checks that element collections work under Native
+  AOT; it does not run these benchmarks.
 
 ## What it means for the ADR
 

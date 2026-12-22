@@ -134,9 +134,9 @@ public class ElementCollectionCleanFlushBenchmarks
         LazyCollections.IsInitialized(invoice.Allocations);
 
     // The two bag cases measure almost the same time, so a wrong state would not show in the numbers.
-    private static void EnsureBags(bool expected, string state)
+    private static void EnsureBags(bool allMatch, string state)
     {
-        if (!expected)
+        if (!allMatch)
         {
             throw new InvalidOperationException($"Expected every bag to be {state}.");
         }

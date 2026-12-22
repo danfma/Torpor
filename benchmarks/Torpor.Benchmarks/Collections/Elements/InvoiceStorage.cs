@@ -62,17 +62,6 @@ internal sealed class InvoiceStorage : IDisposable
     /// <inheritdoc/>
     public void Dispose() => _dataSource.Dispose();
 
-    private static List<Allocation> AllocationsOf(int elements) =>
-        [
-            .. Enumerable
-                .Range(0, elements)
-                .Select(static index => new Allocation(
-                    $"account-{index:D4}",
-                    index * 100,
-                    index % 2 == 0 ? $"note {index}" : null
-                )),
-        ];
-
     private void CreateSchema() =>
         Execute(
             """
@@ -126,4 +115,15 @@ internal sealed class InvoiceStorage : IDisposable
 
         command.ExecuteNonQuery();
     }
+
+    private static List<Allocation> AllocationsOf(int elements) =>
+        [
+            .. Enumerable
+                .Range(0, elements)
+                .Select(static index => new Allocation(
+                    $"account-{index:D4}",
+                    index * 100,
+                    index % 2 == 0 ? $"note {index}" : null
+                )),
+        ];
 }
