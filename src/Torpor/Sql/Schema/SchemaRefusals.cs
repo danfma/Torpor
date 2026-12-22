@@ -110,24 +110,25 @@ internal sealed class SchemaRefusals
     /// <summary>What the entities of a table say about their columns, the shared ones included.</summary>
     private void CheckDeclarations(ExpectedTable table)
     {
-        var mapped = new Dictionary<string, DeclaredColumn>(StringComparer.Ordinal);
+        // Mapped declarations come first, so a column an entity maps is the one the others meet.
+        var first = new Dictionary<string, DeclaredColumn>(StringComparer.Ordinal);
 
         foreach (var declared in ScriptedColumns.InOrder(table))
         {
             if (declared.Origin == ColumnOrigin.Mapped)
             {
-                CheckMapped(table, mapped, declared);
+                CheckMapped(table, first, declared);
             }
             else
             {
-                CheckAdded(table, mapped, declared);
+                CheckAdded(table, first, declared);
             }
         }
     }
 
     private void CheckMapped(
         ExpectedTable table,
-        Dictionary<string, DeclaredColumn> mapped,
+        Dictionary<string, DeclaredColumn> first,
         DeclaredColumn declared
     )
     {
@@ -137,46 +138,42 @@ internal sealed class SchemaRefusals
                 $"Entity '{declared.Entity}' has no column definitions, so the column types of table '{table.Table}' are unknown."
             );
         }
-        else if (!mapped.TryAdd(declared.Column.Name, declared))
+        else if (!first.TryAdd(declared.Column.Name, declared))
         {
-            var kept = mapped[declared.Column.Name];
+            var kept = first[declared.Column.Name];
             var expected = kept.Column.Definition!;
 
             if (!HaveOneType(expected, definition) || expected.IsNullable != definition.IsNullable)
             {
-                Disagree(table, kept, declared);
+                _problems.Add(
+                    $"Entities '{kept.Entity}' and '{declared.Entity}' map table '{table.Table}' and disagree about column '{declared.Column.Name}'."
+                );
             }
         }
     }
 
     /// <summary>
     /// A column a collection or an element table adds takes its definition from the owner, so it is
-    /// reported only when an entity of the table maps it with another type: the foreign key would
-    /// not be accepted. Its nullability is the entity's.
+    /// reported only when it has another type than the column of that name: a foreign key over it
+    /// would not be accepted. Its nullability is not compared.
     /// </summary>
     private void CheckAdded(
         ExpectedTable table,
-        Dictionary<string, DeclaredColumn> mapped,
+        Dictionary<string, DeclaredColumn> first,
         DeclaredColumn added
     )
     {
         if (
             added.Column.Definition is { } definition
-            && mapped.TryGetValue(added.Column.Name, out var kept)
-            && !HaveOneType(kept.Column.Definition!, definition)
+            && !first.TryAdd(added.Column.Name, added)
+            && !HaveOneType(first[added.Column.Name].Column.Definition!, definition)
         )
         {
-            Disagree(table, kept, added);
+            _problems.Add(
+                $"Column '{added.Column.Name}' of table '{table.Table}' has one type for '{first[added.Column.Name].Entity}' and another for the key of a collection of '{added.Entity}'."
+            );
         }
     }
-
-    private void Disagree(ExpectedTable table, DeclaredColumn kept, DeclaredColumn other) =>
-        _problems.Add(
-            $"Entities '{kept.Entity}' and '{other.Entity}' map table '{table.Table}' and disagree about column '{other.Column.Name}'."
-        );
-
-    private static bool HaveOneType(ColumnDefinition one, ColumnDefinition other) =>
-        one.ProviderType == other.ProviderType && one.DatabaseType == other.DatabaseType;
 
     private void CheckKey(ExpectedTable table)
     {
@@ -253,4 +250,7 @@ internal sealed class SchemaRefusals
             $"The schema creation script cannot be written ({count} {(count == 1 ? "problem" : "problems")}):{string.Concat(lines)}"
         );
     }
+
+    private static bool HaveOneType(ColumnDefinition one, ColumnDefinition other) =>
+        one.ProviderType == other.ProviderType && one.DatabaseType == other.DatabaseType;
 }

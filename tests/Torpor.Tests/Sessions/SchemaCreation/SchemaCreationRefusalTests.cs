@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Torpor.Sessions;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Enums;
@@ -220,7 +221,9 @@ public sealed class SchemaCreationRefusalTests
         var message = Refusal(catalog =>
         {
             catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
-            catalog.AddSubclass<Payment, CardPayment>();
+            catalog.AddSubclass<Payment, CardPayment>(
+                DiscriminatorFilter.Of("card", "credit_card")
+            );
         });
 
         await Assert
@@ -266,7 +269,32 @@ public sealed class SchemaCreationRefusalTests
 
         await Assert
             .That(Refusal(Register<Shelf>, Register<Jar>, Register<Lid>))
-            .Contains("disagree about column 'shelf_id'");
+            .Contains(
+                $"Column 'shelf_id' of table 'jars' has one type for '{Name<Lid>()}' and another for the key of a collection of '{Name<Shelf>()}'."
+            );
+    }
+
+    [Test]
+    public async Task TwoCollectionKeysThatGiveOneColumnTwoTypes()
+    {
+        var table = new ExpectedTable(TableName.From("kids"), "Kid");
+
+        table.Add("First", Added<Guid>("owner_id"), ColumnOrigin.OwnerKey);
+        table.Add("Second", Added<string>("owner_id"), ColumnOrigin.OwnerKey);
+
+        var message = Assert.Throws<InvalidOperationException>(() =>
+            SchemaRefusals.ThrowIfAny(
+                PostgreSqlDialect.Instance,
+                [table],
+                new EnumDdlPlan(PostgreSqlDialect.Instance)
+            )
+        );
+
+        await Assert
+            .That(message!.Message)
+            .Contains(
+                "Column 'owner_id' of table 'kids' has one type for 'First' and another for the key of a collection of 'Second'."
+            );
     }
 
     [Test]
@@ -320,6 +348,9 @@ public sealed class SchemaCreationRefusalTests
                     + $"- Column 'n' of table 'zz' ('{Name<First>()}') stores 'System.UInt32', which has no default database type."
             );
     }
+
+    private static ExpectedColumn Added<T>(string name) =>
+        new(name, Column<T>(name), ComparesNullability: false);
 
     private static string Name<T>() => typeof(T).FullName!;
 

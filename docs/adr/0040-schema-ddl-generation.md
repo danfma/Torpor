@@ -371,8 +371,8 @@ if (args is ["schema"])
        `enum type 'x'`, or `primary key of`, `foreign key of`, `index of` or `check of table 't'`;
        with three or more objects of one name, each is reported against the first;
      - the columns that entities map themselves are compared with each other; a column that a
-       collection adds is compared by type alone with an entity's column of that name, since
-       PostgreSQL refuses a foreign key over two types;
+       collection adds is compared by type alone with the column of that name, mapped or added,
+       since PostgreSQL refuses a foreign key over two types;
      - enum types share names with tables, not with indexes or primary keys, which Decision 6
        groups together;
      - an enum check on a table that no mapping uses is refused;
