@@ -342,16 +342,20 @@ if (args is ["schema"])
 
    *As built:*
    - `ExpectedTable` holds `PrimaryKey`, `ForeignKeys` and `Indexes` and names them;
-     `Torpor.Sessions.MappedKeys` fills them from the compiled mappings, so `Torpor.Sql.Schema` keeps
+     `Torpor.Sessions.Schema.ImpliedKeysAndIndexes` fills them from the compiled mappings, so `Torpor.Sql.Schema` keeps
      not knowing the session. It runs inside `ExpectedTables()`, which only validation calls:
      building a factory does none of this work.
    - The naming rule is `src/Shared/DerivedIdentifier.cs`, with `StableHash` beside it.
    - Entities that share a table and declare different keys: the model keeps the key of the first
-     entity by ordinal full name. Slice 2 refuses the mapping (Decision 6).
+     entity by ordinal full name. Slice 2 refuses the mapping (Decision 6); the model does not yet
+     record the disagreement.
    - A key-owning collection of a global child of a tenant-owned owner gets its index and no foreign
-     key. Slice 2 has to refuse it from the mapping; the model does not record it.
-   - Subclass models are skipped. Slice 3 adds them, and has to resolve a reference or a collection
-     that names a subtype to its root's table: today such an edge would be left out silently.
+     key. Slice 2 refuses it; the model does not yet record it.
+   - For both refusals slice 2 has `ImpliedKeysAndIndexes` record the conflict in the model, as data,
+     and `Torpor.Sql.Schema` writes the message.
+   - Subclass models are skipped. Today `CompiledCatalog.Compile` refuses a reference or a collection
+     that names a subtype. When that is allowed (#93), the edge gets no foreign key and no index
+     until slice 3 resolves it to the root's table.
 2. **The script.** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7 below.
    A class hierarchy is refused.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype

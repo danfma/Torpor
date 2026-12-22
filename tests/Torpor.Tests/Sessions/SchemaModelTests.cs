@@ -29,8 +29,8 @@ public sealed class SchemaModelTests
 
         Declare<Account>(
             "accounts",
-            ["id", "tenant_id", "currency_id", "team_id"],
-            tenant: "tenant_id",
+            ["id", "org_id", "currency_id", "team_id"],
+            tenant: "org_id",
             associations: EntityAssociations.Create([
                 ManyToOneEdge.KeyOnly(typeof(Currency), "currency_id"),
                 ManyToOneEdge.KeyOnly(typeof(Team), "team_id"),
@@ -44,9 +44,9 @@ public sealed class SchemaModelTests
         await Matches(
             catalog,
             "accounts",
-            "pk accounts_pkey (tenant_id, id)",
+            "pk accounts_pkey (org_id, id)",
             "fk accounts_currency_id_fkey (currency_id) -> currencies (id)",
-            "fk accounts_tenant_id_team_id_fkey (tenant_id, team_id) -> teams (tenant_id, id)"
+            "fk accounts_org_id_team_id_fkey (org_id, team_id) -> teams (tenant_id, id)"
         );
     }
 
@@ -85,16 +85,16 @@ public sealed class SchemaModelTests
             associations: Collections(Collection<Crate, Slot>("crate_id", ownsKey: true))
         );
 
-        Declare<Slot>("slots", ["id", "tenant_id"], tenant: "tenant_id");
+        Declare<Slot>("slots", ["id", "org_id"], tenant: "org_id");
 
         var catalog = Compile(Register<Crate>, Register<Slot>);
 
         await Matches(
             catalog,
             "slots",
-            "pk slots_pkey (tenant_id, id)",
-            "fk slots_tenant_id_crate_id_fkey (tenant_id, crate_id) -> crates (tenant_id, id)",
-            "ix slots_tenant_id_crate_id_idx (tenant_id, crate_id)"
+            "pk slots_pkey (org_id, id)",
+            "fk slots_org_id_crate_id_fkey (org_id, crate_id) -> crates (tenant_id, id)",
+            "ix slots_org_id_crate_id_idx (org_id, crate_id)"
         );
 
         await Matches(catalog, "crates", "pk crates_pkey (tenant_id, id)");
@@ -163,6 +163,26 @@ public sealed class SchemaModelTests
     }
 
     [Test]
+    public async Task AnElementTableReferencesItsOwnerWithItsOwnTenantColumn()
+    {
+        Declare<Atlas>(
+            "atlases",
+            ["id", "tenant_id"],
+            tenant: "tenant_id",
+            associations: Elements<Atlas>("atlas_tags", "atlas_id", tenantColumn: "org_id")
+        );
+
+        var catalog = Compile(Register<Atlas>);
+
+        await Matches(
+            catalog,
+            "atlas_tags",
+            "fk atlas_tags_org_id_atlas_id_fkey (org_id, atlas_id) -> atlases (tenant_id, id)",
+            "ix atlas_tags_org_id_atlas_id_idx (org_id, atlas_id)"
+        );
+    }
+
+    [Test]
     public async Task AnElementTableOfAGlobalOwnerHasNoTenant()
     {
         Declare<Film>("films", associations: Elements<Film>("film_tags", "film_id"));
@@ -178,9 +198,15 @@ public sealed class SchemaModelTests
     }
 
     [Test]
-    public async Task ASharedTableHasOneKeyAndEachIdenticalForeignKeyOnce()
+    public async Task ASharedTableHasOneKeyAndEachIdenticalForeignKeyAndIndexOnce()
     {
-        Declare<Country>("countries");
+        Declare<Country>(
+            "countries",
+            associations: Collections(
+                Collection<Country, Reader>("country_id", ownsKey: false),
+                Collection<Country, Writer>("country_id", ownsKey: false)
+            )
+        );
 
         Declare<Reader>(
             "people",
@@ -200,7 +226,8 @@ public sealed class SchemaModelTests
             catalog,
             "people",
             "pk people_pkey (id)",
-            "fk people_country_id_fkey (country_id) -> countries (id)"
+            "fk people_country_id_fkey (country_id) -> countries (id)",
+            "ix people_country_id_idx (country_id)"
         );
     }
 
@@ -356,7 +383,11 @@ public sealed class SchemaModelTests
             OwnsKey: ownsKey
         );
 
-    private static EntityAssociations Elements<TOwner>(string table, string column)
+    private static EntityAssociations Elements<TOwner>(
+        string table,
+        string column,
+        string? tenantColumn = null
+    )
         where TOwner : class =>
         EntityAssociations.Create(
             [],
@@ -370,7 +401,8 @@ public sealed class SchemaModelTests
                     BatchSize.One,
                     static _ => [],
                     static (reader, ordinals) => reader.GetString(ordinals[0]),
-                    static (value, sink) => sink.Add(value)
+                    static (value, sink) => sink.Add(value),
+                    tenantColumn: tenantColumn
                 ),
             ]
         );
@@ -398,6 +430,8 @@ public sealed class SchemaModelTests
     private sealed class Album;
 
     private sealed class Film;
+
+    private sealed class Atlas;
 
     private sealed class Country;
 

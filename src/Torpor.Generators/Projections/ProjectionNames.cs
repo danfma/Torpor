@@ -1,4 +1,3 @@
-using Torpor.Generators.Pipeline;
 using Torpor.Layout;
 
 namespace Torpor.Generators.Projections;

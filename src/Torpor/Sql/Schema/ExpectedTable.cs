@@ -33,8 +33,12 @@ internal sealed class ExpectedTable(TableName table, string entity)
     /// <summary>Gets the foreign keys, in the order they were added.</summary>
     public IReadOnlyList<ExpectedForeignKey> ForeignKeys => _foreignKeys;
 
-    /// <summary>Gets the indexes, in the order they were added.</summary>
-    public IReadOnlyList<ExpectedIndex> Indexes => _indexes;
+    /// <summary>
+    /// Gets the indexes, in the order they were added, without those whose columns the primary key
+    /// starts with.
+    /// </summary>
+    public IReadOnlyList<ExpectedIndex> Indexes =>
+        _indexes.FindAll(index => !PrimaryKeyStartsWith(index.Columns));
 
     /// <summary>
     /// Sets the primary key as <paramref name="entity"/> declares it. Of the entities of a shared
@@ -73,21 +77,10 @@ internal sealed class ExpectedTable(TableName table, string entity)
         }
     }
 
-    /// <summary>
-    /// Adds an index, unless an identical one is expected already or the primary key starts with its
-    /// columns. The primary key has to be claimed first.
-    /// </summary>
+    /// <summary>Adds an index, unless an identical one is expected already.</summary>
     /// <param name="columns">The indexed columns.</param>
     public void AddIndex(KeyColumns columns)
     {
-        if (
-            PrimaryKey is { } key
-            && key.Columns.Names.StartsWith(columns.Names, StringComparer.Ordinal)
-        )
-        {
-            return;
-        }
-
         var index = new ExpectedIndex(NameOf(columns, "_idx"), columns);
 
         if (!_indexes.Contains(index))
@@ -112,15 +105,14 @@ internal sealed class ExpectedTable(TableName table, string entity)
     public bool Contains(string name) =>
         _columns.Exists(column => string.Equals(column.Name, name, StringComparison.Ordinal));
 
+    private bool PrimaryKeyStartsWith(KeyColumns columns) =>
+        PrimaryKey is { } key
+        && key.Columns.Names.StartsWith(columns.Names, StringComparer.Ordinal);
+
     private string NameOf(KeyColumns columns, string suffix)
     {
-        var stem = Table.Name;
+        string[] parts = [Table.Name, .. columns.Names];
 
-        foreach (var column in columns.Names)
-        {
-            stem += "_" + column;
-        }
-
-        return DerivedIdentifier.For(stem, suffix);
+        return DerivedIdentifier.For(string.Join('_', parts), suffix);
     }
 }

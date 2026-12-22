@@ -4,7 +4,7 @@ using Torpor.Sessions.Associations;
 using Torpor.Sql;
 using Torpor.Sql.Schema;
 
-namespace Torpor.Sessions;
+namespace Torpor.Sessions.Schema;
 
 /// <summary>
 /// Gives the expected tables the primary keys, foreign keys and indexes the mappings imply
@@ -12,61 +12,13 @@ namespace Torpor.Sessions;
 /// refused where the script is written. Join tables and class hierarchies are not described yet:
 /// the models of subclasses are skipped.
 /// </summary>
-internal sealed class MappedKeys
+internal sealed class ImpliedKeysAndIndexes
 {
     private readonly IReadOnlyDictionary<TableName, ExpectedTable> _tables;
     private readonly Dictionary<Type, EntityModel> _entities = [];
 
-    private MappedKeys(IReadOnlyDictionary<TableName, ExpectedTable> tables) => _tables = tables;
-
-    /// <summary>Adds the keys and indexes of the entities and of their element tables.</summary>
-    /// <param name="tables">Every table the mappings use, by name, with its columns.</param>
-    /// <param name="entities">The compiled entities.</param>
-    public static void AddTo(
-        IReadOnlyDictionary<TableName, ExpectedTable> tables,
-        ReadOnlySpan<CompiledEntity?> entities
-    )
-    {
-        var keys = new MappedKeys(tables);
-
-        // Every primary key first: an index is skipped against the key of its table.
-        foreach (var entity in entities)
-        {
-            if (entity?.Model is { } model && model is not SubclassModel)
-            {
-                keys.AddPrimaryKey(model);
-            }
-        }
-
-        foreach (var entity in entities)
-        {
-            if (entity?.Model is { } model && model is not SubclassModel)
-            {
-                keys.AddReferences(model);
-                keys.AddCollections(model);
-                keys.AddElementTables(model, entity.Statements.ElementTables);
-            }
-        }
-    }
-
-    /// <summary>The primary key of an entity's table, which is also what a foreign key to it references.</summary>
-    private static KeyColumns PrimaryKeyOf(EntityShape shape)
-    {
-        var columns = new string[shape.KeyOrdinals.Length];
-
-        for (var position = 0; position < columns.Length; position++)
-        {
-            columns[position] = shape.ColumnAt(shape.KeyOrdinals[position]);
-        }
-
-        return TenantFirst(TenantColumnOf(shape), KeyColumns.Of(columns));
-    }
-
-    private static string? TenantColumnOf(EntityShape shape) =>
-        shape.IsTenantScoped ? shape.ColumnAt(shape.TenantOrdinal) : null;
-
-    private static KeyColumns TenantFirst(string? tenant, KeyColumns columns) =>
-        tenant is null ? columns : KeyColumns.Of([tenant, .. columns.Names]);
+    private ImpliedKeysAndIndexes(IReadOnlyDictionary<TableName, ExpectedTable> tables) =>
+        _tables = tables;
 
     private void AddPrimaryKey(EntityModel model)
     {
@@ -79,6 +31,8 @@ internal sealed class MappedKeys
     {
         foreach (var edge in model.Associations.ManyToOne)
         {
+            // Compile refuses an unmapped target. A subtype target is skipped until the slice that
+            // adds hierarchies resolves it to its root's table.
             if (_entities.TryGetValue(edge.Target, out var target))
             {
                 AddForeignKey(
@@ -99,6 +53,7 @@ internal sealed class MappedKeys
     {
         foreach (var edge in owner.Associations.OneToMany)
         {
+            // As for a reference: a subtype child is skipped until hierarchies are described.
             if (!_entities.TryGetValue(edge.Child, out var child))
             {
                 continue;
@@ -148,4 +103,53 @@ internal sealed class MappedKeys
                 PrimaryKeyOf(target)
             );
     }
+
+    /// <summary>Adds the keys and indexes of the entities and of their element tables.</summary>
+    /// <param name="tables">Every table the mappings use, by name, with its columns.</param>
+    /// <param name="entities">The compiled entities.</param>
+    public static void AddTo(
+        IReadOnlyDictionary<TableName, ExpectedTable> tables,
+        ReadOnlySpan<CompiledEntity?> entities
+    )
+    {
+        var keys = new ImpliedKeysAndIndexes(tables);
+
+        // Every entity is known, with its key, before the first edge that names it.
+        foreach (var entity in entities)
+        {
+            if (entity?.Model is { } model && model is not SubclassModel)
+            {
+                keys.AddPrimaryKey(model);
+            }
+        }
+
+        foreach (var entity in entities)
+        {
+            if (entity?.Model is { } model && model is not SubclassModel)
+            {
+                keys.AddReferences(model);
+                keys.AddCollections(model);
+                keys.AddElementTables(model, entity.Statements.ElementTables);
+            }
+        }
+    }
+
+    /// <summary>The primary key of an entity's table, which is also what a foreign key to it references.</summary>
+    private static KeyColumns PrimaryKeyOf(EntityShape shape)
+    {
+        var columns = new string[shape.KeyOrdinals.Length];
+
+        for (var position = 0; position < columns.Length; position++)
+        {
+            columns[position] = shape.ColumnAt(shape.KeyOrdinals[position]);
+        }
+
+        return TenantFirst(TenantColumnOf(shape), KeyColumns.Of(columns));
+    }
+
+    private static string? TenantColumnOf(EntityShape shape) =>
+        shape.IsTenantScoped ? shape.ColumnAt(shape.TenantOrdinal) : null;
+
+    private static KeyColumns TenantFirst(string? tenant, KeyColumns columns) =>
+        tenant is null ? columns : KeyColumns.Of([tenant, .. columns.Names]);
 }
