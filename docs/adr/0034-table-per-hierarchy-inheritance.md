@@ -534,6 +534,29 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   `UntrackedEntities<TSub, TId>` while delegating to the root persistence and checking
   `entity is TSub` / `WrongClassException`.
 
+**Built in Slice 6 (runtime).** Where the code differs from the text above, this is what it does:
+
+- The guard and the per-`TypeTag` update refusal run as each element is admitted
+  (`StatelessWritesOfEntity.AdmitType`, overridden by `HierarchyStatelessWrites`), from `Begin`
+  and `TryBeginCounted`. The root-level refusal stays: the root's columns are those of every
+  type, so it applies only to a hierarchy in which no type has a column to set.
+- A mixed `UpdateMultiple` is bucketed (`TypeBucketedUpdateExecution`) when batching is enabled
+  and the driver binds arrays. Otherwise it takes the ordinary path of a flat entity: a batch, or
+  one statement per element.
+- A stale bucket does not stop the later ones; the lowest input index is thrown after the last
+  bucket. Any other failure stops at once.
+- Array support is **not** pre-probed per `(DbDataSource, TypeTag)`.
+- A stateless `Get<TSub>` checks `entity is TSub` after hydrating the root, so a row of a
+  descendant of `TSub` is returned. `VerifyTypeTag` compares one exact concrete tag and would
+  refuse it.
+- A stateless `Query<TSub>()` throws `NotSupportedException` until Slice 4 gives subtype
+  criteria; `AddEntity<TSub>()` over native SQL works.
+- `EntityStatements.FullUpdate` and `ColumnArrayFullUpdate` throw for a hierarchy, which has
+  only the per-`TypeTag` statements.
+- A generated persistence gets column arrays only once the generator emits
+  `SupportsUpdateSlicesFor` and `BindUpdateSlicesFor`; until then its hierarchy updates take the
+  fallback. Slice 6 is verified with hand-written persistences.
+
 ### 4. Session identity map and associations
 
 #### 4.1 Single identity map, `SubtypeTracker`, and root `EntityShape` reuse
@@ -763,6 +786,7 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
   attribution), and mixed `InsertMultiple`. Gate: stale-row attribution tests and
   BenchmarkDotNet comparison vs flat entities in `docs/benchmarks/` covering `Get`, `Query`,
   `Flush`, and `UpdateMultiple` (recording zero regression on flat entities).
+  **Runtime built (see §3.4); the BenchmarkDotNet comparison is not.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`
