@@ -346,25 +346,38 @@ if (args is ["schema"])
      building a factory does none of this work.
    - The naming rule is `src/Shared/DerivedIdentifier.cs`, with `StableHash` beside it.
    - Entities that share a table and declare different keys: the model keeps the key of the first
-     entity by ordinal full name. Slice 2 refuses the mapping (Decision 6); the model does not yet
-     record the disagreement.
+     entity by ordinal full name. Slice 2 refuses the mapping (Decision 6).
    - A key-owning collection of a global child of a tenant-owned owner gets its index and no foreign
-     key. Slice 2 refuses it; the model does not yet record it.
-   - For both refusals slice 2 has `ImpliedKeysAndIndexes` record the conflict in the model, as data,
-     and `Torpor.Sql.Schema` writes the message.
+     key. Slice 2 refuses it.
    - The root of a class hierarchy gets its primary key, foreign keys and indexes; only the subclass
      models are skipped. Today `CompiledCatalog.Compile` refuses a reference or a collection that
      names a subtype. When that is allowed (#93), the edge gets no foreign key and no index until
      slice 3 resolves it to the root's table.
-   - What the model still lacks for slice 2:
-     - a column that two entities of a shared table define differently is dropped: the first one
-       wins, and the disagreement is not recorded;
-     - columns are in the order of the catalog slots (`CompiledCatalog.cs:154-176`), not in the
-       ordinal entity order of Decision 7;
-     - the generated version column (`xmin`) and the root of a hierarchy are not marked;
-     - the column count of a many-to-one is not compared with that of its target's key.
-2. **The script.** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7 below.
-   A class hierarchy is refused.
+2. **The script (built).** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7
+   below. A class hierarchy is refused.
+
+   *As built:*
+   - `ExpectedTable` records as data every declaration of every column, every declared primary key, a
+     key-owning collection it cannot hold a foreign key for, and a hierarchy it stores. Validation
+     still takes the first declaration. `Torpor.Sql.Schema` reads that data: `SchemaRefusals` writes
+     the messages and `SchemaCreationPlan` orders the statements.
+   - A hierarchy is recognized by the root's discriminator, not by missing keys: the root has them.
+   - `CompiledCatalog.Compile` now refuses a many-to-one that names another number of columns than
+     its target's key, as it does for collections and element tables. The generator refuses it at
+     build time; this guards a hand-built catalog.
+   - What Decision 6 and 7 left open:
+     - the dialect message names the dialect type without its namespace;
+     - the object in a name message is `schema 's'`, `table 't'`, `column of table 't'`, `type 'x'`,
+       `enum type 'x'`, or `primary key of`, `foreign key of`, `index of` or `check of table 't'`;
+       with three or more objects of one name, each is reported against the first;
+     - only the columns that entities map themselves are compared in a shared table;
+     - a column is left out when any entity of its table says the database generates it;
+     - columns that key-owning collections add are ordered by the owner's full name;
+     - a column with a named database type needs no default. A native enum type is created only
+       when its enum column is registered, as generated registries do; a hand-built catalog that
+       omits it gets a script that PostgreSQL stops on.
+   - Test 1's "all scenario mappings" leaves out the class hierarchies, and one more scenario shows
+     that the whole registry is refused for them alone. Under Native AOT the tests run in CI only.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
    reference, and a key-owning collection on a subtype, whose key column must be nullable.
 4. **Guide.** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column

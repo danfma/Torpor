@@ -2,8 +2,8 @@
 
 **Torpor runs no DDL.** It creates no table, column, index, enum type or constraint, and never
 alters one. The schema belongs to the application and its migration tool. Torpor gives you the
-text of what it can derive (the enum types and constraints) and a check that the database matches
-the mappings.
+text of what it can derive (a [create script](#a-create-script-for-an-empty-schema), and the enum
+types and constraints on their own) and a check that the database matches the mappings.
 
 ## What a mapping expects of a table
 
@@ -59,6 +59,31 @@ same statements in your migrations.
 
 Foreign keys are optional to Torpor: the flush orders its writes by the mappings' references, with
 or without them.
+
+## A create script for an empty schema
+
+`factory.GenerateSchemaCreationScript()`, NHibernate's name, returns the script that creates what
+the mappings need in an empty schema
+([ADR-0040](../adr/0040-schema-ddl-generation.md)): schemas, native enum types, tables with their
+primary keys, enum check constraints, foreign keys and the indexes of collection keys. It opens no
+connection, and Torpor runs none of it. `ToString()` is the whole text, the same on every run and
+machine; `Statements` lists it statement by statement.
+
+```csharp
+if (args is ["schema"])
+{
+    Console.Write(factory.GenerateSchemaCreationScript());
+    return;
+}
+```
+
+- It says only what the mappings say: `text` and `numeric` without a limit, no unique constraint,
+  default or query index. Add those to your copy.
+- It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
+  change an existing schema.
+- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
+  class hierarchy is refused for now.
+- With a schema per tenant the names are unqualified: set `search_path` before running it.
 
 ## Enum types and check constraints
 
