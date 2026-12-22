@@ -49,7 +49,9 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
 
     /// <summary>Gets whether column-array updates were disabled for <paramref name="dataSource"/> after a local driver rejection.</summary>
     public bool IsColumnArrayUpdateDisabledFor(DbDataSource dataSource) =>
-        _statements.IsColumnArrayUpdateDisabledFor(dataSource);
+        TPersistence.Shape.DiscriminatorOrdinal >= 0
+            ? throw NotSupportedTphStatelessUpdate()
+            : _statements.IsColumnArrayUpdateDisabledFor(dataSource);
 
     /// <summary>Gets the SQL text of the full column-array update statement.</summary>
     public string ColumnArrayFullUpdate =>
@@ -61,8 +63,15 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
     public Guid? TenantGuid => _ownership.TenantGuid;
 
     /// <summary>Disables column-array updates for this entity on <paramref name="dataSource"/>.</summary>
-    public void DisableColumnArrayUpdateFor(DbDataSource dataSource) =>
+    public void DisableColumnArrayUpdateFor(DbDataSource dataSource)
+    {
+        if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
+        {
+            throw NotSupportedTphStatelessUpdate();
+        }
+
         _statements.DisableColumnArrayUpdateFor(dataSource);
+    }
 
     /// <summary>Appends the trailing scalar tenant parameter when the entity is tenant-scoped.</summary>
     /// <param name="sink">The command's parameter sink.</param>

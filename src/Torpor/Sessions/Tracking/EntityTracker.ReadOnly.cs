@@ -187,7 +187,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             verifyTypeTag
             && TPersistence.Shape.DiscriminatorOrdinal >= 0
             && refresh == EntityRefresh.Version
-            && _entries.StateAt(index) == EntryState.Loaded
+            && _entries.StateAt(index) is EntryState.Loaded or EntryState.Removed
         )
         {
             VerifyRowTypeTag(index, _entries.IdAt(index), reader, columns);

@@ -18,9 +18,10 @@ public sealed class WrongClassException : InvalidOperationException
     /// </param>
     /// <param name="identifier">The identifier of the row or tracked entity.</param>
     /// <param name="discriminatorValue">
-    /// The raw or typed discriminator value read from the database, the runtime CLR
-    /// <see cref="Type"/> when detected against a live tracked instance, or <see langword="null"/>
-    /// for SQL <c>NULL</c>.
+    /// The raw or typed discriminator value (or <see langword="null"/> for SQL <c>NULL</c>) from
+    /// generated <c>Hydrate</c>/<c>Refresh</c> or <c>VerifyTypeTag</c>, or the runtime CLR
+    /// <see cref="Type"/> when raised by <c>EntityTracker</c> against a live tracked entry or cold
+    /// hydrated row from <c>HydrateAs</c>.
     /// </param>
     public WrongClassException(
         Type rootType,
@@ -49,8 +50,10 @@ public sealed class WrongClassException : InvalidOperationException
     public object Identifier { get; }
 
     /// <summary>
-    /// Gets the mismatched database discriminator value, the live runtime CLR <see cref="Type"/>
-    /// when detected against a tracked instance, or <see langword="null"/> for SQL <c>NULL</c>.
+    /// Gets the raw or typed database discriminator value (or <see langword="null"/> for SQL
+    /// <c>NULL</c>) from generated <c>Hydrate</c>/<c>Refresh</c> or <c>VerifyTypeTag</c>, or the
+    /// runtime CLR <see cref="Type"/> when raised by <c>EntityTracker</c> against a live tracked
+    /// entry or cold hydrated row from <c>HydrateAs</c>.
     /// </summary>
     public object? DiscriminatorValue { get; }
 

@@ -509,6 +509,66 @@ public sealed class TphTrackerAndIdentityTests
     }
 
     [Test]
+    public async Task RemovedEntryWithVersionRefreshVerifiesTypeTagBeforeAdoptingSiblingVersion()
+    {
+        var id = Guid.NewGuid();
+        var world = new PaymentWorld().WithCard(id, 10m, "1111", version: 1);
+        var compiled = CompiledCatalog.Compile(PaymentWorld.NewCatalog(), world.Provider);
+        var trackers = new EntityTrackers(compiled, new NoLoaderSession());
+        var root = trackers.For<Payment, Guid>();
+        var cardTracker = trackers.For<CardPayment, Guid>();
+        CardPayment card;
+
+        using (
+            var initial = NewPaymentReader([
+                [id, 10m, 1, "card", "1111", DBNull.Value, DBNull.Value],
+            ])
+        )
+        {
+            initial.Read();
+            card = cardTracker.Load(initial, id, ReadMode.NoPromotion)!;
+        }
+
+        _ = cardTracker.Delete(card);
+
+        using var changed = NewPaymentReader([
+            [id, 10m, 2, "wire", DBNull.Value, DBNull.Value, DBNull.Value],
+        ]);
+
+        changed.Read();
+
+        var rootEx = await Assert
+            .That(() =>
+                root.Materialize(
+                    changed,
+                    default(OrderedColumns),
+                    EntityRefresh.Version,
+                    ReadMode.NoPromotion,
+                    out _
+                )
+            )
+            .Throws<WrongClassException>();
+
+        await Assert.That(rootEx!.DiscriminatorValue).IsEqualTo("wire");
+        await Assert.That(card.Version).IsEqualTo(1);
+
+        var subEx = await Assert
+            .That(() =>
+                cardTracker.Materialize(
+                    changed,
+                    default(OrderedColumns),
+                    EntityRefresh.Version,
+                    ReadMode.NoPromotion,
+                    out _
+                )
+            )
+            .Throws<WrongClassException>();
+
+        await Assert.That(subEx!.DiscriminatorValue).IsEqualTo("wire");
+        await Assert.That(card.Version).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task CallStagingDeduplicatesRootAndSubtypeTrackerViaStagingTarget()
     {
         var world = new PaymentWorld();

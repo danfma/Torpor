@@ -253,12 +253,21 @@ public sealed class TphStatementsAndCatalogTests
         >(statements, new NoOwnership<Payment>());
 
         var card = new CardPayment(Guid.NewGuid(), 10m, "4242");
+        var dataSource = new ScriptedDataSource(new ScriptedDriver());
 
         await Assert
             .That(() => writer.FullUpdate(card, new RecordingBinder().Sink()))
             .Throws<NotSupportedException>();
 
         await Assert.That(() => writer.ColumnArrayFullUpdate).Throws<NotSupportedException>();
+
+        await Assert
+            .That(() => writer.IsColumnArrayUpdateDisabledFor(dataSource))
+            .Throws<NotSupportedException>();
+
+        await Assert
+            .That(() => writer.DisableColumnArrayUpdateFor(dataSource))
+            .Throws<NotSupportedException>();
     }
 
     [Test]
