@@ -217,6 +217,7 @@ public sealed class TenantCriteriaTests
     {
         var shape = TenantWidgetPersistence.Shape;
         var definition = new CriteriaDefinition<TenantWidget>(new CriteriaSource(shape));
+
         var unfiltered = definition.Render(
             new(PostgreSqlDialect.Instance, Torpor.Sql.PlaceholderStyle.Positional),
             definition.Select

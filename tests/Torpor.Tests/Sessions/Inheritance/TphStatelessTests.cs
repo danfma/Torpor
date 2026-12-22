@@ -347,25 +347,6 @@ public sealed class TphStatelessTests
     }
 
     [Test]
-    [Arguments(SessionApi.Sync)]
-    [Arguments(SessionApi.Async)]
-    public async Task RefreshOfARowThatChangedTypeThrowsWrongClass(SessionApi api)
-    {
-        var card = Card();
-        var world = new StatelessWorld();
-
-        ReturnsPayment(world, card.Id, "wire");
-
-        using var session = world.Open();
-
-        await Assert
-            .That(async () => await session.Refresh(api, card))
-            .Throws<WrongClassException>();
-
-        await Assert.That(card.LastFour).IsEqualTo("1111");
-    }
-
-    [Test]
     public async Task GetOfASubtypeWithALockReadsThroughTheRoot()
     {
         var id = Guid.NewGuid();

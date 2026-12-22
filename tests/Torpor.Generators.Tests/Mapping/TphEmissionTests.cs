@@ -15,7 +15,7 @@ namespace Torpor.Generators.Tests.Mapping;
 /// The code generated for table-per-hierarchy mappings (ADR-0034, Slice 3): it compiles without
 /// warnings, its accessors resolve against the domain as it runs, and its registry names every type.
 /// </summary>
-public sealed class TphEmissionTests
+public sealed partial class TphEmissionTests
 {
     [Test]
     public async Task ADeepHierarchyGeneratesOnePersistenceThatCompilesAndVerifies()
@@ -330,7 +330,10 @@ public sealed class TphEmissionTests
         await Assert.That(generated.Diagnostics.Single()).Contains($"{columnsOf}Columns");
     }
 
-    /// <summary>A subclass field may hide an ancestor's, and both would name one descriptor.</summary>
+    /// <summary>
+    /// A subclass field may hide an ancestor's. The two accessors share a name, so TORP0008 refuses
+    /// the pair before the descriptors are compared.
+    /// </summary>
     [Test]
     public async Task ASubclassColumnNamedLikeAnInheritedOneIsRefused()
     {

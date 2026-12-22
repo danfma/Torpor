@@ -1,8 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Queries.Criteria;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Providers;
+using Torpor.Tests.Conversion.Fakes;
+using Torpor.Tests.Sessions.Fakes;
 using static Torpor.Tests.Sessions.Inheritance.PaymentQueryWorld;
 
 namespace Torpor.Tests.Sessions.Inheritance;
@@ -75,6 +81,59 @@ public sealed class TphCriteriaTests
 
         await Assert.That(world.Texts.Single()).Contains("WHERE \"payment_kind\" = $1");
         await Assert.That(string.Join(' ', world.Binder.Calls)).IsEqualTo("Add<String>(wire)");
+    }
+
+    [Test]
+    public async Task TenantScopedSubtypeQueryBindsPredicateThenDiscriminatorThenTenantThenPaging()
+    {
+        var tenant = Guid.Parse("7d3f6f0a-2b1c-4a57-9a53-0d5c8a3e4b11");
+        var binder = new RecordingBinder();
+        List<string> texts = [];
+
+        var driver = new ScriptedDriver
+        {
+            ReaderFor = command =>
+            {
+                texts.Add(command.CommandText);
+
+                return new ArrayRowReader([], []);
+            },
+        };
+
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            binder,
+            new ScriptedDataSource(driver)
+        );
+
+        var factory = SessionFactory.Create(provider, static catalog =>
+        {
+            catalog.Add<ScopedVoucherPersistence, ScopedVoucher, string, ScopedVoucherSnapshot>();
+
+            catalog.AddSubclass<ScopedVoucher, GiftVoucher>(DiscriminatorFilter.Of("gift"));
+        });
+
+        var amount = Column<GiftVoucher, decimal>.Generated(
+            ScopedVoucherPersistence.Shape,
+            ScopedVoucherPersistence.AmountOrdinal,
+            static (value, sink) => sink.Add(value)
+        );
+
+        using var session = factory.OpenSession(TenantIdentifier.From(tenant));
+
+        session.Query<GiftVoucher>().Where(amount.Gt(5m)).Take(3).List();
+
+        await Assert
+            .That(texts.Single())
+            .IsEqualTo(
+                "SELECT \"code\", \"tenant_id\", \"amount\", \"version\", \"voucher_kind\", \"recipient\", \"campaign\""
+                    + " FROM \"billing\".\"vouchers\""
+                    + " WHERE \"amount\" > $1 AND \"voucher_kind\" = $2 AND \"tenant_id\" = $3 LIMIT $4"
+            );
+
+        await Assert
+            .That(string.Join(' ', binder.Calls))
+            .IsEqualTo($"Add<Decimal>(5) Add<String>(gift) Add<Guid>({tenant}) Add<Int32>(3)");
     }
 
     [Test]

@@ -773,6 +773,7 @@ public sealed class TphTrackerAndIdentityTests
                     string,
                     ScopedVoucherSnapshot
                 >();
+
                 catalog.AddSubclass<ScopedVoucher, GiftVoucher>(DiscriminatorFilter.Of("gift"));
                 catalog.AddSubclass<ScopedVoucher, PromoVoucher>(DiscriminatorFilter.Of("promo"));
             });
