@@ -107,6 +107,10 @@ private ICriteria<Order> Drafts(OrderId[] ids) =>
 
 `SetLockMode` locks the rows a criteria returns ([concurrency](concurrency.md#pessimistic-locks)).
 
+In a table-per-hierarchy mapping ([ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md)),
+query the root: `Query<Payment>()` returns every type, filtered by the root's `<Entity>Columns`.
+Querying a subclass is not supported yet; `Query<CardPayment>()` throws `NotSupportedException`.
+
 ### Logical operators
 
 `&`, `|` and `!` build what `Restrictions.And`, `Or` and `Not` build, with the same SQL and

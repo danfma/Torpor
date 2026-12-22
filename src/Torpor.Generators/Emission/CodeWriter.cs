@@ -42,10 +42,11 @@ internal sealed class CodeWriter
         _indent++;
     }
 
-    public void Close()
+    /// <summary>Closes a block; <paramref name="terminator"/> ends the statement the block is part of.</summary>
+    public void Close(string terminator = "")
     {
         _indent--;
-        Line("}");
+        Line("}" + terminator);
     }
 
     public override string ToString() => _code.ToString();

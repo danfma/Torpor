@@ -18,6 +18,10 @@ internal static class TorporRuntime
 
     public const string EntityShape = "global::Torpor.Sql.EntityShape";
 
+    public const string ColumnMap = "global::Torpor.Sql.IColumnMap";
+
+    public const string WrongClassException = "global::Torpor.Sessions.WrongClassException";
+
     public const string MappedName = "global::Torpor.Sql.MappedName";
 
     public const string JsonScalarType = "global::Torpor.Sql.Syntax.JsonScalarType";
