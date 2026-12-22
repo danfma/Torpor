@@ -1,10 +1,11 @@
 using System.Text;
 
-namespace Torpor.Generators.Pipeline;
+namespace Torpor.Layout;
 
 /// <summary>
 /// A hash of a text that is the same on every machine and run, unlike <c>string.GetHashCode</c>:
-/// what a generated file name needs to tell apart two things one readable name stands for.
+/// what a generated file name needs to tell apart two things one readable name stands for, and what
+/// keeps a shortened database name apart from another (<see cref="DerivedIdentifier"/>).
 /// </summary>
 internal static class StableHash
 {
