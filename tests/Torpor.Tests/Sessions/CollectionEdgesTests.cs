@@ -21,7 +21,7 @@ namespace Torpor.Tests.Sessions;
 /// load by the column of the child's many-to-one reference to the owner, and no two collections of
 /// one owner may share a back-reference.
 /// </summary>
-public sealed class CollectionEdgesTests
+public sealed partial class CollectionEdgesTests
 {
     [Test]
     public async Task ACollectionThatLoadsByTheColumnOfTheChildsReferenceToTheOwnerIsAccepted()

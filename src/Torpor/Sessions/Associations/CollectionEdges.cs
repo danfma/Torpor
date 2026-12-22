@@ -36,6 +36,7 @@ internal static class CollectionEdges
         }
 
         VerifyKeyOwningChildren(models);
+        ManyToManyEdges.Verify(models, byType);
 
         var selections = new ChildSelection[models.Length][];
 

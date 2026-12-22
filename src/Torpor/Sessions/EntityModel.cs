@@ -72,6 +72,16 @@ internal abstract class EntityModel
             }
         }
 
+        foreach (var edge in associations.ManyToMany)
+        {
+            if (edge.Field.EntityType != entityType || edge.Field.ChildType != edge.Target)
+            {
+                throw new InvalidOperationException(
+                    $"The field reader of the collection '{edge.Collection}' of entity '{entityName}' reads '{edge.Field.EntityType}' and '{edge.Field.ChildType}': it must read the owner and the target of its edge."
+                );
+            }
+        }
+
         foreach (var edge in associations.ElementCollections)
         {
             if (edge.OwnerType != entityType)

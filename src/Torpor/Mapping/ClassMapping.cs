@@ -215,6 +215,21 @@ public abstract class ClassMapping<TEntity>
         where TChild : class => throw MappingIsCompiled.Error();
 
     /// <summary>
+    /// Declares a many-to-many collection through a join table (ADR-0035): a private
+    /// <c>IList&lt;TTarget&gt;</c> field. One side names the table and both key column lists; the
+    /// other, if the association is bidirectional, is <see cref="ManyToManyMapping{TTarget}.Inverse"/>.
+    /// </summary>
+    /// <remarks>
+    /// This version checks the mapping and describes it, but does not yet load or write the join
+    /// table: a session that would have to do either throws <see cref="NotSupportedException"/>.
+    /// </remarks>
+    /// <typeparam name="TTarget">The member entity, mapped in the same compilation.</typeparam>
+    /// <param name="field">Field name, as a literal or constant; declared <c>IList&lt;TTarget&gt;</c>.</param>
+    /// <returns>Modifiers for the collection.</returns>
+    protected ManyToManyMapping<TTarget> ManyToMany<TTarget>(string field)
+        where TTarget : class => throw MappingIsCompiled.Error();
+
+    /// <summary>
     /// Declares an unordered element collection bag of non-nullable scalar, enum, converted, or
     /// component value-object elements stored in a dedicated child table with no primary key
     /// (ADR-0036). Torpor replaces the field with a lazy <c>PersistentElementBag&lt;TElement&gt;</c>.
