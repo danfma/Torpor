@@ -290,8 +290,8 @@ CREATE INDEX "order_lines_order_id_idx" ON "order_lines" ("order_id");
 ### 8. Where the code lives
 
 - `Torpor.Sql.Schema`: `ExpectedTable` gains `PrimaryKey`, `ForeignKeys` and `Indexes`, built by
-  `CompiledCatalog.ExpectedTables()`, so validation and script read **one** model. The names, the
-  refusals and `SchemaCreationScript` are here too.
+  `CompiledCatalog.ExpectedTables()`, so validation and script read **one** model. The refusals and
+  `SchemaCreationScript` are here too; the naming rule is in `src/Shared` (Decision 5).
 - `Torpor.Sql.Syntax`: `CreateSchemaStatement`, `CreateTableStatement`, `AddForeignKeyStatement` and
   `CreateIndexStatement`, written by an optional `ISchemaDdlDialect`. It has one `Write` per node and
   `string? DefaultTypeOf(Type providerType)`. It is separate from `ISqlDialect` for the reason
@@ -332,13 +332,26 @@ if (args is ["schema"])
 
 ## Slices
 
-1. **One schema model and the names.** `ExpectedTable` gains the keys and indexes of Decision 4 for
+1. **One schema model and the names (built).** `ExpectedTable` gains the keys and indexes of Decision 4 for
    entity and element tables; the naming rule of Decision 5 moves to `src/Shared`. No public API and no
    new exception. *Exit:*
    - every existing validation test passes unchanged, and so does every enum constraint name;
    - names at 63 and 64 bytes, with a multi-byte character at the cut, for the three new suffixes;
    - the model of a tenant and a global entity, a composite key, a key-owning and an inverse collection,
      an element table, a shared table, and an index skipped because the primary key starts with it.
+
+   *As built:*
+   - `ExpectedTable` holds `PrimaryKey`, `ForeignKeys` and `Indexes` and names them;
+     `Torpor.Sessions.MappedKeys` fills them from the compiled mappings, so `Torpor.Sql.Schema` keeps
+     not knowing the session. It runs inside `ExpectedTables()`, which only validation calls:
+     building a factory does none of this work.
+   - The naming rule is `src/Shared/DerivedIdentifier.cs`, with `StableHash` beside it.
+   - Entities that share a table and declare different keys: the model keeps the key of the first
+     entity by ordinal full name. Slice 2 refuses the mapping (Decision 6).
+   - A key-owning collection of a global child of a tenant-owned owner gets its index and no foreign
+     key. Slice 2 has to refuse it from the mapping; the model does not record it.
+   - Subclass models are skipped. Slice 3 adds them, and has to resolve a reference or a collection
+     that names a subtype to its root's table: today such an edge would be left out silently.
 2. **The script.** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7 below.
    A class hierarchy is refused.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
