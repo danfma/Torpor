@@ -247,6 +247,16 @@ public sealed class ElementCollectionGeneratorTests
         await Assert.That(persistence).Contains("cascade.VisitElement(0,");
         await Assert.That(persistence).Contains("AddWithDatabaseType");
         await Assert
+            .That(persistence)
+            .Contains("global::System.ArgumentNullException.ThrowIfNull(element);");
+        await Assert
+            .That(persistence)
+            .DoesNotContain("element ?? throw new global::System.InvalidOperationException");
+        await Assert
+            .That(persistence)
+            .Contains("reader.IsDBNull(ordinal2) ? default(string?) : reader.GetString(ordinal2)");
+        await Assert.That(persistence).Contains("sink.AddNull<string>();");
+        await Assert
             .That(associations)
             .Contains("ElementCollectionAssociation<global::Shop.RichOrder, string> Tags");
         await Assert
@@ -255,6 +265,10 @@ public sealed class ElementCollectionGeneratorTests
                 "ElementCollectionAssociation<global::Shop.RichOrder, global::Shop.Allocation> Allocations"
             );
         await Assert.That(registry).Contains("AddEnumColumn");
+        await Assert.That(registry).Contains("catalog.AddComponent<global::Shop.Allocation>();");
+        await Assert
+            .That(registry)
+            .Contains("catalog.AddComponent<global::Shop.EnumAllocation>();");
         await Assert.That(registry).Contains("\"rich_order_int_flags\"");
         await Assert.That(registry).Contains("\"rich_order_string_flags\"");
         await Assert.That(registry).Contains("\"rich_order_native_flags\"");
@@ -872,21 +886,31 @@ public sealed class ElementCollectionGeneratorTests
 
         driver = driver.RunGenerators(updated);
 
-        var reasons = driver
-            .GetRunResult()
-            .Results[0]
-            .TrackedSteps[MappingPipeline.ReadStep]
-            .SelectMany(step => step.Outputs)
-            .Select(output => output.Reason)
-            .ToList();
+        var tracked = driver.GetRunResult().Results[0].TrackedSteps;
 
-        await Assert
-            .That(
-                reasons.All(r =>
-                    r is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged
+        foreach (
+            var stepName in new[]
+            {
+                MappingPipeline.ReadStep,
+                MappingPipeline.ResolveStep,
+                MappingPipeline.RegistryStep,
+            }
+        )
+        {
+            var reasons = tracked[stepName]
+                .SelectMany(step => step.Outputs)
+                .Select(output => output.Reason)
+                .ToList();
+
+            await Assert.That(reasons).IsNotEmpty();
+            await Assert
+                .That(
+                    reasons.All(r =>
+                        r is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged
+                    )
                 )
-            )
-            .IsTrue();
+                .IsTrue();
+        }
     }
 
     [Test]
@@ -1065,6 +1089,685 @@ public sealed class ElementCollectionGeneratorTests
 
         await Assert.That(ids).Contains("TORP0199");
         await Assert.That(ids.Count(id => id == "TORP0192")).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task MultiInterfaceConverterMatchesBothDomainAndProviderAndNullableReferenceLeafRequiresLiftedConverter()
+    {
+        const string source = """
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            using Torpor.Conversion;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public readonly record struct AlphaCode(string Value);
+
+            public readonly record struct BetaCode(string Value);
+
+            public sealed record LabelRef(string Value);
+
+            public sealed class DualCodeConverter
+                : IValueConverter<AlphaCode, string>,
+                  IValueConverter<BetaCode, string>
+            {
+                static string IValueConverter<AlphaCode, string>.ToProvider(AlphaCode value) => value.Value;
+
+                static AlphaCode IValueConverter<AlphaCode, string>.FromProvider(string value) => new(value);
+
+                static string IValueConverter<BetaCode, string>.ToProvider(BetaCode value) => value.Value;
+
+                static BetaCode IValueConverter<BetaCode, string>.FromProvider(string value) => new(value);
+            }
+
+            public sealed class LabelRefConverter : IValueConverter<LabelRef, string>
+            {
+                public static string ToProvider(LabelRef value) => value.Value;
+
+                public static LabelRef FromProvider(string value) => new(value);
+            }
+
+            public sealed class TrimStringConverter : IValueConverter<string, string>
+            {
+                public static string ToProvider(string value) => value.Trim();
+
+                public static string FromProvider(string value) => value.Trim();
+            }
+
+            public readonly record struct LiftedLeafRow(int Ordinal, LabelRef? Label, string? Note);
+
+            public sealed class ConverterBagOrder
+            {
+                private Guid _id;
+                private IList<BetaCode> _betas = [];
+                private IList<LiftedLeafRow> _rows = [];
+            }
+
+            public sealed class ConverterBagOrderMapping : ClassMapping<ConverterBagOrder>
+            {
+                public ConverterBagOrderMapping()
+                {
+                    Table("converter_bag_orders");
+                    Id<Guid>("_id");
+                    Bag<BetaCode>("_betas")
+                        .Table("converter_bag_betas")
+                        .Key("order_id")
+                        .Element(e => e.Column("code").ConvertedBy<DualCodeConverter, string>());
+                    Bag<LiftedLeafRow>("_rows")
+                        .Table("converter_bag_rows")
+                        .Key("order_id")
+                        .Component(c =>
+                        {
+                            c.Property(r => r.Ordinal).Column("ord");
+                            c.Property(r => r.Label)
+                                .Column("label")
+                                .ConvertedBy<LabelRefConverter, LabelRef, string>();
+                            c.Property(r => r.Note)
+                                .Column("note")
+                                .ConvertedBy<TrimStringConverter, string, string>();
+                        });
+                }
+            }
+            """;
+
+        var (run, output) = RunRaw(source);
+
+        await Assert.That(Errors(run, output)).IsEmpty();
+
+        var persistence = Generated(run, "ConverterBagOrderMapping.g.cs");
+        var registry = Generated(run, "TorporMappings.g.cs");
+
+        await Assert
+            .That(persistence)
+            .Contains(
+                "global::Shop.Persistence.DualCodeConverter, global::Shop.Persistence.BetaCode, string"
+            );
+        await Assert.That(persistence).DoesNotContain("global::Shop.Persistence.AlphaCode");
+        await Assert
+            .That(registry)
+            .Contains(
+                "AddStructConversion<global::Shop.Persistence.BetaCode, string, global::Shop.Persistence.DualCodeConverter>"
+            );
+        await Assert
+            .That(registry)
+            .Contains("AddComponent<global::Shop.Persistence.LiftedLeafRow>()");
+
+        const string nonLiftedRef = """
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            using Torpor.Conversion;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class TrimStringConverter : IValueConverter<string, string>
+            {
+                public static string ToProvider(string value) => value.Trim();
+
+                public static string FromProvider(string value) => value.Trim();
+            }
+
+            public sealed class NullableRefConverter : IValueConverter<string?, string>
+            {
+                public static string ToProvider(string? value) => value ?? "";
+
+                public static string? FromProvider(string value) => value;
+            }
+
+            public readonly record struct RefLeafRow(int Ordinal, string? Note);
+
+            public sealed class BadRefLeafOrder
+            {
+                private Guid _id;
+                private IList<RefLeafRow> _rows = [];
+            }
+
+            public sealed class BadRefLeafOrderMapping : ClassMapping<BadRefLeafOrder>
+            {
+                public BadRefLeafOrderMapping()
+                {
+                    Table("bad_ref_leaf_orders");
+                    Id<Guid>("_id");
+                    Bag<RefLeafRow>("_rows")
+                        .Table("bad_ref_leaf_rows")
+                        .Key("order_id")
+                        .Component(c =>
+                        {
+                            c.Property(r => r.Ordinal).Column("ord");
+                            c.Property(r => r.Note)
+                                .Column("note")
+                                .ConvertedBy<NullableRefConverter, string>();
+                        });
+                }
+            }
+            """;
+
+        var (badRun, _) = RunRaw(nonLiftedRef);
+
+        await Assert.That(DiagnosticIds(badRun)).Contains("TORP0021");
+    }
+
+    [Test]
+    public async Task ReportsGeneratedTypeConflictForBagOnlyAssociationsType()
+    {
+        const string source = """
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class BagOnlyAssociations;
+
+            public sealed class BagOnly
+            {
+                private Guid _id;
+                private IList<string> _tags = [];
+            }
+
+            public sealed class BagOnlyMapping : ClassMapping<BagOnly>
+            {
+                public BagOnlyMapping()
+                {
+                    Table("bag_only");
+                    Id<Guid>("_id");
+                    Bag<string>("_tags")
+                        .Table("bag_only_tags")
+                        .Key("bag_only_id")
+                        .Element(e => e.Column("tag"));
+                }
+            }
+            """;
+
+        var (run, output) = RunRaw(source);
+
+        await Assert.That(DiagnosticIds(run)).Contains("TORP0012");
+        await Assert.That(output.GetDiagnostics().Any(d => d.Id == "CS0101")).IsFalse();
+    }
+
+    [Test]
+    public async Task ReportsTORP0008WhenCompositeReferenceCollidesWithBagFieldOrComponentLeaf()
+    {
+        const string source = """
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public readonly record struct CompositeTargetKey(Guid TenantId, int Code);
+
+            public sealed class CompositeTarget
+            {
+                private CompositeTargetKey _id;
+            }
+
+            public sealed class CompositeTargetMapping : ClassMapping<CompositeTarget>
+            {
+                public CompositeTargetMapping()
+                {
+                    Table("composite_targets");
+                    ComponentAsId<CompositeTargetKey>("_id", k =>
+                    {
+                        k.Property(x => x.TenantId).Column("tenant_id");
+                        k.Property(x => x.Code).Column("code");
+                    });
+                }
+            }
+
+            public sealed class BagFieldCollisionOwner
+            {
+                private Guid _id;
+                private CompositeTargetKey _parent;
+                private IList<string> _parentCode = [];
+            }
+
+            public sealed class BagFieldCollisionOwnerMapping : ClassMapping<BagFieldCollisionOwner>
+            {
+                public BagFieldCollisionOwnerMapping()
+                {
+                    Table("bag_field_collision_owners");
+                    Id<Guid>("_id");
+                    ManyToOne<CompositeTarget, CompositeTargetKey>("_parent")
+                        .Columns("parent_tenant_id", "parent_code")
+                        .KeyOnly();
+                    Bag<string>("_parentCode")
+                        .Table("bag_field_collision_tags")
+                        .Key("owner_id")
+                        .Element(e => e.Column("tag"));
+                }
+            }
+
+            public readonly record struct LeafCodeRow(int Code);
+
+            public sealed class BagLeafCollisionOwner
+            {
+                private Guid _id;
+                private CompositeTargetKey _parent;
+                private IList<LeafCodeRow> _parentBag = [];
+            }
+
+            public sealed class BagLeafCollisionOwnerMapping : ClassMapping<BagLeafCollisionOwner>
+            {
+                public BagLeafCollisionOwnerMapping()
+                {
+                    Table("bag_leaf_collision_owners");
+                    Id<Guid>("_id");
+                    ManyToOne<CompositeTarget, CompositeTargetKey>("_parent")
+                        .Columns("parent_tenant_id", "parent_code")
+                        .KeyOnly();
+                    Bag<LeafCodeRow>("_parentBag")
+                        .Table("bag_leaf_collision_rows")
+                        .Key("owner_id")
+                        .Component(c => c.Property(r => r.Code).Column("row_code"));
+                }
+            }
+            """;
+
+        // Verify exact collision on bag field accessor (_parent + Code -> ParentCode vs _parentCode -> ParentCode)
+        var (runField, outputField) = RunWithDomain(source);
+
+        await Assert.That(DiagnosticIds(runField)).Contains("TORP0008");
+        await Assert.That(outputField.GetDiagnostics().Any(d => d.Id == "CS0111")).IsFalse();
+
+        const string leafCollision = """
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public readonly record struct TargetKey(Guid TenantId, int ItemCode);
+
+            public sealed class TargetEntity
+            {
+                private TargetKey _id;
+            }
+
+            public sealed class TargetEntityMapping : ClassMapping<TargetEntity>
+            {
+                public TargetEntityMapping()
+                {
+                    Table("target_entities");
+                    ComponentAsId<TargetKey>("_id", k =>
+                    {
+                        k.Property(x => x.TenantId).Column("tenant_id");
+                        k.Property(x => x.ItemCode).Column("item_code");
+                    });
+                }
+            }
+
+            public readonly record struct ItemRow(int Code);
+
+            public sealed class LeafCollisionEntity
+            {
+                private Guid _id;
+                private TargetKey _ref;
+                private IList<ItemRow> _refItem = [];
+            }
+
+            public sealed class LeafCollisionEntityMapping : ClassMapping<LeafCollisionEntity>
+            {
+                public LeafCollisionEntityMapping()
+                {
+                    Table("leaf_collision_entities");
+                    Id<Guid>("_id");
+                    ManyToOne<TargetEntity, TargetKey>("_ref")
+                        .Columns("ref_tenant_id", "ref_item_code")
+                        .KeyOnly();
+                    Bag<ItemRow>("_refItem")
+                        .Table("leaf_collision_rows")
+                        .Key("owner_id")
+                        .Component(c => c.Property(r => r.Code).Column("code"));
+                }
+            }
+            """;
+
+        var (runLeaf, outputLeaf) = RunRaw(leafCollision);
+
+        await Assert.That(DiagnosticIds(runLeaf)).Contains("TORP0008");
+        await Assert.That(outputLeaf.GetDiagnostics().Any(d => d.Id == "CS0111")).IsFalse();
+    }
+
+    [Test]
+    public async Task CrossEntityTableCollisionOnTphRootPropagatesRejectionToSubclassesAndMappedFields()
+    {
+        const string ordinalSource = """
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public abstract class BaseNotice
+            {
+                private Guid _id;
+                private IList<string> _tags = [];
+            }
+
+            public sealed class EmailNotice : BaseNotice
+            {
+                private string _address = "";
+            }
+
+            public sealed class OtherTableHolder
+            {
+                private Guid _id;
+            }
+
+            public sealed class BaseNoticeMapping : ClassMapping<BaseNotice>
+            {
+                public BaseNoticeMapping()
+                {
+                    Table("notices");
+                    Id<Guid>("_id");
+                    Discriminator<string>("kind");
+                    Bag<string>("_tags")
+                        .Table("shared_notice_table")
+                        .Key("notice_id")
+                        .Element(e => e.Column("tag"));
+                }
+            }
+
+            public sealed class EmailNoticeMapping : SubclassMapping<EmailNotice>
+            {
+                public EmailNoticeMapping()
+                {
+                    DiscriminatorValue("email");
+                    Field<string>("_address").Column("address");
+                }
+            }
+
+            public sealed class OtherTableHolderMapping : ClassMapping<OtherTableHolder>
+            {
+                public OtherTableHolderMapping()
+                {
+                    Table("shared_notice_table");
+                    Id<Guid>("_id");
+                }
+            }
+            """;
+
+        var compilationOrdinal = GeneratorHarness.CompilationWithDomainSources(ordinalSource);
+        var (runOrdinal, _) = RunRaw(ordinalSource);
+
+        await Assert.That(DiagnosticIds(runOrdinal)).Contains("TORP0192");
+
+        var suppressedOrdinal = MappedFields.Of(
+            compilationOrdinal,
+            tree => compilationOrdinal.GetSemanticModel(tree),
+            default
+        );
+
+        await Assert
+            .That(suppressedOrdinal.Any(f => f.ContainingType.Name == "BaseNotice"))
+            .IsFalse();
+        await Assert
+            .That(suppressedOrdinal.Any(f => f.ContainingType.Name == "EmailNotice"))
+            .IsFalse();
+        await Assert
+            .That(suppressedOrdinal.Any(f => f.ContainingType.Name == "OtherTableHolder"))
+            .IsTrue();
+
+        var caseOnlySource = ordinalSource.Replace(
+            "Table(\"shared_notice_table\");",
+            "Table(\"Shared_Notice_Table\");",
+            StringComparison.Ordinal
+        );
+        var compilationCase = GeneratorHarness.CompilationWithDomainSources(caseOnlySource);
+        var (runCase, _) = RunRaw(caseOnlySource);
+
+        await Assert.That(DiagnosticIds(runCase)).Contains("TORP0026");
+
+        var suppressedCase = MappedFields.Of(
+            compilationCase,
+            tree => compilationCase.GetSemanticModel(tree),
+            default
+        );
+
+        await Assert.That(suppressedCase.Any(f => f.ContainingType.Name == "BaseNotice")).IsFalse();
+        await Assert
+            .That(suppressedCase.Any(f => f.ContainingType.Name == "EmailNotice"))
+            .IsFalse();
+    }
+
+    [Test]
+    public async Task ReportsTenantKeyElementLeafCollisionsAndCaseOnlyDuplicatesCleanly()
+    {
+        const string source = """
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class CollisionMatrixOrder
+            {
+                private Guid _id;
+                private Guid _tenantId;
+                private IList<string> _tenantKeyOrdinal = [];
+                private IList<string> _elementTenantOrdinal = [];
+                private IList<Allocation> _leafKeyOrdinal = [];
+                private IList<Allocation> _leafTenantOrdinal = [];
+                private IList<string> _tenantKeyCaseOnly = [];
+                private IList<string> _elementTenantCaseOnly = [];
+                private IList<Allocation> _leafTenantCaseOnly = [];
+            }
+
+            public sealed class CollisionMatrixOrderMapping : ClassMapping<CollisionMatrixOrder>
+            {
+                public CollisionMatrixOrderMapping()
+                {
+                    Table("collision_matrix_orders");
+                    Id<Guid>("_id");
+                    TenantId<Guid>("_tenantId");
+                    Bag<string>("_tenantKeyOrdinal")
+                        .Table("cm_1")
+                        .Key("tenant_id")
+                        .Element(e => e.Column("tag"));
+                    Bag<string>("_elementTenantOrdinal")
+                        .Table("cm_2")
+                        .Key("order_id")
+                        .Element(e => e.Column("tenant_id"));
+                    Bag<Allocation>("_leafKeyOrdinal")
+                        .Table("cm_3")
+                        .Key("account_code")
+                        .Component(c =>
+                        {
+                            c.Property(a => a.AccountCode).Column("account_code");
+                            c.Property(a => a.Amount).Column("amount");
+                            c.Property(a => a.Note).Column("note");
+                        });
+                    Bag<Allocation>("_leafTenantOrdinal")
+                        .Table("cm_4")
+                        .Key("order_id")
+                        .Component(c =>
+                        {
+                            c.Property(a => a.AccountCode).Column("tenant_id");
+                            c.Property(a => a.Amount).Column("amount");
+                            c.Property(a => a.Note).Column("note");
+                        });
+                    Bag<string>("_tenantKeyCaseOnly")
+                        .Table("cm_5")
+                        .Key("Tenant_Id")
+                        .Element(e => e.Column("tag"));
+                    Bag<string>("_elementTenantCaseOnly")
+                        .Table("cm_6")
+                        .Key("order_id")
+                        .Element(e => e.Column("Tenant_Id"));
+                    Bag<Allocation>("_leafTenantCaseOnly")
+                        .Table("cm_7")
+                        .Key("order_id")
+                        .Component(c =>
+                        {
+                            c.Property(a => a.AccountCode).Column("Tenant_Id");
+                            c.Property(a => a.Amount).Column("amount");
+                            c.Property(a => a.Note).Column("note");
+                        });
+                }
+            }
+            """;
+
+        var (run, _) = RunWithDomain(source);
+        var ids = DiagnosticIds(run);
+
+        await Assert.That(ids.Count(id => id == "TORP0199")).IsEqualTo(1);
+        await Assert.That(ids.Count(id => id == "TORP0198")).IsEqualTo(1);
+        await Assert.That(ids.Count(id => id == "TORP0195")).IsEqualTo(2);
+        await Assert.That(ids.Count(id => id == "TORP0026")).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task SuppressesSpuriousSecondaryDiagnosticsAndRefusesUnconvertedNonProviderScalarAndDeclaredOn()
+    {
+        const string noSpurious194 = """
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class BadShapeHolder
+            {
+                private Guid _id;
+                private IList<object> _neither = [];
+                private IList<MutableStruct> _both = [];
+            }
+
+            public sealed class BadShapeHolderMapping : ClassMapping<BadShapeHolder>
+            {
+                public BadShapeHolderMapping()
+                {
+                    Table("bad_shape_holders");
+                    Id<Guid>("_id");
+                    Bag<object>("_neither").Table("bs_1").Key("h");
+                    Bag<MutableStruct>("_both")
+                        .Table("bs_2")
+                        .Key("h")
+                        .Element(e => e.Column("v"))
+                        .Component(c => c.Field<int>("Value").Column("v"));
+                }
+            }
+            """;
+
+        var (shapeRun, _) = RunWithDomain(noSpurious194);
+        var shapeIds = DiagnosticIds(shapeRun);
+
+        await Assert.That(shapeIds.Count(id => id == "TORP0197")).IsEqualTo(2);
+        await Assert.That(shapeIds).DoesNotContain("TORP0194");
+        await Assert.That(shapeIds).DoesNotContain("TORP0195");
+
+        const string noSpurious195 = """
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class BadComponentHolder
+            {
+                private Guid _id;
+                private IList<MutableStruct> _mutable = [];
+            }
+
+            public sealed class BadComponentHolderMapping : ClassMapping<BadComponentHolder>
+            {
+                public BadComponentHolderMapping()
+                {
+                    Table("bad_comp_holders");
+                    Id<Guid>("_id");
+                    Bag<MutableStruct>("_mutable")
+                        .Table("bc_1")
+                        .Key("h")
+                        .Component(c => { });
+                }
+            }
+            """;
+
+        var (compRun, _) = RunWithDomain(noSpurious195);
+        var compIds = DiagnosticIds(compRun);
+
+        await Assert.That(compIds.Count(id => id == "TORP0194")).IsEqualTo(1);
+        await Assert.That(compIds).DoesNotContain("TORP0195");
+
+        const string noSpurious199 = """
+            #nullable enable
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class TenantOrderMapping : ClassMapping<TenantOrder>
+            {
+                public TenantOrderMapping()
+                {
+                    Table("tenant_orders");
+                    Id<Guid>("_id");
+                    TenantId<Guid>("_tenantId");
+                    Bag<string>("_tags")
+                        .Table("tenant_bad_arg")
+                        .Key("tenant_id")
+                        .TenantColumn("")
+                        .Element(e => e.Column("tag"));
+                }
+            }
+            """;
+
+        var (tenantRun, _) = RunWithDomain(noSpurious199);
+
+        await Assert.That(DiagnosticIds(tenantRun).Count(id => id == "TORP0199")).IsEqualTo(1);
+
+        const string missingConverterAndDeclaredOn = """
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class ConverterAndModifierMapping : ClassMapping<RichOrder>
+            {
+                public ConverterAndModifierMapping()
+                {
+                    Table("rich_orders");
+                    Id<Guid>("_id");
+                    Bag<TagCode>("_codes")
+                        .Table("unconverted_struct")
+                        .Key("order_id")
+                        .Element(e => e.Column("code"));
+                    Bag<SealedImmutableTag>("_immutableTags")
+                        .Table("unconverted_class")
+                        .Key("order_id")
+                        .Element(e => e.Column("tag"));
+                    Bag<string>("_tags")
+                        .Table("declared_on_scalar")
+                        .Key("order_id")
+                        .Element(e => e.Column("tag").DeclaredOn<RichOrder>());
+                }
+            }
+            """;
+
+        var (convRun, _) = RunWithDomain(missingConverterAndDeclaredOn);
+        var convIds = DiagnosticIds(convRun);
+
+        await Assert.That(convIds.Count(id => id == "TORP0198")).IsEqualTo(2);
+        await Assert.That(convIds.Count(id => id == "TORP0196")).IsEqualTo(1);
     }
 
     private static (GeneratorDriverRunResult Run, Compilation Output) RunWithDomain(

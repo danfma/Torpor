@@ -181,9 +181,13 @@ internal sealed class ElementCollectionMemberWriter(ElementBagMap bag, EntityMap
             if (column.NullHandling == NullHandling.Reject)
             {
                 code.Line($"{GeneratedSyntax.ArgumentNullException}.ThrowIfNull(element);");
+                code.Line($"{column.BindValue(column.ToProviderValue("element"))};");
+            }
+            else
+            {
+                ColumnBinding.Write(code, column, "element", 0, bag.Table.Display);
             }
 
-            ColumnBinding.Write(code, column, "element", 0, bag.Table.Display);
             code.Close();
 
             return;

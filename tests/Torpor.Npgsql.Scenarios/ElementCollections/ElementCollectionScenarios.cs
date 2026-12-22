@@ -760,7 +760,19 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
 
             await Assert.That(Joined(loaded.Tags)).IsEqualTo("alpha,alpha,beta");
             await Assert.That(loaded.Flags).Contains(GeneratedTicketLabel.Fast);
-            await Assert.That(loaded.Allocations.Count).IsEqualTo(2);
+            await Assert.That(loaded.Flags.Count).IsEqualTo(1);
+
+            var initialAllocations = loaded
+                .Allocations.OrderBy(a => a.AccountCode, StringComparer.Ordinal)
+                .ToList();
+
+            await Assert.That(initialAllocations.Count).IsEqualTo(2);
+            await Assert.That(initialAllocations[0].AccountCode).IsEqualTo("A1");
+            await Assert.That(initialAllocations[0].Amount).IsEqualTo(10.50m);
+            await Assert.That(initialAllocations[0].Note).IsNull();
+            await Assert.That(initialAllocations[1].AccountCode).IsEqualTo("B2");
+            await Assert.That(initialAllocations[1].Amount).IsEqualTo(25.00m);
+            await Assert.That(initialAllocations[1].Note).IsEqualTo("memo");
 
             loaded.Tags.Remove("alpha");
             loaded.Flags.Add(GeneratedTicketLabel.Slow);
@@ -773,7 +785,21 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
 
             await Assert.That(Joined(loaded.Tags)).IsEqualTo("alpha,beta");
             await Assert.That(loaded.Flags.Count).IsEqualTo(2);
+            await Assert.That(loaded.Flags).Contains(GeneratedTicketLabel.Fast);
+            await Assert.That(loaded.Flags).Contains(GeneratedTicketLabel.Slow);
             await Assert.That(loaded.Version).IsEqualTo(2);
+
+            var preservedAllocations = loaded
+                .Allocations.OrderBy(a => a.AccountCode, StringComparer.Ordinal)
+                .ToList();
+
+            await Assert.That(preservedAllocations.Count).IsEqualTo(2);
+            await Assert.That(preservedAllocations[0].AccountCode).IsEqualTo("A1");
+            await Assert.That(preservedAllocations[0].Amount).IsEqualTo(10.50m);
+            await Assert.That(preservedAllocations[0].Note).IsNull();
+            await Assert.That(preservedAllocations[1].AccountCode).IsEqualTo("B2");
+            await Assert.That(preservedAllocations[1].Amount).IsEqualTo(25.00m);
+            await Assert.That(preservedAllocations[1].Note).IsEqualTo("memo");
 
             verify.Delete(loaded);
             await verify.FlushAsync();
@@ -818,6 +844,7 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
             )
                 .EnableArrays()
                 .Build();
+
             var factory = SessionFactory.Create(
                 NpgsqlProvider.Create(ds),
                 GeneratedElementCollectionCatalog.AddTo

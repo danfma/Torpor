@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -14,7 +15,7 @@ namespace Torpor.Generators.Mapping.Reading;
 /// <summary>
 /// Reads and validates <c>Bag&lt;TElement&gt;</c> element collections (ADR-0036), keeping
 /// <see cref="MappingReader"/>'s dispatch minimal. Cross-entity table collisions are checked in
-/// <see cref="ValidateTables"/> once all mappings in the compilation are known.
+/// <see cref="ElementTableResolver.Validate"/> once all mappings in the compilation are known.
 /// </summary>
 internal sealed class ElementBagReader
 {
@@ -22,7 +23,6 @@ internal sealed class ElementBagReader
 
     private static readonly ImmutableHashSet<string> DisallowedModifiers = ImmutableHashSet.Create(
         StringComparer.Ordinal,
-        JsonbStorageReader.AsJsonb,
         TorporNames.DeclaredOn,
         TorporNames.Columns,
         TorporNames.KeyOnly,
@@ -113,324 +113,58 @@ internal sealed class ElementBagReader
             return;
         }
 
-        var hasError = false;
+        var hasError = !ValidateFieldOnEntity(root.Call, fieldName, elementType);
+        var (nullableElement, nullabilityError) = CheckElementNullability(
+            root.Call,
+            fieldName,
+            elementType
+        );
 
-        if (!ValidateFieldOnEntity(root.Call, fieldName, elementType))
+        if (nullabilityError)
         {
-            hasError = true;
-        }
-
-        var nullableElement = IsNullableElement(elementType);
-
-        if (nullableElement)
-        {
-            _report(
-                MappingDiagnostics.NullableElementBagType,
-                root.Call,
-                [fieldName, TypeDisplay.Readable(elementType)]
-            );
-
-            hasError = true;
-        }
-        else if (
-            elementType.IsReferenceType
-            && elementType.NullableAnnotation == NullableAnnotation.None
-        )
-        {
-            _report(
-                MappingDiagnostics.ObliviousNullability,
-                root.Call,
-                [$"element collection '{fieldName}'", TypeDisplay.Readable(elementType)]
-            );
-
             hasError = true;
         }
 
         _requireVisible(elementType, root.Call);
 
-        string? schema = null;
-        var schemaDeclared = false;
-        string? table = null;
-        var tableDeclared = false;
-        List<string>? keyColumns = null;
-        var keyDeclared = false;
-        string? explicitTenantColumn = null;
-        var tenantDeclared = false;
-        var batchSize = 1;
-        var batchSizeDeclared = false;
-        var optimisticLock = true;
-        var optimisticLockDeclared = false;
-        var explicitOptimisticLockTrue = false;
-        BagCall? elementCall = null;
-        BagCall? componentCall = null;
+        var parsed = ReadBagModifiers(root, fieldName, modifiers);
 
-        foreach (var modifier in modifiers)
+        if (parsed.HasError)
         {
-            switch (modifier.Method.Name)
-            {
-                case TorporNames.Schema:
-                    if (schemaDeclared)
-                    {
-                        _report(MappingDiagnostics.MultipleSchemas, modifier.Call, []);
-                        hasError = true;
-                    }
-                    else
-                    {
-                        schemaDeclared = true;
-                        schema = ReadTableOrSchemaName(modifier, fieldName, "schema");
-
-                        if (schema is null)
-                        {
-                            hasError = true;
-                        }
-                    }
-
-                    break;
-
-                case TorporNames.Table:
-                    if (tableDeclared)
-                    {
-                        _report(
-                            MappingDiagnostics.InvalidElementBagTable,
-                            modifier.Call,
-                            [fieldName, ".Table(...) may be called at most once"]
-                        );
-
-                        hasError = true;
-                    }
-                    else
-                    {
-                        tableDeclared = true;
-                        table = ReadTableOrSchemaName(modifier, fieldName, "table");
-
-                        if (table is null)
-                        {
-                            hasError = true;
-                        }
-                    }
-
-                    break;
-
-                case TorporNames.Key:
-                    if (keyDeclared)
-                    {
-                        _report(
-                            MappingDiagnostics.RepeatedSetting,
-                            modifier.Call,
-                            [TorporNames.Key]
-                        );
-                        hasError = true;
-                    }
-                    else
-                    {
-                        keyDeclared = true;
-                        keyColumns = _columnNamesOf(modifier.Call, modifier.Method);
-
-                        if (keyColumns is null)
-                        {
-                            hasError = true;
-                        }
-                    }
-
-                    break;
-
-                case TorporNames.TenantColumn:
-                    if (tenantDeclared)
-                    {
-                        _report(
-                            MappingDiagnostics.RepeatedSetting,
-                            modifier.Call,
-                            [TorporNames.TenantColumn]
-                        );
-
-                        hasError = true;
-                    }
-                    else
-                    {
-                        tenantDeclared = true;
-                        explicitTenantColumn = ReadTenantColumnName(modifier, fieldName);
-
-                        if (explicitTenantColumn is null)
-                        {
-                            hasError = true;
-                        }
-                    }
-
-                    break;
-
-                case TorporNames.BatchSize:
-                    if (batchSizeDeclared)
-                    {
-                        _report(
-                            MappingDiagnostics.RepeatedSetting,
-                            modifier.Call,
-                            [TorporNames.BatchSize]
-                        );
-
-                        hasError = true;
-                    }
-                    else
-                    {
-                        batchSizeDeclared = true;
-                        var parsed = ReadBatchSize(modifier, fieldName);
-
-                        if (parsed is null)
-                        {
-                            hasError = true;
-                        }
-                        else
-                        {
-                            batchSize = parsed.Value;
-                        }
-                    }
-
-                    break;
-
-                case TorporNames.OptimisticLock:
-                    if (optimisticLockDeclared)
-                    {
-                        _report(
-                            MappingDiagnostics.RepeatedSetting,
-                            modifier.Call,
-                            [TorporNames.OptimisticLock]
-                        );
-
-                        hasError = true;
-                    }
-                    else
-                    {
-                        optimisticLockDeclared = true;
-                        var parsed = ReadOptimisticLock(modifier, fieldName);
-
-                        if (parsed is null)
-                        {
-                            hasError = true;
-                        }
-                        else
-                        {
-                            optimisticLock = parsed.Value;
-                            explicitOptimisticLockTrue = parsed.Value;
-                        }
-                    }
-
-                    break;
-
-                case TorporNames.Element:
-                    if (elementCall is not null)
-                    {
-                        _report(
-                            MappingDiagnostics.RepeatedSetting,
-                            modifier.Call,
-                            [TorporNames.Element]
-                        );
-
-                        hasError = true;
-                    }
-                    else
-                    {
-                        elementCall = modifier;
-                    }
-
-                    break;
-
-                case TorporNames.Component:
-                    if (componentCall is not null)
-                    {
-                        _report(
-                            MappingDiagnostics.RepeatedSetting,
-                            modifier.Call,
-                            [TorporNames.Component]
-                        );
-
-                        hasError = true;
-                    }
-                    else
-                    {
-                        componentCall = modifier;
-                    }
-
-                    break;
-
-                default:
-                    _report(
-                        MappingDiagnostics.DisallowedElementBagModifier,
-                        modifier.Call,
-                        [
-                            fieldName,
-                            modifier.Method.Name,
-                            "this modifier is not supported on element collections",
-                        ]
-                    );
-
-                    hasError = true;
-
-                    break;
-            }
-        }
-
-        if (!tableDeclared)
-        {
-            _report(
-                MappingDiagnostics.InvalidElementBagTable,
-                root.Call,
-                [fieldName, "missing required .Table(...) call"]
-            );
-
             hasError = true;
         }
 
-        if (!keyDeclared)
-        {
-            _report(MappingDiagnostics.ElementBagWithoutKey, root.Call, [fieldName]);
-            hasError = true;
-        }
+        var isComponent = parsed.ComponentCall is not null;
+        var hasValidShape = (parsed.ElementCall is null) != (parsed.ComponentCall is null);
 
-        var isComponent = componentCall is not null;
-
-        if ((elementCall is null) == (componentCall is null))
+        if (!hasValidShape)
         {
             _report(MappingDiagnostics.ElementBagShapeConflict, root.Call, [fieldName]);
+
             hasError = true;
         }
 
-        if (
-            !nullableElement && !ValidateElementType(root.Call, fieldName, elementType, isComponent)
-        )
+        var elementTypeValid =
+            hasValidShape
+            && !nullableElement
+            && ValidateElementType(root.Call, fieldName, elementType, isComponent);
+
+        if (hasValidShape && !nullableElement && !elementTypeValid)
         {
             hasError = true;
         }
 
-        var columns = new List<MappedColumn>();
-        var leafFields = new List<IFieldSymbol>();
+        var (columns, leafFields, columnsFailed) = ReadBagColumns(
+            parsed,
+            fieldName,
+            name,
+            elementType,
+            elementTypeValid
+        );
 
-        if (elementCall is { } elem && componentCall is null)
+        if (columnsFailed)
         {
-            if (ReadElementLambda(elem, fieldName, elementType) is { } column)
-            {
-                columns.Add(column);
-            }
-            else
-            {
-                hasError = true;
-            }
-        }
-        else if (componentCall is { } comp && elementCall is null)
-        {
-            if (elementType is INamedTypeSymbol component && component.IsValueType)
-            {
-                if (ReadComponentLambda(comp, fieldName, name, component, leafFields) is { } parsed)
-                {
-                    columns.AddRange(parsed);
-                }
-                else
-                {
-                    hasError = true;
-                }
-            }
-            else
-            {
-                hasError = true;
-            }
+            hasError = true;
         }
 
         _pending.Add(
@@ -440,14 +174,14 @@ internal sealed class ElementBagReader
                 fieldName,
                 elementType,
                 isComponent,
-                schema,
-                table,
-                keyColumns,
-                explicitTenantColumn,
-                tenantDeclared,
-                batchSize,
-                optimisticLock,
-                explicitOptimisticLockTrue,
+                parsed.Schema,
+                parsed.Table,
+                parsed.KeyColumns,
+                parsed.ExplicitTenantColumn,
+                parsed.TenantDeclared,
+                parsed.BatchSize,
+                parsed.OptimisticLock,
+                parsed.ExplicitOptimisticLockTrue,
                 columns,
                 leafFields,
                 hasError
@@ -471,476 +205,698 @@ internal sealed class ElementBagReader
             return;
         }
 
-        var seenTables =
-            new List<(MappedTable Table, string Label, InvocationExpressionSyntax Call)>();
+        var seenTables = new List<(MappedTable Table, string Label)>();
 
         if (entityTable is not null)
         {
-            seenTables.Add((entityTable, $"entity table '{entityTable.Display}'", null!));
+            seenTables.Add((entityTable, $"entity table '{entityTable.Display}'"));
         }
 
-        var takenAccessors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var takenAccessors = CollectTakenAccessors(members, collections);
 
-        foreach (var member in members)
+        foreach (var bag in _pending)
         {
-            foreach (var accessor in member.AccessorNames)
-            {
-                takenAccessors[accessor] = accessor;
-            }
+            ValidateBag(
+                bag,
+                declaration,
+                idLeafCount,
+                ownerTenant,
+                version,
+                mutable,
+                seenTables,
+                takenAccessors
+            );
+        }
+    }
+
+    private (bool IsNullable, bool HasError) CheckElementNullability(
+        InvocationExpressionSyntax call,
+        string fieldName,
+        ITypeSymbol elementType
+    )
+    {
+        if (IsNullableElement(elementType))
+        {
+            _report(
+                MappingDiagnostics.NullableElementBagType,
+                call,
+                [fieldName, TypeDisplay.Readable(elementType)]
+            );
+
+            return (true, true);
         }
 
-        foreach (var collection in collections)
+        if (
+            elementType.IsReferenceType
+            && elementType.NullableAnnotation == NullableAnnotation.None
+        )
         {
-            foreach (var accessor in collection.AccessorNames)
-            {
-                takenAccessors[accessor] = accessor;
-            }
+            _report(
+                MappingDiagnostics.ObliviousNullability,
+                call,
+                [$"element collection '{fieldName}'", TypeDisplay.Readable(elementType)]
+            );
+
+            return (false, true);
         }
 
-        for (var index = 0; index < _pending.Count; index++)
-        {
-            var bag = _pending[index];
-            var hasError = bag.HasError;
+        return (false, false);
+    }
 
-            if (bag.KeyColumns is { } keys)
-            {
-                if (idLeafCount > 0 && keys.Count != idLeafCount)
+    private BagModifierState ReadBagModifiers(
+        BagCall root,
+        string fieldName,
+        IReadOnlyList<BagCall> modifiers
+    )
+    {
+        var state = new BagModifierState();
+
+        foreach (var modifier in modifiers)
+        {
+            ApplyBagModifier(state, fieldName, modifier);
+        }
+
+        if (!state.TableDeclared)
+        {
+            _report(
+                MappingDiagnostics.InvalidElementBagTable,
+                root.Call,
+                [fieldName, "missing required .Table(...) call"]
+            );
+
+            state.HasError = true;
+        }
+
+        if (!state.KeyDeclared)
+        {
+            _report(MappingDiagnostics.ElementBagWithoutKey, root.Call, [fieldName]);
+
+            state.HasError = true;
+        }
+
+        return state;
+    }
+
+    private void ApplyBagModifier(BagModifierState state, string fieldName, BagCall modifier)
+    {
+        switch (modifier.Method.Name)
+        {
+            case TorporNames.Schema:
+                if (state.SchemaDeclared)
                 {
-                    _report(
-                        MappingDiagnostics.KeyColumnCountMismatch,
-                        bag.Call,
-                        [
-                            bag.FieldName,
-                            keys.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                            TypeDisplay.Readable(_entity),
-                            idLeafCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                        ]
-                    );
+                    _report(MappingDiagnostics.MultipleSchemas, modifier.Call, []);
 
-                    hasError = true;
+                    state.HasError = true;
+                }
+                else
+                {
+                    state.SchemaDeclared = true;
+                    state.Schema = ReadTableOrSchemaName(modifier, fieldName, "schema");
+
+                    if (state.Schema is null)
+                    {
+                        state.HasError = true;
+                    }
                 }
 
-                ReportCaseOnlyDuplicates(bag.Call, keys);
+                break;
+
+            case TorporNames.Table:
+                if (state.TableDeclared)
+                {
+                    _report(
+                        MappingDiagnostics.InvalidElementBagTable,
+                        modifier.Call,
+                        [fieldName, ".Table(...) may be called at most once"]
+                    );
+
+                    state.HasError = true;
+                }
+                else
+                {
+                    state.TableDeclared = true;
+                    state.Table = ReadTableOrSchemaName(modifier, fieldName, "table");
+
+                    if (state.Table is null)
+                    {
+                        state.HasError = true;
+                    }
+                }
+
+                break;
+
+            case TorporNames.Key:
+                if (state.KeyDeclared)
+                {
+                    _report(MappingDiagnostics.RepeatedSetting, modifier.Call, [TorporNames.Key]);
+
+                    state.HasError = true;
+                }
+                else
+                {
+                    state.KeyDeclared = true;
+                    state.KeyColumns = _columnNamesOf(modifier.Call, modifier.Method);
+
+                    if (state.KeyColumns is null)
+                    {
+                        state.HasError = true;
+                    }
+                }
+
+                break;
+
+            case TorporNames.TenantColumn:
+                if (state.TenantDeclared)
+                {
+                    _report(
+                        MappingDiagnostics.RepeatedSetting,
+                        modifier.Call,
+                        [TorporNames.TenantColumn]
+                    );
+
+                    state.HasError = true;
+                }
+                else
+                {
+                    state.TenantDeclared = true;
+                    state.ExplicitTenantColumn = ReadTenantColumnName(modifier, fieldName);
+
+                    if (state.ExplicitTenantColumn is null)
+                    {
+                        state.HasError = true;
+                    }
+                }
+
+                break;
+
+            case TorporNames.BatchSize:
+                if (state.BatchSizeDeclared)
+                {
+                    _report(
+                        MappingDiagnostics.RepeatedSetting,
+                        modifier.Call,
+                        [TorporNames.BatchSize]
+                    );
+
+                    state.HasError = true;
+                }
+                else
+                {
+                    state.BatchSizeDeclared = true;
+                    var parsed = ReadBatchSize(modifier, fieldName);
+
+                    if (parsed is null)
+                    {
+                        state.HasError = true;
+                    }
+                    else
+                    {
+                        state.BatchSize = parsed.Value;
+                    }
+                }
+
+                break;
+
+            case TorporNames.OptimisticLock:
+                if (state.OptimisticLockDeclared)
+                {
+                    _report(
+                        MappingDiagnostics.RepeatedSetting,
+                        modifier.Call,
+                        [TorporNames.OptimisticLock]
+                    );
+
+                    state.HasError = true;
+                }
+                else
+                {
+                    state.OptimisticLockDeclared = true;
+                    var parsed = ReadOptimisticLock(modifier, fieldName);
+
+                    if (parsed is null)
+                    {
+                        state.HasError = true;
+                    }
+                    else
+                    {
+                        state.OptimisticLock = parsed.Value;
+                        state.ExplicitOptimisticLockTrue = parsed.Value;
+                    }
+                }
+
+                break;
+
+            case TorporNames.Element:
+                if (state.ElementCall is not null)
+                {
+                    _report(
+                        MappingDiagnostics.RepeatedSetting,
+                        modifier.Call,
+                        [TorporNames.Element]
+                    );
+
+                    state.HasError = true;
+                }
+                else
+                {
+                    state.ElementCall = modifier;
+                }
+
+                break;
+
+            case TorporNames.Component:
+                if (state.ComponentCall is not null)
+                {
+                    _report(
+                        MappingDiagnostics.RepeatedSetting,
+                        modifier.Call,
+                        [TorporNames.Component]
+                    );
+
+                    state.HasError = true;
+                }
+                else
+                {
+                    state.ComponentCall = modifier;
+                }
+
+                break;
+
+            default:
+                _report(
+                    MappingDiagnostics.DisallowedElementBagModifier,
+                    modifier.Call,
+                    [
+                        fieldName,
+                        modifier.Method.Name,
+                        "this modifier is not supported on element collections",
+                    ]
+                );
+
+                state.HasError = true;
+
+                break;
+        }
+    }
+
+    private (List<MappedColumn> Columns, List<IFieldSymbol> LeafFields, bool Failed) ReadBagColumns(
+        BagModifierState parsed,
+        string fieldName,
+        string ownerName,
+        ITypeSymbol elementType,
+        bool elementTypeValid
+    )
+    {
+        var columns = new List<MappedColumn>();
+        var leafFields = new List<IFieldSymbol>();
+
+        if (!elementTypeValid)
+        {
+            return (columns, leafFields, false);
+        }
+
+        if (parsed.ElementCall is { } elem && parsed.ComponentCall is null)
+        {
+            if (ReadElementLambda(elem, fieldName, elementType) is { } column)
+            {
+                columns.Add(column);
+
+                return (columns, leafFields, false);
             }
 
-            if (bag.TenantDeclared && ownerTenant is null)
+            return (columns, leafFields, true);
+        }
+
+        if (parsed.ComponentCall is { } comp && parsed.ElementCall is null)
+        {
+            if (
+                elementType is INamedTypeSymbol { IsValueType: true } component
+                && ReadComponentLambda(comp, fieldName, ownerName, component, leafFields)
+                    is { } componentColumns
+            )
+            {
+                columns.AddRange(componentColumns);
+
+                return (columns, leafFields, false);
+            }
+
+            return (columns, leafFields, true);
+        }
+
+        return (columns, leafFields, false);
+    }
+
+    private void ValidateBag(
+        PendingBag bag,
+        ClassDeclarationSyntax declaration,
+        int idLeafCount,
+        MemberMap? ownerTenant,
+        MemberMap? version,
+        bool mutable,
+        List<(MappedTable Table, string Label)> seenTables,
+        Dictionary<string, string> takenAccessors
+    )
+    {
+        var hasError = bag.HasError;
+
+        if (ValidateKeyColumns(bag, idLeafCount))
+        {
+            hasError = true;
+        }
+
+        var (effectiveTenant, tenantError) = ValidateTenantColumn(bag, ownerTenant);
+
+        if (tenantError)
+        {
+            hasError = true;
+        }
+
+        if (ValidateColumnCollisions(bag, effectiveTenant))
+        {
+            hasError = true;
+        }
+
+        if (ValidateTableUniqueness(bag, seenTables))
+        {
+            hasError = true;
+        }
+
+        if (ValidateAccessors(bag, declaration, takenAccessors))
+        {
+            hasError = true;
+        }
+
+        if (bag.ExplicitOptimisticLockTrue && (!mutable || version is null))
+        {
+            _report(
+                MappingDiagnostics.IneffectiveElementOptimisticLock,
+                bag.Call,
+                [_entity.Name, !mutable ? "immutable" : "unversioned", bag.FieldName]
+            );
+        }
+
+        if (hasError || bag.Table is null || bag.KeyColumns is null || bag.Columns.Count == 0)
+        {
+            return;
+        }
+
+        _maps.Add(
+            new ElementBagMap(
+                _maps.Count,
+                bag.Name,
+                bag.FieldName,
+                TypeDisplay.Qualified(bag.ElementType),
+                TypeDisplay.Readable(bag.ElementType),
+                ColumnConversionRules.IsPublicType(bag.ElementType),
+                bag.IsComponent,
+                new MappedTable(bag.Schema, bag.Table),
+                EquatableArray.From(bag.KeyColumns),
+                EquatableArray.From(bag.Columns),
+                bag.ExplicitTenantColumn,
+                bag.BatchSize,
+                bag.OptimisticLock,
+                SourceSpan.Of(bag.Call),
+                ProviderTypes.Contains(bag.ElementType)
+            )
+        );
+
+        RecordFieldUse(bag);
+    }
+
+    private bool ValidateKeyColumns(PendingBag bag, int idLeafCount)
+    {
+        if (bag.KeyColumns is not { } keys)
+        {
+            return false;
+        }
+
+        var hasError = false;
+
+        if (idLeafCount > 0 && keys.Count != idLeafCount)
+        {
+            _report(
+                MappingDiagnostics.KeyColumnCountMismatch,
+                bag.Call,
+                [
+                    bag.FieldName,
+                    keys.Count.ToString(CultureInfo.InvariantCulture),
+                    TypeDisplay.Readable(_entity),
+                    idLeafCount.ToString(CultureInfo.InvariantCulture),
+                ]
+            );
+
+            hasError = true;
+        }
+
+        if (ReportCaseOnlyDuplicates(bag.Call, keys))
+        {
+            hasError = true;
+        }
+
+        return hasError;
+    }
+
+    private (string? EffectiveTenant, bool HasError) ValidateTenantColumn(
+        PendingBag bag,
+        MemberMap? ownerTenant
+    )
+    {
+        var hasError = false;
+
+        if (bag.TenantDeclared && ownerTenant is null)
+        {
+            _report(
+                MappingDiagnostics.InvalidElementBagTenantColumn,
+                bag.Call,
+                [bag.FieldName, $"owner '{_entity.Name}' has no TenantId(...) mapping"]
+            );
+
+            hasError = true;
+        }
+
+        var effectiveTenant = bag.TenantDeclared
+            ? bag.ExplicitTenantColumn
+            : ownerTenant?.Columns[0].ColumnName;
+
+        if (effectiveTenant is null || bag.KeyColumns is not { } tenantKeys)
+        {
+            return (effectiveTenant, hasError);
+        }
+
+        foreach (var key in tenantKeys)
+        {
+            if (string.Equals(key, effectiveTenant, StringComparison.Ordinal))
             {
                 _report(
                     MappingDiagnostics.InvalidElementBagTenantColumn,
                     bag.Call,
-                    [bag.FieldName, $"owner '{_entity.Name}' has no TenantId(...) mapping"]
+                    [
+                        bag.FieldName,
+                        $"tenant column '{effectiveTenant}' collides with key column '{key}'",
+                    ]
                 );
 
                 hasError = true;
             }
-
-            var effectiveTenant = bag.ExplicitTenantColumn ?? ownerTenant?.Columns[0].ColumnName;
-
-            if (effectiveTenant is not null && bag.KeyColumns is { } tenantKeys)
-            {
-                foreach (var key in tenantKeys)
-                {
-                    if (string.Equals(key, effectiveTenant, StringComparison.Ordinal))
-                    {
-                        _report(
-                            MappingDiagnostics.InvalidElementBagTenantColumn,
-                            bag.Call,
-                            [
-                                bag.FieldName,
-                                $"tenant column '{effectiveTenant}' collides with key column '{key}'",
-                            ]
-                        );
-
-                        hasError = true;
-                    }
-                    else if (
-                        string.Equals(key, effectiveTenant, StringComparison.OrdinalIgnoreCase)
-                    )
-                    {
-                        _report(
-                            MappingDiagnostics.ColumnsDifferOnlyInCase,
-                            bag.Call,
-                            [$"'{key}', '{effectiveTenant}'"]
-                        );
-
-                        hasError = true;
-                    }
-                }
-            }
-
-            if (bag.Columns.Count > 0)
-            {
-                var diagnostic = bag.IsComponent
-                    ? MappingDiagnostics.InvalidElementComponent
-                    : MappingDiagnostics.InvalidElementBagColumn;
-
-                foreach (var column in bag.Columns)
-                {
-                    if (bag.KeyColumns is { } colKeys)
-                    {
-                        foreach (var key in colKeys)
-                        {
-                            if (string.Equals(key, column.ColumnName, StringComparison.Ordinal))
-                            {
-                                _report(
-                                    diagnostic,
-                                    bag.Call,
-                                    [
-                                        bag.FieldName,
-                                        $"column '{column.ColumnName}' collides with key column '{key}'",
-                                    ]
-                                );
-
-                                hasError = true;
-                            }
-                            else if (
-                                string.Equals(
-                                    key,
-                                    column.ColumnName,
-                                    StringComparison.OrdinalIgnoreCase
-                                )
-                            )
-                            {
-                                _report(
-                                    MappingDiagnostics.ColumnsDifferOnlyInCase,
-                                    bag.Call,
-                                    [$"'{key}', '{column.ColumnName}'"]
-                                );
-
-                                hasError = true;
-                            }
-                        }
-                    }
-
-                    if (effectiveTenant is not null)
-                    {
-                        if (
-                            string.Equals(
-                                effectiveTenant,
-                                column.ColumnName,
-                                StringComparison.Ordinal
-                            )
-                        )
-                        {
-                            _report(
-                                diagnostic,
-                                bag.Call,
-                                [
-                                    bag.FieldName,
-                                    $"column '{column.ColumnName}' collides with tenant column '{effectiveTenant}'",
-                                ]
-                            );
-
-                            hasError = true;
-                        }
-                        else if (
-                            string.Equals(
-                                effectiveTenant,
-                                column.ColumnName,
-                                StringComparison.OrdinalIgnoreCase
-                            )
-                        )
-                        {
-                            _report(
-                                MappingDiagnostics.ColumnsDifferOnlyInCase,
-                                bag.Call,
-                                [$"'{effectiveTenant}', '{column.ColumnName}'"]
-                            );
-
-                            hasError = true;
-                        }
-                    }
-                }
-            }
-
-            if (bag.Table is { } tableName)
-            {
-                var mappedTable = new MappedTable(bag.Schema, tableName);
-
-                foreach (var (other, label, _) in seenTables)
-                {
-                    if (
-                        string.Equals(
-                            other.Schema ?? "",
-                            mappedTable.Schema ?? "",
-                            StringComparison.Ordinal
-                        ) && string.Equals(other.Name, mappedTable.Name, StringComparison.Ordinal)
-                    )
-                    {
-                        _report(
-                            MappingDiagnostics.ElementBagTableCollision,
-                            bag.Call,
-                            [mappedTable.Display, bag.FieldName, label]
-                        );
-
-                        hasError = true;
-                    }
-                    else if (
-                        string.Equals(
-                            other.Schema ?? "",
-                            mappedTable.Schema ?? "",
-                            StringComparison.OrdinalIgnoreCase
-                        )
-                        && string.Equals(
-                            other.Name,
-                            mappedTable.Name,
-                            StringComparison.OrdinalIgnoreCase
-                        )
-                    )
-                    {
-                        _report(
-                            MappingDiagnostics.ColumnsDifferOnlyInCase,
-                            bag.Call,
-                            [$"'{other.Display}', '{mappedTable.Display}'"]
-                        );
-
-                        hasError = true;
-                    }
-                }
-
-                seenTables.Add((mappedTable, $"element collection '{bag.FieldName}'", bag.Call));
-            }
-
-            var accessors = bag.IsComponent
-                ? bag.Columns.Select(c => bag.Name + c.Name).Prepend(bag.Name)
-                : [bag.Name];
-
-            foreach (var accessor in accessors)
-            {
-                if (takenAccessors.TryGetValue(accessor, out var existing))
-                {
-                    _report(
-                        MappingDiagnostics.DuplicateMember,
-                        declaration,
-                        [$"'{existing}', '{accessor}'"]
-                    );
-
-                    hasError = true;
-                }
-                else
-                {
-                    takenAccessors[accessor] = accessor;
-                }
-            }
-
-            if (bag.ExplicitOptimisticLockTrue && (!mutable || version is null))
+            else if (string.Equals(key, effectiveTenant, StringComparison.OrdinalIgnoreCase))
             {
                 _report(
-                    MappingDiagnostics.IneffectiveElementOptimisticLock,
+                    MappingDiagnostics.ColumnsDifferOnlyInCase,
                     bag.Call,
-                    [_entity.Name, !mutable ? "immutable" : "unversioned", bag.FieldName]
-                );
-            }
-
-            if (hasError || bag.Table is null || bag.KeyColumns is null || bag.Columns.Count == 0)
-            {
-                continue;
-            }
-
-            _maps.Add(
-                new ElementBagMap(
-                    _maps.Count,
-                    bag.Name,
-                    bag.FieldName,
-                    TypeDisplay.Qualified(bag.ElementType),
-                    TypeDisplay.Readable(bag.ElementType),
-                    PublicType(bag.ElementType),
-                    bag.IsComponent,
-                    new MappedTable(bag.Schema, bag.Table),
-                    EquatableArray.From(bag.KeyColumns),
-                    EquatableArray.From(bag.Columns),
-                    bag.ExplicitTenantColumn,
-                    bag.BatchSize,
-                    bag.OptimisticLock,
-                    SourceSpan.Of(bag.Call)
-                )
-            );
-
-            if (_readsFieldUse)
-            {
-                _useField(
-                    _entity,
-                    bag.FieldName,
-                    _model
-                        .Compilation.GetTypeByMetadataName(CollectionFieldType.MetadataName)
-                        ?.Construct(bag.ElementType)
+                    [$"'{key}', '{effectiveTenant}'"]
                 );
 
-                foreach (var leaf in bag.LeafFields)
-                {
-                    _useStructField(leaf);
-                }
+                hasError = true;
             }
         }
+
+        return (effectiveTenant, hasError);
     }
 
-    /// <summary>
-    /// Validates cross-entity table collisions (<c>TORP0192</c> and <c>TORP0026</c>) across every
-    /// resolved mapping in the compilation.
-    /// </summary>
-    public static EquatableArray<MappingResult> ValidateTables(
-        EquatableArray<MappingResult> results
+    private bool ValidateColumnCollisions(PendingBag bag, string? effectiveTenant)
+    {
+        if (bag.Columns.Count == 0)
+        {
+            return false;
+        }
+
+        var hasError = false;
+        var diagnostic = bag.IsComponent
+            ? MappingDiagnostics.InvalidElementComponent
+            : MappingDiagnostics.InvalidElementBagColumn;
+
+        foreach (var column in bag.Columns)
+        {
+            if (bag.KeyColumns is { } colKeys)
+            {
+                foreach (var key in colKeys)
+                {
+                    if (ReportColumnCollision(bag, diagnostic, key, column.ColumnName, "key"))
+                    {
+                        hasError = true;
+                    }
+                }
+            }
+
+            if (
+                effectiveTenant is not null
+                && ReportColumnCollision(
+                    bag,
+                    diagnostic,
+                    effectiveTenant,
+                    column.ColumnName,
+                    "tenant"
+                )
+            )
+            {
+                hasError = true;
+            }
+        }
+
+        return hasError;
+    }
+
+    private bool ReportColumnCollision(
+        PendingBag bag,
+        DiagnosticDescriptor diagnostic,
+        string otherColumn,
+        string elementColumn,
+        string otherKind
     )
     {
-        var entityTables = new List<(string Schema, string Name, string Display, string OwnerId)>();
-        var allBags = new List<(int ResultIndex, ElementBagMap Bag, string OwnerId)>();
-
-        for (var i = 0; i < results.Count; i++)
+        if (string.Equals(otherColumn, elementColumn, StringComparison.Ordinal))
         {
-            if (results[i].Map is not { } map)
-            {
-                continue;
-            }
-
-            entityTables.Add(
-                (map.Table.Schema ?? "", map.Table.Name, map.Table.Display, map.EntityIdentity)
+            _report(
+                diagnostic,
+                bag.Call,
+                [
+                    bag.FieldName,
+                    $"column '{elementColumn}' collides with {otherKind} column '{otherColumn}'",
+                ]
             );
 
-            foreach (var bag in map.ElementCollections)
+            return true;
+        }
+
+        if (string.Equals(otherColumn, elementColumn, StringComparison.OrdinalIgnoreCase))
+        {
+            _report(
+                MappingDiagnostics.ColumnsDifferOnlyInCase,
+                bag.Call,
+                [$"'{otherColumn}', '{elementColumn}'"]
+            );
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool ValidateTableUniqueness(
+        PendingBag bag,
+        List<(MappedTable Table, string Label)> seenTables
+    )
+    {
+        if (bag.Table is not { } tableName)
+        {
+            return false;
+        }
+
+        var hasError = false;
+        var mappedTable = new MappedTable(bag.Schema, tableName);
+
+        foreach (var (other, label) in seenTables)
+        {
+            if (
+                string.Equals(
+                    other.Schema ?? "",
+                    mappedTable.Schema ?? "",
+                    StringComparison.Ordinal
+                ) && string.Equals(other.Name, mappedTable.Name, StringComparison.Ordinal)
+            )
             {
-                allBags.Add((i, bag, map.EntityIdentity));
+                _report(
+                    MappingDiagnostics.ElementBagTableCollision,
+                    bag.Call,
+                    [mappedTable.Display, bag.FieldName, label]
+                );
+
+                hasError = true;
+            }
+            else if (
+                string.Equals(
+                    other.Schema ?? "",
+                    mappedTable.Schema ?? "",
+                    StringComparison.OrdinalIgnoreCase
+                ) && string.Equals(other.Name, mappedTable.Name, StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                _report(
+                    MappingDiagnostics.ColumnsDifferOnlyInCase,
+                    bag.Call,
+                    [$"'{other.Display}', '{mappedTable.Display}'"]
+                );
+
+                hasError = true;
             }
         }
 
-        if (allBags.Count == 0)
-        {
-            return results;
-        }
+        seenTables.Add((mappedTable, $"element collection '{bag.FieldName}'"));
 
-        var extra = new Dictionary<int, List<PipelineDiagnostic>>();
+        return hasError;
+    }
 
-        void AddDiagnostic(
-            int resultIndex,
-            DiagnosticDescriptor descriptor,
-            ElementBagMap bag,
-            params string[] args
-        )
+    private bool ValidateAccessors(
+        PendingBag bag,
+        ClassDeclarationSyntax declaration,
+        Dictionary<string, string> takenAccessors
+    )
+    {
+        var hasError = false;
+        var accessors = bag.IsComponent
+            ? bag.Columns.Select(c => bag.Name + c.Name).Prepend(bag.Name)
+            : [bag.Name];
+
+        foreach (var accessor in accessors)
         {
-            if (!extra.TryGetValue(resultIndex, out var list))
+            if (takenAccessors.TryGetValue(accessor, out var existing))
             {
-                extra[resultIndex] = list = [];
+                _report(
+                    MappingDiagnostics.DuplicateMember,
+                    declaration,
+                    [$"'{existing}', '{accessor}'"]
+                );
+
+                hasError = true;
             }
-
-            list.Add(PipelineDiagnostic.OfSpan(descriptor, bag.Call, EquatableArray.From(args)));
-        }
-
-        for (var i = 0; i < allBags.Count; i++)
-        {
-            var (resultIndex, bag, ownerId) = allBags[i];
-            var (schema, name) = bag.TableKey;
-
-            foreach (var table in entityTables)
+            else
             {
-                if (table.OwnerId == ownerId)
-                {
-                    continue;
-                }
-
-                if (
-                    string.Equals(schema, table.Schema, StringComparison.Ordinal)
-                    && string.Equals(name, table.Name, StringComparison.Ordinal)
-                )
-                {
-                    AddDiagnostic(
-                        resultIndex,
-                        MappingDiagnostics.ElementBagTableCollision,
-                        bag,
-                        bag.Table.Display,
-                        bag.FieldName,
-                        $"entity table '{table.Display}'"
-                    );
-                }
-                else if (
-                    string.Equals(schema, table.Schema, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(name, table.Name, StringComparison.OrdinalIgnoreCase)
-                )
-                {
-                    AddDiagnostic(
-                        resultIndex,
-                        MappingDiagnostics.ColumnsDifferOnlyInCase,
-                        bag,
-                        $"'{table.Display}', '{bag.Table.Display}'"
-                    );
-                }
-            }
-
-            for (var j = i + 1; j < allBags.Count; j++)
-            {
-                var (otherIndex, otherBag, otherOwner) = allBags[j];
-
-                if (otherOwner == ownerId)
-                {
-                    continue;
-                }
-
-                var (otherSchema, otherName) = otherBag.TableKey;
-
-                if (
-                    string.Equals(schema, otherSchema, StringComparison.Ordinal)
-                    && string.Equals(name, otherName, StringComparison.Ordinal)
-                )
-                {
-                    AddDiagnostic(
-                        resultIndex,
-                        MappingDiagnostics.ElementBagTableCollision,
-                        bag,
-                        bag.Table.Display,
-                        bag.FieldName,
-                        $"element collection '{otherBag.FieldName}'"
-                    );
-
-                    AddDiagnostic(
-                        otherIndex,
-                        MappingDiagnostics.ElementBagTableCollision,
-                        otherBag,
-                        otherBag.Table.Display,
-                        otherBag.FieldName,
-                        $"element collection '{bag.FieldName}'"
-                    );
-                }
-                else if (
-                    string.Equals(schema, otherSchema, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(name, otherName, StringComparison.OrdinalIgnoreCase)
-                )
-                {
-                    AddDiagnostic(
-                        resultIndex,
-                        MappingDiagnostics.ColumnsDifferOnlyInCase,
-                        bag,
-                        $"'{bag.Table.Display}', '{otherBag.Table.Display}'"
-                    );
-
-                    AddDiagnostic(
-                        otherIndex,
-                        MappingDiagnostics.ColumnsDifferOnlyInCase,
-                        otherBag,
-                        $"'{bag.Table.Display}', '{otherBag.Table.Display}'"
-                    );
-                }
+                takenAccessors[accessor] = accessor;
             }
         }
 
-        if (extra.Count == 0)
+        return hasError;
+    }
+
+    private void RecordFieldUse(PendingBag bag)
+    {
+        if (!_readsFieldUse)
         {
-            return results;
+            return;
         }
 
-        var updated = new MappingResult[results.Count];
+        _useField(
+            _entity,
+            bag.FieldName,
+            _model
+                .Compilation.GetTypeByMetadataName(CollectionFieldType.MetadataName)
+                ?.Construct(bag.ElementType)
+        );
 
-        for (var i = 0; i < results.Count; i++)
+        foreach (var leaf in bag.LeafFields)
         {
-            var result = results[i];
-
-            updated[i] = extra.TryGetValue(i, out var diagnostics)
-                ? result with
-                {
-                    Map = null,
-                    Diagnostics = EquatableArray.From(result.Diagnostics.Concat(diagnostics)),
-                }
-                : result;
+            _useStructField(leaf);
         }
-
-        return EquatableArray.From(updated);
     }
 
     private string? ReadFieldName(BagCall root, ITypeSymbol elementType)
@@ -1007,34 +963,6 @@ internal sealed class ElementBagReader
         return true;
     }
 
-    private static bool IsIListOf(ITypeSymbol fieldType, ITypeSymbol elementType) =>
-        fieldType
-            is INamedTypeSymbol
-            {
-                OriginalDefinition:
-                {
-                    MetadataName: "IList`1",
-                    ContainingNamespace:
-                    {
-                        Name: "Generic",
-                        ContainingNamespace:
-                        {
-                            Name: "Collections",
-                            ContainingNamespace:
-                            { Name: "System", ContainingNamespace.IsGlobalNamespace: true },
-                        },
-                    },
-                },
-                TypeArguments.Length: 1,
-            } list
-        && fieldType.NullableAnnotation != NullableAnnotation.Annotated
-        && SymbolEqualityComparer.Default.Equals(list.TypeArguments[0], elementType)
-        && list.TypeArguments[0].NullableAnnotation == elementType.NullableAnnotation;
-
-    private static bool IsNullableElement(ITypeSymbol type) =>
-        type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
-        || (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated);
-
     private bool ValidateElementType(
         InvocationExpressionSyntax call,
         string fieldName,
@@ -1093,11 +1021,7 @@ internal sealed class ElementBagReader
             return false;
         }
 
-        if (
-            elementType.SpecialType == SpecialType.System_String
-            || elementType.TypeKind == TypeKind.Enum
-            || (elementType.IsValueType && ProviderTypes.Contains(elementType))
-        )
+        if (IsDirectScalarElement(elementType))
         {
             return true;
         }
@@ -1168,31 +1092,6 @@ internal sealed class ElementBagReader
         return false;
     }
 
-    private static bool HasOnlyReadOnlyInstanceFields(INamedTypeSymbol type)
-    {
-        for (
-            var current = type;
-            current is not null && current.SpecialType != SpecialType.System_Object;
-            current = current.BaseType
-        )
-        {
-            foreach (
-                var field in current
-                    .GetMembers()
-                    .OfType<IFieldSymbol>()
-                    .Where(field => !field.IsStatic && !field.IsConst)
-            )
-            {
-                if (!field.IsReadOnly)
-                {
-                    return false;
-                }
-            }
-        }
-
-        return true;
-    }
-
     private MappedColumn? ReadElementLambda(
         BagCall elementCall,
         string fieldName,
@@ -1206,69 +1105,37 @@ internal sealed class ElementBagReader
             _report(
                 MappingDiagnostics.UnreadableElementBagLambda,
                 elementCall.Call,
-                ["Element", fieldName, "expected a single-parameter lambda"]
+                [
+                    LambdaName(ElementLambdaKind.Element),
+                    fieldName,
+                    "expected a single-parameter lambda",
+                ]
             );
 
             return null;
         }
 
-        ExpressionSyntax? body;
+        var body = SingleChainBody(lambda);
 
-        if (lambda.ExpressionBody is { } expr)
-        {
-            body = expr;
-        }
-        else if (
-            lambda.Block is { Statements.Count: 1 } block
-            && block.Statements[0] is ExpressionStatementSyntax { Expression: { } stmt }
-        )
-        {
-            body = stmt;
-        }
-        else
+        if (body is null)
         {
             _report(
                 MappingDiagnostics.UnreadableElementBagLambda,
                 elementCall.Call,
-                ["Element", fieldName, "expected a single call chain on the lambda parameter"]
+                [
+                    LambdaName(ElementLambdaKind.Element),
+                    fieldName,
+                    "expected a single call chain on the lambda parameter",
+                ]
             );
 
             return null;
         }
 
-        var modifiers = new List<BagCall>();
-        var current = body;
+        var modifiers = ReadCallChain(body, lambda.Parameter, fieldName, ElementLambdaKind.Element);
 
-        while (current is InvocationExpressionSyntax call)
+        if (modifiers is null)
         {
-            var method = _boundMethod(call);
-
-            if (method is null)
-            {
-                _report(
-                    MappingDiagnostics.UnreadableElementBagLambda,
-                    call,
-                    ["Element", fieldName, "the call could not be resolved"]
-                );
-
-                return null;
-            }
-
-            modifiers.Insert(0, new BagCall(call, method));
-            current = (call.Expression as MemberAccessExpressionSyntax)?.Expression;
-        }
-
-        if (
-            current is not IdentifierNameSyntax identifier
-            || identifier.Identifier.ValueText != lambda.Parameter
-        )
-        {
-            _report(
-                MappingDiagnostics.UnreadableElementBagLambda,
-                elementCall.Call,
-                ["Element", fieldName, "the chain must start at the lambda parameter"]
-            );
-
             return null;
         }
 
@@ -1279,34 +1146,43 @@ internal sealed class ElementBagReader
             elementType
         );
 
-        var (columnName, conversion, getter, valueIsPublic, providerIsText, failed) =
-            ReadColumnModifiers(
-                modifiers,
-                target,
-                fieldName,
-                lambdaKind: "Element",
-                elementCall.Call,
-                requireExplicitColumn: true,
-                columnError: MappingDiagnostics.InvalidElementBagColumn
-            );
+        var result = ReadColumnModifiers(
+            modifiers,
+            target,
+            fieldName,
+            ElementLambdaKind.Element,
+            elementCall.Call,
+            requireExplicitColumn: true,
+            columnError: MappingDiagnostics.InvalidElementBagColumn
+        );
 
-        if (failed)
+        if (result.Failed || result.ColumnName is null)
         {
             return null;
         }
 
-        if (columnName is null)
+        if (result.Conversion is null && !IsDirectScalarElement(elementType))
         {
             _report(
                 MappingDiagnostics.InvalidElementBagColumn,
                 elementCall.Call,
-                [fieldName, "explicit .Column(\"...\") is required"]
+                [
+                    fieldName,
+                    $"type '{TypeDisplay.Readable(elementType)}' is not a provider type or enum and requires .ConvertedBy<TConverter, TProvider>()",
+                ]
             );
 
             return null;
         }
 
-        return BuildColumn(target, columnName, conversion, getter, valueIsPublic, providerIsText);
+        return BuildColumn(
+            target,
+            result.ColumnName,
+            result.Conversion,
+            result.Getter,
+            result.ValueIsPublic,
+            result.ProviderIsText
+        );
     }
 
     private List<MappedColumn>? ReadComponentLambda(
@@ -1324,51 +1200,20 @@ internal sealed class ElementBagReader
             _report(
                 MappingDiagnostics.UnreadableElementBagLambda,
                 componentCall.Call,
-                ["Component", fieldName, "expected a single-parameter lambda"]
+                [
+                    LambdaName(ElementLambdaKind.Component),
+                    fieldName,
+                    "expected a single-parameter lambda",
+                ]
             );
 
             return null;
         }
 
-        var expressions = new List<ExpressionSyntax>();
+        var expressions = ExtractComponentExpressions(lambda, componentCall.Call, fieldName);
 
-        if (lambda.ExpressionBody is { } expr)
+        if (expressions is null)
         {
-            expressions.Add(expr);
-        }
-        else if (lambda.Block is { } block)
-        {
-            foreach (var statement in block.Statements)
-            {
-                if (
-                    statement is ExpressionStatementSyntax
-                    {
-                        Expression: InvocationExpressionSyntax call
-                    }
-                )
-                {
-                    expressions.Add(call);
-                }
-                else
-                {
-                    _report(
-                        MappingDiagnostics.UnreadableElementBagLambda,
-                        statement,
-                        ["Component", fieldName, "expected only mapping call statements"]
-                    );
-
-                    return null;
-                }
-            }
-        }
-        else
-        {
-            _report(
-                MappingDiagnostics.UnreadableElementBagLambda,
-                componentCall.Call,
-                ["Component", fieldName, "lambda body is missing"]
-            );
-
             return null;
         }
 
@@ -1378,146 +1223,23 @@ internal sealed class ElementBagReader
 
         foreach (var expression in expressions)
         {
-            var chain = new List<BagCall>();
-            var current = expression;
-            var ok = true;
-
-            while (current is InvocationExpressionSyntax call)
-            {
-                var method = _boundMethod(call);
-
-                if (method is null)
-                {
-                    _report(
-                        MappingDiagnostics.UnreadableElementBagLambda,
-                        call,
-                        ["Component", fieldName, "the call could not be resolved"]
-                    );
-
-                    ok = false;
-                    anyError = true;
-
-                    break;
-                }
-
-                chain.Insert(0, new BagCall(call, method));
-                current = (call.Expression as MemberAccessExpressionSyntax)?.Expression;
-            }
-
-            if (!ok || chain.Count == 0)
-            {
-                continue;
-            }
-
-            if (
-                current is not IdentifierNameSyntax identifier
-                || identifier.Identifier.ValueText != lambda.Parameter
-            )
-            {
-                _report(
-                    MappingDiagnostics.UnreadableElementBagLambda,
-                    expression,
-                    ["Component", fieldName, "each statement must start at the lambda parameter"]
-                );
-
-                anyError = true;
-
-                continue;
-            }
-
-            var root = chain[0];
-            var modifiers = chain.Skip(1).ToList();
-
-            if (root.Method.Name is not (TorporNames.Field or TorporNames.Property))
-            {
-                _report(
-                    MappingDiagnostics.DisallowedElementBagModifier,
-                    root.Call,
-                    [
-                        fieldName,
-                        root.Method.Name,
-                        "only Field and Property leaves are allowed inside Component",
-                    ]
-                );
-
-                anyError = true;
-
-                continue;
-            }
-
-            var target = ResolveComponentTarget(root, component, fields);
-
-            if (target is not ({ } resolvedTarget, { } leafField))
-            {
-                anyError = true;
-
-                continue;
-            }
-
-            _requireVisible(resolvedTarget.FieldType, root.Call);
-
-            if (
-                resolvedTarget.FieldType.IsReferenceType
-                && resolvedTarget.FieldType.NullableAnnotation == NullableAnnotation.None
-            )
-            {
-                _report(
-                    MappingDiagnostics.ObliviousNullability,
-                    root.Call,
-                    [resolvedTarget.Description, TypeDisplay.Readable(resolvedTarget.FieldType)]
-                );
-
-                anyError = true;
-
-                continue;
-            }
-
-            var accessorName = ownerName + resolvedTarget.Name;
-
-            if (!_memberNames.Accepts(accessorName))
-            {
-                _report(
-                    MappingDiagnostics.InvalidMemberName,
-                    root.Call,
-                    [accessorName, $"{fieldName}.{resolvedTarget.FieldName}"]
-                );
-
-                anyError = true;
-
-                continue;
-            }
-
-            var (columnName, conversion, getter, valueIsPublic, providerIsText, failed) =
-                ReadColumnModifiers(
-                    modifiers,
-                    resolvedTarget,
-                    fieldName,
-                    lambdaKind: "Component",
-                    root.Call,
-                    requireExplicitColumn: false,
-                    columnError: MappingDiagnostics.InvalidElementComponent
-                );
-
-            if (failed)
-            {
-                anyError = true;
-
-                continue;
-            }
-
-            var finalColumn = columnName ?? ColumnNaming.ColumnName(resolvedTarget.Name);
-
-            columns.Add(
-                BuildColumn(
-                    resolvedTarget,
-                    finalColumn,
-                    conversion,
-                    getter,
-                    valueIsPublic,
-                    providerIsText
-                )
+            var leaf = ReadComponentLeaf(
+                expression,
+                lambda.Parameter,
+                fieldName,
+                ownerName,
+                component,
+                fields
             );
 
+            if (leaf is not ({ } column, { } leafField))
+            {
+                anyError = true;
+
+                continue;
+            }
+
+            columns.Add(column);
             leafFields.Add(leafField);
         }
 
@@ -1526,15 +1248,231 @@ internal sealed class ElementBagReader
             return null;
         }
 
+        return ValidateComponentColumns(componentCall.Call, fieldName, fields, columns)
+            ? columns
+            : null;
+    }
+
+    private List<ExpressionSyntax>? ExtractComponentExpressions(
+        DslLambda lambda,
+        SyntaxNode call,
+        string fieldName
+    )
+    {
+        if (lambda.ExpressionBody is { } expr)
+        {
+            return [expr];
+        }
+
+        if (lambda.Block is not { } block)
+        {
+            _report(
+                MappingDiagnostics.UnreadableElementBagLambda,
+                call,
+                [LambdaName(ElementLambdaKind.Component), fieldName, "lambda body is missing"]
+            );
+
+            return null;
+        }
+
+        var expressions = new List<ExpressionSyntax>();
+
+        foreach (var statement in block.Statements)
+        {
+            if (
+                statement is ExpressionStatementSyntax
+                {
+                    Expression: InvocationExpressionSyntax invocation
+                }
+            )
+            {
+                expressions.Add(invocation);
+            }
+            else
+            {
+                _report(
+                    MappingDiagnostics.UnreadableElementBagLambda,
+                    statement,
+                    [
+                        LambdaName(ElementLambdaKind.Component),
+                        fieldName,
+                        "expected only mapping call statements",
+                    ]
+                );
+
+                return null;
+            }
+        }
+
+        return expressions;
+    }
+
+    private List<BagCall>? ReadCallChain(
+        ExpressionSyntax expression,
+        string parameter,
+        string fieldName,
+        ElementLambdaKind lambdaKind
+    )
+    {
+        var chain = new List<BagCall>();
+        var current = expression;
+
+        while (current is InvocationExpressionSyntax call)
+        {
+            var method = _boundMethod(call);
+
+            if (method is null)
+            {
+                _report(
+                    MappingDiagnostics.UnreadableElementBagLambda,
+                    call,
+                    [LambdaName(lambdaKind), fieldName, "the call could not be resolved"]
+                );
+
+                return null;
+            }
+
+            chain.Insert(0, new BagCall(call, method));
+            current = (call.Expression as MemberAccessExpressionSyntax)?.Expression;
+        }
+
+        if (
+            current is not IdentifierNameSyntax identifier
+            || identifier.Identifier.ValueText != parameter
+        )
+        {
+            var detail =
+                lambdaKind == ElementLambdaKind.Element
+                    ? "the chain must start at the lambda parameter"
+                    : "each statement must start at the lambda parameter";
+
+            _report(
+                MappingDiagnostics.UnreadableElementBagLambda,
+                expression,
+                [LambdaName(lambdaKind), fieldName, detail]
+            );
+
+            return null;
+        }
+
+        return chain;
+    }
+
+    private (MappedColumn Column, IFieldSymbol LeafField)? ReadComponentLeaf(
+        ExpressionSyntax expression,
+        string parameter,
+        string fieldName,
+        string ownerName,
+        INamedTypeSymbol component,
+        ComponentFields fields
+    )
+    {
+        var chain = ReadCallChain(expression, parameter, fieldName, ElementLambdaKind.Component);
+
+        if (chain is null || chain.Count == 0)
+        {
+            return null;
+        }
+
+        var root = chain[0];
+        var modifiers = chain.Skip(1).ToList();
+
+        if (root.Method.Name is not (TorporNames.Field or TorporNames.Property))
+        {
+            _report(
+                MappingDiagnostics.DisallowedElementBagModifier,
+                root.Call,
+                [
+                    fieldName,
+                    root.Method.Name,
+                    "only Field and Property leaves are allowed inside Component",
+                ]
+            );
+
+            return null;
+        }
+
+        var target = ResolveComponentTarget(root, component, fields);
+
+        if (target is not ({ } resolvedTarget, { } leafField))
+        {
+            return null;
+        }
+
+        _requireVisible(resolvedTarget.FieldType, root.Call);
+
+        if (
+            resolvedTarget.FieldType.IsReferenceType
+            && resolvedTarget.FieldType.NullableAnnotation == NullableAnnotation.None
+        )
+        {
+            _report(
+                MappingDiagnostics.ObliviousNullability,
+                root.Call,
+                [resolvedTarget.Description, TypeDisplay.Readable(resolvedTarget.FieldType)]
+            );
+
+            return null;
+        }
+
+        var accessorName = ownerName + resolvedTarget.Name;
+
+        if (!_memberNames.Accepts(accessorName))
+        {
+            _report(
+                MappingDiagnostics.InvalidMemberName,
+                root.Call,
+                [accessorName, $"{fieldName}.{resolvedTarget.FieldName}"]
+            );
+
+            return null;
+        }
+
+        var result = ReadColumnModifiers(
+            modifiers,
+            resolvedTarget,
+            fieldName,
+            ElementLambdaKind.Component,
+            root.Call,
+            requireExplicitColumn: false,
+            columnError: MappingDiagnostics.InvalidElementComponent
+        );
+
+        if (result.Failed)
+        {
+            return null;
+        }
+
+        var finalColumn = result.ColumnName ?? ColumnNaming.ColumnName(resolvedTarget.Name);
+
+        var column = BuildColumn(
+            resolvedTarget,
+            finalColumn,
+            result.Conversion,
+            result.Getter,
+            result.ValueIsPublic,
+            result.ProviderIsText
+        );
+
+        return (column, leafField);
+    }
+
+    private bool ValidateComponentColumns(
+        SyntaxNode call,
+        string fieldName,
+        ComponentFields fields,
+        List<MappedColumn> columns
+    )
+    {
         if (columns.Count == 0)
         {
             _report(
                 MappingDiagnostics.InvalidElementComponent,
-                componentCall.Call,
+                call,
                 [fieldName, "component element maps no column"]
             );
 
-            return null;
+            return false;
         }
 
         var unmapped = fields.NotIn(columns.Select(c => c.FieldName)).ToList();
@@ -1543,23 +1481,25 @@ internal sealed class ElementBagReader
         {
             _report(
                 MappingDiagnostics.InvalidElementComponent,
-                componentCall.Call,
+                call,
                 [fieldName, $"unmapped instance field(s): {string.Join(", ", unmapped)}"]
             );
 
-            return null;
+            return false;
         }
 
         if (columns.All(c => c.NullHandling == NullHandling.ReadAsNull))
         {
             _report(
                 MappingDiagnostics.InvalidElementComponent,
-                componentCall.Call,
+                call,
                 [fieldName, "at least one component leaf must be non-nullable"]
             );
 
-            return null;
+            return false;
         }
+
+        var anyError = false;
 
         var duplicateCols = columns
             .GroupBy(c => c.ColumnName, StringComparer.Ordinal)
@@ -1570,269 +1510,322 @@ internal sealed class ElementBagReader
         {
             _report(
                 MappingDiagnostics.InvalidElementComponent,
-                componentCall.Call,
+                call,
                 [fieldName, $"duplicate leaf column '{group.Key}'"]
             );
 
             anyError = true;
         }
 
-        if (
-            ReportCaseOnlyDuplicates(componentCall.Call, columns.Select(c => c.ColumnName).ToList())
-        )
+        if (ReportCaseOnlyDuplicates(call, columns.Select(c => c.ColumnName).ToList()))
         {
             anyError = true;
         }
 
-        return anyError ? null : columns;
+        return !anyError;
     }
 
-    private (
-        string? ColumnName,
-        ColumnConversion? Conversion,
-        TypedGetter? Getter,
-        bool? ValueIsPublic,
-        bool? ProviderIsText,
-        bool Failed
-    ) ReadColumnModifiers(
+    private ColumnModifiersResult ReadColumnModifiers(
         IReadOnlyList<BagCall> modifiers,
         FieldTarget target,
         string fieldName,
-        string lambdaKind,
+        ElementLambdaKind lambdaKind,
         SyntaxNode at,
         bool requireExplicitColumn,
         DiagnosticDescriptor columnError
     )
     {
-        string? columnName = null;
-        var columnDeclared = false;
-        ColumnConversion? conversion = null;
-        TypedGetter? getter = null;
-        bool? valueIsPublic = null;
-        bool? providerIsText = null;
-        string? storageMethod = null;
-        var failed = false;
+        var state = new ColumnModifierState();
 
         foreach (var modifier in modifiers)
         {
-            var name = modifier.Method.Name;
-
-            if (name == JsonbStorageReader.AsJsonb)
-            {
-                if (lambdaKind == "Component")
-                {
-                    _report(
-                        MappingDiagnostics.UnsupportedJsonbStorage,
-                        modifier.Call,
-                        [
-                            target.Description,
-                            "a component field cannot be stored as jsonb; map the component as jsonb instead",
-                        ]
-                    );
-                }
-                else
-                {
-                    _report(
-                        MappingDiagnostics.DisallowedElementBagModifier,
-                        modifier.Call,
-                        [fieldName, name, "scalar element collections cannot be stored as jsonb"]
-                    );
-                }
-
-                failed = true;
-
-                continue;
-            }
-
-            if (DisallowedModifiers.Contains(name))
-            {
-                _report(
-                    MappingDiagnostics.DisallowedElementBagModifier,
-                    modifier.Call,
-                    [fieldName, name, $"'{name}' is not allowed inside .{lambdaKind}(...)"]
-                );
-
-                failed = true;
-
-                continue;
-            }
-
-            switch (name)
-            {
-                case TorporNames.Column:
-                    if (columnDeclared)
-                    {
-                        _report(
-                            columnError,
-                            modifier.Call,
-                            [fieldName, ".Column(...) may be called at most once"]
-                        );
-
-                        failed = true;
-
-                        break;
-                    }
-
-                    columnDeclared = true;
-
-                    var arg = DslArgument.For(
-                        modifier.Call,
-                        modifier.Method,
-                        TorporNames.NameParameter
-                    );
-
-                    var constant = arg is null
-                        ? default
-                        : _model.GetConstantValue(arg, _cancellation);
-
-                    if (constant is not { HasValue: true, Value: string col })
-                    {
-                        _report(
-                            MappingDiagnostics.UnreadableElementBagLambda,
-                            modifier.Call,
-                            [
-                                lambdaKind,
-                                fieldName,
-                                ".Column(...) requires a compile-time constant string",
-                            ]
-                        );
-
-                        failed = true;
-                    }
-                    else if (string.IsNullOrWhiteSpace(col))
-                    {
-                        _report(
-                            columnError,
-                            modifier.Call,
-                            [fieldName, ".Column(...) must not be empty or whitespace"]
-                        );
-
-                        failed = true;
-                    }
-                    else
-                    {
-                        columnName = col;
-                    }
-
-                    break;
-
-                case TorporNames.ConvertedBy:
-                    if (storageMethod is not null || conversion is not null)
-                    {
-                        _report(
-                            columnError,
-                            modifier.Call,
-                            [fieldName, "storage or converter is declared more than once"]
-                        );
-
-                        failed = true;
-
-                        break;
-                    }
-
-                    storageMethod = name;
-                    var parsed = ReadConvertedBy(modifier, target);
-
-                    if (parsed is null)
-                    {
-                        failed = true;
-                    }
-                    else
-                    {
-                        (conversion, getter, valueIsPublic, providerIsText) = parsed.Value;
-                    }
-
-                    break;
-
-                case EnumStorageReader.AsInteger:
-                case EnumStorageReader.AsString:
-                case EnumStorageReader.AsNativeEnum:
-                    if (storageMethod is not null || conversion is not null)
-                    {
-                        _report(
-                            columnError,
-                            modifier.Call,
-                            [fieldName, "storage or converter is declared more than once"]
-                        );
-
-                        failed = true;
-
-                        break;
-                    }
-
-                    if (EnumStorageReader.EnumOf(target.FieldType) is not { } enumType)
-                    {
-                        _report(
-                            columnError,
-                            modifier.Call,
-                            [fieldName, $"'{name}' can only be used on enum elements"]
-                        );
-
-                        failed = true;
-
-                        break;
-                    }
-
-                    storageMethod = name;
-                    var enumConversion = _enums.Read(modifier.Call, modifier.Method, enumType);
-
-                    if (enumConversion is null)
-                    {
-                        failed = true;
-                    }
-                    else
-                    {
-                        conversion = enumConversion;
-                        getter = EnumGetter(enumConversion.Provider);
-                        valueIsPublic = PublicType(enumType);
-                        providerIsText = false;
-                    }
-
-                    break;
-
-                default:
-                    _report(
-                        MappingDiagnostics.DisallowedElementBagModifier,
-                        modifier.Call,
-                        [fieldName, name, $"'{name}' is not allowed inside .{lambdaKind}(...)"]
-                    );
-
-                    failed = true;
-
-                    break;
-            }
+            ApplyColumnModifier(state, modifier, target, fieldName, lambdaKind, columnError);
         }
 
-        if (
-            !failed
-            && conversion is null
-            && storageMethod is null
-            && EnumStorageReader.EnumOf(target.FieldType) is { } defaultEnum
-        )
-        {
-            var enumConversion = _enums.Default(defaultEnum, at);
+        ApplyDefaultEnumStorage(state, target, at);
 
-            if (enumConversion is null)
-            {
-                failed = true;
-            }
-            else
-            {
-                conversion = enumConversion;
-                getter = EnumGetter(enumConversion.Provider);
-                valueIsPublic = PublicType(defaultEnum);
-                providerIsText = false;
-            }
-        }
-
-        if (requireExplicitColumn && !columnDeclared)
+        if (requireExplicitColumn && !state.ColumnDeclared)
         {
             _report(columnError, at, [fieldName, "explicit .Column(\"...\") is required"]);
 
-            failed = true;
+            state.Failed = true;
         }
 
-        return (columnName, conversion, getter, valueIsPublic, providerIsText, failed);
+        return state.ToResult();
+    }
+
+    private void ApplyColumnModifier(
+        ColumnModifierState state,
+        BagCall modifier,
+        FieldTarget target,
+        string fieldName,
+        ElementLambdaKind lambdaKind,
+        DiagnosticDescriptor columnError
+    )
+    {
+        var name = modifier.Method.Name;
+
+        if (name == JsonbStorageReader.AsJsonb)
+        {
+            ReportDisallowedJsonb(modifier.Call, target, fieldName, lambdaKind);
+
+            state.Failed = true;
+
+            return;
+        }
+
+        if (DisallowedModifiers.Contains(name))
+        {
+            _report(
+                MappingDiagnostics.DisallowedElementBagModifier,
+                modifier.Call,
+                [fieldName, name, $"'{name}' is not allowed inside .{LambdaName(lambdaKind)}(...)"]
+            );
+
+            state.Failed = true;
+
+            return;
+        }
+
+        switch (name)
+        {
+            case TorporNames.Column:
+                ReadColumnNameModifier(state, modifier, fieldName, lambdaKind, columnError);
+
+                break;
+
+            case TorporNames.ConvertedBy:
+                ReadConverterModifier(state, modifier, target, fieldName, columnError);
+
+                break;
+
+            case EnumStorageReader.AsInteger:
+            case EnumStorageReader.AsString:
+            case EnumStorageReader.AsNativeEnum:
+                ReadEnumStorageModifier(state, modifier, target, fieldName, columnError);
+
+                break;
+
+            default:
+                _report(
+                    MappingDiagnostics.DisallowedElementBagModifier,
+                    modifier.Call,
+                    [
+                        fieldName,
+                        name,
+                        $"'{name}' is not allowed inside .{LambdaName(lambdaKind)}(...)",
+                    ]
+                );
+
+                state.Failed = true;
+
+                break;
+        }
+    }
+
+    private void ReportDisallowedJsonb(
+        SyntaxNode call,
+        FieldTarget target,
+        string fieldName,
+        ElementLambdaKind lambdaKind
+    )
+    {
+        if (lambdaKind == ElementLambdaKind.Component)
+        {
+            _report(
+                MappingDiagnostics.UnsupportedJsonbStorage,
+                call,
+                [
+                    target.Description,
+                    "a component field cannot be stored as jsonb; map the component as jsonb instead",
+                ]
+            );
+        }
+        else
+        {
+            _report(
+                MappingDiagnostics.DisallowedElementBagModifier,
+                call,
+                [
+                    fieldName,
+                    JsonbStorageReader.AsJsonb,
+                    "scalar element collections cannot be stored as jsonb",
+                ]
+            );
+        }
+    }
+
+    private void ReadColumnNameModifier(
+        ColumnModifierState state,
+        BagCall modifier,
+        string fieldName,
+        ElementLambdaKind lambdaKind,
+        DiagnosticDescriptor columnError
+    )
+    {
+        if (state.ColumnDeclared)
+        {
+            _report(
+                columnError,
+                modifier.Call,
+                [fieldName, ".Column(...) may be called at most once"]
+            );
+
+            state.Failed = true;
+
+            return;
+        }
+
+        state.ColumnDeclared = true;
+
+        var arg = DslArgument.For(modifier.Call, modifier.Method, TorporNames.NameParameter);
+        var constant = arg is null ? default : _model.GetConstantValue(arg, _cancellation);
+
+        if (constant is not { HasValue: true, Value: string col })
+        {
+            _report(
+                MappingDiagnostics.UnreadableElementBagLambda,
+                modifier.Call,
+                [
+                    LambdaName(lambdaKind),
+                    fieldName,
+                    ".Column(...) requires a compile-time constant string",
+                ]
+            );
+
+            state.Failed = true;
+        }
+        else if (string.IsNullOrWhiteSpace(col))
+        {
+            _report(
+                columnError,
+                modifier.Call,
+                [fieldName, ".Column(...) must not be empty or whitespace"]
+            );
+
+            state.Failed = true;
+        }
+        else
+        {
+            state.ColumnName = col;
+        }
+    }
+
+    private void ReadConverterModifier(
+        ColumnModifierState state,
+        BagCall modifier,
+        FieldTarget target,
+        string fieldName,
+        DiagnosticDescriptor columnError
+    )
+    {
+        if (state.StorageMethod is not null || state.Conversion is not null)
+        {
+            _report(
+                columnError,
+                modifier.Call,
+                [fieldName, "storage or converter is declared more than once"]
+            );
+
+            state.Failed = true;
+
+            return;
+        }
+
+        state.StorageMethod = TorporNames.ConvertedBy;
+        var parsed = ReadConvertedBy(modifier, target);
+
+        if (parsed is null)
+        {
+            state.Failed = true;
+
+            return;
+        }
+
+        (state.Conversion, state.Getter, state.ValueIsPublic, state.ProviderIsText) = parsed.Value;
+    }
+
+    private void ReadEnumStorageModifier(
+        ColumnModifierState state,
+        BagCall modifier,
+        FieldTarget target,
+        string fieldName,
+        DiagnosticDescriptor columnError
+    )
+    {
+        var name = modifier.Method.Name;
+
+        if (state.StorageMethod is not null || state.Conversion is not null)
+        {
+            _report(
+                columnError,
+                modifier.Call,
+                [fieldName, "storage or converter is declared more than once"]
+            );
+
+            state.Failed = true;
+
+            return;
+        }
+
+        if (EnumStorageReader.EnumOf(target.FieldType) is not { } enumType)
+        {
+            _report(
+                columnError,
+                modifier.Call,
+                [fieldName, $"'{name}' can only be used on enum elements"]
+            );
+
+            state.Failed = true;
+
+            return;
+        }
+
+        state.StorageMethod = name;
+        var enumConversion = _enums.Read(modifier.Call, modifier.Method, enumType);
+
+        if (enumConversion is null)
+        {
+            state.Failed = true;
+
+            return;
+        }
+
+        state.Conversion = enumConversion;
+        state.Getter = ColumnConversionRules.EnumGetter(enumConversion.Provider);
+        state.ValueIsPublic = ColumnConversionRules.IsPublicType(enumType);
+        state.ProviderIsText = false;
+    }
+
+    private void ApplyDefaultEnumStorage(
+        ColumnModifierState state,
+        FieldTarget target,
+        SyntaxNode at
+    )
+    {
+        if (
+            state.Failed
+            || state.Conversion is not null
+            || state.StorageMethod is not null
+            || EnumStorageReader.EnumOf(target.FieldType) is not { } defaultEnum
+        )
+        {
+            return;
+        }
+
+        var enumConversion = _enums.Default(defaultEnum, at);
+
+        if (enumConversion is null)
+        {
+            state.Failed = true;
+
+            return;
+        }
+
+        state.Conversion = enumConversion;
+        state.Getter = ColumnConversionRules.EnumGetter(enumConversion.Provider);
+        state.ValueIsPublic = ColumnConversionRules.IsPublicType(defaultEnum);
+        state.ProviderIsText = false;
     }
 
     private (
@@ -1842,56 +1835,25 @@ internal sealed class ElementBagReader
         bool ProviderIsText
     )? ReadConvertedBy(BagCall convertedBy, FieldTarget target)
     {
-        var typeArgs = convertedBy.Method.TypeArguments;
+        var isLifted = TorporNames.IsNullableColumnConversion(convertedBy.Method.ContainingType);
 
-        ITypeSymbol converter;
-        ITypeSymbol domain;
-        ITypeSymbol provider;
-
-        if (TorporNames.IsNullableColumnConversion(convertedBy.Method.ContainingType))
+        if (!isLifted && ColumnConversionRules.NonNullableDomainOf(target.FieldType) is { } nonNull)
         {
-            if (typeArgs.Length != 3)
-            {
-                return null;
-            }
+            _report(
+                MappingDiagnostics.NullableConverterField,
+                convertedBy.Call,
+                [target.Description, TypeDisplay.Readable(nonNull)]
+            );
 
-            converter = typeArgs[0];
-            domain = typeArgs[1];
-            provider = typeArgs[2];
+            return null;
         }
-        else
+
+        if (ResolveConversionTypes(convertedBy, target.FieldType, isLifted) is not { } types)
         {
-            if (typeArgs.Length != 2)
-            {
-                return null;
-            }
-
-            converter = typeArgs[0];
-            provider = typeArgs[1];
-            domain = converter
-                .AllInterfaces.FirstOrDefault(@interface =>
-                    TorporNames.IsValueConverter(@interface)
-                    && SymbolEqualityComparer.Default.Equals(@interface.TypeArguments[1], provider)
-                )
-                ?.TypeArguments[0]
-                ?? target.FieldType;
-
-            if (
-                target.FieldType is INamedTypeSymbol
-                {
-                    OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
-                } nullable
-            )
-            {
-                _report(
-                    MappingDiagnostics.NullableConverterField,
-                    convertedBy.Call,
-                    [target.Description, TypeDisplay.Readable(nullable.TypeArguments[0])]
-                );
-
-                return null;
-            }
+            return null;
         }
+
+        var (converter, domain, provider) = types;
 
         _requireVisible(converter, convertedBy.Call);
         _requireVisible(provider, convertedBy.Call);
@@ -1916,24 +1878,17 @@ internal sealed class ElementBagReader
             return null;
         }
 
-        var registration =
-            ProviderTypes.Contains(domain)
-            || domain.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
-                ? DomainRegistration.None
-            : domain.IsValueType ? DomainRegistration.Struct
-            : DomainRegistration.Class;
-
         var conversion = new ConverterConversion(
             TypeDisplay.Qualified(converter),
             TypeDisplay.Qualified(domain),
             TypeDisplay.Qualified(provider),
-            registration
+            ColumnConversionRules.RegistrationOf(domain)
         );
 
         return (
             conversion,
             TypedGetters.Of(provider),
-            PublicType(domain),
+            ColumnConversionRules.IsPublicType(domain),
             provider.SpecialType == SpecialType.System_String
         );
     }
@@ -1944,73 +1899,7 @@ internal sealed class ElementBagReader
         ComponentFields fields
     )
     {
-        FieldTarget? target = null;
-
-        if (root.Method.Name == TorporNames.Field)
-        {
-            var arg = DslArgument.For(root.Call, root.Method, TorporNames.FieldParameter);
-            var constant = arg is null ? default : _model.GetConstantValue(arg, _cancellation);
-
-            if (
-                constant is not { HasValue: true, Value: string name }
-                || string.IsNullOrWhiteSpace(name)
-            )
-            {
-                _report(
-                    MappingDiagnostics.UnreadableElementBagLambda,
-                    root.Call,
-                    ["Component", component.Name, "Field(...) requires a non-empty constant name"]
-                );
-
-                return null;
-            }
-
-            target = new FieldTarget(
-                ColumnSource.Field,
-                GeneratedMemberNames.Of(name),
-                name,
-                root.Method.TypeArguments[0]
-            );
-        }
-        else if (root.Method.Name == TorporNames.Property)
-        {
-            var arg = DslArgument.For(root.Call, root.Method, TorporNames.PropertyParameter);
-
-            if (
-                DslLambda.Of(arg)
-                    is {
-                        ExpressionBody: MemberAccessExpressionSyntax
-                        {
-                            Expression: IdentifierNameSyntax identifier
-                        } access,
-                    } lambda
-                && identifier.Identifier.ValueText == lambda.Parameter
-                && _model.GetSymbolInfo(access, _cancellation).Symbol is IPropertySymbol property
-                && SymbolEqualityComparer.Default.Equals(property.ContainingType, component)
-            )
-            {
-                target = new FieldTarget(
-                    ColumnSource.Property,
-                    GeneratedMemberNames.Of(property.Name),
-                    BackingFields.BackingField(property.Name),
-                    property.Type
-                );
-            }
-            else
-            {
-                _report(
-                    MappingDiagnostics.UnreadableElementBagLambda,
-                    root.Call,
-                    [
-                        "Component",
-                        component.Name,
-                        "Property(...) requires a direct auto-property selector",
-                    ]
-                );
-
-                return null;
-            }
-        }
+        var target = ParseComponentTarget(root, component);
 
         if (target is null)
         {
@@ -2044,6 +1933,78 @@ internal sealed class ElementBagReader
                     : $"; the field is declared '{TypeDisplay.Readable(field.Type)}' and nullability must match",
             ]
         );
+
+        return null;
+    }
+
+    private FieldTarget? ParseComponentTarget(BagCall root, INamedTypeSymbol component)
+    {
+        if (root.Method.Name == TorporNames.Field)
+        {
+            var arg = DslArgument.For(root.Call, root.Method, TorporNames.FieldParameter);
+            var constant = arg is null ? default : _model.GetConstantValue(arg, _cancellation);
+
+            if (
+                constant is not { HasValue: true, Value: string name }
+                || string.IsNullOrWhiteSpace(name)
+            )
+            {
+                _report(
+                    MappingDiagnostics.UnreadableElementBagLambda,
+                    root.Call,
+                    [
+                        LambdaName(ElementLambdaKind.Component),
+                        component.Name,
+                        "Field(...) requires a non-empty constant name",
+                    ]
+                );
+
+                return null;
+            }
+
+            return new FieldTarget(
+                ColumnSource.Field,
+                GeneratedMemberNames.Of(name),
+                name,
+                root.Method.TypeArguments[0]
+            );
+        }
+
+        if (root.Method.Name == TorporNames.Property)
+        {
+            var arg = DslArgument.For(root.Call, root.Method, TorporNames.PropertyParameter);
+
+            if (
+                DslLambda.Of(arg)
+                    is {
+                        ExpressionBody: MemberAccessExpressionSyntax
+                        {
+                            Expression: IdentifierNameSyntax identifier
+                        } access,
+                    } lambda
+                && identifier.Identifier.ValueText == lambda.Parameter
+                && _model.GetSymbolInfo(access, _cancellation).Symbol is IPropertySymbol property
+                && SymbolEqualityComparer.Default.Equals(property.ContainingType, component)
+            )
+            {
+                return new FieldTarget(
+                    ColumnSource.Property,
+                    GeneratedMemberNames.Of(property.Name),
+                    BackingFields.BackingField(property.Name),
+                    property.Type
+                );
+            }
+
+            _report(
+                MappingDiagnostics.UnreadableElementBagLambda,
+                root.Call,
+                [
+                    LambdaName(ElementLambdaKind.Component),
+                    component.Name,
+                    "Property(...) requires a direct auto-property selector",
+                ]
+            );
+        }
 
         return null;
     }
@@ -2161,6 +2122,126 @@ internal sealed class ElementBagReader
         return reported;
     }
 
+    private static Dictionary<string, string> CollectTakenAccessors(
+        IReadOnlyList<MemberMap> members,
+        IReadOnlyList<CollectionMap> collections
+    )
+    {
+        var taken = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var member in members)
+        {
+            foreach (var accessor in member.AccessorNames)
+            {
+                taken[accessor] = accessor;
+            }
+        }
+
+        foreach (var collection in collections)
+        {
+            foreach (var accessor in collection.AccessorNames)
+            {
+                taken[accessor] = accessor;
+            }
+        }
+
+        return taken;
+    }
+
+    private static (
+        ITypeSymbol Converter,
+        ITypeSymbol Domain,
+        ITypeSymbol Provider
+    )? ResolveConversionTypes(BagCall convertedBy, ITypeSymbol fieldType, bool isLifted)
+    {
+        var typeArgs = convertedBy.Method.TypeArguments;
+
+        if (isLifted)
+        {
+            return typeArgs.Length == 3 ? (typeArgs[0], typeArgs[1], typeArgs[2]) : null;
+        }
+
+        if (typeArgs.Length != 2)
+        {
+            return null;
+        }
+
+        var converter = typeArgs[0];
+        var provider = typeArgs[1];
+        var domain = ColumnConversionRules.DeclaredDomain(converter, provider, fieldType)
+            ?? fieldType;
+
+        return (converter, domain, provider);
+    }
+
+    private static ExpressionSyntax? SingleChainBody(DslLambda lambda) =>
+        lambda.ExpressionBody is { } expr ? expr
+        : lambda.Block is { Statements.Count: 1 } block
+        && block.Statements[0] is ExpressionStatementSyntax { Expression: { } stmt }
+            ? stmt
+        : null;
+
+    private static bool IsIListOf(ITypeSymbol fieldType, ITypeSymbol elementType) =>
+        fieldType
+            is INamedTypeSymbol
+            {
+                OriginalDefinition:
+                {
+                    MetadataName: "IList`1",
+                    ContainingNamespace:
+                    {
+                        Name: "Generic",
+                        ContainingNamespace:
+                        {
+                            Name: "Collections",
+                            ContainingNamespace:
+                            { Name: "System", ContainingNamespace.IsGlobalNamespace: true },
+                        },
+                    },
+                },
+                TypeArguments.Length: 1,
+            } list
+        && fieldType.NullableAnnotation != NullableAnnotation.Annotated
+        && SymbolEqualityComparer.Default.Equals(list.TypeArguments[0], elementType)
+        && list.TypeArguments[0].NullableAnnotation == elementType.NullableAnnotation;
+
+    private static bool IsNullableElement(ITypeSymbol type) =>
+        ColumnConversionRules.IsNullableValue(type)
+        || (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated);
+
+    private static bool IsDirectScalarElement(ITypeSymbol type) =>
+        type.SpecialType == SpecialType.System_String
+        || type.TypeKind == TypeKind.Enum
+        || (type.IsValueType && ProviderTypes.Contains(type));
+
+    private static bool HasOnlyReadOnlyInstanceFields(INamedTypeSymbol type)
+    {
+        for (
+            var current = type;
+            current is not null && current.SpecialType != SpecialType.System_Object;
+            current = current.BaseType
+        )
+        {
+            foreach (
+                var field in current
+                    .GetMembers()
+                    .OfType<IFieldSymbol>()
+                    .Where(field => !field.IsStatic && !field.IsConst)
+            )
+            {
+                if (!field.IsReadOnly)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static string LambdaName(ElementLambdaKind kind) =>
+        kind == ElementLambdaKind.Element ? "Element" : "Component";
+
     private static MappedColumn BuildColumn(
         FieldTarget target,
         string columnName,
@@ -2171,10 +2252,7 @@ internal sealed class ElementBagReader
     )
     {
         var valueType = ColumnValueType.Of(target.FieldType);
-        var readType =
-            target.FieldType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
-                ? ((INamedTypeSymbol)target.FieldType).TypeArguments[0]
-                : target.FieldType.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        var readType = ColumnConversionRules.ReadValueType(target.FieldType);
 
         return new MappedColumn(
             target.Source,
@@ -2187,31 +2265,84 @@ internal sealed class ElementBagReader
             columnName,
             conversion,
             getter ?? valueType.ReadGetter,
-            valueIsPublic ?? PublicType(readType),
+            valueIsPublic ?? ColumnConversionRules.IsPublicType(readType),
             providerIsText ?? readType.SpecialType == SpecialType.System_String
         );
     }
 
-    private static TypedGetter EnumGetter(string provider) =>
-        provider switch
-        {
-            "short" => TypedGetter.Int16,
-            "int" => TypedGetter.Int32,
-            "long" => TypedGetter.Int64,
-            _ => TypedGetter.String,
-        };
-
-    private static bool PublicType(ITypeSymbol type) =>
-        type switch
-        {
-            IArrayTypeSymbol array => PublicType(array.ElementType),
-            INamedTypeSymbol named => named.DeclaredAccessibility == Accessibility.Public
-                && (named.ContainingType is null || PublicType(named.ContainingType))
-                && named.TypeArguments.All(PublicType),
-            _ => false,
-        };
-
     internal readonly record struct BagCall(InvocationExpressionSyntax Call, IMethodSymbol Method);
+
+    private enum ElementLambdaKind
+    {
+        Element,
+        Component,
+    }
+
+    private sealed class BagModifierState
+    {
+        public string? Schema { get; set; }
+
+        public bool SchemaDeclared { get; set; }
+
+        public string? Table { get; set; }
+
+        public bool TableDeclared { get; set; }
+
+        public List<string>? KeyColumns { get; set; }
+
+        public bool KeyDeclared { get; set; }
+
+        public string? ExplicitTenantColumn { get; set; }
+
+        public bool TenantDeclared { get; set; }
+
+        public int BatchSize { get; set; } = 1;
+
+        public bool BatchSizeDeclared { get; set; }
+
+        public bool OptimisticLock { get; set; } = true;
+
+        public bool OptimisticLockDeclared { get; set; }
+
+        public bool ExplicitOptimisticLockTrue { get; set; }
+
+        public BagCall? ElementCall { get; set; }
+
+        public BagCall? ComponentCall { get; set; }
+
+        public bool HasError { get; set; }
+    }
+
+    private sealed class ColumnModifierState
+    {
+        public string? ColumnName { get; set; }
+
+        public bool ColumnDeclared { get; set; }
+
+        public ColumnConversion? Conversion { get; set; }
+
+        public TypedGetter? Getter { get; set; }
+
+        public bool? ValueIsPublic { get; set; }
+
+        public bool? ProviderIsText { get; set; }
+
+        public string? StorageMethod { get; set; }
+
+        public bool Failed { get; set; }
+
+        public ColumnModifiersResult ToResult() =>
+            new(ColumnName, Conversion, Getter, ValueIsPublic, ProviderIsText, Failed);
+    }
+
+    private readonly record struct ColumnModifiersResult(
+        string? ColumnName,
+        ColumnConversion? Conversion,
+        TypedGetter? Getter,
+        bool? ValueIsPublic,
+        bool? ProviderIsText,
+        bool Failed
+    );
 
     private sealed record FieldTarget(
         ColumnSource Source,

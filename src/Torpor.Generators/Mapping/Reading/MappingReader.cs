@@ -2399,13 +2399,7 @@ internal sealed class MappingReader
         settings with
         {
             Conversion = conversion,
-            ProviderGetter = conversion.Provider switch
-            {
-                "short" => TypedGetter.Int16,
-                "int" => TypedGetter.Int32,
-                "long" => TypedGetter.Int64,
-                _ => TypedGetter.String,
-            },
+            ProviderGetter = ColumnConversionRules.EnumGetter(conversion.Provider),
             ValueIsPublic = PublicType(enumType),
             ProviderIsText = false,
         };
@@ -2620,12 +2614,10 @@ internal sealed class MappingReader
     /// <c>AddTo</c> valid even if a future path lets one through.
     /// </remarks>
     private static DomainRegistration RegistrationOf(ITypeSymbol domain) =>
-        ProviderTypes.Contains(domain) || IsNullableValue(domain) ? DomainRegistration.None
-        : domain.IsValueType ? DomainRegistration.Struct
-        : DomainRegistration.Class;
+        ColumnConversionRules.RegistrationOf(domain);
 
     private static bool IsNullableValue(ITypeSymbol type) =>
-        type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
+        ColumnConversionRules.IsNullableValue(type);
 
     /// <summary>
     /// The converter, the domain type and the provider type of one <c>ConvertedBy</c>. The lifted
@@ -2707,16 +2699,7 @@ internal sealed class MappingReader
     /// type annotated <c>?</c>); null otherwise, oblivious types included.
     /// </summary>
     private static ITypeSymbol? NonNullableDomainOf(ITypeSymbol type) =>
-        type switch
-        {
-            INamedTypeSymbol
-            {
-                OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
-            } nullable => nullable.TypeArguments[0],
-            { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } =>
-                type.WithNullableAnnotation(NullableAnnotation.NotAnnotated),
-            _ => null,
-        };
+        ColumnConversionRules.NonNullableDomainOf(type);
 
     private ITypeSymbol? DeclaringTypeOf(InvocationExpressionSyntax call, ITypeSymbol declaring)
     {
@@ -3257,6 +3240,7 @@ internal sealed class MappingReader
 
         return
             _collections.Count > 0
+            || _elementBags.Maps.Count > 0
             || _members.Any(member => member.IsReference && !member.Reference!.IsKeyOnly)
             ? [.. generated, GeneratedCodeNames.AssociationsTypeOf(typeStem)]
             : generated;
@@ -3537,24 +3521,10 @@ internal sealed class MappingReader
         );
     }
 
-    private static bool PublicType(ITypeSymbol type) =>
-        type switch
-        {
-            IArrayTypeSymbol array => PublicType(array.ElementType),
-            INamedTypeSymbol named => named.DeclaredAccessibility == Accessibility.Public
-                && (named.ContainingType is null || PublicType(named.ContainingType))
-                && named.TypeArguments.All(PublicType),
-            _ => false,
-        };
+    private static bool PublicType(ITypeSymbol type) => ColumnConversionRules.IsPublicType(type);
 
     private static ITypeSymbol ReadValueType(ITypeSymbol type) =>
-        type
-            is INamedTypeSymbol
-            {
-                OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
-            } nullable
-            ? nullable.TypeArguments[0]
-            : type;
+        ColumnConversionRules.ReadValueType(type);
 
     // Every query-nameable column, comparable or not: a query names a non-comparable column (the
     // generated version) to get its refusal, so its name must be unique too. A composite reference's
@@ -3623,14 +3593,7 @@ internal sealed class MappingReader
         ITypeSymbol converter,
         ITypeSymbol provider,
         ITypeSymbol fieldType
-    ) =>
-        converter
-            .AllInterfaces.FirstOrDefault(@interface =>
-                TorporNames.IsValueConverter(@interface)
-                && SymbolEqualityComparer.Default.Equals(@interface.TypeArguments[0], fieldType)
-                && SymbolEqualityComparer.Default.Equals(@interface.TypeArguments[1], provider)
-            )
-            ?.TypeArguments[0];
+    ) => ColumnConversionRules.DeclaredDomain(converter, provider, fieldType);
 
     /// <summary><c>&lt;Currency&gt;k__BackingField</c> → <c>auto-property 'Currency'</c>; <c>_x</c> → <c>field '_x'</c>.</summary>
     private static string FieldDescription(string fieldName) =>

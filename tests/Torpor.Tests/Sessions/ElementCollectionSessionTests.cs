@@ -722,12 +722,6 @@ public sealed class ElementCollectionSessionTests
     {
         private static readonly System.Threading.AsyncLocal<Action?> OnBindElementLocal = new();
 
-        public static Action? OnBindElement
-        {
-            get => OnBindElementLocal.Value;
-            set => OnBindElementLocal.Value = value;
-        }
-
         private static readonly EntityShape CachedShape = EntityShape.Create(
             TableName.From("ec_unit_hooked"),
             ["id", "title"],
@@ -761,6 +755,12 @@ public sealed class ElementCollectionSessionTests
                 ),
             ]
         );
+
+        public static Action? OnBindElement
+        {
+            get => OnBindElementLocal.Value;
+            set => OnBindElementLocal.Value = value;
+        }
 
         public static EntityShape Shape => CachedShape;
 

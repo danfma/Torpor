@@ -76,7 +76,8 @@ internal static class GeneratedNameConflicts
     /// <summary>Each group of accessor names that are equal ignoring case, with the members that generate them.</summary>
     public static IEnumerable<AccessorConflict> Accessors(
         IEnumerable<MemberMap> members,
-        IEnumerable<CollectionMap> collections
+        IEnumerable<CollectionMap> collections,
+        IEnumerable<ElementBagMap>? elementCollections = null
     ) =>
         members
             .SelectMany(member =>
@@ -85,6 +86,11 @@ internal static class GeneratedNameConflicts
             .Concat(
                 collections.SelectMany(collection =>
                     collection.AccessorNames.Select(name => (Name: name, Member: (MemberMap?)null))
+                )
+            )
+            .Concat(
+                (elementCollections ?? []).SelectMany(bag =>
+                    bag.AccessorNames.Select(name => (Name: name, Member: (MemberMap?)null))
                 )
             )
             .GroupBy(pair => pair.Name, StringComparer.OrdinalIgnoreCase)

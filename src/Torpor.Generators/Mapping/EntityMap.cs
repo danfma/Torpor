@@ -262,6 +262,11 @@ internal sealed record EntityMap(
         Members
             .Where(member => member.IsComponent && !member.IsProviderType)
             .Select(member => member.FieldType)
+            .Concat(
+                ElementCollections
+                    .Where(bag => bag.IsComponent && !bag.ElementIsProviderType)
+                    .Select(bag => bag.ElementType)
+            )
             .Distinct();
 
     /// <summary>Columns in the ordinal order hydration reads them.</summary>

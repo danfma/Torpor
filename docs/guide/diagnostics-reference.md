@@ -1076,10 +1076,12 @@ Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
 > `The scalar element collection '{0}' has an invalid element column: {1}`
 
 **Cause.** A scalar `.Element(...)` omits `.Column(...)`, passes an empty or repeated column name,
-declares repeated or conflicting storage, or collides with `.Key(...)` or the tenant column.
+declares repeated or conflicting storage, omits `.ConvertedBy(...)` on a non-provider/non-enum
+element type, or collides with `.Key(...)` or the tenant column.
 
-**Fix.** Call `.Column("name")` once with a unique non-empty name and at most one storage or
-converter modifier.
+**Fix.** Call `.Column("name")` once with a unique non-empty name, at most one storage or
+converter modifier, and `.ConvertedBy<TConverter, TProvider>()` when the element is not a provider
+type or enum.
 
 ### TORP0199: Invalid element collection tenant column
 
@@ -1087,8 +1089,10 @@ Error, `Torpor.Mapping`. See [ADR-0036](../adr/0036-element-collections.md).
 
 > `The tenant column of element collection '{0}' is invalid: {1}`
 
-**Cause.** `.TenantColumn(...)` is empty or non-constant, used on an owner without `TenantId(...)`,
-or the effective tenant column collides with `.Key(...)`, the element column, or a component leaf.
+**Cause.** `.TenantColumn(...)` is empty or non-constant, used on an owner without
+`TenantId(...)`, or the effective tenant column collides ordinally with `.Key(...)`. (Collisions
+with the element column or a component leaf report `TORP0198` or `TORP0195`; case-only differences
+report `TORP0026`.)
 
 **Fix.** Use `.TenantColumn(...)` only on `TenantId`-scoped owners with a unique non-empty column
 name.

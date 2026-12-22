@@ -221,6 +221,7 @@ internal static class ReferenceResolver
             map.CriteriaType,
             map.Members,
             map.Collections,
+            map.ElementCollections,
             map.CriteriaColumns,
             diagnostics
         );
@@ -242,6 +243,7 @@ internal static class ReferenceResolver
             sub.CriteriaType,
             chainMembers,
             chainCollections,
+            default,
             SubclassMap.CriteriaColumnsOf(chainMembers),
             diagnostics
         );
@@ -253,6 +255,7 @@ internal static class ReferenceResolver
         string criteriaType,
         EquatableArray<MemberMap> members,
         EquatableArray<CollectionMap> collections,
+        EquatableArray<ElementBagMap> elementCollections,
         EquatableArray<CriteriaColumn> criteriaColumns,
         List<PipelineDiagnostic> diagnostics
     )
@@ -294,7 +297,13 @@ internal static class ReferenceResolver
             reported = true;
         }
 
-        foreach (var conflict in GeneratedNameConflicts.Accessors(members, collections))
+        foreach (
+            var conflict in GeneratedNameConflicts.Accessors(
+                members,
+                collections,
+                elementCollections
+            )
+        )
         {
             var composite = conflict.Members.FirstOrDefault(member =>
                 member.CompositeAccessorNames.Any(name =>
