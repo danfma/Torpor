@@ -141,7 +141,7 @@ public sealed class ChoreQueryTests
     [Test]
     public async Task ACountAndAnExistenceSendTheCountOfTheFilterWithNoOrder()
     {
-        (string, object?)[] rows = [("count", 1L)];
+        var rows = new (string, object?)[] { ("count", 1L) };
 
         var written = await ChoreScenario.Sent(
             board => board.Session.Query<Chore>().Where(ChoreColumns.Priority.Gt(1)).CountAsync(),

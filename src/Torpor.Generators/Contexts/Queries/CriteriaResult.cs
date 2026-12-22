@@ -6,7 +6,8 @@ namespace Torpor.Generators.Contexts.Queries;
 
 /// <summary>
 /// Writes a query over criteria: the calls that compose it, then the one that the return type asks
-/// for, the same for every kind of query that is criteria.
+/// for, the same for every kind of query that is criteria. A query gives the criterion of each
+/// <c>Where</c>, the key of each <c>OrderBy</c> and the association parameters to fetch.
 /// </summary>
 internal static class CriteriaResult
 {
@@ -14,11 +15,20 @@ internal static class CriteriaResult
         CodeWriter code,
         QueryMethod method,
         ReturnShape shape,
-        string criteria,
+        QueryTarget target,
+        IEnumerable<string> filters,
+        IEnumerable<string> orderings,
+        IEnumerable<string> fetches,
         string name,
         string modifiers
     )
     {
+        var criteria =
+            $"this.{target.SessionField}.Query<{target.Entity.Type}>()"
+            + string.Concat(filters.Select(filter => $".Where({filter})"))
+            + string.Concat(orderings.Select(ordering => $".OrderBy({ordering})"))
+            + string.Concat(fetches.Select(fetch => $".Fetch(@{fetch})"));
+
         var isAwaited = shape is ReturnShape.Single or ReturnShape.Exists;
 
         var token = method

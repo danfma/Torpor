@@ -19,7 +19,7 @@ internal sealed class CriteriaCalls(ContextEntity entity)
 
     /// <summary>An array is passed as it is; any other collection is spread into one.</summary>
     public string In(ContextColumn column, QueryParameter values) =>
-        values.Type.EndsWith("[]", StringComparison.Ordinal)
+        values.Element is { IsOfArray: true }
             ? $"{Column(column)}.In(@{values.Name})"
             : $"{Column(column)}.In([.. @{values.Name}])";
 

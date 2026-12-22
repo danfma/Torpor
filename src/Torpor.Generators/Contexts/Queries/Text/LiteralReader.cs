@@ -36,7 +36,7 @@ internal static class LiteralReader
             type,
             code,
             expression.ToString(),
-            QueryTextReader.RangeOf(expression)
+            SyntaxRanges.RangeOf(expression)
         );
     }
 

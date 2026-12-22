@@ -35,7 +35,7 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
 
         await using var session = scenario.Factory.OpenSession();
         var ordering = new OrderingSession(session);
-        OrderId[] ids = [small.Id, large.Id];
+        var ids = new[] { small.Id, large.Id };
 
         var (inStatus, inStatusSql) = await SentAsync(scenario, () =>
             ordering.Orders.InStatus(ids, OrderStatus.Draft)
@@ -80,7 +80,7 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
 
         await using var session = scenario.Factory.OpenSession();
         var errands = new ErrandBoard(session).Errands;
-        ErrandCode[] codes = [first.Code, second.Code];
+        var codes = new[] { first.Code, second.Code };
 
         var (among, amongSql) = await SentAsync(scenario, () => errands.AmongCodes(codes));
 
@@ -115,7 +115,7 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
 
         await using var session = scenario.Factory.OpenSession();
         var errands = new ErrandBoard(session).Errands;
-        Guid[] ids = [byRunner.Id, byOther.Id, unassigned.Id];
+        var ids = new[] { byRunner.Id, byOther.Id, unassigned.Id };
 
         var notRunBy = await errands.NotRunBy(ids, runner);
         var orUnassigned = await errands.NotRunByOrUnassigned(ids, runner);

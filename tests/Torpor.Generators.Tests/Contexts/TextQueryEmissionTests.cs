@@ -137,6 +137,7 @@ public sealed class TextQueryEmissionTests
     {
         var members =
             $"[Query(\"\"\"\n    {query.Replace("\n", "\n    ")}\n    \"\"\")] public partial ValueTask<IList<Order>> Find();";
+
         var (source, output) = ContextHarness.RunOrderRepository(members);
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");

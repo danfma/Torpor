@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Torpor.Generators.Contexts.Queries.Language;
 using Torpor.Generators.Contexts.Queries.Translation;
 using Torpor.Generators.Mapping.Reading;
 
@@ -66,11 +67,18 @@ internal sealed record TextQueryKind : IQueryKind
             );
         }
 
-        return new QueryBinder(selection, entity, forwarders).Bind(
-            method,
-            source.Reading,
-            source.Map
-        );
+        var reading =
+            source.Reading is NotAQueryExpression
+                ? NotAQueryExpression.RefusalNaming(
+                    selection
+                        .Declaration.Aggregates.First(aggregate =>
+                            aggregate.EntityIdentity == entity.Identity
+                        )
+                        .PropertyName
+                )
+                : source.Reading;
+
+        return new QueryBinder(selection, entity, forwarders).Bind(method, reading, source.Map);
     }
 
     private static bool IsQuery(AttributeData attribute) =>

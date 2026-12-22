@@ -1,3 +1,4 @@
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -63,7 +64,9 @@ internal static class UnsupportedConstructs
             $"compare it, as in '{variable}.Member == value'"
         );
 
-    public static QueryFinding Of(ExpressionSyntax expression) =>
+    /// <param name="expression">The expression that is not translated.</param>
+    /// <param name="variable">The range variable, which tells what reads the row.</param>
+    public static QueryFinding Of(ExpressionSyntax expression, string variable) =>
         expression switch
         {
             BinaryExpressionSyntax binary => At(
@@ -81,7 +84,11 @@ internal static class UnsupportedConstructs
                 "'is'",
                 "write '== null' or '!= null', and '==' for a value"
             ),
-            InvocationExpressionSyntax call => Of(CalledName(call), $"'{call}'", InsteadOf(call)),
+            InvocationExpressionSyntax call => Of(
+                CalledName(call),
+                $"'{call}'",
+                InsteadOf(call, variable)
+            ),
             LiteralExpressionSyntax literal => Of(
                 literal,
                 $"the literal '{literal}'",
@@ -107,16 +114,16 @@ internal static class UnsupportedConstructs
             ConditionalAccessExpressionSyntax access => At(
                 access.OperatorToken,
                 "'?.'",
-                "write '.', since SQL already reads null through"
+                "write '.' to reach a component's field, since SQL already reads null through; test anything else in [Sql]"
             ),
             _ => Of(expression, $"'{expression}'", null),
         };
 
     public static QueryFinding Of(SyntaxNode node, string construct, string? instead) =>
-        Finding(QueryTextReader.RangeOf(node), construct, instead);
+        Finding(SyntaxRanges.RangeOf(node), construct, instead);
 
     private static QueryFinding At(SyntaxToken token, string construct, string? instead) =>
-        Finding(QueryTextReader.RangeOf(token), construct, instead);
+        Finding(SyntaxRanges.RangeOf(token), construct, instead);
 
     private static QueryFinding Finding(TextRange range, string construct, string? instead) =>
         QueryFinding.Of(
@@ -129,10 +136,28 @@ internal static class UnsupportedConstructs
     private static SyntaxNode CalledName(InvocationExpressionSyntax call) =>
         call.Expression is MemberAccessExpressionSyntax access ? access.Name : call.Expression;
 
-    private static string? InsteadOf(InvocationExpressionSyntax call) =>
-        call.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Equals" }
-            ? "write '=='"
+    private static string? InsteadOf(InvocationExpressionSyntax call, string variable)
+    {
+        var method = (call.Expression as MemberAccessExpressionSyntax)?.Name.Identifier.ValueText;
+
+        if (method == "Equals")
+        {
+            return "write '=='";
+        }
+
+        if (method == "Contains" && call.ArgumentList.Arguments.Count == 2)
+        {
+            return $"write 'values.Contains({variable}.Member)', where 'values' is a parameter";
+        }
+
+        var readsTheRow = call.DescendantNodes()
+            .OfType<IdentifierNameSyntax>()
+            .Any(name => name.Identifier.ValueText == variable);
+
+        return readsTheRow
+            ? "a call that reads the row is not translated; write the test in [Sql]"
             : "compute the value before the call and pass it as a parameter";
+    }
 
     private static string? InsteadOf(BinaryExpressionSyntax binary) =>
         binary.Kind() switch

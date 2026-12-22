@@ -1,3 +1,4 @@
+using System.Linq;
 using Microsoft.CodeAnalysis.Text;
 using Torpor.Generators.Pipeline;
 
@@ -19,14 +20,8 @@ internal sealed record SourceTextMap(SourceAnchor Whole, EquatableArray<TextSegm
     public SourceAnchor AnchorOf(int start, int length)
     {
         var last = start + length - 1;
-        TextSegment? first = null;
-        TextSegment? end = null;
-
-        foreach (var segment in Segments)
-        {
-            first ??= segment.Holds(start) ? segment : null;
-            end ??= segment.Holds(last) ? segment : null;
-        }
+        var first = Segments.FirstOrDefault(segment => segment.Holds(start));
+        var end = Segments.FirstOrDefault(segment => segment.Holds(last));
 
         if (first is null || end is null)
         {

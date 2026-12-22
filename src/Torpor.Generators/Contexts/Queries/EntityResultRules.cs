@@ -24,12 +24,14 @@ internal static class EntityResultRules
         }
 
         var shape = result.EntityShape;
+
         var returnsRows =
             shape
             is ReturnShape.List
                 or ReturnShape.Optional
                 or ReturnShape.Single
                 or ReturnShape.Oblivious;
+
         var returnsItsEntity = returnsRows && result.RowIdentity == entity.Identity;
 
         if (returnsItsEntity && shape != ReturnShape.Oblivious)

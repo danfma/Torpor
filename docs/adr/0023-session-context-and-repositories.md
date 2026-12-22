@@ -623,6 +623,8 @@ Question b (paging) is **not built**. For that reason the paged draft-orders que
 5. **A comment after the query is not text left over.** `ParseExpression` counts trivia in what it did not consume, so the check looks for a token.
 6. **The range variable by itself** is refused by the binder, not the reader, so that a parameter it hides is reported first (question f).
 
+7. **Two language attributes are reported by a kind of its own**, registered before the others, and not by the registry's eligibility (Amendment 3, item 1). The languages are listed in `QueryLanguages`: a third one is added there as well as to the registry, and its message names it.
+
 ## Alternatives considered
 
 - **HQL** (the owner's first idea, built in commit `7df68b0` and replaced): a lexer and a parser to own (about 355 lines for a small subset) and a third dialect to learn, for the same queries.

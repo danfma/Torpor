@@ -16,7 +16,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
     /// Whether a name is written as a constant of the column's enum: <c>OrderStatus.Placed</c>,
     /// however much of the type's namespace comes before it.
     /// </summary>
-    public static bool NamesTheEnumOf(ValueOperand value, ContextColumn column)
+    public static bool NamesTheEnumOf(NameOperand value, ContextColumn column)
     {
         if (!column.IsEnum || value.Names.Count < 2)
         {
@@ -31,7 +31,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
     }
 
     public string? EnumConstant(
-        ValueOperand value,
+        NameOperand value,
         ContextColumn column,
         string variable,
         string method

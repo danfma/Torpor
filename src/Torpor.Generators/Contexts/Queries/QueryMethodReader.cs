@@ -102,7 +102,8 @@ internal static class QueryMethodReader
             : new QueryElement(
                 TypeDisplay.Qualified(element),
                 element.NullableAnnotation == NullableAnnotation.Annotated
-                    || element.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+                    || element.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T,
+                type is IArrayTypeSymbol
             );
     }
 

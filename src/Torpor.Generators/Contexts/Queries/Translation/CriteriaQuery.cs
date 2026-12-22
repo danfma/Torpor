@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Contexts.Queries.Translation;
@@ -27,12 +26,16 @@ internal sealed record CriteriaQuery(
         // A count takes no order, so none is built for one.
         var orderings = Shape is ReturnShape.Count or ReturnShape.Exists ? [] : Orderings;
 
-        var criteria =
-            $"this.{target.SessionField}.Query<{target.Entity.Type}>()"
-            + string.Concat(Filters.Select(filter => $".Where({filter})"))
-            + string.Concat(orderings.Select(ordering => $".OrderBy({ordering})"))
-            + string.Concat(Fetches.Select(fetch => $".Fetch(@{fetch})"));
-
-        CriteriaResult.Write(code, method, Shape, criteria, name, modifiers);
+        CriteriaResult.Write(
+            code,
+            method,
+            Shape,
+            target,
+            Filters,
+            orderings,
+            Fetches,
+            name,
+            modifiers
+        );
     }
 }

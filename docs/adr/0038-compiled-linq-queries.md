@@ -4,7 +4,7 @@
 - **Date:** 2026-12-22
 - **Issue:** #99
 - **Diagnostics:** TORP0230 to TORP0259 (reserved). TORP0230 is assigned to the null-semantics warning
-  (Decision 4) and is not in code yet. The rest is held for C# LINQ
+  (Decision 4), in code since ADR-0023 slice 3. The rest is held for C# LINQ
 - **Builds on:** [ADR-0006](0006-query-runtime-contract.md) (SQL AST, projections),
   [ADR-0011](0011-criteria-queries.md) (criteria), [ADR-0014](0014-compiled-linq.md) (the deferred
   LINQ design), [ADR-0023](0023-session-context-and-repositories.md) (repositories, `[Sql]`,

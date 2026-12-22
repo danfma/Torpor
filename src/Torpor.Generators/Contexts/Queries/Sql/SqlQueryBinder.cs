@@ -62,6 +62,7 @@ internal sealed class SqlQueryBinder
                     )
                 )
         );
+
         var result = ResultOf(method, source, refusals, warnings);
 
         if (result is not null && RefreshRefusalOf(method, source.Refresh, result) is { } refresh)

@@ -1,10 +1,10 @@
 using System.Collections.Generic;
 using System.Linq;
-using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Contexts.Queries.Language;
 using Torpor.Generators.Pipeline;
+using static Torpor.Generators.Contexts.Queries.Text.SyntaxRanges;
 
 namespace Torpor.Generators.Contexts.Queries.Text;
 
@@ -20,30 +20,30 @@ internal static class QueryTextReader
     {
         if (SyntaxFactory.ParseTokens(text).First().Text != "from")
         {
-            return new QueryReading(null, null);
+            return new NotAQueryExpression();
         }
 
         var expression = SyntaxFactory.ParseExpression(text, consumeFullText: false);
 
         if (SyntaxErrors.FirstOf(text, expression) is { } error)
         {
-            return new QueryReading(null, error);
+            return new RefusedQuery(error);
         }
 
         if (expression is not QueryExpressionSyntax query)
         {
-            return new QueryReading(null, null);
+            return new NotAQueryExpression();
         }
 
         if (SyntaxErrors.TextAfter(text, expression) is { } trailing)
         {
-            return new QueryReading(null, trailing);
+            return new RefusedQuery(trailing);
         }
 
-        return ReadQuery(query);
+        return Clauses(query);
     }
 
-    private static QueryReading ReadQuery(QueryExpressionSyntax query)
+    private static QueryReading Clauses(QueryExpressionSyntax query)
     {
         var from = query.FromClause;
 
@@ -102,22 +102,15 @@ internal static class QueryTextReader
 
         var source = new QueryName(from.Expression.ToString(), RangeOf(from.Expression));
 
-        return new QueryReading(
+        return new ReadQuery(
             new QueryModel(
                 variable,
                 source,
                 EquatableArray.From(filters),
                 EquatableArray.From(orderings)
-            ),
-            null
+            )
         );
     }
 
-    internal static TextRange RangeOf(SyntaxNode node) => new(node.SpanStart, node.Span.Length);
-
-    internal static TextRange RangeOf(SyntaxToken token) => new(token.SpanStart, token.Span.Length);
-
-    internal static QueryName NameOf(SyntaxToken token) => new(token.ValueText, RangeOf(token));
-
-    private static QueryReading Refused(QueryFinding finding) => new(null, finding);
+    private static RefusedQuery Refused(QueryFinding finding) => new(finding);
 }

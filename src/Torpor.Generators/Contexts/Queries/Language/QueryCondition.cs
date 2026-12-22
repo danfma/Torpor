@@ -26,7 +26,7 @@ internal sealed record ComparisonCondition(
 ) : QueryCondition(Range);
 
 /// <summary><c>values.Contains(o.Member)</c>.</summary>
-internal sealed record MembershipCondition(ValueOperand Values, MemberOperand Item, TextRange Range)
+internal sealed record MembershipCondition(NameOperand Values, MemberOperand Item, TextRange Range)
     : QueryCondition(Range);
 
 internal enum ComparisonOperator

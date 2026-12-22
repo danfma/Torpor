@@ -42,47 +42,57 @@ internal sealed class MemberResolver(ContextEntity entity, string variable, Quer
         return null;
     }
 
-    private QueryFinding RefusalOf(MemberOperand member, string head)
-    {
-        var path = member.Path;
+    private QueryFinding RefusalOf(MemberOperand member, string head) =>
+        ComponentRefusalOf(member)
+        ?? CollectionRefusalOf(member, head)
+        ?? InsideColumnRefusalOf(member)
+        ?? UnknownMember(member);
 
+    private QueryFinding? ComponentRefusalOf(MemberOperand member)
+    {
         var fields = entity
-            .Columns.Where(column => column.ComponentMember == path)
+            .Columns.Where(column => column.ComponentMember == member.Path)
             .Select(column => Written(column))
             .ToList();
 
-        if (fields.Count > 0)
-        {
-            return QueryFinding.Of(
+        return fields.Count == 0
+            ? null
+            : QueryFinding.Of(
                 ContextDiagnostics.MemberCannotBeCompared,
                 member.Range,
                 "Query",
-                path,
+                member.Path,
                 $"it is a component; name one of its members: {string.Join(", ", fields)}"
             );
-        }
+    }
 
-        if (entity.Collections.Any(collection => collection.Name == head))
-        {
-            return Unsupported(
+    private QueryFinding? CollectionRefusalOf(MemberOperand member, string head) =>
+        entity.Collections.Any(collection => collection.Name == head)
+            ? Unsupported(
                 member,
                 $"'{member.Text}', which reads a collection",
                 "fetch it through an Association parameter, or test its rows in [Sql]"
-            );
-        }
+            )
+            : null;
 
+    private QueryFinding? InsideColumnRefusalOf(MemberOperand member)
+    {
         var within = entity.Columns.FirstOrDefault(column =>
-            path.StartsWith(column.Path + ".", StringComparison.Ordinal)
+            member.Path.StartsWith(column.Path + ".", StringComparison.Ordinal)
         );
 
-        if (within is not null)
-        {
-            return Unsupported(
+        return within is null
+            ? null
+            : Unsupported(
                 member,
                 $"'{member.Text}', which reads inside '{Written(within)}'",
                 "compare the member itself, or read inside it in [Sql]"
             );
-        }
+    }
+
+    private QueryFinding UnknownMember(MemberOperand member)
+    {
+        var path = member.Path;
 
         var meant = entity.Columns.FirstOrDefault(column =>
             column.Name == path.Replace(".", "")

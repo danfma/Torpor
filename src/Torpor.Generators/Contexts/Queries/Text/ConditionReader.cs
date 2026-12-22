@@ -20,7 +20,7 @@ internal sealed class ConditionReader(string variable)
 
     public QueryCondition? Condition(ExpressionSyntax expression)
     {
-        var range = QueryTextReader.RangeOf(expression);
+        var range = SyntaxRanges.RangeOf(expression);
 
         switch (expression)
         {
@@ -56,7 +56,7 @@ internal sealed class ConditionReader(string variable)
                 return Refuse<QueryCondition>(
                     StartsAtVariable(expression) || expression is IdentifierNameSyntax
                         ? UnsupportedConstructs.NoComparison(expression, variable)
-                        : UnsupportedConstructs.Of(expression)
+                        : UnsupportedConstructs.Of(expression, variable)
                 );
         }
     }
@@ -115,7 +115,7 @@ internal sealed class ConditionReader(string variable)
         return new JunctionCondition(
             junction.IsKind(SyntaxKind.LogicalOrExpression),
             EquatableArray.From(terms),
-            QueryTextReader.RangeOf(junction)
+            SyntaxRanges.RangeOf(junction)
         );
     }
 
@@ -130,8 +130,8 @@ internal sealed class ConditionReader(string variable)
             return null;
         }
 
-        return collection is ValueOperand value && element is MemberOperand member
-            ? new MembershipCondition(value, member, QueryTextReader.RangeOf(call))
+        return collection is NameOperand value && element is MemberOperand member
+            ? new MembershipCondition(value, member, SyntaxRanges.RangeOf(call))
             : Refuse<QueryCondition>(
                 UnsupportedConstructs.Of(
                     call,
@@ -143,7 +143,7 @@ internal sealed class ConditionReader(string variable)
 
     private QueryOperand? Operand(ExpressionSyntax expression)
     {
-        var range = QueryTextReader.RangeOf(expression);
+        var range = SyntaxRanges.RangeOf(expression);
         var text = expression.ToString();
 
         if (expression is ParenthesizedExpressionSyntax parenthesized)
@@ -163,14 +163,14 @@ internal sealed class ConditionReader(string variable)
 
         if (NamesOf(expression) is not { } names)
         {
-            return Refuse<QueryOperand>(UnsupportedConstructs.Of(expression));
+            return Refuse<QueryOperand>(UnsupportedConstructs.Of(expression, variable));
         }
 
         // The variable alone is a name like any other here: the binder, which knows the
         // parameters, says whether it stands for one of them or for the entity.
         return names[0].Text == variable && names.Count > 1
             ? new MemberOperand(EquatableArray.From(names.Skip(1)), text, range)
-            : new ValueOperand(EquatableArray.From(names), text, range);
+            : new NameOperand(EquatableArray.From(names), text, range);
     }
 
     /// <summary>The names of <c>a.b.c</c>; <see langword="null"/> for anything else.</summary>
@@ -183,7 +183,7 @@ internal sealed class ConditionReader(string variable)
             && access.IsKind(SyntaxKind.SimpleMemberAccessExpression)
         )
         {
-            names.Add(QueryTextReader.NameOf(name.Identifier));
+            names.Add(SyntaxRanges.NameOf(name.Identifier));
             expression = access.Expression;
         }
 
@@ -192,7 +192,7 @@ internal sealed class ConditionReader(string variable)
             return null;
         }
 
-        names.Add(QueryTextReader.NameOf(head.Identifier));
+        names.Add(SyntaxRanges.NameOf(head.Identifier));
         names.Reverse();
 
         return names;

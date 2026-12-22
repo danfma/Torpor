@@ -15,19 +15,18 @@ internal static class SignatureQueryEmitter
         string modifiers
     )
     {
-        var entity = target.Entity;
-
-        var filters = plan.Filters.Select(filter =>
-            $".Where({entity.ColumnsType}.{filter.Column}.Eq(@{filter.Parameter}))"
+        CriteriaResult.Write(
+            code,
+            method,
+            plan.Shape,
+            target,
+            plan.Filters.Select(filter =>
+                $"{target.Entity.ColumnsType}.{filter.Column}.Eq(@{filter.Parameter})"
+            ),
+            [],
+            plan.Fetches,
+            name,
+            modifiers
         );
-
-        var fetches = plan.Fetches.Select(fetch => $".Fetch(@{fetch})");
-
-        var criteria =
-            $"this.{target.SessionField}.Query<{entity.Type}>()"
-            + string.Concat(filters)
-            + string.Concat(fetches);
-
-        CriteriaResult.Write(code, method, plan.Shape, criteria, name, modifiers);
     }
 }

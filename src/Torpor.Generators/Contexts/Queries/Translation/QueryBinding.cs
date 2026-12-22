@@ -41,7 +41,5 @@ internal sealed class QueryBinding(SourceTextMap map)
         Refuse(finding);
     }
 
-    public void Stop() => IsStopped = true;
-
     public void Warn(QueryFinding finding) => _warnings.Add(finding.At(map));
 }

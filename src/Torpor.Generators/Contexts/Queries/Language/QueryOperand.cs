@@ -19,8 +19,11 @@ internal sealed record MemberOperand(
     public string Path => string.Join(".", Members.Select(member => member.Text));
 }
 
-/// <summary>A name that does not start at the range variable: a parameter of the method, by its bare name.</summary>
-internal sealed record ValueOperand(EquatableArray<QueryName> Names, string Text, TextRange Range)
+/// <summary>
+/// Names that are no path through the range variable, which the binder tells apart: a parameter by
+/// its bare name, a constant of an enum (<c>OrderStatus.Placed</c>), or the range variable alone.
+/// </summary>
+internal sealed record NameOperand(EquatableArray<QueryName> Names, string Text, TextRange Range)
     : QueryOperand(Text, Range);
 
 /// <summary>A <c>bool</c>, number or string literal, a number possibly negated.</summary>

@@ -63,16 +63,16 @@ internal sealed class ConditionBinder(
     private string? Comparison(ComparisonCondition comparison, bool negated) =>
         (comparison.Left, comparison.Right) switch
         {
-            (ValueOperand value, _) when values.IsVariable(value) => Entity(value),
-            (_, ValueOperand value) when values.IsVariable(value) => Entity(value),
-            (MemberOperand member, ValueOperand value) => Value(
+            (NameOperand value, _) when values.IsVariable(value) => Entity(value),
+            (_, NameOperand value) when values.IsVariable(value) => Entity(value),
+            (MemberOperand member, NameOperand value) => Value(
                 comparison,
                 member,
                 comparison.Operator,
                 value,
                 negated
             ),
-            (ValueOperand value, MemberOperand member) => Value(
+            (NameOperand value, MemberOperand member) => Value(
                 comparison,
                 member,
                 Mirrored(comparison.Operator),
@@ -107,7 +107,7 @@ internal sealed class ConditionBinder(
             ),
         };
 
-    private string? Entity(ValueOperand value) =>
+    private string? Entity(NameOperand value) =>
         Stop(
             value.Range,
             $"'{value.Text}' by itself",
@@ -144,7 +144,7 @@ internal sealed class ConditionBinder(
 
         var argument = value is LiteralOperand literal
             ? constants.Literal(literal, column)
-            : values.Compared((ValueOperand)value, column);
+            : values.Compared((NameOperand)value, column);
 
         if (argument is not { } bound)
         {
@@ -163,7 +163,7 @@ internal sealed class ConditionBinder(
 
     private void Used(QueryOperand value)
     {
-        if (value is ValueOperand named)
+        if (value is NameOperand named)
         {
             values.MarkUsed(named);
         }

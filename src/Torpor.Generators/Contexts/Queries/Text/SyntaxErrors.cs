@@ -37,9 +37,7 @@ internal static class SyntaxErrors
                 : HintFor(token.Text);
 
         var range =
-            span.Length > 0
-                ? new TextRange(span.Start, span.Length)
-                : QueryTextReader.RangeOf(token);
+            span.Length > 0 ? new TextRange(span.Start, span.Length) : SyntaxRanges.RangeOf(token);
 
         return Finding(
             range,
@@ -58,7 +56,7 @@ internal static class SyntaxErrors
         }
 
         return Finding(
-            QueryTextReader.RangeOf(token),
+            SyntaxRanges.RangeOf(token),
             $"'{token.Text}' follows the end of the query; remove it, or join it to the condition with '&&' or '||'{HintFor(token.Text)}"
         );
     }

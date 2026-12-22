@@ -18,11 +18,11 @@ internal sealed class ValueResolver(
 )
 {
     /// <summary>Whether a name is the range variable alone, which is the entity and no value.</summary>
-    public bool IsVariable(ValueOperand value) =>
+    public bool IsVariable(NameOperand value) =>
         value.Names.Count == 1 && value.Names[0].Text == variable;
 
     /// <summary>The argument of a comparison with the column, as generated code writes it.</summary>
-    public string? Compared(ValueOperand value, ContextColumn column)
+    public string? Compared(NameOperand value, ContextColumn column)
     {
         // A parameter hides a type of its name, as in C#.
         if (Named(value.Names[0].Text) is null && ConstantResolver.NamesTheEnumOf(value, column))
@@ -53,7 +53,7 @@ internal sealed class ValueResolver(
     }
 
     /// <summary>The array or collection that <c>Contains</c> tests the column with.</summary>
-    public QueryParameter? Contained(ValueOperand value, ContextColumn column)
+    public QueryParameter? Contained(NameOperand value, ContextColumn column)
     {
         if (ParameterOf(value, column) is not { } parameter)
         {
@@ -80,7 +80,7 @@ internal sealed class ValueResolver(
     }
 
     /// <summary>Counts the parameter a name stands for as used, where the comparison is refused before it is read.</summary>
-    public void MarkUsed(ValueOperand value)
+    public void MarkUsed(NameOperand value)
     {
         if (Named(value.Names[0].Text) is { } parameter)
         {
@@ -91,7 +91,7 @@ internal sealed class ValueResolver(
     private QueryParameter? Named(string name) =>
         method.Parameters.FirstOrDefault(parameter => parameter.Name.TrimStart('@') == name);
 
-    private QueryParameter? ParameterOf(ValueOperand value, ContextColumn column)
+    private QueryParameter? ParameterOf(NameOperand value, ContextColumn column)
     {
         var head = value.Names[0];
 
@@ -143,7 +143,7 @@ internal sealed class ValueResolver(
     }
 
     /// <summary>What a name that is no parameter may have meant: a member written without the variable, or a constant.</summary>
-    private string HintFor(ValueOperand value, ContextColumn column)
+    private string HintFor(NameOperand value, ContextColumn column)
     {
         if (value.Names.Count > 1)
         {

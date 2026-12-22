@@ -56,7 +56,22 @@ public sealed class TextQueryRefusalTests
     [Arguments(
         "from o in Orders where o.Notes.Trim() == null select o",
         "Trim",
-        "'o.Notes.Trim()' is not supported yet; compute the value before the call and pass it as a parameter"
+        "'o.Notes.Trim()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes.StartsWith(prefix) select o",
+        "StartsWith",
+        "'o.Notes.StartsWith(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where Enumerable.Contains(ids, o.Id) select o",
+        "Contains",
+        "'Enumerable.Contains(ids, o.Id)' is not supported yet; write 'values.Contains(o.Member)', where 'values' is a parameter"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes == prefix.Trim() select o",
+        "Trim",
+        "'prefix.Trim()' is not supported yet; compute the value before the call and pass it as a parameter"
     )]
     [Arguments(
         "from o in Orders where o.Notes.Equals(o) select o",
@@ -136,7 +151,7 @@ public sealed class TextQueryRefusalTests
     [Arguments(
         "from o in Orders where o.Notes?.Length == null select o",
         "?",
-        "'?.' is not supported yet; write '.', since SQL already reads null through"
+        "'?.' is not supported yet; write '.' to reach a component's field, since SQL already reads null through; test anything else in [Sql]"
     )]
     [Arguments(
         "from o in Orders where o.Notes select o",

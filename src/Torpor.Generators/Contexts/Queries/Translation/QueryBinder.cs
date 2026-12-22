@@ -28,17 +28,13 @@ internal sealed class QueryBinder(
             binding.Refuse(refusal);
         }
 
-        if (reading.Model is not { } model)
+        if (reading is not ReadQuery { Model: var model })
         {
             binding.Refuse(EntityResultRules.RefusalOf(method, selection, entity));
 
-            if (reading.Refusal is { } refusal)
+            if (reading is RefusedQuery refused)
             {
-                binding.Refuse(refusal);
-            }
-            else
-            {
-                binding.Refuse(NotAQueryExpression(map));
+                binding.Refuse(refused.Finding);
             }
 
             return BoundQuery.Refused(method, binding.Refusals);
@@ -77,23 +73,45 @@ internal sealed class QueryBinder(
         }
 
         var members = new MemberResolver(entity, variable, binding);
+        var filters = Filters(method, model, members, binding);
+        var orderings = Orderings(model, members, binding);
+
+        if (!binding.IsStopped)
+        {
+            RefuseUnusedParameters(method, binding);
+        }
+
+        return new CriteriaQuery(method.Return.Shape, filters, orderings, FetchRules.Of(method));
+    }
+
+    private List<string> Filters(
+        QueryMethod method,
+        QueryModel model,
+        MemberResolver members,
+        QueryBinding binding
+    )
+    {
+        var variable = model.Variable.Text;
         var constants = new ConstantResolver(members, binding);
         var values = new ValueResolver(method, entity, members, constants, variable, binding);
-        var calls = new CriteriaCalls(entity);
-
         var filters = new List<string>();
 
         foreach (var filter in model.Filters.TakeWhile(_ => !binding.IsStopped))
         {
-            if (
-                new ConditionBinder(entity, members, values, constants, binding).Bind(filter) is
-                { } bound
-            )
+            var condition = new ConditionBinder(entity, members, values, constants, binding);
+
+            if (condition.Bind(filter) is { } bound)
             {
                 filters.Add(bound);
             }
         }
 
+        return filters;
+    }
+
+    private List<string> Orderings(QueryModel model, MemberResolver members, QueryBinding binding)
+    {
+        var calls = new CriteriaCalls(entity);
         var orderings = new List<string>();
 
         foreach (var ordering in model.Orderings.TakeWhile(_ => !binding.IsStopped))
@@ -104,26 +122,26 @@ internal sealed class QueryBinder(
             }
         }
 
-        if (!binding.IsStopped)
-        {
-            foreach (
-                var parameter in method.Parameters.Where(parameter =>
-                    !parameter.IsControl && !binding.IsUsed(parameter)
-                )
-            )
-            {
-                binding.Refuse(
-                    PipelineDiagnostic.Of(
-                        ContextDiagnostics.ParameterNotUsed,
-                        parameter.Span,
-                        parameter.Name,
-                        method.Name
-                    )
-                );
-            }
-        }
+        return orderings;
+    }
 
-        return new CriteriaQuery(method.Return.Shape, filters, orderings, FetchRules.Of(method));
+    private static void RefuseUnusedParameters(QueryMethod method, QueryBinding binding)
+    {
+        var unused = method.Parameters.Where(parameter =>
+            !parameter.IsControl && !binding.IsUsed(parameter)
+        );
+
+        foreach (var parameter in unused)
+        {
+            binding.Refuse(
+                PipelineDiagnostic.Of(
+                    ContextDiagnostics.ParameterNotUsed,
+                    parameter.Span,
+                    parameter.Name,
+                    method.Name
+                )
+            );
+        }
     }
 
     /// <summary>
@@ -175,18 +193,5 @@ internal sealed class QueryBinder(
         }
 
         return false;
-    }
-
-    private PipelineDiagnostic NotAQueryExpression(SourceTextMap map)
-    {
-        var own = selection.Declaration.Aggregates.First(aggregate =>
-            aggregate.EntityIdentity == entity.Identity
-        );
-
-        return PipelineDiagnostic.Of(
-            ContextDiagnostics.QuerySyntaxError,
-            map.Whole,
-            $"the text is not a query expression; write 'from o in {own.PropertyName} where … select o'"
-        );
     }
 }

@@ -32,7 +32,7 @@ public sealed class TextQueryTests
     [Arguments(3)]
     public async Task ContainsSendsTheCriteriaOfInWhateverTheNumberOfValues(int count)
     {
-        OrderId[] ids = [.. Enumerable.Range(0, count).Select(_ => OrderId.From(First))];
+        var ids = Enumerable.Range(0, count).Select(_ => OrderId.From(First)).ToArray();
 
         var generated = await Sent(context => context.Orders.InStatus(ids, OrderStatus.Draft));
 
@@ -139,7 +139,7 @@ public sealed class TextQueryTests
     [NotInParallel]
     public async Task AGeneratedQueryAllocatesNoMoreThanTheCriteriaWrittenByHand()
     {
-        OrderId[] ids = [OrderId.From(First), OrderId.From(Second)];
+        var ids = new[] { OrderId.From(First), OrderId.From(Second) };
 
         var generated = await Allocated(context => context.Orders.InStatus(ids, OrderStatus.Draft));
 
@@ -206,6 +206,7 @@ public sealed class TextQueryTests
                 [.. OrderRows.Columns(Second, "draft", null, null).Select(column => column.Value)],
             ]
         );
+
         scenario.Database.ReturnsNoOrderLines();
 
         var orders = await call(new OrderingSession(session));
