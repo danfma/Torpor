@@ -114,9 +114,21 @@ public sealed class CriterionOperatorTests
     [Arguments("not")]
     public async Task ANullOperandThrowsWhatRestrictionsThrows(string expression)
     {
-        Criterion<object> missing = null!;
+        var missing = (Criterion<object>)null!;
+        var compose = Composing(expression, missing);
 
-        Func<Criterion<object>> compose = expression switch
+        var expected = Assert.Throws<ArgumentNullException>(() => Restrictions.And(A, missing));
+
+        var actual = Assert.Throws<ArgumentNullException>(() => compose());
+
+        await Assert.That(actual.ParamName).IsEqualTo(expected.ParamName);
+    }
+
+    private static Func<Criterion<object>> Composing(
+        string expression,
+        Criterion<object> missing
+    ) =>
+        expression switch
         {
             "and-left" => () => missing & A,
             "and-right" => () => A & missing,
@@ -128,13 +140,6 @@ public sealed class CriterionOperatorTests
             "short-circuit-or-right" => () => A || missing,
             _ => () => !missing,
         };
-
-        var expected = Assert.Throws<ArgumentNullException>(() => Restrictions.And(A, missing));
-
-        var actual = Assert.Throws<ArgumentNullException>(() => compose());
-
-        await Assert.That(actual.ParamName).IsEqualTo(expected.ParamName);
-    }
 
     private static (string Sql, string Parameters) Rendered(Criterion<object> criterion)
     {

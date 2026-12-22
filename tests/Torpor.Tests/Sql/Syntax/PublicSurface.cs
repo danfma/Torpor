@@ -29,7 +29,8 @@ internal static class PublicSurface
 
     /// <summary>
     /// The public operators of a type, one line each, which <see cref="Of"/> leaves out with the
-    /// other special names: <c>Criterion`1 op_LogicalNot(Criterion`1)</c>.
+    /// other special names:
+    /// <c>Criterion`1.static Criterion&lt;TEntity&gt; op_LogicalNot(Criterion&lt;TEntity&gt;)</c>.
     /// </summary>
     public static IEnumerable<string> OperatorsOf(Type type)
     {

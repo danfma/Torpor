@@ -115,7 +115,7 @@ precedence and your parentheses group the SQL:
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/CriteriaScenarios.cs
-var operators = seeded && (isPlaced || !unannotated) & (isDraft | isPlaced);
+var grouped = seeded && (isPlaced || !unannotated) && (isDraft || isPlaced);
 ```
 
 Both sides are always evaluated, so neither side can guard the other against a `null`. Each binary

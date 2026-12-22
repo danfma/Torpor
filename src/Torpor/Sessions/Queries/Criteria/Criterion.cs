@@ -30,7 +30,9 @@ public abstract class Criterion<TEntity>
     /// <param name="left">The first term.</param>
     /// <param name="right">The second term.</param>
     /// <returns>A criterion that requires both terms. <c>&amp;&amp;</c> builds the same.</returns>
-    /// <exception cref="ArgumentNullException">A term is null.</exception>
+    /// <exception cref="ArgumentNullException">
+    /// A term is null. The parameter name is the one of <see cref="Restrictions"/>: <c>term</c>.
+    /// </exception>
     public static Criterion<TEntity> operator &(
         Criterion<TEntity> left,
         Criterion<TEntity> right
@@ -40,7 +42,9 @@ public abstract class Criterion<TEntity>
     /// <param name="left">The first term.</param>
     /// <param name="right">The second term.</param>
     /// <returns>A criterion that requires either term. <c>||</c> builds the same.</returns>
-    /// <exception cref="ArgumentNullException">A term is null.</exception>
+    /// <exception cref="ArgumentNullException">
+    /// A term is null. The parameter name is the one of <see cref="Restrictions"/>: <c>term</c>.
+    /// </exception>
     public static Criterion<TEntity> operator |(
         Criterion<TEntity> left,
         Criterion<TEntity> right
@@ -49,7 +53,9 @@ public abstract class Criterion<TEntity>
     /// <summary>Negates a criterion, as <see cref="Restrictions.Not"/> does.</summary>
     /// <param name="term">The term to negate.</param>
     /// <returns>The negated criterion.</returns>
-    /// <exception cref="ArgumentNullException">The term is null.</exception>
+    /// <exception cref="ArgumentNullException">
+    /// The term is null. The parameter name is the one of <see cref="Restrictions"/>: <c>term</c>.
+    /// </exception>
     public static Criterion<TEntity> operator !(Criterion<TEntity> term) => Restrictions.Not(term);
 
     /// <summary>

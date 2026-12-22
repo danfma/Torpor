@@ -132,33 +132,52 @@ public abstract partial class NpgsqlScenarios
             var isPlaced = OrderColumns.Status.Eq(OrderStatus.Placed);
             var unannotated = OrderColumns.Notes.IsNull();
 
-            var operators = seeded && (isPlaced || !unannotated) & (isDraft | isPlaced);
+            var grouped = seeded && (isPlaced || !unannotated) && (isDraft || isPlaced);
+            var mixedPrecedence = seeded && (isPlaced || !unannotated) & (isDraft | isPlaced);
 
-            var restrictions = Restrictions.And(
-                seeded,
-                Restrictions.And(
-                    Restrictions.Or(isPlaced, Restrictions.Not(unannotated)),
-                    Restrictions.Or(isDraft, isPlaced)
-                )
-            );
+            var placedOrAnnotated = Restrictions.Or(isPlaced, Restrictions.Not(unannotated));
+            var draftOrPlaced = Restrictions.Or(isDraft, isPlaced);
+
+            var forms = new[]
+            {
+                (
+                    Operators: grouped,
+                    Restrictions: Restrictions.And(
+                        Restrictions.And(seeded, placedOrAnnotated),
+                        draftOrPlaced
+                    )
+                ),
+                (
+                    Operators: mixedPrecedence,
+                    Restrictions: Restrictions.And(
+                        seeded,
+                        Restrictions.And(placedOrAnnotated, draftOrPlaced)
+                    )
+                ),
+            };
 
             await using var session = scenario.Factory.OpenSession();
             await using var stateless = scenario.Factory.OpenStatelessSession();
 
             foreach (var root in new[] { session.Query<Order>(), stateless.Query<Order>() })
             {
-                var expected = await Sent(scenario, root.Where(restrictions), api);
-                var actual = await Sent(scenario, root.Where(operators), api);
+                foreach (var form in forms)
+                {
+                    var expected = await Sent(scenario, root.Where(form.Restrictions), api);
+                    var actual = await Sent(scenario, root.Where(form.Operators), api);
 
-                await Assert.That(actual.Statement).IsEqualTo(expected.Statement);
-                await Assert.That(actual.Parameters).IsEqualTo(expected.Parameters);
-                await Assert.That(actual.Ids).IsEqualTo(expected.Ids);
+                    await Assert.That(actual.Statement).IsNotEmpty();
+                    await Assert.That(actual.Parameters).IsNotEmpty();
+                    await Assert.That(actual.Statement).IsEqualTo(expected.Statement);
+                    await Assert.That(actual.Parameters).IsEqualTo(expected.Parameters);
+                    await Assert.That(actual.Ids).IsEqualTo(expected.Ids);
 
-                await Assert
-                    .That(actual.Ids)
-                    .IsEqualTo(
-                        string.Join(",", new[] { placed.Id.Value, annotated.Id.Value }.Order())
-                    );
+                    await Assert
+                        .That(actual.Ids)
+                        .IsEqualTo(
+                            string.Join(",", new[] { placed.Id.Value, annotated.Id.Value }.Order())
+                        );
+                }
             }
         }
         finally
