@@ -162,8 +162,9 @@ Property(dossier => dossier.Frame).AsJsonb(DocumentsJsonContext.Default.Geometry
   - String-serialized enums emit `JsonStringEnumPath<TEntity, TEnum>` (`Eq`, `Ne`, `In`, `Like`,
     `IsNull`, `IsNotNull`, no ordering) and throw `ArgumentOutOfRangeException` for undefined
     values.
-  - Objects and string-key dictionaries expose `HasKey`, `HasAnyKey`, `HasAllKeys`, `ContainsJson`,
-    and `Entry(string key)` (raw wire key, allowing `""` and `"   "`, rejecting `'\0'`). String
+  - Objects and string-key dictionaries expose `HasKey`, `HasAnyKey`, `HasAllKeys`, and
+    `ContainsJson`; string-key dictionaries with an inferable value type also expose
+    `Entry(string key)` (raw wire key, allowing `""` and `"   "`, rejecting `'\0'`). String
     arrays/collections expose `HasElement`, `HasAnyElement`, and `HasAllElements`.
   - Root columns also expose `Contains(TDocument)` serialized through the same `JsonTypeInfo<T>`
     and bound as `jsonb` (no `EnableDynamicJson` or `EnableArrays` required).

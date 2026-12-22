@@ -1176,7 +1176,9 @@ Error, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
 > `'{0}' has an unreadable or invalid JSON attribute argument on '{1}': {2}`
 
 **Cause.** A JSON serialization attribute uses a non-constant argument, a NUL (`\0`) character in
-a property or enum member name, or an unsupported `JsonKnownNamingPolicy` value (outside `0..5`).
+a property or enum member name, an invalid `JsonSerializerDefaults` or `JsonIgnoreCondition`
+value, an unreadable `[JsonConverter(...)]` argument, or an unsupported `JsonKnownNamingPolicy`
+value (outside `0..5`).
 
 **Fix.** Supply a valid compile-time constant without `\0` and a supported
 `JsonKnownNamingPolicy`.
@@ -1212,8 +1214,8 @@ Info, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
 > `'{0}' omits typed scalar comparison for enum '{1}': {2}`
 
 **Cause.** A string-serialized enum uses `[Flags]`, a custom `JsonStringEnumConverter` subclass,
-duplicate underlying values, or declares no members. This diagnostic is non-blocking
-(`NonBlockingTag`).
+a `JsonStringEnumConverter<TOther>` targeting a different enum type, duplicate underlying values,
+or declares no members. This diagnostic is non-blocking (`NonBlockingTag`).
 
 **Fix.** Use `HasKey`, `Contains`, or `ContainsJson`, or serialize the enum numerically or with
 standard `JsonStringEnumConverter<TEnum>`.
@@ -1237,10 +1239,11 @@ Info, `Torpor.Mapping`. See [ADR-0037](../adr/0037-jsonb-criteria-queries.md).
 
 > `'{0}' omits a typed descriptor for '{1}' ({2}): {3}`
 
-**Cause.** A nested member uses an unsupported leaf type (`TimeSpan`, `ulong`, `ulong` enum,
-`Uri`, `JsonElement`, `JsonNode`, `byte[]`, `Half`, `Int128`, `UInt128`, `char`, non-`string`-key
-dictionary) or a nested type not visible to generated code. This diagnostic is non-blocking
-(`NonBlockingTag`).
+**Cause.** A root or nested member uses an unsupported leaf or non-object type (`TimeSpan`,
+`ulong`, `ulong` enum, `Uri`, `System.Version`, `JsonElement`, `JsonDocument`, `JsonNode`,
+`JsonObject`, `JsonArray`, `JsonValue`, `byte[]`, `Half`, `Int128`, `UInt128`, `char`, `object`,
+an interface, delegate, type parameter, or `ref struct`, or a non-`string`-key dictionary) or a
+nested type not visible to generated code. This diagnostic is non-blocking (`NonBlockingTag`).
 
 **Fix.** Query with `HasKey`, `Contains`, or `ContainsJson`, or expose a supported visible type.
 
