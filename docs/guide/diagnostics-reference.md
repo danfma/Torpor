@@ -399,7 +399,10 @@ Error, `Torpor.Mapping`. See [ADR-0011](../adr/0011-criteria-queries.md), [ADR-0
 
 **Cause.** A descriptor the generator emits on `<Entity>Columns` (one per mapped column, plus reserved names such as `IdEq`) collides with another generated member.
 
-**Fix.** Rename the member that produces the conflicting name.
+In a table-per-hierarchy mapping, a subclass's `<SubStem>Columns` also holds the inherited columns.
+
+**Fix.** Rename the member that produces the conflicting name. For a subclass, that member may be in
+an ancestor.
 
 ### TORP0041: Invalid TenantId type or converter
 

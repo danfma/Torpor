@@ -564,10 +564,11 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   `UntrackedEntities<TSub, TId>` while delegating to the root persistence and checking
   `entity is TSub` / `WrongClassException`.
 
-  Built in Slice 4: `SubtypeUntrackedEntities`, which gives stateless subtype queries, native
-  queries, and `Refresh`/`RefreshAsync` of a subtype, with and without a lock. A refresh whose row
-  has another class throws `WrongClassException` and leaves the instance unchanged; a missing row
-  throws `ObjectNotFoundException`.
+  Built in Slice 6 (PR #169: `Get`, `Refresh`, `AddEntity`): `SubtypeUntrackedEntities`, which
+  gives `Refresh`/`RefreshAsync` of a subtype, with and without a lock. A refresh whose row has
+  another class throws `WrongClassException` and leaves the instance unchanged; a missing row
+  throws `ObjectNotFoundException`. Slice 4 adds the criteria predicate over it, for stateless
+  subtype queries and native queries.
 
 **Built in Slice 6 (runtime).** Where the code differs from the text above, this is what it does:
 
@@ -849,9 +850,13 @@ is spare.
   PostgreSQL tests cover `Reference<TRoot>` + `Reference<TSub>` (single and composite keys),
   `OneToMany<TRoot>` + `OneToMany<TSub>` with `BatchSize`/`Fetch`, ADR-0019 `TORP0159` and
   sibling inserts, ADR-0024 `OwnerGuards`, and ADR-0013 tenant isolation (`TenantMismatchException`
-  before `WrongClassException`).
+  before `WrongClassException`). The generator half also needs a `TORP0040` test for an
+  inherited reference `_payer` (descriptor `PayerId`) against a field `_payerId`: their accessors
+  differ, so `TORP0008` does not catch the pair, which `TORP0166` refuses until then.
 - **Slice 6 (`IStatelessSession` and benchmarks):** Add `SubtypeStatelessWrites` and the
-  stateless `Get` of a subtype (`SubtypeUntrackedEntities` exists since Slice 4), `TypeTagOf` guards for all `WriteKind`s, per-`TypeTag`
+  stateless `Get` of a subtype (`SubtypeUntrackedEntities` was built here, in PR #169: `Get`,
+  `Refresh`, `AddEntity`; Slice 4 adds the criteria predicate over it), `TypeTagOf` guards for all
+  `WriteKind`s, per-`TypeTag`
   `RefuseUpdate` and `(DbDataSource, TypeTag)` array-disable keying, homogeneous `unnest`
   `UpdateMultiple`, mixed-subtype bucketed `unnest` (bucket size `1` single `FullUpdateFor`,
   `InTransaction` fallback to `BatchInTransaction` / `StatementsInTransaction`, `originalIndices`

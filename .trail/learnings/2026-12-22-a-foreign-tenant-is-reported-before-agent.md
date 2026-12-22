@@ -19,6 +19,8 @@ touches:
   - src/Torpor/Sessions/Stateless/StatelessSession.cs
   - src/Torpor/Sessions/Stateless/SubtypeUntrackedEntities.cs
   - src/Torpor/Sessions/SubclassModel.cs
+  - src/Torpor/Sessions/Tracking/EntityTracker.ReadOnly.cs
+  - src/Torpor/Sessions/Tracking/EntityTracker.Subtype.cs
 ---
 
 ## Decided
@@ -34,7 +36,7 @@ Adding the subclass filter and its table as extra fields on the definition and t
 ## Watch out
 Any new pre-mutation check on the unlocked tracked-hit path has to keep that order: a wrong-class error must not hide a tenant violation. The locked hit is the one path that reports the class first.
 
-In the code: RequireSubtypeRow in src/Torpor/Sessions/Tracking/EntityTracker.Subtype.cs; the precedence is pinned in tests/Torpor.Tests/Sessions/Inheritance/TphTrackerAndIdentityTests.cs.
+In the code: HitAs in src/Torpor/Sessions/Tracking/EntityTracker.Subtype.cs; the precedence is pinned in tests/Torpor.Tests/Sessions/Inheritance/TphTrackerAndIdentityTests.cs.
 Only the allocation test project catches this, and only in Release. Run it after adding any field to criteria types.
 
 In the code: src/Torpor/Sessions/Queries/Criteria/CriteriaSource.cs; tests/Torpor.Allocations.Tests.
