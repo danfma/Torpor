@@ -25,7 +25,7 @@
 | 1 | Defer C# LINQ? | "Aceito desde que tenhamos nossa linguagem LINQ-like textual funcionando" | C# LINQ waits. The `[Query]` text language is what Torpor builds (Decision 1) |
 | 2 | `&`, `\|` and `!` on criteria? | "Sim" | Decision 2 |
 | 3 | The mechanism, if C# LINQ is reopened? | "OK" | A template method (Decision 5) |
-| 4 | Two forms of `[Query]`? | "Sim, por que não?" | Both may exist, over one binder (Decision 3) |
+| 4 | Two forms of `[Query]`? | "Sim, por que não?" | Both may exist. One binder for both is this ADR's design (Decision 3) |
 | 5 | Null semantics? | "OK" | SQL's, with a build warning (Decision 4) |
 | 6 | Projections, then joins, in criteria? | "OK" | Their own ADR (Decision 6) |
 
@@ -76,10 +76,7 @@ exist.
 - **`[Query("from o in Orders where ... select o")]` is Torpor's query language.** ADR-0023 Decision 8
   stands, and its slice 3 is the next step of this work. Its slice 4 (functions) also stands as
   accepted there.
-- **C# LINQ is deferred.** #99 stays open. It can be reopened when the text language works and one of
-  these is true:
-  - users ask for completion, rename or C# type checks inside their queries;
-  - C# lets an interceptor replace an argument or read captured values.
+- **C# LINQ is deferred.** #99 stays open. It can be reopened when the text language works.
 - **The hard cases of #99** have these answers in the text language:
 
 | Case | Answer |
@@ -93,7 +90,7 @@ exist.
 
 NHibernate's `AbstractCriterion` defines `&`, `|`, `!`, `true` and `false`
 ([source, 5.7.1](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Criterion/AbstractCriterion.cs#L49-L90)).
-Torpor adds the same five, so `&&` and `||` also work:
+Torpor adds `&`, `|` and `!`, and also `true` and `false` so that `&&` and `||` work:
 
 ```csharp
 // today
@@ -186,7 +183,8 @@ rename work. `QueryRows<T>` is a marker type whose members only throw.
   getter's body in another assembly. ADR-0014 wanted a build error there; that is not possible across
   assemblies.
 - **Private state.** A domain that hides a field needs a getter, or uses the text form.
-- **Left to that ADR:** paging inside the template, returning `ICriteria<T>` to compose it, and the
+- **Left to that ADR:** how to tell a template's name from query text, since `nameof(X)` is a string
+  constant and the text form accepts one (ADR-0023 Decision 8); paging inside the template, returning `ICriteria<T>` to compose it, and the
   template's shape for projections (another result type) and joins (a second source).
 
 **Rejected mechanisms**

@@ -412,6 +412,7 @@ Conventions for every slice (the plan's): each test first and seen failing for t
   - Fake database: each result shape; `Contains` with an empty, a one-value and a many-value collection (criteria's `In` rules); a `Fetch` parameter loads the collection in the second statement; the tenant predicate.
   - PostgreSQL, JIT and AOT: the walkthrough's queries, ordering by a component member, a value-object comparison, `In` over a list of identifiers.
   - Sample: the ordered part of the draft-orders query becomes a `[Query]` method.
+  - The tests of TORP0230 are those of ADR-0038, under Slices (Amendment 3).
   - Mutations: (1) translate `||` as AND, and its SQL-equality test fails; (2) drop the mirror of `p < o.X`, and its test fails.
 
 ### Slice 4: the function-call node and the layered functions (`feat(sql)!`, `feat(contexts)`)
@@ -544,8 +545,8 @@ Written with [ADR-0038](0038-compiled-linq-queries.md), against `main` at `875e0
 ### Decided by the owner (2026-12-22)
 
 1. **`[Query]` text is the query language Torpor builds.** Decision 8 and slices 3 and 4 stand. C# LINQ (ADR-0014) waits until this language works (ADR-0038, Decision 1).
-2. **SQL null semantics, with a warning.** Decision 8 did not say what `o.CustomerId != customer` means for a row with no customer. It means what SQL says: the row is dropped, although C# would keep it. The build reports **TORP0230** (warning, category `Torpor.Context`) on the comparison, by the rule of ADR-0038, Decision 4. It is part of slice 3. Message: `Query: '{path}' can be null, and SQL drops its null rows from this test, where C# would keep them; add '|| {path} == null' to keep them, or '&& {path} != null' to say they are not wanted`. The id is out of this ADR's range because TORP0089 to TORP0095 are all assigned. It travels in `BoundQuery.Warnings`, so it does not stop the query.
-3. **One query model and one binder.** A second form of `[Query]` may come later, so slice 3 separates reading from binding (ADR-0038, Decision 3): the text is read into a neutral, value-equal query model with source positions and no Roslyn node, and the binder sees only that model and the mapping.
+2. **SQL null semantics, with a warning.** Decision 8 did not say what `o.CustomerId != customer` means for a row with no customer. It means what SQL says: the row is dropped, although C# would keep it. The build reports **TORP0230** (warning, category `Torpor.Context`) on the comparison, by the rule of ADR-0038, Decision 4. It is part of slice 3. Message: `Query: '{path}' can be null, and SQL drops its null rows from this test, where C# would keep them; add '|| {path} == null' to keep them, or '&& {path} != null' to say they are not wanted`. The id is out of this ADR's range because TORP0089 to TORP0095 are all assigned. It travels in `BoundQuery.Warnings`, so it does not stop the query. The owner decided the semantics and the warning; the id, the message and the rule are ADR-0038's.
+3. **The text and template forms of `[Query]` may coexist.** So that they share one language (ADR-0038, Decision 3, which is that ADR's design and not part of the owner's answer), slice 3 separates reading from binding (ADR-0038, Decision 3): the text is read into a neutral, value-equal query model with source positions and no Roslyn node, and the binder sees only that model and the mapping.
 
 ### Corrections to the text above
 
@@ -558,13 +559,14 @@ These follow from what shipped since, or from two places of this ADR that disagr
 5. **The read-only mode came later** (ADR-0032). A `[Query]` method follows the session's `DefaultReadOnly`, as a signature query does. `SetReadOnly` is written over `Query()`.
 6. **Join syntax exists, joins in criteria do not.** ADR-0035 added `JoinSelectStatement`; the row of Decision 11 still waits for criteria (ADR-0038, Decision 6).
 7. **Open questions already settled** by what shipped: 1, 2, 7 and 9 took their defaults in slice 1; 8 was decided in Amendment 2. Questions 4, 5, 10 and 12 keep their defaults and do not block slice 3. Question 11 belongs to slice 4.
+8. **Decision 8's "no second query model" is about run time.** The query model of this amendment is a value the generator holds while it builds; the generated code is still the criteria calls a user would write.
 
 ### What the code needs before a translator works
 
-1. **A method with both `[Query]` and `[Sql]` would be ignored in silence.** Each kind accepts a method only when it recognises every attribute (`SqlQueryKind.Accepts`), so neither would take it, and `QueryKinds.EligibilityOf` reports TORP0097 only for an attribute that *no* kind recognises. The registry must report TORP0077 when two language attributes meet.
+1. **A method with both `[Query]` and `[Sql]` would get no Torpor diagnostic, only the compiler's CS8795.** Each kind accepts a method only when it recognises every attribute (`SqlQueryKind.Accepts`), so neither would take it, and `QueryKinds.EligibilityOf` reports TORP0097 only for an attribute that *no* kind recognises. The registry must report TORP0077 when two language attributes meet.
 2. **`QueryParameter` knows only `IsCancellationToken`.** Slice 3 also needs the element type of a collection parameter, for `values.Contains(o.X)`, and whether a parameter is an `Association<TEntity>`.
 3. **`Column.In` takes a `ReadOnlySpan<TValue>`,** so an array converts and a list does not. The generated call must spread the collection.
-4. **`SourceTextMap` and its reader live in `Contexts.Queries.Sql`** and do not map a literal with an escape or a multi-line raw literal. Slice 3 moves them to `Contexts.Queries` and completes them, as Decision 8 says.
+4. **`SourceTextMap` and its reader live in `Contexts.Queries.Sql`** and do not map a literal with an escape, a verbatim literal with `""` or a multi-line raw literal. Slice 3 moves them to `Contexts.Queries` and completes them, as Decision 8 says.
 5. **Half-typed text must never throw** (Amendment 1, implemented rule 2). `ParseExpression` was probed on empty, cut and wrong text: it did not throw. Two results need care. `from` alone parses *without an error*, as an identifier, so the check that the root is a query expression is required. Extra text after the query (`select o;`) is reported over the whole string, not on the extra token.
 6. **The context model does not know which columns are nullable.** `ContextColumn.ValueType` comes from the column's read type, which drops the `?` (`ColumnValueType.Of`), so `CustomerId` looks the same with and without null. TORP0230 needs it: carry `NullHandling` (or a `bool`) from `MappedColumn` into `ContextColumn`. Without this the warning can never be reported.
 

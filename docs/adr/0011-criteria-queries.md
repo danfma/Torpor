@@ -6,7 +6,7 @@
   `ICriteria<T>` gains `SetLockMode(LockMode)`; a criteria with a lock is its own implementation,
   which needs the user's transaction and compares the version of rows already tracked.
 - **Amended by** [ADR-0026](0026-composite-keys.md) (2026-12-11): a composite identifier adds a generated `IdEq(TKey)` to the columns class, and its leaves keep ordinary descriptors (Decision 6 there).
-- **Amended by** [ADR-0038](0038-compiled-linq-queries.md) (2026-12-22), Decision 2: `Criterion<TEntity>` gains the operators `&`, `|` and `!`, which Decision 2 here excluded.
+- **Amended by** [ADR-0038](0038-compiled-linq-queries.md) (2026-12-22), Decision 2: `Criterion<TEntity>` gains the operators `&`, `|` and `!`, and `true` and `false` so that `&&` and `||` work, which Decision 2 here excluded.
 - **Builds on:** ADR-0002/0003 (mapping generation), ADR-0004 (typed binding), ADR-0006
   (syntax, QueryRun, tracked/staged results), ADR-0007/0008/0009 (deletion and associations),
   ADR-0010 (optimistic concurrency).
