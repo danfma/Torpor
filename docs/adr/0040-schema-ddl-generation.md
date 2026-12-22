@@ -19,30 +19,56 @@
 
 ## Decisions for the owner
 
-1. **Build it, and how much?** (a) a create script, text only; (b) also a diff against a live
+1. **Build it, how much, and when?** (a) a create script, text only; (b) also a diff against a live
    database; (c) full migrations with history; (d) nothing now, only a better guide.
-   **Recommendation: (a), and stop there.** Cost: four small PRs, one new optional dialect interface,
-   and default constraint names that become a contract. **(d) is an honest choice**: no user has asked
-   for this, #101 is our own issue, and a hand-written script works today. If you choose (d), the
-   trigger to reopen is the first new project that starts from the mappings instead of from a
-   database, or the second report of a hand-written script that schema validation rejected.
-2. **Primary key of a tenant-owned table.** The mapping says `id`. (a) `PRIMARY KEY (tenant_id, id)`
-   and composite foreign keys; (b) `PRIMARY KEY (id)`. **Recommendation: (a)**, as ADR-0013 advises and
-   as the sample and our scenarios already write by hand. Cost: wider indexes, and the script says
-   something the mapping does not.
-3. **Foreign keys and indexes.** Emit both by default, or only tables and primary keys?
-   **Recommendation: emit foreign keys, and one index per collection key.** Cost: a team that omits
-   foreign keys on purpose deletes those lines from the script.
-4. **Should the DSL grow** (`Length`, `Precision`, `Unique`, `Index`, `Check`, `Default`, `SqlType`)?
+   **Recommendation: (a), and stop there.** Slices 1 and 2 can start now; slice 3 waits for ADR-0034
+   slice 5 and ADR-0035 slice 4. Cost: four small PRs and one new optional dialect interface.
+   **(d) is an honest choice**: no user has asked for this, #101 is our own issue, and a hand-written
+   script works today. The trigger to reopen would be the first new project that starts from the
+   mappings instead of from a database, or the second report of a hand-written script that schema
+   validation rejected.
+2. **The tenant column in keys and indexes** (`TenantId(...)` mappings). The mapping says only `id`.
+   - (a) The tenant comes first everywhere: `PRIMARY KEY (tenant_id, id)`, foreign keys
+     `(tenant_id, x_id)`, collection indexes `(tenant_id, x_id)`, and a join table's
+     `PRIMARY KEY (tenant_id, <owner key>, <target key>)`.
+   - (b) `PRIMARY KEY (id)` plus `UNIQUE (tenant_id, id)`: ids are unique across tenants, and foreign
+     keys still include the tenant. Each tenant table pays for a second unique index.
+   - (c) `PRIMARY KEY (id)` and foreign keys on `(x_id)` only: smallest, but the database accepts a
+     reference to another tenant's row.
+
+   **Recommendation: (a).** The sample and our scenarios write this key by hand. ADR-0013 prefers it
+   for client-assigned ids, and also allows a global id as the primary key. Cost: wider indexes, and
+   the script says something the mapping does not. Changing a primary key later means rebuilding it
+   and every foreign key to it.
+3. **Foreign keys, indexes and deletes.** Emit foreign keys and indexes, or only tables and primary
+   keys? And should any foreign key say `ON DELETE CASCADE`? **Recommendation: emit every foreign
+   key, with no `ON DELETE`, one index per collection key, and one on a join table's target key.**
+   Cost: deleting a many-to-many target that still has join rows fails with `23503`, unless the user
+   unlinks it first or edits the script (ADR-0035 leaves that choice to the user). A team that wants
+   no foreign keys removes those statements.
+4. **Constraint and index names, which become a contract.** (a) the names PostgreSQL itself gives:
+   `<table>_pkey`, `<table>_<every column>_fkey`, `<table>_<every column>_idx`, shortened with a hash
+   over 63 bytes; (b) our own style, or NHibernate's `FK_` prefix. **Recommendation: (a)**, so a
+   generated and a hand-written schema agree. Cost: later migrations name these constraints, so a
+   later change of the rule breaks them. The names include the tenant, so they follow question 2.
+5. **Column defaults: types, and a table that two entities share.**
+   - Types: `string` and `char` as `text`, `decimal` as `numeric` without precision, `DateTime` as
+     `timestamp with time zone`, `TimeSpan` as `interval`.
+   - Two entities can map one table. If only one maps a `NOT NULL` column, an insert through the other
+     fails. Options: (a) write `NOT NULL`; (b) write it nullable; (c) refuse the script.
+
+   **Recommendation: these types, and (a).** It is what schema validation expects: with (b), our own
+   validation reports `ColumnAllowsNull`. (c) also blocks an entity that only reads part of a table.
+   Cost: that insert fails with `23502`, and the guide must say so. Changing a type later can rewrite
+   a table; removing a `NOT NULL` later is cheap, and adding one to a table with data is not.
+6. **Should the DSL grow** (`Length`, `Precision`, `Unique`, `Index`, `Check`, `Default`, `SqlType`)?
    **Recommendation: no, not in this ADR.** The user edits the script. Cost: a regenerated script
    does not contain those edits. The first candidate later is `SqlType`, then `Unique`.
-5. **Delivery.** (a) a runtime method that returns text; (b) an MSBuild target; (c) a `dotnet` tool.
-   **Recommendation: (a) only.** Cost: the user writes about three lines to print the script.
-6. **Name.** `SessionFactory.GenerateSchemaCreationScript()` (NHibernate's own name for the method
-   that only returns text) or `SchemaDdl()` (beside today's `EnumDdl()`)?
-   **Recommendation: the NHibernate name.** Cost: two naming styles on one class.
-7. **When?** Now, or after #93 and #94? **Recommendation: slices 1 and 2 can start now; slice 3 waits
-   for ADR-0034 slice 5 and ADR-0035 slice 4.** Cost of waiting for everything: none, except time.
+7. **Delivery, and the method's name.** (a) a runtime method that returns text; (b) an MSBuild target;
+   (c) a `dotnet` tool. Named `SessionFactory.GenerateSchemaCreationScript()`, NHibernate's own name
+   for the method that only returns text, or `SchemaDdl()`, beside today's `EnumDdl()`?
+   **Recommendation: (a), with the NHibernate name.** Cost: the user writes about three lines to print
+   the script, and one class has two naming styles.
 
 **What it is worth today.** It saves typing at the start of a project, and it removes a class of
 mistakes: a wrong type, a forgotten `NOT NULL`, a missing enum constraint. It also helps our own
@@ -83,18 +109,18 @@ table and column for schema validation. It is close to a `CREATE TABLE`.
 | Column type | Provider type and named database type (`src/Torpor/Sql/ColumnDefinition.cs:75`, `:81`) | One default per type (Decision 3) | A provider type with no default: refused, the user is told (Decision 6) |
 | Length, precision, scale | No | `text`, `numeric` | User edits; validation accepts any |
 | Nullability | Yes (`ColumnDefinition.cs:78`) | `NOT NULL` | None |
-| Primary key | Key columns (`src/Torpor/Sql/EntityShape.cs:72`) | Yes | Tenant prefix is a decision (Decision 4) |
+| Primary key | Key columns (`src/Torpor/Sql/EntityShape.cs:72`) | Yes | Tenant prefix: owner question 2 |
 | Foreign key | Every mapped edge (`src/Torpor/Sessions/Associations/EntityAssociations.cs:36`, `:42`, `:48`) | Yes | A key mapped as a plain field is not an edge: user adds it |
 | Unique | No | No | User edits; later DSL candidate |
-| Index | Only which columns a collection loads by | One per collection key | User edits for query indexes |
+| Index | Only which columns a collection loads by | One per collection key, tenant first | User edits for query indexes |
 | Check | Enum columns only | Enum checks | User edits |
 | Default | No | No | None needed: an insert writes every mapped column it owns |
 | `xmin` version (ADR-0016) | Yes (`EntityShape.cs:88`) | Column left out | None: it is a system column |
 | Native enum (ADR-0021) | Type and labels | `CREATE TYPE` first | None |
 | `jsonb` (ADR-0027) | Database type | `jsonb` | GIN indexes: user edits |
-| Key-owning collection (ADR-0019) | The child's extra column (`CompiledCatalog.cs:212`) | `NOT NULL` column, foreign key, index | Validation does not compare this column's nullability |
+| Key-owning collection (ADR-0019) | The child's extra column (`CompiledCatalog.cs:212`) | `NOT NULL` column (nullable when the child is a subtype), foreign key, index | Validation does not compare this column's nullability |
 | Element table (ADR-0036) | Columns, owner key, tenant | Yes, with no primary key | None: duplicates are legal in a bag |
-| Join table (ADR-0035) | Not in the catalog yet | Slice 3, primary key on both keys | Waits for #94 |
+| Join table (ADR-0035) | Not in the catalog yet | Slice 3: primary key on tenant and both keys, second index on the target key | Waits for #94 |
 | Discriminator (ADR-0034) | Column and `NOT NULL` (`CompiledCatalog.cs:460`) | Yes | Its `CHECK`, when not an enum: ADR-0034 deferred it |
 | Subtype columns (ADR-0034) | Always nullable (`CompiledCatalog.cs:461`) | Nullable | Conditional `CHECK`: user edits |
 | Tenant column (ADR-0013) | Yes (`EntityShape.cs:99`) | `NOT NULL` | Row-level security: user edits |
@@ -134,7 +160,8 @@ must be reviewed before it runs.
 ### Evidence from a probe
 
 The probe is about 120 lines over the internal catalog. It wrote a script, ran it on an empty
-PostgreSQL 18, and called `ValidateSchemaAsync` on the result.
+PostgreSQL 18, and called `ValidateSchemaAsync` on the result. Its tenant foreign keys and indexes
+did not yet follow Decisions 4 and 5: their names, and the index columns, left the tenant out.
 
 | Run | Result |
 |---|---|
@@ -145,8 +172,8 @@ PostgreSQL 18, and called `ValidateSchemaAsync` on the result.
 
 The comparison left out `order_notes`, which another assembly maps, and the ownership lines of the
 `public` schema, which the probe had recreated. The scenarios contain no generated inheritance
-mapping, so **ADR-0034 was not covered**. One generated name had 68 bytes, and PostgreSQL cut it to
-63 without an error (Decision 5).
+mapping, so **ADR-0034 was not covered**, and no two entities that share a table. One generated name
+had 68 bytes, and PostgreSQL cut it to 63 without an error (Decision 5).
 
 ## Decision
 
@@ -205,25 +232,31 @@ accepts every default, so the two tables cannot drift apart.
 ### 4. Keys, foreign keys and indexes
 
 - **Primary key:** the identifier's columns, in mapping order. For a tenant-owned entity, the tenant
-  column comes first: `(tenant_id, id)`. ADR-0013 allows equal ids in two tenants and asks for
-  tenant-consistent foreign keys (`docs/adr/0013-multi-tenancy.md:602-609`). A composite identifier
-  that already holds `tenant_id` (ADR-0026) has no `TenantId(...)` column to add.
+  column comes first: `(tenant_id, id)`. ADR-0013 asks for tenant-consistent foreign keys with a
+  matching unique constraint, prefers tenant-qualified keys for client-assigned ids, and allows a
+  globally assigned id as the primary key (`docs/adr/0013-multi-tenancy.md:602-609`). A join table's
+  key is its tenant column, the owner key and the target key, with a shared column written once. A
+  composite identifier that already holds `tenant_id` (ADR-0026) has no `TenantId(...)` column to add.
 - **Foreign keys:** one per many-to-one edge, key-owning collection, element table and join side.
   When the target is tenant-owned, the tenant column is added on both sides. A global entity cannot
   reference a tenant-owned one (TORP0043), so that case does not arise. The default
   `MATCH SIMPLE` is kept: a null reference beside a non-null tenant must pass.
 - **No `ON DELETE`.** Torpor orders and runs its own deletes. A database cascade would remove rows the
-  session still tracks.
-- **Indexes:** one per collection key, because lazy loads and cascades filter by it. None is written
-  when those columns are already the start of the primary key. PostgreSQL does not index foreign keys
+  session still tracks. The cost for a many-to-many target is in owner question 3
+  (`docs/adr/0035-many-to-many-collections.md:587-591`).
+- **Indexes:** one per collection key, because lazy loads and cascades filter by it. For a tenant-owned
+  table it is `(tenant_id, <collection key>)`, the columns of its foreign key. A join table gets a
+  second index on the tenant and the target key, for inverse loads and target deletes. No index is
+  written when its columns are already the start of the primary key. PostgreSQL does not index foreign keys
   by itself; a reference without a collection gets no index, and the guide says so.
 
 ### 5. Names
 
 `<table>_pkey`, `<table>_<columns>_fkey`, `<table>_<columns>_idx`, and today's
-`<table>_<column>_enum_check`. The first two are the names PostgreSQL gave the sample's unnamed keys,
-and the third is the style the sample writes, so a generated and a hand-written schema agree. The
-tenant column is not part of a foreign key's name.
+`<table>_<column>_enum_check`. The first three are the names PostgreSQL gives when the SQL names
+nothing, and `<columns>` is every column, the tenant included: PostgreSQL 18 names an unnamed
+`FOREIGN KEY (tenant_id, order_id)` on `lines` `lines_tenant_id_order_id_fkey`. So a generated and a
+hand-written schema agree, up to 63 bytes.
 
 - A name over 63 bytes is shortened with a hash, as `EnumConstraintName` does today
   (`src/Torpor.Generators/Mapping/Enums/EnumConstraintName.cs:21-35`). That rule and `StableHash` are
@@ -241,8 +274,15 @@ tenant column is not part of a foreign key's name.
 - two entities on one table that disagree about a column or a key. Validation keeps the first
   definition today (`src/Torpor/Sql/Schema/ExpectedTable.cs:26-32`), which is fine for a check and
   wrong for a script;
-- a reference to an entity that the catalog does not hold;
-- a name collision, or a dialect without DDL support.
+- a name collision, or a dialect without DDL support;
+- until slice 3, a table-per-hierarchy root.
+
+A reference to an unregistered entity cannot reach the script: building the factory already fails
+(`src/Torpor/Sessions/Tracking/FlushRanks.cs:112`,
+`src/Torpor/Sessions/Associations/CollectionEdges.cs:107-112`).
+
+A `NOT NULL` column that only one entity of a shared table maps is **not** refused (owner question 5).
+It stays `NOT NULL`, as validation expects (`src/Torpor/Sql/Schema/SchemaComparer.cs:283`).
 
 The weak point is the first one: a single unusual converter blocks the whole script. If a user meets
 it, `SqlType` (NHibernate's name, on `IColumnMapper`) is the fix.
@@ -251,13 +291,16 @@ it, `SqlType` (NHibernate's name, on `IColumnMapper`) is the fix.
 
 - **Order:** schemas, native enum types, tables, enum checks, foreign keys, indexes. Foreign keys are
   separate `ALTER TABLE` statements, as in NHibernate, so table order never matters.
-- **Circular foreign keys** cannot come from mappings today: a self-reference or a cycle is refused
-  (TORP0031, `docs/adr/0008-many-to-one.md:269-272`). A tree maps `parent_id` as a plain field, so
-  **the script has no foreign key for it**. The order above will still be right if ADR-0008 is relaxed.
+- **Circular foreign keys.** A self-reference or a cycle between entity **types** is refused
+  (TORP0031, `docs/adr/0008-many-to-one.md:269-272`). Two entities on one table can still give a table
+  that references itself, or a cycle between tables; the order above handles both. A tree maps
+  `parent_id` as a plain field, so **the script has no foreign key for it**. The user adds it.
 - **Stable output:** tables are sorted by schema and name with ordinal comparison. They cannot follow
-  catalog order: an entity's slot is a process-wide counter
-  (`src/Torpor/Sessions/EntitySlot.cs:17`), so it depends on which type was used first. Columns
-  keep mapping order. The text has no date, no version and no machine-specific line ends.
+  catalog order: an entity's slot is a process-wide counter (`src/Torpor/Sessions/EntitySlot.cs:17`),
+  so it depends on which type was used first. Columns keep mapping order. In a table that two entities
+  share, the entities are taken in ordinal order of their names, because today's column order there
+  follows the slots too (`CompiledCatalog.cs:152`). The text has no date, no version and no
+  machine-specific line ends.
 - **Quoting:** every identifier goes through `ISqlDialect.QuoteIdentifier`
   (`src/Torpor/Sql/Dialects/PostgreSqlDialect.cs:32`), as in Torpor's own statements.
 - **Destructive changes are never written.** There is no `DROP`. Tables use plain `CREATE TABLE`, not
@@ -310,8 +353,8 @@ reflection under JIT, so that path is open.
 | `SchemaUpdate` | Not built | Correctness: silent loss of `NOT NULL`, partial updates |
 | `GenerateSchemaCreationScript(dialect)` on `Configuration`, returns `string[]` | On `SessionFactory`, returns typed statements | Torpor has no `Configuration`; the factory knows the dialect |
 | Strings have length 255 by default | `text` | No invented limit |
-| Foreign key names start with `FK_` by default | PostgreSQL's own style | Same names as hand-written SQL |
-| `Length`, `Unique`, `Index`, `Check`, `Default`, `SqlType` on the column mapper | Not in the DSL | Scope: see owner decision 4 |
+| Foreign key names start with `FK_` by default | PostgreSQL's own names | Same names as unnamed, hand-written SQL |
+| `Length`, `Unique`, `Index`, `Check`, `Default`, `SqlType` on the column mapper | Not in the DSL | Scope: see owner question 6 |
 
 ## Diagnostics
 
@@ -323,8 +366,6 @@ neither. The range stays reserved for DSL options such as `SqlType`, if they are
 - **Create the script from a live database that Torpor validated.** That is `pg_dump`.
 - **An additive diff** (only `ADD COLUMN` and `CREATE TABLE`). This is `SchemaUpdate`. Adding a
   `NOT NULL` column to a table with rows needs a value that only a person knows.
-- **Comments in the script for what Torpor does not know** (`-- TODO: length?`). They make noise in
-  every table and in every diff. The guide lists the gaps once.
 - **New overloads on `ISqlDialect`**, as ADR-0021 did. They break every other dialect for a feature it
   may never support.
 
@@ -339,8 +380,9 @@ neither. The range stays reserved for DSL options such as `SqlType`, if they are
 3. **Inheritance and join tables.** *Exit:* a hierarchy and a join table in the round trip, with a
    subtype reference and a key-owning collection on a subtype, whose key column must be nullable.
 4. **Guide.** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand, and recipes for
-   Flyway, DbUp and Atlas. *Exit:* each recipe we print was run once. If you choose option (d), this
-   slice is the whole work, without the script.
+   Flyway, DbUp and Atlas. *Exit:* each recipe we print was run once. If you choose option (d), this slice
+   is the whole work, and the guide only shows what a mapping expects of a table, what to write by
+   hand, and how to run that SQL with Flyway or DbUp.
 
 **Conflicts.** Slice 1 changes `CompiledCatalog.ExpectedTables()`. ADR-0035 slice 4 (#94) adds join
 tables to the same method, and ADR-0034 slice 5 (#93) changes the same class. Slice 1 is small: merge
@@ -356,13 +398,16 @@ it before them, or rebase it after. Slice 3 cannot start before both.
   written by hand.
 - **Behaviour.** Some existing scenarios (references, cascades, element collections, tenancy) run on
   the generated schema instead of their own SQL.
-- **Determinism.** Two registration orders give the same bytes.
+- **Determinism.** Two **processes** that touch the entity types in opposite orders give the same bytes,
+  including a table that two entities share. Two registration orders in one process prove nothing:
+  a slot is fixed the first time its type is used.
+- **Shared table.** The column that one entity leaves out is `NOT NULL`, validation has no findings, and
+  an entity that references another entity of the same table gets a foreign key to that table.
 - **Refusals.** One test per item of Decision 6, and one with several problems in one message.
 - **Mutations.** Remove the sort, the tenant prefix, the `xmin` rule or the shortening: a test fails.
 
 ## Consequences
 
-- A new project gets a correct first schema from its mappings. After that, Torpor steps back.
 - Constraint and index names become a compatibility contract.
 - Each new mapping feature must also say what it adds to the script. This is the real long-term cost.
 - **Not built:** diff, `DROP`, history, applying scripts, seed data, reverse engineering, and DSL
