@@ -104,6 +104,7 @@ internal sealed class HierarchyDirtyCheckWriter(
         foreach (var type in layout.Types)
         {
             code.Line();
+
             code.Open(
                 $"private static {TorporRuntime.ColumnSet} {type.Method("Changes")}({type.EntityType} entity, in {SnapshotType} snapshot)"
             );
@@ -128,9 +129,11 @@ internal sealed class HierarchyDirtyCheckWriter(
             .Prepend($"{type.Tag}");
 
         code.Line();
+
         code.Open(
             $"private static {SnapshotType} {type.Method("Capture")}({type.EntityType} entity)"
         );
+
         code.Line($"return new {SnapshotType}({string.Join(", ", arguments)});");
         code.Close();
     }

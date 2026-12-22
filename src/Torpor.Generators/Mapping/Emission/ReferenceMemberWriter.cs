@@ -477,6 +477,7 @@ internal sealed class ReferenceMemberWriter(
     private void WriteSharedLeafCheck(CodeWriter code, ReferenceLeaf leaf)
     {
         var owner = SharedOwner(leaf.Column.ColumnName);
+
         var ownerValue = MemberWriter.For(owner.Member, scope).ColumnValues()[
             owner.Member.Columns.ToList().IndexOf(owner.Column)
         ];

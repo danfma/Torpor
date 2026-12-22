@@ -881,6 +881,15 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor UnstorableDiscriminatorValue = new(
+        "TORP0169",
+        "Discriminator value the column cannot store",
+        "The DiscriminatorValue of '{0}' cannot be stored: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor InvalidElementBagField = new(
         "TORP0190",
         "Invalid element collection field",

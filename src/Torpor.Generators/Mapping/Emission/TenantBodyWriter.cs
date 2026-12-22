@@ -74,9 +74,11 @@ internal sealed class TenantBodyWriter(CodeWriter code, EmittedEntity entity)
         if (conversion is not null)
         {
             code.Line($"var filled = {TenantFromProvider(conversion)}(tenant);");
+
             code.Open(
                 $"if ({UnsetTenant(member, "filled")} || {TenantToProvider(conversion)}(filled) != tenant)"
             );
+
             code.Line($"throw {mismatch};");
             code.Close();
         }

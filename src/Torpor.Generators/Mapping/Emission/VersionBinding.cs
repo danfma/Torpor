@@ -61,9 +61,11 @@ internal static class VersionBinding
                     var local = "value" + generated.Ordinal;
 
                     code.Open($"if ({generated.Value} is {{ }} {local})");
+
                     code.Line(
                         $"sink.Add<int>(unchecked((int){generated.Map.ToProviderValue(local)}));"
                     );
+
                     code.Close();
                     code.Open("else");
                     code.Line("sink.AddNull<int>();");

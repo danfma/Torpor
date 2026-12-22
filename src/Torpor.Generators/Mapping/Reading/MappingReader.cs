@@ -801,7 +801,8 @@ internal sealed class MappingReader
             key,
             display,
             literal,
-            SourceSpan.Of(root.Call)
+            SourceSpan.Of(root.Call),
+            kind.Value == DiscriminatorKind.Enum ? EnumStorageReader.ValueOf(value) : 0
         );
     }
 
@@ -982,30 +983,25 @@ internal sealed class MappingReader
                 return ("c:" + code, charLiteral, charLiteral);
 
             case DiscriminatorKind.Enum:
-                var numeric = value is ulong unsigned
-                    ? unchecked((long)unsigned)
-                    : Convert.ToInt64(value, CultureInfo.InvariantCulture);
-                var numericText = numeric.ToString(CultureInfo.InvariantCulture);
+                var numeric = EnumStorageReader.ValueOf(value);
+                // The constant as its underlying type writes it, so a ulong stays unsigned.
+                var numericText = Convert.ToString(value, CultureInfo.InvariantCulture)!;
+
                 var member = type.GetMembers()
                     .OfType<IFieldSymbol>()
                     .FirstOrDefault(field =>
                         field.IsConst
                         && field.HasConstantValue
-                        && (
-                            field.ConstantValue is ulong u
-                                ? unchecked((long)u)
-                                : Convert.ToInt64(field.ConstantValue, CultureInfo.InvariantCulture)
-                        ) == numeric
+                        && EnumStorageReader.ValueOf(field.ConstantValue!) == numeric
                     );
 
                 var enumDisplay = member is null
                     ? $"({TypeDisplay.Readable(type)}){numericText}"
                     : $"{TypeDisplay.Readable(type)}.{member.Name}";
 
-                // Parentheses keep a negative number from reading as a subtraction (CS0075), and a
-                // value above long.MaxValue is written unsigned, as its underlying type takes it.
+                // Parentheses keep a negative number from reading as a subtraction (CS0075).
                 var enumLiteral = member is null
-                    ? $"({TypeDisplay.Qualified(type)})({(value is ulong large ? large.ToString(CultureInfo.InvariantCulture) : numericText)})"
+                    ? $"({TypeDisplay.Qualified(type)})({numericText})"
                     : $"{TypeDisplay.Qualified(type)}.{GeneratedSyntax.Identifier(member.Name)}";
 
                 return ("e:" + numericText, enumDisplay, enumLiteral);

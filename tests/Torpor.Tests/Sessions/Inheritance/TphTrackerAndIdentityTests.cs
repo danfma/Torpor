@@ -64,6 +64,7 @@ public sealed class TphTrackerAndIdentityTests
         await Assert
             .That(() => session.Update<Payment>(new CardPayment(Guid.NewGuid(), 10m, "1111")))
             .Throws<NotSupportedException>();
+
         await Assert.That(world.Texts).IsEmpty();
     }
 

@@ -29,6 +29,7 @@ internal sealed class ShapeWriter(CodeWriter code, EntityMap map)
         code.Line($"internal static {TorporRuntime.EntityShape} CriteriaShape => {CachedShape};");
         code.Line();
         code.Line(InheritDoc);
+
         code.Line(
             $"static {ColumnDefinitionList} {contract}.ColumnDefinitions => {CachedColumnDefinitions};"
         );

@@ -98,6 +98,7 @@ internal sealed record HierarchyModel(
                 members.Add(
                     new HierarchyMember(member, $"{prefix}s{index}_{member.Name}", ordinal)
                 );
+
                 ordinal += member.Columns.Count;
             }
 
@@ -116,6 +117,7 @@ internal sealed record HierarchyModel(
             .Select(chain =>
             {
                 var subclass = chain[chain.Count - 1];
+
                 var members = rootMembers
                     .Concat(chain.SelectMany(node => declared[node.EntityIdentity]))
                     .OrderBy(member => member.FirstOrdinal);

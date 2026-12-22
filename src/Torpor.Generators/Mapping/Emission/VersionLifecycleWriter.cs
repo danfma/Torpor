@@ -87,6 +87,7 @@ internal sealed class VersionLifecycleWriter(CodeWriter code, EmittedEntity enti
             code.Line(
                 $"return !{ReaderParameter}.IsDBNull({nullableOrdinal}) && {version.Map.ToProviderValue("current")} == {nullableRow};"
             );
+
             code.Close();
 
             return;
@@ -101,6 +102,7 @@ internal sealed class VersionLifecycleWriter(CodeWriter code, EmittedEntity enti
         code.Line(
             $"return !{ReaderParameter}.IsDBNull({ordinal}) && {version.Map.ToProviderValue(version.Value)} == {row};"
         );
+
         code.Close();
     }
 
@@ -186,9 +188,11 @@ internal sealed class VersionLifecycleWriter(CodeWriter code, EmittedEntity enti
         )
         {
             code.Open($"if ({version.Value} is null)");
+
             code.Line(
                 $"{version.Value} = {version.Map.ReadValue(VersionBinding.CounterSeed(version.Map), entity.Table)};"
             );
+
             code.Close();
         }
 

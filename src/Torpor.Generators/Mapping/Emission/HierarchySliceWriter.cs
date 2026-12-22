@@ -32,9 +32,11 @@ internal sealed class HierarchySliceWriter(CodeWriter code, HierarchyLayout layo
             code.Line($"static bool {contract}.SupportsUpdateSlices => true;");
             code.Line();
             code.Line(InheritDoc);
+
             code.Line(
                 $"static {TorporRuntime.ColumnSliceLease} {contract}.BindUpdateSlices({Parameters}) =>"
             );
+
             code.Line($"    {supported[0].Method("BindUpdateSlices")}({Arguments});");
             code.Line();
         }
@@ -42,9 +44,11 @@ internal sealed class HierarchySliceWriter(CodeWriter code, HierarchyLayout layo
         var tags = string.Join(" or ", supported.Select(type => $"{type.Tag}"));
 
         code.Line(InheritDoc);
+
         code.Line(
             $"static bool {contract}.SupportsUpdateSlicesFor(byte typeTag) => typeTag is {tags};"
         );
+
         code.Line();
         WriteDispatch(supported);
 
@@ -61,9 +65,11 @@ internal sealed class HierarchySliceWriter(CodeWriter code, HierarchyLayout layo
         );
 
         code.Line(InheritDoc);
+
         code.Line(
             $"static {TorporRuntime.ColumnSliceLease} {contract}.BindUpdateSlicesFor(byte typeTag, {Parameters}) =>"
         );
+
         code.Line("    typeTag switch");
         code.Line("    {");
 
@@ -83,6 +89,7 @@ internal sealed class HierarchySliceWriter(CodeWriter code, HierarchyLayout layo
         );
 
         code.Line();
+
         code.Open(
             $"private static {TorporRuntime.ColumnSliceLease} {type.Method("BindUpdateSlices")}({Parameters})"
         );

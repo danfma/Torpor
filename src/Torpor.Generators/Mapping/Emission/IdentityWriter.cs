@@ -69,6 +69,7 @@ internal sealed class IdentityWriter(CodeWriter code, EmittedEntity entity, stri
     public void WriteBindId()
     {
         code.Line(InheritDoc);
+
         code.Open(
             $"static void {contract}.BindId({Identity.FieldType} id, {TorporRuntime.ParameterSink} sink)"
         );
