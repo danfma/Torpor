@@ -226,8 +226,18 @@ internal sealed record EntityMap(
             EquatableArray.From(ComponentTypes),
             EquatableArray.From(RegistrationStatements),
             HasPersistence,
-            EquatableArray.From(Hierarchy?.Subtypes.Select(subtype => subtype.EntityType) ?? [])
+            EquatableArray.From(SubclassRegistrations)
         );
+
+    /// <summary>
+    /// The subclasses <c>AddTo</c> registers: every one a row can be of. An abstract class with
+    /// nothing concrete below it has no row to select, so it is left out.
+    /// </summary>
+    private IEnumerable<SubclassRegistration> SubclassRegistrations =>
+        Hierarchy
+            ?.Subtypes.Where(subtype => subtype.DiscriminatorLiterals.Count > 0)
+            .Select(subtype => SubclassRegistration.Of(subtype, Discriminator!.Column))
+        ?? [];
 
     /// <summary>The mapping with its namespace, unique per compilation.</summary>
     public string QualifiedMappingName => NamespacePrefix + MappingName;
@@ -920,7 +930,7 @@ internal sealed record RegistryEntry(
     EquatableArray<string> ComponentTypes,
     EquatableArray<string> RegistrationStatements,
     bool HasPersistence = true,
-    EquatableArray<string> Subclasses = default
+    EquatableArray<SubclassRegistration> Subclasses = default
 );
 
 /// <summary>

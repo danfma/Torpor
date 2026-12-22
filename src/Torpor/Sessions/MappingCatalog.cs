@@ -235,24 +235,11 @@ public sealed class MappingCatalog
     }
 
     /// <summary>
-    /// Registers a subclass belonging to a table-per-hierarchy root entity (ADR-0034). The root
-    /// entity may be registered before or after its subclasses; <see cref="CompiledCatalog.Compile"/>
-    /// verifies the root exists, uses a discriminator, and is not itself a subclass.
-    /// </summary>
-    /// <typeparam name="TRoot">The mapped root entity type.</typeparam>
-    /// <typeparam name="TSub">The subclass entity type.</typeparam>
-    /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="TSub"/> equals <typeparamref name="TRoot"/> or is already registered in
-    /// this catalog.
-    /// </exception>
-    public void AddSubclass<TRoot, TSub>()
-        where TRoot : class
-        where TSub : class, TRoot => RegisterSubclass<TRoot, TSub>(discriminator: null);
-
-    /// <summary>
     /// Registers <typeparamref name="TSub"/> as a table-per-hierarchy subclass of
     /// <typeparamref name="TRoot"/> with the discriminator values of every concrete type in its
-    /// subtree (ADR-0034, §3.3), which a collection of <typeparamref name="TSub"/> needs.
+    /// subtree (ADR-0034, §3.3), which its queries and collections filter by. The root may be
+    /// registered before or after its subclasses; <see cref="CompiledCatalog.Compile"/> verifies
+    /// that it exists, uses a discriminator and is not itself a subclass.
     /// </summary>
     /// <typeparam name="TRoot">The mapped root entity type.</typeparam>
     /// <typeparam name="TSub">The subclass entity type.</typeparam>
@@ -267,13 +254,6 @@ public sealed class MappingCatalog
     {
         ArgumentNullException.ThrowIfNull(discriminator);
 
-        RegisterSubclass<TRoot, TSub>(discriminator);
-    }
-
-    private void RegisterSubclass<TRoot, TSub>(DiscriminatorFilter? discriminator)
-        where TRoot : class
-        where TSub : class, TRoot
-    {
         if (typeof(TRoot) == typeof(TSub))
         {
             throw new InvalidOperationException(

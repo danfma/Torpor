@@ -423,9 +423,11 @@ public abstract class TphRuntimeScenarios(ScenarioDatabase database)
         SessionFactory.Create(NpgsqlProvider.Create(dataSource), static catalog =>
         {
             catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
-            catalog.AddSubclass<Payment, CardPayment>();
-            catalog.AddSubclass<Payment, CreditCardPayment>();
-            catalog.AddSubclass<Payment, WirePayment>();
+            catalog.AddSubclass<Payment, CardPayment>(
+                DiscriminatorFilter.Of("card", "credit_card")
+            );
+            catalog.AddSubclass<Payment, CreditCardPayment>(DiscriminatorFilter.Of("credit_card"));
+            catalog.AddSubclass<Payment, WirePayment>(DiscriminatorFilter.Of("wire"));
         });
 
     private sealed class SchemaGate

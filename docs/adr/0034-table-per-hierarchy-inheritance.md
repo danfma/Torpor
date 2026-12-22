@@ -3,8 +3,8 @@
 - **Status:** Accepted (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** [#93](https://github.com/danfma/torpor/issues/93) (milestone `Mapping breadth`)
-- **Diagnostics:** `TORP0150` to `TORP0169` (reserved; `TORP0150`–`TORP0165` and `TORP0167`
-  assigned in this ADR, `TORP0166` temporary while slices remain, `TORP0168`–`TORP0169` held spare; none existed in the
+- **Diagnostics:** `TORP0150` to `TORP0169` (reserved; `TORP0150`–`TORP0165`, `TORP0167` and
+  `TORP0168` assigned in this ADR, `TORP0166` temporary while slices remain, `TORP0169` held spare; none existed in the
   repository at `72d3fbb`)
 - **Builds on:**
   [ADR-0001](0001-aot-member-access.md) (Native AOT member access),
@@ -494,9 +494,12 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     one provider type per filter, non-empty, without duplicates, value equality that ignores
     order) and `MappingCatalog.AddSubclass<TRoot, TSub>(DiscriminatorFilter)`, which hands it to
     `SubclassModel`. The filter lists the values of every concrete type in the subtree of `TSub`
-    and holds no column: the column is the root shape's `DiscriminatorOrdinal`. The parameterless
-    `AddSubclass<TRoot, TSub>()` is **temporary**: it stays only while the generator still emits
-    it, and is removed before the release, once the generator emits the filter.
+    and holds no column: the column is the root shape's `DiscriminatorOrdinal`.
+
+    Built in Slice 4: `TorporMappings.AddTo` passes the filter in every call, computed from the
+    laid-out hierarchy; an enum value goes through the storage converter that binds it. The
+    parameterless overload is removed. An abstract subclass with no concrete type below it has no
+    value to filter by and no row to read: it is not registered (`TORP0168`).
 
 #### 3.4 `IStatelessSession` writes, `UpdateMultiple` (`unnest`), and `InsertMultiple`
 
@@ -628,10 +631,14 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 
 ### 5. Polymorphic queries, criteria, and native SQL
 
-> **Until Slice 4:** a subclass query has no discriminator filter, so `Query<TSub>()` of any
-> subclass throws `NotSupportedException` naming the subtype. Query the root instead. On a
-> stateful session the refusal is `CompiledCatalog.QueryShapeOf<TEntity>`, which Slice 4 deletes;
-> a stateless session does not read subtypes yet.
+> **Built in Slice 4:** the discriminator predicate of `Query<TSub>()` (and `Count`, `Skip`,
+> `Take`, `OrderBy`, `SetLockMode`, `SetReadOnly`), `<SubStem>Columns` with
+> `IdentifierCriteria.RootEq`, and the check of `AddEntity<TSub>()` rows. A session factory keeps
+> the table and the filter of a mapped type in one object that every criteria of it refers to, so a
+> flat query allocates what it did. A stateless subtype query applies the same predicate.
+>
+> **Left to Slice 5:** `<SubStem>Associations`. A hierarchy cannot declare an association while
+> `TORP0166` stands, so there is nothing for the class to describe.
 
 - **`Query<TRoot>()`:** emits `SELECT <all shape columns> FROM payments` with no discriminator
   predicate (plus tenant predicate if scoped). Uses `<RootStem>Columns`.
@@ -712,7 +719,7 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 
 Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the highest code in
 `MappingDiagnostics.cs`; `TORP0140`–`TORP0144` are reserved by ADR-0033). Codes
-`TORP0168`–`TORP0169` stay spare for follow-up slices.
+`TORP0169` stays spare for follow-up slices.
 
 | Code | Severity | Trigger | Fix |
 |---|---|---|---|
@@ -734,6 +741,7 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
 | `TORP0165` | Error | Discriminator column uses enum storage that conflicts with ADR-0021 rules or combines `ConvertedBy` | Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone |
 | `TORP0166` | Error | **Temporary**, removed by Slices 5 and 7: a hierarchy type declares a reference or a collection, another mapping references or collects one, or a session context uses one | Keep associations out of the hierarchy and use `ISession` for its types |
 | `TORP0167` | Error | An abstract subclass with no concrete type below it maps columns, and no concrete type of the hierarchy has a column below the root: the runtime refuses such a shape | Map a concrete subclass below the abstract one, or remove its columns |
+| `TORP0168` | Warning | An abstract subclass has no concrete type below it: it is not registered by `TorporMappings.AddTo`, has no `<SubStem>Columns` and cannot be queried. A warning, because NHibernate accepts the mapping | Map a concrete subclass below it, or remove the mapping |
 
 ### 8. Implementation slices and verification gates
 

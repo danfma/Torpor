@@ -29,26 +29,33 @@ public abstract class TphCriteriaScenarios(ScenarioDatabase database)
 
         await using var session = factory.OpenSession(TenantScope.Global);
 
-        var laptops = session.Query<Laptop>().Where(Named<Laptop>(name));
-        var equipment = session.Query<Equipment>().Where(Named<Equipment>(name));
-        var servers = session.Query<Server>().Where(Named<Server>(name));
-        var everything = session.Query<Asset>().Where(Named<Asset>(name));
+        var laptops = session.Query<Laptop>().Where(LaptopColumns.Name.Eq(name));
+        var equipment = session.Query<Equipment>().Where(EquipmentColumns.Name.Eq(name));
+        var servers = session.Query<Server>().Where(ServerColumns.Name.Eq(name));
+        var everything = session.Query<Asset>().Where(AssetColumns.Name.Eq(name));
 
         await Assert.That(await Count(laptops, api)).IsEqualTo(3);
         await Assert.That(await Count(equipment, api)).IsEqualTo(4);
         await Assert.That(await Count(servers, api)).IsEqualTo(1);
         await Assert.That(await Count(everything, api)).IsEqualTo(5);
 
-        var read = await List(equipment.OrderBy(Cost<Equipment>().Asc()), api);
+        var read = await List(equipment.OrderBy(EquipmentColumns.Cost.Asc()), api);
 
         await Assert
             .That(string.Join(',', read.Select(asset => asset.GetType().Name).Order()))
             .IsEqualTo("Laptop,Laptop,RuggedLaptop,Server");
 
-        var page = await List(laptops.OrderBy(Cost<Laptop>().Asc()).Skip(1).Take(1), api);
+        var page = await List(laptops.OrderBy(LaptopColumns.Cost.Asc()).Skip(1).Take(1), api);
 
         await Assert.That(page.Count).IsEqualTo(1);
         await Assert.That(page[0]).IsAssignableTo<Laptop>();
+
+        // A column the subclass declares, next to one it inherits from each ancestor.
+        var one = laptops
+            .Where(LaptopColumns.Code.Eq(page[0].Code))
+            .Where(LaptopColumns.Serial.Like("SN-%"));
+
+        await Assert.That(await Count(one, api)).IsGreaterThanOrEqualTo(1);
     }
 
     [Test]
@@ -63,16 +70,24 @@ public abstract class TphCriteriaScenarios(ScenarioDatabase database)
         await using var session = factory.OpenSession(TenantScope.Global);
         await using var transaction = await session.BeginTransactionAsync();
 
-        var server = (await List(session.Query<Server>().Where(Named<Server>(name)), api))[0];
+        var server = (await List(session.Query<Server>().Where(ServerColumns.Name.Eq(name)), api))[
+            0
+        ];
         var locked = await List(
-            session.Query<Server>().Where(Named<Server>(name)).SetLockMode(LockMode.Upgrade),
+            session
+                .Query<Server>()
+                .Where(ServerColumns.Name.Eq(name))
+                .SetLockMode(LockMode.Upgrade),
             api
         );
 
         await Assert.That(ReferenceEquals(server, locked.Single())).IsTrue();
 
         var readOnly = await List(
-            session.Query<SoftwareLicense>().Where(Named<SoftwareLicense>(name)).SetReadOnly(true),
+            session
+                .Query<SoftwareLicense>()
+                .Where(SoftwareLicenseColumns.Name.Eq(name))
+                .SetReadOnly(true),
             api
         );
 
@@ -166,56 +181,14 @@ public abstract class TphCriteriaScenarios(ScenarioDatabase database)
 
         await using var session = factory.OpenStatelessSession(TenantScope.Global);
 
-        var laptops = session.Query<Laptop>().Where(Named<Laptop>(name));
+        var laptops = session.Query<Laptop>().Where(LaptopColumns.Name.Eq(name));
 
         await Assert.That(await laptops.CountAsync()).IsEqualTo(3);
         await Assert.That((await laptops.ListAsync()).Count).IsEqualTo(3);
     }
 
     private static SessionFactory Factory(NpgsqlDataSource dataSource) =>
-        SessionFactory.Create(NpgsqlProvider.Create(dataSource), static catalog =>
-        {
-            catalog.Add<AssetPersistence, Asset, Guid, AssetSnapshot>();
-            catalog.AddSubclass<Asset, Equipment>(
-                DiscriminatorFilter.Of("laptop", "rugged", "server")
-            );
-            catalog.AddSubclass<Asset, Laptop>(DiscriminatorFilter.Of("laptop", "rugged"));
-            catalog.AddSubclass<Asset, RuggedLaptop>(DiscriminatorFilter.Of("rugged"));
-            catalog.AddSubclass<Asset, Server>(DiscriminatorFilter.Of("server"));
-            catalog.AddSubclass<Asset, SoftwareLicense>(DiscriminatorFilter.Of("license"));
-            catalog.Add<WorkTicketPersistence, WorkTicket, Guid, WorkTicketSnapshot>();
-            catalog.AddSubclass<WorkTicket, EscalatedTicket>(
-                DiscriminatorFilter.NativeEnum("tph_gen.ticket_kind", "escalated")
-            );
-        });
-
-    private static Criterion<TEntity> Named<TEntity>(string name)
-        where TEntity : Asset =>
-        Column<TEntity, string>
-            .Generated(AssetPersistence.CriteriaShape, OrdinalOf("name"), static (value, sink) =>
-                sink.Add(value)
-            )
-            .Eq(name);
-
-    private static Column<TEntity, decimal> Cost<TEntity>()
-        where TEntity : Asset =>
-        Column<TEntity, decimal>.Generated(
-            AssetPersistence.CriteriaShape,
-            OrdinalOf("cost"),
-            static (value, sink) => sink.Add(value)
-        );
-
-    private static int OrdinalOf(string column)
-    {
-        var ordinal = 0;
-
-        while (AssetPersistence.CriteriaShape.ColumnAt(ordinal) != column)
-        {
-            ordinal++;
-        }
-
-        return ordinal;
-    }
+        SessionFactory.Create(NpgsqlProvider.Create(dataSource), TorporMappings.AddTo);
 
     private static async ValueTask<long> Count<TEntity>(ICriteria<TEntity> criteria, SessionApi api)
         where TEntity : class =>

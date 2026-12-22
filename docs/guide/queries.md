@@ -108,8 +108,20 @@ private ICriteria<Order> Drafts(OrderId[] ids) =>
 `SetLockMode` locks the rows a criteria returns ([concurrency](concurrency.md#pessimistic-locks)).
 
 In a table-per-hierarchy mapping ([ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md)),
-query the root: `Query<Payment>()` returns every type, filtered by the root's `<Entity>Columns`.
-Querying a subclass is not supported yet; `Query<CardPayment>()` throws `NotSupportedException`.
+`Query<Payment>()` returns every type, filtered by the root's `<Entity>Columns`.
+
+A query of a subclass returns that class and the classes mapped below it: `Query<CardPayment>()`
+adds a predicate on the discriminator, with the values as parameters. Its `<SubStem>Columns`,
+here `CardPaymentColumns`, holds the inherited columns as well as its own:
+
+```csharp
+var cards = session
+    .Query<CardPayment>()
+    .Where(CardPaymentColumns.Amount.Gt(100m))
+    .OrderBy(CardPaymentColumns.Last4.Asc());
+```
+
+A query of the root cannot filter on a column that only a subclass has: query the subclass.
 
 ## Repositories and signature queries
 

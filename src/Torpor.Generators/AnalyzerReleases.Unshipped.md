@@ -133,6 +133,7 @@ TORP0164 | Torpor.Mapping | Error | Repeated discriminator setting
 TORP0165 | Torpor.Mapping | Error | Invalid discriminator enum storage
 TORP0166 | Torpor.Mapping | Error | Hierarchy feature not supported yet
 TORP0167 | Torpor.Mapping | Error | Hierarchy columns that no concrete type stores
+TORP0168 | Torpor.Mapping | Warning | Abstract subclass with no concrete type below it
 TORP0190 | Torpor.Mapping | Error | Invalid element collection field
 TORP0191 | Torpor.Mapping | Error | Invalid element collection table
 TORP0192 | Torpor.Mapping | Error | Element collection table collides with another table

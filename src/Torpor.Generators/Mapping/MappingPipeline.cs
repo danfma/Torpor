@@ -294,8 +294,21 @@ internal static class MappingPipeline
 
             production.AddSource(
                 map.MappingMetadataName + ".Columns.g.cs",
-                ColumnsEmitter.Emit(map)
+                ColumnsEmitter.Emit(ColumnsTarget.Of(map))
             );
+
+            foreach (var subtype in map.Hierarchy?.Subtypes ?? [])
+            {
+                if (subtype.DiscriminatorLiterals.Count == 0)
+                {
+                    continue;
+                }
+
+                production.AddSource(
+                    subtype.Mapping.MappingMetadataName + ".Columns.g.cs",
+                    ColumnsEmitter.Emit(ColumnsTarget.Of(map, subtype))
+                );
+            }
 
             if (map.HasAssociations)
             {

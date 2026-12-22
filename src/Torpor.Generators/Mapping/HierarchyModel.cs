@@ -125,10 +125,28 @@ internal sealed record HierarchyModel(
                     subclass.EntityType,
                     subclass.IsAbstract,
                     EquatableArray.From(declared[subclass.EntityIdentity]),
-                    EquatableArray.From(members)
+                    EquatableArray.From(members),
+                    EquatableArray.From(ValuesBelow(subclass, chains)),
+                    new SubtypeMappingNames(
+                        subclass.Namespace,
+                        subclass.TypeStem,
+                        subclass.MappingMetadataName,
+                        subclass.MappingIsPublic && subclass.EntityIsPublic
+                    )
                 );
             })
             .ToList();
+
+    /// <summary>The discriminator values of the concrete types in the subtree of a subtype.</summary>
+    private static IEnumerable<string> ValuesBelow(
+        SubclassMap subtype,
+        IReadOnlyList<IReadOnlyList<SubclassMap>> chains
+    ) =>
+        chains
+            .Where(chain => chain.Any(node => node.EntityIdentity == subtype.EntityIdentity))
+            .Select(chain => chain[chain.Count - 1])
+            .Where(node => !node.IsAbstract && node.DiscriminatorValue is not null)
+            .Select(node => node.DiscriminatorValue!.LiteralExpression);
 
     /// <summary>
     /// The types with rows and their tags: a concrete root first, which is the one that names a
@@ -199,12 +217,31 @@ internal sealed record HierarchyModel(
 /// <param name="IsAbstract">Whether no row is of this type.</param>
 /// <param name="DeclaredMembers">The members the subtype declares itself.</param>
 /// <param name="Members">Every member of the subtype, inherited ones included, in ordinal order.</param>
+/// <param name="DiscriminatorLiterals">
+/// The values of the concrete types in its subtree, as C# writes them; none for an abstract class
+/// with nothing concrete below it.
+/// </param>
+/// <param name="Mapping">The names of its mapping.</param>
 internal sealed record HierarchySubtype(
     string EntityIdentity,
     string EntityType,
     bool IsAbstract,
     EquatableArray<HierarchyMember> DeclaredMembers,
-    EquatableArray<HierarchyMember> Members
+    EquatableArray<HierarchyMember> Members,
+    EquatableArray<string> DiscriminatorLiterals,
+    SubtypeMappingNames Mapping
+);
+
+/// <summary>What the code generated for one subtype is named after.</summary>
+/// <param name="Namespace">The namespace of its mapping.</param>
+/// <param name="TypeStem">The stem of its generated type names.</param>
+/// <param name="MappingMetadataName">The CLR metadata name of its mapping, which names its files.</param>
+/// <param name="IsPublic">Whether both the mapping and the class are public.</param>
+internal sealed record SubtypeMappingNames(
+    string? Namespace,
+    string TypeStem,
+    string MappingMetadataName,
+    bool IsPublic
 );
 
 /// <summary>A member of a type of a hierarchy at the shape ordinal of its first column.</summary>

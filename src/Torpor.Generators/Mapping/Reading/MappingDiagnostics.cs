@@ -872,6 +872,15 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor AbstractSubclassNeverRegistered = new(
+        "TORP0168",
+        "Abstract subclass with no concrete type below it",
+        "'{0}' is abstract and no concrete type below it is mapped, so it is not registered and cannot be queried",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor InvalidElementBagField = new(
         "TORP0190",
         "Invalid element collection field",

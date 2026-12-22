@@ -53,34 +53,6 @@ public sealed class TphTrackerAndIdentityTests
         await Assert.That(world.Texts.Count).IsEqualTo(1);
     }
 
-    [Test]
-    public async Task ASubclassQueryIsRefusedUntilItFiltersByDiscriminator()
-    {
-        var world = new PaymentWorld().WithWire(Guid.NewGuid(), 10m, "DE89");
-
-        using var session = world.Factory.OpenSession();
-
-        Func<Task>[] queries =
-        [
-            () => Task.FromResult(session.Query<CardPayment>().List()),
-            () => Task.FromResult(session.Query<CardPayment>().Count()),
-            async () => await session.Query<CardPayment>().ListAsync(),
-            async () => await session.Query<CardPayment>().CountAsync(),
-        ];
-
-        foreach (var query in queries)
-        {
-            var failure = await Assert.That(query).Throws<NotSupportedException>();
-
-            await Assert.That(failure!.Message).Contains(nameof(CardPayment));
-            await Assert
-                .That(failure.Message)
-                .Contains($"query its root '{typeof(Payment).FullName}' instead");
-        }
-
-        await Assert.That(world.Texts).IsEmpty();
-    }
-
     /// <summary>The limits of a stateless session the diagnostics guide lists.</summary>
     [Test]
     public async Task AStatelessSessionRefusesWhatItCannotDoWithAHierarchyYet()
@@ -89,7 +61,6 @@ public sealed class TphTrackerAndIdentityTests
 
         using var session = world.Factory.OpenStatelessSession();
 
-        await Assert.That(() => session.Query<CardPayment>()).Throws<NotSupportedException>();
         await Assert
             .That(() => session.Update<Payment>(new CardPayment(Guid.NewGuid(), 10m, "1111")))
             .Throws<NotSupportedException>();
@@ -739,9 +710,11 @@ public sealed class TphTrackerAndIdentityTests
         private static void Register(MappingCatalog catalog)
         {
             catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
-            catalog.AddSubclass<Payment, CardPayment>();
-            catalog.AddSubclass<Payment, CreditCardPayment>();
-            catalog.AddSubclass<Payment, WirePayment>();
+            catalog.AddSubclass<Payment, CardPayment>(
+                DiscriminatorFilter.Of("card", "credit_card")
+            );
+            catalog.AddSubclass<Payment, CreditCardPayment>(DiscriminatorFilter.Of("credit_card"));
+            catalog.AddSubclass<Payment, WirePayment>(DiscriminatorFilter.Of("wire"));
         }
 
         private int Affect(DbCommand command)
@@ -812,8 +785,8 @@ public sealed class TphTrackerAndIdentityTests
                     string,
                     ScopedVoucherSnapshot
                 >();
-                catalog.AddSubclass<ScopedVoucher, GiftVoucher>();
-                catalog.AddSubclass<ScopedVoucher, PromoVoucher>();
+                catalog.AddSubclass<ScopedVoucher, GiftVoucher>(DiscriminatorFilter.Of("gift"));
+                catalog.AddSubclass<ScopedVoucher, PromoVoucher>(DiscriminatorFilter.Of("promo"));
             });
         }
 

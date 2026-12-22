@@ -994,8 +994,6 @@ Temporary: it goes away as the features it names are implemented.
 
 Other limits of a hierarchy are not diagnostics, and fail when called:
 
-- a criteria query over a subclass, `Query<TSub>()`, throws `NotSupportedException` on either kind
-  of session: query the root (ADR-0034, Slice 4);
 - an update of a hierarchy on a stateless session throws `NotSupportedException` (ADR-0034,
   Slice 6);
 - `Get` of a subclass on a stateless session throws `InvalidOperationException` (ADR-0034,
@@ -1013,6 +1011,19 @@ runtime refuses at startup.
 
 **Fix.** Map a concrete subclass below the abstract one, or remove the columns of the abstract
 subclass.
+
+### TORP0168: Abstract subclass with no concrete type below it
+
+Warning, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+
+> `'{0}' is abstract and no concrete type below it is mapped, so it is not registered and cannot be queried`
+
+**Cause.** A `SubclassMapping<TSub>` maps an abstract class, and no concrete class below it is
+mapped. No row can be of it, so `TorporMappings.AddTo` does not register it, no `<SubStem>Columns`
+is generated, and `Query<TSub>()` throws the "not registered" error. The rest of the hierarchy
+works.
+
+**Fix.** Map a concrete subclass below it, or remove the mapping.
 
 ### TORP0190: Invalid element collection field
 

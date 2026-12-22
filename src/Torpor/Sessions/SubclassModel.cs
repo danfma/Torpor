@@ -7,15 +7,15 @@ using Torpor.Sessions.Tracking;
 namespace Torpor.Sessions;
 
 /// <summary>
-/// A registration recorded by <see cref="MappingCatalog.AddSubclass{TRoot, TSub}()"/> before the
+/// A registration recorded by <see cref="MappingCatalog.AddSubclass{TRoot, TSub}"/> before the
 /// root model is resolved during <see cref="CompiledCatalog.Compile"/>.
 /// </summary>
 internal sealed record SubclassEntry(
     int RootSlot,
     Type RootType,
     Type SubType,
-    DiscriminatorFilter? Discriminator,
-    Func<int, EntityModel, DiscriminatorFilter?, SubclassModel> Create
+    DiscriminatorFilter Discriminator,
+    Func<int, EntityModel, DiscriminatorFilter, SubclassModel> Create
 )
 {
     public string SubName => SubType.FullName ?? SubType.Name;
@@ -61,7 +61,7 @@ internal abstract class SubclassModel : EntityModel
         Type entityType,
         int rootSlot,
         EntityModel rootModel,
-        DiscriminatorFilter? discriminator
+        DiscriminatorFilter discriminator
     )
         : base(
             entityType,
@@ -82,11 +82,8 @@ internal abstract class SubclassModel : EntityModel
 
     public EntityModel RootModel { get; }
 
-    /// <summary>
-    /// The filter a select of this subclass's rows alone adds; <see langword="null"/> for a subclass
-    /// registered without one.
-    /// </summary>
-    public DiscriminatorFilter? DiscriminatorFilter { get; }
+    /// <summary>The filter a select of this subclass's rows alone adds.</summary>
+    public DiscriminatorFilter DiscriminatorFilter { get; }
 
     public override void Verify() { }
 
@@ -116,7 +113,7 @@ internal abstract class SubclassModel : EntityModel
 internal sealed class SubclassModel<TRoot, TSub>(
     int rootSlot,
     EntityModel rootModel,
-    DiscriminatorFilter? discriminator
+    DiscriminatorFilter discriminator
 ) : SubclassModel(typeof(TSub), rootSlot, rootModel, discriminator)
     where TRoot : class
     where TSub : class, TRoot
