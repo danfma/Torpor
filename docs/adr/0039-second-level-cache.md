@@ -1,6 +1,6 @@
 # ADR-0039: Second-level cache: deferred, with the rules any design must meet
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-22; owner accepted the deferral)
 - **Date:** 2026-12-22
 - **Issue:** [#100](https://github.com/danfma/torpor/issues/100)
 - **Diagnostics:** TORP0260 to TORP0269 stay reserved. None is assigned.
@@ -15,13 +15,14 @@
   updated 2026-12-03, and package `Microsoft.Extensions.Caching.Hybrid` 11.1.0. A throwaway probe on
   .NET 10 (see [Probe](#probe)). Nothing here is built, and nothing was run against PostgreSQL.
 
-## Decisions for the owner
+## Owner decisions (2026-12-22)
 
-| # | Question | Options | Recommendation and cost |
-|---|---|---|---|
-| 1 | Defer the second-level cache? | (a) defer; (b) approve a design now | **(a)**. Cost: users cache reference data themselves. (b) is not ready: the sketch below is not proven. |
-| 2 | What reopens it? | (a) a measurement from a real application; (b) any user request | **(a)**, with the numbers in [Trigger](#trigger). Cost: a user who asks must measure first. |
-| 3 | The README and the specification promise this cache. Correct them? | (a) yes, all five places in [The public promise](#the-public-promise); (b) keep them | **(a)**. Cost: a small documentation change in its own commit. |
+1. **The second-level cache is deferred.** Users cache reference data themselves.
+2. **Only a measurement from a real application reopens it,** with the numbers in [Trigger](#trigger).
+3. **The README and the specification stop promising it,** in the five places of
+   [The public promise](#the-public-promise).
+
+The owner accepted the deferral, **not** the [sketch](#sketch-not-accepted-not-proven).
 
 **Why defer.** No user asked for it (issue #100 says so). It saves one round trip for each read by
 primary key, and only for rows that never change. In exchange it adds ways to read stale data and,
