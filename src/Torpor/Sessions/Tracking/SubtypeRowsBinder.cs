@@ -1,4 +1,5 @@
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Sessions.Tracking;
@@ -8,9 +9,9 @@ namespace Torpor.Sessions.Tracking;
 /// values, then the tenant (ADR-0034, §4.2).
 /// </summary>
 internal sealed class SubtypeRowsBinder(DiscriminatorFilter filter, ITenantBinder tenant)
-    : ITenantBinder
+    : ICollectionScopeBinder
 {
-    public void BindTenant(ParameterSink sink)
+    public void BindScope(ParameterSink sink)
     {
         filter.Bind(sink);
         tenant.BindTenant(sink);

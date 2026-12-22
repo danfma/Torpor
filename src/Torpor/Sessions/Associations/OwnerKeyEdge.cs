@@ -30,9 +30,6 @@ internal sealed record OwnerKeyEdge(
     System.Type? Child = null
 )
 {
-    /// <summary>Whether <paramref name="entity"/> belongs to an owner of this collection.</summary>
-    public bool Owns(object entity) => Child is null || Child.IsInstanceOfType(entity);
-
     /// <summary>
     /// For each leaf of the owner's key, the parameter of the child's <c>INSERT</c> that writes its
     /// shared column, or -1 for a leaf the collection writes; <see langword="null"/> as
@@ -44,4 +41,7 @@ internal sealed record OwnerKeyEdge(
             : System.Array.ConvertAll(SharedOrdinals, ordinal =>
                 ordinal < 0 ? -1 : EntityStatementSyntax.InsertParameterOf(Shape, ordinal)
             );
+
+    /// <summary>Whether <paramref name="entity"/> belongs to an owner of this collection.</summary>
+    public bool Owns(object entity) => Child is null || Child.IsInstanceOfType(entity);
 }

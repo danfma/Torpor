@@ -8,6 +8,7 @@ using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries;
 using Torpor.Sessions.Writes;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -196,7 +197,8 @@ internal abstract partial class EntityTracker<TEntity>
         IEntityStaging,
         ICascadeMembers<TEntity>,
         IOwnerLinks<TEntity>,
-        ITenantBinder
+        ITenantBinder,
+        ICollectionScopeBinder
     where TEntity : class
 {
     protected EntityTracker(int flushRank)
@@ -207,6 +209,9 @@ internal abstract partial class EntityTracker<TEntity>
 
     /// <summary>Gets whether collection members require tenant ownership verification.</summary>
     public abstract bool RequiresMembershipVerification { get; }
+
+    /// <summary>Gets what binds the parameters after the key in a collection select of this type.</summary>
+    public virtual ICollectionScopeBinder CollectionScope => this;
 
     /// <summary>Gets the session's loaders of this entity type's associations.</summary>
     public abstract AssociationLoaders Loaders { get; }
@@ -219,11 +224,7 @@ internal abstract partial class EntityTracker<TEntity>
     /// <summary>Binds this session's mandatory ownership parameter, if mapped.</summary>
     public abstract void BindTenant(ParameterSink sink);
 
-    /// <summary>
-    /// Gets the binder of the parameters that follow the key in a collection select of this type:
-    /// the tenant, preceded by the discriminator values for a table-per-hierarchy subtype.
-    /// </summary>
-    public virtual ITenantBinder CollectionBinder => this;
+    void ICollectionScopeBinder.BindScope(ParameterSink sink) => BindTenant(sink);
 
     /// <summary>
     /// Finds the entry of an instance as a lock sees it (ADR-0020, Decision 4): by its identifier,
@@ -1430,7 +1431,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     private InvalidOperationException UnownedChild(int index, OwnerKeyEdge edge) =>
         new(
-            $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}' is a child of the collection {edge.Owner}.{edge.Collection}, which owns its NOT NULL key {edge.Columns}, but it is in no {edge.Owner}'s collection: add it to its owner's collection."
+            $"'{_entries.EntityAt(index).GetType().Name}' with identifier '{_entries.IdAt(index)}' is a child of the collection {edge.Owner}.{edge.Collection}, which owns its key {edge.Columns}, but it is in no {edge.Owner}'s collection: add it to its owner's collection."
         );
 
     private bool TryFindTracked(TEntity entity, out int index) =>
@@ -1868,7 +1869,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     {
         if (_statements.OwnerKey is not { } edge || !edge.Owns(entity))
         {
-            return writer.Insert(entity, new ParameterSink(parameters, binder));
+            return writer.Insert(
+                entity,
+                new ParameterSink(parameters, binder),
+                withOwnerKey: false
+            );
         }
 
         if (edge.SharedOrdinals is null)

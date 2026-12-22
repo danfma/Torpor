@@ -10,7 +10,7 @@ namespace Torpor.Sessions;
 /// Every value is bound as a parameter. Immutable; two filters are equal when they hold the same
 /// values of the same provider type, in any order.
 /// </summary>
-public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>
+public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>, IRowRestriction
 {
     private readonly DiscriminatorValues _values;
 
@@ -75,6 +75,9 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>
     /// <inheritdoc />
     public override int GetHashCode() => _values.Hash();
 
+    /// <summary>Gets the number of parameters <see cref="Bind"/> appends.</summary>
+    internal int ParameterCount => _values.Count;
+
     /// <summary>
     /// The predicate on <paramref name="column"/>: an equality for one value, a membership test for
     /// several, with one parameter per value from <paramref name="firstParameter"/> on.
@@ -96,9 +99,11 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>
         return InPredicate.Of(column, parameters);
     }
 
-    /// <summary>Gets the number of parameters <see cref="Bind"/> appends.</summary>
-    internal int ParameterCount => _values.Count;
-
     /// <summary>Appends the values, in the order <see cref="Predicate"/> numbers them.</summary>
     internal void Bind(ParameterSink sink) => _values.Bind(sink);
+
+    int IRowRestriction.ParameterCount => ParameterCount;
+
+    SqlExpression IRowRestriction.Predicate(ColumnReference column, int firstParameter) =>
+        Predicate(column, firstParameter);
 }

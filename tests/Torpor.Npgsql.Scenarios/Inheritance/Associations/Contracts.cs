@@ -14,7 +14,25 @@ namespace Torpor.Npgsql.Scenarios.Inheritance.Associations;
 
 // A tenant-scoped hierarchy (Contract: Lease, Loan) with composite keys (ADR-0034, Slice 5).
 
-internal readonly record struct ContractId(string Region, int Number);
+internal readonly record struct ContractId
+{
+    private ContractId(string region, int number)
+    {
+        Region = region;
+        Number = number;
+    }
+
+    public string Region { get; }
+
+    public int Number { get; }
+
+    public static ContractId From(string region, int number)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(region);
+
+        return new ContractId(region, number);
+    }
+}
 
 internal abstract class Contract(ContractId id) : IVersionedRow<ContractId>, IIdentified<ContractId>
 {
@@ -25,12 +43,14 @@ internal abstract class Contract(ContractId id) : IVersionedRow<ContractId>, IId
     public Guid TenantId { get; set; }
 }
 
-internal sealed class Lease(ContractId id) : Contract(id)
+internal class Lease(ContractId id) : Contract(id)
 {
     public string PortfolioRegion { get; set; } = "";
 
     public int PortfolioNumber { get; set; }
 }
+
+internal sealed class Sublease(ContractId id) : Lease(id);
 
 internal sealed class Loan(ContractId id) : Contract(id)
 {
@@ -100,7 +120,8 @@ internal static class ContractSchema
             ContractId,
             TableSnapshot
         >();
-        catalog.AddSubclass<Contract, Lease>(DiscriminatorFilter.Of("lease"));
+        catalog.AddSubclass<Contract, Lease>(DiscriminatorFilter.Of("lease", "sublease"));
+        catalog.AddSubclass<Contract, Sublease>(DiscriminatorFilter.Of("sublease"));
         catalog.AddSubclass<Contract, Loan>(DiscriminatorFilter.Of("loan"));
         catalog.Add<
             TablePersistence<Portfolio, ContractId, PortfolioMap>,
@@ -113,7 +134,7 @@ internal static class ContractSchema
 
     public static ContractId ReadKey<TColumns>(DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap =>
-        new(reader.GetString(columns[0]), reader.GetInt32(columns[1]));
+        ContractId.From(reader.GetString(columns[0]), reader.GetInt32(columns[1]));
 
     public static void BindKey(ContractId id, ParameterSink sink)
     {
@@ -203,9 +224,9 @@ internal sealed class ContractMap : ITableMap<Contract, ContractId>
             ),
         ]);
 
-    public static Type[] ConcreteTypes { get; } = [typeof(Lease), typeof(Loan)];
+    public static Type[] ConcreteTypes { get; } = [typeof(Lease), typeof(Loan), typeof(Sublease)];
 
-    public static string[] Kinds { get; } = ["lease", "loan"];
+    public static string[] Kinds { get; } = ["lease", "loan", "sublease"];
 
     public static ContractId ReadId<TColumns>(DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap => ContractSchema.ReadKey(reader, columns);
@@ -214,7 +235,12 @@ internal sealed class ContractMap : ITableMap<Contract, ContractId>
         ContractSchema.BindKey(id, sink);
 
     public static Contract Create(int typeTag, ContractId id) =>
-        typeTag == 0 ? new Lease(id) : new Loan(id);
+        typeTag switch
+        {
+            0 => new Lease(id),
+            1 => new Loan(id),
+            _ => new Sublease(id),
+        };
 
     public static Guid TenantOf(Contract entity) => entity.TenantId;
 
@@ -286,7 +312,7 @@ internal sealed class PortfolioMap : ITableMap<Portfolio, ContractId>
             ref entity.LeasesField,
             entity.Id,
             static lease => new BackReference<ContractId>(
-                new ContractId(lease.PortfolioRegion, lease.PortfolioNumber)
+                ContractId.From(lease.PortfolioRegion, lease.PortfolioNumber)
             )
         );
 }
@@ -392,6 +418,6 @@ internal sealed class NoteMap : ITableMap<Note, ContractId>
         TableColumns.Value<Note, Note, int>(
             name,
             note => key(note).Number,
-            (note, number) => set(note, new ContractId(note.PendingRegion, number))
+            (note, number) => set(note, ContractId.From(note.PendingRegion, number))
         );
 }

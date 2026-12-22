@@ -16,8 +16,8 @@ public sealed class DiscriminatorFilterTests
     [Test]
     public async Task EveryFactoryRefusesAnEmptyOrDuplicatedList()
     {
-        Action[] refused =
-        [
+        var refused = new Action[]
+        {
             static () => DiscriminatorFilter.Of(Array.Empty<string>()),
             static () => DiscriminatorFilter.Of(Array.Empty<int>()),
             static () => DiscriminatorFilter.Of("card", "card"),
@@ -28,7 +28,7 @@ public sealed class DiscriminatorFilterTests
             static () => DiscriminatorFilter.Of("card", null!),
             static () => DiscriminatorFilter.NativeEnum(" ", "card"),
             static () => DiscriminatorFilter.NativeEnum("billing.kind"),
-        ];
+        };
 
         foreach (var factory in refused)
         {

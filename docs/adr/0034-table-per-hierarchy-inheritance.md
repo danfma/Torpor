@@ -623,6 +623,9 @@ it differs from the text above as follows:
 - The session factory refuses an association declared by a subtype that is not registered with
   `AddSubclass`, and an `Association` descriptor whose entity type does not have the member.
 - `ExpectedTables` needed no change: tables are keyed by name, and a subtype shares the root shape.
+- One back-reference is refused only when one member type includes the other (root and subtype, or
+  a subtype and its own subtype). Sibling subtype collections may share it: their discriminator
+  values are disjoint.
 - A `OneToMany<TSub>` is refused when the factory is created unless `TSub` was registered with a
   `DiscriminatorFilter`. Its select binds the owner key, the discriminator values, then the tenant.
 - Members outside `edge.Child`'s subtree are inserted by a statement without the owner key columns;
@@ -632,7 +635,8 @@ it differs from the text above as follows:
 - An evicted or deleted entity is removed from the unloaded collections of each of its base types,
   matched by its runtime type rather than by the tracker that reports it.
 
-Not built here: the generator emit (Slice 5's other half, with `TORP0037` and `TORP0159`) and the
+Not built here: the discriminator parameters of a stateless `Fetch` of a `OneToMany<TSub>`, which
+`StatelessCollectionSource` must bind once `IStatelessSession` reads a subtype (Slice 6); the generator emit (Slice 5's other half, with `TORP0037` and `TORP0159`) and the
 per-`TypeTag` `StatelessWritesOfEntity.RefuseInsert` (Slice 6).
 
 ### 5. Polymorphic queries, criteria, and native SQL

@@ -21,8 +21,8 @@ internal static class FlushRanks
     /// <param name="roots">The hierarchies; a subtype ranks as its root (ADR-0034, §4.2).</param>
     /// <returns>The rank of each slot.</returns>
     /// <exception cref="InvalidOperationException">A reference names an unregistered entity, or the references form a cycle.</exception>
-    public static int[] Of(ReadOnlySpan<EntityModel?> models, HierarchyRoots? roots = null) =>
-        new Walk(models, roots ?? HierarchyRoots.None).RankAll();
+    public static int[] Of(ReadOnlySpan<EntityModel?> models, HierarchyRoots roots) =>
+        new Walk(models, roots).RankAll();
 
     /// <summary>One depth-first walk over the references: the models, the slot of each type and what is ranked so far.</summary>
     private sealed class Walk

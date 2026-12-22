@@ -218,6 +218,7 @@ internal sealed class VehicleMap : ITableMap<Vehicle, Guid>
                 loaders.Collection<Trip>(0),
                 origin
             );
+
             CollectionAttachment.AttachElement(
                 ref car.FeaturesField,
                 car,
@@ -236,6 +237,7 @@ internal sealed class VehicleMap : ITableMap<Vehicle, Guid>
             cascade.Visit(0, ref car.TripsField, car.Id, static trip =>
                 trip.CarId is { } owner ? new BackReference<Guid>(owner) : default
             );
+
             cascade.VisitElement(1, ref car.FeaturesField, car.Id);
         }
     }
@@ -334,6 +336,7 @@ internal sealed class GarageMap : ITableMap<Garage, Guid>
             loaders.Collection<Vehicle>(0),
             origin
         );
+
         CollectionAttachment.Attach(
             ref entity.ShowroomField,
             entity,
@@ -347,6 +350,7 @@ internal sealed class GarageMap : ITableMap<Garage, Guid>
         cascade.Visit(0, ref entity.VehiclesField, entity.Id, static vehicle =>
             vehicle.GarageId is { } owner ? new BackReference<Guid>(owner) : default
         );
+
         cascade.Visit(1, ref entity.ShowroomField, entity.Id, static car =>
             car.Showroom.HasValue ? new BackReference<Guid>(car.Showroom.Key) : default
         );

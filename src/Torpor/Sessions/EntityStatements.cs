@@ -192,18 +192,11 @@ internal sealed class EntityStatements
     }
 
     /// <summary>
-    /// Gets the <c>INSERT</c> of <paramref name="entity"/>: <see cref="InsertFor(byte)"/>, without
-    /// the owner key columns when the entity is a sibling of a key-owning collection's member.
+    /// Gets <see cref="InsertFor(byte)"/>, without the owner key columns for a sibling of a
+    /// key-owning collection's member.
     /// </summary>
-    public string InsertFor(byte typeTag, object entity)
-    {
-        if (OwnerKey is { } ownerKey && !ownerKey.Owns(entity))
-        {
-            return SlotAt(typeTag).UnownedInsert!;
-        }
-
-        return InsertFor(typeTag);
-    }
+    public string InsertFor(byte typeTag, bool withOwnerKey) =>
+        !withOwnerKey && OwnerKey is not null ? SlotAt(typeTag).UnownedInsert! : InsertFor(typeTag);
 
     /// <summary>Gets the updatable columns for <paramref name="typeTag"/> (ADR-0034, §3.3).</summary>
     public ColumnSet UpdatableColumnsFor(byte typeTag)

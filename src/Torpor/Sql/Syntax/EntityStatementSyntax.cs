@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Torpor.Sessions;
 
 namespace Torpor.Sql.Syntax;
 
@@ -100,7 +99,7 @@ internal sealed class EntityStatementSyntax
     /// <see cref="SelectByColumns(KeyColumns)"/> narrowed to one table-per-hierarchy subtype: the
     /// parameters are the key, the discriminator values, then the tenant (ADR-0034, §4.2).
     /// </summary>
-    internal SelectStatement SelectByColumns(KeyColumns columns, DiscriminatorFilter? filter) =>
+    internal SelectStatement SelectByColumns(KeyColumns columns, IRowRestriction? filter) =>
         SelectStatement.From(
             _shape.Table,
             _columns,
@@ -128,7 +127,7 @@ internal sealed class EntityStatementSyntax
     internal SelectStatement SelectByColumnsIn(
         KeyColumns columns,
         DatabaseTypeName?[]? valueTypes,
-        DiscriminatorFilter? filter = null
+        IRowRestriction? filter = null
     ) =>
         SelectStatement.From(
             _shape.Table,
@@ -545,11 +544,7 @@ internal sealed class EntityStatementSyntax
         return Conjunction.Of(terms);
     }
 
-    private SqlExpression Scoped(
-        SqlExpression condition,
-        int parameter,
-        DiscriminatorFilter? filter
-    ) =>
+    private SqlExpression Scoped(SqlExpression condition, int parameter, IRowRestriction? filter) =>
         filter is null
             ? WithTenant(condition, parameter)
             : WithTenant(

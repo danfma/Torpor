@@ -150,7 +150,7 @@ public abstract partial class TphAssociationScenarios(ScenarioDatabase database)
     public async Task ASubtypeCollectionLoadsInABatchAndThroughFetch(SessionApi api)
     {
         var factory = await FactoryAsync();
-        Guid[] garageIds = [Guid.NewGuid(), Guid.NewGuid()];
+        var garageIds = new[] { Guid.NewGuid(), Guid.NewGuid() };
 
         await using (var seed = factory.OpenSession())
         {

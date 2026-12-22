@@ -2,6 +2,7 @@ using System;
 using System.Data.Common;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
@@ -16,7 +17,8 @@ namespace Torpor.Sessions.Stateless;
 /// <typeparam name="TEntity">The mapped entity.</typeparam>
 internal abstract class UntrackedEntities<TEntity>(AssociationLoaders loaders)
     : UntrackedEntities,
-        ITenantBinder
+        ITenantBinder,
+        ICollectionScopeBinder
     where TEntity : class
 {
     /// <summary>Gets the stateless collection loaders attached to every hydrated instance.</summary>
@@ -30,6 +32,8 @@ internal abstract class UntrackedEntities<TEntity>(AssociationLoaders loaders)
 
     /// <inheritdoc />
     public abstract void BindTenant(ParameterSink sink);
+
+    void ICollectionScopeBinder.BindScope(ParameterSink sink) => BindTenant(sink);
 
     /// <summary>Prepares <c>SELECT</c> (with optional row lock) for <c>Refresh</c> by the entity's identifier.</summary>
     public abstract void PrepareRefresh(

@@ -101,8 +101,9 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
     /// </summary>
     /// <param name="entity">The entity.</param>
     /// <param name="sink">The parameters of the command, or of one command of a batch.</param>
+    /// <param name="withOwnerKey">Whether the caller appends an owner key.</param>
     /// <returns>The statement.</returns>
-    public string Insert(TEntity entity, ParameterSink sink)
+    public string Insert(TEntity entity, ParameterSink sink, bool withOwnerKey = true)
     {
         if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
         {
@@ -110,7 +111,7 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
 
             TPersistence.BindInsertFor(typeTag, entity, sink);
 
-            return _statements.InsertFor(typeTag, entity);
+            return _statements.InsertFor(typeTag, withOwnerKey);
         }
 
         TPersistence.BindInsert(entity, sink);

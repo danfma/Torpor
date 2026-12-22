@@ -109,10 +109,13 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
     public void RemoveEvicted<TEntity>(TEntity entity)
         where TEntity : class
     {
-        // Removing a bucket does not invalidate the enumeration of a dictionary; nothing adds here.
-        foreach (var (childType, bucket) in _byChildType)
+        for (
+            var childType = entity.GetType();
+            childType is not null;
+            childType = childType.BaseType
+        )
         {
-            if (childType.IsInstanceOfType(entity))
+            if (_byChildType.TryGetValue(childType, out var bucket))
             {
                 RemoveFromBags(childType, bucket, entity);
             }

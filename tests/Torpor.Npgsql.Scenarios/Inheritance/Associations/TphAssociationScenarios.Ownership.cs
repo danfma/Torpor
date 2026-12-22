@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Torpor.Sessions.Associations;
 using Torpor.Testing.Sessions;
 
 namespace Torpor.Npgsql.Scenarios.Inheritance.Associations;
@@ -153,5 +154,41 @@ public abstract partial class TphAssociationScenarios
         await session.Flush(api);
 
         await Assert.That(await session.Get<Vehicle, Guid>(api, truckId)).IsNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANewKeyOwnedMemberInNoOwnersCollectionIsRefused(SessionApi api)
+    {
+        var factory = await FactoryAsync();
+
+        await using var session = factory.OpenSession();
+
+        session.Add(new Trailer(Guid.NewGuid()) { Plate = "O" });
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Trailer");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ADescriptorOfASubtypeMemberTypedByTheRootIsRefused(SessionApi api)
+    {
+        var factory = await FactoryAsync();
+
+        await using var session = factory.OpenSession();
+
+        var vehicle = new Truck(Guid.NewGuid()) { Plate = "D" };
+        var rootTrips = OneToManyAssociation<Vehicle, Trip>.Generated(VehicleMap.Shape, 0, "Trips");
+
+        session.Add(vehicle);
+
+        await Assert
+            .That(async () => await session.Initialize(api, (Vehicle)vehicle, rootTrips))
+            .Throws<ArgumentException>();
     }
 }

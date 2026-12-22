@@ -69,7 +69,7 @@ public abstract partial class TphAssociationScenarios
         var factory = await ContractFactoryAsync();
         var tenant = Guid.NewGuid();
         var other = Guid.NewGuid();
-        ContractId[] portfolios = [NewKey(), NewKey()];
+        var portfolios = new[] { NewKey(), NewKey() };
         var leases = new[] { NewKey(), NewKey() };
 
         await using (var seed = factory.OpenSession(TenantIdentifier.From(tenant)))
@@ -94,6 +94,11 @@ public abstract partial class TphAssociationScenarios
         // A sibling, and another tenant's lease, that carry the first portfolio's key.
         await InsertContractAsync(NewKey(), tenant, "loan", portfolios[0]);
         await InsertContractAsync(NewKey(), other, "lease", portfolios[0]);
+        await InsertContractAsync(NewKey(), other, "sublease", portfolios[0]);
+
+        var sublease = NewKey();
+
+        await InsertContractAsync(sublease, tenant, "sublease", portfolios[1]);
 
         await using (var single = factory.OpenSession(TenantIdentifier.From(tenant)))
         {
@@ -112,7 +117,9 @@ public abstract partial class TphAssociationScenarios
         await batched.Initialize(api, [one, two], PortfolioLeases);
 
         await Assert.That(one.Leases.Single().Id).IsEqualTo(leases[0]);
-        await Assert.That(two.Leases.Single().Id).IsEqualTo(leases[1]);
+        await Assert
+            .That(string.Join(' ', two.Leases.Select(lease => lease.Id.Region).Order()))
+            .IsEqualTo(string.Join(' ', new[] { leases[1].Region, sublease.Region }.Order()));
     }
 
     [Test]
@@ -161,7 +168,7 @@ public abstract partial class TphAssociationScenarios
         return SessionFactory.Create(NpgsqlProvider.Create(gate.Arrays), ContractSchema.Register);
     }
 
-    private static ContractId NewKey() => new(Guid.NewGuid().ToString("N"), 1);
+    private static ContractId NewKey() => ContractId.From(Guid.NewGuid().ToString("N"), 1);
 
     private Task InsertContractAsync(
         ContractId id,

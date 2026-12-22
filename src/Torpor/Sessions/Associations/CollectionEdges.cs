@@ -23,10 +23,8 @@ internal static class CollectionEdges
     /// <param name="roots">The hierarchies; a subtype's rows and references are its root's (ADR-0034, §4.2).</param>
     /// <returns>For each slot, the selection of each of its collection edges, in declaration order, and the key-owning collection (ADR-0019) its type is the child of, if any.</returns>
     /// <exception cref="InvalidOperationException">An edge names an unregistered child, a column the child lacks, or a child that does not reference the owner.</exception>
-    public static ResolvedEdges Of(ReadOnlySpan<EntityModel?> models, HierarchyRoots? roots = null)
+    public static ResolvedEdges Of(ReadOnlySpan<EntityModel?> models, HierarchyRoots roots)
     {
-        roots ??= HierarchyRoots.None;
-
         var byType = new Dictionary<Type, EntityModel>();
         var ownerKeys = new Dictionary<Type, OwnerKeyEdge>();
 
@@ -93,7 +91,7 @@ internal static class CollectionEdges
                     throw Fail(
                         owner,
                         edge,
-                        $"'{first.Owner.EntityName}' already owns the key of '{edge.Child.Name}' through its collection '{first.Edge.Collection}', and a child has one key-owning collection"
+                        $"'{first.Owner.EntityName}' already owns the key of '{first.Edge.Child.Name}' through its collection '{first.Edge.Collection}', and a child, or a hierarchy, has one key-owning collection"
                     );
                 }
             }
@@ -109,7 +107,7 @@ internal static class CollectionEdges
     {
         var edges = owner.Associations.OneToMany;
         var selections = new ChildSelection[edges.Length];
-        var backReferences = new Dictionary<(Type Child, KeyColumns Key), string>();
+        var backReferences = new List<BackReferenceClaim>();
 
         for (var index = 0; index < edges.Length; index++)
         {
@@ -131,6 +129,7 @@ internal static class CollectionEdges
                 {
                     Filter = filter,
                 };
+
                 RequireNewBackReference(backReferences, owner, edge, child);
 
                 continue;
@@ -165,21 +164,33 @@ internal static class CollectionEdges
         return selections;
     }
 
+    // Two collections hold the same rows only when one member type includes the other: sibling
+    // subtypes of a table-per-hierarchy are told apart by their discriminator (ADR-0034, §4.2).
     private static void RequireNewBackReference(
-        Dictionary<(Type Child, KeyColumns Key), string> backReferences,
+        List<BackReferenceClaim> backReferences,
         EntityModel owner,
         OneToManyEdge edge,
         EntityModel child
     )
     {
-        if (!backReferences.TryAdd((child.EntityType, edge.ForeignKey), edge.Collection))
+        foreach (var claim in backReferences)
         {
-            throw Fail(
-                owner,
-                edge,
-                $"the collection '{backReferences[(child.EntityType, edge.ForeignKey)]}' already loads '{child.EntityName}' by the column(s) {edge.ForeignKey}, so both would hold the same rows"
-            );
+            if (
+                claim.Key.Equals(edge.ForeignKey)
+                && (
+                    claim.Child.IsAssignableTo(edge.Child) || edge.Child.IsAssignableTo(claim.Child)
+                )
+            )
+            {
+                throw Fail(
+                    owner,
+                    edge,
+                    $"the collection '{claim.Collection}' already loads '{child.EntityName}' by the column(s) {edge.ForeignKey}, so both would hold the same rows"
+                );
+            }
         }
+
+        backReferences.Add(new BackReferenceClaim(edge.Child, edge.ForeignKey, edge.Collection));
     }
 
     /// <summary>The selection of a key-owning edge: the child's shape with the key column, which is no column of the child and which no reference of the child to the owner may write too.</summary>
@@ -222,7 +233,7 @@ internal static class CollectionEdges
             edge.Collection,
             child.Shape.WithOwnerKey(owned),
             shared,
-            edge.Child
+            edge.Child == child.EntityType ? null : edge.Child
         );
 
         ownerKeys[child.EntityType] = key;
@@ -418,4 +429,10 @@ internal static class CollectionEdges
         string reason
     ) =>
         new($"The collection '{edge.Collection}' of '{owner.EntityName}' is not usable: {reason}.");
+
+    private readonly record struct BackReferenceClaim(
+        Type Child,
+        KeyColumns Key,
+        string Collection
+    );
 }

@@ -64,6 +64,18 @@ public abstract partial class TphAssociationScenarios
             .WithMessageContaining("one key-owning collection");
     }
 
+    [Test]
+    public async Task SiblingSubtypeCollectionsMayShareABackReference()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog => RegisterFleet<SiblingKeyMap>(catalog, filtered: true))
+            )
+            .ThrowsNothing();
+    }
+
     private static void RegisterSecondKeyOwner(MappingCatalog catalog)
     {
         RegisterFleet<GarageMap>(catalog, filtered: true);

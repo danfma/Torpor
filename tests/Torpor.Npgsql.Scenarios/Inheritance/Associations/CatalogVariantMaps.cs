@@ -12,7 +12,7 @@ using Torpor.Testing.Kernel;
 
 namespace Torpor.Npgsql.Scenarios.Inheritance.Associations;
 
-// Mappings over the fleet hierarchy that no session factory accepts.
+// Other mappings over the fleet hierarchy, to probe what a session factory accepts.
 
 internal sealed class Yard(Guid id) : IVersionedRow<Guid>
 {
@@ -50,6 +50,46 @@ internal sealed class SharedKeyMap : ITableMap<Garage, Guid>
                     "All",
                     BatchSize.From(10),
                     CollectionFieldReader.For<Garage, Vehicle>(static _ => [])
+                ),
+                new OneToManyEdge(
+                    typeof(Car),
+                    "garage_id",
+                    Cascade.None,
+                    "Cars",
+                    BatchSize.From(10),
+                    CollectionFieldReader.For<Garage, Car>(static _ => [])
+                ),
+            ]
+        );
+
+    public static Type[] ConcreteTypes { get; } = [typeof(Garage)];
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => FleetSchema.GuidId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => sink.Add(id);
+
+    public static Garage Create(int typeTag, Guid id) => new(id);
+}
+
+/// <summary>Two sibling subtype collections over one back-reference, which is accepted.</summary>
+internal sealed class SiblingKeyMap : ITableMap<Garage, Guid>
+{
+    public static EntityShape Shape => GarageMap.Shape;
+
+    public static TableColumn<Garage>?[] Columns { get; } = [null, null];
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            [],
+            [
+                new OneToManyEdge(
+                    typeof(Truck),
+                    "garage_id",
+                    Cascade.None,
+                    "Trucks",
+                    BatchSize.From(10),
+                    CollectionFieldReader.For<Garage, Truck>(static _ => [])
                 ),
                 new OneToManyEdge(
                     typeof(Car),
