@@ -65,6 +65,12 @@ internal sealed record EntityMap(
             ? Members
             : Members.Concat(Hierarchy.SubtypeMembers.Select(member => member.Member));
 
+    /// <summary>Every element collection the persistence loads: the root's, then those of its subtypes.</summary>
+    public IEnumerable<ElementBagMap> AllElementCollections =>
+        Hierarchy is null
+            ? ElementCollections
+            : Hierarchy.ElementCollections.Select(element => element.Bag);
+
     /// <summary>
     /// The columns of the shape in shape order: those of <see cref="Columns"/> alone for a flat
     /// mapping, followed by the discriminator and the subtypes' columns for a hierarchy.
@@ -173,7 +179,8 @@ internal sealed record EntityMap(
                     member.Reference.IsNullable ? member.FieldType : member.Reference.IdType,
                     member.Reference.Facts,
                     member.Reference.TargetDisplay,
-                    member.Reference.IdDisplay
+                    member.Reference.IdDisplay,
+                    member.DeclaringType
                 ))
             ),
             Tenant is not null,
@@ -249,7 +256,7 @@ internal sealed record EntityMap(
     /// </summary>
     public IEnumerable<ValueConversionEntry> ValueConversions =>
         ShapeColumns
-            .Concat(ElementCollections.SelectMany(bag => bag.ElementColumns))
+            .Concat(AllElementCollections.SelectMany(bag => bag.ElementColumns))
             .Select(column => column.Conversion)
             .OfType<ColumnConversion>()
             .Where(conversion => conversion.Registration != DomainRegistration.None)
@@ -264,7 +271,7 @@ internal sealed record EntityMap(
     /// <summary>The distinct enum storages of this mapping's columns, each of which has a generated converter.</summary>
     public IEnumerable<EnumStorage> EnumStorages =>
         ShapeColumns
-            .Concat(ElementCollections.SelectMany(bag => bag.ElementColumns))
+            .Concat(AllElementCollections.SelectMany(bag => bag.ElementColumns))
             .Select(column => column.Conversion)
             .OfType<EnumConversion>()
             .Select(c => c.Storage)
@@ -281,7 +288,7 @@ internal sealed record EntityMap(
                 column.Conversion?.RegistrationStatements(Table, column.ColumnName) ?? []
             )
             .Concat(
-                ElementCollections.SelectMany(bag =>
+                AllElementCollections.SelectMany(bag =>
                     bag.ElementColumns.SelectMany(column =>
                         column.Conversion?.RegistrationStatements(bag.Table, column.ColumnName)
                         ?? []
@@ -296,7 +303,7 @@ internal sealed record EntityMap(
             .Where(member => member.IsComponent && !member.IsProviderType)
             .Select(member => member.FieldType)
             .Concat(
-                ElementCollections
+                AllElementCollections
                     .Where(bag => bag.IsComponent && !bag.ElementIsProviderType)
                     .Select(bag => bag.ElementType)
             )
@@ -499,7 +506,8 @@ internal sealed record ReferenceMap(
     string? TargetPersistence = null,
     EquatableArray<string> KeyColumns = default,
     EquatableArray<string> SharedColumns = default,
-    EquatableArray<ReferenceLeaf> Leaves = default
+    EquatableArray<ReferenceLeaf> Leaves = default,
+    bool TargetIsHierarchyType = false
 )
 {
     /// <summary>Whether the reference names several foreign key columns, one per leaf of a composite key (ADR-0026).</summary>
@@ -580,7 +588,8 @@ internal sealed record BackReferenceTarget(
     string KeyFieldType,
     ReferenceFacts? Facts,
     string TargetDisplay,
-    string IdDisplay
+    string IdDisplay,
+    string? DeclaringType = null
 );
 
 /// <summary>
@@ -606,7 +615,8 @@ internal sealed record CollectionMap(
     string? BackReferenceKeyType = null,
     bool ChildIsPublic = true,
     EquatableArray<string> KeyColumns = default,
-    bool OptimisticLock = true
+    bool OptimisticLock = true,
+    string? InverseDeclaringType = null
 )
 {
     /// <summary>Whether the collection owns the key columns (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>

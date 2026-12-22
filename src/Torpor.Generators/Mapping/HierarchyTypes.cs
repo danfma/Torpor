@@ -111,7 +111,8 @@ internal sealed record SubclassMap(
     bool MappingIsPublic,
     EquatableArray<OrphanDeletingCollection> OrphanDeletingCollections = default,
     string? ParentEntityIdentity = null,
-    HierarchyRoot? Root = null
+    HierarchyRoot? Root = null,
+    EquatableArray<ElementBagMap> ElementCollections = default
 )
 {
     public string CriteriaType => GeneratedCodeNames.CriteriaTypeOf(TypeStem);
@@ -168,20 +169,24 @@ internal sealed record SubclassMap(
                 root.IdAccessor,
                 root.HierarchyReferences,
                 EquatableArray.From(
-                    References.Select(member => new BackReferenceTarget(
-                        member.FieldName,
-                        member.Reference!.TargetIdentity,
-                        member.Reference.IsComposite
-                            ? member.Reference.KeyColumns
-                            : EquatableArray.From([member.Columns[0].ColumnName]),
-                        member.Reference.IsKeyOnly,
-                        member.Reference.TargetType,
-                        member.Reference.IdType,
-                        member.Reference.IsNullable ? member.FieldType : member.Reference.IdType,
-                        member.Reference.Facts,
-                        member.Reference.TargetDisplay,
-                        member.Reference.IdDisplay
-                    ))
+                    InheritedAndDeclaredReferences(root)
+                        .Select(member => new BackReferenceTarget(
+                            member.FieldName,
+                            member.Reference!.TargetIdentity,
+                            member.Reference.IsComposite
+                                ? member.Reference.KeyColumns
+                                : EquatableArray.From([member.Columns[0].ColumnName]),
+                            member.Reference.IsKeyOnly,
+                            member.Reference.TargetType,
+                            member.Reference.IdType,
+                            member.Reference.IsNullable
+                                ? member.FieldType
+                                : member.Reference.IdType,
+                            member.Reference.Facts,
+                            member.Reference.TargetDisplay,
+                            member.Reference.IdDisplay,
+                            member.DeclaringType
+                        ))
                 ),
                 root.IsTenantScoped,
                 root.Tenant,
@@ -200,4 +205,8 @@ internal sealed record SubclassMap(
             );
         }
     }
+
+    /// <summary>The references a row of the subtype writes: a collection may name any as its back-reference.</summary>
+    private IEnumerable<MemberMap> InheritedAndDeclaredReferences(HierarchyRoot root) =>
+        root.AncestorMembers.Where(member => member.IsReference).Concat(References);
 }

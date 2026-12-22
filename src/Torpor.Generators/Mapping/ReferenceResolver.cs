@@ -100,12 +100,14 @@ internal static class ReferenceResolver
     )
     {
         var root = sub.Root!;
+
         var subject = new Subject(
             sub.EntityIdentity,
             sub.EntityDisplayName,
             root.Tenant,
             root.IdColumns,
-            [.. root.LentColumns]
+            [.. root.LentColumns],
+            AncestorsWithinHierarchy(sub, root)
         );
 
         var (members, collections, diagnostics) = ResolveMembers(
@@ -197,13 +199,31 @@ internal static class ReferenceResolver
             );
     }
 
+    /// <summary>The identities above a subtype up to the root of its hierarchy.</summary>
+    private static List<string> AncestorsWithinHierarchy(SubclassMap sub, HierarchyRoot root)
+    {
+        var ancestors = sub
+            .AncestorIdentities.TakeWhile(identity => identity != root.EntityIdentity)
+            .ToList();
+
+        ancestors.Add(root.EntityIdentity);
+
+        return ancestors;
+    }
+
     private sealed record Subject(
         string EntityIdentity,
         string EntityDisplayName,
         MemberMap? Tenant,
         EquatableArray<MappedColumn> IdentityColumns,
-        IReadOnlyList<MappedColumn> LentColumns
-    );
+        IReadOnlyList<MappedColumn> LentColumns,
+        IReadOnlyList<string>? HierarchyAncestors = null
+    )
+    {
+        /// <summary>Whether a reference to the entity of this identity can hold the subject.</summary>
+        public bool IsOrDerivesFrom(string identity) =>
+            identity == EntityIdentity || HierarchyAncestors?.Contains(identity) == true;
+    }
 
     /// <summary>
     /// The generated names of composite references' leaves (ADR-0026), which only the resolution
@@ -440,6 +460,7 @@ internal static class ReferenceResolver
                 TargetId = target.IdAccessor,
                 TargetTenant = target.Tenant,
                 TargetPersistence = target.Persistence,
+                TargetIsHierarchyType = target.HierarchyRootIdentity is not null,
                 States = states,
             },
         };
@@ -513,6 +534,7 @@ internal static class ReferenceResolver
                 TargetId = target.IdAccessor,
                 TargetTenant = target.Tenant,
                 TargetPersistence = target.Persistence,
+                TargetIsHierarchyType = target.HierarchyRootIdentity is not null,
                 States = states,
                 Leaves = EquatableArray.From(leaves),
             },
@@ -614,7 +636,7 @@ internal static class ReferenceResolver
             ? null
             : child.BackReferences.FirstOrDefault(back =>
                 back.FieldName == collection.InverseField
-                && back.TargetIdentity == map.EntityIdentity
+                && map.IsOrDerivesFrom(back.TargetIdentity)
             );
 
         if (map.Tenant is null && child.IsTenantScoped)
@@ -673,6 +695,7 @@ internal static class ReferenceResolver
         return collection with
         {
             InverseColumns = inverse.ColumnNames,
+            InverseDeclaringType = inverse.DeclaringType,
             BackReference = backReference,
             BackReferenceKeyType = inverse.IsKeyOnly ? inverse.KeyFieldType : null,
         };

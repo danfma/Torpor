@@ -23,7 +23,9 @@ internal sealed record ElementBagMap(
     int BatchSize,
     bool OptimisticLock,
     SourceSpan? Call,
-    bool ElementIsProviderType = false
+    bool ElementIsProviderType = false,
+    bool TenantDeclared = false,
+    bool LockDeclared = false
 )
 {
     /// <summary>The accessor name of a component leaf on the element struct.</summary>
