@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Threading.Tasks;
+using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sql;
 using static Torpor.Tests.Sessions.SchemaModelFixtures.DeclaredSchema;
@@ -227,8 +228,8 @@ public sealed class SchemaModelTests
 
         // The subclasses register first, so they take the earlier slots.
         var catalog = Compile(
-            catalog => catalog.AddSubclass<Vehicle, Truck>(),
-            catalog => catalog.AddSubclass<Vehicle, Van>(),
+            catalog => catalog.AddSubclass<Vehicle, Truck>(DiscriminatorFilter.Of("truck")),
+            catalog => catalog.AddSubclass<Vehicle, Van>(DiscriminatorFilter.Of("van")),
             Register<Garage>,
             Register<Vehicle>
         );

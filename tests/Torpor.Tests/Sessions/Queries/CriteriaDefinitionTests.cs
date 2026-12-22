@@ -56,7 +56,7 @@ public sealed class CriteriaDefinitionTests
             _ => Name.Like("%'; DROP TABLE widgets; --%"),
         };
 
-        var query = new CriteriaDefinition<object>(Shape).Where(predicate);
+        var query = new CriteriaDefinition<object>(new CriteriaSource(Shape)).Where(predicate);
         var binder = new Conversion.Fakes.RecordingBinder();
         query.BindForTest(binder.Sink(), query.Select);
 
@@ -84,7 +84,10 @@ public sealed class CriteriaDefinitionTests
             bytes[0] = 99;
         });
 
-        var query = new CriteriaDefinition<object>(Shape).Where(column.Eq(value));
+        var query = new CriteriaDefinition<object>(new CriteriaSource(Shape)).Where(
+            column.Eq(value)
+        );
+
         value[0] = 88;
         var sink = new Conversion.Fakes.RecordingBinder().Sink();
         query.BindForTest(sink, query.Select);
@@ -95,7 +98,7 @@ public sealed class CriteriaDefinitionTests
     [Test]
     public async Task PagingReplacesSlotsAndBranchesKeepTheirOwnOrdersAndValues()
     {
-        var root = new CriteriaDefinition<object>(Shape).Where(Id.Eq(7));
+        var root = new CriteriaDefinition<object>(new CriteriaSource(Shape)).Where(Id.Eq(7));
         var page = root.OrderBy(Id.Asc()).OrderBy(Name.Desc()).Take(10).Take(2).Skip(9).Skip(3);
         var binder = new Conversion.Fakes.RecordingBinder();
         page.BindForTest(binder.Sink(), page.Select);
@@ -121,7 +124,7 @@ public sealed class CriteriaDefinitionTests
     [Test]
     public async Task RepeatedWhereKeepsEveryTerm()
     {
-        var root = new CriteriaDefinition<object>(Shape);
+        var root = new CriteriaDefinition<object>(new CriteriaSource(Shape));
         var query = root.Where(Id.Eq(3)).Where(Name.Eq("N"));
 
         await Assert
@@ -169,7 +172,11 @@ public sealed class CriteriaDefinitionTests
         for (var i = 0; i < predicates.Length; i++)
         {
             await Assert
-                .That(new CriteriaDefinition<object>(Shape).Where(predicates[i]).RenderSelect())
+                .That(
+                    new CriteriaDefinition<object>(new CriteriaSource(Shape))
+                        .Where(predicates[i])
+                        .RenderSelect()
+                )
                 .IsEqualTo("SELECT \"id\", \"name\" FROM \"widgets\" WHERE " + suffixes[i]);
         }
     }
@@ -179,7 +186,7 @@ public sealed class CriteriaDefinitionTests
     {
         var values = new[] { 1, 2 };
 
-        var query = new CriteriaDefinition<object>(Shape)
+        var query = new CriteriaDefinition<object>(new CriteriaSource(Shape))
             .Where(Id.In(values))
             .OrderBy(Id.Desc())
             .Skip(4)
@@ -209,7 +216,7 @@ public sealed class CriteriaDefinitionTests
     public async Task RejectsOtherShapeAndInvalidPagingAndNullValues()
     {
         var other = EntityShape.Create(TableName.From("widgets"), ["id", "name"], ["id"]);
-        var query = new CriteriaDefinition<object>(other);
+        var query = new CriteriaDefinition<object>(new CriteriaSource(other));
         await Assert.That(() => query.Where(Id.Eq(1))).Throws<InvalidOperationException>();
         await Assert.That(() => query.OrderBy(Id.Asc())).Throws<InvalidOperationException>();
         await Assert.That(() => query.Skip(-1)).Throws<ArgumentOutOfRangeException>();
@@ -222,7 +229,10 @@ public sealed class CriteriaDefinitionTests
     [Test]
     public async Task RenderContextSeparatesStylesAndSelectCountCacheEntries()
     {
-        var query = new CriteriaDefinition<object>(Shape).Where(Id.Eq(3)).Take(2).Skip(1);
+        var query = new CriteriaDefinition<object>(new CriteriaSource(Shape))
+            .Where(Id.Eq(3))
+            .Take(2)
+            .Skip(1);
 
         var positional = new CriteriaRenderContext(
             PostgreSqlDialect.Instance,

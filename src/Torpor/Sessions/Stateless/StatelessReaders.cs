@@ -70,21 +70,6 @@ internal sealed class StatelessReaders
             ?? throw _catalog.WrongIdentifier<TEntity, TId>();
     }
 
-    /// <summary>Finds or creates the reader a criteria query of an entity type runs through.</summary>
-    /// <typeparam name="TEntity">The entity type.</typeparam>
-    /// <returns>The reader.</returns>
-    /// <exception cref="NotSupportedException">
-    /// The type is a subclass: its criteria need the discriminator predicate (ADR-0034, Slice 4),
-    /// without which a query would read the rows of sibling types.
-    /// </exception>
-    public UntrackedEntities<TEntity> ForCriteria<TEntity>()
-        where TEntity : class =>
-        _catalog.TryGetSubclass(EntitySlot<TEntity>.Index, out var subclass)
-            ? throw new NotSupportedException(
-                $"Criteria queries over the subclass '{subclass.EntityName}' are not supported yet: query '{subclass.RootModel.EntityName}' or use CreateSQLQuery with AddEntity<{typeof(TEntity).Name}>()."
-            )
-            : For<TEntity>();
-
     // A subclass owns no reader of its own: its adapter reads through the one of the hierarchy's root.
     private UntrackedEntities<TEntity> SubtypeReader<TEntity>(SubclassModel subclass)
         where TEntity : class

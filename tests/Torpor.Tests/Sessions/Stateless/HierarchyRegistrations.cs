@@ -11,24 +11,24 @@ internal static class HierarchyRegistrations
     public static void AddTo(MappingCatalog catalog)
     {
         catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
-        catalog.AddSubclass<Payment, CardPayment>();
-        catalog.AddSubclass<Payment, CreditCardPayment>();
-        catalog.AddSubclass<Payment, WirePayment>();
+        catalog.AddSubclass<Payment, CardPayment>(DiscriminatorFilter.Of("card", "credit_card"));
+        catalog.AddSubclass<Payment, CreditCardPayment>(DiscriminatorFilter.Of("credit_card"));
+        catalog.AddSubclass<Payment, WirePayment>(DiscriminatorFilter.Of("wire"));
         catalog.Add<BadgePersistence, Badge, int, BadgeSnapshot>();
-        catalog.AddSubclass<Badge, NamedBadge>();
+        catalog.AddSubclass<Badge, NamedBadge>(DiscriminatorFilter.Of("named"));
         catalog.Add<AccountPersistence, Account, Guid, AccountSnapshot>();
-        catalog.AddSubclass<Account, SavingsAccount>();
-        catalog.AddSubclass<Account, CheckingAccount>();
+        catalog.AddSubclass<Account, SavingsAccount>(DiscriminatorFilter.Of("savings"));
+        catalog.AddSubclass<Account, CheckingAccount>(DiscriminatorFilter.Of("checking"));
         catalog.Add<FreightPersistence, Freight, Guid, FreightSnapshot>();
-        catalog.AddSubclass<Freight, AirFreight>();
-        catalog.AddSubclass<Freight, CarriedFreight>();
-        catalog.AddSubclass<Freight, SeaFreight>();
+        catalog.AddSubclass<Freight, AirFreight>(DiscriminatorFilter.Of("air"));
+        catalog.AddSubclass<Freight, CarriedFreight>(DiscriminatorFilter.Of("sea"));
+        catalog.AddSubclass<Freight, SeaFreight>(DiscriminatorFilter.Of("sea"));
     }
 
     public static void AddTenantScopedTo(MappingCatalog catalog)
     {
         catalog.Add<ScopedVoucherPersistence, ScopedVoucher, string, ScopedVoucherSnapshot>();
-        catalog.AddSubclass<ScopedVoucher, GiftVoucher>();
-        catalog.AddSubclass<ScopedVoucher, PromoVoucher>();
+        catalog.AddSubclass<ScopedVoucher, GiftVoucher>(DiscriminatorFilter.Of("gift"));
+        catalog.AddSubclass<ScopedVoucher, PromoVoucher>(DiscriminatorFilter.Of("promo"));
     }
 }

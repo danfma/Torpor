@@ -235,20 +235,33 @@ public sealed class MappingCatalog
     }
 
     /// <summary>
-    /// Registers a subclass belonging to a table-per-hierarchy root entity (ADR-0034). The root
-    /// entity may be registered before or after its subclasses; <see cref="CompiledCatalog.Compile"/>
-    /// verifies the root exists, uses a discriminator, and is not itself a subclass.
+    /// Registers <typeparamref name="TSub"/> as a table-per-hierarchy subclass of
+    /// <typeparamref name="TRoot"/> with the discriminator values of every concrete type in its
+    /// subtree (ADR-0034, §3.3), which its queries filter by. The root may be
+    /// registered before or after its subclasses; <see cref="CompiledCatalog.Compile"/> verifies
+    /// that it exists, uses a discriminator and is not itself a subclass.
+    /// <para>
+    /// <see cref="CompiledCatalog.Compile"/> refuses a filter whose provider type, or native enum
+    /// type, is not that of the root's discriminator column, when the root's persistence describes
+    /// its columns. The values themselves stay the caller's duty: they must be those of every
+    /// concrete type in the subtree of <typeparamref name="TSub"/>, as the column stores them. A
+    /// missing or foreign value makes a query of <typeparamref name="TSub"/> miss rows or fail with
+    /// <see cref="WrongClassException"/>.
+    /// </para>
     /// </summary>
     /// <typeparam name="TRoot">The mapped root entity type.</typeparam>
     /// <typeparam name="TSub">The subclass entity type.</typeparam>
+    /// <param name="discriminator">The values that select the rows of <typeparamref name="TSub"/>.</param>
     /// <exception cref="InvalidOperationException">
     /// <typeparamref name="TSub"/> equals <typeparamref name="TRoot"/> or is already registered in
     /// this catalog.
     /// </exception>
-    public void AddSubclass<TRoot, TSub>()
+    public void AddSubclass<TRoot, TSub>(DiscriminatorFilter discriminator)
         where TRoot : class
         where TSub : class, TRoot
     {
+        ArgumentNullException.ThrowIfNull(discriminator);
+
         if (typeof(TRoot) == typeof(TSub))
         {
             throw new InvalidOperationException(
@@ -283,7 +296,9 @@ public sealed class MappingCatalog
             EntitySlot<TRoot>.Index,
             typeof(TRoot),
             typeof(TSub),
-            static (rootSlot, root) => new SubclassModel<TRoot, TSub>(rootSlot, root)
+            discriminator,
+            static (rootSlot, root, filter) =>
+                new SubclassModel<TRoot, TSub>(rootSlot, root, filter)
         );
 
         _conversions.AddEntity<TSub>();

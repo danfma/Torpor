@@ -218,8 +218,8 @@ public abstract class TphStatelessScenarios(ScenarioDatabase database)
             static catalog =>
             {
                 catalog.Add<AccountPersistence, Account, Guid, AccountSnapshot>();
-                catalog.AddSubclass<Account, SavingsAccount>();
-                catalog.AddSubclass<Account, CheckingAccount>();
+                catalog.AddSubclass<Account, SavingsAccount>(DiscriminatorFilter.Of("savings"));
+                catalog.AddSubclass<Account, CheckingAccount>(DiscriminatorFilter.Of("checking"));
             },
             TenantIsolation.None,
             log is null ? SessionDiagnostics.None : new SessionDiagnostics { LoggerFactory = log }
