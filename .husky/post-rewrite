@@ -1,0 +1,6 @@
+#!/bin/sh
+# Does not source _/husky.sh: a new worktree only gets that file on its first .NET build.
+
+# $1 is "rebase" or "amend"; an amend leaves the working tree as it was.
+[ "$1" = "rebase" ] || exit 0
+sh "$(git rev-parse --show-toplevel)/scripts/update-trail.sh"

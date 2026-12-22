@@ -49,7 +49,7 @@
   </ItemGroup>
 
   <!--
-    Installs the git commit-msg hook once per local clone (.husky/commit-msg, Conventional Commits;
+    Installs the git hooks once per working tree (.husky/: Conventional Commits check, Trail refresh;
     see CONTRIBUTING.md). Runs only on the outer build node of multi-target projects (or on
     single-target projects) and only until the hook exists, never in CI, and never fails the build.
   -->
