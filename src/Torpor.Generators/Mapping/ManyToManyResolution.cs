@@ -84,17 +84,7 @@ internal sealed class ManyToManyResolution
 
     public void PropagateRejections()
     {
-        bool changed;
-
-        do
-        {
-            changed = false;
-
-            foreach (var (index, on) in _dependencies)
-            {
-                changed |= _rejected.Contains(on) && _rejected.Add(index);
-            }
-        } while (changed);
+        while (RejectDependentsOnce()) { }
     }
 
     public static string Quoted(IEnumerable<ManyToManyMap> collections) =>
@@ -132,6 +122,19 @@ internal sealed class ManyToManyResolution
         list.Add(
             PipelineDiagnostic.OfSpan(descriptor, collection.Call, EquatableArray.From(arguments))
         );
+    }
+
+    // Every pair is visited: Any() would stop at the first rejection and Count() reads as a query.
+    private bool RejectDependentsOnce()
+    {
+        var changed = false;
+
+        foreach (var (index, on) in _dependencies)
+        {
+            changed |= _rejected.Contains(on) && _rejected.Add(index);
+        }
+
+        return changed;
     }
 
     public EquatableArray<MappingResult> Resolved() =>

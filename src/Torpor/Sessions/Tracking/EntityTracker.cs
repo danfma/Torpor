@@ -2418,8 +2418,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         // An instance the session never saw was never attached: it becomes an added entity, so its
         // collections are wrapped as Add wraps them (ADR-0009, Decision 2).
-        _entries.MarkNew(index);
+        // Attached first: a refused collection leaves the delete pending.
         TPersistence.AttachLoaders(_entries.EntityAt(index), _loaders, EntityOrigin.Added);
+        _entries.MarkNew(index);
     }
 
     private void Mark(int index, EntryState state)

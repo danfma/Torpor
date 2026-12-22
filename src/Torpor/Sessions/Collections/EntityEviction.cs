@@ -15,8 +15,6 @@ namespace Torpor.Sessions.Collections;
 /// </summary>
 internal sealed class EntityEviction : ICollectionVisitor
 {
-    public bool DecidesWrites => false;
-
     private const Cascade EvictCascade = Cascade.Persist | Cascade.Remove;
 
     private readonly EntityTrackers _trackers;
@@ -41,6 +39,8 @@ internal sealed class EntityEviction : ICollectionVisitor
         _cascadesMembers = cascadesMembers;
         _queuedRows = queuedRows;
     }
+
+    public bool DecidesWrites => false;
 
     /// <summary>Detaches and unregisters every queued-with-row bag owned by <paramref name="owner"/>.</summary>
     /// <param name="owner">The evicted owner.</param>

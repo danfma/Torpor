@@ -367,6 +367,26 @@ public sealed class ManyToManyGeneratorTests
     }
 
     [Test]
+    public async Task RunWithABagAndAManyToManyOfOneGeneratedNameReportsIt()
+    {
+        var domain = Domain.Replace("private IList<string> _notes;", "private IList<string> tags;");
+
+        var (run, _) = RunRaw(
+            domain,
+            Mappings(
+                Tags,
+                courseExtra: "Bag<string>(\"tags\").Table(\"course_notes\").Key(\"course_id\").Element(e => e.Column(\"note\"));"
+            )
+        );
+
+        await Assert.That(Ids(run)).IsNotEmpty();
+        await Assert.That(Ids(run)).DoesNotContain("CS8785");
+        await Assert
+            .That(run.Results[0].GeneratedSources.Any(s => s.HintName == "CourseMapping.g.cs"))
+            .IsFalse();
+    }
+
+    [Test]
     public async Task RunWithTwoOwnersOfOneJoinTableReportsTORP0176OnBoth()
     {
         var (run, _) = Run(

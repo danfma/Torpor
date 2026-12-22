@@ -117,13 +117,51 @@ public sealed class ManyToManySessionTests
     }
 
     [Test]
-    public async Task APendingDeleteAnswersDirtyAndOnlyTheFlushRefusesIt()
+    public async Task APendingDeleteAnswersDirtyWithoutRefusing()
     {
         using var session = Open(out _);
 
         session.Delete(session.Get<Article, int>(1)!);
 
         await Assert.That(session.IsDirty()).IsTrue();
+    }
+
+    [Test]
+    public async Task AddingAnEntityLoadedElsewhereThrows()
+    {
+        using var first = Open(out _);
+        using var second = Open(out var driver);
+
+        var article = first.Get<Article, int>(1)!;
+
+        first.Evict(article);
+
+        await Assert
+            .That(() => second.Add(article))
+            .Throws<NotSupportedException>()
+            .WithMessageContaining(Refusal);
+
+        second.Flush();
+
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ARefusedAddLeavesTheDeleteOfAnUnseenEntityPending()
+    {
+        using var session = Open(out var driver);
+        var label = new Label(3);
+
+        label.Replace([new Article(2)]);
+        session.Delete(label);
+
+        await Assert.That(() => session.Add(label)).Throws<NotSupportedException>();
+
+        session.Flush();
+
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(1);
+        await Assert.That(driver.Events).DoesNotContain("insert");
+        await Assert.That(session.IsDirty()).IsFalse();
     }
 
     [Test]

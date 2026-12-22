@@ -12,7 +12,10 @@ namespace Torpor.Sessions.Collections;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class ManyToManyAttachment
 {
-    /// <summary>Refuses an added entity whose list has members, without changing the field.</summary>
+    /// <summary>
+    /// Refuses an added entity whose list has members, or had them in a row it was loaded from,
+    /// without changing the field.
+    /// </summary>
     /// <typeparam name="T">The member entity.</typeparam>
     /// <param name="field">The collection field of the entity.</param>
     /// <param name="entity">The entity that has the field.</param>
@@ -27,12 +30,16 @@ public static class ManyToManyAttachment
     )
         where T : class
     {
-        if (origin != EntityOrigin.Added || field is null || IsOwnList(field, entity))
+        if (
+            origin != EntityOrigin.Added
+            || field is null
+            || (IsOwnList(field, entity) && !((UnloadableList<T>)field).HidesStoredMembers)
+        )
         {
             return;
         }
 
-        // Another entity's list is checked first: counting it would blame that entity.
+        // A session's list is checked first: counting it would blame the entity it came from.
         if (field is UnloadableList<T> || field.Count > 0)
         {
             throw ManyToManyNotSupported.Of(entity.GetType(), collection);
@@ -58,7 +65,7 @@ public static class ManyToManyAttachment
     {
         if (origin != EntityOrigin.Unseen)
         {
-            field = new UnloadableList<T>(entity, collection);
+            field = new UnloadableList<T>(entity, collection, origin == EntityOrigin.Loaded);
         }
     }
 

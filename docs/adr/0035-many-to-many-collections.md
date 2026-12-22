@@ -883,7 +883,8 @@ refuses whatever would have to load or write its join table with `NotSupportedEx
   as empty and `LazyCollections.IsInitialized` answers `false`;
 - `Initialize` and `Query().Fetch` of the association throw, stateful and stateless;
 - `Add` of an entity whose list has members throws;
-- `Add` of an entity that holds the list of another one throws;
+- `Add` of an entity that holds the list of another one, or the list of a row it was loaded from
+  (an evicted or detached entity), throws;
 - the flush throws when the domain replaced the list, by another entity's list too, or when an owning
   side is deleted (its join rows would stay). Deleting an inverse side writes its own row only.
   `IsDirty` throws for a replaced list it has to inspect; with a write already pending, a delete

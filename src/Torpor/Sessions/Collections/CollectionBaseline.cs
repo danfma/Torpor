@@ -16,11 +16,11 @@ namespace Torpor.Sessions.Collections;
 /// </remarks>
 internal sealed class CollectionBaseline : ICollectionVisitor
 {
-    public bool DecidesWrites => false;
-
     private static readonly CollectionBaseline Instance = new();
 
     private CollectionBaseline() { }
+
+    public bool DecidesWrites => false;
 
     /// <summary>Gets the value a promoted owner hands its collection fields to.</summary>
     /// <param name="owner">The promoted entity.</param>

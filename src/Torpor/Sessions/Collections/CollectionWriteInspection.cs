@@ -7,13 +7,13 @@ namespace Torpor.Sessions.Collections;
 /// <summary>Inspects collection writes without loading, attaching, admitting or deleting members.</summary>
 internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICollectionInspection
 {
-    public bool DecidesWrites => true;
-
     private bool _membershipChanged;
 
     public bool HasWrites { get; private set; }
 
     public bool IsComplete => HasWrites;
+
+    public bool DecidesWrites => true;
 
     public void CountOwnerVersionWrite(bool ownerIsVersioned)
     {

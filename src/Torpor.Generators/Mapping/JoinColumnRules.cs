@@ -112,7 +112,6 @@ internal static class JoinColumnRules
             );
     }
 
-    /// <summary>A column of both keys is one column: written the same way, never in a self-reference, of one type.</summary>
     private static bool SharedColumnsAgree(
         ManyToManyResolution mappings,
         int index,
@@ -123,58 +122,72 @@ internal static class JoinColumnRules
     {
         for (var leaf = 0; leaf < collection.TargetKey.Count; leaf++)
         {
-            var column = collection.TargetKey[leaf];
-            var match = IndexIgnoringCase(collection.OwnerKey, column);
+            var match = IndexIgnoringCase(collection.OwnerKey, collection.TargetKey[leaf]);
 
-            if (match < 0)
+            if (match >= 0 && !Agrees(mappings, index, map, collection, target, match, leaf))
             {
-                continue;
-            }
-
-            if (collection.OwnerKey[match] != column)
-            {
-                var other = collection.OwnerKey[match];
-
-                return RefuseColumn(
-                    mappings,
-                    index,
-                    collection,
-                    column,
-                    $"it differs from '{other}' only in letter case"
-                );
-            }
-
-            if (collection.TargetIdentity == map.EntityIdentity)
-            {
-                return RefuseColumn(
-                    mappings,
-                    index,
-                    collection,
-                    column,
-                    "a self-referential collection needs distinct columns on both sides"
-                );
-            }
-
-            var ownerType = TypeOf(map.Identity.Columns[match]);
-            var targetType = TypeOf(target.IdColumns[leaf]);
-
-            if (ownerType != targetType)
-            {
-                mappings.Report(
-                    index,
-                    MappingDiagnostics.ManyToManySharedColumnType,
-                    collection,
-                    collection.FieldName,
-                    column,
-                    ownerType,
-                    targetType
-                );
-
                 return false;
             }
         }
 
         return true;
+    }
+
+    /// <summary>A column of both keys is one column: written the same way, never in a self-reference, of one type.</summary>
+    private static bool Agrees(
+        ManyToManyResolution mappings,
+        int index,
+        EntityMap map,
+        ManyToManyMap collection,
+        ReferenceTarget target,
+        int match,
+        int leaf
+    )
+    {
+        var column = collection.TargetKey[leaf];
+        var other = collection.OwnerKey[match];
+
+        if (other != column)
+        {
+            return RefuseColumn(
+                mappings,
+                index,
+                collection,
+                column,
+                $"it differs from '{other}' only in letter case"
+            );
+        }
+
+        if (collection.TargetIdentity == map.EntityIdentity)
+        {
+            return RefuseColumn(
+                mappings,
+                index,
+                collection,
+                column,
+                "a self-referential collection needs distinct columns on both sides"
+            );
+        }
+
+        var ownerType = TypeOf(map.Identity.Columns[match]);
+        var targetType = TypeOf(target.IdColumns[leaf]);
+
+        if (ownerType == targetType)
+        {
+            return true;
+        }
+
+        mappings.Report(
+            index,
+            MappingDiagnostics.ManyToManySharedColumnType,
+            collection,
+            collection.FieldName,
+            column,
+            ownerType,
+            targetType
+        );
+
+        return false;
     }
 
     private static bool EachSideKeepsItsOwn(

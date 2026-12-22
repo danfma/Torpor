@@ -12,13 +12,16 @@ namespace Torpor.Sessions.Collections;
 /// change is never dropped. It is never loaded, never settles and belongs to no session, but it
 /// remembers its entity, so a list moved to another one is a replaced list.
 /// </summary>
-internal sealed class UnloadableList<T>(object entity, string collection)
+internal sealed class UnloadableList<T>(object entity, string collection, bool fromLoad)
     : IList<T>,
         IReadOnlyList<T>,
         IPersistentCollection
 {
     /// <summary>Whether this is the list a session put in that entity's field.</summary>
     public bool BelongsTo(object other) => ReferenceEquals(entity, other);
+
+    /// <summary>Whether it stands for the members of a row, which nothing has read.</summary>
+    public bool HidesStoredMembers => fromLoad;
 
     public int Count => throw Refusal();
 

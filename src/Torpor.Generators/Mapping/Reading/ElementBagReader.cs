@@ -197,7 +197,8 @@ internal sealed class ElementBagReader
         MemberMap? version,
         bool mutable,
         IReadOnlyList<MemberMap> members,
-        IReadOnlyList<CollectionMap> collections
+        IReadOnlyList<CollectionMap> collections,
+        IEnumerable<string> otherNames
     )
     {
         if (_pending.Count == 0)
@@ -213,6 +214,11 @@ internal sealed class ElementBagReader
         }
 
         var takenAccessors = CollectTakenAccessors(members, collections);
+
+        foreach (var name in otherNames)
+        {
+            takenAccessors[name] = name;
+        }
 
         foreach (var bag in _pending)
         {

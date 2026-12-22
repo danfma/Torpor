@@ -230,7 +230,8 @@ internal sealed class MappingReader
                 _members.FirstOrDefault(member => member.IsVersion),
                 _mutable,
                 _members,
-                _collections
+                _collections,
+                _manyToMany.Maps.Select(collection => collection.Name)
             );
         }
 

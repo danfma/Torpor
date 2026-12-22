@@ -16,4 +16,6 @@ internal sealed class Label
     public int Id { get; private set; }
 
     public IList<Article> Articles => _articles;
+
+    public void Replace(IList<Article> articles) => _articles = articles;
 }

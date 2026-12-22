@@ -146,8 +146,7 @@ internal static class ManyToManyEdges
                 owning.JoinTable != edge.JoinTable
                 || !owning.OwnerKey.Equals(edge.TargetKey)
                 || !owning.TargetKey.Equals(edge.OwnerKey)
-                || TenantColumnOf(owning, target)
-                    != (edge.TenantColumn ?? TenantColumnOf(owning, target))
+                || (edge.TenantColumn is { } declared && declared != TenantColumnOf(owning, target))
             )
             {
                 throw Fail(
@@ -170,12 +169,9 @@ internal static class ManyToManyEdges
     /// <summary>The message without the parameter name .NET appends, which means nothing to a mapping.</summary>
     private static string ReasonOf(ArgumentException exception)
     {
-        var message = exception.Message;
-
-        if (exception.ParamName is not null)
-        {
-            message = message[..message.LastIndexOf(" (", StringComparison.Ordinal)];
-        }
+        var message = exception.ParamName is null
+            ? exception.Message
+            : exception.Message[..exception.Message.LastIndexOf(" (", StringComparison.Ordinal)];
 
         return message.TrimEnd('.');
     }

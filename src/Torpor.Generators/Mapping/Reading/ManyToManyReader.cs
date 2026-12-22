@@ -100,12 +100,10 @@ internal sealed class ManyToManyReader(
         switch (modifier.Method.Name)
         {
             case TorporNames.Schema:
-                declared.Schema = NameOf(
+                declared.Schema = SchemaOrTenantColumnOf(
                     modifier,
                     TorporNames.NameParameter,
-                    MappingDiagnostics.InvalidManyToManyColumn,
-                    collection,
-                    "must pass a non-empty compile-time constant to .Schema(...)"
+                    collection
                 );
 
                 break;
@@ -122,12 +120,10 @@ internal sealed class ManyToManyReader(
                 break;
 
             case TorporNames.TenantColumn:
-                declared.TenantColumn = NameOf(
+                declared.TenantColumn = SchemaOrTenantColumnOf(
                     modifier,
                     TorporNames.ColumnParameter,
-                    MappingDiagnostics.InvalidManyToManyColumn,
-                    collection,
-                    "must pass a non-empty compile-time constant to .TenantColumn(...)"
+                    collection
                 );
 
                 break;
@@ -176,29 +172,39 @@ internal sealed class ManyToManyReader(
     /// <summary>The owning side names the table and both keys; the inverse side takes them from it.</summary>
     private void CheckSides(Call root, string collection, Declared declared)
     {
-        if (!declared.Has(TorporNames.Inverse))
+        if (declared.Has(TorporNames.Inverse))
         {
-            if (!declared.Has(TorporNames.Table))
-            {
-                report(
-                    MappingDiagnostics.InvalidManyToManyTable,
-                    root.Syntax,
-                    [collection, "must name its join table with .Table(\"name\")"]
-                );
-            }
+            CheckInverseSide(collection, declared);
+        }
+        else
+        {
+            CheckOwningSide(root, collection, declared);
+        }
+    }
 
-            if (!declared.Has(TorporNames.Key) || !declared.Has(TorporNames.ManyToMany))
-            {
-                report(
-                    MappingDiagnostics.InvalidManyToManyKeys,
-                    root.Syntax,
-                    [collection, "must name both .Key(...) and .ManyToMany(...)"]
-                );
-            }
-
-            return;
+    private void CheckOwningSide(Call root, string collection, Declared declared)
+    {
+        if (!declared.Has(TorporNames.Table))
+        {
+            report(
+                MappingDiagnostics.InvalidManyToManyTable,
+                root.Syntax,
+                [collection, "must name its join table with .Table(\"name\")"]
+            );
         }
 
+        if (!declared.Has(TorporNames.Key) || !declared.Has(TorporNames.ManyToMany))
+        {
+            report(
+                MappingDiagnostics.InvalidManyToManyKeys,
+                root.Syntax,
+                [collection, "must name both .Key(...) and .ManyToMany(...)"]
+            );
+        }
+    }
+
+    private void CheckInverseSide(string collection, Declared declared)
+    {
         const string Derived = "is the inverse side, which takes ";
 
         ReportIfDeclared(
@@ -262,6 +268,15 @@ internal sealed class ManyToManyReader(
 
         return argument is null ? default : model.GetConstantValue(argument, cancellation);
     }
+
+    private string? SchemaOrTenantColumnOf(Call call, string parameter, string collection) =>
+        NameOf(
+            call,
+            parameter,
+            MappingDiagnostics.InvalidManyToManyColumn,
+            collection,
+            $"must pass a non-empty compile-time constant to .{call.Method.Name}(...)"
+        );
 
     private string? NameOf(
         Call call,
