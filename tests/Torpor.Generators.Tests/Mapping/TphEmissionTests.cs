@@ -176,6 +176,70 @@ public sealed class TphEmissionTests
             );
     }
 
+    /// <summary>A subclass column named like a generated member of its columns class, which holds inherited ones.</summary>
+    [Test]
+    [Arguments(
+        "public sealed class Rush : Order { private int _idEq; }",
+        "Field<int>(\"_idEq\").Column(\"ideq\");"
+    )]
+    [Arguments(
+        "public sealed class Rush : Order { private int _rushColumns; }",
+        "Field<int>(\"_rushColumns\").Column(\"c\");"
+    )]
+    public async Task ASubclassColumnNamedLikeAGeneratedMemberIsRefused(
+        string subclass,
+        string field
+    )
+    {
+        var generated = Generate(
+            """
+            using System;
+
+            namespace Shop;
+
+            public readonly record struct OrderKey(int Shop, int Number);
+
+            public class Order
+            {
+                private OrderKey _id;
+            }
+
+            """ + subclass,
+            $$"""
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class OrderMapping : ClassMapping<Order>
+            {
+                public OrderMapping()
+                {
+                    Table("orders");
+                    ComponentAsId<OrderKey>("_id", key =>
+                    {
+                        key.Property(value => value.Shop).Column("shop");
+                        key.Property(value => value.Number).Column("number");
+                    });
+                    Discriminator<string>("kind");
+                    DiscriminatorValue("order");
+                }
+            }
+
+            public sealed class RushMapping : SubclassMapping<Rush>
+            {
+                public RushMapping()
+                {
+                    DiscriminatorValue("rush");
+                    {{field}}
+                }
+            }
+            """
+        );
+
+        await Assert.That(generated.Diagnostics.Single()).Contains("error TORP0040");
+    }
+
     /// <summary>A subclass field may hide an ancestor's, and both would name one descriptor.</summary>
     [Test]
     public async Task ASubclassColumnNamedLikeAnInheritedOneIsRefused()

@@ -1,6 +1,7 @@
 using System;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 
@@ -84,6 +85,8 @@ internal abstract class SubclassModel : EntityModel
 
     /// <summary>The filter a select of this subclass's rows alone adds.</summary>
     public DiscriminatorFilter DiscriminatorFilter { get; }
+
+    public override CriteriaSource CreateCriteriaSource() => new(Shape, DiscriminatorFilter);
 
     public override void Verify() { }
 

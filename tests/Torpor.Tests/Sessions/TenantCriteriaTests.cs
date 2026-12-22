@@ -216,7 +216,7 @@ public sealed class TenantCriteriaTests
     public async Task RenderCacheSeparatesFilterStructureAndPlaceholderStyle()
     {
         var shape = TenantWidgetPersistence.Shape;
-        var definition = new CriteriaDefinition<TenantWidget>(shape);
+        var definition = new CriteriaDefinition<TenantWidget>(new CriteriaSource(shape));
         var unfiltered = definition.Render(
             new(PostgreSqlDialect.Instance, Torpor.Sql.PlaceholderStyle.Positional),
             definition.Select

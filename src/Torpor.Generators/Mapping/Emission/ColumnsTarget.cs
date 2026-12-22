@@ -41,20 +41,7 @@ internal sealed record ColumnsTarget(
     /// <summary>The root's columns, then those the subclass inherits and declares.</summary>
     public static ColumnsTarget Of(EntityMap root, HierarchySubtype subtype)
     {
-        var columns = subtype
-            .Members.SelectMany(member =>
-                member.Declaration.Columns.Select(
-                    (column, offset) =>
-                        CriteriaColumn.Of(
-                            new PhysicalColumn(
-                                member.Declaration,
-                                column,
-                                member.FirstOrdinal + offset
-                            )
-                        )
-                )
-            )
-            .ToList();
+        var columns = subtype.CriteriaColumns.ToList();
 
         return new ColumnsTarget(
             subtype.Mapping.Namespace,

@@ -183,7 +183,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         {
             var typed = RequireSubtypeRow<TSub, TColumns>(index, id, reader, columns, mode);
 
-            Hit(index, reader, columns, refresh, mode);
+            // RequireSubtypeRow left the row to a promotion alone.
+            Hit(index, reader, columns, refresh, mode, verifyTypeTag: Promotes(index, mode));
             added = false;
 
             return typed;
@@ -253,7 +254,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         {
             var typed = RequireSubtypeRow<TSub, TColumns>(index, id, reader, columns, mode);
 
-            Hit(index, reader, columns, refresh, mode);
+            // RequireSubtypeRow left the row to a promotion alone.
+            Hit(index, reader, columns, refresh, mode, verifyTypeTag: Promotes(index, mode));
             added = false;
 
             return typed;

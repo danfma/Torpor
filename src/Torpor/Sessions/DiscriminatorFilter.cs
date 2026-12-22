@@ -16,6 +16,9 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>
 
     private DiscriminatorFilter(DiscriminatorValues values) => _values = values;
 
+    /// <summary>Gets the number of parameters <see cref="Bind"/> appends.</summary>
+    internal int ParameterCount => _values.Count;
+
     /// <summary>Creates the filter of a text discriminator, or of an enum stored as text.</summary>
     /// <param name="values">The stored texts; at least one, without nulls or duplicates.</param>
     /// <returns>The filter.</returns>
@@ -95,9 +98,6 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>
 
         return InPredicate.Of(column, parameters);
     }
-
-    /// <summary>Gets the number of parameters <see cref="Bind"/> appends.</summary>
-    internal int ParameterCount => _values.Count;
 
     /// <summary>Appends the values, in the order <see cref="Predicate"/> numbers them.</summary>
     internal void Bind(ParameterSink sink) => _values.Bind(sink);

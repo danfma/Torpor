@@ -517,7 +517,6 @@ internal static class HierarchyResolver
         }
 
         ReportImmutableOrphanDeletions(state, rootMap, subIndices);
-        ReportUnregisteredSubclasses(state, rootMap, subIndices, subByEntity, indexByEntity);
 
         FinalizeHierarchy(
             state,
@@ -889,57 +888,6 @@ internal static class HierarchyResolver
         }
 
         return valid;
-    }
-
-    /// <summary>
-    /// An abstract subclass with nothing concrete below it has no row to read, so
-    /// <c>TorporMappings.AddTo</c> leaves it out (TORP0168). A hierarchy that lost a subtype is not
-    /// judged: the lost one may be that concrete type.
-    /// </summary>
-    private static void ReportUnregisteredSubclasses(
-        ResolutionState state,
-        EntityMap rootMap,
-        List<int> subIndices,
-        Dictionary<string, SubclassMap> subByEntity,
-        Dictionary<string, int> indexByEntity
-    )
-    {
-        if (state.RootHasRejectedSubclass.Contains(rootMap.EntityIdentity))
-        {
-            return;
-        }
-
-        var withRows = new HashSet<string>(
-            subIndices
-                .Where(idx => !state.Results[idx].IsAbstract)
-                .SelectMany(idx =>
-                    BuildChain(
-                        state.Results[idx].Subclass!,
-                        state.ParentBySub,
-                        subByEntity,
-                        indexByEntity
-                    )
-                )
-                .Select(node => node.EntityIdentity),
-            StringComparer.Ordinal
-        );
-
-        foreach (var subIdx in subIndices)
-        {
-            var sub = state.Results[subIdx].Subclass!;
-
-            if (withRows.Contains(sub.EntityIdentity))
-            {
-                continue;
-            }
-
-            AddDiagnostic(
-                state.Added[subIdx],
-                MappingDiagnostics.AbstractSubclassNeverRegistered,
-                state.Results[subIdx].DeclarationSpan,
-                sub.EntityDisplayName
-            );
-        }
     }
 
     private static void ReportImmutableOrphanDeletions(

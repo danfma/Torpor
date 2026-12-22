@@ -230,7 +230,25 @@ internal sealed record HierarchySubtype(
     EquatableArray<HierarchyMember> Members,
     EquatableArray<string> DiscriminatorLiterals,
     SubtypeMappingNames Mapping
-);
+)
+{
+    /// <summary>
+    /// Whether a row can be of the subtype, which is when it is registered and has columns. An
+    /// abstract class with nothing concrete below it has none (TORP0168).
+    /// </summary>
+    public bool HasRows => DiscriminatorLiterals.Count > 0;
+
+    /// <summary>The columns a query of the subtype names, inherited ones included, at their ordinals.</summary>
+    public IEnumerable<CriteriaColumn> CriteriaColumns =>
+        Members.SelectMany(member =>
+            member.Declaration.Columns.Select(
+                (column, offset) =>
+                    CriteriaColumn.Of(
+                        new PhysicalColumn(member.Declaration, column, member.FirstOrdinal + offset)
+                    )
+            )
+        );
+}
 
 /// <summary>What the code generated for one subtype is named after.</summary>
 /// <param name="Namespace">The namespace of its mapping.</param>

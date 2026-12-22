@@ -47,8 +47,17 @@ internal sealed class StatelessReaders
     /// </exception>
     public UntrackedEntities<TEntity, TId> For<TEntity, TId>()
         where TEntity : class
-        where TId : notnull, IEquatable<TId> =>
-        _cache.Existing<TEntity>() switch
+        where TId : notnull, IEquatable<TId>
+    {
+        // ADR-0034: refused whether or not a query already cached the subclass's reader.
+        if (_catalog.TryGetSubclass(EntitySlot<TEntity>.Index, out var subclass))
+        {
+            throw new InvalidOperationException(
+                $"Get of the subclass '{subclass.EntityName}' on a stateless session is not supported yet: get its root '{subclass.RootModel.EntityName}' instead."
+            );
+        }
+
+        return _cache.Existing<TEntity>() switch
         {
             UntrackedEntities<TEntity, TId> reader => reader,
             null => _cache.Store<TEntity, UntrackedEntities<TEntity, TId>>(
@@ -56,4 +65,5 @@ internal sealed class StatelessReaders
             ),
             _ => throw _catalog.WrongIdentifier<TEntity, TId>(),
         };
+    }
 }

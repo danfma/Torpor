@@ -137,6 +137,26 @@ public sealed class TphCriteriaTests
         }
     }
 
+    /// <summary>One string per tracked row is the whole cost of the check (ADR-0034, Section 5).</summary>
+    [Test]
+    public async Task ANativeHitOfATrackedSubtypeReadsItsDiscriminatorOnce()
+    {
+        var world = new PaymentQueryWorld();
+        world.Rows.Add(PaymentQueryWorld.Card(Guid.NewGuid()));
+        using var session = world.Factory.OpenSession();
+        session.Query<CardPayment>().List();
+        world.TextReads.Clear();
+
+        session
+            .CreateSQLQuery($"SELECT * FROM p")
+            .AddEntity<CardPayment>(EntityRefresh.Version)
+            .List();
+
+        await Assert
+            .That(world.TextReads.Count(static column => column == "payment_kind"))
+            .IsEqualTo(1);
+    }
+
     [Test]
     [Arguments(false)]
     [Arguments(true)]
@@ -219,7 +239,25 @@ public sealed class TphCriteriaTests
         await Assert
             .That(() => session.CreateSQLQuery($"SELECT * FROM p").AddEntity<CardPayment>().List())
             .Throws<WrongClassException>();
-        await Assert.That(() => session.Get<CardPayment, Guid>(id)).Throws<WrongClassException>();
+    }
+
+    /// <summary>The refusal does not depend on whether a query already read the subclass.</summary>
+    [Test]
+    public async Task AStatelessGetOfASubclassIsRefusedBeforeAndAfterAQueryOfIt()
+    {
+        var world = new PaymentQueryWorld();
+        var id = Guid.NewGuid();
+        using var session = world.Factory.OpenStatelessSession();
+
+        await Assert
+            .That(() => session.Get<CardPayment, Guid>(id))
+            .Throws<InvalidOperationException>();
+
+        session.Query<CardPayment>().List();
+
+        await Assert
+            .That(() => session.Get<CardPayment, Guid>(id))
+            .Throws<InvalidOperationException>();
     }
 
     [Test]

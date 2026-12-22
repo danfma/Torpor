@@ -15,25 +15,38 @@ internal static class HierarchyModelPass
     public static EquatableArray<MappingResult> Apply(EquatableArray<MappingResult> resolved)
     {
         var subclasses = new Dictionary<string, SubclassMap>(StringComparer.Ordinal);
+        var positions = new Dictionary<string, int>(StringComparer.Ordinal);
+        var results = resolved.ToArray();
 
-        foreach (var result in resolved)
+        for (var index = 0; index < results.Length; index++)
         {
-            if (result.HierarchyRootIdentity is not null && result.Subclass is { } subclass)
+            if (
+                results[index].HierarchyRootIdentity is not null
+                && results[index].Subclass is { } subclass
+            )
             {
                 subclasses[subclass.EntityIdentity] = subclass;
+                positions[subclass.EntityIdentity] = index;
             }
         }
 
-        return EquatableArray.From(
-            resolved.Select(result =>
-                result.Map is { IsHierarchyComplete: true } root
-                    ? result with
-                    {
-                        Map = root with { Hierarchy = ModelOf(root, subclasses) },
-                    }
-                    : result
+        for (var index = 0; index < results.Length; index++)
+        {
+            if (
+                results[index].Map is not { IsHierarchyComplete: true } root
+                || ModelOf(root, subclasses) is not { } model
             )
-        );
+            {
+                continue;
+            }
+
+            if (HierarchySubtypeChecks.Report(root, model, results, positions))
+            {
+                results[index] = results[index] with { Map = root with { Hierarchy = model } };
+            }
+        }
+
+        return EquatableArray.From(results);
     }
 
     /// <summary>The model of a root, or <see langword="null"/> when one of its subtypes is gone.</summary>

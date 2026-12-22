@@ -55,7 +55,7 @@ public abstract class TphCriteriaScenarios(ScenarioDatabase database)
             .Where(LaptopColumns.Code.Eq(page[0].Code))
             .Where(LaptopColumns.Serial.Like("SN-%"));
 
-        await Assert.That(await Count(one, api)).IsGreaterThanOrEqualTo(1);
+        await Assert.That(await Count(one, api)).IsEqualTo(1);
     }
 
     [Test]
@@ -82,6 +82,12 @@ public abstract class TphCriteriaScenarios(ScenarioDatabase database)
         );
 
         await Assert.That(ReferenceEquals(server, locked.Single())).IsTrue();
+
+        // Another transaction can still lock the rows of the other types.
+        await GeneratedHierarchyDatabase.ExecuteAsync(
+            dataSource,
+            $"SELECT id FROM tph_gen.assets WHERE name = '{name}' AND asset_kind <> 'server' FOR UPDATE NOWAIT"
+        );
 
         var readOnly = await List(
             session

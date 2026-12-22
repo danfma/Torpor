@@ -16,9 +16,6 @@ internal sealed class CriteriaDefinition<TEntity>
     private readonly int _skip;
     private readonly int? _take;
 
-    internal CriteriaDefinition(EntityShape shape)
-        : this(new CriteriaSource(shape)) { }
-
     internal CriteriaDefinition(CriteriaSource source)
         : this(source, null, [], 0, null, [], null, null) { }
 

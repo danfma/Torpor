@@ -299,7 +299,7 @@ internal static class MappingPipeline
 
             foreach (var subtype in map.Hierarchy?.Subtypes ?? [])
             {
-                if (subtype.DiscriminatorLiterals.Count == 0)
+                if (!subtype.HasRows)
                 {
                     continue;
                 }

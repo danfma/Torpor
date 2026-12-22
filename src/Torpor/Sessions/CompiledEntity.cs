@@ -21,7 +21,7 @@ internal sealed class CompiledEntity
         Statements = statements;
         FlushRank = flushRank;
         ColumnMaps = columnMaps ?? new EntityColumnMapCache(model.Shape, model.EntityName);
-        CriteriaSource = new(model.Shape, (model as SubclassModel)?.DiscriminatorFilter);
+        CriteriaSource = model.CreateCriteriaSource();
     }
 
     /// <summary>Gets what the entity's criteria queries read.</summary>

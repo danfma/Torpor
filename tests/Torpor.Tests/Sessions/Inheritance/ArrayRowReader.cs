@@ -7,7 +7,11 @@ using System.Diagnostics.CodeAnalysis;
 namespace Torpor.Tests.Sessions.Inheritance;
 
 /// <summary>A reader over scripted rows, with the values as the provider would give them.</summary>
-internal sealed class ArrayRowReader(string[] names, List<object[]> rows) : DbDataReader
+internal sealed class ArrayRowReader(
+    string[] names,
+    List<object[]> rows,
+    List<string>? textReads = null
+) : DbDataReader
 {
     private int _index = -1;
 
@@ -90,7 +94,12 @@ internal sealed class ArrayRowReader(string[] names, List<object[]> rows) : DbDa
 
     public override long GetInt64(int ordinal) => (long)rows[_index][ordinal];
 
-    public override string GetString(int ordinal) => (string)rows[_index][ordinal];
+    public override string GetString(int ordinal)
+    {
+        textReads?.Add(names[ordinal]);
+
+        return (string)rows[_index][ordinal];
+    }
 
     public override IEnumerator GetEnumerator() => throw new NotSupportedException();
 }

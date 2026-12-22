@@ -4,6 +4,7 @@ using System.Linq;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -112,6 +113,9 @@ internal abstract class EntityModel
     public virtual ColumnSet UpdatableColumnsFor(byte typeTag) => default;
 
     public virtual ColumnSet InsertColumnsFor(byte typeTag) => default;
+
+    /// <summary>What the criteria queries of the entity read.</summary>
+    public virtual CriteriaSource CreateCriteriaSource() => new(Shape);
 
     public abstract void Verify();
 

@@ -235,7 +235,7 @@ internal sealed record EntityMap(
     /// </summary>
     private IEnumerable<SubclassRegistration> SubclassRegistrations =>
         Hierarchy
-            ?.Subtypes.Where(subtype => subtype.DiscriminatorLiterals.Count > 0)
+            ?.Subtypes.Where(subtype => subtype.HasRows)
             .Select(subtype => SubclassRegistration.Of(subtype, Discriminator!.Column))
         ?? [];
 

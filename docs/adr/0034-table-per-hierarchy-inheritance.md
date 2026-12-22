@@ -489,7 +489,7 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   - **`DiscriminatorFilter` lives exclusively on `SubclassModel`**, never as a `System.Type`
     dispatch method on `IEntityPersistence`.
 
-    Built in Slice 5: the public, immutable `Torpor.Sessions.DiscriminatorFilter`
+    Built with Slice 5 and taken into Slice 4: the public, immutable `Torpor.Sessions.DiscriminatorFilter`
     (`Of(string[] | int[] | short[] | long[] | char[])` and `NativeEnum(databaseType, labels)`,
     one provider type per filter, non-empty, without duplicates, value equality that ignores
     order) and `MappingCatalog.AddSubclass<TRoot, TSub>(DiscriminatorFilter)`, which hands it to
@@ -652,9 +652,8 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
     (`CriteriaCommandShape.cs:L21-L26`) and `CriteriaCommandBuilder.Fill`
     (`CriteriaCommandBuilder.cs:L119-L143`) coordinate `ref int parameter` strictly as:
     **predicate -> discriminator -> tenant -> limit/offset**. `CriteriaRenderContext`
-    (`CriteriaRenderContext.cs:L9-L45`) carries `DiscriminatorFilter` (column ordinal, constant
-    values, optional `databaseType`) in `Equals` and `GetHashCode`, so
-    `CriteriaCommandShape._cached`
+    (`CriteriaRenderContext.cs`) carries the mapped type's `CriteriaSource` (the root shape and the
+    filter, which holds no column) in `Equals` and `GetHashCode`, so `CriteriaCommandShape._cached`
     never collides across `TRoot` and different `TSub` queries on the shared `EntityShape`.
   - **Native enum binding:** `AsNativeEnum` discriminator parameters bind via
     `ParameterSink.AddWithDatabaseType` (`src/Torpor/Sql/Binding/ParameterSink.cs:L47-L48`,
@@ -718,8 +717,8 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 ### 7. Diagnostics (`TORP0150`–`TORP0169`)
 
 Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the highest code in
-`MappingDiagnostics.cs`; `TORP0140`–`TORP0144` are reserved by ADR-0033). Codes
-`TORP0169` stays spare for follow-up slices.
+`MappingDiagnostics.cs`; `TORP0140`–`TORP0144` are reserved by ADR-0033). The code
+`TORP0169` stays spare for a follow-up slice.
 
 | Code | Severity | Trigger | Fix |
 |---|---|---|---|
@@ -779,7 +778,8 @@ Confirmed absent across the entire repository at `72d3fbb` (`TORP0136` is the hi
   PostgreSQL tests prove `ReferenceEquals` identity, cold/warm `WrongClassException` parity, and
   `Refresh` mismatch refusal.
 - **Slice 4 (criteria, native SQL, Native AOT):** Emit `<SubStem>Columns` (preserving
-  `TextColumn<TSub, TValue>`), `IdentifierCriteria.RootEq`, and `<SubStem>Associations`. Add
+  `TextColumn<TSub, TValue>`) and `IdentifierCriteria.RootEq`; `<SubStem>Associations` waits for
+  Slice 5. Add
   `DiscriminatorFilter` to `CriteriaRenderContext` (`Equals`/`GetHashCode`) with parameter order
   `predicate -> discriminator -> tenant -> limit/offset` and `AddWithDatabaseType` for native
   enum discriminators, plus `AddEntity<TSub>()` enforcement. Gate: Native AOT publish probe

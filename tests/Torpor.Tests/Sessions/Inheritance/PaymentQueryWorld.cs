@@ -58,6 +58,9 @@ internal sealed class PaymentQueryWorld
 
     public List<object[]> Rows { get; } = [];
 
+    /// <summary>The column of every text the session read, in order.</summary>
+    public List<string> TextReads { get; } = [];
+
     /// <summary>The columns the next result names, in order.</summary>
     public string[] Header { get; set; } =
     ["id", "amount", "version", "payment_kind", "last_four", "installments", "iban"];
@@ -79,6 +82,6 @@ internal sealed class PaymentQueryWorld
                     [(long)Rows.Count],
                 ]
             )
-            : new ArrayRowReader(Header, Rows);
+            : new ArrayRowReader(Header, Rows, TextReads);
     }
 }
