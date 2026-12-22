@@ -40,7 +40,7 @@ internal static class HierarchyModelPass
                 continue;
             }
 
-            if (HierarchySubtypeChecks.Report(root, model, results, positions))
+            if (HierarchySubtypeChecks.ReportAndValidate(root, model, results, positions))
             {
                 results[index] = results[index] with { Map = root with { Hierarchy = model } };
             }

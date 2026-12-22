@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.CodeAnalysis;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
 
@@ -13,16 +14,17 @@ internal static class HierarchySubtypeChecks
 {
     /// <summary>
     /// Adds the diagnostics of the subtypes to their results, each at <paramref name="positions"/>
-    /// by identity.
+    /// by identity, and decides from their severity whether the hierarchy gets code.
     /// </summary>
     /// <returns><see langword="false"/> when an error leaves the hierarchy without code.</returns>
-    public static bool Report(
+    public static bool ReportAndValidate(
         EntityMap root,
         HierarchyModel model,
         MappingResult[] results,
         IReadOnlyDictionary<string, int> positions
     )
     {
+        var names = new HierarchyNameConflicts(root, model);
         var valid = true;
 
         foreach (var subtype in model.Subtypes)
@@ -31,7 +33,7 @@ internal static class HierarchySubtypeChecks
             var result = results[position];
 
             var found = subtype.HasRows
-                ? NameConflicts(root, subtype, result.DeclarationSpan).ToList()
+                ? NameConflictsOf(names, subtype, result.DeclarationSpan).ToList()
                 : [NeverRegistered(result)];
 
             if (found.Count == 0)
@@ -39,7 +41,9 @@ internal static class HierarchySubtypeChecks
                 continue;
             }
 
-            valid &= !subtype.HasRows;
+            valid &= found.All(diagnostic =>
+                diagnostic.Descriptor.DefaultSeverity != DiagnosticSeverity.Error
+            );
 
             results[position] = result with
             {
@@ -57,19 +61,13 @@ internal static class HierarchySubtypeChecks
             EquatableArray.From([result.Subclass!.EntityDisplayName])
         );
 
-    // The reader checked the subclass's own columns alone, without the root's composite key.
-    private static IEnumerable<PipelineDiagnostic> NameConflicts(
-        EntityMap root,
+    private static IEnumerable<PipelineDiagnostic> NameConflictsOf(
+        HierarchyNameConflicts names,
         HierarchySubtype subtype,
         SourceSpan? span
     ) =>
-        GeneratedNameConflicts
-            .Criteria(
-                subtype.Mapping.TypeStem,
-                root.Identity.Kind == MemberKind.ComponentId,
-                GeneratedCodeNames.CriteriaTypeOf(subtype.Mapping.TypeStem),
-                subtype.CriteriaColumns
-            )
+        names
+            .IntroducedBy(subtype)
             .Select(conflict =>
                 PipelineDiagnostic.OfSpan(
                     MappingDiagnostics.CriteriaMemberConflict,

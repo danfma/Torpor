@@ -242,6 +242,90 @@ public sealed class TphEmissionTests
         await Assert.That(generated.CompilerMessages).IsEmpty();
     }
 
+    /// <summary>The subtype that declares the column reports it, and its descendants say nothing more.</summary>
+    [Test]
+    [Arguments("_idEq", "Rush")]
+    [Arguments("_expressColumns", "Express")]
+    public async Task AConflictingColumnOfAnIntermediateSubclassIsReportedOnce(
+        string field,
+        string columnsOf
+    )
+    {
+        var generated = Generate(
+            $$"""
+            using System;
+
+            namespace Shop;
+
+            public readonly record struct OrderKey(int Shop, int Number);
+
+            public class Order
+            {
+                private OrderKey _id;
+            }
+
+            public class Rush : Order
+            {
+                private int {{field}};
+            }
+
+            public class Express : Rush { }
+
+            public sealed class Overnight : Express { }
+            """,
+            $$"""
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class OrderMapping : ClassMapping<Order>
+            {
+                public OrderMapping()
+                {
+                    Table("orders");
+                    ComponentAsId<OrderKey>("_id", key =>
+                    {
+                        key.Property(value => value.Shop).Column("shop");
+                        key.Property(value => value.Number).Column("number");
+                    });
+                    Discriminator<string>("kind");
+                    DiscriminatorValue("order");
+                }
+            }
+
+            public sealed class RushMapping : SubclassMapping<Rush>
+            {
+                public RushMapping()
+                {
+                    DiscriminatorValue("rush");
+                    Field<int>("{{field}}").Column("c");
+                }
+            }
+
+            public sealed class ExpressMapping : SubclassMapping<Express>
+            {
+                public ExpressMapping()
+                {
+                    DiscriminatorValue("express");
+                }
+            }
+
+            public sealed class OvernightMapping : SubclassMapping<Overnight>
+            {
+                public OvernightMapping()
+                {
+                    DiscriminatorValue("overnight");
+                }
+            }
+            """
+        );
+
+        await Assert.That(generated.Diagnostics.Count()).IsEqualTo(1);
+        await Assert.That(generated.Diagnostics.Single()).Contains("error TORP0040");
+        await Assert.That(generated.Diagnostics.Single()).Contains($"{columnsOf}Columns");
+    }
+
     /// <summary>A subclass field may hide an ancestor's, and both would name one descriptor.</summary>
     [Test]
     public async Task ASubclassColumnNamedLikeAnInheritedOneIsRefused()
