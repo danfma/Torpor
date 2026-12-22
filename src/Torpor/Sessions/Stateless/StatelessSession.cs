@@ -134,7 +134,7 @@ internal sealed class StatelessSession
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <returns>The source.</returns>
     internal StatelessWrites<TEntity> WritesOf<TEntity>()
-        where TEntity : class => _writes.For<TEntity>();
+        where TEntity : class => (StatelessWrites<TEntity>)_writes.For<TEntity>();
 
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
@@ -184,9 +184,7 @@ internal sealed class StatelessSession
         where TEntity : class
     {
         ThrowIfUnusable();
-        RefuseSubtypeCriteria<TEntity>();
-
-        var reader = Readers.For<TEntity>();
+        var reader = Readers.ForCriteria<TEntity>();
 
         return new StatelessCriteria<TEntity>(
             new(
@@ -391,7 +389,7 @@ internal sealed class StatelessSession
     /// argument is given, the type is mapped, and no statement of the session is executing. Usage errors, which change
     /// nothing.
     /// </summary>
-    private StatelessWrites<TEntity> SourceOf<TEntity>(object? argument, string parameter)
+    private IStatelessAdmission<TEntity> SourceOf<TEntity>(object? argument, string parameter)
         where TEntity : class
     {
         ThrowIfUnusable();
@@ -402,19 +400,6 @@ internal sealed class StatelessSession
         _connection.Guard.ThrowIfReading();
 
         return source;
-    }
-
-    // A subtype's criteria need the discriminator predicate (ADR-0034, Slice 4); without it a query
-    // would read the rows of sibling types.
-    private void RefuseSubtypeCriteria<TEntity>()
-        where TEntity : class
-    {
-        if (_catalog.TryGetSubclass(EntitySlot<TEntity>.Index, out var subclass))
-        {
-            throw new NotSupportedException(
-                $"Criteria queries over the subclass '{subclass.EntityName}' are not supported yet: query '{subclass.RootModel.EntityName}' or use CreateSQLQuery with AddEntity<{typeof(TEntity).Name}>()."
-            );
-        }
     }
 
     private void Discard() => _lifecycle.Discard();

@@ -27,4 +27,11 @@
       ReferenceOutputAssembly="false"
     />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The xmin hierarchy of the PostgreSQL scenarios, scripted here with a version per row. -->
+    <Compile
+      Include="..\Torpor.Npgsql.Scenarios\Inheritance\TphStatelessFixtures.cs"
+      Link="Sessions\Inheritance\TphStatelessFixtures.cs"
+    />
+  </ItemGroup>
 </Project>

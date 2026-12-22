@@ -22,18 +22,18 @@ internal abstract class TypeBuckets : WriteSource, IColumnArrayUpdateSource, IDi
     /// <summary>Gets the first write of the current group.</summary>
     public abstract PendingWrite First { get; }
 
+    /// <summary>
+    /// Tells whether the current group found a stale row since it began, so the exception it threw
+    /// is the one to hold back until every group ran.
+    /// </summary>
+    public abstract bool FoundStaleRow { get; }
+
     /// <summary>Moves to the next group.</summary>
     /// <returns><see langword="true"/> while a group is left.</returns>
     public abstract bool MoveNext();
 
     /// <summary>Gets the write at a position of the current group.</summary>
     public abstract PendingWrite WriteAt(int position);
-
-    /// <summary>
-    /// Tells whether the current group found a stale row since it began, so the exception it threw
-    /// is the one to hold back until every group ran.
-    /// </summary>
-    public abstract bool FoundStaleRow { get; }
 
     public abstract bool CanExecuteColumnArrayUpdate(DbDataSource dataSource);
 

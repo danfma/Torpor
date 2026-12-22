@@ -1,7 +1,6 @@
 using System;
 using System.Buffers;
 using System.Data.Common;
-using Torpor.Diagnostics;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Writes;
 using Torpor.Sql;
@@ -39,8 +38,6 @@ internal sealed partial class HierarchyStatelessWrites<
 
     public override bool NeedsTransaction => Kind == WriteKind.Insert && _severalTypes;
 
-    public bool SpansSeveralTypes => _severalTypes && Writer.SupportsColumnArrayUpdate;
-
     public override bool CanExecuteColumnArrayUpdate(DbDataSource dataSource) =>
         !_severalTypes && CanExecuteColumnArrayUpdate(dataSource, _firstTag);
 
@@ -53,10 +50,30 @@ internal sealed partial class HierarchyStatelessWrites<
         IParameterBinder binder
     ) => PrepareSlices(_firstTag, Elements, command, arrayBinder, binder);
 
-    public TypeBuckets PartitionByType() => new Buckets(this);
+    public bool CanUpdateByType(DbDataSource dataSource)
+    {
+        if (!_severalTypes || !Writer.SupportsColumnArrayUpdate)
+        {
+            return false;
+        }
 
-    public StaleObjectStateException StaleElement(int index) =>
-        TorporTelemetry.Raised(StaleExceptionAt(index), typeof(TEntity));
+        Span<int> rows = stackalloc int[byte.MaxValue + 1];
+        rows.Clear();
+
+        for (var index = 0; index < Count; index++)
+        {
+            var tag = _tags![index];
+
+            if (++rows[tag] == 2 && CanExecuteColumnArrayUpdate(dataSource, tag))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public TypeBuckets PartitionByType() => new Buckets(this);
 
     public override void Release()
     {

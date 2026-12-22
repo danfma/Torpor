@@ -91,7 +91,9 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// Overwrites a tracked entity with the current row, every member but the key, as
     /// <see cref="Hydrate"/> writes them, and a reference forgets the target it had loaded
     /// (<see cref="EntityRefresh.Full"/>, ADR-0023, Amendment 2). A collection is not touched, and
-    /// the session captures the snapshot afterwards.
+    /// the session captures the snapshot afterwards. A persistence of a hierarchy first compares the
+    /// row's discriminator with the entity's type and throws <see cref="WrongClassException"/> when
+    /// they differ, before changing anything.
     /// </summary>
     /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
     /// <param name="entity">The tracked entity.</param>

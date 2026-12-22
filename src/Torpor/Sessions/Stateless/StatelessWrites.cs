@@ -30,7 +30,7 @@ internal abstract class StatelessWrites : WriteSource
     public abstract bool OutcomeUnknown { get; }
 
     /// <summary>Gets the kind of every write of the current call.</summary>
-    public virtual WriteKind Kind => _kind;
+    public WriteKind Kind => _kind;
 
     /// <summary>
     /// Gets whether the call's writes run different statement texts that must commit together, so the

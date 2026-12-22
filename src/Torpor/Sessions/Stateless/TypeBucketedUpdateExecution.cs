@@ -130,7 +130,7 @@ internal static class TypeBucketedUpdateExecution
     {
         if (buckets.FirstStaleIndex is { } index)
         {
-            throw source.StaleElement(index);
+            throw source.StaleAt(index);
         }
     }
 }

@@ -155,8 +155,24 @@ internal sealed class AccountPersistence : IEntityPersistence<Account, Guid, Acc
     public static void Refresh<TColumns>(Account entity, DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap
     {
+        var kind = reader.GetString(columns[DiscriminatorOrdinal]);
+
+        if (kind != (entity is SavingsAccount ? "savings" : "checking"))
+        {
+            throw new WrongClassException(typeof(Account), entity.GetType(), entity.Id, kind);
+        }
+
         entity.Title = reader.GetString(columns[TitleOrdinal]);
         entity.Version = reader.GetFieldValue<uint>(columns[VersionOrdinal]);
+
+        if (entity is SavingsAccount savings)
+        {
+            savings.Rate = reader.GetDecimal(columns[RateOrdinal]);
+        }
+        else
+        {
+            ((CheckingAccount)entity).Overdraft = reader.GetInt32(columns[OverdraftOrdinal]);
+        }
     }
 
     public static void RefreshVersion<TColumns>(

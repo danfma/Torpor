@@ -1,10 +1,13 @@
 using System;
 using System.Data;
+using System.Linq;
 using System.Threading.Tasks;
+using Torpor.Npgsql.Scenarios.Inheritance;
 using Torpor.Sessions;
 using Torpor.Sql.Providers;
 using Torpor.Testing.Sessions;
 using Torpor.Tests.Sessions.Stateless;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.Inheritance;
 
@@ -70,18 +73,8 @@ public sealed class TphStatelessTests
 
         using var session = world.Open();
 
-        Action single = operation switch
-        {
-            "insert" => () => session.Insert<Payment>(unmapped),
-            "update" => () => session.Update<Payment>(unmapped),
-            _ => () => session.Delete<Payment>(unmapped),
-        };
-        Action multiple = operation switch
-        {
-            "insert" => () => session.InsertMultiple(batch),
-            "update" => () => session.UpdateMultiple(batch),
-            _ => () => session.DeleteMultiple(batch),
-        };
+        var single = SingleWrite(session, operation, unmapped);
+        var multiple = MultipleWrite(session, operation, batch);
 
         await Assert.That(single).Throws<InvalidOperationException>();
         await Assert.That(multiple).Throws<InvalidOperationException>();
@@ -270,6 +263,7 @@ public sealed class TphStatelessTests
                 throw new NotSupportedException("arrays are not enabled for this type");
             }
         };
+
         world.ReturnsOrdinals(1, 2).ReturnsOrdinals(1, 2);
 
         using var session = world.Open();
@@ -303,6 +297,148 @@ public sealed class TphStatelessTests
         await Assert.That(world.Driver.Commits).IsEqualTo(1);
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ARejectedColumnArrayUpdateStillGivesEachVersionToItsOwnElement(SessionApi api)
+    {
+        var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+        CheckingAccount[] checking = [new(Guid.NewGuid(), "c0", 1), new(Guid.NewGuid(), "c2", 2)];
+        var savings = new SavingsAccount(Guid.NewGuid(), "s1", 1m);
+        Account[] batch = [checking[0], savings, checking[1]];
+        var executions = 0;
+
+        // The group of one savings account is one statement; the driver then rejects the arrays of
+        // the two checking accounts, which go as a batch.
+        world.Driver.OnExecute = () =>
+        {
+            if (++executions == 2)
+            {
+                throw new NotSupportedException("arrays are not enabled for this type");
+            }
+        };
+
+        world.Driver.Returned.AddRange([101u, 201u, 202u]);
+
+        using var session = world.Open();
+
+        await session.UpdateMultiple(api, batch);
+
+        await Assert.That(savings.Version).IsEqualTo(101u);
+        await Assert.That(checking[0].Version).IsEqualTo(201u);
+        await Assert.That(checking[1].Version).IsEqualTo(202u);
+    }
+
+    [Test]
+    public async Task ABatchWhoseTypesCannotUseColumnArraysIsNotSplitByType()
+    {
+        var world = new StatelessWorld(batching: WriteBatching.Atomic, unnestUpdates: true);
+        Payment[] batch = [Card(), Wire()];
+
+        using var session = world.Open();
+
+        session.UpdateMultiple(batch);
+
+        await Assert.That(world.Driver.BatchSizes).IsEquivalentTo([2], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task RefreshOfARowThatChangedTypeThrowsWrongClass(SessionApi api)
+    {
+        var card = Card();
+        var world = new StatelessWorld();
+
+        ReturnsPayment(world, card.Id, "wire");
+
+        using var session = world.Open();
+
+        await Assert
+            .That(async () => await session.Refresh(api, card))
+            .Throws<WrongClassException>();
+
+        await Assert.That(card.LastFour).IsEqualTo("1111");
+    }
+
+    [Test]
+    public async Task GetOfASubtypeWithALockReadsThroughTheRoot()
+    {
+        var id = Guid.NewGuid();
+        var world = new StatelessWorld();
+
+        ReturnsPayment(world, id, "card");
+
+        using var session = world.Open();
+
+        using var transaction = session.BeginTransaction();
+
+        await Assert
+            .That(() => session.Get<WirePayment, Guid>(id, LockMode.Upgrade))
+            .Throws<WrongClassException>();
+
+        await Assert.That(world.Texts[^1]).Contains("FOR UPDATE");
+    }
+
+    [Test]
+    public async Task AMixedDeleteRemovesEveryTypeThroughTheRoot()
+    {
+        var world = new StatelessWorld(batching: WriteBatching.Atomic);
+        Payment[] batch = [Card(), Wire(), Credit()];
+
+        using var session = world.Open();
+
+        session.DeleteMultiple(batch);
+
+        await Assert.That(world.Driver.BatchSizes).IsEquivalentTo([3], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ATenantScopedHierarchyBindsTheTenantAfterEachTypesColumns(SessionApi api)
+    {
+        var world = new StatelessWorld(
+            tenanted: true,
+            batching: WriteBatching.Atomic,
+            unnestUpdates: true
+        );
+        var tenant = StatelessWorld.Tenant;
+        ScopedVoucher[] batch =
+        [
+            new GiftVoucher("g1", tenant, 1m, "ana"),
+            new PromoVoucher("p1", tenant, 2m, "spring"),
+            new GiftVoucher("g2", Guid.Empty, 3m, "bia"),
+            new PromoVoucher("p2", tenant, 4m, "fall"),
+        ];
+
+        world.ReturnsOrdinals(1, 2).ReturnsOrdinals(1, 2);
+
+        using var session = world.Open();
+
+        await session.UpdateMultiple(api, batch);
+
+        await Assert.That(world.Texts.Count).IsEqualTo(2);
+        await Assert.That(world.Texts[0]).Contains("\"tenant_id\" = $6");
+        await Assert.That(world.Texts[1]).Contains("\"tenant_id\" = $6");
+        await Assert.That(batch[2].TenantId).IsEqualTo(tenant);
+        await Assert
+            .That(world.Binder.Calls.Count(call => call.Contains(tenant.ToString())))
+            .IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task AnotherTenantsEntityIsRefusedBeforeAnyStatement()
+    {
+        var world = new StatelessWorld(tenanted: true);
+        var foreign = new GiftVoucher("g1", Guid.NewGuid(), 1m, "ana");
+
+        using var session = world.Open();
+
+        await Assert.That(() => session.Update(foreign)).Throws<TenantMismatchException>();
+        await Assert.That(world.Texts).IsEmpty();
+    }
+
     private static CardPayment Card() => new(Guid.NewGuid(), 10m, "1111");
 
     private static CreditCardPayment Credit() => new(Guid.NewGuid(), 20m, "2222", 3);
@@ -321,4 +457,28 @@ public sealed class TphStatelessTests
             table.Columns.Add("iban", typeof(string));
             table.Rows.Add(id, 5m, 1, kind, "4242", 2, DBNull.Value);
         });
+
+    private static Action SingleWrite(
+        IStatelessSession session,
+        string operation,
+        Payment payment
+    ) =>
+        operation switch
+        {
+            "insert" => () => session.Insert(payment),
+            "update" => () => session.Update(payment),
+            _ => () => session.Delete(payment),
+        };
+
+    private static Action MultipleWrite(
+        IStatelessSession session,
+        string operation,
+        Payment[] batch
+    ) =>
+        operation switch
+        {
+            "insert" => () => session.InsertMultiple(batch),
+            "update" => () => session.UpdateMultiple(batch),
+            _ => () => session.DeleteMultiple(batch),
+        };
 }

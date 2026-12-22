@@ -536,13 +536,21 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
 
 **Built in Slice 6 (runtime).** Where the code differs from the text above, this is what it does:
 
+- A subclass has no `SubtypeStatelessWrites` deriving from `StatelessWrites<TSub>`. Admission is
+  its own contract, `IStatelessAdmission<TEntity>`; `SubtypeStatelessAdmission<TRoot, TSub>`
+  implements it and the root's source writes, so no adapter repeats the members that send.
+- The type tag stays a `byte`, as §3.1 and the `IEntityPersistence` surface have it, rather than
+  a value object.
+- `RefuseInsert` still refuses by the root, not by the `edge.Child` subtree of §3.3; that waits
+  for the associations of Slice 5.
 - The guard and the per-`TypeTag` update refusal run as each element is admitted
   (`StatelessWritesOfEntity.AdmitType`, overridden by `HierarchyStatelessWrites`), from `Begin`
   and `TryBeginCounted`. The root-level refusal stays: the root's columns are those of every
   type, so it applies only to a hierarchy in which no type has a column to set.
-- A mixed `UpdateMultiple` is bucketed (`TypeBucketedUpdateExecution`) when batching is enabled
-  and the driver binds arrays. Otherwise it takes the ordinary path of a flat entity: a batch, or
-  one statement per element.
+- A mixed `UpdateMultiple` is bucketed (`TypeBucketedUpdateExecution`) when batching is
+  enabled, the driver binds arrays, and at least one type has two or more rows that can go as
+  column arrays. Otherwise it takes the ordinary path of a flat entity: one batch, or one
+  statement per element.
 - A stale bucket does not stop the later ones; the lowest input index is thrown after the last
   bucket. Any other failure stops at once.
 - Array support is **not** pre-probed per `(DbDataSource, TypeTag)`.

@@ -9,14 +9,11 @@ namespace Torpor.Sessions.Stateless;
 /// stored or releases the call.
 /// </summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal abstract class StatelessWrites<TEntity> : StatelessWrites
+internal abstract class StatelessWrites<TEntity> : StatelessWrites, IStatelessAdmission<TEntity>
     where TEntity : class
 {
-    /// <summary>
-    /// Gets the source that writes what this one admits: itself, except for the adapter of a subtype,
-    /// which admits for the source of its hierarchy's root (ADR-0034, §3.4).
-    /// </summary>
-    public virtual StatelessWrites Target => this;
+    /// <inheritdoc />
+    public StatelessWrites Target => this;
 
     /// <summary>
     /// Admits an entity for a single write: refuses what the call cannot do (usage errors), verifies
@@ -53,7 +50,7 @@ internal abstract class StatelessWrites<TEntity> : StatelessWrites
 
     /// <summary>
     /// <see cref="TryBeginMany"/> with the count the caller's collection reports already read, so an
-    /// adapter that widens the element type keeps the count of the collection it was given.
+    /// admission that widens the element type keeps the count of the collection it was given.
     /// </summary>
     /// <param name="kind">An insert, an update or a delete.</param>
     /// <param name="entities">The entities.</param>
@@ -70,7 +67,7 @@ internal abstract class StatelessWrites<TEntity> : StatelessWrites
     /// <summary>Reads the count a counted collection reports.</summary>
     /// <param name="entities">The caller's sequence.</param>
     /// <returns>The count, or <see langword="null"/> for a sequence that reports none.</returns>
-    protected static int? ReportedCountOf(IEnumerable<TEntity> entities) =>
+    public static int? ReportedCountOf(IEnumerable<TEntity> entities) =>
         entities switch
         {
             ICollection<TEntity> collection => collection.Count,

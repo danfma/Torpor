@@ -81,7 +81,7 @@ internal sealed class StatelessWriteSender : IWriteTarget
     /// <param name="entity">The entity.</param>
     /// <returns>The first, and only, write of the call.</returns>
     public PendingWrite Admit<TEntity>(
-        StatelessWrites<TEntity> source,
+        IStatelessAdmission<TEntity> source,
         WriteKind kind,
         TEntity entity
     )
@@ -114,7 +114,7 @@ internal sealed class StatelessWriteSender : IWriteTarget
     /// <param name="first">The first write of the call when non-empty.</param>
     /// <returns><see langword="true"/> if at least one entity was admitted; <see langword="false"/> if the sequence was empty.</returns>
     public bool TryAdmit<TEntity>(
-        StatelessWrites<TEntity> source,
+        IStatelessAdmission<TEntity> source,
         WriteKind kind,
         IEnumerable<TEntity> entities,
         out PendingWrite first
@@ -331,7 +331,8 @@ internal sealed class StatelessWriteSender : IWriteTarget
             _batchesEnabled
             && source.Kind == WriteKind.Update
             && _binder is IColumnArrayBinder supported
-            && source is ITypeBucketedSource { SpansSeveralTypes: true } candidate
+            && source is ITypeBucketedSource candidate
+            && candidate.CanUpdateByType(_dataSource)
         )
         {
             arrayBinder = supported;

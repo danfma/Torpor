@@ -37,7 +37,7 @@ public abstract class TphStatelessScenarios(ScenarioDatabase database)
 
     [Test]
     [MatrixDataSource]
-    public async Task MixedInsertAndUpdateReturnEachRowsOwnVersion(
+    public async Task MixedInsertAndUpdateStoreEachRowsOwnValues(
         SessionApi api,
         [Matrix(true, false)] bool arrays
     )
@@ -139,9 +139,11 @@ public abstract class TphStatelessScenarios(ScenarioDatabase database)
         var loaded = await session.Get<SavingsAccount, Guid>(api, savings.Id);
 
         await Assert.That(loaded!.Rate).IsEqualTo(1.5m);
+
         await Assert
             .That(async () => await session.Get<CheckingAccount, Guid>(api, savings.Id))
             .Throws<WrongClassException>();
+
         await Assert
             .That(() =>
                 session
@@ -234,6 +236,7 @@ public abstract class TphStatelessScenarios(ScenarioDatabase database)
 
             await Assert.That(await reader.ReadAsync()).IsTrue();
             await Assert.That(reader.GetString(0)).IsEqualTo(account.Title);
+
             await Assert
                 .That(reader.GetString(1))
                 .IsEqualTo(account.Version.ToString(CultureInfo.InvariantCulture));
@@ -246,6 +249,7 @@ public abstract class TphStatelessScenarios(ScenarioDatabase database)
             else
             {
                 await Assert.That(reader.IsDBNull(2)).IsTrue();
+
                 await Assert
                     .That(reader.GetInt32(3))
                     .IsEqualTo(((CheckingAccount)account).Overdraft);

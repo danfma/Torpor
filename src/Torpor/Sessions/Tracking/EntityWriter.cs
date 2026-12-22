@@ -153,24 +153,17 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
     /// </summary>
     /// <param name="entity">The entity.</param>
     /// <param name="sink">The parameters of the command, or of one command of a batch.</param>
-    /// <returns>The statement, <see cref="EntityStatements.FullUpdate"/>, outside the cache of sets.</returns>
+    /// <returns>The statement, <see cref="EntityStatements.FullUpdateFor"/>, outside the cache of sets.</returns>
     public string FullUpdate(TEntity entity, ParameterSink sink)
     {
-        if (TPersistence.Shape.DiscriminatorOrdinal >= 0)
-        {
-            var typeTag = TPersistence.TypeTagOf(entity);
-            var updatable = _statements.UpdatableColumnsFor(typeTag);
+        // A flat entity is the one type of tag zero.
+        var typeTag = TPersistence.TypeTagOf(entity);
+        var updatable = _statements.UpdatableColumnsFor(typeTag);
 
-            TPersistence.BindUpdate(entity, updatable, VersionWrite.Checked, sink);
-            _ownership.Bind(sink);
-
-            return _statements.FullUpdateFor(typeTag);
-        }
-
-        TPersistence.BindUpdate(entity, _statements.UpdatableColumns, VersionWrite.Checked, sink);
+        TPersistence.BindUpdate(entity, updatable, VersionWrite.Checked, sink);
         _ownership.Bind(sink);
 
-        return _statements.FullUpdate;
+        return _statements.FullUpdateFor(typeTag);
     }
 
     /// <summary>Binds a delete by identifier, then the version the entity carries, then the tenant.</summary>

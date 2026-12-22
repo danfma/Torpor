@@ -78,8 +78,8 @@ internal abstract class SubclassModel : EntityModel
 
     public abstract EntityTracker CreateSubtypeTracker(EntityTracker rootTracker);
 
-    /// <summary>Creates the adapter that admits this subclass for the root's write source.</summary>
-    public abstract StatelessWrites CreateSubtypeWrites(StatelessWrites rootWrites);
+    /// <summary>Creates what admits this subclass into the root's write source.</summary>
+    public abstract object CreateSubtypeAdmission(StatelessWrites rootWrites);
 
     /// <summary>Creates the adapter that reads this subclass through the root's untracked reader.</summary>
     public abstract UntrackedEntities CreateSubtypeReader(UntrackedEntities rootReader);
@@ -98,7 +98,7 @@ internal abstract class SubclassModel : EntityModel
         MultiTenancy.TenantIdentifier? tenant
     ) =>
         throw new NotSupportedException(
-            $"Subclass '{EntityName}' writes through its root's source; use CreateSubtypeWrites."
+            $"Subclass '{EntityName}' writes through its root's source; use CreateSubtypeAdmission."
         );
 
     public override UntrackedEntities CreateUntrackedEntities(
@@ -118,8 +118,8 @@ internal sealed class SubclassModel<TRoot, TSub>(int rootSlot, EntityModel rootM
     public override EntityTracker CreateSubtypeTracker(EntityTracker rootTracker) =>
         ((ISubtypeTrackerSource<TRoot>)RootModel).CreateSubtypeTracker<TSub>(rootTracker);
 
-    public override StatelessWrites CreateSubtypeWrites(StatelessWrites rootWrites) =>
-        new SubtypeStatelessWrites<TRoot, TSub>((StatelessWrites<TRoot>)rootWrites);
+    public override object CreateSubtypeAdmission(StatelessWrites rootWrites) =>
+        new SubtypeStatelessAdmission<TRoot, TSub>((StatelessWrites<TRoot>)rootWrites);
 
     public override UntrackedEntities CreateSubtypeReader(UntrackedEntities rootReader) =>
         ((ISubtypeReaderSource<TRoot>)RootModel).CreateSubtypeReader<TSub>(rootReader);

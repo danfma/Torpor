@@ -441,20 +441,7 @@ internal sealed class StatelessWorld
         >();
         catalog.Add<TotePersistence, Tote, int, ToteSnapshot>();
         RegisterTheRest(catalog);
-        RegisterHierarchies(catalog);
-    }
-
-    private static void RegisterHierarchies(MappingCatalog catalog)
-    {
-        catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
-        catalog.AddSubclass<Payment, CardPayment>();
-        catalog.AddSubclass<Payment, CreditCardPayment>();
-        catalog.AddSubclass<Payment, WirePayment>();
-        catalog.Add<BadgePersistence, Badge, int, BadgeSnapshot>();
-        catalog.AddSubclass<Badge, NamedBadge>();
-        catalog.Add<AccountPersistence, Account, Guid, AccountSnapshot>();
-        catalog.AddSubclass<Account, SavingsAccount>();
-        catalog.AddSubclass<Account, CheckingAccount>();
+        HierarchyRegistrations.AddTo(catalog);
     }
 
     private static void RegisterFailingVersions(MappingCatalog catalog)
@@ -496,6 +483,7 @@ internal sealed class StatelessWorld
 
     private static void RegisterTenanted(MappingCatalog catalog)
     {
+        HierarchyRegistrations.AddTenantScopedTo(catalog);
         catalog.Add<TenantBasketPersistence, TenantBasket, int, TenantBasketSnapshot>();
         catalog.Add<TenantItemPersistence, TenantItem, int, TenantItemSnapshot>();
         catalog.Add<GlobalLookupPersistence, GlobalLookup, int, GlobalLookupSnapshot>();
