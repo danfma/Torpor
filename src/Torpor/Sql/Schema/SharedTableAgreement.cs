@@ -40,7 +40,7 @@ internal sealed class SharedTableAgreement(ISchemaDdlDialect dialect, ICollectio
             foreach (var column in table.Discriminators.Except(entity, StringComparer.Ordinal))
             {
                 problems.Add(
-                    $"Entity '{entity.Key}' maps table '{table.Table}' of a class hierarchy and not its discriminator column '{column}', so it cannot insert a row."
+                    $"Entity '{entity.Key}' maps table '{table.Table}' of a class hierarchy and not its discriminator column '{column}', so it cannot insert a row. Map that column in the entity."
                 );
             }
         }
@@ -99,8 +99,9 @@ internal sealed class SharedTableAgreement(ISchemaDdlDialect dialect, ICollectio
 
     /// <summary>
     /// A column a collection or an element table adds takes its definition from the owner, so it is
-    /// reported only when it has another type than the column of that name: a foreign key over it
-    /// would not be accepted. Its nullability is not compared.
+    /// reported when it has another type than the column of that name: a foreign key over it would
+    /// not be accepted. Its nullability is compared only for the key of a collection of a subtype,
+    /// which the other rows of the hierarchy are inserted without.
     /// </summary>
     private void CheckAdded(
         ExpectedTable table,
@@ -108,16 +109,30 @@ internal sealed class SharedTableAgreement(ISchemaDdlDialect dialect, ICollectio
         DeclaredColumn added
     )
     {
-        if (
-            added.Column.Definition is { } definition
-            && !first.TryAdd(added.Column.Name, added)
-            && !HaveOneType(first[added.Column.Name].Column.Definition!, definition)
-        )
+        if (added.Column.Definition is not { } definition || first.TryAdd(added.Column.Name, added))
+        {
+            return;
+        }
+
+        var kept = first[added.Column.Name];
+
+        if (!HaveOneType(kept.Column.Definition!, definition))
         {
             _twoTypes.Add(ColumnAddress.Of(table.Table, added.Column.Name));
 
             problems.Add(
-                $"Column '{added.Column.Name}' of table '{table.Table}' has one type for '{first[added.Column.Name].Entity}' and another for the key of a collection of '{added.Entity}'."
+                $"Column '{added.Column.Name}' of table '{table.Table}' has one type for '{kept.Entity}' and another for the key of a collection of '{added.Entity}'."
+            );
+        }
+
+        if (
+            added.Column.OnlyWriter is { } writer
+            && kept.Origin == ColumnOrigin.Mapped
+            && !kept.Column.Definition!.IsNullable
+        )
+        {
+            problems.Add(
+                $"Column '{added.Column.Name}' of table '{table.Table}' is NOT NULL as '{kept.Entity}' maps it, but in the class hierarchy only {writer} write it, so the insert of any other row would fail."
             );
         }
     }

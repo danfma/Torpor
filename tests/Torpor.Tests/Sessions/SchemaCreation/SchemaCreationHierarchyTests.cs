@@ -1,7 +1,13 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sql;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Schema;
+using Torpor.Tests.Sessions.SchemaFixtures;
+using Torpor.Tests.Sessions.SchemaModelFixtures;
+using TUnit.Assertions.Enums;
 using static Torpor.Tests.Sessions.SchemaCreation.ScriptedSchema;
 
 namespace Torpor.Tests.Sessions.SchemaCreation;
@@ -78,7 +84,7 @@ public class SchemaCreationHierarchyTests
         await Assert
             .That(refusal)
             .Contains(
-                $"- Entity '{typeof(ApplianceLabel).FullName}' maps table 'appliances' of a class hierarchy and not its discriminator column 'kind', so it cannot insert a row."
+                $"- Entity '{typeof(ApplianceLabel).FullName}' maps table 'appliances' of a class hierarchy and not its discriminator column 'kind', so it cannot insert a row. Map that column in the entity."
             );
     }
 
@@ -93,6 +99,197 @@ public class SchemaCreationHierarchyTests
 
         await Assert.That(statements.Count).IsEqualTo(1);
     }
+
+    [Test]
+    public async Task ARequiredColumnThatOnlyTheKeyOfASubtypeCollectionWritesIsRefused()
+    {
+        Declare<Harbour>(
+            "harbours",
+            [Column<Guid>("id")],
+            associations: OwnsKey<Harbour, Barrel>("harbour_id")
+        );
+
+        Declare<Cargo>(
+            "cargos",
+            [Column<Guid>("id"), Column<string>("kind")],
+            discriminator: "kind"
+        );
+
+        Declare<CargoSlip>(
+            "cargos",
+            [Column<Guid>("id"), Column<string>("kind"), Column<Guid>("harbour_id")]
+        );
+
+        var refusal = Refusal(Register<Harbour>, Register<Cargo>, Rolled, Register<CargoSlip>);
+
+        await Assert
+            .That(refusal)
+            .Contains(
+                $"- Column 'harbour_id' of table 'cargos' is NOT NULL as '{typeof(CargoSlip).FullName}' maps it, but in the class hierarchy only the 'Barrel' members of Harbour._members write it, so the insert of any other row would fail."
+            );
+    }
+
+    [Test]
+    public async Task ValidationReportsARequiredColumnThatOnlyTheKeyOfASubtypeCollectionWrites()
+    {
+        Declare<Jetty>(
+            "jetties",
+            [Column<Guid>("id")],
+            associations: OwnsKey<Jetty, Keg>("jetty_id")
+        );
+
+        Declare<Haul>("hauls", [Column<Guid>("id"), Column<string>("kind")], discriminator: "kind");
+
+        Declare<HaulSlip>(
+            "hauls",
+            [Column<Guid>("id"), Column<string>("kind"), Column<Guid>("jetty_id")]
+        );
+
+        var database = CatalogBuilder.Empty();
+
+        database.Table("public.jetties").Column("id", "uuid");
+
+        database
+            .Table("public.hauls")
+            .Column("id", "uuid")
+            .Column("kind", "text")
+            .Column("jetty_id", "uuid");
+
+        var catalog = Compile(Register<Jetty>, Register<Haul>, Poured, Register<HaulSlip>);
+
+        var mismatches = SchemaComparer.Compare(
+            catalog.ExpectedTables(),
+            catalog.EnumColumns,
+            database.Build(),
+            database.Reader()
+        );
+
+        await Assert
+            .That(mismatches.Select(mismatch => (mismatch.Kind, mismatch.Column)))
+            .IsEquivalentTo(
+                [(SchemaMismatchKind.UnmappedRequiredColumn, (string?)"jetty_id")],
+                CollectionOrdering.Matching
+            );
+    }
+
+    [Test]
+    public async Task ANullableColumnThatTheKeyOfASubtypeCollectionWritesIsScripted()
+    {
+        Declare<Quay>("quays", [Column<Guid>("id")], associations: OwnsKey<Quay, Drum>("quay_id"));
+
+        Declare<Freight>(
+            "freights",
+            [Column<Guid>("id"), Column<string>("kind")],
+            discriminator: "kind"
+        );
+
+        Declare<FreightSlip>(
+            "freights",
+            [Column<Guid>("id"), Column<string>("kind"), Column<Guid>("quay_id", nullable: true)]
+        );
+
+        var script = Script(Register<Quay>, Register<Freight>, Tapped, Register<FreightSlip>);
+
+        await Assert.That(script.ToString()).Contains("\"quay_id\" uuid,\n");
+    }
+
+    [Test]
+    public async Task AKeyLeafThatTheHierarchyWritesItselfStaysRequired()
+    {
+        Declare<Wharf>(
+            "wharves",
+            [Column<Guid>("region"), Column<Guid>("id")],
+            key: ["region", "id"],
+            associations: DeclaredSchema.Collections(
+                DeclaredSchema.Collection<Wharf, Sack>(
+                    KeyColumns.Of("region", "wharf_id"),
+                    ownsKey: true
+                )
+            )
+        );
+
+        Declare<Goods>(
+            "goods",
+            [Column<Guid>("region"), Column<Guid>("id"), Column<string>("kind")],
+            key: ["region", "id"],
+            discriminator: "kind"
+        );
+
+        var catalog = Compile(Register<Wharf>, Register<Goods>, Sewn);
+        var script = catalog.CreationScript(PostgreSqlDialect.Instance).ToString();
+
+        await Assert
+            .That(script)
+            .Contains("CREATE TABLE \"goods\" (\n    \"region\" uuid NOT NULL,\n");
+
+        await Assert
+            .That(
+                catalog
+                    .ExpectedTables()
+                    .Single(table => table.Table.Name == "goods")
+                    .Columns.Where(column => column.OnlyWriter is not null)
+                    .Select(column => column.Name)
+            )
+            .IsEquivalentTo(["wharf_id"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task TwoHierarchiesOfOneTableWithDifferentDiscriminatorsAreRefused()
+    {
+        Declare<Piano>(
+            "instruments",
+            [Column<Guid>("id"), Column<string>("family")],
+            discriminator: "family"
+        );
+
+        Declare<Violin>(
+            "instruments",
+            [Column<Guid>("id"), Column<string>("shape")],
+            discriminator: "shape"
+        );
+
+        var refusal = Refusal(Register<Piano>, Register<Violin>);
+
+        await Assert
+            .That(refusal)
+            .Contains(
+                $"'{typeof(Piano).FullName}' maps table 'instruments' of a class hierarchy and not its discriminator column 'shape'"
+            );
+
+        await Assert
+            .That(refusal)
+            .Contains(
+                $"'{typeof(Violin).FullName}' maps table 'instruments' of a class hierarchy and not its discriminator column 'family'"
+            );
+    }
+
+    [Test]
+    public async Task TwoHierarchiesOfOneTableWithOneDiscriminatorAreScripted()
+    {
+        Declare<Oboe>("winds", [Column<Guid>("id"), Column<string>("kind")], discriminator: "kind");
+
+        Declare<Flute>(
+            "winds",
+            [Column<Guid>("id"), Column<string>("kind")],
+            discriminator: "kind"
+        );
+
+        var statements = Statements(Register<Oboe>, Register<Flute>);
+
+        await Assert.That(statements.Count).IsEqualTo(1);
+    }
+
+    private static void Rolled(MappingCatalog catalog) =>
+        catalog.AddSubclass<Cargo, Barrel>(DiscriminatorFilter.Of("barrel"));
+
+    private static void Poured(MappingCatalog catalog) =>
+        catalog.AddSubclass<Haul, Keg>(DiscriminatorFilter.Of("keg"));
+
+    private static void Tapped(MappingCatalog catalog) =>
+        catalog.AddSubclass<Freight, Drum>(DiscriminatorFilter.Of("drum"));
+
+    private static void Sewn(MappingCatalog catalog) =>
+        catalog.AddSubclass<Goods, Sack>(DiscriminatorFilter.Of("sack"));
 
     private static void Dimmed(MappingCatalog catalog) =>
         catalog.AddSubclass<Lamp, Dimmer>(DiscriminatorFilter.Of("dimmer"));
@@ -127,4 +324,42 @@ public class SchemaCreationHierarchyTests
     private sealed class Dimmer : Lamp;
 
     private sealed class LampLabel;
+
+    private sealed class Harbour;
+
+    private class Cargo;
+
+    private sealed class Barrel : Cargo;
+
+    private sealed class CargoSlip;
+
+    private sealed class Jetty;
+
+    private class Haul;
+
+    private sealed class Keg : Haul;
+
+    private sealed class HaulSlip;
+
+    private sealed class Quay;
+
+    private class Freight;
+
+    private sealed class Drum : Freight;
+
+    private sealed class FreightSlip;
+
+    private sealed class Wharf;
+
+    private class Goods;
+
+    private sealed class Sack : Goods;
+
+    private sealed class Piano;
+
+    private sealed class Violin;
+
+    private sealed class Oboe;
+
+    private sealed class Flute;
 }

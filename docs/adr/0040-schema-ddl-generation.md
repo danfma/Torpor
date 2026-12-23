@@ -172,7 +172,8 @@ public sealed record CreateIndexDdl(TableName Table, string IndexName, string Sq
 - The type is that of the **provider** value: a converter's output, or an enum's stored form.
 - Any other provider type is refused, `uint` outside `xmin` included.
 - A column is `NOT NULL` unless its `ColumnDefinition.IsNullable` is true. Nothing is written for a
-  nullable column. A column that a key-owning collection adds is `NOT NULL`.
+  nullable column. A column that a key-owning collection adds is `NOT NULL`, unless the child is a
+  subtype of a class hierarchy: the other rows leave it out, so it is nullable.
 
 ### 4. Keys, foreign keys and indexes
 
@@ -234,7 +235,8 @@ The method throws one `InvalidOperationException`. Its message starts with
 | No column definitions (a hand-written persistence, ADR-0029 Decision 3) | `Entity '{entity}' has no column definitions, so the column types of table '{table}' are unknown.` |
 | Shared table, a column the script creates with another type or nullability | `Entities '{a}' and '{b}' map table '{table}' and disagree about column '{column}'.` |
 | Shared table, another key | `Entities '{a}' and '{b}' map table '{table}' and disagree about its primary key.` |
-| Shared table, a hierarchy's discriminator not mapped | `Entity '{entity}' maps table '{table}' of a class hierarchy and not its discriminator column '{column}', so it cannot insert a row.` |
+| Shared table, a hierarchy's discriminator not mapped | `Entity '{entity}' maps table '{table}' of a class hierarchy and not its discriminator column '{column}', so it cannot insert a row. Map that column in the entity.` |
+| Shared table, a required column that only a subtype collection's key is left to write | `Column '{column}' of table '{table}' is NOT NULL as '{entity}' maps it, but in the class hierarchy only the '{subtype}' members of {owner}.{collection} write it, so the insert of any other row would fail.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
 | Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
 | A foreign key over two column types, in any reference, collection or element table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
@@ -283,7 +285,12 @@ The method throws one `InvalidOperationException`. Its message starts with
   reported for having two types is not reported again by its foreign keys.
 - Mapped names are refused, not shortened: validation compares them as written.
 - A `NOT NULL` column that only one entity of a shared table maps is **not** a problem. It stays
-  `NOT NULL`, as validation expects (`src/Torpor/Sql/Schema/SchemaComparer.cs:283`).
+  `NOT NULL`, as validation expects (`src/Torpor/Sql/Schema/SchemaComparer.cs:283`). Two
+  exceptions, both in the table of a class hierarchy, are refused: an entity that does not map the
+  discriminator, which is required and has no default (*decided by the implementation, not
+  confirmed*), and a mapped `NOT NULL` column that is also the key of a collection of a subtype,
+  which the other rows are inserted without. Validation reports the second one too, unless the
+  column has a default.
 - Validation keeps accepting what the script refuses. Today it takes the first definition of a shared
   column (`src/Torpor/Sql/Schema/ExpectedTable.cs:26-32`), and that must not change.
 

@@ -78,7 +78,8 @@ internal sealed class MappedTables
     /// The owner key holds the owner's key: its columns pair with the owner's key columns by
     /// position (ADR-0026). A column the child maps itself (a shared key leaf) is expected already,
     /// with the child's own definition, so <see cref="ExpectedTable.Add"/> keeps it. Of a child that
-    /// is a subtype, the column is nullable: the other rows of its table leave it out.
+    /// is a subtype, the column is nullable: the other rows of its table leave it out. A key leaf the
+    /// hierarchy's root maps is written by every row all the same.
     /// </summary>
     private void AddOwnerKey(EntityModel owner, EntityModel child, OneToManyEdge edge)
     {
@@ -95,7 +96,7 @@ internal sealed class MappedTables
         // Only the members of a subtype write the key: any other row of the hierarchy is inserted
         // without it. The column is held to that even when the subtree covers every concrete type,
         // which the catalog cannot tell (ADR-0034, §4.2).
-        var onlyWriter =
+        var subtypeMembers =
             child is SubclassModel
                 ? $"the '{edge.Child.Name}' members of {owner.EntityType.Name}.{edge.Collection}"
                 : null;
@@ -112,11 +113,24 @@ internal sealed class MappedTables
                         column,
                         key?.For(column, isNullable: child is SubclassModel),
                         ComparesNullability: false,
-                        OnlyWriter: onlyWriter
+                        OnlyWriter: IsRootColumn(child.Shape, column) ? null : subtypeMembers
                     ),
                     ColumnOrigin.OwnerKey
                 );
         }
+    }
+
+    private static bool IsRootColumn(EntityShape shape, string column)
+    {
+        for (var ordinal = 0; ordinal < shape.RootColumnCount; ordinal++)
+        {
+            if (string.Equals(shape.ColumnAt(ordinal), column, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void AddElementTables(EntityModel owner, ReadOnlySpan<ElementTable> elementTables)
