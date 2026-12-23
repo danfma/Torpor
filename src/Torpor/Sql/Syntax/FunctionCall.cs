@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics.CodeAnalysis;
 
 namespace Torpor.Sql.Syntax;
 
@@ -35,11 +34,6 @@ public sealed class FunctionCall : SqlExpression
     public const string EndsWith = "ends_with";
 
     /// <summary>The built-in condition that a text holds another, taken literally.</summary>
-    [SuppressMessage(
-        "Naming",
-        "CA1720:Identifiers should not contain type names",
-        Justification = "The name of the string member it stands for."
-    )]
     public const string Contains = "contains";
 
     private readonly SqlExpression[] _arguments;

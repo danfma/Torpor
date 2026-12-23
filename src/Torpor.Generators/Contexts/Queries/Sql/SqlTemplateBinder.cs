@@ -138,7 +138,7 @@ internal sealed class SqlTemplateBinder
         // say of its name.
         if (
             _method.Parameters.Any(control =>
-                control.IsRefusedBySql && control.Name == parameter.Name
+                control.ShapesTheQuery && control.Name == parameter.Name
             )
         )
         {

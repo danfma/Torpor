@@ -25,11 +25,8 @@ internal sealed record QueryParameter(
 )
 {
     /// <summary>Whether the parameter controls the query and is not a value it compares.</summary>
-    public bool IsControl => IsCancellationToken || IsRefusedBySql;
+    public bool IsControl => IsCancellationToken || ShapesTheQuery;
 
-    /// <summary>
-    /// Whether a <c>[Sql]</c> method cannot take it at all, which is said of the parameter and
-    /// nothing more of its name.
-    /// </summary>
-    public bool IsRefusedBySql => Fetched is not null || IsPage;
+    /// <summary>Whether it changes what the query returns: a page, or an association it fetches.</summary>
+    public bool ShapesTheQuery => Fetched is not null || IsPage;
 }

@@ -311,6 +311,36 @@ public sealed class TextQueryFunctionDiagnosticTests
         "",
         "length(o.Priority) == 1 && o.Notes == p"
     )]
+    [Arguments(
+        """[SqlFunction("coalesce", typeof(string), typeof(string), typeof(int))]""",
+        "",
+        "coalesce(o.Notes, 1) == p"
+    )]
+    [Arguments(
+        """[SqlFunction("f", typeof(string), typeof(bool))]""",
+        """[SqlFunction("f", typeof(string), typeof(object))]""",
+        "f(1) == p"
+    )]
+    [Arguments(
+        """[SqlFunction("f", typeof(string), typeof(string))]""",
+        """[SqlFunction("f", typeof(string), typeof(Shop.OrderStatus))]""",
+        "f(OrderStatus.Draft) == p"
+    )]
+    [Arguments(
+        """[SqlFunction("f", typeof(int), typeof(string))]""",
+        """[SqlFunction("f", typeof(string), typeof(string))]""",
+        "f(o.Notes) == p"
+    )]
+    [Arguments(
+        """[SqlFunction("f", typeof(int), typeof(string))]""",
+        """[SqlFunction("f", typeof(bool), typeof(string))]""",
+        "f(o.Notes)"
+    )]
+    [Arguments(
+        """[SqlFunction("f", typeof(int), typeof(string))]""",
+        """[SqlFunction("f", typeof(string), typeof(string))]""",
+        "lower(f(o.Notes)) == p"
+    )]
     public async Task ACallThatMayMeanARefusedTwinReportsTheDeclarationOnly(
         string first,
         string second,

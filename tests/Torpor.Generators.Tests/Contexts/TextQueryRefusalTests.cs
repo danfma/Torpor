@@ -61,7 +61,7 @@ public sealed class TextQueryRefusalTests
     [Arguments(
         "from o in Orders where o.Notes.Trim() == null select o",
         "Trim",
-        "'o.Notes.Trim()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+        "'o.Notes.Trim()' is not supported yet; write 'trim(o.Notes)'"
     )]
     [Arguments(
         "from o in Orders where o.Notes.Contains(prefix, comparison) select o",
@@ -221,7 +221,7 @@ public sealed class TextQueryRefusalTests
     [Arguments(
         "from o in Orders where o.Notes.Length == null select o",
         "o.Notes.Length",
-        "'o.Notes.Length', which reads inside 'o.Notes', is not supported yet; compare the member itself, or read inside it in [Sql]"
+        "'o.Notes.Length', which reads inside 'o.Notes', is not supported yet; write 'length(o.Notes)'"
     )]
     public async Task AnUnsupportedConstructIsTorp0092OnItsTokenAndSaysWhatToWrite(
         string query,

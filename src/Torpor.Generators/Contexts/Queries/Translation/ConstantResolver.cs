@@ -45,7 +45,12 @@ internal sealed class ConstantResolver(QueryBinding binding)
         return null;
     }
 
-    public string? Literal(LiteralOperand literal, ContextColumn column, string written)
+    public string? Literal(
+        LiteralOperand literal,
+        ContextColumn column,
+        string written,
+        string relation = "compared with"
+    )
     {
         if (!column.IsEnum && literal.Type == column.ComparedType)
         {
@@ -56,7 +61,7 @@ internal sealed class ConstantResolver(QueryBinding binding)
             QueryFinding.Of(
                 ContextDiagnostics.UnsupportedInQuery,
                 literal.Range,
-                $"the {literal.Type} literal '{literal.Text}' compared with '{written}' of type '{column.ComparedTypeDisplay}'",
+                $"the {literal.Type} literal '{literal.Text}' {relation} '{written}' of type '{column.ComparedTypeDisplay}'",
                 "; " + InsteadOf(literal, column)
             )
         );

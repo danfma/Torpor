@@ -86,9 +86,14 @@ internal sealed class MemberResolver(ContextEntity entity, string variable, Quer
             : Unsupported(
                 member,
                 $"'{member.Text}', which reads inside '{Written(within)}',",
-                "compare the member itself, or read inside it in [Sql]"
+                IsLengthOfText(member, within)
+                    ? $"write 'length({Written(within)})'"
+                    : "compare the member itself, or read inside it in [Sql]"
             );
     }
+
+    private static bool IsLengthOfText(MemberOperand member, ContextColumn within) =>
+        within.ComparedType == "string" && member.Path == within.Path + ".Length";
 
     private QueryFinding UnknownMember(MemberOperand member)
     {

@@ -81,7 +81,7 @@ public abstract partial class StatelessUnnestUpdateScenarios
     )
         where TValue : notnull
     {
-        IList<UnnestMatrixRow> rows = await session
+        var rows = await session
             .Query<UnnestMatrixRow>()
             .Where(Functions.Coalesce(column, fallback).Eq(fallback))
             .ListAsync();

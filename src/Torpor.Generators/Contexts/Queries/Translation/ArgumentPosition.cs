@@ -27,24 +27,12 @@ internal sealed record ArgumentPosition(
     /// </summary>
     public bool TakesConverted => Index == 0 && Signature.Result == FunctionTable.Same;
 
-    /// <summary>Stops for an argument of another type, silently where it may mean a refused twin.</summary>
-    public void RefuseType(QueryBinding binding, QueryOperand argument, string actual)
-    {
-        if (Signature.HasRefusedTwin)
-        {
-            binding.StopForARefusedDeclaration();
-
-            return;
-        }
-
-        binding.Stop(
-            QueryFinding.Of(
-                ContextDiagnostics.WrongFunctionArguments,
-                argument.Range,
-                $"argument {Index + 1} of '{Signature.Name}' is '{actual}', but it takes '{Display(Type)}'"
-            )
+    public QueryFinding Mismatch(QueryOperand argument, string actual) =>
+        QueryFinding.Of(
+            ContextDiagnostics.WrongFunctionArguments,
+            argument.Range,
+            $"argument {Index + 1} of '{Signature.Name}' is '{actual}', but it takes '{Display(Type)}'"
         );
-    }
 
     public QueryFinding Converted(QueryOperand argument) =>
         QueryFinding.Of(

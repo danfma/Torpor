@@ -22,18 +22,13 @@ internal enum FunctionKind
 /// <param name="Kind">What the call becomes.</param>
 /// <param name="Factory">The method of <c>Functions</c>; <see langword="null"/> for a declared function, which is written by its name.</param>
 /// <param name="FirstMustBe">The one type the first argument may have, where <see cref="Parameters"/> says any.</param>
-/// <param name="HasRefusedTwin">
-/// Whether a refused <c>[SqlFunction]</c> has the name and the number of arguments of the call, so
-/// that an argument this signature cannot take may be meant for it.
-/// </param>
 internal sealed record FunctionSignature(
     string Name,
     IReadOnlyList<string> Parameters,
     string Result,
     FunctionKind Kind,
     string? Factory,
-    string? FirstMustBe = null,
-    bool HasRefusedTwin = false
+    string? FirstMustBe = null
 )
 {
     /// <summary>

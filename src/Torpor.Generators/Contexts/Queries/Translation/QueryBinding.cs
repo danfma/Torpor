@@ -25,8 +25,11 @@ internal sealed class QueryBinding(SourceTextMap map)
 
     public bool IsStopped { get; private set; }
 
-    /// <summary>Whether it stopped with no finding of its own, for a refused declaration.</summary>
-    public bool IsStoppedByARefusedDeclaration { get; private set; }
+    /// <summary>
+    /// Whether a call of the query may mean a refused declaration: a query that cannot be translated
+    /// then reports the declaration alone.
+    /// </summary>
+    public bool MayCallARefusedDeclaration { get; private set; }
 
     public bool IsUsed(QueryParameter parameter) => _used.Contains(parameter.Name);
 
@@ -58,10 +61,12 @@ internal sealed class QueryBinding(SourceTextMap map)
     }
 
     /// <summary>Stops with no finding: the declaration the query needs has its own.</summary>
+    public void MarkAsCallingARefusedDeclaration() => MayCallARefusedDeclaration = true;
+
     public void StopForARefusedDeclaration()
     {
+        MarkAsCallingARefusedDeclaration();
         IsStopped = true;
-        IsStoppedByARefusedDeclaration = true;
     }
 
     public void Warn(QueryFinding finding) => _warnings.Add(finding.At(map));

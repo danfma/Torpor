@@ -11,7 +11,9 @@ namespace Torpor.Contexts;
 /// <c>decimal</c>, <c>DateTimeOffset</c> or <c>Guid</c>. A function that returns <c>bool</c> is a
 /// condition by itself. The name is written into the statement without quotes: PostgreSQL reads it
 /// in lower case, so a function created under a quoted name cannot be declared. The build does not
-/// check for reserved words: a call of a function named by one fails when the query runs.
+/// check for reserved words: a call of a function named by one may fail when the query runs, or be
+/// read as SQL's own construct. The attribute is read on a context only, a class with
+/// <c>[Aggregate]</c>.
 /// </remarks>
 /// <param name="name">The function, as <c>identifier</c> or <c>schema.identifier</c>.</param>
 /// <param name="result">The type the function returns.</param>

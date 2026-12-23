@@ -51,9 +51,9 @@ internal sealed class QueryBinder(
             : BoundQuery.Planned(method, plan, binding.Warnings);
     }
 
-    /// <summary>A query with no finding of its own has to say why it has none.</summary>
+    /// <summary>Its own findings, unless the context's declaration may be what is wrong.</summary>
     private static BoundQuery Refused(QueryMethod method, QueryBinding binding) =>
-        binding.Refusals.Count == 0 && binding.IsStoppedByARefusedDeclaration
+        binding.MayCallARefusedDeclaration
             ? BoundQuery.RefusedByTheContext(method)
             : BoundQuery.Refused(method, binding.Refusals);
 

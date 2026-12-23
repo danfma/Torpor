@@ -76,7 +76,7 @@ internal sealed class FunctionBinder(
     {
         var position = new ArgumentPosition(call, signature, 0, expected, null);
 
-        position.RefuseType(binding, call.Arguments[0], first.Column.ComparedTypeDisplay);
+        binding.Stop(position.Mismatch(call.Arguments[0], first.Column.ComparedTypeDisplay));
 
         return null;
     }
@@ -176,7 +176,7 @@ internal sealed class FunctionBinder(
         string actual
     )
     {
-        position.RefuseType(binding, argument, actual);
+        binding.Stop(position.Mismatch(argument, actual));
 
         return null;
     }

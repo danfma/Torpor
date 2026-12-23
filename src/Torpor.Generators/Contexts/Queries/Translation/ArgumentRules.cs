@@ -32,7 +32,12 @@ internal sealed class ArgumentRules(
     {
         if (position.Same is { } same)
         {
-            return constants.Literal(literal, same.Column, same.Written);
+            return constants.Literal(
+                literal,
+                same.Column,
+                same.Written,
+                "given as the fallback of"
+            );
         }
 
         var isText = position.Type == "string";
@@ -61,7 +66,7 @@ internal sealed class ArgumentRules(
             return _calls.Value(position.Type, literal.Code);
         }
 
-        position.RefuseType(binding, literal, literal.Type);
+        binding.Stop(position.Mismatch(literal, literal.Type));
 
         return null;
     }

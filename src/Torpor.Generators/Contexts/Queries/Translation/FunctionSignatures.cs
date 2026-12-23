@@ -25,12 +25,13 @@ internal sealed class FunctionSignatures(
 
         if (signature is not null)
         {
-            return IsRefusedDeclaration(call, hasNoOther: false)
-                ? signature with
-                {
-                    HasRefusedTwin = true,
-                }
-                : signature;
+            // The call may mean the refused one, so what it cannot do is not said of the query.
+            if (IsRefusedDeclaration(call, hasNoOther: false))
+            {
+                binding.MarkAsCallingARefusedDeclaration();
+            }
+
+            return signature;
         }
 
         if (IsRefusedDeclaration(call, hasNoOther: candidates.Count == 0))

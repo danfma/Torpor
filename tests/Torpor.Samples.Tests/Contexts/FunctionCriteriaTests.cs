@@ -8,6 +8,7 @@ using Ordering.Persistence.Orders;
 using Torpor.Samples.Tests.Sessions;
 using Torpor.Sessions;
 using Torpor.Sessions.Queries.Criteria;
+using Torpor.Sql;
 
 namespace Torpor.Samples.Tests.Contexts;
 
@@ -142,6 +143,52 @@ public sealed class FunctionCriteriaTests
 
         await Assert.That(where).IsEqualTo("(coalesce(\"notes\", \"notes\")) IS NULL");
         await Assert.That(parameters).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task ANullTestOfACallBindsTheValuesOfTheCall()
+    {
+        var call = Functions.Coalesce(OrderColumns.Notes, "none");
+
+        var (where, parameters) = await Sent(Restrictions.And(call.IsNull(), call.IsNotNull()));
+
+        await Assert
+            .That(where)
+            .IsEqualTo(
+                "(coalesce(\"notes\", $1)) IS NULL AND (coalesce(\"notes\", $2)) IS NOT NULL"
+            );
+
+        await Assert.That(parameters).IsEqualTo("String:none | String:none");
+    }
+
+    /// <summary>A column of another shape of the same entity is refused, as in any criterion.</summary>
+    [Test]
+    public async Task AFunctionOverAColumnOfAnotherShapeIsRefused()
+    {
+        var foreign = TextColumn<Customer, string>.Generated(
+            EntityShape.Create(TableName.From("elsewhere"), ["id", "name"], ["id"]),
+            1,
+            "C1",
+            static (value, sink) => sink.Add(value),
+            static (reader, ordinal) => reader.GetString(ordinal)
+        );
+
+        var call = Functions.Lower(foreign);
+
+        Criterion<Customer>[] criteria =
+        [
+            call.Eq("ada"),
+            call.IsNull(),
+            Functions.StartsWith(foreign, "a"),
+            Functions.Like(call, "a%"),
+        ];
+
+        foreach (var criterion in criteria)
+        {
+            await Assert
+                .That(async () => await Sent(criterion))
+                .Throws<InvalidOperationException>();
+        }
     }
 
     [Test]

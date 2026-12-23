@@ -174,6 +174,11 @@ internal static class UnsupportedConstructs
             return $"write 'values.Contains({variable}.Member)', where 'values' is a parameter";
         }
 
+        if (method == "Trim" && arguments.Count == 0 && Reads(access!.Expression, variable))
+        {
+            return $"write 'trim({access.Expression})'";
+        }
+
         return Reads(call, variable)
             ? "a call that reads the row is not translated; write the test in [Sql]"
             : "compute the value before the call and pass it as a parameter";

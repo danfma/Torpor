@@ -342,7 +342,9 @@ private partial ValueTask<IList<Customer>> NamedInLowerCase(
 types. The name is sent without quotes, so PostgreSQL reads it in lower case: a function created
 under a quoted name cannot be declared. A schema named like the range variable is read as the
 variable: rename the variable. The build does not check for reserved words: a call of a function
-named by one fails when the query runs. A schema is written as a member access, and one named like a C# keyword takes `@`
+named by one may fail when the query runs, or be read as SQL's own construct.
+
+A schema is written as a member access, and one named like a C# keyword takes `@`
 (`@public.similarity`). A function that returns `bool` is a condition by itself.
 
 ```csharp
