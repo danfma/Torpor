@@ -55,6 +55,10 @@ internal sealed class ManyToManyResolution
     public IEnumerable<(int Index, EntityMap Map)> Maps =>
         _maps.Keys.OrderBy(index => index).ToList().Select(index => (index, _maps[index]));
 
+    /// <summary>The subclass mappings, which have no entity map but may own element collections.</summary>
+    public IEnumerable<SubclassMap> Subclasses =>
+        _results.Select(result => result.Subclass).OfType<SubclassMap>();
+
     public bool TryFind(string entity, out int index, out EntityMap? map)
     {
         map = null;

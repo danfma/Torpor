@@ -6,7 +6,7 @@ namespace Torpor.Sessions.Associations;
 /// <summary>
 /// Refuses a many-to-many whose owner or target is in a table-per-hierarchy (ADR-0035, limits of
 /// Slice 1). The generator refuses the same at build time (TORP0166); this is the guard of a catalog
-/// built by hand or from another version. ADR-0034 Slice 5 should lift it, with ADR-0035 Slices 2 and 3.
+/// built by hand or from another version. It is lifted with ADR-0035 Slices 2 and 3.
 /// </summary>
 internal static class ManyToManyHierarchyLimit
 {

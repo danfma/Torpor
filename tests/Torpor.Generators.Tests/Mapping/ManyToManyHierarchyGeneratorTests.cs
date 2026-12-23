@@ -29,11 +29,13 @@ public sealed class ManyToManyHierarchyGeneratorTests
         {
             private long _id;
             private IList<Tag> _tags;
+            private IList<string> _references;
         }
 
         public sealed class CardPayment : Payment
         {
             private IList<Tag> _cardTags;
+            private IList<string> _notes;
         }
 
         public sealed class Invoice
@@ -41,6 +43,7 @@ public sealed class ManyToManyHierarchyGeneratorTests
             private long _id;
             private IList<Payment> _payments;
             private IList<CardPayment> _cards;
+            private IList<Tag> _labels;
         }
 
         public sealed class Tag
@@ -122,6 +125,26 @@ public sealed class ManyToManyHierarchyGeneratorTests
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id).Distinct())
             .IsEquivalentTo(["TORP0166"], CollectionOrdering.Any);
+    }
+
+    [Test]
+    [Arguments(
+        "Bag<string>(\"_references\").Table(\"links\").Key(\"owner_id\").Element(e => e.Column(\"value\"));",
+        ""
+    )]
+    [Arguments(
+        "",
+        "Bag<string>(\"_notes\").Table(\"links\").Key(\"owner_id\").Element(e => e.Column(\"value\"));"
+    )]
+    public async Task AJoinTableThatABagOfAHierarchyTakesReportsTORP0176(string root, string card)
+    {
+        var run = Run(
+            Mappings(root: root, card: card, invoice: $"ManyToMany<Tag>(\"_labels\"){Table};")
+        );
+
+        await Assert
+            .That(run.Diagnostics.Select(diagnostic => diagnostic.Id).Distinct())
+            .IsEquivalentTo(["TORP0176"], CollectionOrdering.Any);
     }
 
     [Test]

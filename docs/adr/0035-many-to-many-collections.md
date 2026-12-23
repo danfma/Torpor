@@ -871,7 +871,7 @@ Hand-built catalogs bypass the generator, so `CollectionEdges.Of` and `CompiledC
 mirror the semantic rules of `TORP0170`–`TORP0182` with `InvalidOperationException` guards.
 Compile-time constant checks (`TORP0178`, `TORP0179`, `TORP0181` non-constant arguments) have no
 runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
-`EntityAssociations.Create` (`src/Torpor/Sessions/Associations/EntityAssociations.cs:L78`), and for
+`EntityAssociations.Create` (`src/Torpor/Sessions/Associations/EntityAssociations.cs`), and for
 a many-to-many in the constructor of `ManyToManyEdge`.
 
 ## Implementation slices

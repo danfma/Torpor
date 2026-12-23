@@ -54,19 +54,23 @@ internal static class JoinTableNames
             ),
         ];
 
-    /// <summary>The tables of the entities and of their element collections.</summary>
+    /// <summary>The tables of the entities and of their element collections, a subclass's included.</summary>
     private static List<(MappedTable Table, string Claimer)> OtherTablesOf(
         ManyToManyResolution mappings
     ) =>
         [
             .. mappings.Maps.SelectMany(entry =>
                 entry
-                    .Map.ElementCollections.Select(bag =>
-                        (bag.Table, $"element collection '{bag.FieldName}'")
-                    )
+                    .Map.ElementCollections.Select(ClaimOf)
                     .Prepend((entry.Map.Table, $"the table of '{entry.Map.EntityDisplayName}'"))
             ),
+            .. mappings.Subclasses.SelectMany(subclass =>
+                subclass.ElementCollections.Select(ClaimOf)
+            ),
         ];
+
+    private static (MappedTable Table, string Claimer) ClaimOf(ElementBagMap bag) =>
+        (bag.Table, $"element collection '{bag.FieldName}'");
 
     private static bool IsSameMapping(Join first, Join second) =>
         first.Index == second.Index

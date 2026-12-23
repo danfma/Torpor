@@ -406,6 +406,13 @@ document, and reading the owner with its values about 1.4 times. An unchanged ba
 almost nothing, while a document is serialized to be compared
 ([benchmark 0022](../benchmarks/0022-element-collections.md)).
 
+## Many-to-many collections: not loaded or written yet
+
+`ManyToMany<TTarget>` is accepted and checked at build time
+([ADR-0035](../adr/0035-many-to-many-collections.md)), but Torpor does not yet load or write its
+join table. Reading or changing the collection, adding an entity with members and deleting the
+owning side throw `NotSupportedException`. Until then, map the join table as an entity of its own.
+
 ## Hierarchies: one table for a class and its subclasses
 
 A class and the classes derived from it share one table, and a discriminator column says which
