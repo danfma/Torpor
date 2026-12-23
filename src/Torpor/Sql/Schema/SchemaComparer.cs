@@ -225,7 +225,11 @@ internal sealed class SchemaComparer
                 continue;
             }
 
-            if (expected.OnlyWriter is { } writer && actual.RequiresValue)
+            if (
+                expected.OnlyWriter is { } writer
+                && actual.RequiresValue
+                && !RejectsTheNullOfAMember(expected, actual)
+            )
             {
                 Report(
                     SchemaMismatchKind.UnmappedRequiredColumn,
@@ -254,6 +258,11 @@ internal sealed class SchemaComparer
             }
         }
     }
+
+    // Reported as ColumnRejectsNull, whose fix, a nullable column, serves the partial writer too.
+    private static bool RejectsTheNullOfAMember(ExpectedColumn expected, DatabaseColumn actual) =>
+        expected is { ComparesNullability: true, Definition.IsNullable: true }
+        && actual.IsNullable is false;
 
     private void CompareColumn(
         ExpectedTable table,

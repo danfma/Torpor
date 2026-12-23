@@ -286,7 +286,7 @@ The method throws one `InvalidOperationException`. Its message starts with
   reported for having two types is not reported again by its foreign keys.
 - Mapped names are refused, not shortened: validation compares them as written.
 - A `NOT NULL` column that only one entity of a shared table maps is **not** a problem. It stays
-  `NOT NULL`, as validation expects (`src/Torpor/Sql/Schema/SchemaComparer.cs:283`). Two
+  `NOT NULL`, as validation expects (`SchemaComparer.CompareColumn`). Two
   exceptions, both in the table of a class hierarchy, are refused: an entity that does not map the
   discriminator, which is required and has no default (*decided by the implementation, not
   confirmed*), and a mapped `NOT NULL` column that is also the key of a collection of a subtype,
@@ -295,7 +295,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 - Validation keeps accepting what the script refuses, with the one exception above: since #101 it
   also reports that column when the database requires it and has no default, so a database that
   passed before can now fail at start-up. It takes the first definition of a shared
-  column (`src/Torpor/Sql/Schema/ExpectedTable.cs:26-32`), and that must not change.
+  column (`ExpectedTable.Add`), and that must not change.
 
 ### 7. Order, determinism and safety
 
