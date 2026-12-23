@@ -97,6 +97,8 @@ jobs:
           name: release-notes
           path: ${{ runner.temp }}/release-notes.md
           if-no-files-found: error
+          # A re-run of this job may find the artifact of the failed attempt.
+          overwrite: true
 
       - name: Check formatting
         run: dotnet csharpier check .

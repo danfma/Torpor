@@ -156,7 +156,7 @@ commit "feat!: doubled backtick (#33)"
 commit "feat!: comment end (#35)"
 commit "feat!: mention against code (#36)"
 commit "revert: drop the footer (#34)"
-commit 'Revert \"feat: old work (#37)\"'
+commit 'Revert "feat: old work (#37)"'
 commit "feat!: Reference<T> for @octocat and \`Query<T>()\` (#22)"
 commit "chore: footer only
 

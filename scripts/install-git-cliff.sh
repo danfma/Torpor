@@ -7,6 +7,11 @@ set -euo pipefail
 version="2.14.2"
 directory="${1:?usage: install-git-cliff.sh <directory>}"
 
+if [ "$(uname -s)" != Linux ]; then
+  echo "install-git-cliff: Linux only; on macOS run: brew install git-cliff" >&2
+  exit 1
+fi
+
 case "$(uname -m)" in
   x86_64)
     arch=x86_64

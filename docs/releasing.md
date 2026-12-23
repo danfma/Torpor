@@ -127,7 +127,7 @@ titles.
   as it is, and only that: a list or code that follows the paragraph is left out without a warning,
   and a `BREAKING CHANGE:` line in the body is not read.
   - It is not copied, and the notes say to see the pull request, when it has:
-    - a heading, or a second `Breaking` section;
+    - a second `Breaking` section, or, in a section, a heading, underlined ones included;
     - a code fence, an HTML tag or comment, or an `@mention` (tags and mentions inside a code span
       are fine);
     - a backtick that is escaped, doubled or not paired on its line;
@@ -144,7 +144,8 @@ titles.
   jobs" keeps the notes that were approved; re-running **pack** writes them again.
 - **Length:** a GitHub release holds 125,000 characters. **pack** fails above 120,000 bytes.
 
-To preview, with `gh` signed in and git-cliff on the `PATH`:
+To preview, with `gh` signed in and git-cliff on the `PATH` (the installer is for Linux only; on
+macOS, `brew install git-cliff`):
 
 ```sh
 scripts/install-git-cliff.sh ~/.local/bin

@@ -83,15 +83,16 @@ escape() {
   printf '%s\n' "$1" \
     | awk 'BEGIN { FS = OFS = "`" } NF && NF % 2 == 0 { gsub(/`/, "") }
         { for (i = 1; i <= NF; i += 2) gsub(/</, "\\&lt;", $i) } 1' \
-    | sed -E ':a; s/^((([^`]|`[^`]*`)*[^A-Za-z0-9`])?)(@[A-Za-z0-9][A-Za-z0-9\/-]*)/\1`\4`/; ta'
+    | sed -E -e ':a' -e 's/^((([^`]|`[^`]*`)*[^A-Za-z0-9`])?)(@[A-Za-z0-9][A-Za-z0-9\/-]*)/\1`\4`/' -e 'ta'
 }
 
 # Writes the migration text of a breaking change, indented under its entry.
 migration() {
-  local number="$1" subject="$2" text status=0
+  local number="$1" subject="$2" text status=0 escaped
 
   if [ -z "$number" ]; then
-    warn "Breaking change without a PR number: $(escape "$subject")"
+    escaped="$(escape "$subject")"
+    warn "Breaking change without a PR number: $escaped"
     return
   fi
 
@@ -123,7 +124,7 @@ migration() {
 }
 
 render() {
-  local line subject number breaking=false listed=0 total=0 omitted
+  local line subject number escaped breaking=false listed=0 total=0 omitted
 
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
@@ -142,9 +143,11 @@ render() {
         # Only the number at the end is the PR; an earlier "(#N)" is an issue.
         if [[ "$subject" =~ ^(.*)\ \(#([0-9]+)\)$ ]]; then
           number="${BASH_REMATCH[2]}"
-          echo "- $(escape "${BASH_REMATCH[1]}") ([#$number]($url/pull/$number))"
+          escaped="$(escape "${BASH_REMATCH[1]}")"
+          echo "- $escaped ([#$number]($url/pull/$number))"
         else
-          echo "- $(escape "$subject")"
+          escaped="$(escape "$subject")"
+          echo "- $escaped"
         fi
 
         if [ "$breaking" = true ]; then
@@ -179,7 +182,8 @@ render() {
 
 # A revert is only counted, so what it undid may still be listed.
 while IFS= read -r subject; do
-  warn "The range has a revert, check that the notes do not announce what it undid: $(escape "$subject")"
+  escaped="$(escape "$subject")"
+  warn "The range has a revert, check that the notes do not announce what it undid: $escaped"
 done < <(git log --format=%s "${from:+$from..}$to_sha" | grep -E '^([Rr]evert[(!: ])' || true)
 
 render > "$work/notes"
@@ -188,4 +192,4 @@ render > "$work/notes"
 [ "$(wc -c < "$work/notes")" -le 120000 ] || fail "the notes are too long for a GitHub release"
 
 # The first line of the notes is not blank.
-sed '1{/^$/d}' "$work/notes"
+sed '1{/^$/d;}' "$work/notes"
