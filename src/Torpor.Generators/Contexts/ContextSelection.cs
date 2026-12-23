@@ -117,6 +117,10 @@ internal sealed record ContextSelection(
         );
     }
 
+    /// <summary>The <c>[Aggregate]</c> declaration of one of the context's entities.</summary>
+    public AggregateDeclaration DeclarationOf(ContextEntity entity) =>
+        Declaration.Aggregates.First(aggregate => aggregate.EntityIdentity == entity.Identity);
+
     /// <summary>An aggregate with its entity as the mappings know it, and the collection that owns that entity.</summary>
     private static SelectedAggregate AggregateOf(
         AggregateDeclaration aggregate,

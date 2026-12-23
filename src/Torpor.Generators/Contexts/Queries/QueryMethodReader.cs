@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -73,8 +74,132 @@ internal static class QueryMethodReader
             type == ContextNames.CancellationToken,
             parameter.RefKind != RefKind.None,
             parameter.Type.NullableAnnotation == NullableAnnotation.Annotated,
-            SourceAnchor.Of(syntax)
+            SourceAnchor.Of(syntax),
+            ElementOf(parameter.Type),
+            FetchedBy(parameter.Type)
         );
+    }
+
+    /// <summary>
+    /// What an array or a collection holds; nothing for a <c>string</c>, which is one value, or for a
+    /// <c>ref struct</c>, which an <c>async</c> method cannot read.
+    /// </summary>
+    private static QueryElement? ElementOf(ITypeSymbol type)
+    {
+        if (type.SpecialType == SpecialType.System_String || type.IsRefLikeType)
+        {
+            return null;
+        }
+
+        var element = type is IArrayTypeSymbol { IsSZArray: true } array
+            ? array.ElementType
+            : ElementsOf(type).FirstOrDefault();
+
+        return element is null
+            ? null
+            : new QueryElement(
+                TypeDisplay.Qualified(element),
+                element.NullableAnnotation == NullableAnnotation.Annotated
+                    || element.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T,
+                CollectionKindOf(type, element)
+            );
+    }
+
+    /// <summary>The element of every <c>IEnumerable&lt;T&gt;</c> the type is, its own first.</summary>
+    private static IEnumerable<ITypeSymbol> ElementsOf(ITypeSymbol type) =>
+        type
+            .AllInterfaces.Prepend(type as INamedTypeSymbol)
+            .Where(candidate =>
+                candidate?.OriginalDefinition.SpecialType
+                == SpecialType.System_Collections_Generic_IEnumerable_T
+            )
+            .Select(candidate => candidate!.TypeArguments[0]);
+
+    private static CollectionKind CollectionKindOf(ITypeSymbol type, ITypeSymbol element)
+    {
+        if (type is IArrayTypeSymbol)
+        {
+            return CollectionKind.Array;
+        }
+
+        if (type.IsReferenceType)
+        {
+            return CollectionKind.Reference;
+        }
+
+        if (IsGeneric(type, "System.Collections.Immutable", "ImmutableArray"))
+        {
+            return CollectionKind.ImmutableArray;
+        }
+
+        return EnumeratesOtherThan(type, element)
+            ? CollectionKind.ValueByInterface
+            : CollectionKind.Value;
+    }
+
+    /// <summary>Whether a spread of the type, which takes its public <c>GetEnumerator</c>, would not give the element.</summary>
+    private static bool EnumeratesOtherThan(ITypeSymbol type, ITypeSymbol element)
+    {
+        var enumerator = type.GetMembers("GetEnumerator")
+            .OfType<IMethodSymbol>()
+            .FirstOrDefault(method =>
+                method
+                    is {
+                        DeclaredAccessibility: Accessibility.Public,
+                        IsStatic: false,
+                        IsGenericMethod: false,
+                        Parameters.IsEmpty: true,
+                    }
+            )
+            ?.ReturnType;
+
+        // Without one, a spread takes the interface, and does not compile when there are two (CS1640).
+        if (enumerator is null)
+        {
+            return ElementsOf(type).Skip(1).Any();
+        }
+
+        var current = BasesOf(enumerator)
+            .Concat(enumerator.AllInterfaces)
+            .SelectMany(candidate => candidate.GetMembers("Current"))
+            .OfType<IPropertySymbol>()
+            .FirstOrDefault();
+
+        return !SymbolEqualityComparer.Default.Equals(current?.Type, element);
+    }
+
+    private static IEnumerable<ITypeSymbol> BasesOf(ITypeSymbol type)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            yield return current;
+        }
+    }
+
+    /// <summary>The entity of an <c>Association&lt;TEntity&gt;</c>, or of a type derived from it.</summary>
+    private static MappedEntityName? FetchedBy(ITypeSymbol type)
+    {
+        for (
+            var current = type as INamedTypeSymbol;
+            current is not null;
+            current = current.BaseType
+        )
+        {
+            if (current.TypeArguments.Length != 1)
+            {
+                continue;
+            }
+
+            var entity = current.TypeArguments[0];
+            var identity = ClrIdentity.KeyOf(entity);
+
+            if (ClrIdentity.KeyOf(current) == $"{ContextNames.AssociationIdentity}<{identity}>")
+            {
+                return new MappedEntityName(entity.Name, identity);
+            }
+        }
+
+        return null;
     }
 
     private static QueryReturn ReturnOf(ITypeSymbol type, TypeSyntax syntax)

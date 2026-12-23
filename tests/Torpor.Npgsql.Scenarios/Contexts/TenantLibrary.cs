@@ -20,6 +20,9 @@ internal sealed partial class TenantLibrary
             CancellationToken cancellationToken = default
         );
 
+        [Query("from f in Folders where f.Title == title || titles.Contains(f.Title) select f")]
+        public partial ValueTask<IList<TenantFolder>> Among(string title, string[] titles);
+
         public partial ValueTask<long> CountTitled(
             string title,
             CancellationToken cancellationToken = default

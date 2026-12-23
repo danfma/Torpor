@@ -213,7 +213,7 @@ public sealed class SqlQueryDiagnosticTests
         await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo(parameter);
     }
 
-    /// <summary>The same text, written in each way a diagnostic can be located inside it, and in each way it cannot.</summary>
+    /// <summary>The same text, written in each way a diagnostic can be located inside it, and with the escapes it writes.</summary>
     [Test]
     [Arguments("\"a {Orderr} b\"", "{Orderr}")]
     [Arguments("\"a \" + \"{Orderr}\" + \" b\"", "{Orderr}")]
@@ -221,12 +221,12 @@ public sealed class SqlQueryDiagnosticTests
     [Arguments("@\"a {Orderr} b\"", "{Orderr}")]
     [Arguments("\"\"\"a {Orderr} b\"\"\"", "{Orderr}")]
     [Arguments("\"\"\"\"a {Orderr} b\"\"\"\"", "{Orderr}")]
-    [Arguments("\"a\\n{Orderr}\"", "\"a\\n{Orderr}\"")]
-    [Arguments("@\"a \"\"b\"\" {Orderr}\"", "@\"a \"\"b\"\" {Orderr}\"")]
-    public async Task AFindingIsLocatedOnTheTokenInsideTheLiteralOrOnTheWholeArgument(
-        string argument,
-        string located
-    )
+    [Arguments("\"a\\n{Orderr}\"", "{Orderr}")]
+    [Arguments("@\"a \"\"b\"\" {Orderr}\"", "{Orderr}")]
+    [Arguments("\"a \\t \\\\ \\x41 \\U0001F600 {Orderr}\"", "{Orderr}")]
+    [Arguments("\"a \\u007BOrderr}\"", "\\u007BOrderr}")]
+    [Arguments("\"\\n\" + \"{Orderr}\"", "{Orderr}")]
+    public async Task AFindingIsLocatedOnTheTokenInsideTheLiteral(string argument, string located)
     {
         var declaration = $"[Sql({argument})] public partial ValueTask<long?> Find();";
         var (diagnostics, _) = Run(declaration);
@@ -235,24 +235,30 @@ public sealed class SqlQueryDiagnosticTests
         await Assert.That(TextAt(diagnostics.Single(), declaration)).IsEqualTo(located);
     }
 
-    /// <summary>A constant or <c>nameof</c> in the argument is located on the whole argument; so is a multi-line raw literal.</summary>
+    /// <summary>The lines of a multi-line raw literal are placed one by one, without their indentation.</summary>
     [Test]
-    public async Task AMultiLineRawLiteralAndAConstantAreLocatedOnTheWholeArgument()
+    [Arguments("\n")]
+    [Arguments("\r\n")]
+    public async Task AFindingInAMultiLineRawLiteralIsLocatedOnItsToken(string newLine)
     {
-        const string multiLine = """"
+        var declaration = """"
             [Sql("""
-                SELECT {Orderr}
+                SELECT 1,
+
+                  {Orderr}
                 """)]
             public partial ValueTask<long?> Find();
-            """";
+            """".ReplaceLineEndings(newLine);
 
-        var (diagnostics, _) = Run(multiLine);
+        var (diagnostics, _) = Run(declaration);
 
-        await Assert
-            .That(TextAt(diagnostics.Single(), multiLine))
-            .StartsWith("\"\"\"")
-            .And.EndsWith("\"\"\"");
+        await Assert.That(TextAt(diagnostics.Single(), declaration)).IsEqualTo("{Orderr}");
+    }
 
+    /// <summary>A constant or <c>nameof</c> in the argument is located on the whole argument.</summary>
+    [Test]
+    public async Task AConstantIsLocatedOnTheWholeArgument()
+    {
         const string constant = """
             private const string Text = "{Orderr}";
 

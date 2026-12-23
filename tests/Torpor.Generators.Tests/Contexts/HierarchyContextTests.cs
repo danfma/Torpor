@@ -742,6 +742,37 @@ public sealed class HierarchyContextTests
         await Assert.That(HierarchyContextHarness.Ids(run)).IsEqualTo("TORP0079");
     }
 
+    /// <summary>A <c>[Query]</c> of a subtype knows the collections of the classes above it.</summary>
+    [Test]
+    public async Task AQueryOfASubtypeThatReadsAnInheritedCollectionSaysSo()
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            """
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            using Torpor.Contexts;
+
+            namespace Shop.Persistence;
+
+            [Aggregate(typeof(CreditCardPayment))]
+            public sealed partial class Ledger
+            {
+                public partial class CreditCardPaymentRepository
+                {
+                    [Query("from p in CreditCardPayments where p.Refunds == null select p")]
+                    public partial ValueTask<IList<CreditCardPayment>> Refunded();
+                }
+            }
+            """,
+            card: "OneToMany<Refund>(\"_refunds\").Key(\"card_id\").Cascade(Cascade.All | Cascade.DeleteOrphans);"
+        );
+
+        await Assert.That(HierarchyContextHarness.Ids(run)).IsEqualTo("TORP0092");
+
+        await Assert.That(run.Run.Diagnostics.Single().ToString()).Contains("reads a collection");
+    }
+
     private static string RepositoryOf(ContextRun run, string type) =>
         HierarchyContextHarness.RepositoryOf(run, "Ledger", $"{type}Repository");
 }
