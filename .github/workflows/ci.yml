@@ -98,9 +98,14 @@ jobs:
   # Native AOT binaries. The same scenarios run under JIT in `build`
   # (tests/Torpor.Npgsql.IntegrationTests, Testcontainers). Docker is preinstalled on ubuntu
   # runners, so scripts/test-npgsql-aot.sh runs its own digest-pinned PostgreSQL container.
-  npgsql-aot:
+  npgsql-aot-framework:
+    name: npgsql-aot (${{ matrix.framework }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [net10.0, net11.0]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,4 +119,19 @@ jobs:
       # Publishes both as Native AOT (no IL diagnostics allowed) and runs the binaries against
       # scripts/test-npgsql-aot.sh's pinned container.
       - name: Publish and run Npgsql scenarios and Ordering sample (Native AOT)
-        run: scripts/test-npgsql-aot.sh
+        run: scripts/test-npgsql-aot.sh ${{ matrix.framework }}
+
+  # The required status check on main: one name for every framework leg above. It runs even when a
+  # leg fails or is cancelled, because a skipped required check would let a pull request merge.
+  npgsql-aot:
+    needs: npgsql-aot-framework
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every framework leg to succeed
+        env:
+          LEGS_RESULT: ${{ needs.npgsql-aot-framework.result }}
+        run: |
+          echo "npgsql-aot legs: $LEGS_RESULT"
+          test "$LEGS_RESULT" = "success"
