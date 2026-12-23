@@ -94,7 +94,8 @@ steps in the script is optional.
   target repository (git-ignored).
 - **Selected runs:** `--no-aot` skips the Native AOT scripts (recommended for routine verification,
   leaving AOT to CI), `--aot-only` runs only `scripts/test-npgsql-aot.sh` and
-  `scripts/test-aot-spikes.sh`, and `--project PATH [-- <dotnet test args>]` runs a single project
+  `scripts/test-aot-spikes.sh` (the Npgsql one on `net10.0` only, so it does not cover the `net11.0`
+  leg of CI's `npgsql-aot`), and `--project PATH [-- <dotnet test args>]` runs a single project
   instead of `Torpor.slnx`.
 
 ```sh

@@ -24,8 +24,8 @@ The application project turns Native AOT on:
 ```xml
 <!-- samples/Ordering/Ordering.App/Ordering.App.csproj -->
 <PropertyGroup>
-  <!-- Single TFM so `dotnet publish -f net10.0 -p:PublishAot=true` works (plan conventions). -->
-  <TargetFramework>net10.0</TargetFramework>
+  <!-- Published as Native AOT once per framework: `dotnet publish -f <tfm> -p:PublishAot=true`. -->
+  <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
   <OutputType>Exe</OutputType>
   <!-- Published and run as Native AOT in CI (ci.yml job npgsql-aot, through scripts/test-npgsql-aot.sh). -->
   <PublishAot>true</PublishAot>
