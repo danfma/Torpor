@@ -146,15 +146,14 @@ internal sealed class SelectionReader(string variable)
     /// <summary>The path through the range variable an expression is, or null for anything else.</summary>
     private MemberOperand? MemberOf(ExpressionSyntax expression)
     {
-        expression = Parentheses.Removed(expression);
-
-        var names = MemberPath.NamesOf(expression);
+        var inner = Parentheses.Removed(expression);
+        var names = MemberPath.NamesOf(inner);
 
         return names is { Count: > 1 } && names[0].Text == variable
             ? new MemberOperand(
                 EquatableArray.From(names.Skip(1)),
-                expression.ToString(),
-                SyntaxRanges.RangeOf(expression)
+                inner.ToString(),
+                SyntaxRanges.RangeOf(inner)
             )
             : null;
     }

@@ -174,7 +174,7 @@ internal static class UnsupportedConstructs
 
         if (IsStoppedByForgivingAlone(call, variable))
         {
-            return $"write '{Suggested(call)}', which takes a 'string' column with no converter";
+            return $"write '{Suggested(call)}', which takes a 'string' column with no converter and 'string' values that are not nullable";
         }
 
         return Reads(call, variable)
@@ -202,13 +202,15 @@ internal static class UnsupportedConstructs
     /// Whether nothing but the <c>!</c> of C# stands between a call of a member of a <c>string</c>
     /// and its translation, as far as the text tells. It answers for the plain shapes only: the
     /// member of the row, or its <c>ToLower</c> or <c>ToUpper</c>, given parameters and string
-    /// literals. Another call or path is judged by the binder, which may refuse it too.
+    /// literals. Another call or path is judged by the binder, which may refuse it too. An
+    /// <c>orderby</c> key takes no call, with or without the <c>!</c>.
     /// </summary>
     private static bool IsStoppedByForgivingAlone(
         InvocationExpressionSyntax call,
         string variable
     ) =>
-        call.DescendantNodes()
+        !call.Ancestors().OfType<OrderingSyntax>().Any()
+        && call.DescendantNodes()
             .Any(node => node.IsKind(SyntaxKind.SuppressNullableWarningExpression))
         && Suggested(call)
             is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } plain

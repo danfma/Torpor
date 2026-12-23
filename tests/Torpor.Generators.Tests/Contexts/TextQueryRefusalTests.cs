@@ -181,27 +181,27 @@ public sealed class TextQueryRefusalTests
     [Arguments(
         "from o in Orders where o.Notes!.Contains(prefix) select o",
         "Contains",
-        "'o.Notes!.Contains(prefix)' is not supported yet; write 'o.Notes.Contains(prefix)', which takes a 'string' column with no converter"
+        "'o.Notes!.Contains(prefix)' is not supported yet; write 'o.Notes.Contains(prefix)', which takes a 'string' column with no converter and 'string' values that are not nullable"
     )]
     [Arguments(
         "from o in Orders where o.Notes!.StartsWith(prefix) select o",
         "StartsWith",
-        "'o.Notes!.StartsWith(prefix)' is not supported yet; write 'o.Notes.StartsWith(prefix)', which takes a 'string' column with no converter"
+        "'o.Notes!.StartsWith(prefix)' is not supported yet; write 'o.Notes.StartsWith(prefix)', which takes a 'string' column with no converter and 'string' values that are not nullable"
     )]
     [Arguments(
         "from o in Orders where (o.Notes!).EndsWith(prefix!) select o",
         "EndsWith",
-        "'(o.Notes!).EndsWith(prefix!)' is not supported yet; write '(o.Notes).EndsWith(prefix)', which takes a 'string' column with no converter"
+        "'(o.Notes!).EndsWith(prefix!)' is not supported yet; write '(o.Notes).EndsWith(prefix)', which takes a 'string' column with no converter and 'string' values that are not nullable"
     )]
     [Arguments(
         "from o in Orders where o.Notes!.ToLower() == prefix select o",
         "ToLower",
-        "'o.Notes!.ToLower()' is not supported yet; write 'o.Notes.ToLower()', which takes a 'string' column with no converter"
+        "'o.Notes!.ToLower()' is not supported yet; write 'o.Notes.ToLower()', which takes a 'string' column with no converter and 'string' values that are not nullable"
     )]
     [Arguments(
         "from o in Orders where o.Notes!.ToUpper() == prefix select o",
         "ToUpper",
-        "'o.Notes!.ToUpper()' is not supported yet; write 'o.Notes.ToUpper()', which takes a 'string' column with no converter"
+        "'o.Notes!.ToUpper()' is not supported yet; write 'o.Notes.ToUpper()', which takes a 'string' column with no converter and 'string' values that are not nullable"
     )]
     [Arguments(
         "from o in Orders where o.Notes!.Contains(prefix.Trim()) select o",
@@ -217,6 +217,11 @@ public sealed class TextQueryRefusalTests
         "from o in Orders where o.Notes!.Contains(prefix.Length) select o",
         "Contains",
         "'o.Notes!.Contains(prefix.Length)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders orderby o.Notes!.ToLower() select o",
+        "ToLower",
+        "'o.Notes!.ToLower()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
     )]
     [Arguments(
         "from o in Orders where o.Notes!.ToLowerInvariant() == prefix select o",
