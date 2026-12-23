@@ -5,32 +5,27 @@ using Torpor.Generators.Contexts.Queries.Language;
 namespace Torpor.Generators.Contexts.Queries.Translation;
 
 /// <summary>
-/// TORP0230 for one <c>where</c> clause (ADR-0038, Decision 4). SQL drops a null from every
-/// comparison, and C# keeps it for <c>!=</c>, and for any other one under a <c>!</c>. A clause
-/// that also tests the column for null says what its author wants, and is not warned. Under a
-/// <c>!</c> the test must also settle the null rows, since there a test written beside the
-/// comparison can say the opposite of what it reads as.
+/// TORP0230 for one <c>where</c> clause (ADR-0038, Decision 4). SQL answers <c>UNKNOWN</c> to a
+/// comparison with a null, where C# answers true or false. For each nullable column, the clause
+/// is warned when a row holding null in it can be kept by C# and dropped by SQL, once, on a
+/// comparison that causes it.
 /// </summary>
 internal sealed class NullSemantics
 {
     private readonly Dictionary<QueryCondition, (string Column, NullRowAnswer Answer)> _tests = [];
-    private readonly HashSet<string> _tested = [];
-
-    private readonly List<(string Column, string Path, TextRange Range, bool Negated)> _dropped =
-    [];
+    private readonly List<ValueTest> _comparisons = [];
 
     public void Tested(ComparisonCondition test, ContextColumn column)
     {
         var passesNull = test.Operator == ComparisonOperator.Equal;
 
         _tests[test] = (column.Name, NullRowAnswer.Both(passesNull));
-        _tested.Add(column.Name);
     }
 
     /// <summary>
-    /// A test of the column against a value, which SQL answers with <c>UNKNOWN</c> for a null.
-    /// <paramref name="passesNull"/> is C#'s answer to the test itself, and
-    /// <paramref name="negations"/> the number of <c>!</c> it is written under.
+    /// A test of the column against a value, which is never null: criteria refuse a null argument.
+    /// <paramref name="passesNull"/> is C#'s answer to the test itself for a null in the column,
+    /// and <paramref name="negations"/> the number of <c>!</c> it is written under.
     /// </summary>
     public void Compared(
         QueryCondition test,
@@ -42,30 +37,69 @@ internal sealed class NullSemantics
     {
         _tests[test] = (column.Name, new NullRowAnswer(null, passesNull));
 
-        if (column.IsNullable && passesNull != (negations % 2 == 1))
+        if (column.IsNullable)
         {
-            _dropped.Add((column.Name, path, test.Range, negations > 0));
+            _comparisons.Add(new ValueTest(test, column.Name, path, negations % 2 == 1));
         }
     }
 
     public IEnumerable<QueryFinding> Findings(QueryCondition clause) =>
-        _dropped
-            .Where(comparison => !IsAnswered(clause, comparison.Column, comparison.Negated))
-            .Select(comparison =>
+        _comparisons
+            .GroupBy(comparison => comparison.Column)
+            .Where(column => new NullRow(_tests, column.Key).IsDroppedOnlyBySql(clause))
+            .Select(column => CauseAmong(clause, column.ToList()))
+            .Select(cause =>
                 QueryFinding.Of(
                     ContextDiagnostics.QueryDropsNullRows,
-                    comparison.Range,
-                    comparison.Path,
-                    AdviceFor(comparison.Path, comparison.Negated)
+                    cause.Test.Range,
+                    cause.Path,
+                    AdviceFor(cause)
                 )
             );
 
-    private bool IsAnswered(QueryCondition clause, string column, bool negated) =>
-        _tested.Contains(column)
-        && !(negated && new NullRow(_tests, column).IsDroppedOnlyBySql(clause));
+    /// <summary>
+    /// The first comparison that drops the rows with every other one of the column answering as C#
+    /// does, among those the advice can change; else the first of them.
+    /// </summary>
+    private ValueTest CauseAmong(QueryCondition clause, IReadOnlyList<ValueTest> comparisons)
+    {
+        // Only a comparison whose truth for a null makes C#'s clause truer can lose a row.
+        var losing = comparisons
+            .Where(comparison => _tests[comparison.Test].Answer.CSharp != comparison.IsNegated)
+            .ToList();
 
-    private static string AdviceFor(string path, bool negated) =>
-        negated
-            ? $"write the null test outside the '!': '(!(...) || {path} == null)' keeps them, and '(!(...) && {path} != null)' says they are not wanted"
-            : $"add '|| {path} == null' to keep them, or '&& {path} != null' to say they are not wanted";
+        return losing.FirstOrDefault(comparison =>
+            new NullRow(AsCSharpButFor(comparison), comparison.Column).IsDroppedOnlyBySql(clause)
+        ) ?? losing[0];
+    }
+
+    private Dictionary<QueryCondition, (string Column, NullRowAnswer Answer)> AsCSharpButFor(
+        ValueTest kept
+    ) =>
+        _tests.ToDictionary(
+            test => test.Key,
+            test =>
+                test.Key.Equals(kept.Test)
+                    ? test.Value
+                    : (test.Value.Column, NullRowAnswer.Both(test.Value.Answer.CSharp))
+        );
+
+    /// <summary>
+    /// The comparison with a null test joined to it answers in SQL as in C#, wherever it stands.
+    /// </summary>
+    private static string AdviceFor(ValueTest comparison)
+    {
+        var either = $"'(... || {comparison.Path} == null)'";
+        var both = $"'(... && {comparison.Path} != null)'";
+        var (keeps, drops) = comparison.IsNegated ? (both, either) : (either, both);
+
+        return $"write this test as {keeps} to keep them, or as {drops} to say they are not wanted";
+    }
+
+    private sealed record ValueTest(
+        QueryCondition Test,
+        string Column,
+        string Path,
+        bool IsNegated
+    );
 }

@@ -1705,17 +1705,22 @@ Warning, `Torpor.Context`. See [ADR-0038](../adr/0038-compiled-linq-queries.md),
 
 > `Query: '{0}' can be null, and SQL drops its null rows from this test, where C# would keep them; {1}`
 
-**Cause.** A nullable column is compared in a way C# makes true for null: `!=`, or another comparison or `Contains` under a `!`. SQL drops the null rows.
+**Cause.** A `where` clause can keep, in C#, a row that holds null in a column, and SQL drops it:
+`!=`, or another comparison or `Contains` under a `!`. The clause is judged as a whole, one column at a
+time, so `o.Member != x && o.Member == y` is not warned (`== y` drops the null row in C# too) and
+`o.Member != x || !(o.Member == null)` is. There is one warning per column and clause, on a
+comparison that causes it.
 
-`{1}` is the advice, which depends on where the comparison is written:
+`{1}` is the advice, which depends on whether the comparison is under an odd number of `!`:
 
-- under no `!`: `add '|| o.Member == null' to keep them, or '&& o.Member != null' to say they are not wanted`
-- under a `!`: `write the null test outside the '!': '(!(...) || o.Member == null)' keeps them, and '(!(...) && o.Member != null)' says they are not wanted`
+- no, or an even number: `write this test as '(... || o.Member == null)' to keep them, or as '(... && o.Member != null)' to say they are not wanted`
+- an odd number: `write this test as '(... && o.Member != null)' to keep them, or as '(... || o.Member == null)' to say they are not wanted`
 
-**Fix.** Write the test the message gives, in the same `where`, or suppress the warning. Under a `!` the
-test goes beside the negation: `!(o.Member == x || o.Member == null)` drops the null rows, and
-`!(o.Member == x && o.Member != null)` keeps them. A test under the `!` silences the warning only
-where it decides the null rows as C# would, as both of those do.
+**Fix.** Write the comparison the message points at with the test it gives, so `!(o.Member == x)`
+becomes `!(o.Member == x && o.Member != null)` to keep the null rows, or suppress the warning.
+
+A comparison written twice in one clause is read as two that do not depend on each other, so a
+clause can be warned for a combination that cannot happen.
 
 ## Runtime errors of read-only entities
 

@@ -28,7 +28,7 @@ internal sealed partial class ErrandBoard
         public partial ValueTask<IList<Errand>> NotRunByOrUnassigned(Guid[] ids, Guid runner);
 
         [Query(
-            "from e in Errands where ids.Contains(e.Id) && e.Runner != runner && e.Runner != null select e"
+            "from e in Errands where ids.Contains(e.Id) && (e.Runner != runner && e.Runner != null) select e"
         )]
         public partial ValueTask<IList<Errand>> AssignedButNotRunBy(Guid[] ids, Guid runner);
 
@@ -38,14 +38,68 @@ internal sealed partial class ErrandBoard
 #pragma warning restore TORP0230
 
         [Query(
-            "from e in Errands where ids.Contains(e.Id) && (!(e.Runner == runner) || e.Runner == null) select e"
+            "from e in Errands where ids.Contains(e.Id) && !(e.Runner == runner && e.Runner != null) select e"
         )]
         public partial ValueTask<IList<Errand>> NegatedRunnerOrUnassigned(Guid[] ids, Guid runner);
 
         [Query(
-            "from e in Errands where ids.Contains(e.Id) && (!(e.Runner == runner) && e.Runner != null) select e"
+            "from e in Errands where ids.Contains(e.Id) && !(e.Runner == runner || e.Runner == null) select e"
         )]
         public partial ValueTask<IList<Errand>> NegatedRunnerAssigned(Guid[] ids, Guid runner);
+
+#pragma warning disable TORP0230 // The scenario reads the rows the warning speaks of.
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && !(e.Code == code || e.Runner == runner) select e"
+        )]
+        public partial ValueTask<IList<Errand>> NeitherCodedNorRunBy(
+            Guid[] ids,
+            ErrandCode code,
+            Guid runner
+        );
+#pragma warning restore TORP0230
+
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && !(e.Code == code || (e.Runner == runner && e.Runner != null)) select e"
+        )]
+        public partial ValueTask<IList<Errand>> NeitherCodedNorRunByOrUnassigned(
+            Guid[] ids,
+            ErrandCode code,
+            Guid runner
+        );
+
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && !(e.Code == code || (e.Runner == runner || e.Runner == null)) select e"
+        )]
+        public partial ValueTask<IList<Errand>> NeitherCodedNorRunByAssigned(
+            Guid[] ids,
+            ErrandCode code,
+            Guid runner
+        );
+
+#pragma warning disable TORP0230 // The scenario reads the rows the warning speaks of.
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && (e.Runner != runner || !(e.Runner == null)) select e"
+        )]
+        public partial ValueTask<IList<Errand>> NotRunByOrRun(Guid[] ids, Guid runner);
+#pragma warning restore TORP0230
+
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && ((e.Runner != runner || e.Runner == null) || !(e.Runner == null)) select e"
+        )]
+        public partial ValueTask<IList<Errand>> NotRunByOrRunKeepingUnassigned(
+            Guid[] ids,
+            Guid runner
+        );
+
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && ((e.Runner != runner && e.Runner != null) || !(e.Runner == null)) select e"
+        )]
+        public partial ValueTask<IList<Errand>> NotRunByOrRunAssigned(Guid[] ids, Guid runner);
+
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && e.Runner != runner && e.Runner == other select e"
+        )]
+        public partial ValueTask<IList<Errand>> RunByTheOther(Guid[] ids, Guid runner, Guid other);
 
         [Query("from e in Errands where ids.Contains(e.Id) && e.Runner == null select e")]
         public partial ValueTask<long> CountUnassigned(Guid[] ids);

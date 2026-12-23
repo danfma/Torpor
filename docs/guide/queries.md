@@ -278,10 +278,10 @@ public partial ValueTask<IList<Order>> InStatus(
 - The return types are those of a signature query. An `Association<Order>` parameter is a `Fetch`,
   and a `CancellationToken` is passed to the call.
 - A query follows SQL's null semantics, not C#'s. `o.CustomerId != customer` drops the orders with
-  no customer, and the build warns (TORP0230). Add `|| o.CustomerId == null` to keep them, or
-  `&& o.CustomerId != null` to say they are not wanted, in the same `where`: the warning reads
-  each clause on its own. When the comparison is under a `!`, write the test outside it:
-  `!(o.CustomerId == customer) || o.CustomerId == null`, in parentheses if more follows.
+  no customer, and the build warns (TORP0230). Write `(o.CustomerId != customer || o.CustomerId == null)`
+  to keep them, or `(o.CustomerId != customer && o.CustomerId != null)` to say they are not wanted,
+  in the same `where`: the warning reads each clause on its own. Under a `!` the two change places,
+  and the message says which to write.
 - A null array given to `Contains` throws `ArgumentNullException` before a query is sent.
 - What is not listed here (joins, projections, functions, arithmetic, paging) is TORP0092, which
   says on the token what to write instead. Use criteria or `[Sql]` for it.

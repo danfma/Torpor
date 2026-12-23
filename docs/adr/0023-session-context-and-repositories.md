@@ -625,7 +625,7 @@ Question b (paging) is **approved as recommended (owner, 2026-12-22) and not bui
 7. **Two language attributes are reported by a kind of its own**, registered before the others, and not by the registry's eligibility (Amendment 3, item 1). The languages are listed in `QueryLanguages`: a third one is added there as well as to the registry, and its message names it. One attribute written twice is one language, and only the compiler refuses it.
 8. **A null test on a required column is accepted** (`o.Priority == null`), on purpose: criteria accept it too. A warning can be added later without breaking anyone.
 9. **A null array given to `Contains` throws `ArgumentNullException`** before the query is built. `In` takes a span, and a null array is an empty one, so `!ids.Contains(o.Id)` would read every row. A null collection that is spread already throws.
-10. **TORP0230 under a `!`** says to write the null test outside the negation, and a test under it silences the warning only where it leaves no null row that C# keeps and SQL drops.
+10. **TORP0230 judges the whole `where` clause**, one column at a time, and its advice joins the null test to the comparison it is reported on. This changes ADR-0038, Decision 4, where the reasons are.
 
 ### Known follow-ups
 
