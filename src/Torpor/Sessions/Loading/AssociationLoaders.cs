@@ -43,8 +43,10 @@ public class AssociationLoaders : ICollectionLoaders, IElementCollectionLoaders
         _owner = owner;
         _associations = associations;
         _support = support;
-        _collections =
-            associations.OneToMany.Length == 0 ? [] : new object?[associations.OneToMany.Length];
+        // The one-to-many loaders first, then the many-to-many ones.
+        var count = associations.OneToMany.Length + associations.ManyToMany.Length;
+
+        _collections = count == 0 ? [] : new object?[count];
     }
 
     /// <summary>Gets whether the entity type has collection edges that its collection visitor must walk.</summary>
@@ -73,7 +75,28 @@ public class AssociationLoaders : ICollectionLoaders, IElementCollectionLoaders
     /// </exception>
     public CollectionLoader<TChild> Collection<TChild>(int index)
         where TChild : class =>
-        IsStateless ? StatelessCollectionIn<TChild>(index) : CollectionOf<TChild>(index);
+        (uint)index < (uint)_associations.OneToMany.Length
+            ? LoaderAt<TChild>(index)
+            : throw NoCollection(index);
+
+    /// <summary>Gets the loader of one many-to-many collection of the entity, creating it on first use (ADR-0035).</summary>
+    /// <typeparam name="TTarget">The member entity.</typeparam>
+    /// <param name="index">The position of the collection among the entity's many-to-many edges, in declaration order.</param>
+    /// <returns>The loader, the same instance for the whole session.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no collection at <paramref name="index"/>, or its loader was created for another target type.
+    /// </exception>
+    public CollectionLoader<TTarget> ManyToMany<TTarget>(int index)
+        where TTarget : class => LoaderAt<TTarget>(JoinSlot(index));
+
+    private CollectionLoader<TChild> LoaderAt<TChild>(int slot)
+        where TChild : class =>
+        IsStateless ? StatelessCollectionIn<TChild>(slot) : CollectionOf<TChild>(slot);
+
+    private int JoinSlot(int index) =>
+        (uint)index < (uint)_associations.ManyToMany.Length
+            ? _associations.OneToMany.Length + index
+            : throw NoCollection(index);
 
     private StatelessCollectionLoader<TChild> StatelessCollectionIn<TChild>(int index)
         where TChild : class
@@ -114,6 +137,14 @@ public class AssociationLoaders : ICollectionLoaders, IElementCollectionLoaders
     /// <summary>Creates the fetch of the collection at <paramref name="index"/> for one query call (ADR-0017), tracking in <paramref name="mode"/>.</summary>
     internal FetchedAssociation Fetch<TChild>(int index, ReadMode mode)
         where TChild : class => CollectionOf<TChild>(index).Fetch(mode);
+
+    /// <summary>Creates the fetch of the many-to-many collection at <paramref name="index"/> for one query call, tracking in <paramref name="mode"/>.</summary>
+    internal FetchedAssociation FetchManyToMany<TTarget>(int index, ReadMode mode)
+        where TTarget : class => CollectionOf<TTarget>(JoinSlot(index)).Fetch(mode);
+
+    /// <summary>Gets the stateless loader of the many-to-many collection at <paramref name="index"/>.</summary>
+    internal StatelessCollectionLoader<TTarget> StatelessManyToMany<TTarget>(int index)
+        where TTarget : class => StatelessCollection<TTarget>(JoinSlot(index));
 
     /// <summary>Gets the stateless loader of the collection at <paramref name="index"/> (ADR-0033, Decision 5).</summary>
     internal StatelessCollectionLoader<TChild> StatelessCollection<TChild>(int index)
@@ -182,8 +213,13 @@ public class AssociationLoaders : ICollectionLoaders, IElementCollectionLoaders
         }
     }
 
-    bool ICollectionLoaders.Holds(int index, object loader) =>
-        (uint)index < (uint)_collections.Length && ReferenceEquals(_collections[index], loader);
+    bool ICollectionLoaders.Holds(int index, object loader) => HoldsAt(index, loader);
+
+    bool ICollectionLoaders.HoldsManyToMany(int index, object loader) =>
+        HoldsAt(_associations.OneToMany.Length + index, loader);
+
+    private bool HoldsAt(int slot, object loader) =>
+        (uint)slot < (uint)_collections.Length && ReferenceEquals(_collections[slot], loader);
 
     private StatelessCollectionLoader<TChild> CreateStatelessCollection<TChild>(
         CollectionSupport support,
@@ -207,14 +243,27 @@ public class AssociationLoaders : ICollectionLoaders, IElementCollectionLoaders
     )
         where TChild : class
     {
-        var loader = new SessionCollectionLoader<TChild>(
-            session,
-            _owner,
-            EdgeFor<TChild>(index),
-            support,
-            index,
-            _owners
-        );
+        var join = index - _associations.OneToMany.Length;
+
+        var loader =
+            join < 0
+                ? new SessionCollectionLoader<TChild>(
+                    session,
+                    _owner,
+                    EdgeFor<TChild>(index),
+                    support,
+                    index,
+                    _owners
+                )
+                : new SessionJoinCollectionLoader<TChild>(
+                    session,
+                    _owner,
+                    _associations.ManyToMany[join],
+                    support,
+                    index,
+                    join,
+                    _owners
+                );
 
         _collections[index] = loader;
 
@@ -232,11 +281,14 @@ public class AssociationLoaders : ICollectionLoaders, IElementCollectionLoaders
     private void EnsureEdgeFor<TChild>(int index)
         where TChild : class
     {
-        var edge = _associations.OneToMany[index];
+        var join = index - _associations.OneToMany.Length;
 
-        if (edge.Child != typeof(TChild))
+        var child =
+            join < 0 ? _associations.OneToMany[index].Child : _associations.ManyToMany[join].Target;
+
+        if (child != typeof(TChild))
         {
-            throw WrongCollectionType<TChild>(index, edge.Child);
+            throw WrongCollectionType<TChild>(index, child);
         }
     }
 

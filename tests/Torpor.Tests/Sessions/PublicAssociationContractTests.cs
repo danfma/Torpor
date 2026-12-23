@@ -166,6 +166,7 @@ public sealed class PublicAssociationContractTests
 
         public const string AssociationLoaders =
             "AssociationLoaders.Collection<TChild : class>(Int32) | "
-            + "AssociationLoaders.ElementCollection<TElement>(Int32)";
+            + "AssociationLoaders.ElementCollection<TElement>(Int32) | "
+            + "AssociationLoaders.ManyToMany<TTarget : class>(Int32)";
     }
 }

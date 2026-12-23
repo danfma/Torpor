@@ -148,6 +148,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
 
         ThrowIfCannotLoad();
 
+        // An unloaded read-only bag would queue a member nothing writes.
+        _loader.ThrowIfReadOnly(_owner);
+
         var withRow = HasRow(item);
 
         (_queued ??= new QueuedItems()).AddEntry(item, withRow, postBaseline: true);

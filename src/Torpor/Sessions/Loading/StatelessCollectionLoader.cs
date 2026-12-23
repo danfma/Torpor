@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Mapping;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Tracking;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Loading;
 
@@ -37,9 +39,9 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
     )
         : base(
             ownerType,
-            associations.OneToMany[index].Collection,
-            associations.OneToMany[index].Cascade,
-            associations.OneToMany[index].OptimisticLock,
+            CollectionOf(associations, index),
+            CascadeOf(associations, index),
+            OptimisticLockOf(associations, index),
             readOnly: true
         )
     {
@@ -48,12 +50,23 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
         _index = index;
     }
 
+    // The many-to-many collections follow the one-to-many ones.
+    private bool IsJoin => _index >= _associations.OneToMany.Length;
+
+    internal override ICollectionScopeBinder? Scope =>
+        IsJoin ? new OwnerTenantScope(_support.OwnerTenant) : null;
+
     internal override bool AllowDatabaseTypes => _support.HasDatabaseTypedKeys;
 
     internal override bool IsLoadedBy(object session) => false;
 
     internal override void LinkLoaded(IList<TChild> members, object owner)
     {
+        if (IsJoin)
+        {
+            return;
+        }
+
         var edge = _associations.OneToMany[_index];
 
         if (edge.OwnsKey)
@@ -67,21 +80,50 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
     /// <summary>Creates the stateless fetch of this edge for one criteria query call (ADR-0033, Decision 5).</summary>
     internal FetchedAssociation Fetch(ICollectionFetchSource source)
     {
-        var edge = _associations.OneToMany[_index];
+        var (field, readKey) = FieldAndReadKey();
 
         return new CollectionFetch<TChild>(
             source,
             this,
-            edge.Field,
+            field,
             new FetchSelects(
                 _support.Selects[_index],
                 _support.ArraySelects[_index],
-                edge.ForeignKey,
+                readKey,
                 _support.OwnerKey
             ),
             ReadMode.NoPromotion
         );
     }
+
+    private (CollectionFieldReader Field, KeyColumns ReadKey) FieldAndReadKey()
+    {
+        if (!IsJoin)
+        {
+            var edge = _associations.OneToMany[_index];
+
+            return (edge.Field, edge.ForeignKey);
+        }
+
+        var join = _index - _associations.OneToMany.Length;
+
+        return (_associations.ManyToMany[join].Field, _support.JoinReadKeys[join]);
+    }
+
+    private static string CollectionOf(EntityAssociations associations, int index) =>
+        index < associations.OneToMany.Length
+            ? associations.OneToMany[index].Collection
+            : associations.ManyToMany[index - associations.OneToMany.Length].Collection;
+
+    private static Cascade CascadeOf(EntityAssociations associations, int index) =>
+        index < associations.OneToMany.Length
+            ? associations.OneToMany[index].Cascade
+            : associations.ManyToMany[index - associations.OneToMany.Length].Cascade;
+
+    private static bool OptimisticLockOf(EntityAssociations associations, int index) =>
+        index < associations.OneToMany.Length
+            ? associations.OneToMany[index].OptimisticLock
+            : associations.ManyToMany[index - associations.OneToMany.Length].OptimisticLock;
 
     private protected override string ReadOnlyMessage(object owner) =>
         $"Cannot modify the {typeof(TChild).Name} collection '{Collection}' of {OwnerType.Name} '{_support.OwnerKey.Identify(owner)}': it was fetched by a stateless session, which never writes collection changes.";

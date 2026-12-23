@@ -16,7 +16,7 @@ namespace Torpor.Sessions.Loading;
 /// loads the collections of other tracked owners in the same statement (ADR-0017, Decision 3).
 /// </summary>
 /// <typeparam name="TChild">The member entity.</typeparam>
-internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>, IBatchMark
+internal class SessionCollectionLoader<TChild> : CollectionLoader<TChild>, IBatchMark
     where TChild : class
 {
     private readonly ICollectionSource _source;
@@ -53,6 +53,30 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         _ownerReference = edge.OwnerReference;
         _owners = owners;
         _ownsKey = edge.OwnsKey;
+        _allowDatabaseTypes = support.HasDatabaseTypedKeys;
+    }
+
+    // A constructor for a collection read through a join table, which SessionJoinCollectionLoader
+    // is. It holds no field more than a one-to-many needs, so its size is left alone.
+    private protected SessionCollectionLoader(
+        ICollectionSource source,
+        Type ownerType,
+        ManyToManyEdge edge,
+        CollectionSupport support,
+        int index,
+        int join,
+        ICollectionOwners? owners
+    )
+        : base(ownerType, edge.Collection, edge.Cascade, edge.OptimisticLock, readOnly: true)
+    {
+        _source = source;
+        _select = support.Selects[index];
+        _arraySelect = support.ArraySelects[index];
+        _ownerKey = support.OwnerKey;
+        _foreignKey = support.JoinReadKeys[join];
+        _batchSize = edge.BatchSize;
+        _field = edge.Field;
+        _owners = owners;
         _allowDatabaseTypes = support.HasDatabaseTypedKeys;
     }
 
@@ -118,7 +142,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
 
         if (!_batchSize.Batches)
         {
-            return _source.ReadChildren<TChild>(_select, _ownerKey, owner);
+            return _source.ReadChildren<TChild>(_select, _ownerKey, owner, Scope);
         }
 
         _source.ThrowIfCannotLoad();
@@ -127,7 +151,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
 
         if (batch.Owners.Count == 0)
         {
-            var alone = _source.ReadChildren<TChild>(_select, _ownerKey, owner);
+            var alone = _source.ReadChildren<TChild>(_select, _ownerKey, owner, Scope);
 
             _mark = batch.NextMark;
 
@@ -172,7 +196,13 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
 
         return _batchSize.Batches
             ? LoadBatchedAsync(owner, cancellationToken)
-            : _source.ReadChildrenAsync<TChild>(_select, _ownerKey, owner, cancellationToken);
+            : _source.ReadChildrenAsync<TChild>(
+                _select,
+                _ownerKey,
+                owner,
+                Scope,
+                cancellationToken
+            );
     }
 
     private async ValueTask<List<TChild>> LoadBatchedAsync(
@@ -187,7 +217,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         if (batch.Owners.Count == 0)
         {
             var alone = await _source
-                .ReadChildrenAsync<TChild>(_select, _ownerKey, owner, cancellationToken)
+                .ReadChildrenAsync<TChild>(_select, _ownerKey, owner, Scope, cancellationToken)
                 .ConfigureAwait(false);
 
             _mark = batch.NextMark;
@@ -239,7 +269,8 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
             touched,
             batch.Owners,
             ScalarSelect: null,
-            AllowDatabaseTypes: _allowDatabaseTypes
+            AllowDatabaseTypes: _allowDatabaseTypes,
+            Scope: Scope
         );
 
     /// <summary>Gives each other owner's bag its rows, empty when it has none, then the touched owner its own.</summary>

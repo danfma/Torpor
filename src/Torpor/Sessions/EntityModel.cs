@@ -379,7 +379,7 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
             return null;
         }
 
-        if (!Associations.HasElementCollections)
+        if (!Associations.HasElementCollections && Associations.ManyToMany.IsEmpty)
         {
             return CollectionSupport.For(
                 statements.CollectionSelects,
@@ -393,14 +393,15 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
             ? (ITenantBinder)new ColumnTenantBinder(tenant)
             : NoTenantBinder.Instance;
 
-        return CollectionSupport.ForElements(
+        return CollectionSupport.ForExtended(
             statements.CollectionSelects,
             statements.CollectionArraySelects,
             OwnerKeyOf(ownership),
             statements.HasDatabaseTypedKeys,
             statements.ElementSelects,
             statements.ElementArraySelects,
-            ownerTenant
+            ownerTenant,
+            statements.JoinReadKeys
         );
     }
 

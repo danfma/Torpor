@@ -42,11 +42,13 @@ internal sealed class CollectionChildrenReader
     /// <param name="select">The rendered select of the collection edge, bound by the owner's key.</param>
     /// <param name="ownerKey">The owner's key, as its persistence binds it.</param>
     /// <param name="owner">The entity that owns the collection.</param>
+    /// <param name="scope">What binds the parameters after the key; <see langword="null"/> for the child's tracker.</param>
     /// <returns>The children the session did not delete, tracked by the session.</returns>
     public List<TChild> ReadChildren<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
-        object owner
+        object owner,
+        ICollectionScopeBinder? scope
     )
         where TChild : class
     {
@@ -60,7 +62,7 @@ internal sealed class CollectionChildrenReader
             select,
             ownerKey,
             owner,
-            tracker
+            scope ?? tracker
         );
         var staged = EntityQueryRun.Stages(_origin);
 
@@ -81,6 +83,7 @@ internal sealed class CollectionChildrenReader
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,
+        ICollectionScopeBinder? scope,
         CancellationToken cancellationToken
     )
         where TChild : class
@@ -96,7 +99,7 @@ internal sealed class CollectionChildrenReader
             select,
             ownerKey,
             owner,
-            tracker
+            scope ?? tracker
         );
         var staged = EntityQueryRun.Stages(_origin);
 

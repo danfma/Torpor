@@ -139,7 +139,7 @@ internal static class CollectionBatchQuery
                 request.CommandText,
                 request.OwnerKey,
                 request.Touched,
-                scope
+                request.Scope ?? scope
             );
 
             var children = new QueryCommand(connection, command, transactions).Read<
@@ -184,7 +184,7 @@ internal static class CollectionBatchQuery
                 request.CommandText,
                 request.OwnerKey,
                 request.Touched,
-                scope
+                request.Scope ?? scope
             );
 
             var children = await new QueryCommand(connection, command, transactions)
@@ -282,7 +282,7 @@ internal static class CollectionBatchQuery
                 }
 
                 collector.BindArray(command.Parameters);
-                scope.BindScope(new ParameterSink(command.Parameters, binder));
+                (request.Scope ?? scope).BindScope(new ParameterSink(command.Parameters, binder));
 
                 return (command, collector.Keys);
             }

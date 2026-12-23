@@ -55,6 +55,8 @@ public readonly struct CollectionCascade
     /// <see langword="true"/> if the visit is the dirty check, which has now recorded the refusal;
     /// <see langword="false"/> if it is a flush, whose caller must throw.
     /// </returns>
+    internal bool Evicts => _visitor is EntityEviction;
+
     internal bool TryReportRefusal()
     {
         if (_visitor is not ICollectionInspection inspection)

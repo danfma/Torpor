@@ -57,6 +57,12 @@ public abstract class CollectionLoader<TChild>
     internal virtual ICollectionOwnerKey? OwnedKey => null;
 
     /// <summary>
+    /// Gets what binds the select's parameters after the owner's key, when that is not the child
+    /// entity's own tenant: the owner's tenant, for a many-to-many collection.
+    /// </summary>
+    internal virtual ICollectionScopeBinder? Scope => null;
+
+    /// <summary>
     /// Links the children a load returned to the owner, when the collection owns the key, so their
     /// inserts and the cascade know whose they are. Does nothing for an inverse collection.
     /// </summary>

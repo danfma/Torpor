@@ -16,4 +16,6 @@ internal sealed class InspectionLoaders(CollectionLoader<object> loader) : IColl
 
         return ReferenceEquals(loader, candidate);
     }
+
+    public bool HoldsManyToMany(int index, object candidate) => false;
 }

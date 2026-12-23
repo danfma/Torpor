@@ -1,5 +1,6 @@
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Loading;
 
@@ -19,13 +20,16 @@ internal record CollectionSupport(
     /// </summary>
     public virtual bool HasDatabaseTypedKeys => false;
 
+    /// <summary>Gets, for each many-to-many collection, the columns that hold the owner's key in its array select.</summary>
+    public virtual KeyColumns[] JoinReadKeys => [];
+
     /// <summary>Gets the single-owner element collection selects, in declaration order.</summary>
     public virtual string[] ElementSelects => [];
 
     /// <summary>Gets the array-keyed element collection selects, in declaration order.</summary>
     public virtual string[] ElementArraySelects => [];
 
-    /// <summary>Gets the owner's tenant parameter binder for element collections.</summary>
+    /// <summary>Gets the owner's tenant parameter binder for element and many-to-many collections.</summary>
     public virtual ITenantBinder OwnerTenant => NoTenantBinder.Instance;
 
     /// <summary>Creates the collection support matching whether the owner's composite key has database-typed leaves.</summary>
@@ -39,24 +43,26 @@ internal record CollectionSupport(
             ? new DatabaseTypedCollectionSupport(selects, arraySelects, ownerKey)
             : new CollectionSupport(selects, arraySelects, ownerKey);
 
-    /// <summary>Creates the collection support for an entity with element collections.</summary>
-    public static CollectionSupport ForElements(
+    /// <summary>Creates the collection support for an entity with element or many-to-many collections.</summary>
+    public static CollectionSupport ForExtended(
         string[] selects,
         string[] arraySelects,
         ICollectionOwnerKey ownerKey,
         bool hasDatabaseTypedKeys,
         string[] elementSelects,
         string[] elementArraySelects,
-        ITenantBinder ownerTenant
+        ITenantBinder ownerTenant,
+        KeyColumns[] joinReadKeys
     ) =>
-        new ElementCollectionSupport(
+        new ExtendedCollectionSupport(
             selects,
             arraySelects,
             ownerKey,
             hasDatabaseTypedKeys,
             elementSelects,
             elementArraySelects,
-            ownerTenant
+            ownerTenant,
+            joinReadKeys
         );
 }
 
@@ -69,14 +75,15 @@ internal sealed record DatabaseTypedCollectionSupport(
     public override bool HasDatabaseTypedKeys => true;
 }
 
-internal sealed record ElementCollectionSupport(
+internal sealed record ExtendedCollectionSupport(
     string[] Selects,
     string[] ArraySelects,
     ICollectionOwnerKey OwnerKey,
     bool DatabaseTypedKeys,
     string[] Elements,
     string[] ElementArrays,
-    ITenantBinder Tenant
+    ITenantBinder Tenant,
+    KeyColumns[] JoinKeys
 ) : CollectionSupport(Selects, ArraySelects, OwnerKey)
 {
     public override bool HasDatabaseTypedKeys => DatabaseTypedKeys;
@@ -86,4 +93,6 @@ internal sealed record ElementCollectionSupport(
     public override string[] ElementArraySelects => ElementArrays;
 
     public override ITenantBinder OwnerTenant => Tenant;
+
+    public override KeyColumns[] JoinReadKeys => JoinKeys;
 }
