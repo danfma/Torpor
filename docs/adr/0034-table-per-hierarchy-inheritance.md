@@ -981,7 +981,12 @@ is spare.
   `CardPayment`). Expose `[Aggregate]` and `[Sql]` for `TRoot` and `TSub` over the single root
   identity map. Gate: context generator tests and end-to-end repository tests green.
 
-  **Built.** Where the text above is silent, this is what it does:
+  **Built.** Where the text above is silent, or where this says it differs, this is what it does:
+
+  - Unlike the text above, a subtype's context entity lists no `Components`: they are read only to
+    check the `[Aggregate]` of the root, and a copy of them would make a subtype's entity change
+    when a sibling mapping is edited. Its collections are kept with the type that owns them
+    (`CollectionOwner`), not copied into the entity.
 
   - A subtype's repository, abstract or concrete, offers what a flat entity's does: `Get`,
     `GetAsync` (each also with one association), `Add`, `Delete` and `Query()`, plus its signature
