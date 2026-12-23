@@ -348,8 +348,36 @@ public sealed class ManyToManySessionTests
         await Assert.That(() => article.Labels.Count).Throws<NotSupportedException>();
     }
 
-    private static ISession Open(out ScriptedDriver driver) =>
-        CreateFactory(out driver).OpenSession();
+    [Test]
+    public async Task AReplacedCollectionOfAReadOnlyEntityFailsTheFlushAndIsDirty()
+    {
+        using var session = Open(out var driver);
+
+        var article = session.Get<Article, int>(1)!;
+
+        session.SetReadOnly(article, true);
+        article.Replace([new Label(2)]);
+
+        await Assert.That(() => session.IsDirty()).Throws<NotSupportedException>();
+        await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task AStatelessInsertAndDeleteOfAnOwnerWriteOnlyItsRow()
+    {
+        var factory = CreateFactory(out var driver);
+
+        using var session = factory.OpenStatelessSession();
+
+        var article = new Article(5);
+
+        article.Replace([new Label(2)]);
+        session.Insert(article);
+        session.Delete(article);
+
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(2);
+    }
 
     [Test]
     public async Task TheSchemaModelDescribesTheEntityTablesAndNoJoinTable()
@@ -359,14 +387,7 @@ public sealed class ManyToManySessionTests
         catalog.Add<ArticlePersistence, Article, int, ArticleSnapshot>();
         catalog.Add<LabelPersistence, Label, int, LabelSnapshot>();
 
-        var compiled = CompiledCatalog.Compile(
-            catalog,
-            new DatabaseProvider(
-                PostgreSqlDialect.Instance,
-                new RecordingBinder(),
-                new ScriptedDataSource(new ScriptedDriver())
-            )
-        );
+        var compiled = CompiledCatalog.Compile(catalog, ProviderOf(new ScriptedDriver()));
 
         var tables = compiled.ExpectedTables().Select(table => table.Table);
 
@@ -378,17 +399,17 @@ public sealed class ManyToManySessionTests
             );
     }
 
+    private static ISession Open(out ScriptedDriver driver) =>
+        CreateFactory(out driver).OpenSession();
+
+    private static DatabaseProvider ProviderOf(ScriptedDriver driver) =>
+        new(PostgreSqlDialect.Instance, new RecordingBinder(), new ScriptedDataSource(driver));
+
     private static SessionFactory CreateFactory(out ScriptedDriver driver)
     {
         driver = new ScriptedDriver { ReaderFor = static _ => Row(), AffectedFor = static _ => 1 };
 
-        var provider = new DatabaseProvider(
-            PostgreSqlDialect.Instance,
-            new RecordingBinder(),
-            new ScriptedDataSource(driver)
-        );
-
-        return SessionFactory.Create(provider, static catalog =>
+        return SessionFactory.Create(ProviderOf(driver), static catalog =>
         {
             catalog.Add<ArticlePersistence, Article, int, ArticleSnapshot>();
             catalog.Add<LabelPersistence, Label, int, LabelSnapshot>();

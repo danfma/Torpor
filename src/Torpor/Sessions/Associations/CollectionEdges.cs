@@ -14,7 +14,8 @@ namespace Torpor.Sessions.Associations;
 /// (ADR-0019) names a column that is not a column of the child, no other key-owning edge may name the
 /// same child, and the child holds no many-to-one reference to the owner. The generator checks the
 /// same rules at build time (TORP0033, TORP0035, TORP0037, TORP0006, TORP0026, TORP0063); this is the
-/// guard for a catalog built by hand or from another version.
+/// guard for a catalog built by hand or from another version. The many-to-many edges are verified by
+/// <see cref="ManyToManyEdges"/>, from here.
 /// </summary>
 internal static class CollectionEdges
 {

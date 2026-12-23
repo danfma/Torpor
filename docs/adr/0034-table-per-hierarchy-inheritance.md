@@ -921,7 +921,8 @@ is spare.
 - **Slice 5 (associations, guards, tenancy):** Emit `AttachLoaders` (`WriteAttachLoaders`,
   `WriteCollectionChecks`, `WriteCollectionAttachments`), `EnsureTenant`, and
   `CascadeCollections` switching on the type tag, and allow `Bag` element collections
-  (ADR-0036) in a hierarchy, which `TORP0166` refuses until then. Apply all `RootSlot` redirections across
+  (ADR-0036) in a hierarchy, which `TORP0166` refuses until then. Many-to-many is refused too and
+  is not part of this slice's built runtime half (ADR-0035, limits of Slice 1). Apply all `RootSlot` redirections across
   `FlushRanks`, `CollectionEdges`, `CompiledCatalog`, `EntityModel`, `CollectionFetch.TryAddOwner`,
   and `Association.Validate`. Append `OwnerKeyColumns` only inside `edge.Child`'s subtree, and
   narrow the stateless `RefuseInsert` to that subtree. Gate:

@@ -33,12 +33,12 @@ internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap
                 ? $"{TorporRuntime.BatchSize}.From({collection.BatchSize})"
                 : $"{TorporRuntime.BatchSize}.One";
 
-        var common =
+        var fieldArguments =
             $"typeof({Target}), {GeneratedSyntax.Literal(collection.FieldName)}, "
             + $"{TorporRuntime.CollectionFieldReader}.For<{owner.EntityType}, {Target}>(static entity => {Accessor}(entity)), "
             + $"{batchSize}, ";
 
-        var keys =
+        var joinArguments =
             $"{tableName}, {Columns(collection.OwnerKey)}, {Columns(collection.TargetKey)}"
             + (
                 collection.TenantColumn is { } tenant
@@ -48,10 +48,10 @@ internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap
 
         if (collection.InverseField is { } inverse)
         {
-            return $"{TorporRuntime.ManyToManyEdge}.Inverse({common}{GeneratedSyntax.Literal(inverse)}, {keys})";
+            return $"{TorporRuntime.ManyToManyEdge}.Inverse({fieldArguments}{GeneratedSyntax.Literal(inverse)}, {joinArguments})";
         }
 
-        return $"{TorporRuntime.ManyToManyEdge}.Owning({common}{keys}"
+        return $"{TorporRuntime.ManyToManyEdge}.Owning({fieldArguments}{joinArguments}"
             + (
                 collection.Cascade == 0
                     ? ""

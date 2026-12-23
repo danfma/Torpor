@@ -26,10 +26,10 @@ public sealed class EntityAssociations
         ManyToManyEdge[] manyToMany
     )
     {
-        _manyToMany = manyToMany;
         _manyToOne = manyToOne;
         _oneToMany = oneToMany;
         _elementCollections = elementCollections;
+        _manyToMany = manyToMany;
     }
 
     /// <summary>

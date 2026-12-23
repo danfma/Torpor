@@ -158,6 +158,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <remarks>Inspects snapshots and collection cascades without I/O or changes to tracking.</remarks>
     /// <returns>Whether the session has unsaved writes.</returns>
     /// <exception cref="InvalidOperationException">The session is faulted and must be discarded.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The domain replaced a many-to-many list, which Torpor cannot write yet (ADR-0035, Slice 1).
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The session has been disposed.</exception>
     bool IsDirty();
 

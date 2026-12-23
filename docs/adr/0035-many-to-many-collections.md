@@ -652,7 +652,8 @@ WHERE "course_id" = $1
 - **Read-only owner (ADR-0032 Decision 4):** modifying either an owning or inverse bag on a
   read-only owner is refused at flush (`InvalidOperationException`, matching
   `ReadOnlyOwnerChanged` at `CollectionCascadePass.cs:L225-L237`); `IsDirty()` reports `true`
-  without throwing (ADR-0025).
+  without throwing (ADR-0025). This applies from Slices 2 and 3; until then both the flush and
+  `IsDirty()` throw `NotSupportedException` for a replaced list, read-only owner or not.
 - **Immutable owner (`Mutable(false)`, ADR-0032 Decision 7):** an owning many-to-many bag may
   be populated before initial `Insert`, but cannot be modified after load.
 
@@ -920,6 +921,9 @@ refuses whatever would have to load or write its join table with `NotSupportedEx
   side is deleted (its join rows would stay). Deleting an inverse side writes its own row only.
   `IsDirty` throws for a replaced list it has to inspect; with a write already pending, a delete
   included, it answers `true` without looking.
+
+`IsDirty` throwing there departs from ADR-0025 (item 6: inspection answers `true` and never
+throws). Slice 2 ends the departure, when the flush can write what `IsDirty` reports.
 
 `IStatelessSession` writes ignore collections as ADR-0033 documents: a stateless insert writes no
 join row, and a stateless delete of an owner leaves its join rows to the database's constraints.

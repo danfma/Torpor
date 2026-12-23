@@ -31,7 +31,7 @@ public abstract class Association<TEntity>
 
     internal int Index { get; }
 
-    /// <summary>Gets whether this association describes a one-to-many collection edge.</summary>
+    /// <summary>Gets whether this association describes a one-to-many or many-to-many collection edge.</summary>
     internal virtual bool IsCollection => false;
 
     /// <summary>Checks the descriptor against the session's compiled entity.</summary>
