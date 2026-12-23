@@ -86,7 +86,10 @@ internal sealed class FlushOrder
     /// </summary>
     public const int StepAfterGuards = 1;
 
-    /// <summary>Gets the number of write kinds there are to walk.</summary>
+    /// <summary>
+    /// Gets the number of write kinds there are. A flush walks <see cref="WalkOf"/>, which can leave
+    /// some out; this and <see cref="KindAt"/> give the whole order.
+    /// </summary>
     public static int KindCount => Kinds.Length;
 
     /// <summary>Places a tracker after every tracker of the same or a lower rank.</summary>
@@ -140,7 +143,10 @@ internal sealed class FlushOrder
     /// <returns>The enumerator.</returns>
     public List<EntityTracker>.Enumerator GetEnumerator() => _trackers.GetEnumerator();
 
-    /// <summary>Gets the write kind of a step of the flush.</summary>
+    /// <summary>
+    /// Gets the write kind at a step of the whole order. A flush walks <see cref="WalkOf"/>, which can
+    /// leave some out; <see cref="KindCount"/> and this give them all.
+    /// </summary>
     /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
     /// <returns>The write kind: owner guards first (ADR-0024), then inserts, updates and deletes.</returns>
     public static WriteKind KindAt(int step) => Kinds[step];

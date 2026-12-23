@@ -11,8 +11,8 @@ by about 1 ns on a flush of about 74 ns, and the same build measured in two sess
 and 75.3 ns. Compare figures of one table only.
 
 - **The regression:** the clean flush of one unchanged order went from 73.8 ns to 92.6 ns (+25%).
-- **With the fix:** 80.0 ns (+8% over the code before element collections). The target of 3% was not
-  met.
+- **With the fix:** 80.0 ns (+8% over the code before element collections). The goal set for this fix
+  on #93 was 3%, and it was not met.
 - **Types that own no collection are back** to about 1 ns of the earlier figure.
 - **A type that owns a collection keeps** about 6–8 ns per flush, in the cascade pass.
 - **0 B** on every clean flush, and the write paths allocate what they allocated before.
@@ -127,7 +127,8 @@ of the run-to-run difference.
 The difference that remains is in the cascade pass, which runs only for a type that owns a
 collection: the `try` region that rejects the element rows of a failed flush, the calls that reset
 and accept them, and the two fields they added. Each is worth about 1–3 ns. Removing them needs the
-pass to learn, while it runs, that an element tracker can appear during it. That change was not made.
+pass to learn, while it runs, that an element tracker can appear during it. That means restructuring
+the cascade pass, so the rest is left as it is.
 
 Tried and dropped:
 
