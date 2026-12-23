@@ -42,6 +42,7 @@ internal sealed record EntityMap(
     EquatableArray<string> HierarchyUnlentColumns = default,
     EquatableArray<string> HierarchyReferences = default,
     EquatableArray<ElementBagMap> ElementCollections = default,
+    EquatableArray<ManyToManyMap> ManyToMany = default,
     HierarchyModel? Hierarchy = null,
     bool IsHierarchyComplete = false
 )
@@ -117,6 +118,7 @@ internal sealed record EntityMap(
         && EntityIsPublic
         && Collections.All(collection => collection.ChildIsPublic)
         && ElementCollections.All(collection => collection.ElementIsPublic)
+        && ManyToMany.All(collection => collection.TargetIsPublic)
         && LoadableReferences.All(member => member.Reference!.TargetIsPublic);
 
     /// <summary>
