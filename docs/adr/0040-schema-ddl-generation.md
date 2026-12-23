@@ -36,6 +36,9 @@
 7. **Delivery is one runtime method, `SessionFactory.GenerateSchemaCreationScript()`,** NHibernate's
    name. No MSBuild target and no `dotnet` tool. *Cost:* about three lines of user code, and two naming
    styles beside `EnumDdl()`.
+8. **The script refuses a database type it does not create** (an extension type such as `citext`, or
+   a domain), decided on 2026-12-22. Allowing such types by explicit opt-in is approved and not built.
+   *Cost:* until then, one such column blocks the whole script.
 
 **What it is worth.** It saves typing at the start of a project, and it prevents a wrong type, a
 forgotten `NOT NULL` or a missing enum constraint. It does nothing for an existing database, and it
@@ -262,13 +265,14 @@ The method throws one `InvalidOperationException`. Its message starts with
   key. Table `a_b` with column `c` and table `a` with column `b_c` give the same index name.
 - A name without a schema and the same name in `public` are taken as two tables (or two types), though
   a default `search_path` makes them one. The script does not know the `search_path` it runs with.
-- **Database types** (decided by the implementation in slice 2, **not yet confirmed by the owner**).
+- **Database types** (decided by the implementation in slice 2, confirmed by the owner on
+  2026-12-22; owner decision 8).
   The script names the native enum types that are registered with `CREATE TYPE`, and the types the
   dialect accepts without creating (`ISchemaDdlDialect.IsBuiltInType`: `jsonb` in PostgreSQL), and
   no other. An extension type or a domain, which only a hand-written persistence can name, is refused.
   One such column refuses the whole script; the way out is a factory without that mapping and the
-  ones that reference it. Schema validation still accepts it. An opt-in for external types is a
-  later, additive step.
+  ones that reference it. Schema validation still accepts it. An opt-in for external types is
+  approved and not built.
 - **One column type** is what two columns need, in a shared table or in a foreign key: the type the
   script would write, not the CLR type, so `string` and `char`, or `short` and `byte`, agree. The
   script requires one type even where PostgreSQL takes two, such as `integer` and `bigint`. A column
