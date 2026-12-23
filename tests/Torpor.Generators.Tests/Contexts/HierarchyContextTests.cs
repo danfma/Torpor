@@ -572,6 +572,7 @@ public sealed class HierarchyContextTests
 
         await Assert.That(source).DoesNotContain($"{type}Columns");
         await Assert.That(source).DoesNotContain("PaymentPersistence");
+
         // Nothing is generated to implement the two methods, and nothing else fails to compile.
         var errors = ContextHarness
             .ErrorsOf(run.Output)
