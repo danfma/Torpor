@@ -197,11 +197,16 @@ internal sealed class EntityStatements
     }
 
     /// <summary>
-    /// Gets <see cref="InsertFor(byte)"/>, without the owner key columns for a sibling of a
+    /// Gets <see cref="InsertFor(byte)"/> without the owner key columns, for a sibling of a
     /// key-owning collection's member.
     /// </summary>
-    public string InsertFor(byte typeTag, bool withOwnerKey) =>
-        !withOwnerKey && OwnerKey is not null ? SlotAt(typeTag).UnownedInsert! : InsertFor(typeTag);
+    /// <exception cref="InvalidOperationException">No key-owning collection holds rows of this table's hierarchy.</exception>
+    public string UnownedInsertFor(byte typeTag) =>
+        _typeTagSlots is not null && SlotAt(typeTag).UnownedInsert is { } statement
+            ? statement
+            : throw new InvalidOperationException(
+                $"Invariant: type tag {typeTag} has no insert without owner key columns, because no key-owning collection holds rows of a hierarchy here."
+            );
 
     /// <summary>Gets the updatable columns for <paramref name="typeTag"/> (ADR-0034, §3.3).</summary>
     public ColumnSet UpdatableColumnsFor(byte typeTag)
