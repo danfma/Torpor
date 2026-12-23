@@ -21,8 +21,9 @@
    migration history, no execution. Slices 1 and 2 can start now; slice 3 waits for ADR-0034 slice 5
    and ADR-0035 slice 4. *Cost:* four small PRs and one optional dialect interface.
 2. **The tenant column comes first in every key and index** of a `TenantId(...)` entity: primary key,
-   foreign keys, collection indexes, and a join table's key (one exception, amended in Decision 4: the
-   index of a global target in a join table). *Cost:* wider indexes, and the script says
+   foreign keys, collection indexes, and a join table's key. A foreign key to a global target leaves it
+   out, and so does the index of that target in a join table (Decision 4, amended). *Cost:* wider
+   indexes, and the script says
    something the mapping does not. Changing a primary key later rebuilds it and every foreign key to it.
 3. **Every mapped foreign key is written, without `ON DELETE`,** with one index per collection key and
    one on a join table's target key. *Cost:* deleting a many-to-many target that still has join rows
@@ -201,8 +202,9 @@ ordinary key column, and nothing is added for it.
   cascade would remove rows the session still tracks.
 - **The second index of a join table serves inverse loads and target deletes** (amended; decided by
   the owner on 2026-12-23, built). The delete of a global target looks up the join rows by the target
-  key alone, because that foreign key has no tenant, and an index that starts with the tenant column
-  does not serve that lookup. There is no inverse load to lose: a global target has no inverse side to
+  key alone, because that foreign key has no tenant. An index that starts with the tenant column
+  serves that lookup poorly: before PostgreSQL 18 only by reading the whole index, and from 18 by a
+  skip scan whose cost grows with the number of tenants. There is no inverse load to lose: a global target has no inverse side to
   a tenant-owned owner, so this index serves only the delete. So a join table of a tenant-owned owner and a global target indexes
   `(<target key>)`. Every other join table keeps `[tenant,] <target key>`. The name of Decision 5
   follows the columns: `account_tags_tag_id_idx`, not `account_tags_tenant_id_tag_id_idx`.

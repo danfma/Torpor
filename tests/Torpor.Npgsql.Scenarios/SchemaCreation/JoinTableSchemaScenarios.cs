@@ -228,6 +228,7 @@ public abstract class JoinTableSchemaScenarios(ScenarioDatabase database)
                 )
             );
 
+        // Shows only that the lookup can use the index: the table is empty and sequential scans are off.
         // The pooled connection resets the setting when the command gives it back.
         var plan = await empty.RowsAsync(
             $"""
