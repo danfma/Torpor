@@ -13,8 +13,8 @@ namespace Torpor.Contexts;
 /// property of the context and must be the repository's own, any number of <c>where</c> clauses
 /// are joined by AND. A value is a parameter of the method by its bare name, a constant of the
 /// member's enum, or a <c>bool</c>, number or string literal of exactly the member's type. A
-/// <c>CancellationToken</c> and an <c>Association&lt;TEntity&gt;</c>, which is fetched, are not
-/// values.
+/// <c>CancellationToken</c>, an <c>Association&lt;TEntity&gt;</c>, which is fetched, and a
+/// <c>Page</c>, which is the page of the list, are not values.
 /// </para>
 /// <para>
 /// A query follows SQL's three-valued logic, as criteria do: a test that C# would pass for a null

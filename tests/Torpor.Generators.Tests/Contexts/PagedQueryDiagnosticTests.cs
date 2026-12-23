@@ -76,6 +76,8 @@ public sealed class PagedQueryDiagnosticTests
             $"""[Query("from o in Orders where o.Priority == page select o")] public partial ValueTask<IList<Order>> Find({Page} page);"""
         );
 
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0081");
+
         await Assert
             .That(diagnostic.Message)
             .Contains("it controls the query and is not a value the query compares");

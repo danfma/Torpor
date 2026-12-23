@@ -36,29 +36,16 @@ var orders = await session
 ```
 
 ```csharp
-// samples/Ordering/Ordering.Persistence/OrderingSession.OrderRepository.cs
-/// <summary>Lists a deterministic page from the requested draft orders.</summary>
-ValueTask<IList<Order>> IDraftOrders.ListAsync(
-    OrderId[] ids,
-    int skip,
-    int take,
-    CancellationToken cancellationToken
-) =>
-    Drafts(ids)
-        .OrderBy(OrderColumns.Number)
-        .OrderBy(OrderColumns.Id.Desc())
-        .Skip(skip)
-        .Take(take)
-        .ListAsync(cancellationToken);
-
-/// <summary>Counts the requested draft orders without paging or materialization.</summary>
-ValueTask<long> IDraftOrders.CountAsync(
-    OrderId[] ids,
-    CancellationToken cancellationToken
-) => Drafts(ids).CountAsync(cancellationToken);
-
-private ICriteria<Order> Drafts(OrderId[] ids) =>
-    Query().Where(OrderColumns.Id.In(ids)).Where(OrderColumns.Status.Eq(OrderStatus.Draft));
+// tests/Torpor.Samples.Tests/Contexts/PagedQueryTests.cs
+context
+    .Session.Query<Order>()
+    .Where(OrderColumns.Id.In(Ids))
+    .Where(OrderColumns.Status.Eq(OrderStatus.Draft))
+    .OrderBy(OrderColumns.Number)
+    .OrderBy(OrderColumns.Id.Desc())
+    .Skip(skip)
+    .Take(take)
+    .ListAsync()
 ```
 
 - A descriptor offers `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`, `In`, `IsNull`, `IsNotNull`, and `Like`
@@ -211,8 +198,10 @@ public sealed partial class OrderRepository : IDraftOrders
 - A `CancellationToken` parameter is passed to the call.
 - An `Association<Order>` parameter is a `Fetch` of that association, and several are fetched in
   order. A count or exists query loads nothing to fetch and refuses one (TORP0077).
+- A `Page` parameter is the [page](#paging) of the list.
 - Anything richer is a [`[Query]` method](#query-methods) (another operator, `OR`, an order), a
-  `[Sql]` method, or a method you write over `Query()`, as `IDraftOrders.ListAsync`, which pages, is.
+  `[Sql]` method, or a method you write over `Query()`, as `IDraftOrders.CountAsync`, which counts
+  a set of identifiers, is.
 
 Use it:
 
@@ -280,8 +269,56 @@ public partial ValueTask<IList<Order>> InStatus(
   each clause on its own. When the comparison is under a `!`, write the test outside it:
   `!(o.CustomerId == customer) || o.CustomerId == null`, in parentheses if more follows.
 - A null array given to `Contains` throws `ArgumentNullException` before a query is sent.
-- What is not listed here (joins, projections, functions, arithmetic, paging) is TORP0092, which
-  says on the token what to write instead. Use criteria or `[Sql]` for it.
+- A `Page` parameter is the [page](#paging) of the list; the text says nothing about it.
+- What is not listed here (joins, projections, functions, arithmetic, paging in the text) is
+  TORP0092, which says on the token what to write instead. Use criteria or `[Sql]` for it, and a
+  `Page` parameter for paging.
+
+## Paging
+
+A signature or `[Query]` method that returns a list takes a `Page` (`Torpor.Sessions.Queries`):
+
+```csharp
+// samples/Ordering/Ordering.Persistence/OrderingSession.OrderRepository.cs
+[Query(
+    """
+    from o in Orders
+    where ids.Contains(o.Id) && o.Status == OrderStatus.Draft
+    orderby o.Number, o.Id descending
+    select o
+    """
+)]
+private partial ValueTask<IList<Order>> PageOfDrafts(
+    OrderId[] ids,
+    Page page,
+    CancellationToken cancellationToken
+);
+```
+
+```csharp
+// samples/Ordering/Ordering.Persistence/OrderingSession.OrderRepository.cs
+ValueTask<IList<Order>> IDraftOrders.ListAsync(
+    OrderId[] ids,
+    int skip,
+    int take,
+    CancellationToken cancellationToken
+) => PageOfDrafts(ids, Page.Of(skip, take), cancellationToken);
+```
+
+- `Page.Of(skip, take)` passes over `skip` rows and returns at most `take`. It is the criteria's
+  `Skip` and `Take`: the same SQL and parameters. Neither number may be negative
+  (`ArgumentOutOfRangeException`), and `Page.Of(0, 0)` is an empty page.
+- `default(Page)` is not a page: the call throws `InvalidOperationException` before a statement is
+  sent. So an optional parameter `Page page = default` does not mean "every row"; declare a second
+  method without the page.
+- The parameter is recognized by its type, under any name. A method takes at most one, not
+  nullable. A count, an exists or a one-entity result refuses it (TORP0077).
+- **Order the rows.** Without an `orderby` that tells every row apart, PostgreSQL may repeat or
+  leave out rows from one page to the next, and nothing warns. A signature query has no order, so
+  page a `[Query]` that ends its `orderby` with a unique member, as the identifier above.
+- A fetched association does not change the page: it is read by its own statement, never a `JOIN`.
+- A `[Sql]` method refuses a `Page` (TORP0077): write `LIMIT :take OFFSET :skip` in its text and
+  take the two numbers as `int` parameters.
 
 ## `[Sql]` methods
 
