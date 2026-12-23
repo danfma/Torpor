@@ -16,4 +16,7 @@ internal enum CollectionKind
 
     /// <summary>Any other collection that is a value.</summary>
     Value,
+
+    /// <summary>A value whose own <c>GetEnumerator</c> does not give the element.</summary>
+    ValueByInterface,
 }

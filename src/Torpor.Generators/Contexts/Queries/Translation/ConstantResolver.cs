@@ -14,28 +14,6 @@ namespace Torpor.Generators.Contexts.Queries.Translation;
 /// </summary>
 internal sealed class ConstantResolver(MemberResolver members, QueryBinding binding)
 {
-    /// <summary>
-    /// Whether a name is written as a constant of the column's enum: <c>OrderStatus.Placed</c>,
-    /// however much of the type's namespace comes before it.
-    /// </summary>
-    public static bool NamesTheEnumOf(NameOperand value, ContextColumn column)
-    {
-        if (!column.IsEnum || value.Names.Count < 2)
-        {
-            return false;
-        }
-
-        var type = column
-            .ComparedTypeDisplay.Split('.')
-            .Select(segment => segment.TrimStart('@'))
-            .ToList();
-
-        var written = value.Names.Take(value.Names.Count - 1).Select(name => name.Text).ToList();
-
-        return written.Count <= type.Count
-            && written.SequenceEqual(type.Skip(type.Count - written.Count));
-    }
-
     public string? EnumConstant(
         NameOperand value,
         ContextColumn column,
@@ -162,5 +140,27 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
         var after = Convert.ToDouble(respelled, CultureInfo.InvariantCulture);
 
         return written is double && before % 1 != 0 ? after != 0 : before == after;
+    }
+
+    /// <summary>
+    /// Whether a name is written as a constant of the column's enum: <c>OrderStatus.Placed</c>,
+    /// however much of the type's namespace comes before it.
+    /// </summary>
+    public static bool NamesTheEnumOf(NameOperand value, ContextColumn column)
+    {
+        if (!column.IsEnum || value.Names.Count < 2)
+        {
+            return false;
+        }
+
+        var type = column
+            .ComparedTypeDisplay.Split('.')
+            .Select(segment => segment.TrimStart('@'))
+            .ToList();
+
+        var written = value.Names.Take(value.Names.Count - 1).Select(name => name.Text).ToList();
+
+        return written.Count <= type.Count
+            && written.SequenceEqual(type.Skip(type.Count - written.Count));
     }
 }

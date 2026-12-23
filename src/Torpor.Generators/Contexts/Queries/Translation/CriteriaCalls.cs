@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Torpor.Generators.Contexts.Queries.Language;
 
 namespace Torpor.Generators.Contexts.Queries.Translation;
@@ -18,18 +19,14 @@ internal sealed class CriteriaCalls(ContextEntity entity)
         $"{Column(column)}.{(negated ? "IsNotNull" : "IsNull")}()";
 
     /// <summary>An array is passed as it is, and any other collection as the array it was read into.</summary>
-    public string In(ContextColumn column, QueryParameter values) =>
+    public string In(
+        ContextColumn column,
+        QueryParameter values,
+        IEnumerable<QueryParameter> parameters
+    ) =>
         values.Element is { Collection: CollectionKind.Array }
             ? $"{Column(column)}.In(@{values.Name})"
-            : $"{Column(column)}.In({LocalOf(values)})";
-
-    /// <summary>The local that holds the elements of a collection that is no array.</summary>
-    public static string LocalOf(QueryParameter values) => "__" + values.Name;
-
-    public static string Junction(bool isOr, IReadOnlyList<string> terms) =>
-        $"{Restrictions}.{(isOr ? "Or" : "And")}({string.Join(", ", terms)})";
-
-    public static string Not(string term) => $"{Restrictions}.Not({term})";
+            : $"{Column(column)}.In({LocalOf(values, parameters)})";
 
     public string Ordering(ContextColumn column, bool descending) =>
         descending ? $"{Column(column)}.Desc()" : Column(column);
@@ -45,4 +42,27 @@ internal sealed class CriteriaCalls(ContextEntity entity)
             ComparisonOperator.GreaterOrEqual => "Ge",
             _ => throw new ArgumentOutOfRangeException(nameof(comparison)),
         };
+
+    /// <summary>
+    /// The local that holds the elements of a collection that is no array: its name after as many
+    /// underscores as no parameter of the method starts with.
+    /// </summary>
+    public static string LocalOf(QueryParameter values, IEnumerable<QueryParameter> parameters)
+    {
+        var prefix = "__";
+
+        while (
+            parameters.Any(parameter => parameter.Name.StartsWith(prefix, StringComparison.Ordinal))
+        )
+        {
+            prefix += "_";
+        }
+
+        return prefix + values.Name;
+    }
+
+    public static string Junction(bool isOr, IReadOnlyList<string> terms) =>
+        $"{Restrictions}.{(isOr ? "Or" : "And")}({string.Join(", ", terms)})";
+
+    public static string Not(string term) => $"{Restrictions}.Not({term})";
 }

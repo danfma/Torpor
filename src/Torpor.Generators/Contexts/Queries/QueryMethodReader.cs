@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -103,11 +104,11 @@ internal static class QueryMethodReader
                 TypeDisplay.Qualified(element),
                 element.NullableAnnotation == NullableAnnotation.Annotated
                     || element.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T,
-                CollectionKindOf(type)
+                CollectionKindOf(type, element)
             );
     }
 
-    private static CollectionKind CollectionKindOf(ITypeSymbol type)
+    private static CollectionKind CollectionKindOf(ITypeSymbol type, ITypeSymbol element)
     {
         if (type is IArrayTypeSymbol)
         {
@@ -119,9 +120,52 @@ internal static class QueryMethodReader
             return CollectionKind.Reference;
         }
 
-        return IsGeneric(type, "System.Collections.Immutable", "ImmutableArray")
-            ? CollectionKind.ImmutableArray
+        if (IsGeneric(type, "System.Collections.Immutable", "ImmutableArray"))
+        {
+            return CollectionKind.ImmutableArray;
+        }
+
+        return EnumeratesOtherThan(type, element)
+            ? CollectionKind.ValueByInterface
             : CollectionKind.Value;
+    }
+
+    /// <summary>Whether a spread of the type, which takes its public <c>GetEnumerator</c>, would not give the element.</summary>
+    private static bool EnumeratesOtherThan(ITypeSymbol type, ITypeSymbol element)
+    {
+        var enumerator = type.GetMembers("GetEnumerator")
+            .OfType<IMethodSymbol>()
+            .FirstOrDefault(method =>
+                method
+                    is {
+                        DeclaredAccessibility: Accessibility.Public,
+                        IsStatic: false,
+                        IsGenericMethod: false,
+                        Parameters.IsEmpty: true,
+                    }
+            )
+            ?.ReturnType;
+
+        if (enumerator is null)
+        {
+            return false;
+        }
+
+        var current = BasesOf(enumerator)
+            .Concat(enumerator.AllInterfaces)
+            .SelectMany(candidate => candidate.GetMembers("Current"))
+            .OfType<IPropertySymbol>()
+            .FirstOrDefault();
+
+        return !SymbolEqualityComparer.Default.Equals(current?.Type, element);
+    }
+
+    private static IEnumerable<ITypeSymbol> BasesOf(ITypeSymbol type)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            yield return current;
+        }
     }
 
     /// <summary>The entity of an <c>Association&lt;TEntity&gt;</c>, or of a type derived from it.</summary>

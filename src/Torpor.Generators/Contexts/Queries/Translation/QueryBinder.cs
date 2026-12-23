@@ -101,7 +101,14 @@ internal sealed class QueryBinder(
 
         foreach (var filter in model.Filters.TakeWhile(_ => !binding.IsStopped))
         {
-            var condition = new ConditionBinder(entity, members, values, constants, binding);
+            var condition = new ConditionBinder(
+                entity,
+                method.Parameters,
+                members,
+                values,
+                constants,
+                binding
+            );
 
             if (condition.Bind(filter) is { } bound)
             {

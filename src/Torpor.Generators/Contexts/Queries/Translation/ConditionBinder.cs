@@ -10,6 +10,7 @@ namespace Torpor.Generators.Contexts.Queries.Translation;
 /// </summary>
 internal sealed class ConditionBinder(
     ContextEntity entity,
+    IEnumerable<QueryParameter> parameters,
     MemberResolver members,
     ValueResolver values,
     ConstantResolver constants,
@@ -216,7 +217,7 @@ internal sealed class ConditionBinder(
 
         binding.TakenByContains(collection);
 
-        return _calls.In(column, collection);
+        return _calls.In(column, collection, parameters);
     }
 
     private string? Stop(TextRange range, string construct, string instead)

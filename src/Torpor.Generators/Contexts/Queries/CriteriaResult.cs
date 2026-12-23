@@ -63,7 +63,7 @@ internal static class CriteriaResult
         foreach (var collection in clauses.Contained)
         {
             Guard(code, collection);
-            Read(code, collection);
+            Read(code, collection, method.Parameters);
         }
 
         code.Line();
@@ -79,7 +79,10 @@ internal static class CriteriaResult
     /// </summary>
     private static void Guard(CodeWriter code, QueryParameter parameter)
     {
-        if (parameter.Element is { Collection: CollectionKind.Value })
+        if (
+            parameter.Element is
+            { Collection: CollectionKind.Value or CollectionKind.ValueByInterface }
+        )
         {
             return;
         }
@@ -100,23 +103,29 @@ internal static class CriteriaResult
 
     /// <summary>
     /// Reads a collection that is no array once, since it may give its elements only once and
-    /// several tests may take it. A reference type is read through the interface it declares its
-    /// elements by, as a spread takes the type's own <c>GetEnumerator</c>; a struct is spread,
-    /// which does not box it.
+    /// several tests may take it. A spread takes the type's own <c>GetEnumerator</c>, which need
+    /// not give the element, so a reference type is read through the interface it declares its
+    /// elements by; a struct is spread, which does not box it, unless its enumerator gives
+    /// something else.
     /// </summary>
-    private static void Read(CodeWriter code, QueryParameter parameter)
+    private static void Read(
+        CodeWriter code,
+        QueryParameter parameter,
+        IEnumerable<QueryParameter> parameters
+    )
     {
         if (parameter.Element is not { Collection: not CollectionKind.Array } element)
         {
             return;
         }
 
-        var values =
-            element.Collection == CollectionKind.Reference
-                ? $"global::System.Linq.Enumerable.ToArray<{element.Type}>(@{parameter.Name})"
-                : $"[.. @{parameter.Name}]";
+        var values = element.Collection
+            is CollectionKind.Reference
+                or CollectionKind.ValueByInterface
+            ? $"global::System.Linq.Enumerable.ToArray<{element.Type}>(@{parameter.Name})"
+            : $"[.. @{parameter.Name}]";
 
-        code.Line($"{element.Type}[] {CriteriaCalls.LocalOf(parameter)} = {values};");
+        code.Line($"{element.Type}[] {CriteriaCalls.LocalOf(parameter, parameters)} = {values};");
     }
 
     private static IEnumerable<string> BodyOf(
