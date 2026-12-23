@@ -175,13 +175,13 @@ public sealed class FunctionCriteriaTests
 
         var call = Functions.Lower(foreign);
 
-        Criterion<Customer>[] criteria =
-        [
+        var criteria = new Criterion<Customer>[]
+        {
             call.Eq("ada"),
             call.IsNull(),
             Functions.StartsWith(foreign, "a"),
             Functions.Like(call, "a%"),
-        ];
+        };
 
         foreach (var criterion in criteria)
         {
