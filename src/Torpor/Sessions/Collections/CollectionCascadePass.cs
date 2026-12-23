@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
@@ -49,7 +48,17 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     {
         try
         {
-            RunRounds();
+            Begin();
+
+            while (NextRound() is { } pending)
+            {
+                foreach (var collection in pending)
+                {
+                    collection.Initialize();
+                }
+            }
+
+            VerifyThenMakeGuardsDue();
         }
         catch
         {
@@ -381,26 +390,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                 }
             }
         }
-    }
-
-    /// <summary>
-    /// The rounds of <see cref="Run"/>. Kept out of the <c>try</c> of its caller, also after JIT
-    /// inlining: there the clean flush of one order was about 12 ns slower (benchmark note 0024).
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private void RunRounds()
-    {
-        Begin();
-
-        while (NextRound() is { } pending)
-        {
-            foreach (var collection in pending)
-            {
-                collection.Initialize();
-            }
-        }
-
-        VerifyThenMakeGuardsDue();
     }
 
     /// <summary>Forgets what the previous pass touched, then starts this one.</summary>
