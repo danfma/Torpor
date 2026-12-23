@@ -8,7 +8,7 @@ namespace Torpor.Generators.Tests.Contexts;
 public sealed class TextQueryRefusalTests
 {
     private const string Supported =
-        "; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else";
+        "; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member or a function with a parameter, an enum constant or a literal of its own type, '== null' and '!= null', &&, ||, ! and parentheses, values.Contains(o.Member), ToLower, ToUpper, StartsWith, EndsWith, Contains and ?? on a string member, and the functions lower, upper, trim, length, coalesce, starts_with, like and those [SqlFunction] declares; use [Sql] for anything else";
 
     private const string Rows = "public partial ValueTask<IList<Order>> Find";
 
@@ -59,11 +59,6 @@ public sealed class TextQueryRefusalTests
         "'o.Notes.Trim()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
     )]
     [Arguments(
-        "from o in Orders where o.Notes.StartsWith(prefix) select o",
-        "StartsWith",
-        "'o.Notes.StartsWith(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
-    )]
-    [Arguments(
         "from o in Orders where o.Notes.Contains(prefix, comparison) select o",
         "Contains",
         "'o.Notes.Contains(prefix, comparison)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
@@ -112,11 +107,6 @@ public sealed class TextQueryRefusalTests
         "from o in Orders where o.Notes is null select o",
         "is",
         "'is' is not supported yet; write '== null' or '!= null', and '==' for a value"
-    )]
-    [Arguments(
-        "from o in Orders where (o.Notes ?? o.Notes) == null select o",
-        "??",
-        "'??' is not supported yet; test for null with '||' instead"
     )]
     [Arguments(
         "from o in Orders where o.Priority == 'c' select o",

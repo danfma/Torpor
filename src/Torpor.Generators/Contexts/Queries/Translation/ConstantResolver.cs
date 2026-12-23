@@ -12,7 +12,7 @@ namespace Torpor.Generators.Contexts.Queries.Translation;
 /// object takes neither. A constant that gives <see langword="null"/> has left its finding in the
 /// binding.
 /// </summary>
-internal sealed class ConstantResolver(MemberResolver members, QueryBinding binding)
+internal sealed class ConstantResolver(QueryBinding binding)
 {
     /// <summary>
     /// Whether a name is written as a constant of the column's enum: <c>OrderStatus.Placed</c>,
@@ -67,7 +67,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
         return null;
     }
 
-    public string? Literal(LiteralOperand literal, ContextColumn column)
+    public string? Literal(LiteralOperand literal, ContextColumn column, string written)
     {
         if (!column.IsEnum && literal.Type == column.ComparedType)
         {
@@ -78,7 +78,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
             QueryFinding.Of(
                 ContextDiagnostics.UnsupportedInQuery,
                 literal.Range,
-                $"the {literal.Type} literal '{literal.Text}' compared with '{members.Written(column)}' of type '{column.ComparedTypeDisplay}'",
+                $"the {literal.Type} literal '{literal.Text}' compared with '{written}' of type '{column.ComparedTypeDisplay}'",
                 "; " + InsteadOf(literal, column)
             )
         );

@@ -129,7 +129,7 @@ internal sealed class SignatureQueryBinder
 
         return ParameterRules.Compares(parameter, column)
             ? null
-            : ParameterRules.DoesNotCompare(parameter, _entity, column);
+            : ParameterRules.DoesNotCompare(parameter, $"'{_entity.Name}.{column.Name}'", column);
     }
 
     /// <summary>TORP0080: the parameter does not name exactly one member that no other parameter names.</summary>

@@ -93,6 +93,9 @@ TORP0089 | Torpor.Context | Error | The query has a syntax error
 TORP0090 | Torpor.Context | Error | The query reads no repository of the context
 TORP0091 | Torpor.Context | Error | The query names neither its range variable nor a parameter
 TORP0092 | Torpor.Context | Error | The query uses a construct [Query] does not support
+TORP0093 | Torpor.Context | Error | The query names no known SQL function
+TORP0094 | Torpor.Context | Error | A function of the query takes other arguments
+TORP0095 | Torpor.Context | Error | A [SqlFunction] declaration cannot be used
 TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used
 TORP0097 | Torpor.Context | Info | The partial method is not read as a signature query
 TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes

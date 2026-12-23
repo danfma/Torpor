@@ -13,8 +13,7 @@ its generated code (a refused repository query gets a body that throws), and the
 assembly still generates. Ids are never reused: TORP0030 and TORP0032 were retired with `LazyRef`
 ([ADR-0022](../adr/0022-explicit-reference-state.md)). Some gaps are held for designed work:
 TORP0027 is reserved for the typed-accessor safety net ([ADR-0008](../adr/0008-many-to-one.md),
-Decision 7), and TORP0093 to TORP0095 are designed for the functions of `[Query]`
-([ADR-0023](../adr/0023-session-context-and-repositories.md), Decision 13), which are not built.
+Decision 7).
 TORP0060 stays unallocated ([ADR-0017](../adr/0017-fetch-strategies.md)), and the other gaps
 were never allocated.
 
@@ -1643,11 +1642,41 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else`
+> `Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member or a function with a parameter, an enum constant or a literal of its own type, '== null' and '!= null', &&, ||, ! and parentheses, values.Contains(o.Member), ToLower, ToUpper, StartsWith, EndsWith, Contains and ?? on a string member, and the functions lower, upper, trim, length, coalesce, starts_with, like and those [SqlFunction] declares; use [Sql] for anything else`
 
 **Cause.** The text parses as C#, but holds what `[Query]` does not translate. The message names it, says what to write where one line can, and lists what is supported.
 
 **Fix.** Rewrite it as the message says, write criteria by hand over `Query()`, or use `[Sql]`.
+
+### TORP0093: The query names no known SQL function
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Query: '{0}' is not a known SQL function; known: {1}; declare others with [SqlFunction] on the context, or use [Sql]`
+
+**Cause.** The query calls a name that is neither a built-in function nor one the context declares.
+
+**Fix.** Use one of the names listed, declare the database function with `[SqlFunction]` on the context, or write the query in `[Sql]`.
+
+### TORP0094: A function of the query takes other arguments
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Query: {0}`
+
+**Cause.** A function is called with another number of arguments than it takes, or with an argument of another type. A text function takes `string` members only, not a value object or an enum stored as text.
+
+**Fix.** Give the arguments the message names, or compare the member without the function.
+
+### TORP0095: A [SqlFunction] declaration cannot be used
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `[SqlFunction("{0}")] on '{1}' cannot be used: {2}`
+
+**Cause.** The name is not an identifier or `schema.identifier`, it is declared twice with the same number of arguments, it hides a built-in, or a type is not one `[Query]` checks: the types one column holds without a converter, not nullable.
+
+**Fix.** Correct the declaration the message names.
 
 ### TORP0096: The name given to an aggregate's repository cannot be used
 

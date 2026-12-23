@@ -11,11 +11,11 @@ internal sealed class CriteriaCalls(ContextEntity entity)
 
     public string Column(ContextColumn column) => $"{entity.ColumnsType}.{column.Name}";
 
-    public string Compare(ContextColumn column, ComparisonOperator comparison, string value) =>
-        $"{Column(column)}.{MethodOf(comparison)}({value})";
+    public static string Compare(string subject, ComparisonOperator comparison, string value) =>
+        $"{subject}.{MethodOf(comparison)}({value})";
 
-    public string IsNull(ContextColumn column, bool negated) =>
-        $"{Column(column)}.{(negated ? "IsNotNull" : "IsNull")}()";
+    public static string IsNull(string subject, bool negated) =>
+        $"{subject}.{(negated ? "IsNotNull" : "IsNull")}()";
 
     /// <summary>
     /// An array is passed as it is. A collection of a reference type is read through the interface

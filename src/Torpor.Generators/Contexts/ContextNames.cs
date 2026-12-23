@@ -18,6 +18,9 @@ internal static class ContextNames
     /// <summary>Metadata name of the attribute that makes a partial method a query written as text.</summary>
     public const string QueryAttribute = "Torpor.Contexts.QueryAttribute";
 
+    /// <summary>Metadata name of the attribute that declares a function of the database.</summary>
+    public const string SqlFunctionAttribute = "Torpor.Contexts.SqlFunctionAttribute";
+
     /// <summary>The refresh a <c>[Sql]</c> query asks for, as generated code names it.</summary>
     public const string EntityRefresh = "global::Torpor.Sessions.EntityRefresh";
 

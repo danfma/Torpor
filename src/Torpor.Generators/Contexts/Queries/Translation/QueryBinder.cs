@@ -105,13 +105,28 @@ internal sealed class QueryBinder(
     )
     {
         var variable = model.Variable.Text;
-        var constants = new ConstantResolver(members, binding);
+        var constants = new ConstantResolver(binding);
         var values = new ValueResolver(method, entity, members, constants, variable, binding);
+        var functions = new FunctionBinder(
+            entity,
+            selection.Declaration.Functions.ToList(),
+            members,
+            values,
+            constants,
+            binding
+        );
         var filters = new List<string>();
 
         foreach (var filter in model.Filters.TakeWhile(_ => !binding.IsStopped))
         {
-            var condition = new ConditionBinder(entity, members, values, constants, binding);
+            var condition = new ConditionBinder(
+                entity,
+                members,
+                values,
+                constants,
+                functions,
+                binding
+            );
 
             if (condition.Bind(filter) is { } bound)
             {
