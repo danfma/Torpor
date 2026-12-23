@@ -25,6 +25,8 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         _membershipChanged = false;
     }
 
+    public void CountRefusal() => HasWrites = true;
+
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
         int index,

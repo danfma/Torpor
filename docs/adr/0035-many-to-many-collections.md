@@ -652,8 +652,9 @@ WHERE "course_id" = $1
 - **Read-only owner (ADR-0032 Decision 4):** modifying either an owning or inverse bag on a
   read-only owner is refused at flush (`InvalidOperationException`, matching
   `ReadOnlyOwnerChanged` at `CollectionCascadePass.cs:L225-L237`); `IsDirty()` reports `true`
-  without throwing (ADR-0025). This applies from Slices 2 and 3; until then both the flush and
-  `IsDirty()` throw `NotSupportedException` for a replaced list, read-only owner or not.
+  without throwing (ADR-0025). The refusal at flush applies from Slices 2 and 3; until then the flush
+  throws `NotSupportedException` for a replaced list, read-only owner or not, and `IsDirty()`
+  already reports `true`.
 - **Immutable owner (`Mutable(false)`, ADR-0032 Decision 7):** an owning many-to-many bag may
   be populated before initial `Insert`, but cannot be modified after load.
 
@@ -919,11 +920,10 @@ refuses whatever would have to load or write its join table with `NotSupportedEx
   (an evicted or detached entity), throws;
 - the flush throws when the domain replaced the list, by another entity's list too, or when an owning
   side is deleted (its join rows would stay). Deleting an inverse side writes its own row only.
-  `IsDirty` throws for a replaced list it has to inspect; with a write already pending, a delete
-  included, it answers `true` without looking.
 
-`IsDirty` throwing there departs from ADR-0025 (item 6: inspection answers `true` and never
-throws). Slice 2 ends the departure, when the flush can write what `IsDirty` reports.
+`IsDirty` does not throw for any of these (ADR-0025, item 6): it answers `true` for a replaced list
+it has to inspect, on either side and on a read-only owner too, and for a write already pending, a
+delete included.
 
 `IStatelessSession` writes ignore collections as ADR-0033 documents: a stateless insert writes no
 join row, and a stateless delete of an owner leaves its join rows to the database's constraints.
@@ -959,6 +959,10 @@ Where the built code differs from, or completes, the text above:
      composite native-enum owner keys; bind owner/session `ITenantBinder` for Tenant -> Global;
      `EntityRows` deduplication; `ReadOnly` R1 behavior; stateless loader preserving 3-field
      64-byte layout.
+   - Left by Slice 1: `ManyToManyMemberWriter.WriteLoaderLookup` is empty until there is a loader;
+     the emitters keep a list per collection kind side by side (`PersistenceEmitter`,
+     `AssociationMembersWriter`, `AssociationsEmitter`); `ManyToManyReader`'s primary constructor
+     takes each of the mapping reader's services separately.
    - Gate: `Torpor.Npgsql.Scenarios` (single/composite/native-enum keys, `id`/`tenant_id` name
      collision, Tenant -> Global, shared target dedup, `BatchSize`, `Fetch`, `ReadOnly`,
      stateless `Fetch` column alignment), `Torpor.Allocations.Tests` unchanged on existing
@@ -978,6 +982,9 @@ Where the built code differs from, or completes, the text above:
      remove+promote+re-add, RLS/tenancy, implicit transaction rollback), plus Native AOT publish
      (`aot-spikes` / scenarios, zero trim/AOT warnings).
 4. **Slice 4 — Schema validation (ADR-0029) and docs:**
+   - Left by Slice 1: claimed table names are kept in separate registries (`JoinTableNames` in the
+     generator, `ManyToManyEdges` and `CompiledCatalog` at run time), which the join-table entries
+     below have to agree with.
    - Join-table entries in `CompiledCatalog.NamedSchemas()` and `ExpectedTables()`. Per accepted
      Question 9, PK/unique/FK reading (`contype IN ('p', 'u', 'f')`) is deferred to a separate
      ADR-0029 amendment.

@@ -48,6 +48,26 @@ public readonly struct CollectionCascade
     internal bool ChecksWrites => _visitor.DecidesWrites;
 
     /// <summary>
+    /// Tells the dirty check that the flush would refuse the field being visited, so it answers that
+    /// something is pending instead of throwing (ADR-0025, item 6).
+    /// </summary>
+    /// <returns>
+    /// <see langword="true"/> if the visit is the dirty check, which has now recorded the refusal;
+    /// <see langword="false"/> if it is a flush, whose caller must throw.
+    /// </returns>
+    internal bool TryReportRefusal()
+    {
+        if (_visitor is not ICollectionInspection inspection)
+        {
+            return false;
+        }
+
+        inspection.CountRefusal();
+
+        return true;
+    }
+
+    /// <summary>
     /// Applies the collection's cascade to its owner's current state: persists, orphans and
     /// removes as the mapping says. Called by generated persistence for each collection field.
     /// </summary>

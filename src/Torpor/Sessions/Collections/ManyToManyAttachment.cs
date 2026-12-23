@@ -70,9 +70,9 @@ public static class ManyToManyAttachment
     }
 
     /// <summary>
-    /// Refuses a field the domain replaced, at the flush and when <c>IsDirty</c> inspects the entity,
-    /// and at the flush the delete of an owning side, whose join rows nothing would delete. Other
-    /// collection visits pass.
+    /// Refuses at the flush a field the domain replaced, and the delete of an owning side, whose join
+    /// rows nothing would delete. <c>IsDirty</c> answers <see langword="true"/> for a replaced field
+    /// instead of throwing (ADR-0025, item 6). Other collection visits pass.
     /// </summary>
     /// <typeparam name="T">The member entity.</typeparam>
     /// <param name="field">The collection field of the entity.</param>
@@ -105,7 +105,7 @@ public static class ManyToManyAttachment
             return;
         }
 
-        if (field is null || !IsOwnList(field, entity))
+        if ((field is null || !IsOwnList(field, entity)) && !cascade.TryReportRefusal())
         {
             throw ManyToManyNotSupported.Of(entity.GetType(), collection);
         }

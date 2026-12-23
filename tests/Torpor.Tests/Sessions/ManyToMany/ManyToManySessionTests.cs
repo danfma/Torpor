@@ -101,6 +101,8 @@ public sealed class ManyToManySessionTests
         session.Add(other);
         article.Replace(other.Labels);
 
+        await Assert.That(session.IsDirty()).IsTrue();
+
         await Assert
             .That(() => session.Flush())
             .Throws<NotSupportedException>()
@@ -215,7 +217,47 @@ public sealed class ManyToManySessionTests
             .Throws<NotSupportedException>()
             .WithMessageContaining(Refusal);
 
-        await Assert.That(() => session.IsDirty()).Throws<NotSupportedException>();
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task MembersAddedToAReplacedCollectionAnswerDirtyWithoutRefusing()
+    {
+        using var session = Open(out var driver);
+
+        var article = session.Get<Article, int>(1)!;
+
+        article.Replace([]);
+        article.Labels.Add(new Label(2));
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task AMemberRefusedByTheSessionListLeavesTheSessionClean()
+    {
+        using var session = Open(out _);
+
+        var article = session.Get<Article, int>(1)!;
+
+        await Assert.That(() => article.Labels.Add(new Label(2))).Throws<NotSupportedException>();
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    [Test]
+    public async Task AReplacedCollectionOfTheInverseSideAnswersDirtyAndFailsTheFlush()
+    {
+        using var session = Open(out var driver);
+
+        var label = session.Get<Label, int>(1)!;
+
+        label.Replace([new Article(2)]);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
         await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
     }
 
@@ -256,6 +298,8 @@ public sealed class ManyToManySessionTests
 
         session.Delete(session.Get<Article, int>(1)!);
 
+        await Assert.That(session.IsDirty()).IsTrue();
+
         await Assert
             .That(() => session.Flush())
             .Throws<NotSupportedException>()
@@ -270,6 +314,8 @@ public sealed class ManyToManySessionTests
         using var session = Open(out var driver);
 
         session.Delete(new Article(9));
+
+        await Assert.That(session.IsDirty()).IsTrue();
 
         await Assert
             .That(() => session.Flush())
@@ -358,7 +404,7 @@ public sealed class ManyToManySessionTests
         session.SetReadOnly(article, true);
         article.Replace([new Label(2)]);
 
-        await Assert.That(() => session.IsDirty()).Throws<NotSupportedException>();
+        await Assert.That(session.IsDirty()).IsTrue();
         await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
         await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
     }
