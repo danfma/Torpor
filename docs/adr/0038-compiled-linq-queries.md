@@ -151,8 +151,9 @@ not. It warns:
   `where` clause also tests that column for null", which warned a clause that drops the row in C# too
   (`o.CustomerId != a && o.CustomerId == b`) and was silent on one that loses it
   (`o.CustomerId != a || !(o.CustomerId == null)`). The clause is judged whole, one nullable column at
-  a time: the row holds null in it and a value in every other. Its comparisons and null tests are then
-  fixed (SQL answers `UNKNOWN` to a comparison) and every other test may be true or false. Each node
+  a time: the row holds null in it. Its comparisons and null tests are then fixed (SQL answers
+  `UNKNOWN` to a comparison). Every other test may be true or false, a null test of another column
+  included, and no comparison of another column answers `UNKNOWN`, as if it held a value. Each node
   carries the set of pairs (C# answer, SQL answer), at most six, so the cost is linear in the clause.
   The warning is reported when the clause can be true in C# and not true in SQL, once per column and
   clause, on a comparison that causes it.

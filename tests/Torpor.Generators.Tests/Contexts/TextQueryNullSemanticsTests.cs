@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 
@@ -57,6 +58,29 @@ public sealed class TextQueryNullSemanticsTests
         var members = Members(condition);
 
         await Assert.That(TextQueryLocations.TextAt(warning, members)).IsEqualTo("o.Notes != t");
+    }
+
+    /// <summary>The clause is judged once per node: judging a term again for each answer of the other doubles per level.</summary>
+    [Test]
+    [Timeout(60_000)]
+    public async Task ADeeplyNestedClauseIsJudgedWithoutDoublingPerLevel(
+        CancellationToken cancellation
+    )
+    {
+        var condition = "o.Notes != s";
+
+        for (var level = 0; level < 40; level++)
+        {
+            var junction = level % 2 == 0 ? "&&" : "||";
+            condition = $"o.Priority != p {junction} ({condition})";
+        }
+
+        var judged = Task.Run(() => Run(condition), cancellation);
+        var (diagnostics, _) = await judged.WaitAsync(cancellation);
+
+        await Assert
+            .That(diagnostics.Count(diagnostic => diagnostic.Id == "TORP0230"))
+            .IsEqualTo(1);
     }
 
     private static async Task AssertWarns(string condition, string advice)

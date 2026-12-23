@@ -25,8 +25,8 @@ internal sealed class CriteriaCalls(ContextEntity entity)
     public string In(ContextColumn column, QueryParameter values) =>
         values.Element switch
         {
-            { IsOfArray: true } => $"{Column(column)}.In(@{values.Name})",
-            { IsOfReference: true } =>
+            { Collection: CollectionKind.Array } => $"{Column(column)}.In(@{values.Name})",
+            { Collection: CollectionKind.Reference } =>
                 $"{Column(column)}.In(global::System.Linq.Enumerable.ToArray<{column.ComparedType}>(@{values.Name}))",
             _ => $"{Column(column)}.In([.. @{values.Name}])",
         };

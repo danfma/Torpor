@@ -282,7 +282,8 @@ public partial ValueTask<IList<Order>> InStatus(
   to keep them, or `(o.CustomerId != customer && o.CustomerId != null)` to say they are not wanted,
   in the same `where`: the warning reads each clause on its own. Under a `!` the two change places,
   and the message says which to write.
-- A null array given to `Contains` throws `ArgumentNullException` before a query is sent.
+- A null array or collection given to `Contains`, or a default `ImmutableArray<T>`, throws
+  `ArgumentNullException` before a query is sent.
 - What is not listed here (joins, projections, functions, arithmetic, paging) is TORP0092, which
   says on the token what to write instead. Use criteria or `[Sql]` for it.
 

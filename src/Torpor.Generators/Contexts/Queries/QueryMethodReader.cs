@@ -103,9 +103,25 @@ internal static class QueryMethodReader
                 TypeDisplay.Qualified(element),
                 element.NullableAnnotation == NullableAnnotation.Annotated
                     || element.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T,
-                type is IArrayTypeSymbol,
-                type.IsReferenceType
+                CollectionKindOf(type)
             );
+    }
+
+    private static CollectionKind CollectionKindOf(ITypeSymbol type)
+    {
+        if (type is IArrayTypeSymbol)
+        {
+            return CollectionKind.Array;
+        }
+
+        if (type.IsReferenceType)
+        {
+            return CollectionKind.Reference;
+        }
+
+        return IsGeneric(type, "System.Collections.Immutable", "ImmutableArray")
+            ? CollectionKind.ImmutableArray
+            : CollectionKind.Value;
     }
 
     /// <summary>The entity of an <c>Association&lt;TEntity&gt;</c>, or of a type derived from it.</summary>

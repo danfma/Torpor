@@ -6,14 +6,14 @@ namespace Torpor.Generators.Contexts.Queries;
 
 /// <summary>
 /// What composes a query over criteria: the criterion of each <c>Where</c>, the key of each
-/// <c>OrderBy</c>, the association parameters to fetch and the parameters refused as null before
+/// <c>OrderBy</c>, the association parameters to fetch and the collections refused as absent before
 /// any of it is built.
 /// </summary>
 internal sealed record CriteriaClauses(
     IEnumerable<string> Filters,
     IEnumerable<string> Orderings,
     IEnumerable<string> Fetches,
-    IReadOnlyList<string> Guarded
+    IReadOnlyList<QueryParameter> Guarded
 );
 
 /// <summary>
@@ -59,16 +59,31 @@ internal static class CriteriaResult
 
         code.Open(header);
 
-        code.Lines(
-            clauses.Guarded.Select(parameter =>
-                $"{GeneratedSyntax.ArgumentNullException}.ThrowIfNull(@{parameter}, nameof(@{parameter}));"
-            )
-        );
+        foreach (var parameter in clauses.Guarded)
+        {
+            Guard(code, parameter);
+        }
 
         code.Line();
         code.Line("return " + result[0]);
         code.Lines(result.Skip(1).Select(line => "    " + line));
         code.Close();
+    }
+
+    private static void Guard(CodeWriter code, QueryParameter parameter)
+    {
+        var name = "@" + parameter.Name;
+
+        if (parameter.Element is { Collection: CollectionKind.ImmutableArray })
+        {
+            code.Open($"if ({name}.IsDefault)");
+            code.Line($"throw new {GeneratedSyntax.ArgumentNullException}(nameof({name}));");
+            code.Close();
+
+            return;
+        }
+
+        code.Line($"{GeneratedSyntax.ArgumentNullException}.ThrowIfNull({name}, nameof({name}));");
     }
 
     private static IEnumerable<string> BodyOf(

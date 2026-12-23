@@ -60,6 +60,16 @@ public sealed class TextQueryLiteralTests
         await Assert.That(TextQueryLocations.MessageOf(diagnostic)).StartsWith(message);
     }
 
+    [Test]
+    public async Task TheSameRefusalTwiceIsReportedOnce()
+    {
+        var diagnostics = TextQueryLocations.Reported(
+            $"[Query(\"from o in Orders where o.Priority == s && o.Priority == s select o\")] {Rows}(string s);"
+        );
+
+        await Assert.That(diagnostics.Count(found => found.Id == "TORP0081")).IsEqualTo(1);
+    }
+
     /// <summary>A query reads a name without its <c>@</c>, which the type's own name keeps.</summary>
     [Test]
     public async Task AConstantIsNamedThroughANamespaceThatIsAReservedWord()
