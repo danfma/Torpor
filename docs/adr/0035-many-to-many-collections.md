@@ -1077,3 +1077,7 @@ Open notes of the Slice 3 review:
   assigning the first one back inserts the link again and the database refuses it on the primary
   key. After the owner is deleted and added again, such a list writes only
   the links added to it, not the ones the database held.
+- Known gap: whether a list is stale is kept per list, so one path still writes nothing. A read
+  list is replaced and flushed, assigned back while its owner is read-only, made part of the
+  baseline by the promotion, swapped for the written list, and assigned again. A record of each
+  owner's current list would close it, at the price of a check on the clean flush.
