@@ -19,8 +19,7 @@ internal static class LiteralReader
 
         if (
             written is not LiteralExpressionSyntax literal
-            // A UTF-8 string has a string's value and is a span of bytes to C#.
-            || literal.IsKind(SyntaxKind.Utf8StringLiteralExpression)
+            || !IsAccepted(literal)
             || TypeOf(literal.Token.Value) is not { } unsigned
             || (negated ? NegatedTypeOf(literal.Token, unsigned) : unsigned) is not { } type
         )
@@ -42,6 +41,17 @@ internal static class LiteralReader
             SyntaxRanges.RangeOf(expression)
         );
     }
+
+    /// <summary>
+    /// The kinds are listed, since others carry a value that is not what C# reads: <c>default</c>
+    /// has the text "default" and a UTF-8 string is a span of bytes.
+    /// </summary>
+    private static bool IsAccepted(LiteralExpressionSyntax literal) =>
+        literal.Kind()
+            is SyntaxKind.StringLiteralExpression
+                or SyntaxKind.NumericLiteralExpression
+                or SyntaxKind.TrueLiteralExpression
+                or SyntaxKind.FalseLiteralExpression;
 
     /// <summary>
     /// The type C# gives a number under a minus sign, which is not always the type of the number.

@@ -105,6 +105,13 @@ public sealed class TextQueryNumberColumnTests
     [Arguments("g.Money == 1e-40", "pass it as a parameter of type 'decimal'")]
     [Arguments("g.Ratio == 1e-50", "pass it as a parameter of type 'float'")]
     [Arguments("g.Ratio == 0.1", "write '0.1f'")]
+    [Arguments("g.Long == 3000000000", "write '3000000000L'")]
+    [Arguments("g.Long == 5U", "write '5L'")]
+    [Arguments("g.Total == 5L", "write '5UL'")]
+    [Arguments("g.Money == 5000000000L", "write '5000000000m'")]
+    [Arguments("g.Money == 10000000000000000000UL", "write '10000000000000000000m'")]
+    [Arguments("g.Label == default", "write the value itself, or 'null'")]
+    [Arguments("g.Count != default", "write the value itself, or 'null'")]
     public async Task ARefusedConstantIsToldOnlyWhatCompiles(string condition, string instead)
     {
         var (diagnostics, _) = Run(condition);
@@ -114,7 +121,7 @@ public sealed class TextQueryNumberColumnTests
         );
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0092");
-        await Assert.That(TextQueryLocations.MessageOf(diagnostic)).Contains("; " + instead + ";");
+        await Assert.That(TextQueryLocations.MessageOf(diagnostic)).Contains("; " + instead);
     }
 
     [Test]

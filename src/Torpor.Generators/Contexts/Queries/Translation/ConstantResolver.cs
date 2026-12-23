@@ -108,6 +108,9 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
             ("int", "long") => "L",
             ("int", "ulong") => "UL",
             ("int", "uint") => "U",
+            ("uint", "long") => "L",
+            ("uint" or "long", "ulong") => "UL",
+            ("uint" or "long" or "ulong", "decimal") => "m",
             _ => null,
         };
 
@@ -126,8 +129,13 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
             return null;
         }
 
-        // A double may already be written with its own suffix, which the new one replaces.
-        var number = literal.Type == "double" ? literal.Code.TrimEnd('d', 'D') : literal.Code;
+        // A suffix the number already has is replaced, never added to.
+        var number = literal.Type switch
+        {
+            "double" => literal.Code.TrimEnd('d', 'D'),
+            "uint" or "long" or "ulong" => literal.Code.TrimEnd('u', 'U', 'l', 'L'),
+            _ => literal.Code,
+        };
 
         var respelled = number + suffix;
 

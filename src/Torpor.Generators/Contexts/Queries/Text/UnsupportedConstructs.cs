@@ -89,6 +89,12 @@ internal static class UnsupportedConstructs
                 $"'{call}'",
                 InsteadOf(call, variable)
             ),
+            LiteralExpressionSyntax literal
+                when literal.IsKind(SyntaxKind.DefaultLiteralExpression) => Of(
+                literal,
+                "'default'",
+                "write the value itself, or 'null'"
+            ),
             LiteralExpressionSyntax literal => Of(
                 literal,
                 $"the literal '{literal}'",
