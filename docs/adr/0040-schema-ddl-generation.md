@@ -328,8 +328,8 @@ The method throws one `InvalidOperationException`. Its message starts with
   `public` keep the `"public".` prefix. In a database whose `public` schema was dropped, the first
   statement that creates an object in it fails (`3F000`, `schema "public" does not exist`). The rule
   is the dialect's, not the plan's: `ISchemaDdlDialect.IsBuiltInSchema(string name)`, true in
-  PostgreSQL for `public` alone, compared ordinally (`"Public"` is another schema). The member's name
-  was decided by the implementation, not confirmed.
+  PostgreSQL for `public` alone, compared ordinally (`"Public"` is another schema). The new
+  public member was confirmed by the owner on 2026-12-23.
 - **Schema per tenant:** the names are unqualified, so the runner sets `search_path` first. Running it
   on a Torpor tenant route fails, as ADR-0013 warns (`docs/adr/0013-multi-tenancy.md:85-87`).
 
