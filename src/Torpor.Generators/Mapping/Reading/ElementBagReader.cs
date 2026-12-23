@@ -647,7 +647,7 @@ internal sealed class ElementBagReader
         RecordFieldUse(bag);
     }
 
-    private Action<DiagnosticDescriptor, string[]> ReportAt(PendingBag bag) =>
+    private ElementBagReport ReportAt(PendingBag bag) =>
         (descriptor, arguments) => _report(descriptor, bag.Call, arguments);
 
     private bool ValidateKeyColumns(PendingBag bag, ElementBagOwner? owner)
@@ -701,32 +701,12 @@ internal sealed class ElementBagReader
             return (effectiveTenant, hasError);
         }
 
-        foreach (var key in tenantKeys)
-        {
-            if (string.Equals(key, effectiveTenant, StringComparison.Ordinal))
-            {
-                _report(
-                    MappingDiagnostics.InvalidElementBagTenantColumn,
-                    bag.Call,
-                    [
-                        bag.FieldName,
-                        $"tenant column '{effectiveTenant}' collides with key column '{key}'",
-                    ]
-                );
-
-                hasError = true;
-            }
-            else if (string.Equals(key, effectiveTenant, StringComparison.OrdinalIgnoreCase))
-            {
-                _report(
-                    MappingDiagnostics.ColumnsDifferOnlyInCase,
-                    bag.Call,
-                    [$"'{key}', '{effectiveTenant}'"]
-                );
-
-                hasError = true;
-            }
-        }
+        hasError |= !ElementBagOwnerRules.ValidateKeyAgainstTenant(
+            bag.FieldName,
+            effectiveTenant,
+            tenantKeys,
+            ReportAt(bag)
+        );
 
         return (effectiveTenant, hasError);
     }
@@ -739,9 +719,6 @@ internal sealed class ElementBagReader
         }
 
         var hasError = false;
-        var diagnostic = bag.IsComponent
-            ? MappingDiagnostics.InvalidElementComponent
-            : MappingDiagnostics.InvalidElementBagColumn;
 
         foreach (var column in bag.Columns)
         {
@@ -749,65 +726,29 @@ internal sealed class ElementBagReader
             {
                 foreach (var key in colKeys)
                 {
-                    if (ReportColumnCollision(bag, diagnostic, key, column.ColumnName, "key"))
-                    {
-                        hasError = true;
-                    }
+                    hasError |= !ElementBagOwnerRules.ValidateElementColumn(
+                        bag.FieldName,
+                        bag.IsComponent,
+                        (key, "key"),
+                        column.ColumnName,
+                        ReportAt(bag)
+                    );
                 }
             }
 
-            if (
-                effectiveTenant is not null
-                && ReportColumnCollision(
-                    bag,
-                    diagnostic,
-                    effectiveTenant,
-                    column.ColumnName,
-                    "tenant"
-                )
-            )
+            if (effectiveTenant is not null)
             {
-                hasError = true;
+                hasError |= !ElementBagOwnerRules.ValidateElementColumn(
+                    bag.FieldName,
+                    bag.IsComponent,
+                    (effectiveTenant, "tenant"),
+                    column.ColumnName,
+                    ReportAt(bag)
+                );
             }
         }
 
         return hasError;
-    }
-
-    private bool ReportColumnCollision(
-        PendingBag bag,
-        DiagnosticDescriptor diagnostic,
-        string otherColumn,
-        string elementColumn,
-        string otherKind
-    )
-    {
-        if (string.Equals(otherColumn, elementColumn, StringComparison.Ordinal))
-        {
-            _report(
-                diagnostic,
-                bag.Call,
-                [
-                    bag.FieldName,
-                    $"column '{elementColumn}' collides with {otherKind} column '{otherColumn}'",
-                ]
-            );
-
-            return true;
-        }
-
-        if (string.Equals(otherColumn, elementColumn, StringComparison.OrdinalIgnoreCase))
-        {
-            _report(
-                MappingDiagnostics.ColumnsDifferOnlyInCase,
-                bag.Call,
-                [$"'{otherColumn}', '{elementColumn}'"]
-            );
-
-            return true;
-        }
-
-        return false;
     }
 
     private bool ValidateTableUniqueness(

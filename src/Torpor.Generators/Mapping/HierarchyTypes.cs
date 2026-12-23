@@ -85,6 +85,7 @@ internal sealed record HierarchyRoot(
     EquatableArray<string> HierarchyReferences,
     EquatableArray<MemberMap> AncestorMembers,
     EquatableArray<CollectionMap> AncestorCollections,
+    EquatableArray<ElementBagMap> AncestorElementCollections,
     bool IsMutable,
     bool HasComponentId
 );
@@ -112,9 +113,13 @@ internal sealed record SubclassMap(
     EquatableArray<OrphanDeletingCollection> OrphanDeletingCollections = default,
     string? ParentEntityIdentity = null,
     HierarchyRoot? Root = null,
-    EquatableArray<ElementBagMap> ElementCollections = default
+    EquatableArray<ElementBagMap> ElementCollections = default,
+    string? TakenAssociationsNamespace = null
 )
 {
+    /// <summary>Whether a row can be of exactly this class: it is concrete and has a discriminator value.</summary>
+    public bool HasRowsOfItsOwn => !IsAbstract && DiscriminatorValue is not null;
+
     public string CriteriaType => GeneratedCodeNames.CriteriaTypeOf(TypeStem);
 
     /// <summary>The many-to-one members declared on this subclass in declaration order.</summary>
@@ -169,24 +174,7 @@ internal sealed record SubclassMap(
                 root.IdAccessor,
                 root.HierarchyReferences,
                 EquatableArray.From(
-                    InheritedAndDeclaredReferences(root)
-                        .Select(member => new BackReferenceTarget(
-                            member.FieldName,
-                            member.Reference!.TargetIdentity,
-                            member.Reference.IsComposite
-                                ? member.Reference.KeyColumns
-                                : EquatableArray.From([member.Columns[0].ColumnName]),
-                            member.Reference.IsKeyOnly,
-                            member.Reference.TargetType,
-                            member.Reference.IdType,
-                            member.Reference.IsNullable
-                                ? member.FieldType
-                                : member.Reference.IdType,
-                            member.Reference.Facts,
-                            member.Reference.TargetDisplay,
-                            member.Reference.IdDisplay,
-                            member.DeclaringType
-                        ))
+                    InheritedAndDeclaredReferences(root).Select(BackReferenceTarget.Of)
                 ),
                 root.IsTenantScoped,
                 root.Tenant,

@@ -136,9 +136,6 @@ internal sealed record EntityMap(
     /// <summary>Whether the entity owns collections, whose children and back-references only the other mappings know.</summary>
     public bool HasCollections => Collections.Count > 0;
 
-    /// <summary>Whether the entity owns element collections (ADR-0036).</summary>
-    public bool HasElementCollections => ElementCollections.Count > 0;
-
     /// <summary>The references an association descriptor can name: a key-only member has none (ADR-0022, Decision 3).</summary>
     public IEnumerable<MemberMap> LoadableReferences =>
         References.Where(member => !member.Reference!.IsKeyOnly);
@@ -162,23 +159,7 @@ internal sealed record EntityMap(
                 : EquatableArray.From(
                     References.Select(member => member.Reference!.TargetIdentity)
                 ),
-            EquatableArray.From(
-                References.Select(member => new BackReferenceTarget(
-                    member.FieldName,
-                    member.Reference!.TargetIdentity,
-                    member.Reference.IsComposite
-                        ? member.Reference.KeyColumns
-                        : EquatableArray.From([member.Columns[0].ColumnName]),
-                    member.Reference.IsKeyOnly,
-                    member.Reference.TargetType,
-                    member.Reference.IdType,
-                    member.Reference.IsNullable ? member.FieldType : member.Reference.IdType,
-                    member.Reference.Facts,
-                    member.Reference.TargetDisplay,
-                    member.Reference.IdDisplay,
-                    member.DeclaringType
-                ))
-            ),
+            EquatableArray.From(References.Select(BackReferenceTarget.Of)),
             Tenant is not null,
             Tenant,
             IsTph && HierarchyColumnNames.Count > 0
@@ -586,8 +567,27 @@ internal sealed record BackReferenceTarget(
     ReferenceFacts? Facts,
     string TargetDisplay,
     string IdDisplay,
-    string? DeclaringType = null
-);
+    string DeclaringType
+)
+{
+    /// <summary>The reference of <paramref name="member"/> as a collection sees it.</summary>
+    public static BackReferenceTarget Of(MemberMap member) =>
+        new(
+            member.FieldName,
+            member.Reference!.TargetIdentity,
+            member.Reference.IsComposite
+                ? member.Reference.KeyColumns
+                : EquatableArray.From([member.Columns[0].ColumnName]),
+            member.Reference.IsKeyOnly,
+            member.Reference.TargetType,
+            member.Reference.IdType,
+            member.Reference.IsNullable ? member.FieldType : member.Reference.IdType,
+            member.Reference.Facts,
+            member.Reference.TargetDisplay,
+            member.Reference.IdDisplay,
+            member.DeclaringType
+        );
+}
 
 /// <summary>
 /// A one-to-many collection of a mapping, as the reader found it (ADR-0009): the field, the child

@@ -300,7 +300,13 @@ internal sealed class MappingReader
                     SourceSpan.Of(entry.Call)
                 ))
             ),
-            ElementCollections: _elementBags.Maps
+            ElementCollections: _elementBags.Maps,
+            TakenAssociationsNamespace: IsTaken(
+                mapping,
+                GeneratedCodeNames.AssociationsTypeOf(typeStem)
+            )
+                ? mapping.ContainingNamespace.ToDisplayString()
+                : null
         );
 
     /// <summary>
@@ -3214,9 +3220,7 @@ internal sealed class MappingReader
     {
         var generatedTypes = GeneratedTypesOf(typeStem);
 
-        var conflicts = generatedTypes.Where(type =>
-            mapping.ContainingNamespace.GetTypeMembers(type).Any(IsDeclaredOutsideTorporOutput)
-        );
+        var conflicts = generatedTypes.Where(type => IsTaken(mapping, type));
 
         foreach (var type in conflicts)
         {
@@ -3229,6 +3233,9 @@ internal sealed class MappingReader
             );
         }
     }
+
+    private bool IsTaken(INamedTypeSymbol mapping, string type) =>
+        mapping.ContainingNamespace.GetTypeMembers(type).Any(IsDeclaredOutsideTorporOutput);
 
     /// <summary>
     /// Whether a type that has a generated type's name conflicts with it. The generator runs before its
@@ -3244,13 +3251,9 @@ internal sealed class MappingReader
     /// <summary>The types the mapping generates; the association descriptors only for an entity with a reference or a collection (ADR-0017, Decision 5; ADR-0022).</summary>
     private string[] GeneratedTypesOf(string typeStem)
     {
-        // A subclass inherits the associations of its ancestors, which only the hierarchy knows.
+        // Whether a subclass gets associations, inherited ones included, only the hierarchy knows.
         string[] generated = _isSubclass
-            ?
-            [
-                GeneratedCodeNames.CriteriaTypeOf(typeStem),
-                GeneratedCodeNames.AssociationsTypeOf(typeStem),
-            ]
+            ? [GeneratedCodeNames.CriteriaTypeOf(typeStem)]
             :
             [
                 GeneratedCodeNames.SnapshotTypeOf(typeStem),

@@ -62,7 +62,7 @@ public abstract class SubclassMapping<TSub>
         where TChild : class => throw MappingIsCompiled.Error();
 
     /// <summary>
-    /// Declares an element collection bag (ADR-0036) declared on <typeparamref name="TSub"/>. The
+    /// Declares an element collection bag (ADR-0036) on <typeparamref name="TSub"/>. The
     /// rows of its table are keyed by the identifier of the hierarchy and, when the root maps a
     /// tenant, carry it.
     /// </summary>

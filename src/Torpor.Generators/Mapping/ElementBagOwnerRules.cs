@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
+using Microsoft.CodeAnalysis;
 using Torpor.Generators.Mapping.Reading;
 
 namespace Torpor.Generators.Mapping;
+
+/// <summary>Reports a diagnostic of one element collection, at its declaration.</summary>
+internal delegate void ElementBagReport(DiagnosticDescriptor descriptor, string[] arguments);
 
 /// <summary>
 /// What an element collection (ADR-0036) needs of its owner: a key column per column of the owner's
@@ -21,7 +24,7 @@ internal static class ElementBagOwnerRules
     public static bool ValidateInherited(
         ElementBagOwner owner,
         ElementBagMap bag,
-        Action<Microsoft.CodeAnalysis.DiagnosticDescriptor, string[]> report
+        ElementBagReport report
     )
     {
         var valid = ValidateKeyColumnCount(owner, bag.FieldName, bag.KeyColumns.Count, report);
@@ -34,30 +37,93 @@ internal static class ElementBagOwnerRules
             return valid;
         }
 
-        var taken = bag
-            .KeyColumns.Concat(bag.ElementColumns.Select(column => column.ColumnName))
-            .FirstOrDefault(column =>
-                string.Equals(column, tenant, StringComparison.OrdinalIgnoreCase)
-            );
+        valid &= ValidateKeyAgainstTenant(bag.FieldName, tenant, bag.KeyColumns, report);
 
-        if (taken is null)
+        foreach (var column in bag.ElementColumns)
         {
-            return valid;
+            valid &= ValidateElementColumn(
+                bag.FieldName,
+                bag.IsComponent,
+                (tenant, "tenant"),
+                column.ColumnName,
+                report
+            );
         }
 
-        if (taken == tenant)
+        return valid;
+    }
+
+    /// <summary>TORP0199 when a key column is the tenant column, TORP0026 when they differ only in case.</summary>
+    public static bool ValidateKeyAgainstTenant(
+        string field,
+        string tenant,
+        IEnumerable<string> keyColumns,
+        ElementBagReport report
+    )
+    {
+        var valid = true;
+
+        foreach (var key in keyColumns)
+        {
+            if (string.Equals(key, tenant, StringComparison.Ordinal))
+            {
+                report(
+                    MappingDiagnostics.InvalidElementBagTenantColumn,
+                    [field, $"tenant column '{tenant}' collides with key column '{key}'"]
+                );
+
+                valid = false;
+            }
+            else if (string.Equals(key, tenant, StringComparison.OrdinalIgnoreCase))
+            {
+                report(MappingDiagnostics.ColumnsDifferOnlyInCase, [$"'{key}', '{tenant}'"]);
+                valid = false;
+            }
+        }
+
+        return valid;
+    }
+
+    /// <summary>
+    /// TORP0198, or TORP0195 for a component, when an element column is a key or the tenant column,
+    /// TORP0026 when they differ only in case.
+    /// </summary>
+    public static bool ValidateElementColumn(
+        string field,
+        bool isComponent,
+        (string Column, string Kind) other,
+        string elementColumn,
+        ElementBagReport report
+    )
+    {
+        if (string.Equals(other.Column, elementColumn, StringComparison.Ordinal))
+        {
+            var descriptor = isComponent
+                ? MappingDiagnostics.InvalidElementComponent
+                : MappingDiagnostics.InvalidElementBagColumn;
+
+            report(
+                descriptor,
+                [
+                    field,
+                    $"column '{elementColumn}' collides with {other.Kind} column '{other.Column}'",
+                ]
+            );
+
+            return false;
+        }
+
+        if (string.Equals(other.Column, elementColumn, StringComparison.OrdinalIgnoreCase))
         {
             report(
-                MappingDiagnostics.InvalidElementBagTenantColumn,
-                [bag.FieldName, $"tenant column '{tenant}' collides with column '{taken}'"]
+                MappingDiagnostics.ColumnsDifferOnlyInCase,
+                [$"'{other.Column}', '{elementColumn}'"]
             );
-        }
-        else
-        {
-            report(MappingDiagnostics.ColumnsDifferOnlyInCase, [$"'{taken}', '{tenant}'"]);
+
+            return false;
         }
 
-        return false;
+        return true;
     }
 
     /// <summary>TORP0112 when the key columns do not match the owner's key; nothing when the key is unknown.</summary>
@@ -65,7 +131,7 @@ internal static class ElementBagOwnerRules
         ElementBagOwner owner,
         string field,
         int keyColumns,
-        Action<Microsoft.CodeAnalysis.DiagnosticDescriptor, string[]> report
+        ElementBagReport report
     )
     {
         if (owner.KeyColumns <= 0 || keyColumns == owner.KeyColumns)
@@ -91,7 +157,7 @@ internal static class ElementBagOwnerRules
         ElementBagOwner owner,
         string field,
         bool declared,
-        Action<Microsoft.CodeAnalysis.DiagnosticDescriptor, string[]> report
+        ElementBagReport report
     )
     {
         if (!declared || owner.TenantColumn is not null)
@@ -112,7 +178,7 @@ internal static class ElementBagOwnerRules
         ElementBagOwner owner,
         string field,
         bool declaredOn,
-        Action<Microsoft.CodeAnalysis.DiagnosticDescriptor, string[]> report
+        ElementBagReport report
     )
     {
         if (declaredOn && (!owner.IsMutable || !owner.IsVersioned))

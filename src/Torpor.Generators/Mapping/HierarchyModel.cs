@@ -62,13 +62,7 @@ internal sealed record HierarchyModel(
 
         var declared = DeclaredMembersOf(chains, associations, discriminatorOrdinal + 1);
 
-        var subtypes = SubtypesOf(
-            chains,
-            root.EntityIdentity,
-            rootMembers,
-            declared,
-            root.DiscriminatorValue is not null
-        );
+        var subtypes = SubtypesOf(chains, root.EntityIdentity, rootMembers, declared);
 
         return new HierarchyModel(
             prefix,
@@ -137,8 +131,7 @@ internal sealed record HierarchyModel(
         IReadOnlyList<IReadOnlyList<SubclassMap>> chains,
         string rootIdentity,
         List<HierarchyMember> rootMembers,
-        Dictionary<string, List<HierarchyMember>> declared,
-        bool rootIsConcrete
+        Dictionary<string, List<HierarchyMember>> declared
     ) =>
         chains
             .Select(chain =>
@@ -164,14 +157,10 @@ internal sealed record HierarchyModel(
                     ),
                     EquatableArray.From(
                         chain.Select(node => node.EntityIdentity).Prepend(rootIdentity)
-                    ),
-                    ProbeTagOf(subclass, chains, rootIsConcrete)
+                    )
                 );
             })
             .ToList();
-
-    private static bool HasRowsOfItsOwn(SubclassMap subtype) =>
-        !subtype.IsAbstract && subtype.DiscriminatorValue is not null;
 
     /// <summary>The discriminator values of the concrete types in the subtree of a subtype.</summary>
     private static IEnumerable<string> ValuesBelow(
@@ -181,40 +170,8 @@ internal sealed record HierarchyModel(
         chains
             .Where(chain => chain.Any(node => node.EntityIdentity == subtype.EntityIdentity))
             .Select(chain => chain[chain.Count - 1])
-            .Where(HasRowsOfItsOwn)
+            .Where(node => node.HasRowsOfItsOwn)
             .Select(node => node.DiscriminatorValue!.LiteralExpression);
-
-    /// <summary>
-    /// The tag of the first concrete type in the subtree of a subtype, in the order
-    /// <see cref="ConcreteTypesOf"/> assigns them: what a startup probe of the subtype builds.
-    /// </summary>
-    private static byte? ProbeTagOf(
-        SubclassMap subtype,
-        IReadOnlyList<IReadOnlyList<SubclassMap>> chains,
-        bool rootIsConcrete
-    )
-    {
-        var tag = rootIsConcrete ? 1 : 0;
-
-        foreach (var chain in chains)
-        {
-            var node = chain[chain.Count - 1];
-
-            if (!HasRowsOfItsOwn(node))
-            {
-                continue;
-            }
-
-            if (chain.Any(ancestor => ancestor.EntityIdentity == subtype.EntityIdentity))
-            {
-                return (byte)tag;
-            }
-
-            tag++;
-        }
-
-        return null;
-    }
 
     /// <summary>
     /// The types with rows and their tags: a concrete root first, which is the one that names a
@@ -237,7 +194,8 @@ internal sealed record HierarchyModel(
                     root.EntityType,
                     root.EntityName,
                     rootValue.LiteralExpression,
-                    EquatableArray.From(rootMembers)
+                    EquatableArray.From(rootMembers),
+                    EquatableArray.From([root.EntityIdentity])
                 )
             );
         }
@@ -246,7 +204,7 @@ internal sealed record HierarchyModel(
         {
             var subclass = chains[index][chains[index].Count - 1];
 
-            if (!HasRowsOfItsOwn(subclass) || subclass.DiscriminatorValue is not { } value)
+            if (!subclass.HasRowsOfItsOwn || subclass.DiscriminatorValue is not { } value)
             {
                 continue;
             }
@@ -257,7 +215,8 @@ internal sealed record HierarchyModel(
                     subclass.EntityType,
                     subclass.EntityName,
                     value.LiteralExpression,
-                    subtypes[index].Members
+                    subtypes[index].Members,
+                    subtypes[index].ChainIdentities
                 )
             );
         }
@@ -295,8 +254,7 @@ internal sealed record HierarchyModel(
 /// with nothing concrete below it.
 /// </param>
 /// <param name="Mapping">The names of its mapping.</param>
-/// <param name="ChainIdentities">The identities of its ancestors below the root, then its own.</param>
-/// <param name="ProbeTag">The type tag a startup probe of the subtype builds an instance of, or <see langword="null"/> when nothing concrete is one.</param>
+/// <param name="ChainIdentities">The identities of the root, of its ancestors below it, then its own.</param>
 internal sealed record HierarchySubtype(
     string EntityIdentity,
     string EntityType,
@@ -305,8 +263,7 @@ internal sealed record HierarchySubtype(
     EquatableArray<HierarchyMember> Members,
     EquatableArray<string> DiscriminatorLiterals,
     SubtypeMappingNames Mapping,
-    EquatableArray<string> ChainIdentities,
-    byte? ProbeTag
+    EquatableArray<string> ChainIdentities
 )
 {
     /// <summary>
@@ -358,12 +315,14 @@ internal sealed record HierarchyMember(
 
 /// <summary>
 /// A type of a hierarchy that has rows: its type tag, its discriminator value as C# writes it, and
-/// every member it has, inherited ones included, in ordinal order.
+/// every member it has, inherited ones included, in ordinal order. <c>ChainIdentities</c> are the
+/// identities of the classes it is: the root, its ancestors and itself.
 /// </summary>
 internal sealed record HierarchyConcreteType(
     byte Tag,
     string EntityType,
     string EntityName,
     string DiscriminatorLiteral,
-    EquatableArray<HierarchyMember> Members
+    EquatableArray<HierarchyMember> Members,
+    EquatableArray<string> ChainIdentities
 );

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Torpor.Generators.Mapping.Emission;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
 
@@ -24,6 +25,7 @@ internal static class HierarchySubtypeChecks
         IReadOnlyDictionary<string, int> positions
     )
     {
+        var laidOut = root with { Hierarchy = model };
         var names = new HierarchyNameConflicts(root, model);
         var valid = true;
 
@@ -35,6 +37,7 @@ internal static class HierarchySubtypeChecks
             var found = subtype.HasRows
                 ? NameConflictsOf(names, subtype, result.DeclarationSpan)
                     .Concat(SharedBackReferencesOf(model, subtype))
+                    .Concat(TakenAssociationsNameOf(laidOut, subtype, result))
                     .ToList()
                 : [NeverRegistered(result)];
 
@@ -79,6 +82,34 @@ internal static class HierarchySubtypeChecks
                 declared.Declaration,
                 declared.Declaration.Call
             );
+    }
+
+    /// <summary>TORP0012 for a subtype that gets an associations class whose name a type already has.</summary>
+    private static IEnumerable<PipelineDiagnostic> TakenAssociationsNameOf(
+        EntityMap root,
+        HierarchySubtype subtype,
+        MappingResult result
+    )
+    {
+        var subclass = result.Subclass!;
+
+        if (
+            subclass.TakenAssociationsNamespace is not { } taken
+            || AssociationsTarget.Of(root, subtype).IsEmpty
+        )
+        {
+            yield break;
+        }
+
+        yield return PipelineDiagnostic.OfSpan(
+            MappingDiagnostics.GeneratedTypeConflict,
+            result.DeclarationSpan,
+            EquatableArray.From([
+                taken,
+                GeneratedCodeNames.AssociationsTypeOf(subtype.Mapping.TypeStem),
+                subclass.MappingName,
+            ])
+        );
     }
 
     private static PipelineDiagnostic NeverRegistered(MappingResult result) =>

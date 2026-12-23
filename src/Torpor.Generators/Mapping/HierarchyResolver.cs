@@ -43,6 +43,7 @@ internal static class HierarchyResolver
         var rejected = new List<string>();
         var results = hierarchies.ToList();
         var withRows = IdentitiesWithRows(results);
+        var aboveLost = IdentitiesAboveLostSubtypes(results);
 
         foreach (var result in results)
         {
@@ -55,6 +56,10 @@ internal static class HierarchyResolver
                 if (withRows.Contains(sub.EntityIdentity))
                 {
                     targets.Add(sub.AsTarget);
+                }
+                else if (aboveLost.Contains(sub.EntityIdentity))
+                {
+                    rejected.Add(sub.EntityIdentity);
                 }
             }
             else
@@ -72,10 +77,23 @@ internal static class HierarchyResolver
             results
                 .Select(result => result.Subclass)
                 .OfType<SubclassMap>()
-                .Where(subclass => !subclass.IsAbstract)
+                .Where(subclass => subclass.HasRowsOfItsOwn)
                 .SelectMany(subclass =>
                     subclass.AncestorIdentities.Prepend(subclass.EntityIdentity)
                 )
+        );
+
+    /// <summary>
+    /// What a rejected subclass derives from. A lost one may be what gives an abstract class above
+    /// it its rows, so that class is rejected quietly rather than reported as not mapped.
+    /// </summary>
+    private static HashSet<string> IdentitiesAboveLostSubtypes(
+        IEnumerable<MappingResult> results
+    ) =>
+        new(
+            results
+                .Where(result => result.IsSubclass && result.Subclass is null)
+                .SelectMany(result => result.AncestorIdentities)
         );
 
     /// <summary>
@@ -1084,6 +1102,11 @@ internal static class HierarchyResolver
                     chain.Take(chain.Count - 1).SelectMany(s => s.Collections)
                 )
             );
+            var ancestorElementCollections = EquatableArray.From(
+                finalizedRoot.ElementCollections.Concat(
+                    chain.Take(chain.Count - 1).SelectMany(s => s.ElementCollections)
+                )
+            );
 
             var rootInfo = new HierarchyRoot(
                 finalizedRoot.EntityIdentity,
@@ -1102,6 +1125,7 @@ internal static class HierarchyResolver
                 allReferences,
                 ancestorMembers,
                 ancestorCollections,
+                ancestorElementCollections,
                 finalizedRoot.IsMutable,
                 hasComponentId
             );

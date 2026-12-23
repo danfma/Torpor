@@ -9,6 +9,10 @@ namespace Torpor.Generators.Mapping;
 /// <summary>
 /// TORP0037 within a table-per-hierarchy mapping (ADR-0034, §4.2): two inverse collections of one
 /// owner load the same rows when they read the same key and one member type includes the other.
+/// Three places each decide part of it: the reader, between collections of one member type that one
+/// mapping declares; <see cref="ReferenceResolver"/>, between those of related member types of one
+/// mapping; and <see cref="HierarchySubtypeChecks"/>, between a subtype's and an inherited one. The
+/// rule the runtime applies is <c>CollectionEdges.RequireNewBackReference</c>.
 /// </summary>
 internal static class SharedBackReferences
 {

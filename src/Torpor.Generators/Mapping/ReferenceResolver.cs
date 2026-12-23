@@ -279,7 +279,7 @@ internal static class ReferenceResolver
             sub.CriteriaType,
             chainMembers,
             chainCollections,
-            default,
+            EquatableArray.From(root.AncestorElementCollections.Concat(sub.ElementCollections)),
             SubclassMap.CriteriaColumnsOf(chainMembers),
             diagnostics
         );

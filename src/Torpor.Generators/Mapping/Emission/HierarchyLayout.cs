@@ -17,11 +17,21 @@ internal sealed class HierarchyLayout
         _model = map.Hierarchy!;
         Root = EmittedEntity.Flat(map);
 
-        Members = Root
-            .Members.Concat(
-                _model.Subtypes.SelectMany(subtype =>
-                    DeclaredBy(subtype, EmittedOf(subtype.EntityType, subtype.Members))
+        var declared = _model
+            .Subtypes.Select(subtype =>
+                (
+                    subtype.HasRows,
+                    Members: DeclaredBy(subtype, EmittedOf(subtype.EntityType, subtype.Members))
+                        .ToList()
                 )
+            )
+            .ToList();
+
+        Members = Root.Members.Concat(declared.SelectMany(subtype => subtype.Members)).ToList();
+
+        AssociationMembers = Root
+            .Members.Concat(
+                declared.Where(subtype => subtype.HasRows).SelectMany(subtype => subtype.Members)
             )
             .ToList();
 
@@ -29,19 +39,8 @@ internal sealed class HierarchyLayout
             .ConcreteTypes.Select(type => new HierarchyType(
                 type,
                 EmittedOf(type.EntityType, type.Members),
-                _model.ReservedPrefix,
-                ChainOf(type)
+                _model.ReservedPrefix
             ))
-            .ToList();
-
-        AssociationMembers = Root
-            .Members.Concat(
-                _model
-                    .Subtypes.Where(subtype => subtype.HasRows)
-                    .SelectMany(subtype =>
-                        DeclaredBy(subtype, EmittedOf(subtype.EntityType, subtype.Members))
-                    )
-            )
             .ToList();
 
         Collections = _model
@@ -99,8 +98,14 @@ internal sealed class HierarchyLayout
     /// <summary>Each class of the hierarchy that has rows, with the tag of the type a probe of it builds.</summary>
     public IEnumerable<(string EntityType, byte Tag)> ProbedTypes =>
         _model
-            .Subtypes.Where(subtype => subtype.ProbeTag is not null)
-            .Select(subtype => (subtype.EntityType, subtype.ProbeTag!.Value))
+            .Subtypes.SelectMany(subtype =>
+                _model
+                    .ConcreteTypes.Where(type =>
+                        type.ChainIdentities.Contains(subtype.EntityIdentity)
+                    )
+                    .Take(1)
+                    .Select(type => (subtype.EntityType, type.Tag))
+            )
             .Prepend((Map.EntityType, (byte)0));
 
     /// <summary>The ordinal of the discriminator, which is the number of root columns.</summary>
@@ -128,19 +133,6 @@ internal sealed class HierarchyLayout
             )
         );
 
-    /// <summary>The identities of the classes a concrete type is: the root, its ancestors and itself.</summary>
-    private HashSet<string> ChainOf(HierarchyConcreteType type)
-    {
-        var chain = new HashSet<string> { Map.EntityIdentity };
-
-        foreach (var subtype in _model.Subtypes.Where(other => other.EntityType == type.EntityType))
-        {
-            chain.UnionWith(subtype.ChainIdentities);
-        }
-
-        return chain;
-    }
-
     private static IEnumerable<MemberEmission> DeclaredBy(
         HierarchySubtype subtype,
         EmittedEntity entity
@@ -158,8 +150,7 @@ internal sealed class HierarchyLayout
 internal sealed class HierarchyType(
     HierarchyConcreteType model,
     EmittedEntity entity,
-    string reservedPrefix,
-    HashSet<string> chain
+    string reservedPrefix
 )
 {
     public byte Tag => model.Tag;
@@ -184,7 +175,7 @@ internal sealed class HierarchyType(
 
     /// <summary>Whether a row of this type has the association: it or an ancestor declares it.</summary>
     public bool Has<TWriter>(DeclaredAssociation<TWriter> association) =>
-        chain.Contains(association.DeclaringIdentity);
+        model.ChainIdentities.Contains(association.DeclaringIdentity);
 
     /// <summary><paramref name="expression"/> of the root type, as this type.</summary>
     public string Cast(string expression) => $"({EntityType}){expression}";

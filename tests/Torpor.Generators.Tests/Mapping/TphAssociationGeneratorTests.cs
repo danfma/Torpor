@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis;
 namespace Torpor.Generators.Tests.Mapping;
 
 /// <summary>Associations of a table-per-hierarchy mapping (ADR-0034, Slice 5).</summary>
-public sealed class TphAssociationGeneratorTests
+public sealed partial class TphAssociationGeneratorTests
 {
     private const string Domain = """
         #pragma warning disable CS0169, CS0414, CS0649
@@ -53,7 +53,10 @@ public sealed class TphAssociationGeneratorTests
             private Reference<Desk, Guid> _desk;
             private IList<Note> _notes = [];
             private IList<Reply> _replies = [];
+            private IList<Mark> _marks = [];
         }
+
+        public readonly record struct Mark(string Text);
 
         public sealed class WirePayment : Payment
         {
@@ -61,7 +64,18 @@ public sealed class TphAssociationGeneratorTests
             private IList<string> _tags = [];
         }
 
-        public abstract class VoidPayment : Payment { }
+        public abstract class VoidPayment : Payment
+        {
+            private Reference<Customer, Guid> _approver;
+            private IList<VoidLine> _lines = [];
+            private IList<string> _reasons = [];
+        }
+
+        public sealed class VoidLine
+        {
+            private Guid _id;
+            private Reference<Payment, Guid> _payment;
+        }
 
         public class Note
         {
@@ -390,6 +404,49 @@ public sealed class TphAssociationGeneratorTests
     }
 
     [Test]
+    [Arguments("Element(e => e.Column(\"tenant_id\"))", "TORP0198")]
+    [Arguments("Element(e => e.Column(\"Tenant_Id\"))", "TORP0026")]
+    public async Task AnElementColumnThatTakesTheRootTenantIsRefusedAsInAFlatMapping(
+        string element,
+        string diagnostic
+    )
+    {
+        var (run, _) = Run(
+            Mappings
+                .Replace(
+                    "/*payment*/",
+                    "TenantId(payment => payment.TenantId).Column(\"tenant_id\");"
+                )
+                .Replace(
+                    "\"card_tags\").Key(\"payment_id\").Element(e => e.Column(\"tag\"))",
+                    "\"card_tags\").Key(\"payment_id\")." + element
+                )
+        );
+
+        await Assert.That(Messages(run)).Contains(diagnostic);
+        await Assert.That(Messages(run)).DoesNotContain("TORP0199");
+    }
+
+    [Test]
+    public async Task AComponentColumnThatTakesTheRootTenantIsRefusedAsInAFlatMapping()
+    {
+        var (run, _) = Run(
+            Mappings
+                .Replace(
+                    "/*payment*/",
+                    "TenantId(payment => payment.TenantId).Column(\"tenant_id\");"
+                )
+                .Replace(
+                    "/*card*/",
+                    "Bag<Mark>(\"_marks\").Table(\"card_marks\").Key(\"payment_id\").Component(c => c.Property(mark => mark.Text).Column(\"tenant_id\"));"
+                )
+        );
+
+        await Assert.That(Messages(run)).Contains("TORP0195");
+        await Assert.That(Messages(run)).DoesNotContain("TORP0199");
+    }
+
+    [Test]
     [Arguments("\"wire_tags\"", "\"card_tags\"")]
     [Arguments(
         "/*payment*/",
@@ -445,10 +502,16 @@ public sealed class TphAssociationGeneratorTests
                 .Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning)
         );
 
-    private static (GeneratorDriverRunResult Run, Compilation Output) Run(string mappings)
+    private static (GeneratorDriverRunResult Run, Compilation Output) Run(string mappings) =>
+        Run(Domain, mappings);
+
+    private static (GeneratorDriverRunResult Run, Compilation Output) Run(
+        string domain,
+        string mappings
+    )
     {
         var compilation = GeneratorHarness.CompilationAgainst(
-            GeneratorHarness.CompileReferenceAssembly(Domain),
+            GeneratorHarness.CompileReferenceAssembly(domain),
             mappings
         );
 

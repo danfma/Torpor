@@ -2382,18 +2382,37 @@ public sealed class TphHierarchyTests
     }
 
     [Test]
-    public async Task ReportsTorp0040ForCriteriaAndCompositeNameConflictsOnSubclass()
+    [Arguments("", "Field<string>(\"_targetPartA\").Column(\"other_a\");", "TORP0040")]
+    [Arguments(
+        "",
+        "Bag<string>(\"_targetPartA\").Table(\"parts\").Key(\"payment_id\").Element(e => e.Column(\"part\"));",
+        "TORP0008"
+    )]
+    [Arguments(
+        "Bag<string>(\"_targetPartA\").Table(\"parts\").Key(\"payment_id\").Element(e => e.Column(\"part\"));",
+        "",
+        "TORP0008"
+    )]
+    public async Task ReportsTorp0040ForCriteriaAndCompositeNameConflictsOnSubclass(
+        string onRoot,
+        string onSubclass,
+        string expected
+    )
     {
         const string domain = """
             using System;
             namespace Shop;
             public readonly record struct TargetKey(Guid PartA, Guid PartB);
             public sealed class Target { private TargetKey _id; }
-            public abstract class Payment { private Guid _id; }
+            public abstract class Payment
+            {
+                private Guid _id;
+                /*root*/
+            }
             public sealed class CardPayment : Payment
             {
                 private TargetKey _target;
-                private string _targetPartA = "";
+                /*sub*/
             }
             """;
 
@@ -2421,6 +2440,7 @@ public sealed class TphHierarchyTests
                     Table("payments");
                     Id<Guid>("_id");
                     Discriminator<string>("kind");
+                    /*root*/
                 }
             }
             public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
@@ -2429,15 +2449,28 @@ public sealed class TphHierarchyTests
                 {
                     DiscriminatorValue("card");
                     ManyToOne<Target, TargetKey>("_target").Columns("t_a", "t_b").KeyOnly();
-                    Field<string>("_targetPartA").Column("other_a");
+                    /*sub*/
                 }
             }
             """;
 
-        var (run, output) = Run(domain, mappings);
+        const string field = "private string _targetPartA = \"\";";
+        const string bag = "private System.Collections.Generic.IList<string> _targetPartA = [];";
+
+        var (run, output) = Run(
+            domain
+                .Replace("/*root*/", onRoot.Length > 0 ? bag : "")
+                .Replace(
+                    "/*sub*/",
+                    onSubclass.StartsWith("Field", StringComparison.Ordinal) ? field
+                        : onSubclass.Length > 0 ? bag
+                        : ""
+                ),
+            mappings.Replace("/*root*/", onRoot).Replace("/*sub*/", onSubclass)
+        );
 
         await Assert.That(RunHasNoException(run)).IsTrue();
-        await Assert.That(run.Diagnostics.Select(d => d.Id)).Contains("TORP0040");
+        await Assert.That(run.Diagnostics.Select(d => d.Id)).Contains(expected);
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
     }
 
