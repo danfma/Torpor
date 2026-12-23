@@ -418,6 +418,34 @@ public sealed class TextQueryRefusalTests
     }
 
     [Test]
+    [Arguments("ids.Contains(out o.Id)")]
+    [Arguments("ids.Contains(ref o.Id)")]
+    [Arguments("ids.Contains(value: o.Id)")]
+    public async Task ContainsTakesItsArgumentAlone(string condition)
+    {
+        var (diagnostic, _) = Single(
+            $"[Query(\"from o in Orders where {condition} select o\")] {Rows}(System.Guid[] ids);"
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0092");
+        await Assert.That(TextQueryLocations.MessageOf(diagnostic)).Contains("write 'o.Id' alone");
+    }
+
+    [Test]
+    [Arguments("NOT o.Priority == 1", "write '!' instead of 'NOT'")]
+    [Arguments("o.Notes IS null", "write '== null' or '!= null'")]
+    [Arguments("o.Notes LIKE o.Notes", "write the pattern match in [Sql]")]
+    public async Task ASpellingOfSqlIsToldTheOneOfCSharp(string condition, string hint)
+    {
+        var (diagnostic, _) = Single(
+            $"[Query(\"from o in Orders where {condition} select o\")] {Rows}();"
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0089");
+        await Assert.That(TextQueryLocations.MessageOf(diagnostic)).Contains(hint);
+    }
+
+    [Test]
     public async Task AnArrayOfMoreThanOneDimensionIsNotACollectionContainsTakes()
     {
         var (diagnostic, _) = Single(

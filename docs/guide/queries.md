@@ -264,9 +264,8 @@ public partial ValueTask<IList<Order>> InStatus(
   variable. There may be several `where` clauses, joined by `AND`, and one `orderby`. An enum
   stored as text is ordered by that text, not by the constants' values.
 - A condition compares a member (`o.Status`, `o.Total.Amount`) with a parameter or a constant, on
-  either side, or tests it
-  with `== null` or `!= null`. `&&`, `||`, `!` and parentheses combine conditions.
-  `values.Contains(o.Member)` is `In`. A query captures nothing.
+  either side, or tests it with `== null` or `!= null`. `&&`, `||`, `!` and parentheses combine
+  conditions. `values.Contains(o.Member)` is `In`. A query captures nothing.
 - A constant is a constant of the member's enum (`OrderStatus.Placed`), or a `bool`, number or
   string literal of exactly the member's type: `100m` for a `decimal`, not `100`. A value object
   takes a parameter.

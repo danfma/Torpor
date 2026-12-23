@@ -50,7 +50,7 @@ internal sealed class ConditionReader(string variable)
                 } access,
                 ArgumentList.Arguments: { Count: 1 } arguments
             } when !UnsupportedConstructs.Reads(access.Expression, variable):
-                return Membership(access.Expression, arguments[0].Expression, expression);
+                return Membership(access.Expression, arguments[0], expression);
 
             default:
                 return Refuse<QueryCondition>(
@@ -122,11 +122,25 @@ internal sealed class ConditionReader(string variable)
 
     private QueryCondition? Membership(
         ExpressionSyntax values,
-        ExpressionSyntax item,
+        ArgumentSyntax argument,
         ExpressionSyntax call
     )
     {
-        if (Operand(values) is not { } collection || Operand(item) is not { } element)
+        if (argument.NameColon is not null || !argument.RefKindKeyword.IsKind(SyntaxKind.None))
+        {
+            return Refuse<QueryCondition>(
+                UnsupportedConstructs.Of(
+                    argument,
+                    $"'{argument}'",
+                    $"write '{argument.Expression}' alone"
+                )
+            );
+        }
+
+        if (
+            Operand(values) is not { } collection
+            || Operand(argument.Expression) is not { } element
+        )
         {
             return null;
         }

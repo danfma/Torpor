@@ -34,7 +34,8 @@ internal static class SyntaxErrors
         var hint =
             error.Id == TooManyCharacters
                 ? "; write a string argument with double quotes, \"day\", not 'day'"
-                : HintFor(token.Text);
+            : HintFor(token.Text) is { Length: > 0 } own ? own
+            : HintBefore(text, token);
 
         var range =
             span.Length > 0 ? new TextRange(span.Start, span.Length) : SyntaxRanges.RangeOf(token);
@@ -79,6 +80,14 @@ internal static class SyntaxErrors
             SyntaxRanges.RangeOf(token),
             $"'{token.Text}' follows the end of the query; remove it, or join it to the condition with '&&' or '||'{HintFor(token.Text)}"
         );
+    }
+
+    /// <summary>Roslyn reads <c>NOT</c> as a name and stops at what follows it.</summary>
+    private static string HintBefore(string text, SyntaxToken stoppedAt)
+    {
+        var before = TokensOf(text).LastOrDefault(token => token.SpanStart < stoppedAt.SpanStart);
+
+        return before.Text is "NOT" or "not" ? HintFor(before.Text) : "";
     }
 
     /// <summary>The token that holds or follows a position; the last one when none does.</summary>
