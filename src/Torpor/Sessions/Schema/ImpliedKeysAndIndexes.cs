@@ -9,9 +9,8 @@ namespace Torpor.Sessions.Schema;
 /// <summary>
 /// Gives the expected tables the primary keys, foreign keys and indexes the mappings imply
 /// (ADR-0040, Decision 4). It only describes: what a script cannot write is left out here and is
-/// refused where the script is written. Join tables are not described yet. A class hierarchy is one
-/// table, which holds the keys and indexes of every type's associations, and a reference to a
-/// subtype is a reference to it.
+/// refused where the script is written. A class hierarchy is one table, which holds the keys and
+/// indexes of every type's associations, and a reference to a subtype is a reference to it.
 /// </summary>
 internal sealed class ImpliedKeysAndIndexes
 {
@@ -96,6 +95,24 @@ internal sealed class ImpliedKeysAndIndexes
     }
 
     /// <summary>
+    /// A join table is the set of its links: its primary key, a foreign key to each side, and an
+    /// index on the target key, after the tenant column when there is one, for the loads from the
+    /// other side. It also serves the delete of a target, except of a global target in a tenant's
+    /// join table, whose foreign key leaves the tenant out.
+    /// </summary>
+    private void AddJoinTable(MappedJoinTable joinTable)
+    {
+        var table = joinTable.Join.Table;
+        var tenant = joinTable.Join.JoinTenantColumn;
+        var expected = _tables[table];
+
+        expected.ClaimPrimaryKey(expected.Entity, TenantFirst(tenant, joinTable.LinkColumns()));
+        AddForeignKey(table, tenant, joinTable.Join.OwnerKey, joinTable.Owner.Shape);
+        AddForeignKey(table, tenant, joinTable.Join.TargetKey, joinTable.Target.Shape);
+        expected.AddIndex(TenantFirst(tenant, joinTable.Join.TargetKey));
+    }
+
+    /// <summary>
     /// A foreign key to a tenant-owned target carries the tenant of the referencing table; to a
     /// global one it carries none. A global table never references a tenant-owned one here: Compile
     /// refuses the reference, and the owner of a collection is recorded instead.
@@ -115,12 +132,14 @@ internal sealed class ImpliedKeysAndIndexes
             );
     }
 
-    /// <summary>Adds the keys and indexes of the entities and of their element tables.</summary>
+    /// <summary>Adds the keys and indexes of the entities, their element tables and their join tables.</summary>
     /// <param name="tables">Every table the mappings use, by name, with its columns.</param>
     /// <param name="entities">The compiled entities.</param>
+    /// <param name="joinTables">The join tables of those entities.</param>
     public static void AddTo(
         IReadOnlyDictionary<TableName, ExpectedTable> tables,
-        ReadOnlySpan<CompiledEntity?> entities
+        ReadOnlySpan<CompiledEntity?> entities,
+        IReadOnlyList<MappedJoinTable> joinTables
     )
     {
         var keys = new ImpliedKeysAndIndexes(tables);
@@ -147,6 +166,11 @@ internal sealed class ImpliedKeysAndIndexes
                 keys.AddCollections(model);
                 keys.AddElementTables(model, entity.Statements.ElementTables);
             }
+        }
+
+        foreach (var joinTable in joinTables)
+        {
+            keys.AddJoinTable(joinTable);
         }
     }
 

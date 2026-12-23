@@ -80,6 +80,7 @@ internal sealed class EntityStatements
         ElementArraySelects = RenderElementSelects(ElementTables, array: true);
         ElementDeletes = RenderElementDeletes(ElementTables);
         ElementInserts = RenderElementInserts(ElementTables);
+        JoinTables = JoinTablesOf(collections);
 
         if (shape.DiscriminatorOrdinal >= 0)
         {
@@ -141,6 +142,13 @@ internal sealed class EntityStatements
 
     /// <summary>Gets the resolved element collection tables of the entity, in declaration order.</summary>
     internal ElementTable[] ElementTables { get; }
+
+    /// <summary>
+    /// Gets the join table of each many-to-many collection, inverse sides included, in declaration
+    /// order. Position <c>i</c> is the table of <c>Associations.ManyToMany[i]</c>: readers match the
+    /// two by position.
+    /// </summary>
+    internal JoinTable[] JoinTables { get; }
 
     /// <summary>Gets the single-owner element collection selects, in declaration order.</summary>
     public string[] ElementSelects { get; }
@@ -749,5 +757,20 @@ internal sealed class EntityStatements
 
             Volatile.Write(ref flags[typeTag], true);
         }
+    }
+
+    private static JoinTable[] JoinTablesOf(ReadOnlySpan<ChildSelection> collections)
+    {
+        var joinTables = new List<JoinTable>();
+
+        foreach (var selection in collections)
+        {
+            if (selection.Join is { } join)
+            {
+                joinTables.Add(join);
+            }
+        }
+
+        return [.. joinTables];
     }
 }

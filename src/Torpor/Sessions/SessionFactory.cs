@@ -99,8 +99,8 @@ public sealed class SessionFactory
     /// </summary>
     /// <remarks>
     /// Every failure, a refusal included, faults the returned task; none is thrown before it. The join
-    /// table of a many-to-many collection is not compared yet (ADR-0035, Slice 4): success says
-    /// nothing about it.
+    /// table of a many-to-many collection is compared by its columns, their types and nullability;
+    /// its primary key, foreign keys and index are not.
     /// </remarks>
     /// <param name="cancellationToken">Cancels the catalog reads.</param>
     /// <returns>A task that completes when the database matches.</returns>
