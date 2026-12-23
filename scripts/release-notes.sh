@@ -185,7 +185,6 @@ while IFS= read -r subject; do
   warn "The range has a revert, check that the notes do not announce what it undid: $(escape "$subject")"
 done < <(git log --format=%s "${from:+$from..}$to_sha" | grep -E '^([Rr]evert[(!: ])' || true)
 
-# The first line of the notes is not blank.
 render true > "$work/notes"
 
 if [ "$(wc -c < "$work/notes")" -gt "$limit" ]; then
@@ -195,4 +194,5 @@ fi
 
 [ "$(wc -c < "$work/notes")" -le "$limit" ] || fail "the notes are too long for a GitHub release"
 
+# The first line of the notes is not blank.
 sed '1{/^$/d}' "$work/notes"

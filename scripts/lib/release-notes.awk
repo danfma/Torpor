@@ -117,7 +117,8 @@ function can_close(text, whole,    starts_line, at) {
   }
 
   for (at = FNR + 1; at <= total; at++) {
-    if (body[at] ~ /^[ \t\r]*$/ || body[at] ~ /^ ? ? ?#+([ \t]|$)/) {
+    # A blank line, a heading, a fence or a list item ends the paragraph.
+    if (body[at] ~ /^[ \t\r]*$/ || body[at] ~ /^ ? ? ?(#+([ \t]|$)|```|~~~)/ || is_item(body[at])) {
       return 0
     }
 
@@ -279,7 +280,7 @@ mode == "escape" {
     line = dedent_raw(raw, fence_indent)
   }
 
-  if (is_fence || $0 ~ /^[ \t]*$/) {
+  if (is_fence || $0 ~ /^[ \t]*$/ || is_item($0)) {
     unpaired = 0
   }
 
@@ -354,7 +355,8 @@ mode == "escape" {
     }
 
     # Text after a blank line that is not a heading or another label was probably meant too.
-    if (ends && after_blank && !level && $0 !~ /^[ \t]*\*\*/ && !is_item($0)) {
+    if (ends && after_blank && !level && !(item && is_item($0)) &&
+        $0 !~ /^[ \t]*\*\*[^*]*(:\*\*|\*\*:)/) {
       print "truncated" > "/dev/stderr"
     }
 

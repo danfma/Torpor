@@ -20,6 +20,8 @@
   them in a single `REPEATABLE READ` snapshot.
 - `scripts/test-release-notes.sh` needs git-cliff on the `PATH`
   (`scripts/install-git-cliff.sh <directory>`, Linux only).
+  `scripts/test-release-notes-extract.sh`, for the Markdown handling of the breaking sections, needs
+  only `awk`.
 - A project that references `Torpor` through a `ProjectReference` (not the package) does not get
   `build/Torpor.targets`. It must add `Torpor.Generated` to `InterceptorsNamespaces` itself, as
   `samples/Ordering/Ordering.App/Ordering.App.csproj` does:
@@ -38,8 +40,8 @@
 ## Pull request titles and breaking changes
 
 The PR title is public release-note text, so it says what a user gains. A breaking PR (`!` in the
-title) has a `## Breaking` section (not only a `**Breaking:**` line) in its body that says how a user migrates; the release notes copy
-it (see [Release notes](docs/releasing.md#release-notes)).
+title) has a `## Breaking` section (not only a `**Breaking:**` line) in its body that says how a
+user migrates; the release notes copy it (see [Release notes](docs/releasing.md#release-notes)).
 
 ## Run the sample
 
