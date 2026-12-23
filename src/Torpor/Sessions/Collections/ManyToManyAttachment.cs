@@ -6,22 +6,22 @@ namespace Torpor.Sessions.Collections;
 
 /// <summary>
 /// Wires the many-to-many fields of an entity as it reaches the session, and checks them at the
-/// flush (ADR-0035). Until Torpor loads and writes join tables, a session refuses whatever would
-/// need either. Generated persistence calls it; the domain never does.
+/// flush (ADR-0035). Until Torpor writes join tables, a session refuses whatever would need one
+/// written. Generated persistence calls it; the domain never does.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class ManyToManyAttachment
 {
     /// <summary>
-    /// Refuses an added entity whose list has members, or had them in a row it was loaded from,
-    /// without changing the field.
+    /// Throws when an entity being added holds a list with members nothing would write, or the
+    /// list a session made for another row, before the session tracks the entity.
     /// </summary>
     /// <typeparam name="T">The member entity.</typeparam>
-    /// <param name="field">The collection field of the entity.</param>
-    /// <param name="entity">The entity that has the field.</param>
-    /// <param name="collection">The field's name, for messages.</param>
-    /// <param name="origin">How the entity reaches the session.</param>
-    /// <exception cref="NotSupportedException">The entity is added with members to link.</exception>
+    /// <param name="field">The collection field.</param>
+    /// <param name="entity">The entity that holds it.</param>
+    /// <param name="collection">The name of the collection's field.</param>
+    /// <param name="origin">How the entity reached the session.</param>
+    /// <exception cref="NotSupportedException">The join rows of the list would have to be written.</exception>
     public static void EnsureAdoptable<T>(
         IList<T>? field,
         object entity,
@@ -30,66 +30,94 @@ public static class ManyToManyAttachment
     )
         where T : class
     {
-        if (
-            origin != EntityOrigin.Added
-            || field is null
-            || (IsOwnList(field, entity) && !((UnloadableList<T>)field).HidesStoredMembers)
-        )
+        if (origin != EntityOrigin.Added || field is null || IsOwnList(field, entity))
         {
             return;
         }
 
         // A session's list is checked first: counting it would blame the entity it came from.
-        if (field is UnloadableList<T> || field.Count > 0)
+        if (field is UnloadableList<T> or PersistentBag<T> || field.Count > 0)
         {
             throw ManyToManyNotSupported.Of(entity.GetType(), collection);
         }
     }
 
     /// <summary>
-    /// Replaces the field of a loaded or added entity with a list that refuses every use. An instance
-    /// the session never saw, which is being deleted, keeps its field.
+    /// Wires the collection field of an entity: a lazy read-only bag for a loaded one, a list that
+    /// refuses every use for an added one. An entity the session never saw keeps its list, unless
+    /// it is the bag an earlier session gave this entity.
     /// </summary>
     /// <typeparam name="T">The member entity.</typeparam>
-    /// <param name="field">The collection field of the entity.</param>
-    /// <param name="entity">The entity that has the field.</param>
-    /// <param name="collection">The field's name, for messages.</param>
-    /// <param name="origin">How the entity reaches the session.</param>
+    /// <param name="field">The collection field.</param>
+    /// <param name="entity">The entity that holds it.</param>
+    /// <param name="loader">The session's loader of the collection.</param>
+    /// <param name="collection">The name of the collection's field.</param>
+    /// <param name="origin">How the entity reached the session.</param>
     public static void Attach<T>(
         ref IList<T> field,
         object entity,
+        CollectionLoader<T> loader,
         string collection,
         EntityOrigin origin
     )
         where T : class
     {
-        if (origin != EntityOrigin.Unseen)
+        switch (origin)
         {
-            field = new UnloadableList<T>(entity, collection, origin == EntityOrigin.Loaded);
+            case EntityOrigin.Loaded:
+                field = new PersistentBag<T>(entity, loader, items: null, modified: false);
+
+                break;
+            case EntityOrigin.Added:
+                field = new UnloadableList<T>(entity, collection);
+
+                break;
+            case EntityOrigin.Unseen:
+                // A read-only bag holds nothing the database does not, so a fresh one loses nothing.
+                if (
+                    field is PersistentBag<T> bag
+                    && ReferenceEquals(bag.Owner, entity)
+                    && (bag.IsDetached || !ReferenceEquals(bag.Loader, loader))
+                )
+                {
+                    field = new PersistentBag<T>(entity, loader, items: null, modified: false);
+                }
+
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(origin), origin, null);
         }
     }
 
     /// <summary>
-    /// Refuses at the flush a field the domain replaced, and the delete of an owning side, whose join
-    /// rows nothing would delete. <c>IsDirty</c> answers <see langword="true"/> for either instead of
-    /// throwing (ADR-0025, item 6). Other collection visits pass.
+    /// Refuses, in a flush, a change that would need join rows written: a replaced list, or the
+    /// delete of an owning side. An eviction detaches the session's bag.
     /// </summary>
     /// <typeparam name="T">The member entity.</typeparam>
-    /// <param name="field">The collection field of the entity.</param>
-    /// <param name="cascade">The visit of the entity.</param>
-    /// <param name="entity">The entity that has the field.</param>
-    /// <param name="collection">The field's name, for messages.</param>
-    /// <param name="owning">Whether this side writes the join table.</param>
-    /// <exception cref="NotSupportedException">The flush would have to write the join table.</exception>
+    /// <param name="field">The collection field.</param>
+    /// <param name="cascade">The session's pass over the entity's collections.</param>
+    /// <param name="entity">The entity that holds the field.</param>
+    /// <param name="index">The position of the edge among the entity's many-to-many edges.</param>
+    /// <param name="collection">The name of the collection's field.</param>
+    /// <param name="owning">Whether the entity's side owns the join table.</param>
+    /// <exception cref="NotSupportedException">The join table would have to be written.</exception>
     public static void EnsureUnchanged<T>(
         IList<T>? field,
         in CollectionCascade cascade,
         object entity,
+        int index,
         string collection,
         bool owning
     )
         where T : class
     {
+        if (cascade.Evicts)
+        {
+            Detach(field, in cascade, index);
+
+            return;
+        }
+
         if (!cascade.ChecksWrites || cascade.Mode == CascadeMode.Forgotten)
         {
             return;
@@ -105,11 +133,36 @@ public static class ManyToManyAttachment
             return;
         }
 
-        if ((field is null || !IsOwnList(field, entity)) && !cascade.TryReportRefusal())
+        if (!IsSessionList(field, in cascade, entity, index) && !cascade.TryReportRefusal())
         {
             throw ManyToManyNotSupported.Of(entity.GetType(), collection);
         }
     }
+
+    private static void Detach<T>(IList<T>? field, in CollectionCascade cascade, int index)
+        where T : class
+    {
+        // Another session's bag is not this session's to touch.
+        if (field is PersistentBag<T> bag && cascade.Loaders.HoldsManyToMany(index, bag.Loader))
+        {
+            bag.Detach();
+        }
+    }
+
+    private static bool IsSessionList<T>(
+        IList<T>? field,
+        in CollectionCascade cascade,
+        object entity,
+        int index
+    )
+        where T : class =>
+        field switch
+        {
+            UnloadableList<T> list => list.BelongsTo(entity),
+            PersistentBag<T> bag => ReferenceEquals(bag.Owner, entity)
+                && cascade.Loaders.HoldsManyToMany(index, bag.Loader),
+            _ => false,
+        };
 
     private static bool IsOwnList<T>(IList<T> field, object entity)
         where T : class => field is UnloadableList<T> list && list.BelongsTo(entity);

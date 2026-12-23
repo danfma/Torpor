@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Mapping;
+using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sql;
 
@@ -182,6 +184,29 @@ public sealed partial class CollectionEdgesTests
         Tenanted<Member>("member_tenant");
 
         await Assert.That(() => Compile<Guild, Member>()).ThrowsNothing();
+    }
+
+    [Test]
+    public async Task TheInverseSelectFiltersByTheTenantColumnItStandsFor()
+    {
+        Graph<Guild>.Associations = Joined(Owns<Guild, Member>("roster", "guild_id", "member_id"));
+
+        Graph<Member>.Associations = Joined(
+            Inverts<Member, Guild>("roster", "member_id", "guild_id")
+        );
+
+        Tenanted<Guild>("tenant_id");
+        Tenanted<Member>("member_tenant");
+
+        var guild = new EntityModel<Guild, int, Snapshot, Persistence<Guild>>();
+        var member = new EntityModel<Member, int, Snapshot, Persistence<Member>>();
+
+        var selections = ManyToManyEdges.Selections(
+            member,
+            new Dictionary<Type, EntityModel> { [typeof(Guild)] = guild, [typeof(Member)] = member }
+        );
+
+        await Assert.That(selections.Single().Join!.JoinTenantColumn).IsEqualTo("tenant_id");
     }
 
     [Test]

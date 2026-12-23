@@ -225,13 +225,17 @@ internal sealed class SchemaComparer
                 continue;
             }
 
-            if (expected.OnlyWriter is { } writer && actual.RequiresValue)
+            if (
+                expected.OnlyWriter is { } writer
+                && actual.RequiresValue
+                && !RejectsTheNullOfAMember(expected, actual)
+            )
             {
                 Report(
                     SchemaMismatchKind.UnmappedRequiredColumn,
                     table,
                     expected.Name,
-                    $"{where} is NOT NULL without a default, and is written only by {writer}, so it must be nullable or have a default."
+                    $"{where} is NOT NULL without a default, and in the class hierarchy {writer} write it but not every insert does, {PartialWriterAdvice(table, expected)}"
                 );
             }
 
@@ -301,11 +305,16 @@ internal sealed class SchemaComparer
         }
         else if (!nullable && definition.IsNullable)
         {
+            var partialWriterNote =
+                expected.OnlyWriter is { } writer && actual.RequiresValue
+                    ? $" '{MapperOf(table, expected)}' maps it, and in the class hierarchy {writer} write it but not every insert does, so making that member required alone does not fix it. Make the column nullable, or make the member required and give the column a default."
+                    : "";
+
             Report(
                 SchemaMismatchKind.ColumnRejectsNull,
                 table,
                 expected.Name,
-                $"{where} is NOT NULL, but its member can hold null: writing null fails."
+                $"{where} is NOT NULL, but its member can hold null: writing null fails.{partialWriterNote}"
             );
         }
     }
@@ -332,6 +341,26 @@ internal sealed class SchemaComparer
         string? column,
         string message
     ) => _found.Add(new SchemaMismatch(kind, table.Table, column, table.Entity, message));
+
+    // Reported as ColumnRejectsNull, whose fix, a nullable column, serves the partial writer too.
+    private static bool RejectsTheNullOfAMember(ExpectedColumn expected, DatabaseColumn actual) =>
+        expected is { ComparesNullability: true, Definition.IsNullable: true }
+        && actual.IsNullable is false;
+
+    // A member that cannot hold null would turn a column that is merely nullable into ColumnAllowsNull.
+    private static string PartialWriterAdvice(ExpectedTable table, ExpectedColumn expected) =>
+        expected is { ComparesNullability: true, Definition.IsNullable: false }
+            ? $"so an insert that leaves it out fails. '{MapperOf(table, expected)}' maps it with a member that cannot hold null: make that member and the column nullable, or give the column a default."
+            : "so it must be nullable or have a default.";
+
+    // The entity whose declaration validation compares, which need not be the one that names the table.
+    private static string MapperOf(ExpectedTable table, ExpectedColumn expected) =>
+        table
+            .Declarations.First(declared =>
+                declared.Origin == ColumnOrigin.Mapped
+                && string.Equals(declared.Column.Name, expected.Name, StringComparison.Ordinal)
+            )
+            .Entity;
 
     private static string Text(long value) => value.ToString(CultureInfo.InvariantCulture);
 

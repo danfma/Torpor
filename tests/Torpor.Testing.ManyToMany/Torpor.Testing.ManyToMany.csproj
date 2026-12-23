@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The many-to-many mappings of the PostgreSQL scenarios, in an assembly of their own: the schema
+    script refuses a join table (ADR-0035), and the scenarios of the script run the whole registry
+    of their assembly.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Fields written only by the ORM look never-assigned (CS0649) and readonly-able (IDE0044). -->
+    <NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Torpor.Npgsql.Scenarios" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
+    <!-- In a real application the generator comes with the Torpor package. -->
+    <ProjectReference
+      Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
+  </ItemGroup>
+</Project>

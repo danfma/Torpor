@@ -45,7 +45,11 @@ internal static class CollectionEdges
         for (var index = 0; index < models.Length; index++)
         {
             selections[index] = models[index] is { } owner
-                ? Resolve(owner, byType, ownerKeys, roots)
+                ?
+                [
+                    .. Resolve(owner, byType, ownerKeys, roots),
+                    .. ManyToManyEdges.Selections(owner, byType),
+                ]
                 : [];
         }
 

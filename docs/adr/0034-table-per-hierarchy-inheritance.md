@@ -692,8 +692,9 @@ it differs from the text above as follows:
 - `ExpectedTables` needed no change for tables: they are keyed by name, and a subtype shares the
   root shape. It changed for one column: the owner key of a key-owning `OneToMany<TSub>` has to be
   nullable or have a default, and schema validation reports one that is not
-  (`UnmappedRequiredColumn`). The keys and indexes of an edge to a subtype, or declared on one, are
-  those of the root's table (ADR-0040, slice 3).
+  (`UnmappedRequiredColumn`, or `ColumnRejectsNull` when a nullable member maps the column too:
+  ADR-0029, Decision 2). The keys and indexes of an edge to a subtype, or declared on one, are those
+  of the root's table (ADR-0040, slice 3).
   The rule is deliberately conservative: it applies to every edge whose child is a subtype, even
   when all concrete types are under that subtype and so no insert omits the column. The catalog
   cannot tell, because it does not know which concrete type a type tag stands for.
@@ -900,7 +901,7 @@ is spare.
 | `TORP0163` | Error | Hierarchy exceeds 255 concrete mapped types (`byte` `TypeTag` limit) | Split the model or raise the `TypeTag` width in a future ADR |
 | `TORP0164` | Error | Root `ClassMapping<TRoot>` declares `Discriminator` or `DiscriminatorValue` more than once, or `SubclassMapping<TSub>` declares `DiscriminatorValue` more than once | Keep one `Discriminator` on the root and one `DiscriminatorValue` per concrete type |
 | `TORP0165` | Error | Discriminator column uses enum storage that conflicts with ADR-0021 rules or combines `ConvertedBy` | Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone |
-| `TORP0166` | Error | **Temporary**: a many-to-many in a hierarchy (#94), declared on a hierarchy root or targeting a hierarchy; removed by ADR-0035 Slice 2 or 3. Session contexts no longer report it (Slice 7) | Map the join table as an entity of its own |
+| `TORP0166` | Error | **Temporary**: a many-to-many in a hierarchy (#94), declared on a hierarchy root or targeting a hierarchy; removed with ADR-0035 Slice 3. Session contexts no longer report it (Slice 7) | Map the join table as an entity of its own |
 | `TORP0167` | Error | An abstract subclass with no concrete type below it maps columns, and no concrete type of the hierarchy has a column below the root: the runtime refuses such a shape | Map a concrete subclass below the abstract one, or remove its columns |
 | `TORP0168` | Warning | An abstract subclass has no concrete type below it: it is not registered by `TorporMappings.AddTo`, has no `<SubStem>Columns` and cannot be queried. A warning, because NHibernate accepts the mapping | Map a concrete subclass below it, or remove the mapping |
 | `TORP0169` | Error | A `DiscriminatorValue` of an enum discriminator that the converter of its storage refuses: an undeclared value, or for a `[Flags]` enum bits it does not declare (the converter would throw in the static initialiser of the persistence) | Use a member of the enum, or for a `[Flags]` enum a combination of its members |

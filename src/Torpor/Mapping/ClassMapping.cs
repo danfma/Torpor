@@ -220,10 +220,10 @@ public abstract class ClassMapping<TEntity>
     /// other, if the association is bidirectional, is <see cref="ManyToManyMapping{TTarget}.Inverse"/>.
     /// </summary>
     /// <remarks>
-    /// This version checks the mapping and describes it, but does not yet load or write the join
-    /// table: a session that would have to do either throws <see cref="NotSupportedException"/>.
-    /// <c>IStatelessSession</c> is the exception: its writes ignore collections (ADR-0033), so a
-    /// stateless insert writes no join row and a stateless delete removes none.
+    /// This version loads the collection, but does not yet write the join table: a loaded list is
+    /// read-only, and a session that would have to write a join row throws
+    /// <see cref="NotSupportedException"/>. <c>IStatelessSession</c> writes ignore collections
+    /// (ADR-0033), so a stateless insert writes no join row and a stateless delete removes none.
     /// <c>ValidateSchemaAsync</c> does not look at the join table yet.
     /// </remarks>
     /// <typeparam name="TTarget">The member entity, mapped in the same compilation.</typeparam>
