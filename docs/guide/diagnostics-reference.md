@@ -1790,7 +1790,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else`
+> `Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' (the range variable, a member or 'new' of members), comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else`
 
 **Cause.** The text parses as C#, but holds what `[Query]` does not translate. The message names it, says what to write where one line can, and lists what is supported.
 
@@ -1868,6 +1868,36 @@ becomes `!(o.Member == x && o.Member != null)` to keep the null rows, or suppres
 
 A comparison written twice in one clause is read as two that do not depend on each other, so a
 clause can be warned for a combination that cannot happen.
+
+### TORP0290: The selected column may be null
+
+Error, `Torpor.Context`. See [ADR-0041](../adr/0041-projections-in-criteria.md).
+
+> `{0}`
+
+**Cause.** A `select` of a `[Query]` puts a column that may hold NULL into a return type or member that is not nullable. A `where` that tests for null does not silence it.
+
+**Fix.** Declare the return type or the member with `?`.
+
+### TORP0291: The type is not the selected column's
+
+Error, `Torpor.Context`. See [ADR-0041](../adr/0041-projections-in-criteria.md).
+
+> `{0}`
+
+**Cause.** A `select` puts a column into a return type or member of another type. No numeric conversion applies.
+
+**Fix.** Declare the column's type or its nullable form.
+
+### TORP0292: The 'new' of 'select' does not match the return type
+
+Error, `Torpor.Context`. See [ADR-0041](../adr/0041-projections-in-criteria.md).
+
+> `{0}`
+
+**Cause.** The `new` creates another class than the method returns, or its arguments do not match the constructor and members of the class: a missing or extra argument, or a property that cannot be set once.
+
+**Fix.** Match the constructor's parameters by position, or name settable properties in an initializer.
 
 ## Runtime errors of read-only entities
 

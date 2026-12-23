@@ -3,9 +3,7 @@ using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
-using Torpor.Generators.Projections.Reading;
 
 namespace Torpor.Generators.Contexts.Queries.Sql;
 
@@ -43,7 +41,7 @@ internal static class SqlSourceReader
             SourceTextMapReader.OfFirstArgument(attributeSyntax as AttributeSyntax, syntax),
             RefreshOf(attribute),
             ReadOnlyOf(attribute),
-            DtoOf(method, syntax, compilation)
+            DtoReading.Of(method, syntax, compilation)
         );
     }
 
@@ -63,51 +61,4 @@ internal static class SqlSourceReader
         attribute.NamedArguments.Any(argument =>
             argument.Key == ReadOnlyArgument && argument.Value.Value is true
         );
-
-    /// <summary>
-    /// The projection of the class the method returns rows of, which binding uses when the type
-    /// turns out to be neither a mapped entity nor a scalar. A return type that names no class
-    /// (nothing, a scalar, a struct) has none; every finding is moved to the return type.
-    /// </summary>
-    private static DtoReading DtoOf(
-        IMethodSymbol method,
-        MethodDeclarationSyntax syntax,
-        Compilation compilation
-    )
-    {
-        if (RowOf(method.ReturnType) is not { TypeKind: TypeKind.Class } row)
-        {
-            return DtoReading.None;
-        }
-
-        var anchor = SourceAnchor.Of(syntax.ReturnType);
-
-        var reader = new ProjectedTypeReader(
-            compilation,
-            SourceSpan.Of(syntax.ReturnType)
-                ?? new SourceSpan(syntax.SyntaxTree.FilePath, syntax.Span, default)
-        );
-
-        var type = reader.Read(row);
-
-        return new DtoReading(
-            type,
-            EquatableArray.From(reader.Diagnostics.Select(diagnostic => diagnostic.At(anchor)))
-        );
-    }
-
-    /// <summary>The type the rows are of: the argument of <c>ValueTask</c>, or of the <c>IList</c> inside it.</summary>
-    private static ITypeSymbol? RowOf(ITypeSymbol returned)
-    {
-        if (returned is not INamedTypeSymbol { Arity: 1 } task)
-        {
-            return null;
-        }
-
-        var result = task.TypeArguments[0];
-
-        return result is INamedTypeSymbol { Name: ContextNames.ListTypeName, Arity: 1 } list
-            ? list.TypeArguments[0]
-            : result;
-    }
 }

@@ -177,3 +177,6 @@ TORP0217 | Torpor.Mapping | Info | JSON type has polymorphic or extension member
 TORP0218 | Torpor.Mapping | Info | JSON leaf type has no typed comparison descriptor
 TORP0219 | Torpor.Mapping | Info | Default value omitted from JSON
 TORP0230 | Torpor.Context | Warning | SQL drops the null rows that C# would keep
+TORP0290 | Torpor.Context | Error | The selected column may be null
+TORP0291 | Torpor.Context | Error | The type is not the selected column's
+TORP0292 | Torpor.Context | Error | The 'new' of 'select' does not match the return type

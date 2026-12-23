@@ -11,6 +11,23 @@ internal sealed partial class ErrandBoard
 {
     internal sealed partial class ErrandRepository
     {
+        [Query("from e in Errands where ids.Contains(e.Id) orderby e.Code select e.Code")]
+        public partial ValueTask<IList<ErrandCode>> CodesOf(Guid[] ids);
+
+        [Query("from e in Errands where ids.Contains(e.Id) orderby e.Code select e.Runner")]
+        public partial ValueTask<IList<Guid?>> RunnersOf(Guid[] ids);
+
+        [Query("from e in Errands where e.Code == code select e.Id")]
+        public partial ValueTask<Guid> IdOf(ErrandCode code);
+
+        [Query("from e in Errands where e.Code == code select e.Runner")]
+        public partial ValueTask<Guid?> RunnerOf(ErrandCode code);
+
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) orderby e.Code select new ErrandCard(e.Code, e.Runner)"
+        )]
+        public partial ValueTask<IList<ErrandCard>> CardsOf(Guid[] ids);
+
         [Query("from e in Errands where e.Code == code select e")]
         public partial ValueTask<Errand?> Coded(ErrandCode code);
 

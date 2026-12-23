@@ -55,4 +55,7 @@ internal sealed class QueryBinding(SourceTextMap map)
     }
 
     public void Warn(QueryFinding finding) => _warnings.Add(finding.At(map));
+
+    /// <summary>A warning already placed, such as one about the return type.</summary>
+    public void Warn(PipelineDiagnostic warning) => _warnings.Add(warning);
 }

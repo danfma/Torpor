@@ -34,21 +34,12 @@ internal static class UnsupportedConstructs
             _ => At(clause.GetFirstToken(), $"'{clause}'", null),
         };
 
-    /// <summary>What a query ends with other than <c>select</c> of its range variable, or <see langword="null"/>.</summary>
+    /// <summary>What a query ends with other than one <c>select</c>, or <see langword="null"/>.</summary>
     public static QueryFinding? Ending(QueryBodySyntax body, string variable)
     {
-        var instead = $"write 'select {variable}'";
-
         if (body.SelectOrGroup is GroupClauseSyntax group)
         {
-            return At(group.GroupKeyword, "'group'", instead);
-        }
-
-        var selected = ((SelectClauseSyntax)body.SelectOrGroup).Expression;
-
-        if (selected is not IdentifierNameSyntax name || name.Identifier.ValueText != variable)
-        {
-            return Of(selected, $"the projection '{selected}'", instead);
+            return At(group.GroupKeyword, "'group'", $"write 'select {variable}'");
         }
 
         return body.Continuation is { } continuation

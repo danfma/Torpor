@@ -30,14 +30,16 @@ internal static class CriteriaResult
         QueryTarget target,
         CriteriaClauses clauses,
         string name,
-        string modifiers
+        string modifiers,
+        string projection = ""
     )
     {
         var criteria =
             $"this.{target.SessionField}.Query<{target.Entity.Type}>()"
             + string.Concat(clauses.Filters.Select(filter => $".Where({filter})"))
             + string.Concat(clauses.Orderings.Select(ordering => $".OrderBy({ordering})"))
-            + string.Concat(clauses.Fetches.Select(fetch => $".Fetch(@{fetch})"));
+            + string.Concat(clauses.Fetches.Select(fetch => $".Fetch(@{fetch})"))
+            + projection;
 
         var isAwaited = shape is ReturnShape.Single or ReturnShape.Exists;
 

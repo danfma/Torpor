@@ -18,12 +18,19 @@ internal sealed class QueryBinder(
 {
     private readonly DeclarationRules _declaration = new(forwarders);
 
-    public BoundQuery Bind(QueryMethod method, QueryReading reading, SourceTextMap map)
+    public BoundQuery Bind(
+        QueryMethod method,
+        QueryReading reading,
+        SourceTextMap map,
+        DtoReading dto
+    )
     {
         var binding = new QueryBinding(map);
         binding.Refuse(_declaration.RefusalOf(method));
 
-        foreach (var refusal in FetchRules.RefusalsOf(method, entity))
+        var projects = reading is ReadQuery { Model.Selection: not null };
+
+        foreach (var refusal in FetchRules.RefusalsOf(method, entity, projects))
         {
             binding.Refuse(refusal);
         }
@@ -40,21 +47,30 @@ internal sealed class QueryBinder(
             return BoundQuery.Refused(method, binding.Refusals);
         }
 
-        var plan = Plan(method, model, binding);
+        var plan = Plan(method, model, dto, binding);
 
         return plan is null || binding.Refusals.Count > 0
             ? BoundQuery.Refused(method, binding.Refusals)
             : BoundQuery.Planned(method, plan, binding.Warnings);
     }
 
-    private CriteriaQuery? Plan(QueryMethod method, QueryModel model, QueryBinding binding)
+    private CriteriaQuery? Plan(
+        QueryMethod method,
+        QueryModel model,
+        DtoReading dto,
+        QueryBinding binding
+    )
     {
         if (RefuseForeignRoot(method, model, binding))
         {
             return null;
         }
 
-        binding.Refuse(EntityResultRules.RefusalOf(method, selection, entity));
+        // A 'select' says what the rows are, so the entity's return types do not apply to it.
+        if (model.Selection is null)
+        {
+            binding.Refuse(EntityResultRules.RefusalOf(method, selection, entity));
+        }
 
         var variable = model.Variable.Text;
 
@@ -76,14 +92,29 @@ internal sealed class QueryBinder(
         var filters = Filters(method, model, members, binding);
         var orderings = Orderings(model, members, binding);
 
+        var selected =
+            model.Selection is { } selects && !binding.IsStopped
+                ? new SelectionBinder(method, members, dto, binding).Bind(selects)
+                : null;
+
         if (!binding.IsStopped)
         {
             RefuseUnusedParameters(method, binding);
         }
 
+        var clauses = new CriteriaClauses(
+            filters,
+            orderings,
+            FetchRules.Of(method),
+            binding.Contained
+        );
+
         return new CriteriaQuery(
-            method.Return.Shape,
-            new CriteriaClauses(filters, orderings, FetchRules.Of(method), binding.Contained)
+            model.Selection is null
+                ? method.Return.Shape
+                : SelectionBinder.ShapeOf(method.Return.Shape),
+            clauses,
+            selected
         );
     }
 
@@ -185,7 +216,11 @@ internal sealed class QueryBinder(
                 )
             );
         }
-        else if (method.Return.IsRows && method.Return.RowIdentity == entity.Identity)
+        else if (
+            model.Selection is null
+            && method.Return.IsRows
+            && method.Return.RowIdentity == entity.Identity
+        )
         {
             binding.Refuse(
                 EntityResultRules.ReturnsOtherRows(method, entity.Name, read.EntityName)

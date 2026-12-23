@@ -44,9 +44,14 @@ internal sealed record TextQueryKind : IQueryKind
 
         var attributeSyntax = attribute.ApplicationSyntaxReference?.GetSyntax(cancellation);
 
+        var reading = QueryTextReader.Read(text);
+
         var source = new QueryTextSource(
-            QueryTextReader.Read(text),
-            SourceTextMapReader.OfFirstArgument(attributeSyntax as AttributeSyntax, syntax)
+            reading,
+            SourceTextMapReader.OfFirstArgument(attributeSyntax as AttributeSyntax, syntax),
+            reading is ReadQuery { Model.Selection: ConstructionSelection }
+                ? DtoReading.Of(method, syntax, compilation)
+                : DtoReading.None
         );
 
         return QueryMethodReader.Read(method, syntax, Key, source);
@@ -70,7 +75,12 @@ internal sealed record TextQueryKind : IQueryKind
         var reading = source.Reading
             ?? NotAQueryExpression.RefusalNaming(selection.DeclarationOf(entity).PropertyName);
 
-        return new QueryBinder(selection, entity, forwarders).Bind(method, reading, source.Map);
+        return new QueryBinder(selection, entity, forwarders).Bind(
+            method,
+            reading,
+            source.Map,
+            source.Dto
+        );
     }
 
     private static bool IsQuery(AttributeData attribute) =>

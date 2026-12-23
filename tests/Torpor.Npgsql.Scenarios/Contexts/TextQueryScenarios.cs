@@ -112,6 +112,54 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
     }
 
     [Test]
+    public async Task ASelectReadsTheColumnsItsCriteriaProjectionReads()
+    {
+        await using var scenario = NpgsqlScenario.Open(database);
+        var runner = Guid.NewGuid();
+        var run = ErrandCoded("a-run", runner);
+        var unassigned = ErrandCoded("b-unassigned");
+
+        await SaveErrandsAsync(scenario, run, unassigned);
+
+        await using var session = scenario.Factory.OpenSession();
+        var errands = new ErrandBoard(session).Errands;
+        var ids = new[] { run.Id, unassigned.Id };
+
+        var (codes, codesSql) = await SentAsync(scenario, () => errands.CodesOf(ids));
+
+        var (_, writtenSql) = await SentAsync(scenario, () =>
+            session
+                .Query<Errand>()
+                .Where(ErrandColumns.Id.In(ids))
+                .OrderBy(ErrandColumns.Code)
+                .SetProjection(Projections.Property(ErrandColumns.Code))
+                .ListAsync()
+        );
+
+        await Assert.That(codesSql).IsEqualTo(writtenSql);
+        await Assert.That(codes.SequenceEqual([run.Code, unassigned.Code])).IsTrue();
+
+        var runners = await errands.RunnersOf(ids);
+
+        await Assert.That(runners.SequenceEqual([runner, null])).IsTrue();
+        await Assert.That(await errands.IdOf(run.Code)).IsEqualTo(run.Id);
+        await Assert.That(await errands.RunnerOf(unassigned.Code)).IsNull();
+
+        await Assert
+            .That(async () => await errands.IdOf(ErrandCode.From("nobody")))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("IdOf found no row");
+
+        var (cards, cardsSql) = await SentAsync(scenario, () => errands.CardsOf(ids));
+
+        await Assert.That(cardsSql).Contains("SELECT \"code\", \"runner\" FROM \"errands\"");
+
+        await Assert
+            .That(cards.SequenceEqual([new(run.Code, runner), new(unassigned.Code, null)]))
+            .IsTrue();
+    }
+
+    [Test]
     public async Task ARowWithANullKeyShowsWhatSqlDoesWithInequality()
     {
         await using var scenario = NpgsqlScenario.Open(database);

@@ -146,12 +146,16 @@ internal static class ContextHarness
     }
 
     /// <summary>The members of a repository part, generated for the trading context: its source and the compilation it gives.</summary>
-    public static (string Source, Compilation Output) RunOrderRepository(string members)
+    public static (string Source, Compilation Output) RunOrderRepository(
+        string members,
+        params string[] sources
+    )
     {
-        var (run, output) = Run(
+        var (run, output) = Run([
             ContextSources.TradingSession,
-            ContextSources.OrderRepositoryPart(members)
-        );
+            ContextSources.OrderRepositoryPart(members),
+            .. sources,
+        ]);
 
         return (ContextSourceOf(run, "TradingSession"), output);
     }

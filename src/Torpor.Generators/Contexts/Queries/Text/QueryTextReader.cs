@@ -105,6 +105,15 @@ internal static class QueryTextReader
             return Refused(ending);
         }
 
+        var selections = new SelectionReader(variable.Text);
+
+        var selection = selections.Read(((SelectClauseSyntax)query.Body.SelectOrGroup).Expression);
+
+        if (selections.Refusal is { } refusal)
+        {
+            return Refused(refusal);
+        }
+
         // The name as C# reads it, which '@' is no part of.
         var written = from.Expression is IdentifierNameSyntax name
             ? name.Identifier.ValueText
@@ -117,7 +126,8 @@ internal static class QueryTextReader
                 variable,
                 source,
                 EquatableArray.From(filters),
-                EquatableArray.From(orderings)
+                EquatableArray.From(orderings),
+                selection
             )
         );
     }

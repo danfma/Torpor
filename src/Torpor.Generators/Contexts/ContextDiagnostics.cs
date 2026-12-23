@@ -79,6 +79,33 @@ internal static class ContextDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor SelectedColumnMayBeNull = new(
+        "TORP0290",
+        "The selected column may be null",
+        "{0}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor SelectedTypeDoesNotMatch = new(
+        "TORP0291",
+        "The type is not the selected column's",
+        "{0}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ConstructionDoesNotMatch = new(
+        "TORP0292",
+        "The 'new' of 'select' does not match the return type",
+        "{0}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor ParameterMatchesNoMember = new(
         "TORP0080",
         "The parameter matches no mapped member, or not exactly one",
@@ -190,7 +217,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor UnsupportedInQuery = new(
         "TORP0092",
         "The query uses a construct [Query] does not support",
-        "Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else",
+        "Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' (the range variable, a member or 'new' of members), comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

@@ -1,0 +1,235 @@
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+
+namespace Torpor.Generators.Tests.Contexts;
+
+/// <summary>
+/// <c>select</c> of a member or a <c>new</c> in <c>[Query]</c> (ADR-0041, Decision 6): the calls it
+/// generates, and what criteria cannot check, which the build does (TORP0290 to TORP0292).
+/// </summary>
+public sealed class TextQuerySelectionTests
+{
+    private const string Criteria = "global::Torpor.Sessions.Queries.Criteria.";
+    private const string Columns = "global::Shop.Persistence.OrderColumns";
+
+    private const string Dtos = """
+        #nullable enable
+        namespace Shop;
+
+        public sealed record Summary(Shop.OrderNumber Number, int Priority, string? Notes, decimal Total = 0m);
+
+        public sealed class Sheet
+        {
+            public int Priority { get; set; }
+
+            public required long Quantity { get; init; }
+        }
+
+        public sealed record Narrow(string Notes);
+        """;
+
+    [Test]
+    public async Task AMemberIsSelectedByItsColumnAsNullableAsTheReturnType()
+    {
+        var list = Implementation(
+            "from o in Orders select o.Priority",
+            "public partial ValueTask<IList<int>> Find();"
+        );
+
+        await Assert
+            .That(list)
+            .Contains($".SetProjection({Criteria}Projections.Property({Columns}.Priority))");
+
+        await Assert.That(list).Contains(".ListAsync()");
+
+        var optional = Implementation(
+            "from o in Orders select o.Notes",
+            "public partial ValueTask<string?> Find();"
+        );
+
+        await Assert.That(optional).Contains($"{Criteria}NullableReferenceProjections.OrNull(");
+        await Assert.That(optional).DoesNotContain("??");
+    }
+
+    [Test]
+    public async Task ExactlyOneValueThrowsForNoRowNamingTheMethod()
+    {
+        var single = Implementation(
+            "from o in Orders select o.Priority",
+            "public partial ValueTask<int> Find();"
+        );
+
+        await Assert.That(single).Contains($"{Criteria}NullableValueProjections.OrNull(");
+        await Assert.That(single).Contains("?? throw");
+        await Assert.That(single).Contains("OrderRepository.Find found no row");
+    }
+
+    [Test]
+    public async Task LongAndBoolAreTheSelectedValueNotACountOrAnExists()
+    {
+        var value = Implementation(
+            "from o in Orders select o.Quantity",
+            "public partial ValueTask<long> Find();"
+        );
+
+        await Assert.That(value).Contains($"Projections.Property({Columns}.Quantity)");
+        await Assert.That(value).DoesNotContain("CountAsync");
+
+        var count = Implementation(
+            "from o in Orders select o",
+            "public partial ValueTask<long> Find();"
+        );
+
+        await Assert.That(count).Contains("CountAsync");
+    }
+
+    [Test]
+    public async Task AConstructorTakesItsColumnsByPosition()
+    {
+        var implementation = Implementation(
+            "from o in Orders select new Summary(o.Number, o.Priority, o.Notes, o.Total.Amount)",
+            "public partial ValueTask<IList<Summary>> Find();"
+        );
+
+        await Assert
+            .That(implementation)
+            .Contains($".Add({Criteria}Projections.Property({Columns}.Number), \"Number\")");
+
+        await Assert
+            .That(implementation)
+            .Contains($".Add({Criteria}Projections.Property({Columns}.TotalAmount), \"Total\")");
+
+        await Assert
+            .That(implementation)
+            .Contains("ResultTransformer<global::Shop.Summary>.Generated<SummaryProjection_");
+    }
+
+    [Test]
+    public async Task AnInitializerNamesTheMemberEachColumnFills()
+    {
+        var implementation = Implementation(
+            "from o in Orders select new Sheet { Quantity = o.Quantity }",
+            "public partial ValueTask<Sheet?> Find();"
+        );
+
+        await Assert
+            .That(implementation)
+            .Contains($".Add({Criteria}Projections.Property({Columns}.Quantity), \"Quantity\")");
+
+        await Assert.That(implementation).Contains(".UniqueResultAsync()");
+    }
+
+    [Test]
+    [Arguments("o.Notes", "public partial ValueTask<string> Find();", "TORP0290", "o.Notes")]
+    [Arguments("o.Notes", "public partial ValueTask<IList<string>> Find();", "TORP0290", "o.Notes")]
+    [Arguments(
+        "new Narrow(o.Notes)",
+        "public partial ValueTask<IList<Narrow>> Find();",
+        "TORP0290",
+        "o.Notes"
+    )]
+    [Arguments("o.Priority", "public partial ValueTask<long> Find();", "TORP0291", "o.Priority")]
+    [Arguments(
+        "new Summary(o.Number, o.Quantity, o.Notes)",
+        "public partial ValueTask<IList<Summary>> Find();",
+        "TORP0291",
+        "o.Quantity"
+    )]
+    [Arguments(
+        "new Narrow(o.Notes)",
+        "public partial ValueTask<IList<Summary>> Find();",
+        "TORP0292",
+        "Narrow"
+    )]
+    [Arguments(
+        "new Summary(o.Number)",
+        "public partial ValueTask<IList<Summary>> Find();",
+        "TORP0292",
+        "new Summary(o.Number)"
+    )]
+    [Arguments(
+        "new Narrow(o.Notes, o.Notes)",
+        "public partial ValueTask<IList<Narrow>> Find();",
+        "TORP0292",
+        "new Narrow(o.Notes, o.Notes)"
+    )]
+    [Arguments(
+        "new Sheet { Priority = o.Priority }",
+        "public partial ValueTask<IList<Sheet>> Find();",
+        "TORP0292",
+        "new Sheet { Priority = o.Priority }"
+    )]
+    [Arguments(
+        "new Sheet { Quantity = o.Quantity, Other = o.Priority }",
+        "public partial ValueTask<IList<Sheet>> Find();",
+        "TORP0292",
+        "Other"
+    )]
+    [Arguments(
+        "new Sheet { Quantity = o.Quantity, Quantity = o.Quantity }",
+        "public partial ValueTask<IList<Sheet>> Find();",
+        "TORP0292",
+        "Quantity"
+    )]
+    [Arguments("o.Priority", "public partial ValueTask<IList<int>?> Find();", "TORP0078", "")]
+    [Arguments("o.Priority", "public partial ValueTask Find();", "TORP0078", "")]
+    [Arguments(
+        "o.Total",
+        "public partial ValueTask<IList<decimal>> Find();",
+        "TORP0082",
+        "o.Total"
+    )]
+    public async Task ASelectThatDoesNotFitIsRefused(
+        string selected,
+        string declaration,
+        string id,
+        string located
+    )
+    {
+        var members = $"[Query(\"from o in Orders select {selected}\")] {declaration}";
+        var diagnostic = Refusal(members);
+
+        await Assert.That(diagnostic.Id).IsEqualTo(id);
+
+        if (located.Length > 0)
+        {
+            await Assert.That(TextQueryLocations.TextAt(diagnostic, members)).IsEqualTo(located);
+        }
+    }
+
+    [Test]
+    public async Task ASelectWithAnAssociationParameterIsTorp0077()
+    {
+        var diagnostic = Refusal(
+            "[Query(\"from o in Orders select o.Priority\")] public partial ValueTask<IList<int>> Find(Torpor.Sessions.Associations.Association<Order> lines);"
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0077");
+        await Assert.That(TextQueryLocations.MessageOf(diagnostic)).Contains("'select'");
+    }
+
+    private static string Implementation(string query, string declaration)
+    {
+        var (source, output) = ContextHarness.RunOrderRepository(
+            $"[Query(\"{query}\")] {declaration}",
+            Dtos
+        );
+
+        var errors = ContextHarness.ErrorsOf(output);
+
+        return errors.Length > 0
+            ? throw new System.InvalidOperationException($"{errors}\n{source}")
+            : ContextHarness.ImplementationOf(source, "Find");
+    }
+
+    private static Diagnostic Refusal(string members)
+    {
+        var (source, output) = ContextHarness.RunOrderRepository(members, Dtos);
+        var errors = ContextHarness.ErrorsOf(output);
+
+        return errors.Length > 0
+            ? throw new System.InvalidOperationException($"{errors}\n{source}")
+            : TextQueryLocations.Reported(members, Dtos).Single();
+    }
+}

@@ -1,11 +1,10 @@
 # ADR-0041: Projections in criteria and in `[Query]`
 
-- **Status:** Accepted (2026-12-22; owner accepted the recommended answers). Slices 1 to 4 are
+- **Status:** Accepted (2026-12-22; owner accepted the recommended answers). Slices 1 to 5 are
   built; see [As built](#as-built)
 - **Date:** 2026-12-22
 - **Issue:** #99
-- **Diagnostics:** TORP0290 to TORP0309 (reserved; TORP0290 to TORP0292 are assigned below, none is
-  in code)
+- **Diagnostics:** TORP0290 to TORP0309 (reserved; TORP0290 to TORP0292 are assigned below)
 - **Builds on:** [ADR-0006](0006-query-runtime-contract.md) (SQL AST, projections),
   [ADR-0011](0011-criteria-queries.md) (criteria), [ADR-0013](0013-multi-tenancy.md) (tenancy),
   [ADR-0015](0015-dto-projection-runtime-shape.md) (DTO reader),
@@ -381,7 +380,7 @@ projection; the NHibernate component row; how NHibernate treats a fetch or a loc
 
 ## As built
 
-Slices 1 to 4 (2026-12-23). The points below are **decided by the implementation, not confirmed by
+Slices 1 to 5 (2026-12-23). The points below are **decided by the implementation, not confirmed by
 the owner**; each takes the narrower public API.
 
 **Slice 1**
@@ -433,3 +432,21 @@ the owner**; each takes the narrower public API.
 - The internal materializer `ProjectionList<TResult>` is now `ProjectionRows<TResult>`.
 - A list's rows allocate what a hand-written reader of them allocates. An empty query of one column
   allocates about 120 B more than in slice 3 (the column arrays and the catalog references).
+
+**Slice 5**
+
+- The reading of `select` is `QuerySelection` in the query model; `SelectionBinder` checks it, and
+  the generated body is the criteria calls of Decision 1.
+- The written type of `new` is compared with the return type by name, simple or qualified, without
+  type arguments.
+- The two forms of `new` are not mixed: `new T(...) { ... }` is refused (TORP0092), as are an empty
+  `new T()`, named arguments, a call, arithmetic and a nested `new`.
+- An initializer names settable or `init` properties only. A constructor parameter without a
+  default is filled by position.
+- `new` of a mapped entity is TORP0292: `select o` reads entities.
+- A `ValueTask<T>` of one value selects through `OrNull`, so that no row is told apart from a value
+  type's default. It throws naming the method. A NULL in a column mapped NOT NULL reads there as
+  no row.
+- `select` of a component, a generated `xmin` or a `jsonb` document gets the message of a
+  comparison on it (TORP0082).
+

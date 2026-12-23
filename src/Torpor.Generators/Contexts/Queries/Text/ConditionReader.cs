@@ -189,7 +189,7 @@ internal sealed class ConditionReader(string variable)
     }
 
     /// <summary>The names of <c>a.b.c</c>; <see langword="null"/> for anything else.</summary>
-    private static List<QueryName>? NamesOf(ExpressionSyntax expression)
+    internal static List<QueryName>? NamesOf(ExpressionSyntax expression)
     {
         var names = new List<QueryName>();
 

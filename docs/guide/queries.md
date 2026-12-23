@@ -548,6 +548,28 @@ a column or a list. A criteria with a lock mode or a `Fetch` has no projection.
 A hand-written `IProjection<T>` is accepted by a criteria only if it declares `UsesColumnReaders`
 and reads each value through `ProjectionColumnReaders.TryGet`.
 
+### `select` in `[Query]`
+
+A `[Query]` selects its range variable, one member, or a `new` of members, and generates the
+criteria calls above ([ADR-0041](../adr/0041-projections-in-criteria.md), Decision 6):
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/QueryTexts/ErrandBoard.cs
+[Query("from e in Errands where ids.Contains(e.Id) orderby e.Code select e.Runner")]
+public partial ValueTask<IList<Guid?>> RunnersOf(Guid[] ids);
+
+[Query(
+    "from e in Errands where ids.Contains(e.Id) orderby e.Code select new ErrandCard(e.Code, e.Runner)"
+)]
+public partial ValueTask<IList<ErrandCard>> CardsOf(Guid[] ids);
+```
+
+`new T { Member = e.Member }` fills settable properties. A constructor takes its arguments by
+position. After a `select` of a member, `long` and `bool` are that value, not a count. `ValueTask<T?>`
+is null for no row and `ValueTask<T>` throws. The build refuses a column that may be null going
+into a member or type without `?` (TORP0290), another type (TORP0291) and a `new` that does not
+match (TORP0292). A query with a `select` takes no `Association` parameter.
+
 ## Fetch strategies
 
 A loaded entity holds the key of each reference and an unloaded list for each collection. Nothing
