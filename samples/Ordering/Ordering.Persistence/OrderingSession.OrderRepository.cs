@@ -8,6 +8,7 @@ using Ordering.Domain.Pricing;
 using Ordering.Persistence.Orders;
 using Torpor.Contexts;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Queries;
 using Torpor.Sessions.Queries.Criteria;
 
 namespace Ordering.Persistence;
@@ -17,9 +18,9 @@ public sealed partial class OrderingSession
     /// <summary>
     /// The orders. Its partial methods are queries the generator implements from their signatures:
     /// each parameter named after a mapped member is an equality filter, and the return type
-    /// decides the result. What needs more (a set of identifiers, an order, a page) is written by
-    /// hand over the generated columns, which is how this repository implements the domain's
-    /// <see cref="IDraftOrders"/>. It implements that port explicitly: its members read only
+    /// decides the result. What needs more (a set of identifiers, an order) is written as a query
+    /// over the mapped members or by hand over the generated columns. This repository implements
+    /// the domain's <see cref="IDraftOrders"/> both ways, and explicitly: its members read only
     /// drafts, which their names do not say beside the repository's own, so they are reached
     /// through the port.
     /// </summary>
@@ -61,8 +62,7 @@ public sealed partial class OrderingSession
 
         /// <summary>
         /// Lists the requested orders in a status, ordered by number. What a signature cannot say
-        /// (a set of identifiers, an order) is written as a query over the mapped members; a page
-        /// is not part of that language yet, so <see cref="IDraftOrders"/> stays criteria.
+        /// (a set of identifiers, an order) is written as a query over the mapped members.
         /// </summary>
         [Query(
             """
@@ -128,13 +128,25 @@ public sealed partial class OrderingSession
             int skip,
             int take,
             CancellationToken cancellationToken
-        ) =>
-            Drafts(ids)
-                .OrderBy(OrderColumns.Number)
-                .OrderBy(OrderColumns.Id.Desc())
-                .Skip(skip)
-                .Take(take)
-                .ListAsync(cancellationToken);
+        ) => PageOfDrafts(ids, Page.Of(skip, take), cancellationToken);
+
+        /// <summary>
+        /// The page of the requested drafts, ordered by number and identifier: a total order, so no
+        /// draft is repeated or left out from one page to the next.
+        /// </summary>
+        [Query(
+            """
+            from o in Orders
+            where ids.Contains(o.Id) && o.Status == OrderStatus.Draft
+            orderby o.Number, o.Id descending
+            select o
+            """
+        )]
+        private partial ValueTask<IList<Order>> PageOfDrafts(
+            OrderId[] ids,
+            Page page,
+            CancellationToken cancellationToken
+        );
 
         /// <summary>Counts the requested draft orders without paging or materialization.</summary>
         ValueTask<long> IDraftOrders.CountAsync(
