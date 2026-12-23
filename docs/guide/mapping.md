@@ -422,9 +422,10 @@ one statement per link that changed:
 - an add to a list that was never loaded inserts its link without loading it;
 - deleting an owner deletes all its links first, without loading them;
 - a link that another transaction removed fails the flush with `StaleObjectStateException`;
-- a list that holds one target twice, or a target deleted in the session, fails the flush;
-- the change of a loaded list of a versioned owner increments and checks its version, unless the
-  collection says `OptimisticLock(false)`;
+- a changed list that holds one target twice, or a target deleted in the session, fails the flush
+  (an unchanged list is not inspected, so deleting a target it holds is the foreign key's to refuse);
+- a change to the list of a loaded, versioned owner, loaded or not, increments and checks its
+  version, unless the collection says `OptimisticLock(false)`;
 - `Cascade.Persist` also saves new targets; without it, a new target is linked by its identifier,
   and the database refuses it through the foreign key if it has no row.
 

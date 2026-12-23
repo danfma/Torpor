@@ -23,21 +23,32 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
     private readonly ConditionalWeakTable<PersistentBag<TTarget>, JoinKeyState<TTargetId>> _states =
         new();
 
+    public override void EnsureFillable(PersistentBag<TTarget> bag, IList<TTarget> rows) =>
+        EnsureKeptAreAmong(bag, StateOf(bag), IdsOf(rows));
+
     public override void Filling(PersistentBag<TTarget> bag, IList<TTarget> rows)
     {
         var state = StateOf(bag);
         var loaded = IdsOf(rows);
 
+        EnsureKeptAreAmong(bag, state, loaded);
+        state.Snapshot = loaded;
+        state.PendingInsertIds = null;
+        state.UnwrittenIds?.ExceptWith(loaded);
+    }
+
+    private static void EnsureKeptAreAmong(
+        PersistentBag<TTarget> bag,
+        JoinKeyState<TTargetId> state,
+        HashSet<TTargetId> loaded
+    )
+    {
         if (state.PendingInsertIds is { } kept && !kept.IsSubsetOf(loaded))
         {
             throw new InvalidOperationException(
                 $"The collection '{bag.Loader.Collection}' of '{bag.Loader.OwnerType.FullName}' cannot be loaded: it holds a link to a target that was evicted before it was written, which loading would hide. Flush the session, or evict the owner, first."
             );
         }
-
-        state.Snapshot = loaded;
-        state.PendingInsertIds = null;
-        state.UnwrittenIds?.ExceptWith(loaded);
     }
 
     public override bool Holds(IList<TTarget> rows, TTarget member)
@@ -118,38 +129,17 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         var state = StateOf(bag);
         var current = new HashSet<TTargetId>();
 
-        if (FirstRepeated(bag, state, current, out _))
+        if (FirstRepeated(bag, state, current, out _) || IsReplaced(bag, state, ownerIsAdded))
         {
             return true;
         }
 
-        if (ownerIsAdded || !bag.IsInitialized)
-        {
-            return current.Count > 0;
-        }
+        var inserts = new List<TTargetId>();
+        var deletes = new List<TTargetId>();
 
-        if (state.Snapshot is not { } snapshot)
-        {
-            return true;
-        }
+        Diff(state, current, Compared(bag, state, ownerIsAdded), ownerIsAdded, inserts, deletes);
 
-        foreach (var id in current)
-        {
-            if (!snapshot.Contains(id) && state.UnwrittenIds?.Contains(id) != true)
-            {
-                return true;
-            }
-        }
-
-        foreach (var id in snapshot)
-        {
-            if (!current.Contains(id) && state.UnlinkedIds?.Contains(id) != true)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return inserts.Count > 0 || deletes.Count > 0;
     }
 
     public override void Collect(
@@ -172,48 +162,85 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
             );
         }
 
-        // A loaded list with no snapshot replaced the one the rows were read into: every link of
-        // the owner is deleted and the current ones inserted.
-        var replaced = !owner.IsAdded && bag.IsInitialized && state.Snapshot is null;
-        var snapshot = owner.IsAdded || replaced ? null : state.Snapshot;
-        var next = new HashSet<TTargetId>(snapshot ?? []);
+        // A change that undoes one made while the owner was read-only voids its mark, whether or not
+        // this flush succeeds: the row is absent, or present, as before.
+        state.UnwrittenIds?.IntersectWith(current);
+        state.UnlinkedIds?.ExceptWith(current);
+
+        var replaced = IsReplaced(bag, state, owner.IsAdded);
+        var snapshot = Compared(bag, state, owner.IsAdded);
+
+        Diff(state, current, snapshot, owner.IsAdded, state.Inserting, state.Deleting);
 
         if (replaced)
         {
             writes.DeleteByOwner(owner);
         }
 
+        for (var position = 0; position < state.Inserting.Count; position++)
+        {
+            writes.Insert(owner, state, position);
+        }
+
+        for (var position = 0; position < state.Deleting.Count; position++)
+        {
+            writes.Delete(owner, state, position);
+        }
+
+        var next = new HashSet<TTargetId>(snapshot ?? []);
+
+        next.UnionWith(state.Inserting);
+        next.ExceptWith(state.Deleting);
+        state.Next = next;
+    }
+
+    // A loaded list with no snapshot replaced the one the rows were read into: every link of the
+    // owner is deleted and the current ones inserted.
+    private static bool IsReplaced(
+        PersistentBag<TTarget> bag,
+        JoinKeyState<TTargetId> state,
+        bool ownerIsAdded
+    ) => !ownerIsAdded && bag.IsInitialized && state.Snapshot is null;
+
+    // The links the members are compared with; none for an added owner or a collection not loaded.
+    private static HashSet<TTargetId>? Compared(
+        PersistentBag<TTarget> bag,
+        JoinKeyState<TTargetId> state,
+        bool ownerIsAdded
+    ) => ownerIsAdded || !bag.IsInitialized ? null : state.Snapshot;
+
+    // What the bag holds against what its rows hold: the flush and the dry run both decide from it.
+    private static void Diff(
+        JoinKeyState<TTargetId> state,
+        HashSet<TTargetId> current,
+        HashSet<TTargetId>? snapshot,
+        bool ownerIsAdded,
+        List<TTargetId> inserts,
+        List<TTargetId> deletes
+    )
+    {
         foreach (var id in current)
         {
-            var linked = snapshot?.Contains(id) == true;
-            var unwritten = !owner.IsAdded && state.UnwrittenIds?.Contains(id) == true;
+            var unwritten = !ownerIsAdded && state.UnwrittenIds?.Contains(id) == true;
 
-            if (linked || unwritten)
+            if (!unwritten && snapshot?.Contains(id) != true)
             {
-                continue;
+                inserts.Add(id);
             }
-
-            next.Add(id);
-            state.Inserting.Add(id);
-            writes.Insert(owner, state, state.Inserting.Count - 1);
         }
 
-        if (bag.IsInitialized && snapshot is not null)
+        if (snapshot is null)
         {
-            foreach (var id in snapshot)
-            {
-                if (current.Contains(id) || state.UnlinkedIds?.Contains(id) == true)
-                {
-                    continue;
-                }
-
-                next.Remove(id);
-                state.Deleting.Add(id);
-                writes.Delete(owner, state, state.Deleting.Count - 1);
-            }
+            return;
         }
 
-        state.Next = next;
+        foreach (var id in snapshot)
+        {
+            if (!current.Contains(id) && state.UnlinkedIds?.Contains(id) != true)
+            {
+                deletes.Add(id);
+            }
+        }
     }
 
     private JoinKeyState<TTargetId> StateOf(PersistentBag<TTarget> bag) =>

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Torpor.Mapping;
-using Torpor.Sessions.Loading;
 
 namespace Torpor.Sessions.Collections;
 
@@ -23,8 +22,6 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
         _membershipChanged = false;
     }
-
-    public void CountRefusal() => HasWrites = true;
 
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
@@ -180,7 +177,7 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             return;
         }
 
-        var loader = (SessionJoinCollectionLoader<TTarget>)visit.Loaders.ManyToMany<TTarget>(index);
+        var loader = visit.Loaders.ManyToMany<TTarget>(index);
 
         var members = own ? bag!.Members : field;
         var tracker = trackers.ExistingMembersOf<TTarget>();
@@ -190,7 +187,7 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         {
             foreach (var member in members)
             {
-                if (tracker?.StandingOf(member) == EntityStanding.Removed && loader.IsOwning)
+                if (tracker?.StandingOf(member) == EntityStanding.Removed && loader.WritesJoin)
                 {
                     HasWrites = true;
 
@@ -210,7 +207,7 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             return;
         }
 
-        if (!loader.IsOwning)
+        if (!loader.WritesJoin)
         {
             return;
         }

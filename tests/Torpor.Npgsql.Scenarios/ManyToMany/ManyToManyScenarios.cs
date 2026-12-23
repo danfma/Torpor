@@ -38,6 +38,8 @@ public abstract partial class ManyToManyScenarios(ScenarioDatabase database)
         );
         CREATE TABLE IF NOT EXISTS m2m_assets (id uuid PRIMARY KEY, kind text NOT NULL);
         CREATE TABLE IF NOT EXISTS m2m_asset_tags (asset_id uuid NOT NULL, tag_id uuid NOT NULL);
+        CREATE TABLE IF NOT EXISTS m2m_playlists (id uuid PRIMARY KEY, version integer NOT NULL);
+        CREATE TABLE IF NOT EXISTS m2m_playlist_tags (playlist_id uuid NOT NULL, tag_id uuid NOT NULL);
         CREATE TABLE IF NOT EXISTS m2m_kits (id uuid PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS m2m_kit_laptops (kit_id uuid NOT NULL, laptop_id uuid NOT NULL);
         CREATE TABLE IF NOT EXISTS m2m_courses (id uuid PRIMARY KEY, title text NOT NULL);

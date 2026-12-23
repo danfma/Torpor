@@ -65,6 +65,12 @@ internal sealed class CollectionFetch<TChild> : FetchedAssociation
 
     public override void Fill()
     {
+        // Every bag is checked before the first takes its rows.
+        for (var i = 0; i < _owners.Count; i++)
+        {
+            BagOf(_owners[i]).EnsureFillable(_children[i]);
+        }
+
         for (var i = 0; i < _owners.Count; i++)
         {
             BagOf(_owners[i]).FillLoaded(_children[i]);

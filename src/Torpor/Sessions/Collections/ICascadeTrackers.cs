@@ -61,12 +61,12 @@ internal interface ICascadeTrackers
     /// <summary>Gets the join writes of the flush (ADR-0035), creating them on first use.</summary>
     JoinWriteSource Joins { get; }
 
-    /// <summary>Clears staged element collection write lists before a cascade round (ADR-0036).</summary>
+    /// <summary>Clears the staged writes of element collections and of join rows before a cascade round (ADR-0036, ADR-0035).</summary>
     void ResetElementWrites();
 
-    /// <summary>Settles touched element collection bags after a successful flush (ADR-0036).</summary>
+    /// <summary>Settles touched element collection bags and clears the join writes after a successful flush.</summary>
     void AcceptElementWrites();
 
-    /// <summary>Clears staged element collection write lists after a failed flush or clear (ADR-0036).</summary>
+    /// <summary>Clears the staged writes of element collections and of join rows after a failed flush or clear.</summary>
     void RejectElementWrites();
 }

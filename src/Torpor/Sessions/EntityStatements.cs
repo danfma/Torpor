@@ -439,8 +439,6 @@ internal sealed class EntityStatements
                 this
             );
 
-    // The many-to-many selections follow the one-to-many ones; a batch or a fetch reads each
-    // row's owner back from the join table's aliased columns.
     private static DiscriminatorFilter?[] FiltersOf(ReadOnlySpan<ChildSelection> collections)
     {
         var filters = new List<DiscriminatorFilter?>();
@@ -456,6 +454,8 @@ internal sealed class EntityStatements
         return [.. filters];
     }
 
+    // The many-to-many selections follow the one-to-many ones; a batch or a fetch reads each
+    // row's owner back from the join table's aliased columns.
     private static KeyColumns[] ReadKeysOf(ReadOnlySpan<ChildSelection> collections)
     {
         var keys = new List<KeyColumns>();

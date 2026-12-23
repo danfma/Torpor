@@ -29,13 +29,11 @@ internal sealed class SessionJoinCollectionLoader<TTarget>(
 
     internal override ICollectionScopeBinder? Scope => _scope;
 
-    internal bool IsOwning { get; } = !edge.IsInverse;
-
     internal override OwningJoin<TTarget>? CreatedJoin => _join;
 
-    internal override bool WritesJoin => IsOwning;
+    internal override bool WritesJoin { get; } = !edge.IsInverse;
 
     // Created on first use: the target's tracker may be this loader's own, for a self-reference.
     internal override OwningJoin<TTarget>? Join =>
-        IsOwning ? _join ??= _session.CreateJoin<TTarget>() : null;
+        WritesJoin ? _join ??= _session.CreateJoin<TTarget>() : null;
 }

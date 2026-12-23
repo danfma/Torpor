@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Torpor.Sessions.Joins;
 
 namespace Torpor.Sessions.Collections;
@@ -6,6 +7,12 @@ namespace Torpor.Sessions.Collections;
 internal sealed partial class PersistentBag<T>
     where T : class
 {
+    /// <summary>Gets whether links of evicted targets wait to be written, which a load may hide.</summary>
+    internal bool HasKeptLinks => _loader.CreatedJoin?.HasKept(this) == true;
+
+    /// <summary>Throws what taking these rows would throw, before any bag of a fetch takes its own.</summary>
+    internal void EnsureFillable(IList<T> rows) => _loader.CreatedJoin?.EnsureFillable(this, rows);
+
     // Every queued link was written, so only what was added while read-only stays queued.
     private void KeepUnlinkedQueued(OwningJoin<T> join)
     {

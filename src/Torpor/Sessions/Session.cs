@@ -205,7 +205,20 @@ internal sealed class Session
         where TEntity : class => TrackerOfTracked(entity).IsReadOnly(entity);
 
     public void SetReadOnly<TEntity>(TEntity entity, bool readOnly)
-        where TEntity : class => TrackerOfTracked(entity).SetReadOnly(entity, readOnly);
+        where TEntity : class
+    {
+        var tracker = TrackerOfTracked(entity);
+
+        // Links are written from the session's lists, which no tracker sees (ADR-0035).
+        if (_trackers.IsWritingLinksOf(entity))
+        {
+            throw new InvalidOperationException(
+                $"Cannot change the read-only mode of this '{typeof(TEntity).FullName}' while a flush is writing its links."
+            );
+        }
+
+        tracker.SetReadOnly(entity, readOnly);
+    }
 
     /// <summary>
     /// The tracker of an instance whose mode is read or set: the session must be usable and the type

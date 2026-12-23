@@ -65,6 +65,41 @@ public sealed class M2mKit
     public IList<M2mLaptop> Laptops => _laptops;
 }
 
+/// <summary>A versioned owner that saves its new tags and keeps its version when they change.</summary>
+public sealed class M2mPlaylist
+{
+    private readonly Guid _id;
+    private int _version;
+    private IList<M2mTag> _tags = [];
+
+    private M2mPlaylist() { }
+
+    public M2mPlaylist(Guid id) => _id = id;
+
+    public Guid Id => _id;
+
+    public int Version => _version;
+
+    public IList<M2mTag> Tags => _tags;
+}
+
+internal sealed class M2mPlaylistMapping : ClassMapping<M2mPlaylist>
+{
+    public M2mPlaylistMapping()
+    {
+        Table("m2m_playlists");
+        Id<Guid>("_id").Column("id");
+        Version<int>("_version").Column("version");
+
+        ManyToMany<M2mTag>("_tags")
+            .Table("m2m_playlist_tags")
+            .Key("playlist_id")
+            .ManyToMany("tag_id")
+            .Cascade(Cascade.Persist)
+            .OptimisticLock(false);
+    }
+}
+
 internal sealed class M2mPersonMapping : ClassMapping<M2mPerson>
 {
     public M2mPersonMapping()

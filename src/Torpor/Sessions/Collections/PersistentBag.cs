@@ -372,6 +372,11 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
         if (_loader.Join is { } owning)
         {
+            if (_items is null)
+            {
+                _queued?.MarkBaseline(_loader);
+            }
+
             owning.Rebaselined(this);
 
             return;

@@ -91,8 +91,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         var index = IndexOfTracked(entity);
         var state = _entries.StateAt(index);
 
-        // A loaded owner whose guard or staged element writes the flush is writing (ADR-0024, ADR-0036)
-        // is being written too, so Delete and Insert for its bags cannot drift apart mid-flush.
+        // A loaded owner whose guard or element writes the flush is writing (ADR-0024, ADR-0036) is
+        // being written too, so the writes of its bags cannot drift apart mid-flush.
         if (
             state is EntryState.Inserting or EntryState.Updating or EntryState.Deleting
             || _guards.IsWriting(index)

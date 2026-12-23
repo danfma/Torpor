@@ -28,6 +28,12 @@ public sealed class M2mTag
 
     private M2mTag() { }
 
+    public M2mTag(Guid id, string title)
+    {
+        _id = id;
+        _title = title;
+    }
+
     public Guid Id => _id;
 
     public string Title

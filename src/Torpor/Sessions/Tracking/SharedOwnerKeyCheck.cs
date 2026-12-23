@@ -22,7 +22,6 @@ namespace Torpor.Sessions.Tracking;
 /// </remarks>
 internal sealed class SharedOwnerKeyCheck : IParameterBinder
 {
-    private readonly OwnerKeyEdge? _edge;
     private readonly int[] _positions;
     private readonly KeptValue?[] _kept;
 
@@ -35,7 +34,6 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
     /// <param name="edge">The edge; its <see cref="OwnerKeyEdge.SharedOrdinals"/> are not <see langword="null"/>.</param>
     public SharedOwnerKeyCheck(OwnerKeyEdge edge)
     {
-        _edge = edge;
         _positions = edge.SharedInsertParameters
             ?? throw new ArgumentException("The edge shares no column.", nameof(edge));
         _kept = new KeptValue?[_positions.Length];
@@ -68,18 +66,19 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
         return this;
     }
 
-    /// <summary>Marks the end of the child's columns: the owner's key is bound next, leaf by leaf.</summary>
-    public void BeginOwnerKey() => _leaf = 0;
+    /// <summary>Marks the end of the kept columns: the key compared with them is bound next, leaf by leaf.</summary>
+    public void BeginCompared() => _leaf = 0;
 
     /// <summary>Gets whether every shared leaf of the owner's key held the child's value.</summary>
     public bool Matches => _mismatch < 0;
 
     /// <summary>The refusal of a child whose shared column holds another value than its owner's key; built only on a mismatch.</summary>
+    /// <param name="edge">The edge the check was created for.</param>
     /// <param name="child">The child's description, for the message.</param>
     /// <returns>The exception to throw.</returns>
-    public InvalidOperationException Refusal(string child) =>
+    public InvalidOperationException Refusal(OwnerKeyEdge edge, string child) =>
         new(
-            $"{child} is in the collection {_edge!.Owner}.{_edge.Collection}, whose key is written in the columns {_edge.Columns}, but the child holds {_kept[_mismatch]?.Describe() ?? "NULL"} in its column '{_edge.Columns[_mismatch]}' and its owner's key holds another value there. A column the child shares with its owner's key holds one value (ADR-0026): add the child to an owner of its own key."
+            $"{child} is in the collection {edge.Owner}.{edge.Collection}, whose key is written in the columns {edge.Columns}, but the child holds {_kept[_mismatch]?.Describe() ?? "NULL"} in its column '{edge.Columns[_mismatch]}' and its owner's key holds another value there. A column the child shares with its owner's key holds one value (ADR-0026): add the child to an owner of its own key."
         );
 
     /// <inheritdoc />

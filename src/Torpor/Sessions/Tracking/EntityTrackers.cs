@@ -290,6 +290,9 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         }
     }
 
+    /// <summary>Tells whether the flush under way writes join rows of an owner (ADR-0035).</summary>
+    public bool IsWritingLinksOf(object owner) => _flushOrder.Joins?.IsWriting(owner) == true;
+
     public void ResetElementWrites()
     {
         _flushOrder.Joins?.Clear();

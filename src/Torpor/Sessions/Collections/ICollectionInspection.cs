@@ -13,7 +13,4 @@ internal interface ICollectionInspection : ICollectionVisitor
     /// </summary>
     /// <param name="ownerIsVersioned">Whether the owner's entity type has a version.</param>
     void CountOwnerVersionWrite(bool ownerIsVersioned);
-
-    /// <summary>Records a collection the flush would refuse, which counts as a pending write (ADR-0025, item 6).</summary>
-    void CountRefusal();
 }

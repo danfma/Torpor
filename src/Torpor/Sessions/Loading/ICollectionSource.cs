@@ -32,11 +32,11 @@ internal interface ICollectionSource : ICollectionFetchSource
     IOwnerLinks<TChild> OwnerLinksOf<TChild>()
         where TChild : class;
 
-    /// <summary>Throws what a load would throw first: a session that cannot be used, or a statement that is reading.</summary>
     /// <summary>Creates the join rows of an owning many-to-many edge that targets <typeparamref name="TChild"/>.</summary>
     OwningJoin<TChild> CreateJoin<TChild>()
         where TChild : class;
 
+    /// <summary>Throws what a load would throw first: a session that cannot be used, or a statement that is reading.</summary>
     void ThrowIfCannotLoad();
 
     /// <summary>

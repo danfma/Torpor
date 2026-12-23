@@ -21,6 +21,12 @@ internal abstract class OwningJoin<TTarget>
     /// </exception>
     public abstract void Filling(PersistentBag<TTarget> bag, IList<TTarget> rows);
 
+    /// <summary>Throws what <see cref="Filling"/> would throw, and changes nothing.</summary>
+    /// <exception cref="System.InvalidOperationException">
+    /// A link added before its target was evicted is not among the rows.
+    /// </exception>
+    public abstract void EnsureFillable(PersistentBag<TTarget> bag, IList<TTarget> rows);
+
     /// <summary>Tells whether the rows hold a member by its identifier.</summary>
     public abstract bool Holds(IList<TTarget> rows, TTarget member);
 

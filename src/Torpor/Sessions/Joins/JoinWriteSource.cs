@@ -28,6 +28,23 @@ internal sealed class JoinWriteSource : WriteSource
     public void Insert(in JoinOwner owner, IJoinKeys keys, int position) =>
         _pairInserts.Add(new JoinWrite(owner, keys, position));
 
+    /// <summary>Tells whether the flush holds a write of the links of one owner.</summary>
+    public bool IsWriting(object owner) =>
+        Holds(_ownerDeletes, owner) || Holds(_pairDeletes, owner) || Holds(_pairInserts, owner);
+
+    private static bool Holds(List<JoinWrite> list, object owner)
+    {
+        foreach (var write in list)
+        {
+            if (ReferenceEquals(write.Owner.Host.EntityAt(write.Owner.EntryIndex), owner))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public void Clear()
     {
         _ownerDeletes.Clear();
@@ -141,7 +158,7 @@ internal sealed class JoinWriteSource : WriteSource
         var sink = new ParameterSink(parameters, check ?? binder);
 
         item.Owner.Host.OwnerKey.BindForInsert(entity, sink);
-        check?.BeginOwnerKey();
+        check?.BeginCompared();
 
         if (kind == WriteKind.JoinDelete)
         {

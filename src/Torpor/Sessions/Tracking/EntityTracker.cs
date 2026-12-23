@@ -1910,12 +1910,13 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         var checkedSink = new ParameterSink(parameters, check);
         var checkedStatement = writer.Insert(entity, checkedSink);
 
-        check.BeginOwnerKey();
+        check.BeginCompared();
         BindOwnerKey(index, edge, checkedSink);
 
         if (!check.Matches)
         {
             throw check.Refusal(
+                edge,
                 $"'{entity.GetType().Name}' with identifier '{_entries.IdAt(index)}'"
             );
         }
