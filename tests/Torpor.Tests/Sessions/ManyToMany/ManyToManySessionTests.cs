@@ -3,6 +3,7 @@ using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Collections;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
 using Torpor.Tests.Conversion.Fakes;
@@ -256,7 +257,7 @@ public sealed class ManyToManySessionTests
         await Assert
             .That(() => session.Flush())
             .Throws<NotSupportedException>()
-            .WithMessageContaining(Refusal);
+            .WithMessageContaining("cannot be deleted");
 
         await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
     }
@@ -268,7 +269,11 @@ public sealed class ManyToManySessionTests
 
         session.Delete(new Article(9));
 
-        await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
+        await Assert
+            .That(() => session.Flush())
+            .Throws<NotSupportedException>()
+            .WithMessageContaining("cannot be deleted");
+
         await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
     }
 
@@ -282,6 +287,52 @@ public sealed class ManyToManySessionTests
 
         await Assert.That(driver.NonQueryCalls).IsEqualTo(1);
     }
+
+    [Test]
+    public async Task EvictingAnEntityWithAReplacedCollectionPasses()
+    {
+        using var session = Open(out _);
+
+        var article = session.Get<Article, int>(1)!;
+
+        article.Replace([new Label(2)]);
+
+        await Assert.That(() => session.Evict(article)).ThrowsNothing();
+    }
+
+    [Test]
+    public async Task MakingAnEntityWithAReplacedCollectionWritableAgainPasses()
+    {
+        using var session = Open(out _);
+
+        var article = session.Get<Article, int>(1)!;
+
+        session.SetReadOnly(article, true);
+        article.Replace([new Label(2)]);
+
+        await Assert.That(() => session.SetReadOnly(article, false)).ThrowsNothing();
+    }
+
+    [Test]
+    public async Task DeletingAPendingInsertWithAReplacedCollectionPasses()
+    {
+        using var session = Open(out var driver);
+        var article = new Article(5);
+
+        article.Replace([]);
+        session.Add(article);
+        article.Replace([new Label(2)]);
+
+        await Assert.That(() => session.Delete(article)).ThrowsNothing();
+
+        session.Flush();
+
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DetachingElementBagsDecidesNoJoinRow() =>
+        await Assert.That(ElementBagDetacher.Instance.DecidesWrites).IsFalse();
 
     [Test]
     public async Task AStatelessReadRefusesTheCollectionToo()

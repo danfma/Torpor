@@ -61,9 +61,6 @@ internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap
             + ")";
     }
 
-    private static string Columns(Pipeline.EquatableArray<string> columns) =>
-        $"{TorporRuntime.KeyColumns}.Of({string.Join(", ", columns.Select(GeneratedSyntax.Literal))})";
-
     // No loader yet: nothing loads a many-to-many collection.
     public void WriteLoaderLookup(CodeWriter code) { }
 
@@ -101,4 +98,7 @@ internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap
             $"public static extern ref {CollectionFieldType.Qualified}<{Target}> {collection.Name}({owner.EntityType} entity);"
         );
     }
+
+    private static string Columns(Pipeline.EquatableArray<string> columns) =>
+        $"{TorporRuntime.KeyColumns}.Of({string.Join(", ", columns.Select(GeneratedSyntax.Literal))})";
 }

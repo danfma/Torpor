@@ -526,15 +526,6 @@ public sealed partial class CollectionEdgesTests
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
         where TEntity : class, new()
     {
-        public static void FillTenant(TEntity entity, Guid tenant) { }
-
-        public static void EnsureTenant(
-            TEntity entity,
-            Guid tenant,
-            TenantAssignment assignment,
-            string operation
-        ) { }
-
         public static System.Collections.Generic.IReadOnlyList<ColumnDefinition> ColumnDefinitions =>
             Graph<TEntity>.Definitions;
 
@@ -548,6 +539,15 @@ public sealed partial class CollectionEdgesTests
                 Graph<TEntity>.Tenant is null ? null : typeof(Guid),
                 Graph<TEntity>.VersionGenerated
             );
+
+        public static void FillTenant(TEntity entity, Guid tenant) { }
+
+        public static void EnsureTenant(
+            TEntity entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;

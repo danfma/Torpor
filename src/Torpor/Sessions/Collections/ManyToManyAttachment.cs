@@ -95,12 +95,17 @@ public static class ManyToManyAttachment
             return;
         }
 
-        var refused =
-            cascade.Mode == CascadeMode.Removed
-                ? owning
-                : field is null || !IsOwnList(field, entity);
+        if (cascade.Mode == CascadeMode.Removed)
+        {
+            if (owning)
+            {
+                throw ManyToManyNotSupported.OfDelete(entity.GetType(), collection);
+            }
 
-        if (refused)
+            return;
+        }
+
+        if (field is null || !IsOwnList(field, entity))
         {
             throw ManyToManyNotSupported.Of(entity.GetType(), collection);
         }

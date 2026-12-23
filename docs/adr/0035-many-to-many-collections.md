@@ -876,6 +876,9 @@ runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
 **Built: Slice 1.** Slices 2 to 5 are not built, apart from what `#161` merged ahead of them (the
 join SQL AST, the `ISqlDialect` overloads and the join metadata).
 
+Schema validation does not look at join tables until Slice 4: `ValidateSchemaAsync` reports nothing
+about a join table that is missing or has other columns.
+
 Until Slices 2 and 3 land, a mapped many-to-many collection is checked and described, and a session
 refuses whatever would have to load or write its join table with `NotSupportedException`:
 

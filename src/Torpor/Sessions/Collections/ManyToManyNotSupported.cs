@@ -14,4 +14,11 @@ internal static class ManyToManyNotSupported
                 + "this version of Torpor maps it but does not yet load or write its join table (ADR-0035). "
                 + "Until it does, map the join table as an entity of its own."
         );
+
+    public static NotSupportedException OfDelete(Type owner, string collection) =>
+        new(
+            $"'{owner.FullName}' cannot be deleted: it owns the many-to-many collection '{collection}', "
+                + "and this version of Torpor does not yet load or write its join table (ADR-0035), "
+                + "so its join rows would stay. Until it does, map the join table as an entity of its own."
+        );
 }

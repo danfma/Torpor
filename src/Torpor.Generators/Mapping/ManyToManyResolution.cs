@@ -87,9 +87,6 @@ internal sealed class ManyToManyResolution
         while (RejectDependentsOnce()) { }
     }
 
-    public static string Quoted(IEnumerable<ManyToManyMap> collections) =>
-        string.Join(", ", collections.Select(collection => $"'{collection.FieldName}'"));
-
     public void Replace(int index, ManyToManyMap collection)
     {
         var map = _maps[index];
@@ -153,4 +150,7 @@ internal sealed class ManyToManyResolution
                     : result with { Map = map }
             )
         );
+
+    public static string Quoted(IEnumerable<ManyToManyMap> collections) =>
+        string.Join(", ", collections.Select(collection => $"'{collection.FieldName}'"));
 }

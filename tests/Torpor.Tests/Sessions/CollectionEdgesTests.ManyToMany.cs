@@ -188,9 +188,11 @@ public sealed partial class CollectionEdgesTests
     public async Task AnInverseMayNameTheTenantColumnOfTheOwningSide()
     {
         Graph<Band>.Associations = Joined(Owns<Band, Fiddler>("lineup", "band_id", "fiddler_id"));
+
         Graph<Fiddler>.Associations = Joined(
             InvertsWithTenant<Fiddler, Band>("lineup", "fiddler_id", "band_id", "tenant_id")
         );
+
         Tenanted<Band>("tenant_id");
         Tenanted<Fiddler>("member_tenant");
 
@@ -201,9 +203,11 @@ public sealed partial class CollectionEdgesTests
     public async Task AnInverseThatNamesAnotherTenantColumnFails()
     {
         Graph<Choir>.Associations = Joined(Owns<Choir, Singer>("voices", "choir_id", "singer_id"));
+
         Graph<Singer>.Associations = Joined(
             InvertsWithTenant<Singer, Choir>("voices", "singer_id", "choir_id", "member_tenant")
         );
+
         Tenanted<Choir>("tenant_id");
         Tenanted<Singer>("member_tenant");
 

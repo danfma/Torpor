@@ -44,4 +44,18 @@ public sealed class ManyToManyEdgeTests
             KeyColumns.Of("label_id"),
             cascade: cascade
         );
+
+    [Test]
+    [Arguments("Keys repeat. (Parameter 'keys')", "Keys repeat")]
+    [Arguments("Keys repeat. Arg_ParamName_Name, keys", "Keys repeat. Arg_ParamName_Name, keys")]
+    public async Task TheReasonOfACatalogErrorDropsOnlyTheParameterSuffix(
+        string message,
+        string reason
+    ) =>
+        await Assert.That(ManyToManyEdges.ReasonOf(new WordedException(message))).IsEqualTo(reason);
+
+    private sealed class WordedException(string message) : ArgumentException("", "keys")
+    {
+        public override string Message => message;
+    }
 }
