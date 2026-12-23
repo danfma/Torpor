@@ -60,9 +60,13 @@ internal sealed class QueryBinding(SourceTextMap map)
         Refuse(finding);
     }
 
-    /// <summary>Stops with no finding: the declaration the query needs has its own.</summary>
+    /// <summary>
+    /// Notes a call that may mean a refused declaration and that binding goes on with, as an
+    /// accepted declaration takes it too.
+    /// </summary>
     public void MarkAsCallingARefusedDeclaration() => MayCallARefusedDeclaration = true;
 
+    /// <summary>Stops with no finding: the declaration the query needs has its own.</summary>
     public void StopForARefusedDeclaration()
     {
         MarkAsCallingARefusedDeclaration();

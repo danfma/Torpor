@@ -65,6 +65,8 @@ internal static class PageRules
                 $"parameter '{page.Name}' is a Page, and a query that returns one entity has no page; remove it, or return ValueTask<IList<{read.Name}>>",
             _ when page.IsNullable =>
                 $"parameter '{page.Name}' is a nullable Page, and a query applies the page it is given; declare it without '?', or declare a second method without it",
+            _ when page.IsOptional =>
+                $"parameter '{page.Name}' is an optional Page, and the default value of a Page is no page, so a call that omits it throws; remove the default, or declare a second method without it",
             _ => null,
         };
     }

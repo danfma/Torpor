@@ -149,8 +149,9 @@ internal static class UnsupportedConstructs
         call.Expression is MemberAccessExpressionSyntax access ? access.Name : call.Expression;
 
     /// <summary>
-    /// The advice for a call. A rewrite is offered only where it means the same: <c>==</c> for an
-    /// <c>Equals</c> of one argument, <c>values.Contains</c> for the static form of <c>Contains</c>.
+    /// The advice for a call: <c>==</c> for an <c>Equals</c> of one argument, <c>values.Contains</c>
+    /// for the static form of <c>Contains</c>, and <c>trim</c> for <c>Trim</c>. The last does not
+    /// mean the same, since SQL's removes spaces only, and the advice says so.
     /// </summary>
     private static string InsteadOf(InvocationExpressionSyntax call, string variable)
     {
@@ -176,7 +177,7 @@ internal static class UnsupportedConstructs
 
         if (method == "Trim" && arguments.Count == 0 && Reads(access!.Expression, variable))
         {
-            return $"write 'trim({access.Expression})'";
+            return $"write 'trim({access.Expression})', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space";
         }
 
         return Reads(call, variable)

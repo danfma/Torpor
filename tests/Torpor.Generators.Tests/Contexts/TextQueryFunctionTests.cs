@@ -116,6 +116,18 @@ public sealed class TextQueryFunctionTests
     }
 
     [Test]
+    [Arguments("(o.Notes).ToLower() == p", "o.Notes.ToLower() == p")]
+    [Arguments("((o.Notes)).ToUpper() == p", "o.Notes.ToUpper() == p")]
+    [Arguments("(o.Notes).StartsWith(p)", "o.Notes.StartsWith(p)")]
+    [Arguments("(o.Notes).Contains(p)", "o.Notes.Contains(p)")]
+    [Arguments("((o.Notes ?? p)).EndsWith(p)", "(o.Notes ?? p).EndsWith(p)")]
+    [Arguments("(o.Notes.ToLower()).StartsWith(p)", "o.Notes.ToLower().StartsWith(p)")]
+    public async Task AReceiverInParenthesesIsTheReceiver(string written, string plain)
+    {
+        await Assert.That(WhereOf(written, "string p")).IsEqualTo(WhereOf(plain, "string p"));
+    }
+
+    [Test]
     [Arguments("!o.Notes.StartsWith(p)")]
     [Arguments("lower(o.Notes) != p")]
     [Arguments("!like(o.Notes, p)")]

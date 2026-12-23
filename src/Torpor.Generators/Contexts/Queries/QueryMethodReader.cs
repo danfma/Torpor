@@ -78,7 +78,8 @@ internal static class QueryMethodReader
             ElementOf(parameter.Type),
             FetchedBy(parameter.Type),
             TypeDisplay.Qualified(Unwrapped(parameter.Type).Row.WithNullableAnnotation(default))
-                == ContextNames.Page
+                == ContextNames.Page,
+            parameter.IsOptional
         );
     }
 

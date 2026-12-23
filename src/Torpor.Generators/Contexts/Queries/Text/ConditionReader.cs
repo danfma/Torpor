@@ -315,18 +315,22 @@ internal sealed class ConditionReader(string variable)
         );
     }
 
-    /// <summary>A member, or a call that gives a value; <c>(o.Notes)</c> and <c>o.Notes!</c> are neither.</summary>
-    private static bool IsTranslatedReceiver(ExpressionSyntax receiver) =>
-        receiver
-            is InvocationExpressionSyntax
-                or ParenthesizedExpressionSyntax
-                {
-                    Expression: BinaryExpressionSyntax
-                    {
-                        RawKind: (int)SyntaxKind.CoalesceExpression
-                    }
-                }
-        || NamesOf(receiver) is not null;
+    /// <summary>
+    /// A member, a call that gives a value or a <c>??</c>, in any number of parentheses;
+    /// <c>o.Notes!</c> is none of them.
+    /// </summary>
+    private static bool IsTranslatedReceiver(ExpressionSyntax receiver)
+    {
+        while (receiver is ParenthesizedExpressionSyntax parenthesized)
+        {
+            receiver = parenthesized.Expression;
+        }
+
+        return receiver
+                is InvocationExpressionSyntax
+                    or BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression }
+            || NamesOf(receiver) is not null;
+    }
 
     /// <summary>The names of <c>a.b.c</c>; <see langword="null"/> for anything else.</summary>
     private static List<QueryName>? NamesOf(ExpressionSyntax expression)

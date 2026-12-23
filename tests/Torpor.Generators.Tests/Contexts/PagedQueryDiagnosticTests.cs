@@ -57,6 +57,21 @@ public sealed class PagedQueryDiagnosticTests
         );
     }
 
+    /// <summary>The default of a page is no page, so a call that omits it could only throw.</summary>
+    [Test]
+    [Arguments("", "Page page = default")]
+    [Arguments(Query, "Page page = default")]
+    [Arguments("", "Page page = new()")]
+    [Arguments(Query, "Page page = default(Page)")]
+    [Arguments("", "[System.Runtime.InteropServices.Optional] Page page")]
+    public async Task AnOptionalPageIsRefused(string attribute, string parameter)
+    {
+        await AssertRefused(
+            $"{attribute}public partial ValueTask<IList<Order>> Find({parameter.Replace("Page page", Page + " page").Replace("(Page)", $"({Page})")});",
+            "parameter 'page' is an optional Page, and the default value of a Page is no page, so a call that omits it throws; remove the default, or declare a second method without it"
+        );
+    }
+
     /// <summary><c>[Sql]</c> writes its own paging, and the message says how.</summary>
     [Test]
     [Arguments("ValueTask<IList<Order>>")]

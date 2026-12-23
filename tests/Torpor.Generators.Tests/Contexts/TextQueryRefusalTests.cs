@@ -61,7 +61,7 @@ public sealed class TextQueryRefusalTests
     [Arguments(
         "from o in Orders where o.Notes.Trim() == null select o",
         "Trim",
-        "'o.Notes.Trim()' is not supported yet; write 'trim(o.Notes)'"
+        "'o.Notes.Trim()' is not supported yet; write 'trim(o.Notes)', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space"
     )]
     [Arguments(
         "from o in Orders where o.Notes.Contains(prefix, comparison) select o",
@@ -169,11 +169,6 @@ public sealed class TextQueryRefusalTests
         "'false' as a condition is not supported yet; compare it, as in 'o.Member == value'"
     )]
     [Arguments(
-        "from o in Orders where (o.Notes).Contains(prefix) select o",
-        "Contains",
-        "'(o.Notes).Contains(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
-    )]
-    [Arguments(
         "from o in Orders where o.Notes!.Contains(prefix) select o",
         "Contains",
         "'o.Notes!.Contains(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
@@ -221,7 +216,7 @@ public sealed class TextQueryRefusalTests
     [Arguments(
         "from o in Orders where o.Notes.Length == null select o",
         "o.Notes.Length",
-        "'o.Notes.Length', which reads inside 'o.Notes', is not supported yet; write 'length(o.Notes)'"
+        "'o.Notes.Length', which reads inside 'o.Notes', is not supported yet; write 'length(o.Notes)', which counts a character outside the Basic Multilingual Plane, such as an emoji, as one, while C# Length counts two"
     )]
     public async Task AnUnsupportedConstructIsTorp0092OnItsTokenAndSaysWhatToWrite(
         string query,

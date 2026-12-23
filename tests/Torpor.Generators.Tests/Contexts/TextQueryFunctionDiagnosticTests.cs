@@ -289,6 +289,33 @@ public sealed class TextQueryFunctionDiagnosticTests
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0095");
     }
 
+    /// <summary>
+    /// The binder stops at the first mistake that stops it. One ahead of the refused call is
+    /// reported with the declaration; one behind it is not reached.
+    /// </summary>
+    [Test]
+    [Arguments("o.Missing == p && bad(o.Notes) == p", "TORP0085 TORP0095")]
+    [Arguments("bad(o.Notes) == p && o.Missing == p", "TORP0095")]
+    public async Task AMistakeAheadOfTheRefusedCallIsReportedToo(string condition, string ids)
+    {
+        var diagnostics = ContextHarness.Reported(
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(
+                $"[Query(\"from o in Orders where {condition} select o\")] public partial ValueTask<IList<Order>> Find(string p);"
+            ),
+            ContextSources.PersistenceFile(
+                """
+                [SqlFunction("bad", typeof(object))]
+                public sealed partial class TradingSession;
+                """
+            )
+        );
+
+        await Assert
+            .That(string.Join(" ", diagnostics.Select(found => found.Id).Order()))
+            .IsEqualTo(ids);
+    }
+
     /// <summary>A call the accepted signature cannot take may be meant for the refused one.</summary>
     [Test]
     [Arguments(

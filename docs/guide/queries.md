@@ -328,6 +328,11 @@ private partial ValueTask<IList<Customer>> NamedInLowerCase(
 );
 ```
 
+- The database runs the function, so its rules apply, not C#'s. `trim` removes spaces only, not
+  tabs or line breaks as `Trim()` does. `length` counts a character outside the Basic Multilingual
+  Plane, such as an emoji, once, where `Length` counts two. `lower` and `upper`, `ToLower()` and
+  `ToUpper()` included, follow the database's locale and not the current culture: with
+  `en_US.utf8`, `upper('ß')` is `'ẞ'`, where C# keeps `'ß'`.
 - `StartsWith`, `EndsWith` and `Contains` take their argument literally. In `like` the pattern is
   SQL's: `%` and `_` are wildcards.
 - A function is compared with a parameter or a literal of its result's type, not with a member or
@@ -402,10 +407,10 @@ ValueTask<IList<Order>> IDraftOrders.ListAsync(
   `Skip` and `Take`: the same SQL and parameters. Neither number may be negative
   (`ArgumentOutOfRangeException`), and `Page.Of(0, 0)` is an empty page.
 - `default(Page)` is not a page: the call throws `InvalidOperationException` before a statement is
-  sent. So an optional parameter `Page page = default` does not mean "every row"; declare a second
-  method without the page.
+  sent. So a parameter cannot be optional: `Page page = default` does not mean "every row", and the
+  build refuses it (TORP0077). Declare a second method without the page.
 - The parameter is recognized by its type, under any name. A method takes at most one, not
-  nullable. A count, an exists or a one-entity result refuses it (TORP0077).
+  nullable and not optional. A count, an exists or a one-entity result refuses it (TORP0077).
 - **Order the rows.** Without an `orderby` that tells every row apart, PostgreSQL may repeat or
   leave out rows from one page to the next, and nothing warns. A signature query has no order, so
   page a `[Query]` that ends its `orderby` with a unique member, as the identifier above.

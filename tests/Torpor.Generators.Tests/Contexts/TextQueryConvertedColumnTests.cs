@@ -52,6 +52,21 @@ public sealed class TextQueryConvertedColumnTests
             .Contains("stored through a converter");
     }
 
+    /// <summary>length() would be refused as well, so it is not what to write.</summary>
+    [Test]
+    public async Task TheLengthOfAConvertedColumnIsNotSuggestedAsAFunction()
+    {
+        var (run, _) = Find("o.Notes.Length == null");
+
+        var errors = run.Diagnostics.Where(found => found.Severity == DiagnosticSeverity.Error);
+
+        await Assert
+            .That(errors.Single().GetMessage(CultureInfo.InvariantCulture))
+            .Contains(
+                "'o.Notes.Length', which reads inside 'o.Notes', is not supported yet; compare the member itself, or read inside it in [Sql]"
+            );
+    }
+
     /// <summary>coalesce binds what meets its result as the column binds its values.</summary>
     [Test]
     [Arguments("(o.Notes ?? p) == p")]
