@@ -300,4 +300,21 @@ public interface ISqlDialect
     /// </param>
     /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
     void Write(Conjunction expression, SqlTextWriter writer);
+
+    /// <summary>Writes a call of a function (ADR-0023, Decision 9).</summary>
+    /// <remarks>
+    /// A built-in is rendered from the dialect's own table. One the dialect has no rendering for is
+    /// refused with <see cref="System.NotSupportedException"/>, never written by its name. A
+    /// declared function is written by its name, with its arguments in order.
+    /// </remarks>
+    /// <param name="expression">The call.</param>
+    /// <param name="writer">
+    /// The writer that collects the text. Its <see cref="SqlTextWriter.Dialect"/> must be this
+    /// dialect or a decorator of it: children are dispatched to the writer's dialect, so a writer of
+    /// another dialect would mix two dialects in one statement. To render a node with any writer,
+    /// call the node's <c>Accept</c>.
+    /// </param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
+    /// <exception cref="System.NotSupportedException">The dialect has no rendering for the built-in.</exception>
+    void Write(FunctionCall expression, SqlTextWriter writer);
 }

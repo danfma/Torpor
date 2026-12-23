@@ -321,6 +321,15 @@ public sealed partial class PostgreSqlDialect
     }
 
     /// <inheritdoc />
+    public void Write(FunctionCall expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        PostgreSqlFunctions.Write(expression, writer);
+    }
+
+    /// <inheritdoc />
     public void Write(Like expression, SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(expression);

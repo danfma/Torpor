@@ -8,6 +8,7 @@
   - `ISqlDialect` stays a public extension point, with public AST nodes and double dispatch
     (Decision 1).
 - **Date:** 2026-12-04
+- **Note** ([ADR-0023](0023-session-context-and-repositories.md), Decision 9, 2026-12-23): the syntax tree has one more public node, `FunctionCall`, and `ISqlDialect` one more required overload.
 - **Amended by [ADR-0018](0018-supplied-connection.md) (2026-12-08):** Decisions 9, 10 and 11: a transaction the
   application supplied is the session's user transaction, so a failure inside it discards the session
   instead of marking it rollback-only, and the connection is no longer always owned by the session.

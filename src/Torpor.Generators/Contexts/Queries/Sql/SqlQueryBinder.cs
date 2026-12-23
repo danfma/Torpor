@@ -52,16 +52,9 @@ internal sealed class SqlQueryBinder
 
         var values = method.Parameters.Where(parameter => !parameter.IsControl).ToList();
 
-        refusals.AddRange(
-            method
-                .Parameters.Where(parameter => parameter.Fetched is not null)
-                .Select(parameter =>
-                    DeclarationRules.NotAQuery(
-                        method,
-                        $"parameter '{parameter.Name}' is an association, which [Sql] does not fetch; fetch it in a signature or [Query] query"
-                    )
-                )
-        );
+        refusals.AddRange(FetchRules.SqlRefusalsOf(method));
+
+        refusals.AddRange(PageRules.SqlRefusalsOf(method));
 
         var result = ResultOf(method, source, refusals, warnings);
 
