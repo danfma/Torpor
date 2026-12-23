@@ -151,6 +151,8 @@ commit "feat!: footer as a list item (#31)"
 commit "feat!: indented fence (#32)"
 commit "feat!: example after the paragraph (#33)"
 commit "revert: drop the footer (#34)"
+commit "feat!: comments in the section (#35)"
+commit "feat!: tabs (#36)"
 commit "feat!: paragraph after a colon (#24)"
 commit "chore: footer only
 
@@ -288,7 +290,26 @@ Get\<T\> and https://npmjs.com/package/@types/node
 BODY
 printf '**Breaking:** use New.\n---\n\n```cs\nExample();\n```\n\nNot the example.\n' | body 33
 
+body 35 <<'BODY'
+## Breaking
+Before <!-- inline hidden --> after.
+<!--
+several hidden lines
+-->
+The parser now rejects <!-- in text.
+
+Call Migrate() first, see <https://example.com/a>.
+BODY
+printf '## Breaking\n-\t```cs\n\tvar x;\n\t```\n- next <b>\n\n## Verification\ntab secret\n' | body 36
+
 notes 0.2.0-alpha.1
+line "a comment inside a line is dropped" "  Before  after."
+lacks "a comment over several lines is dropped" "several hidden lines"
+has "an unclosed comment is text" "rejects &lt;!-- in text."
+has "nothing after it is lost" "Call Migrate() first"
+has "an autolink keeps its form" "see https://example.com/a."
+has "text after a tab fence is escaped" "next &lt;b>"
+lacks "a tab fence leaks no later section" "tab secret"
 line "a fence on a list marker keeps its code verbatim" '  List<int> x;'
 has "text after such a fence is escaped" "next &lt;b>"
 has "an unclosed fence ends with its list item" "after the unclosed fence &lt;i>"

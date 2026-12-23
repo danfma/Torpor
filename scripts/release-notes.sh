@@ -110,7 +110,8 @@ migration() {
     fi
   fi
 
-  text="$(awk -v mode=extract -f "$root/scripts/lib/release-notes.awk" "$work/body-$number")"
+  text="$(awk -v mode=extract -f "$root/scripts/lib/release-notes.awk" \
+    "$work/body-$number" "$work/body-$number")"
 
   if [ -z "$text" ]; then
     warn "PR #$number has no breaking section (## Breaking): the notes do not say how to migrate"

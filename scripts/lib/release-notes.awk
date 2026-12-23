@@ -8,7 +8,8 @@
 # Code fences are rewritten by this file, at the left margin and always closed, and any other line
 # that would open one is defused: what is treated as code here is code in the output. Everywhere
 # else HTML comments are dropped, "<" is escaped and "@name" mentions nobody, so that nothing can
-# hide or restyle what follows it. A backtick without a partner on its line may open a code span
+# hide or restyle what follows it. In mode=extract the body is named twice: the first reading finds
+# where the last comment can close, so that a "<!--" with no "-->" after it is only text. A backtick without a partner on its line may open a code span
 # that ends on a later one, so the rest of that paragraph is escaped whole.
 
 # The line without HTML comments and with "<" escaped, both outside code spans.
@@ -29,6 +30,9 @@ function safe(text,    out, ticks, rest, end, at) {
       # Already escaped by the author: a backslash before the entity would show the entity.
       out = out "&lt;"
       text = substr(text, 3)
+    } else if (match(text, /^<https?:\/\/[^ \t<>`]*>/)) {
+      out = out substr(text, 2, RLENGTH - 2)
+      text = substr(text, RLENGTH + 1)
     } else if (match(text, /^https?:\/\/[^ \t<>`)]*/)) {
       # An "@" in a URL mentions nobody, and anything inserted there would break the link.
       out = out substr(text, 1, RLENGTH)
@@ -53,7 +57,7 @@ function safe(text,    out, ticks, rest, end, at) {
       }
 
       text = rest
-    } else if (index(text, "<!--") == 1 && !unpaired) {
+    } else if (index(text, "<!--") == 1 && !unpaired && (FNR < last_close || index(text, "-->"))) {
       comment = 1
       text = substr(text, 5)
     } else if (text ~ /^@[A-Za-z0-9]/ && out !~ /[A-Za-z0-9]$/) {
@@ -88,6 +92,15 @@ function defused(text,    start, run, rest_of_run) {
   }
 
   return substr(text, 1, start - 1) "\\" run
+}
+
+# Tabs as the spaces up to the next column of four, so that indentation can be measured.
+function untabbed(text,    at) {
+  while ((at = index(text, "\t"))) {
+    text = substr(text, 1, at - 1) substr("    ", (at - 1) % 4 + 1) substr(text, at + 1)
+  }
+
+  return text
 }
 
 # Where a run of exactly as many backticks as `ticks` starts, or 0.
@@ -150,6 +163,14 @@ function is_item(text) {
   return text ~ /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/
 }
 
+mode == "extract" && NR == FNR {
+  if (index($0, "-->")) {
+    last_close = FNR
+  }
+
+  next
+}
+
 mode == "escape" {
   unpaired = 0
   print defused(safe($0))
@@ -158,6 +179,7 @@ mode == "escape" {
 
 {
   sub(/\r$/, "")
+  $0 = untabbed($0)
   is_fence = 0
   opens_fence = 0
 

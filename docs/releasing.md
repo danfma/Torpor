@@ -119,7 +119,7 @@ titles.
   the run summary, because what it undid may still be listed.
 - **Migration:** under each breaking change comes the breaking section of its PR body: a
   `## Breaking` or `## Breaking Change` section, or a paragraph or list item that starts with
-  `**Breaking:**` or `BREAKING CHANGE:`. The section takes everything up to the next heading; a
+  `**Breaking:**` or `BREAKING CHANGE:`. The section takes everything up to the next `#` heading (underlined headings do not end it); a
   paragraph takes only itself and the code block or, after a final `:`, the list that follows. Only
   fenced code (not indented) is kept as code. A breaking PR without one is listed with a warning in the run summary.
 - **Range:** a pre-release starts at the last `v*` tag, a stable release at the last stable tag (the
