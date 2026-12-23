@@ -100,10 +100,15 @@ public sealed partial class ElementCollectionSessionTests
 
         session.Add(new Widget("a", "first"));
         session.Flush();
-        session.Add(new Ticket(1, "late") { Tags = ["alpha"] });
+        var owner = new Ticket(1, "late") { Tags = ["alpha"] };
+
+        session.Add(owner);
         driver.FailsExecuteAfter = 0;
 
         await Assert.That(() => session.Flush()).Throws<InvalidOperationException>();
+
+        // Refused if the failed flush left the owner's element rows recorded as being written.
+        await Assert.That(() => session.SetReadOnly(owner, false)).ThrowsNothing();
 
         driver.FailsExecuteAfter = -1;
         driver.BatchSizes.Clear();

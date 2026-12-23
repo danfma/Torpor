@@ -36,7 +36,7 @@ public sealed class FlushOrderWriteKindsTests
 
         var order = Order(
             new CountingTracker("plain", asked),
-            new CountingTracker("owner", asked, WriteKindSet.ElementRows)
+            new CountingTracker("owner", asked, writesElementRows: true)
         );
 
         _ = PendingWriteCursor.WithoutGuards(order).Next();
@@ -66,7 +66,7 @@ public sealed class FlushOrderWriteKindsTests
             .That(FlushOrder.WalkOf(order.PossibleWrites))
             .DoesNotContain(WriteKind.ElementInsert);
 
-        order.Place(new CountingTracker("owner", asked, WriteKindSet.ElementRows));
+        order.Place(new CountingTracker("owner", asked, writesElementRows: true));
         asked.Clear();
         _ = PendingWriteCursor.WithoutGuards(order).Next();
 
@@ -78,7 +78,7 @@ public sealed class FlushOrderWriteKindsTests
     {
         var asked = new List<string>();
         var order = new FlushOrder();
-        var owner = new CountingTracker("owner", asked, WriteKindSet.ElementRows);
+        var owner = new CountingTracker("owner", asked, writesElementRows: true);
 
         order.Place(new CountingTracker("plain", asked, onFirstAsk: () => order.Place(owner)));
 
@@ -110,6 +110,21 @@ public sealed class FlushOrderWriteKindsTests
 
         // The walks are indexed by one bit per value, so the values have no gap.
         await Assert.That((int)Enum.GetValues<WriteKind>().Max()).IsEqualTo(FlushOrder.KindCount);
+    }
+
+    [Test]
+    public async Task TheSetsOfPossibleWritesCoverEveryKindInOrder()
+    {
+        var walked = FlushOrder.WalkOf(
+            WriteKindSet.EntityRows | WriteKindSet.ElementRows | WriteKindSet.JoinRows
+        );
+
+        await Assert
+            .That(walked)
+            .IsEquivalentTo(
+                Enumerable.Range(0, FlushOrder.KindCount).Select(FlushOrder.KindAt),
+                CollectionOrdering.Matching
+            );
     }
 
     [Test]
@@ -150,17 +165,19 @@ public sealed class FlushOrderWriteKindsTests
     private sealed class CountingTracker(
         string name,
         List<string> asked,
-        WriteKindSet extraWrites = default,
+        bool writesElementRows = false,
         bool ownsCollections = false,
         Action? onFirstAsk = null
     ) : EntityTracker(0)
     {
         private Action? _onFirstAsk = onFirstAsk;
 
-        public override bool HasCollections =>
-            ownsCollections || extraWrites.Overlaps(WriteKindSet.ElementRows);
+        public override bool HasCollections => ownsCollections || writesElementRows;
 
-        public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows | extraWrites;
+        public override WriteKindSet PossibleWrites =>
+            writesElementRows
+                ? WriteKindSet.EntityRows | WriteKindSet.ElementRows
+                : WriteKindSet.EntityRows;
 
         public override PendingWrite NextWrite(WriteKind kind, int start)
         {

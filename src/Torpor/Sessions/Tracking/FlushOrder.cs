@@ -86,12 +86,15 @@ internal sealed class FlushOrder
     /// <summary>
     /// Gets the step a flush starts at when the cascade pass found no guard due, which skips the
     /// guard phase (ADR-0024): the guards are step 0 of <see cref="KindAt"/> and this is the step after
-    /// them, a constant a unit test keeps in step with the kinds. It holds for every
-    /// <see cref="WalkOf"/> too, because each set has the guards.
+    /// them, a constant a unit test keeps in step with the kinds. It holds for the
+    /// <see cref="WalkOf"/> of <see cref="PossibleWrites"/> too, because that set always has the guards.
     /// </summary>
     public const int StepAfterGuards = 1;
 
-    /// <summary>Gets the number of write kinds there are to walk.</summary>
+    /// <summary>
+    /// Gets the number of write kinds there are. A flush walks <see cref="WalkOf"/>, which can leave
+    /// some out; this and <see cref="KindAt"/> give the whole order.
+    /// </summary>
     public static int KindCount => Kinds.Length;
 
     /// <summary>Places a tracker after every tracker of the same or a lower rank.</summary>
@@ -155,11 +158,14 @@ internal sealed class FlushOrder
     /// <returns>The join writes.</returns>
     public JoinWriteSource EnsureJoins() => Joins ??= new JoinWriteSource();
 
-    /// <summary>Gets the write kind of a step of the flush.</summary>
+    /// <summary>
+    /// Gets the write kind at a step of the whole order. A flush walks <see cref="WalkOf"/>, which can
+    /// leave some out; <see cref="KindCount"/> and this give them all.
+    /// </summary>
     /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
     /// <returns>
-    /// The write kind: owner guards first (ADR-0024), then inserts, updates, the writes of join and
-    /// element rows, and deletes.
+    /// The write kind: owner guards first (ADR-0024), then inserts, updates, the writes of join rows
+    /// (ADR-0035) and element rows (ADR-0036), and deletes.
     /// </returns>
     public static WriteKind KindAt(int step) => Kinds[step];
 

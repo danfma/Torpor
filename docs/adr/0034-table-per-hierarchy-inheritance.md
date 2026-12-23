@@ -988,10 +988,12 @@ is spare.
   The gate of zero regression on flat entities stays open. It was measured, and no regression was
   traced to this ADR's code, but a clean flush of flat entities is 24% slower because of #159 of
   [ADR-0036](0036-element-collections.md): 74.9 ns at #158, the commit before it, and 91.3 ns at
-  #159, with the cause inside it not proven yet. Every other row was within 3%; 16 of those 18 were
-  slower, by 0.19% to 2.59%, which this measurement cannot tell from noise, so these differences are
-  not settled. A fix of the clean flush follows
-  ([#93](https://github.com/danfma/Torpor/issues/93)), and then a longer comparison.**
+  #159. Every other row was within 3%; 16 of those 18 were slower, by 0.19% to 2.59%, which this
+  measurement cannot tell from noise, so these differences are not settled. The cause of the clean
+  flush was found and fixed ([#93](https://github.com/danfma/Torpor/issues/93),
+  [benchmark 0024](../benchmarks/0024-clean-flush-write-kinds.md)): types without
+  collections are back to about 1 ns of before, and a type that owns a collection keeps about 8%.
+  The gate still waits for the longer comparison.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`
