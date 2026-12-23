@@ -1,5 +1,4 @@
 using Torpor.Sessions.Associations;
-using Torpor.Sessions.Collections;
 using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Loading;
@@ -23,7 +22,7 @@ internal sealed class AssociationFetch<TEntity>(AssociationLoadScope scope, Read
     public FetchedAssociation ManyToMany<TTarget>(
         ManyToManyAssociation<TEntity, TTarget> association
     )
-        where TTarget : class => throw ManyToManyNotSupported.Of(typeof(TEntity), association.Name);
+        where TTarget : class => scope.Loaders.FetchManyToMany<TTarget>(association.Index, mode);
 
     public FetchedAssociation ElementCollection<TElement>(
         ElementCollectionAssociation<TEntity, TElement> association

@@ -12,6 +12,8 @@ internal sealed class StoppingCollectionVisitor(bool stopsAfterFirst = true) : I
 {
     public bool DecidesWrites => false;
 
+    public bool Detaches => false;
+
     public int Owners { get; private set; }
 
     public bool IsComplete => stopsAfterFirst && Owners != 0;

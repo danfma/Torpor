@@ -76,6 +76,36 @@ public sealed class ManyToManyGeneratorTests
     }
 
     [Test]
+    public async Task RunWithTwoCollectionsNumbersEachLoaderAndCheck()
+    {
+        var (run, output) = Run(
+            Mappings(
+                Tags
+                    + """
+                    ManyToMany<Tag>("_more").Table("course_more").Key("course_id").ManyToMany("tag_id");
+                    """
+            )
+        );
+
+        await Assert.That(Errors(run, output)).IsEmpty();
+
+        var course = Generated(run, "CourseMapping.g.cs");
+
+        await Assert
+            .That(course)
+            .Contains("var join0 = loaders.ManyToMany<global::Sample.Tag>(0);");
+
+        await Assert
+            .That(course)
+            .Contains("var join1 = loaders.ManyToMany<global::Sample.Tag>(1);");
+
+        await Assert.That(course).Contains("entity, join0, \"_tags\", origin);");
+        await Assert.That(course).Contains("entity, join1, \"_more\", origin);");
+        await Assert.That(course).Contains("in cascade, entity, 0, \"_tags\", owning: true);");
+        await Assert.That(course).Contains("in cascade, entity, 1, \"_more\", owning: true);");
+    }
+
+    [Test]
     public async Task RunWithModifiersEmitsThemOnTheEdge()
     {
         var (run, output) = Run(

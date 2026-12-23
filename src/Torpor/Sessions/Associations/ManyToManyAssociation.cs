@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using Torpor.Sql;
@@ -8,7 +9,10 @@ namespace Torpor.Sessions.Associations;
 /// <summary>A many-to-many collection of <typeparamref name="TOwner"/> with members of <typeparamref name="TTarget"/> (ADR-0035).</summary>
 /// <typeparam name="TOwner">The entity that has the collection.</typeparam>
 /// <typeparam name="TTarget">The member entity.</typeparam>
-/// <remarks>Loading one is not supported yet: every operation given this descriptor to load throws <see cref="NotSupportedException"/>.</remarks>
+/// <remarks>
+/// <c>Fetch</c>, <c>Get</c> and <c>Initialize</c> load it. This version does not yet write its join
+/// table, so the loaded list is read-only.
+/// </remarks>
 public sealed class ManyToManyAssociation<TOwner, TTarget> : Association<TOwner>
     where TOwner : class
     where TTarget : class
@@ -40,6 +44,12 @@ public sealed class ManyToManyAssociation<TOwner, TTarget> : Association<TOwner>
 
     internal override TResult Accept<TResult>(IAssociationVisitor<TOwner, TResult> visitor) =>
         visitor.ManyToMany(this);
+
+    internal IEnumerable<TTarget> CollectionOf(TOwner entity, EntityAssociations associations) =>
+        (IEnumerable<TTarget>?)associations.ManyToMany[Index].Field.Read(entity)
+        ?? throw new InvalidOperationException(
+            $"The association '{Name}' of entity '{typeof(TOwner).FullName}' has a null collection field: give the association its collection before initializing it."
+        );
 
     /// <summary>
     /// Creates the descriptor for generated code; not an application extension point. It is public

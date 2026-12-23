@@ -14,11 +14,12 @@ namespace Torpor.Sessions.Loading;
 /// fetches, which may have only one owner; lazy batches always have candidates.
 /// </remarks>
 /// <param name="Select">The select by an array of owner keys.</param>
-/// <param name="ForeignKey">The child's columns that hold the owner's key, read back from every row.</param>
+/// <param name="ForeignKey">The columns of the select that hold the owner's key, read back from every row.</param>
 /// <param name="OwnerKey">The owner's key, as its persistence binds it.</param>
 /// <param name="Touched">The owner whose collection was read.</param>
 /// <param name="Candidates">The other owners, verified by the scan.</param>
 /// <param name="ScalarSelect">The scalar select for a fetch with one owner.</param>
+/// <param name="Scope">What binds the select's parameters after the key; <see langword="null"/> for the child's own.</param>
 /// <param name="AllowDatabaseTypes">Whether the owner's composite key has any database-typed leaf (such as a native enum).</param>
 internal readonly record struct CollectionBatchRequest(
     string Select,
@@ -27,7 +28,8 @@ internal readonly record struct CollectionBatchRequest(
     object Touched,
     List<object> Candidates,
     string? ScalarSelect = null,
-    bool AllowDatabaseTypes = false
+    bool AllowDatabaseTypes = false,
+    ICollectionScopeBinder? Scope = null
 )
 {
     internal bool UsesArray => Candidates.Count > 0;

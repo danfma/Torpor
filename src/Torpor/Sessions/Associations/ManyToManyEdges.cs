@@ -106,22 +106,10 @@ internal static class ManyToManyEdges
             }
         }
 
-        // A shared column's types are compared only when both sides describe their columns.
-        var described = owner.ColumnDefinitions.Count > 0 && target.ColumnDefinitions.Count > 0;
-
         try
         {
             // The join statements' own metadata checks key counts, duplicates, shared types and tenancy.
-            _ = new JoinTable(
-                edge.JoinTable,
-                owner.Shape,
-                target.Shape,
-                edge.OwnerKey,
-                edge.TargetKey,
-                edge.TenantColumn,
-                described ? owner.ColumnDefinitions : null,
-                described ? target.ColumnDefinitions : null
-            );
+            _ = JoinOf(owner, edge, target, edge.TenantColumn);
         }
         catch (ArgumentException exception)
         {
@@ -129,41 +117,124 @@ internal static class ManyToManyEdges
         }
     }
 
-    private static void VerifyInverse(EntityModel owner, ManyToManyEdge edge, EntityModel target)
+    /// <summary>
+    /// Gets what the statements of an entity's many-to-many collections are rendered from, in
+    /// declaration order; <see cref="Verify"/> has passed, so every target and owning side exists.
+    /// </summary>
+    public static ChildSelection[] Selections(
+        EntityModel owner,
+        Dictionary<Type, EntityModel> byType
+    )
+    {
+        var edges = owner.Associations.ManyToMany;
+
+        if (edges.IsEmpty)
+        {
+            return [];
+        }
+
+        var selections = new ChildSelection[edges.Length];
+
+        for (var index = 0; index < edges.Length; index++)
+        {
+            var edge = edges[index];
+            var target = byType[edge.Target];
+            var tenantColumn = edge.TenantColumn ?? InheritedTenantColumn(owner, edge, target);
+
+            selections[index] = new ChildSelection(
+                target.Shape,
+                edge.TargetKey,
+                Join: JoinOf(owner, edge, target, tenantColumn)
+            );
+        }
+
+        return selections;
+    }
+
+    // An inverse side that names no tenant column reads the one of the side that owns the table.
+    private static string? InheritedTenantColumn(
+        EntityModel owner,
+        ManyToManyEdge edge,
+        EntityModel target
+    )
+    {
+        if (!edge.IsInverse)
+        {
+            return null;
+        }
+
+        return OwningSideOf(owner, edge, target) is { } owning
+            ? TenantColumnOf(owning, target)
+            : null;
+    }
+
+    private static ManyToManyEdge? OwningSideOf(
+        EntityModel owner,
+        ManyToManyEdge inverse,
+        EntityModel target
+    )
     {
         foreach (var owning in target.Associations.ManyToMany)
         {
             if (
-                owning.IsInverse
-                || owning.Collection != edge.InverseField
-                || owning.Target != owner.EntityType
+                !owning.IsInverse
+                && owning.Collection == inverse.InverseField
+                && owning.Target == owner.EntityType
             )
             {
-                continue;
+                return owning;
             }
-
-            if (
-                owning.JoinTable != edge.JoinTable
-                || !owning.OwnerKey.Equals(edge.TargetKey)
-                || !owning.TargetKey.Equals(edge.OwnerKey)
-                || (edge.TenantColumn is { } declared && declared != TenantColumnOf(owning, target))
-            )
-            {
-                throw Fail(
-                    owner,
-                    edge,
-                    $"its join table, key columns or tenant column differ from those of '{edge.InverseField}' of '{target.EntityName}'"
-                );
-            }
-
-            return;
         }
 
-        throw Fail(
-            owner,
-            edge,
-            $"'{target.EntityName}' has no owning many-to-many collection '{edge.InverseField}' of '{owner.EntityName}'"
+        return null;
+    }
+
+    private static JoinTable JoinOf(
+        EntityModel owner,
+        ManyToManyEdge edge,
+        EntityModel target,
+        string? tenantColumn
+    )
+    {
+        // A shared column's types are compared only when both sides describe their columns.
+        var described = owner.ColumnDefinitions.Count > 0 && target.ColumnDefinitions.Count > 0;
+
+        return new JoinTable(
+            edge.JoinTable,
+            owner.Shape,
+            target.Shape,
+            edge.OwnerKey,
+            edge.TargetKey,
+            tenantColumn,
+            described ? owner.ColumnDefinitions : null,
+            described ? target.ColumnDefinitions : null
         );
+    }
+
+    private static void VerifyInverse(EntityModel owner, ManyToManyEdge edge, EntityModel target)
+    {
+        if (OwningSideOf(owner, edge, target) is not { } owning)
+        {
+            throw Fail(
+                owner,
+                edge,
+                $"'{target.EntityName}' has no owning many-to-many collection '{edge.InverseField}' of '{owner.EntityName}'"
+            );
+        }
+
+        if (
+            owning.JoinTable != edge.JoinTable
+            || !owning.OwnerKey.Equals(edge.TargetKey)
+            || !owning.TargetKey.Equals(edge.OwnerKey)
+            || (edge.TenantColumn is { } declared && declared != TenantColumnOf(owning, target))
+        )
+        {
+            throw Fail(
+                owner,
+                edge,
+                $"its join table, key columns or tenant column differ from those of '{edge.InverseField}' of '{target.EntityName}'"
+            );
+        }
     }
 
     /// <summary>The message without the parameter name .NET appends, which means nothing to a mapping.</summary>

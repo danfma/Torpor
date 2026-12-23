@@ -16,79 +16,12 @@ using TUnit.Assertions.Enums;
 namespace Torpor.Tests.Sessions.ManyToMany;
 
 /// <summary>
-/// Until Torpor loads and writes join tables (ADR-0035, Slices 2 and 3), a session refuses whatever
-/// would need either, instead of showing an empty collection or dropping a change.
+/// Until Torpor writes join tables (ADR-0035, Slice 3), a session refuses whatever would need one
+/// written, instead of dropping a change.
 /// </summary>
 public sealed class ManyToManySessionTests
 {
-    private const string Refusal = "does not yet load or write its join table";
-
-    [Test]
-    public async Task ReadingALoadedCollectionThrowsOnEitherSide()
-    {
-        using var session = Open(out _);
-
-        var article = session.Get<Article, int>(1)!;
-        var label = session.Get<Label, int>(1)!;
-
-        await Assert
-            .That(() => article.Labels.Count)
-            .Throws<NotSupportedException>()
-            .WithMessageContaining("_labels");
-
-        await Assert.That(() => label.Articles.ToList()).Throws<NotSupportedException>();
-        await Assert.That(() => article.Labels.Add(new Label(2))).Throws<NotSupportedException>();
-        await Assert.That(LazyCollections.IsInitialized(article.Labels)).IsFalse();
-    }
-
-    [Test]
-    public async Task InitializingALoadedCollectionThrows()
-    {
-        using var session = Open(out _);
-
-        var article = session.Get<Article, int>(1)!;
-
-        await Assert
-            .That(() => session.Initialize(article.Labels))
-            .Throws<NotSupportedException>()
-            .WithMessageContaining(Refusal);
-
-        await Assert
-            .That(() => session.Initialize(article, ArticleAssociations.Labels))
-            .Throws<NotSupportedException>()
-            .WithMessageContaining(Refusal);
-    }
-
-    [Test]
-    public async Task InitializingALoadedCollectionAsynchronouslyThrows()
-    {
-        using var session = Open(out _);
-
-        var article = session.Get<Article, int>(1)!;
-
-        await Assert
-            .That(async () => await session.InitializeAsync(article.Labels))
-            .Throws<NotSupportedException>();
-
-        await Assert
-            .That(async () => await session.InitializeAsync(article, ArticleAssociations.Labels))
-            .Throws<NotSupportedException>();
-    }
-
-    [Test]
-    public async Task AStatelessFetchThrowsBeforeAnyStatement()
-    {
-        var factory = CreateFactory(out var driver);
-
-        using var session = factory.OpenStatelessSession();
-
-        await Assert
-            .That(() => session.Query<Article>().Fetch(ArticleAssociations.Labels).List())
-            .Throws<NotSupportedException>()
-            .WithMessageContaining(Refusal);
-
-        await Assert.That(driver.ReaderCalls).IsEqualTo(0);
-    }
+    private const string Refusal = "does not yet write its join table";
 
     [Test]
     public async Task AListMovedFromAnotherEntityFailsTheFlush()
@@ -176,19 +109,6 @@ public sealed class ManyToManySessionTests
     }
 
     [Test]
-    public async Task FetchingTheAssociationThrowsBeforeAnyStatement()
-    {
-        using var session = Open(out var driver);
-
-        await Assert
-            .That(() => session.Query<Article>().Fetch(ArticleAssociations.Labels).List())
-            .Throws<NotSupportedException>()
-            .WithMessageContaining(Refusal);
-
-        await Assert.That(driver.ReaderCalls).IsEqualTo(0);
-    }
-
-    [Test]
     public async Task AFlushWithAnUntouchedCollectionSendsNothing()
     {
         using var session = Open(out var driver);
@@ -268,6 +188,7 @@ public sealed class ManyToManySessionTests
             article.Labels,
             in visit,
             article,
+            0,
             "_labels",
             owning: true
         );
@@ -284,6 +205,7 @@ public sealed class ManyToManySessionTests
 
         await Assert.That(() => article.Labels.Add(new Label(2))).Throws<NotSupportedException>();
         await Assert.That(session.IsDirty()).IsFalse();
+        await Assert.That(LazyCollections.IsInitialized(article.Labels)).IsFalse();
     }
 
     [Test]
@@ -420,18 +342,6 @@ public sealed class ManyToManySessionTests
     [Test]
     public async Task DetachingElementBagsDecidesNoJoinRow() =>
         await Assert.That(ElementBagDetacher.Instance.DecidesWrites).IsFalse();
-
-    [Test]
-    public async Task AStatelessReadRefusesTheCollectionToo()
-    {
-        var factory = CreateFactory(out _);
-
-        using var session = factory.OpenStatelessSession();
-
-        var article = session.Get<Article, int>(1)!;
-
-        await Assert.That(() => article.Labels.Count).Throws<NotSupportedException>();
-    }
 
     [Test]
     public async Task AReplacedCollectionOfAReadOnlyEntityFailsTheFlushAndIsDirty()

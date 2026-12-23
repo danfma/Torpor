@@ -5,8 +5,8 @@ using static Torpor.Generators.Mapping.GeneratedCodeNames;
 namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>
-/// A <c>ManyToMany</c> member (ADR-0035): its edge, and the calls that keep its field from being
-/// loaded or changed until Torpor loads and writes join tables.
+/// A <c>ManyToMany</c> member (ADR-0035): its edge, its loader, and the calls that keep its field
+/// from being changed until Torpor writes join tables.
 /// </summary>
 internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap owner)
     : ICollectionWriter
@@ -61,8 +61,10 @@ internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap
             + ")";
     }
 
-    // No loader yet: nothing loads a many-to-many collection.
-    public void WriteLoaderLookup(CodeWriter code) { }
+    private string LoaderName => $"join{Index}";
+
+    public void WriteLoaderLookup(CodeWriter code) =>
+        code.Line($"var {LoaderName} = loaders.ManyToMany<{Target}>({Index});");
 
     public void WriteAdoptionCheck(CodeWriter code) =>
         code.Line(
@@ -71,13 +73,14 @@ internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap
 
     public void WriteLoaderAttachment(CodeWriter code) =>
         code.Line(
-            $"{TorporRuntime.ManyToManyAttachment}.Attach(ref {Accessor}(entity), {Named}, origin);"
+            $"{TorporRuntime.ManyToManyAttachment}.Attach(ref {Accessor}(entity), entity, {LoaderName}, "
+                + $"{GeneratedSyntax.Literal(collection.FieldName)}, origin);"
         );
 
     public void WriteCascade(CodeWriter code) =>
         code.Line(
-            $"{TorporRuntime.ManyToManyAttachment}.EnsureUnchanged({Accessor}(entity), in cascade, {Named}, "
-                + $"owning: {(collection.IsInverse ? "false" : "true")});"
+            $"{TorporRuntime.ManyToManyAttachment}.EnsureUnchanged({Accessor}(entity), in cascade, entity, {Index}, "
+                + $"{GeneratedSyntax.Literal(collection.FieldName)}, owning: {(collection.IsInverse ? "false" : "true")});"
         );
 
     public void WriteVerification(CodeWriter code)

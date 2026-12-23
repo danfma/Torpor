@@ -269,6 +269,8 @@ public sealed class TenantMembershipTests
             where TChild : class => (CollectionLoader<TChild>)(object)loader;
 
         public bool Holds(int index, object loader) => false;
+
+        public bool HoldsManyToMany(int index, object loader) => false;
     }
 
     private sealed class Loaders(Cascade cascade) : ICollectionLoaders
@@ -277,6 +279,8 @@ public sealed class TenantMembershipTests
             where TChild : class => new UnreadLoader<TChild>(cascade);
 
         public bool Holds(int index, object loader) => false;
+
+        public bool HoldsManyToMany(int index, object loader) => false;
     }
 
     private sealed class UnreadLoader<TChild>(Cascade cascade)

@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Mapping;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Tracking;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Loading;
 
@@ -18,35 +20,55 @@ namespace Torpor.Sessions.Loading;
 /// read-only, and refuses every mutating member with <see cref="NotSupportedException"/>.
 /// </summary>
 /// <typeparam name="TChild">The member entity.</typeparam>
-internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
+internal class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
     where TChild : class
 {
-    // Keep (_associations, _support, _index) instead of storing OneToManyEdge or unpacking its
+    // Keep (_associations, _support, _slot) instead of storing OneToManyEdge or unpacking its
     // fields: OneToManyEdge is a readonly record struct, so keeping it or its unpacked fields would
     // grow this loader (one per collection edge read, per session) past 64 B and raise the
     // stateless list allocation pins.
     private readonly EntityAssociations _associations;
     private readonly CollectionSupport _support;
-    private readonly int _index;
+    private readonly int _slot;
 
     public StatelessCollectionLoader(
         Type ownerType,
         EntityAssociations associations,
         CollectionSupport support,
-        int index
+        int slot
     )
-        : base(
+        : this(
             ownerType,
-            associations.OneToMany[index].Collection,
-            associations.OneToMany[index].Cascade,
-            associations.OneToMany[index].OptimisticLock,
-            readOnly: true
-        )
+            associations,
+            support,
+            slot,
+            associations.OneToMany[slot].Collection,
+            associations.OneToMany[slot].Cascade,
+            associations.OneToMany[slot].OptimisticLock
+        ) { }
+
+    private protected StatelessCollectionLoader(
+        Type ownerType,
+        EntityAssociations associations,
+        CollectionSupport support,
+        int slot,
+        string collection,
+        Cascade cascade,
+        bool optimisticLock
+    )
+        : base(ownerType, collection, cascade, optimisticLock, readOnly: true)
     {
         _associations = associations;
         _support = support;
-        _index = index;
+        _slot = slot;
     }
+
+    private protected EntityAssociations Associations => _associations;
+
+    private protected CollectionSupport Support => _support;
+
+    /// <summary>The position of the loader among all the collection loaders of the entity.</summary>
+    private protected int Slot => _slot;
 
     internal override bool AllowDatabaseTypes => _support.HasDatabaseTypedKeys;
 
@@ -54,7 +76,7 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
 
     internal override void LinkLoaded(IList<TChild> members, object owner)
     {
-        var edge = _associations.OneToMany[_index];
+        var edge = _associations.OneToMany[_slot];
 
         if (edge.OwnsKey)
         {
@@ -67,20 +89,27 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
     /// <summary>Creates the stateless fetch of this edge for one criteria query call (ADR-0033, Decision 5).</summary>
     internal FetchedAssociation Fetch(ICollectionFetchSource source)
     {
-        var edge = _associations.OneToMany[_index];
+        var (field, readKey) = FieldAndReadKey();
 
         return new CollectionFetch<TChild>(
             source,
             this,
-            edge.Field,
+            field,
             new FetchSelects(
-                _support.Selects[_index],
-                _support.ArraySelects[_index],
-                edge.ForeignKey,
+                _support.Selects[_slot],
+                _support.ArraySelects[_slot],
+                readKey,
                 _support.OwnerKey
             ),
             ReadMode.NoPromotion
         );
+    }
+
+    private protected virtual (CollectionFieldReader Field, KeyColumns ReadKey) FieldAndReadKey()
+    {
+        var edge = _associations.OneToMany[_slot];
+
+        return (edge.Field, edge.ForeignKey);
     }
 
     private protected override string ReadOnlyMessage(object owner) =>
