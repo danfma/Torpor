@@ -48,17 +48,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     {
         try
         {
-            Begin();
-
-            while (NextRound() is { } pending)
-            {
-                foreach (var collection in pending)
-                {
-                    collection.Initialize();
-                }
-            }
-
-            VerifyThenMakeGuardsDue();
+            RunRounds();
         }
         catch
         {
@@ -390,6 +380,25 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The rounds of <see cref="Run"/>. A method of its own, not inside the <c>try</c> of its
+    /// caller: there the clean flush was about 3 ns slower (benchmark note 0024).
+    /// </summary>
+    private void RunRounds()
+    {
+        Begin();
+
+        while (NextRound() is { } pending)
+        {
+            foreach (var collection in pending)
+            {
+                collection.Initialize();
+            }
+        }
+
+        VerifyThenMakeGuardsDue();
     }
 
     /// <summary>Forgets what the previous pass touched, then starts this one.</summary>

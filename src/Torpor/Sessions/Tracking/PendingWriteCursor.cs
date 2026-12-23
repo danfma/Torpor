@@ -57,6 +57,11 @@ internal struct PendingWriteCursor : IPendingWrites
         {
             var kind = FlushOrder.KindAt(_step);
 
+            if (!_order.CanWrite(kind))
+            {
+                continue;
+            }
+
             for (; _position < _order.Count; _position++)
             {
                 var write = _order.TrackerAt(kind, _position).NextWrite(kind, _nextEntry);
@@ -97,6 +102,11 @@ internal struct PendingWriteCursor : IPendingWrites
         for (var step = _step; step < FlushOrder.KindCount; step++)
         {
             var kind = FlushOrder.KindAt(step);
+
+            if (!_order.CanWrite(kind))
+            {
+                continue;
+            }
 
             for (; position < _order.Count; position++)
             {

@@ -1,0 +1,127 @@
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Threading.Tasks;
+using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Writes;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Tests.Sessions;
+
+/// <summary>
+/// What a flush asks its trackers for. A clean flush is where every extra question shows, and
+/// counting the questions catches one without timing noise (benchmark note 0024).
+/// </summary>
+public sealed class FlushOrderWriteKindsTests
+{
+    [Test]
+    public async Task ACleanFlushAsksEachTrackerOnceForEachKindOfItsEntityRows()
+    {
+        var asked = new List<string>();
+        var order = Order(new CountingTracker("a", asked), new CountingTracker("b", asked));
+
+        _ = PendingWriteCursor.WithoutGuards(order).Next();
+
+        await Assert
+            .That(string.Join(", ", asked))
+            .IsEqualTo("Insert a, Insert b, Update a, Update b, Delete b, Delete a");
+    }
+
+    [Test]
+    public async Task ATrackerThatWritesCollectionRowsAddsTheirKindsToTheWalk()
+    {
+        var asked = new List<string>();
+
+        var order = Order(
+            new CountingTracker("plain", asked),
+            new CountingTracker("owner", asked, WriteKindSet.CollectionRows)
+        );
+
+        _ = PendingWriteCursor.WithoutGuards(order).Next();
+
+        await Assert
+            .That(string.Join(", ", asked))
+            .IsEqualTo(
+                "Insert plain, Insert owner, Update plain, Update owner, "
+                    + "ElementDelete plain, ElementDelete owner, "
+                    + "ElementInsert plain, ElementInsert owner, Delete owner, Delete plain"
+            );
+        await Assert.That(order.CollectionRowWriterCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ATrackerPlacedAfterACleanWalkBringsItsKindsToTheNextOne()
+    {
+        var asked = new List<string>();
+        var order = Order(new CountingTracker("plain", asked));
+
+        _ = PendingWriteCursor.WithoutGuards(order).Next();
+
+        await Assert.That(order.CollectionRowWriterCount).IsEqualTo(0);
+        await Assert.That(order.CanWrite(WriteKind.ElementInsert)).IsFalse();
+
+        order.Place(new CountingTracker("owner", asked, WriteKindSet.CollectionRows));
+        asked.Clear();
+        _ = PendingWriteCursor.WithoutGuards(order).Next();
+
+        await Assert.That(asked).Contains("ElementInsert owner");
+    }
+
+    [Test]
+    public async Task ALookaheadAsksOnlyForTheKindsATrackerCanWrite()
+    {
+        var asked = new List<string>();
+        var cursor = new PendingWriteCursor(Order(new CountingTracker("a", asked)));
+
+        _ = cursor.HasNext();
+
+        await Assert
+            .That(string.Join(", ", asked))
+            .IsEqualTo("VersionOnly a, Insert a, Update a, Delete a");
+    }
+
+    private static FlushOrder Order(params EntityTracker[] trackers)
+    {
+        var order = new FlushOrder();
+
+        foreach (var tracker in trackers)
+        {
+            order.Place(tracker);
+        }
+
+        return order;
+    }
+
+    /// <summary>A tracker with nothing to write that records what it is asked for.</summary>
+    private sealed class CountingTracker(
+        string name,
+        List<string> asked,
+        WriteKindSet extraWrites = default
+    ) : EntityTracker(0)
+    {
+        public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows | extraWrites;
+
+        public override PendingWrite NextWrite(WriteKind kind, int start)
+        {
+            asked.Add($"{kind} {name}");
+
+            return default;
+        }
+
+        public override bool HasWrite(WriteKind kind, int start)
+        {
+            asked.Add($"{kind} {name}");
+
+            return false;
+        }
+
+        public override string PrepareWrite(
+            in PendingWrite write,
+            DbParameterCollection parameters,
+            IParameterBinder binder
+        ) => throw new System.NotSupportedException();
+
+        public override void AcceptWrites() { }
+
+        public override void RejectWrites() { }
+    }
+}

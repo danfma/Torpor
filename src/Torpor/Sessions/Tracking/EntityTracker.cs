@@ -114,6 +114,13 @@ internal abstract class EntityTracker : WriteSource, ICollectionOwnership
     /// </summary>
     public virtual bool HasCollections => false;
 
+    /// <summary>
+    /// Gets the write kinds this tracker can ever produce, fixed when it is created: the flush walks
+    /// a kind only when a placed tracker has it. A tracker that writes more than its entity's rows
+    /// says so here.
+    /// </summary>
+    public virtual WriteKindSet PossibleWrites => WriteKindSet.EntityRows;
+
     /// <summary>Starts a fresh ownership scan for this flush, including cascade rounds.</summary>
     public virtual void BeginFlush() { }
 
@@ -723,6 +730,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     public override bool HasCollections => _hasCollections;
 
     public override bool IsOwnedChild => _statements.OwnerKey is not null;
+
+    public override WriteKindSet PossibleWrites =>
+        _loaders.ElementWrites is null
+            ? WriteKindSet.EntityRows
+            : WriteKindSet.EntityRows | WriteKindSet.CollectionRows;
 
     /// <summary>Gets how many times a pass walked the entries to reset or verify owner links.</summary>
     internal int OwnerLinkWalks => _ownerLinkWalks;

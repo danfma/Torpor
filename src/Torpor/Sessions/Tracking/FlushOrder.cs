@@ -45,6 +45,8 @@ internal sealed class FlushOrder
 
     private List<EntityTracker>? _collectionOwners;
     private List<EntityTracker>? _ownedChildren;
+    private List<EntityTracker>? _collectionRowWriters;
+    private WriteKindSet _possibleWrites;
 
     /// <summary>Gets the number of trackers.</summary>
     public int Count => _trackers.Count;
@@ -54,6 +56,12 @@ internal sealed class FlushOrder
 
     /// <summary>Gets the number of trackers whose entity type is the child of a key-owning collection (ADR-0019).</summary>
     public int OwnedChildCount => _ownedChildren?.Count ?? 0;
+
+    /// <summary>
+    /// Gets the number of trackers that can write the rows of a collection table (ADR-0036): none
+    /// in a session whose types map no such collection, which then pays nothing for them.
+    /// </summary>
+    public int CollectionRowWriterCount => _collectionRowWriters?.Count ?? 0;
 
     /// <summary>Gets whether any tracker has a database-generated version (ADR-0016), so a flush reads the versions its writes return.</summary>
     public bool HasGeneratedVersions { get; private set; }
@@ -81,6 +89,12 @@ internal sealed class FlushOrder
 
         _trackers.Insert(position, tracker);
         HasGeneratedVersions |= tracker.HasGeneratedVersion;
+        _possibleWrites |= tracker.PossibleWrites;
+
+        if (tracker.PossibleWrites.Overlaps(WriteKindSet.CollectionRows))
+        {
+            (_collectionRowWriters ??= []).Add(tracker);
+        }
 
         if (tracker.HasCollections)
         {
@@ -97,6 +111,19 @@ internal sealed class FlushOrder
     /// <param name="position">The position, below <see cref="OwnedChildCount"/>.</param>
     /// <returns>The tracker.</returns>
     public EntityTracker OwnedChildAt(int position) => _ownedChildren![position];
+
+    /// <summary>
+    /// Tells whether a tracker placed so far can write a kind, so the walk of the flush skips the
+    /// others. Read at each step: a tracker placed during the walk counts from then on.
+    /// </summary>
+    /// <param name="kind">The write kind.</param>
+    /// <returns><see langword="true"/> if the walk must visit the trackers for it.</returns>
+    public bool CanWrite(WriteKind kind) => _possibleWrites.Contains(kind);
+
+    /// <summary>Gets a tracker that can write the rows of a collection table.</summary>
+    /// <param name="position">The position, below <see cref="CollectionRowWriterCount"/>.</param>
+    /// <returns>The tracker.</returns>
+    public EntityTracker CollectionRowWriterAt(int position) => _collectionRowWriters![position];
 
     /// <summary>
     /// Gets a tracker whose entity type owns collections. The cascade pass walks these by position,
