@@ -1081,3 +1081,7 @@ Open notes of the Slice 3 review:
   list is replaced and flushed, assigned back while its owner is read-only, made part of the
   baseline by the promotion, swapped for the written list, and assigned again. A record of each
   owner's current list would close it, at the price of a check on the clean flush.
+
+A second weak table, by owner, holds the lists that know its rows. A load, an accepted flush and a
+promotion from read-only add to it. A flush that writes a link, and the deletion or eviction of the
+owner, empty it. Until then it keeps a replaced list alive as long as its owner.

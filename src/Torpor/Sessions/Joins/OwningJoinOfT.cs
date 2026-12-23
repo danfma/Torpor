@@ -44,12 +44,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         state.Snapshot = loaded;
         state.PendingInsertIds = null;
         state.UnwrittenIds?.ExceptWith(loaded);
-        var known = KnownOf(bag.Owner);
-
-        if (!known.Contains(bag))
-        {
-            known.Add(bag);
-        }
+        Remember(bag);
     }
 
     // What the other lists knew of the rows is no longer what the database holds, so one of them
@@ -72,6 +67,16 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
 
         known.Clear();
         known.Add(written);
+    }
+
+    private void Remember(PersistentBag<TTarget> bag)
+    {
+        var known = KnownOf(bag.Owner);
+
+        if (!known.Contains(bag))
+        {
+            known.Add(bag);
+        }
     }
 
     private List<PersistentBag<TTarget>> KnownOf(object owner) =>
@@ -154,12 +159,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
             return;
         }
 
-        var known = KnownOf(bag.Owner);
-
-        if (!known.Contains(bag))
-        {
-            known.Add(bag);
-        }
+        Remember(bag);
     }
 
     public override void Rebaselined(PersistentBag<TTarget> bag)
@@ -183,12 +183,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         // is kept among the owner's lists, so it is still made stale or dropped with the others.
         if (state.Snapshot is not { } snapshot)
         {
-            var known = KnownOf(bag.Owner);
-
-            if (!known.Contains(bag))
-            {
-                known.Add(bag);
-            }
+            Remember(bag);
 
             return;
         }
