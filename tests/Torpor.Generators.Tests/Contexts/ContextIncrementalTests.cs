@@ -274,6 +274,33 @@ public sealed class ContextIncrementalTests
     }
 
     /// <summary>The run reasons a step gave for the trading context.</summary>
+    [Test]
+    public async Task AnUnrelatedEditLeavesASelectNewQueryCached()
+    {
+        var compilation = ContextHarness.Compilation(
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(
+                "[Query(\"from o in Orders select new Page(o.Priority)\")] public partial ValueTask<IList<Page>> Pages();"
+            ),
+            "#nullable enable\nnamespace Shop;\npublic sealed record Page(int Priority);"
+        );
+
+        var edited = compilation.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText(
+                "class Unrelated;",
+                (CSharpParseOptions)compilation.SyntaxTrees.First().Options
+            )
+        );
+
+        var result = ContextHarness.RunAfterEdit(compilation, edited);
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(result, "TradingSession"))
+            .Contains("SetResultTransformer");
+
+        await Assert.That(ReasonsOf(result, ContextPipeline.EmitStep)).IsEqualTo(Cached);
+    }
+
     private static string ReasonsOf(GeneratorRunResult result, string step) =>
         ContextHarness.ReasonsOf(result, step, "TradingSession");
 }
