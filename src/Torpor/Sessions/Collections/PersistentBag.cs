@@ -1201,6 +1201,19 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
             }
         }
 
+        public bool HoldsInstance(T member)
+        {
+            foreach (var item in _items)
+            {
+                if (ReferenceEquals(item, member))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>Removes every occurrence of a member, telling what the removed ones were.</summary>
         public bool Remove(T member, out bool hadRow, out bool postBaseline)
         {

@@ -70,6 +70,12 @@ internal sealed partial class PersistentBag<T>
             return;
         }
 
+        // A bag that does not queue the member has nothing to verify or drop.
+        if (!queued.HoldsInstance(member))
+        {
+            return;
+        }
+
         // Verified before the reference goes, so evicting cannot hide another tenant's member.
         _loader.EnsurePending([member]);
 

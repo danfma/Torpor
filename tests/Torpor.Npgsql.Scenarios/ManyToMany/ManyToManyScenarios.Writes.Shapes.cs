@@ -83,6 +83,104 @@ public abstract partial class ManyToManyScenarios
             .IsEqualTo("2");
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ACascadeRefusesANullMemberWithoutWriting(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var playlist = Guid.CreateVersion7();
+
+        await ExecuteAsync($"INSERT INTO m2m_playlists VALUES ('{playlist}', 1)");
+
+        await using var source = OpenSource();
+        await using var session = CreateWriteFactory(source.DataSource).OpenSession();
+
+        var loaded = (await session.Get<M2mPlaylist, Guid>(api, playlist))!;
+
+        await session.Initialize(api, loaded.Tags);
+        loaded.Tags.Add(null!);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ATargetWhoseSharedColumnDiffersIsRefusedWithoutWriting(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var branch = Random.Shared.Next(3_000_000, 4_000_000);
+        var other = branch + 1_000_000;
+
+        await ExecuteAsync(
+            $"""
+            INSERT INTO m2m_shelves VALUES ({branch}, 1);
+            INSERT INTO m2m_books VALUES ({other}, 9, 'nine');
+            """
+        );
+
+        await using var source = OpenSource();
+        await using var session = CreateFactory(source.DataSource).OpenSession();
+
+        var shelf = (await session.Get<M2mShelf, M2mShelfKey>(api, new M2mShelfKey(branch, 1)))!;
+
+        var book = (await session.Get<M2mBook, M2mBookKey>(api, new M2mBookKey(other, 9)))!;
+
+        shelf.Books.Add(book);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<InvalidOperationException>();
+
+        await Assert
+            .That(
+                await ScalarAsync(
+                    $"SELECT count(*) FROM m2m_shelf_books WHERE branch IN ({branch}, {other})"
+                )
+            )
+            .IsEqualTo("0");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnotherTenantsTargetIsRefusedWithoutWriting(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var (tenant, other) = (Guid.NewGuid(), Guid.NewGuid());
+        var (project, member) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+
+        await ExecuteAsync(
+            $"""
+            INSERT INTO m2m_projects VALUES ('{project}', '{tenant}');
+            INSERT INTO m2m_members VALUES ('{member}', '{other}', 'theirs');
+            """
+        );
+
+        await using var source = OpenSource();
+        var factory = CreateTenantFactory(source.DataSource);
+
+        await using var theirs = factory.OpenSession(TenantIdentifier.From(other));
+        await using var mine = factory.OpenSession(TenantIdentifier.From(tenant));
+
+        var foreign = (await theirs.Get<M2mMember, Guid>(api, member))!;
+        var owner = (await mine.Get<M2mProject, Guid>(api, project))!;
+
+        owner.Members.Add(foreign);
+
+        await Assert.That(async () => await mine.Flush(api)).Throws<TenantMismatchException>();
+
+        await Assert
+            .That(
+                await ScalarAsync(
+                    $"SELECT count(*) FROM m2m_project_members WHERE project_id = '{project}'"
+                )
+            )
+            .IsEqualTo("0");
+    }
+
     // A batch load would take the other owner too, whose evicted link it could hide.
     [Test]
     [Arguments(SessionApi.Sync)]

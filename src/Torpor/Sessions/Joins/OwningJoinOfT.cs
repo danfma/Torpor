@@ -53,6 +53,11 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
 
     public override bool Holds(IList<TTarget> rows, TTarget member)
     {
+        if (member is null)
+        {
+            return false;
+        }
+
         var id = identify(member);
 
         foreach (var row in rows)
@@ -120,7 +125,8 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
     }
 
     public override bool IsUnwritten(PersistentBag<TTarget> bag, TTarget member) =>
-        _states.TryGetValue(bag, out var state)
+        member is not null
+        && _states.TryGetValue(bag, out var state)
         && state.UnwrittenIds is { } unwritten
         && unwritten.Contains(identify(member));
 

@@ -257,4 +257,42 @@ public sealed partial class ManyToManyWriteTests
                 statement.StartsWith(InsertLink, StringComparison.Ordinal)
             );
     }
+
+    [Test]
+    public async Task ANullAddedToAnUnloadedCollectionDoesNotBreakItsLoad()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+
+        article.Labels.Add(null!);
+
+        await Assert.That(article.Labels.Count).IsEqualTo(2);
+        await Assert.That(() => session.Flush()).Throws<InvalidOperationException>();
+    }
+
+    // Nothing is written for what was added while read-only, a null included.
+    [Test]
+    public async Task ANullAddedWhileReadOnlyIsNotWrittenAfterThePromotion()
+    {
+        var database = new JoinDatabase();
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var other = session.Get<Article, int>(2)!;
+        var four = session.Get<Label, int>(4)!;
+
+        session.SetReadOnly(article, true);
+        article.Labels.Add(null!);
+        session.SetReadOnly(article, false);
+        other.Labels.Add(four);
+        session.Flush();
+
+        await Assert
+            .That(database.Statements)
+            .IsEquivalentTo([$"{InsertLink} [2,4]"], CollectionOrdering.Matching);
+    }
 }

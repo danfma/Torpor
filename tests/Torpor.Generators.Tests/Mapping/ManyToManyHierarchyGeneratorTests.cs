@@ -73,6 +73,23 @@ public sealed class ManyToManyHierarchyGeneratorTests
             .Contains("cascade.VisitManyToMany<global::Sample.Tag>(0, ");
     }
 
+    // A query on a subclass names the collection it inherits from the root.
+    [Test]
+    public async Task ASubclassNamesTheManyToManyItInherits()
+    {
+        var (run, output) = Compile(Mappings(root: $"ManyToMany<Tag>(\"_tags\"){Table};"));
+
+        await Assert.That(Errors(run, output)).IsEmpty();
+
+        var named = run.Results[0]
+            .GeneratedSources.Select(source => source.SourceText.ToString())
+            .Single(text =>
+                text.Contains("class CardPaymentAssociations", StringComparison.Ordinal)
+            );
+
+        await Assert.That(named).Contains("Tags");
+    }
+
     // A subtype with a collection of its own splits the bodies by type; every type keeps the root's.
     [Test]
     public async Task ARootsManyToManySurvivesASubtypeThatDeclaresACollection()
