@@ -4,11 +4,13 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Collections;
+using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
 using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.ManyToMany;
 
@@ -348,6 +350,33 @@ public sealed class ManyToManySessionTests
 
     private static ISession Open(out ScriptedDriver driver) =>
         CreateFactory(out driver).OpenSession();
+
+    [Test]
+    public async Task TheSchemaModelDescribesTheEntityTablesAndNoJoinTable()
+    {
+        var catalog = new MappingCatalog();
+
+        catalog.Add<ArticlePersistence, Article, int, ArticleSnapshot>();
+        catalog.Add<LabelPersistence, Label, int, LabelSnapshot>();
+
+        var compiled = CompiledCatalog.Compile(
+            catalog,
+            new DatabaseProvider(
+                PostgreSqlDialect.Instance,
+                new RecordingBinder(),
+                new ScriptedDataSource(new ScriptedDriver())
+            )
+        );
+
+        var tables = compiled.ExpectedTables().Select(table => table.Table);
+
+        await Assert
+            .That(tables)
+            .IsEquivalentTo(
+                [TableName.From("articles"), TableName.From("labels")],
+                CollectionOrdering.Any
+            );
+    }
 
     private static SessionFactory CreateFactory(out ScriptedDriver driver)
     {
