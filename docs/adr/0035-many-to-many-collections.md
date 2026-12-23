@@ -1072,3 +1072,7 @@ Open notes of the Slice 3 review:
 - A list that had been read when a flush replaced it counts as a replacement again when it is
   assigned back. A lazy list that had not been read is not: it reads the links the database holds
   when it is read, and assigning it back writes only the links it still had to write.
+- Limit: a lazy list that was never read is not tracked among its owner's lists. If it holds an
+  add that was not flushed when another list replaces it, and that list writes the same link,
+  assigning the first one back inserts the link again and the database refuses it on the primary
+  key. After the owner is deleted and added again, such a list writes no link.

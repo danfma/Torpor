@@ -441,7 +441,9 @@ inserts the current ones.
 
 Assigning the same list back before a flush is not a replacement, and the list of another entity is
 refused. A list you had read when a flush replaced it replaces again if you assign it back. One you
-had not read shows the links the database holds when you read it.
+had not read shows the links the database holds when you read it. Do not assign back a list that you
+added to without reading it: if the list that replaced it wrote the same link, the next flush
+inserts it again and the database refuses it.
 
 A read-only entity's collection is not written: a change to it fails the flush. An
 `IStatelessSession` write ignores the collection, as for any collection: an insert writes no join

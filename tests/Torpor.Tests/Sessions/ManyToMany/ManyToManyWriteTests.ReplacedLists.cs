@@ -172,7 +172,9 @@ public sealed partial class ManyToManyWriteTests
     }
 
     [Test]
-    public async Task AListReadBeforeItsOwnerWasDeletedIsWrittenWhenAddedBack()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AListReadBeforeItsOwnerWasDeletedIsWrittenWhenAddedBack(bool flushedInBetween)
     {
         var database = new JoinDatabase((1, 2));
 
@@ -183,6 +185,12 @@ public sealed partial class ManyToManyWriteTests
 
         _ = original.Count;
         article.Replace([]);
+
+        if (flushedInBetween)
+        {
+            session.Flush();
+        }
+
         session.Delete(article);
         session.Flush();
         database.Statements.Clear();
