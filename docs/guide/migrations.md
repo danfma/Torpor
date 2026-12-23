@@ -155,7 +155,7 @@ The test project copies the committed file next to the test binary:
 | The script writes | You add, if you want it |
 |---|---|
 | `text` and `numeric` without a limit | Lengths, precision and scale |
-| No unique constraints, defaults or checks (other than for enums) | All of them. Torpor needs no default, except in [a shared table](#two-errors-to-expect) |
+| No unique constraints, defaults or checks (other than for enums) | All of them. Torpor needs no default, except in [a shared table](#two-errors-to-expect); a migration may ([step 2](#using-a-migration-tool)) |
 | Indexes for collection keys only | Query indexes, and GIN indexes on `jsonb` |
 | A column for a key mapped as a plain field, such as `parent_id` of a tree | Its foreign key |
 | A column for a tenant mapped as a plain field | The tenant in keys, and row-level security policies |
@@ -350,16 +350,17 @@ atlas migrate apply --dir "file://migrations" \
 ```
 
 After a mapping change, copy the new `schema.sql` over `desired/1_mappings.sql` and run the same two
-commands with a new name. Read the migration before you apply it: Atlas compares two schemas, so it
-cannot know that a column was renamed, and writes a drop and an add, which loses the data. Check a
-new `NOT NULL` column too, as step 2 above says. For a rename, replace the statement in the new migration file with a rename, such as this one for a column
-`notes` that the mappings now call `remarks`:
+commands with a new name. Read the migration before you apply it, and check a new `NOT NULL` column,
+as step 2 above says: a default you want to keep also goes in `desired/2_by_hand.sql`, or a later
+migration removes it. Atlas compares two schemas, so it cannot know that a column was renamed: it
+writes a drop and an add, which loses the data. For a rename, replace those two in the new migration
+file with one statement, such as this one for a column `notes` that the mappings now call `remarks`:
 
 ```sql
 ALTER TABLE "orders" RENAME COLUMN "notes" TO "remarks";
 ```
 
-Then record the edit, or Atlas refuses the folder, and apply:
+After any edit of a migration file, record it, or Atlas refuses the folder, then apply:
 
 ```sh
 atlas migrate hash --dir "file://migrations"

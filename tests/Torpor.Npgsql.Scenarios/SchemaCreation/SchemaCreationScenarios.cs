@@ -40,7 +40,8 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
         ORDER BY c.relname COLLATE "C"
         """;
 
-    // The snapshot test of the sample pins the text; here the data source reaches no server.
+    // The snapshot test of the sample pins the text, under Native AOT too
+    // (scripts/test-aot-spikes.sh); here the data source reaches no server.
     [Test]
     public async Task BuildingTheSampleScriptOpensNoConnection()
     {
