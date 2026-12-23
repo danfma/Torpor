@@ -126,7 +126,9 @@ public class TrackerRowDispatchTests
 
             offset += OperandSize(code.OperandType, il, operand);
 
-            if (code != OpCodes.Call && code != OpCodes.Callvirt && code != OpCodes.Ldftn)
+            var isLoad = code == OpCodes.Ldftn || code == OpCodes.Ldvirtftn;
+
+            if (code != OpCodes.Call && code != OpCodes.Callvirt && !isLoad)
             {
                 continue;
             }

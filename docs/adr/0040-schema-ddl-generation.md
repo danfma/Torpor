@@ -242,7 +242,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | An enum column, native or not, that the script does not create on a mapped table | `The enum column '{column}' of table '{table}' is a column that the script does not create.` |
 | A table without a schema, named like a relation of the catalog | `Table '{table}' has no schema and has the name of a relation of the database's catalog, which a statement finds first: give the table a schema.` |
 | A native enum without a schema, named like a type of the catalog | `The enum type '{type}' has no schema and has the name of a type of the database's catalog, which its columns would get: name it with its schema, as in 'public.{type}'.` |
-| A schema with a name the database keeps for itself (`pg_` in PostgreSQL) | `Schema '{schema}' has a name that the database keeps for itself: name another.` |
+| A schema with a name the database keeps for itself (`pg_` and `information_schema` in PostgreSQL) | `Schema '{schema}' has a name that the database keeps for itself: name another.` |
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
 | One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
 | A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
@@ -417,7 +417,9 @@ if (args is ["schema"])
        since the script writes one type for it;
      - an array of a nullable type has the column type of the array of that type;
      - the 63-byte limit, the shared names and the messages that name PostgreSQL are in the core
-       (`ScriptedNames`), not behind `ISchemaDdlDialect`: a second dialect has to move them;
+       (`ScriptedNames`), not behind `ISchemaDdlDialect`: a second dialect has to move them, with the
+       limit of `src/Shared/DerivedIdentifier.cs`, which the generator compiles too, and the
+       `public` schema that a message of `SchemaRefusals` suggests;
      - a column is left out when any entity of its table says the database generates it;
      - columns that key-owning collections add are ordered by the owner's full name;
      - a column with a named database type needs no default. A native enum type is created only

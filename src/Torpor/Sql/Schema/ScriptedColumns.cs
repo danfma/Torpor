@@ -12,19 +12,21 @@ namespace Torpor.Sql.Schema;
 /// </summary>
 internal static class ScriptedColumns
 {
-    public static IReadOnlyList<DeclaredColumn> Of(ExpectedTable table)
+    public static IReadOnlyList<DeclaredColumn> Of(ExpectedTable table) =>
+        [.. Created(table).DistinctBy(declared => declared.Column.Name, StringComparer.Ordinal)];
+
+    /// <summary>
+    /// Every declaration of a column the script creates, in the order of <see cref="InOrder"/>: a
+    /// column that any entity says the database generates is left out.
+    /// </summary>
+    public static IEnumerable<DeclaredColumn> Created(ExpectedTable table)
     {
         var generated = table
             .Declarations.Where(declared => declared.Column.IsGenerated)
             .Select(declared => declared.Column.Name)
             .ToHashSet(StringComparer.Ordinal);
 
-        return
-        [
-            .. InOrder(table)
-                .DistinctBy(declared => declared.Column.Name, StringComparer.Ordinal)
-                .Where(declared => !generated.Contains(declared.Column.Name)),
-        ];
+        return InOrder(table).Where(declared => !generated.Contains(declared.Column.Name));
     }
 
     /// <summary>Every declaration of the table, in the order columns are taken from it.</summary>

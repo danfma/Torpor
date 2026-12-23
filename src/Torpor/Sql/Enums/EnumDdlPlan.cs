@@ -20,13 +20,19 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
     /// <summary>Gets the native types two mappings declare differently and the constraints likewise, one message each.</summary>
     public IReadOnlyList<string> Conflicts => _conflicts;
 
-    /// <summary>Gets the native types, by schema (none first) and name, both ordinal.</summary>
+    /// <summary>
+    /// Gets the native types, by schema (none first) and name, both ordinal. Of a type declared in
+    /// two ways this is the first: read <see cref="Conflicts"/> before writing it.
+    /// </summary>
     public IEnumerable<CreateEnumTypeDdl> Types =>
         _types
             .Values.OrderBy(type => type.Type.Schema ?? "", StringComparer.Ordinal)
             .ThenBy(type => type.Type.Name, StringComparer.Ordinal);
 
-    /// <summary>Gets the check constraints, by table schema, table and name, all ordinal.</summary>
+    /// <summary>
+    /// Gets the check constraints, by table schema, table and name, all ordinal. As for
+    /// <see cref="Types"/>, read <see cref="Conflicts"/> before writing them.
+    /// </summary>
     public IEnumerable<AddEnumConstraintDdl> Constraints =>
         _constraints
             .Values.OrderBy(constraint => constraint.Table.Schema ?? "", StringComparer.Ordinal)
