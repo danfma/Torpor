@@ -116,7 +116,8 @@ internal sealed class ExpectedTable(TableName table, string entity)
 
     /// <summary>
     /// Records a declaration of a column and expects the column, unless a column of that name is
-    /// expected already: the first declaration is the one validation compares.
+    /// expected already: the first declaration is the one validation compares. A later one adds only
+    /// that some rows do not write the column (<see cref="ExpectedColumn.OnlyWriter"/>).
     /// </summary>
     /// <param name="entity">The entity, or the collection, that declares it.</param>
     /// <param name="column">The column.</param>
@@ -125,17 +126,25 @@ internal sealed class ExpectedTable(TableName table, string entity)
     {
         _declarations.Add(new DeclaredColumn(entity, column, origin));
 
-        if (!Contains(column.Name))
+        var position = PositionOf(column.Name);
+
+        if (position < 0)
         {
             _columns.Add(column);
+        }
+        else if (column.OnlyWriter is { } writer && ComesBefore(writer, _columns[position]))
+        {
+            _columns[position] = _columns[position] with { OnlyWriter = writer };
         }
     }
 
     /// <summary>Whether a column of that exact name is expected.</summary>
     /// <param name="name">The column name.</param>
     /// <returns><see langword="true"/> when it is.</returns>
-    public bool Contains(string name) =>
-        _columns.Exists(column => string.Equals(column.Name, name, StringComparison.Ordinal));
+    public bool Contains(string name) => PositionOf(name) >= 0;
+
+    private int PositionOf(string name) =>
+        _columns.FindIndex(column => string.Equals(column.Name, name, StringComparison.Ordinal));
 
     private bool PrimaryKeyStartsWith(KeyColumns columns) =>
         PrimaryKey is { } key
@@ -147,4 +156,8 @@ internal sealed class ExpectedTable(TableName table, string entity)
 
         return DerivedIdentifier.For(string.Join('_', parts), suffix);
     }
+
+    // Of several partial writers the first by ordinal text is named, whatever order they came in.
+    private static bool ComesBefore(string writer, ExpectedColumn kept) =>
+        kept.OnlyWriter is null || string.CompareOrdinal(writer, kept.OnlyWriter) < 0;
 }

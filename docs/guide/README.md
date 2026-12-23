@@ -19,8 +19,8 @@ decision was taken; the guide links to them instead of repeating them.
 6. [Multi-tenancy and routing](multi-tenancy.md): a tenant column, a database or a schema per
    tenant, a session over your own connection and transaction.
 7. [Diagnostics and observability](observability.md): statement logging, tracing and metrics.
-8. [Migrations and the database schema](migrations.md): what a table needs, the enum DDL, a
-   migration tool, schema validation.
+8. [Migrations and the database schema](migrations.md): what a table needs, the create script and
+   its test, the enum DDL, recipes for Flyway, DbUp and Atlas, schema validation.
 9. [Diagnostics reference](diagnostics-reference.md): every `TORPxxxx` build diagnostic, its cause
    and its fix.
 
@@ -34,6 +34,11 @@ from in its first line:
 - `tests/...` is a test, used where the sample shows nothing. The PostgreSQL scenarios
   (`tests/Torpor.Npgsql.Scenarios`) also run as a Native AOT binary.
 - `benchmarks/...` is a benchmark program the solution builds.
+
+The exceptions are short examples that are not part of the build: a line of your own program, SQL
+you add by hand, and the commands of other tools, such as the
+[migration recipes](migrations.md#using-a-migration-tool), where the page says which versions they
+were run with.
 
 Snippets are excerpts: their indentation is reduced, and a `// ...` line marks lines left out.
 Nothing else is changed.
