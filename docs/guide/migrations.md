@@ -96,6 +96,8 @@ if (args is ["schema"])
   extension type or a domain refuses the whole script. Generate it from a factory without that
   mapping and the mappings that reference it, and write their tables by hand.
 - With a schema per tenant the names are unqualified: set `search_path` before running it.
+- A mapping that names a schema, `public` included, adds `CREATE SCHEMA IF NOT EXISTS`, and
+  PostgreSQL asks for the `CREATE` privilege on the database even when the schema exists.
 - A table mapped without a schema and one of the same name mapped in `public` are taken as two
   tables, though a default `search_path` makes them one. Name the schema the same way everywhere.
 

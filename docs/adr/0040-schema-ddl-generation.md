@@ -232,7 +232,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 |---|---|
 | Provider type with no default | `Column '{column}' of table '{table}' ('{entity}') stores '{type}', which has no default database type.` |
 | No column definitions (a hand-written persistence, ADR-0029 Decision 3) | `Entity '{entity}' has no column definitions, so the column types of table '{table}' are unknown.` |
-| Shared table, a column with another type or nullability | `Entities '{a}' and '{b}' map table '{table}' and disagree about column '{column}'.` |
+| Shared table, a column the script creates with another type or nullability | `Entities '{a}' and '{b}' map table '{table}' and disagree about column '{column}'.` |
 | Shared table, another key | `Entities '{a}' and '{b}' map table '{table}' and disagree about its primary key.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
 | Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
@@ -413,7 +413,8 @@ if (args is ["schema"])
      - the object in a name message is `schema 's'`, `table 't'`, `column of table 't'`, `type 'x'`,
        `enum type 'x'`, or `primary key of`, `foreign key of`, `index of` or `check of table 't'`;
        with three or more objects of one name, each is reported against the first;
-     - the columns that entities map themselves are compared with each other; a column that a
+     - the columns that entities map themselves, those the script creates, are compared with each
+       other; a column that a
        collection adds is compared by type alone with the column of that name, mapped or added,
        since the script writes one type for it;
      - an array of a nullable type has the column type of the array of that type;
