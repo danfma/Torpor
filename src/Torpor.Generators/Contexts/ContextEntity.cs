@@ -71,11 +71,29 @@ internal sealed record ContextEntity(
             ColumnsOf(map.CriteriaColumns, map.CriteriaType),
             EquatableArray.From(map.ComponentTypes),
             map.Version is not null,
-            CollectionNames: EquatableArray.From(
-                map.Collections.Select(collection => collection.Name)
-            )
+            CollectionNames: CollectionNamesOf(map)
         );
     }
+
+    /// <summary>
+    /// The names of every collection of the entity's own class, of any kind. A query cannot read one
+    /// yet, and says so instead of saying the member is not mapped.
+    /// </summary>
+    private static EquatableArray<string> CollectionNamesOf(EntityMap map) =>
+        EquatableArray.From(
+            map.Collections.Select(collection => collection.Name)
+                .Concat(map.ElementCollections.Select(bag => bag.Name))
+                .Concat(map.ManyToMany.Select(collection => collection.Name))
+                .Concat(
+                    map.Hierarchy is { } hierarchy
+                        ? hierarchy
+                            .ElementCollections.Where(element =>
+                                element.DeclaringIdentity == map.EntityIdentity
+                            )
+                            .Select(element => element.Declaration.Name)
+                        : []
+                )
+        );
 
     /// <summary>
     /// A subtype of a hierarchy: the shape, the identifier and the version of its root, the columns

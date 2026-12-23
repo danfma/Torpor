@@ -70,7 +70,7 @@ internal static class HierarchyEntities
                     read.Identity,
                     ContextEntity.Of(layout.Root, layout.Subtype, subclass) with
                     {
-                        CollectionNames = CollectionsOf(layout.Subtype, owners),
+                        CollectionNames = CollectionsOf(layout.Root, layout.Subtype, owners),
                     },
                     read.Owner
                 )
@@ -80,6 +80,7 @@ internal static class HierarchyEntities
 
     /// <summary>The collections a subtype has: those of its own class and of every class above it.</summary>
     private static EquatableArray<string> CollectionsOf(
+        EntityMap root,
         HierarchySubtype subtype,
         Dictionary<string, CollectionOwner> owners
     ) =>
@@ -88,5 +89,11 @@ internal static class HierarchyEntities
                 .ChainIdentities.Where(owners.ContainsKey)
                 .SelectMany(identity => owners[identity].Collections)
                 .Select(collection => collection.Name)
+                .Concat(
+                    root.Hierarchy!.ElementCollections.Where(element =>
+                            subtype.ChainIdentities.Contains(element.DeclaringIdentity)
+                        )
+                        .Select(element => element.Declaration.Name)
+                )
         );
 }
