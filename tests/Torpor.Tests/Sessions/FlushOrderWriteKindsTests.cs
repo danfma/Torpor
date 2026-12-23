@@ -17,6 +17,17 @@ namespace Torpor.Tests.Sessions;
 public sealed class FlushOrderWriteKindsTests
 {
     [Test]
+    public async Task TheCursorAsksTheJoinWritesForExactlyTheKindsOfJoinRows()
+    {
+        foreach (var kind in Enum.GetValues<WriteKind>())
+        {
+            await Assert
+                .That(PendingWriteCursor.IsJoin(kind))
+                .IsEqualTo(WriteKindSet.JoinRows.Contains(kind));
+        }
+    }
+
+    [Test]
     public async Task ACleanFlushAsksEachTrackerOnceForEachKindOfItsEntityRows()
     {
         var asked = new List<string>();

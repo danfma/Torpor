@@ -39,7 +39,35 @@ public sealed partial class ManyToManyWriteTests
     }
 
     [Test]
-    public async Task DeletingAnOwnerThatHoldsTheListOfAnotherIsRefused()
+    public async Task ReadingAReplacedListAfterTheFlushWritesNothing()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var original = article.Labels;
+
+        article.Replace([session.Get<Label, int>(4)!]);
+        session.Flush();
+        database.Statements.Clear();
+
+        _ = original.Count;
+        session.Flush();
+
+        await Assert.That(session.IsDirty()).IsFalse();
+        await Assert.That(database.Statements).IsEmpty();
+
+        article.Replace(original);
+        session.Flush();
+
+        await Assert.That(database.Statements[0]).IsEqualTo($"{DeleteLinks} [1]");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DeletingAnOwnerThatHoldsTheListOfAnotherIsRefused(bool detached)
     {
         var database = new JoinDatabase((1, 2));
 
@@ -49,9 +77,18 @@ public sealed partial class ManyToManyWriteTests
         var second = session.Get<Article, int>(3)!;
 
         first.Replace(second.Labels);
+
+        // A detached list is still the list of its owner.
+        if (detached)
+        {
+            session.Evict(second);
+        }
+
         session.Delete(first);
 
-        await Assert.That(() => session.Flush()).Throws<InvalidOperationException>();
+        var refusal = Assert.Throws<InvalidOperationException>(() => session.Flush());
+
+        await Assert.That(refusal!.Message).Contains("is the collection of another");
 
         await Assert.That(database.Statements).IsEmpty();
     }

@@ -150,5 +150,10 @@ internal struct PendingWriteCursor : IPendingWrites
         return false;
     }
 
-    private static bool IsJoin(WriteKind kind) => WriteKindSet.JoinRows.Contains(kind);
+    /// <summary>
+    /// Tells whether the session's join writes answer for a kind. A pattern, not a set lookup,
+    /// because a clean flush asks it; a unit test keeps it equal to <see cref="WriteKindSet.JoinRows"/>.
+    /// </summary>
+    internal static bool IsJoin(WriteKind kind) =>
+        kind is WriteKind.JoinDeleteByOwner or WriteKind.JoinDelete or WriteKind.JoinInsert;
 }
