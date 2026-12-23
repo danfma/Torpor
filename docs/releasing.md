@@ -84,15 +84,16 @@ When 1.0.0 ships, change `major-version-bump-message` in `GitVersion.yml` to als
 1. GitHub → **Actions → Release → Run workflow**, branch `main`, choose the `channel`.
 2. Job **pack** (read-only token, no persisted credentials): `scripts/release-version.sh` calculates
    the version and applies the guards, then format check, build and pack with
-   `-p:Version=<version>`. It fails when:
+   `-p:Version=<version>`. Before the build it writes the [release notes](#release-notes) and shows
+   them in the job summary. It fails when:
    - `v<version>` already exists on another commit;
    - the channel would go backwards (see above);
    - `v<version>` is on this commit **and** its GitHub release exists (already released).
-3. Approve the `release` environment.
+3. Read the release notes in the run summary, then approve the `release` environment.
 4. Job **publish** (no checkout, no build): creates the `v<version>` tag through the API **first**
    (a tag is reversible, a nuget.org push is not), exchanges the OIDC token for a temporary API key,
-   pushes `.nupkg` + `.snupkg`, then creates the GitHub release with generated notes (pre-release
-   unless `stable`).
+   pushes `.nupkg` + `.snupkg`, then creates the GitHub release with the notes from **pack**
+   (pre-release unless `stable`).
 
 **Partial failures.** If a run stops after creating the tag, run the workflow again (or "Re-run
 failed jobs"): the tag on the same commit is detected as a resume, the version is the same, and the
@@ -105,6 +106,34 @@ waiting one.
 
 > nuget.org does not allow deleting packages, only unlisting. Preview the version locally before
 > running the workflow.
+
+## Release notes
+
+`scripts/release-notes.sh` writes them with [git-cliff](https://git-cliff.org/) (`cliff.toml`,
+pinned in `scripts/install-git-cliff.sh`, offline) from the squash commit subjects, which are the PR
+titles.
+
+- **Groups:** breaking changes, features, fixes, performance, documentation. `docs(adr)`,
+  `perf(benchmarks)`, `build`, `ci`, `chore`, `test`, `refactor`, `style`, `revert` and
+  unconventional subjects are only counted, unless they are breaking.
+- **Migration:** under each breaking change comes the breaking section of its PR body: a
+  `## Breaking` or `## Breaking Change` section, or a paragraph or list item that starts with
+  `**Breaking:**`. A breaking PR without one is listed with a warning in the run summary.
+- **Range:** a pre-release starts at the last `v*` tag, a stable release at the last stable tag (the
+  whole history if there is none).
+- **Fixing the text:** edit the PR body and run the workflow again. A subject cannot be edited after
+  the merge, so edit the published release instead. "Re-run failed jobs" keeps the notes that the
+  first attempt wrote.
+- **Length:** above 120,000 bytes the migration texts are left out, with a warning, because a GitHub
+  release holds 125,000 characters.
+
+To preview, with `gh` signed in and git-cliff on the `PATH`:
+
+```sh
+scripts/install-git-cliff.sh ~/.local/bin
+scripts/release-notes.sh 0.1.0-alpha.6                              # HEAD as that version
+scripts/release-notes.sh v0.1.0-alpha.4 v0.1.0-alpha.5 0.1.0-alpha.5  # a published range
+```
 
 ## Requesting the `Torpor.*` ID prefix reservation
 

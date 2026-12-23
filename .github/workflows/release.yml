@@ -29,6 +29,9 @@ jobs:
   pack:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # the breaking sections of the PR bodies, for the release notes
     outputs:
       version: ${{ steps.version.outputs.version }}
       resume: ${{ steps.version.outputs.resume }}
@@ -59,6 +62,40 @@ jobs:
             echo "::error::v$version is already released; there is nothing new to publish"
             exit 1
           fi
+
+      # The notes are written and uploaded before anything is restored for or run by the build, and
+      # before the release environment is approved: publish releases the text shown in the summary.
+      - name: Install git-cliff
+        run: |
+          scripts/install-git-cliff.sh "$RUNNER_TEMP/git-cliff"
+          echo "$RUNNER_TEMP/git-cliff" >> "$GITHUB_PATH"
+
+      - name: Write release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES_WARNINGS: ${{ runner.temp }}/release-notes-warnings.md
+        run: |
+          scripts/release-notes.sh "$VERSION" > "$RUNNER_TEMP/release-notes.md"
+
+          {
+            echo "# Release notes of v$VERSION"
+
+            if [ -s "$RELEASE_NOTES_WARNINGS" ]; then
+              printf '\n> [!WARNING]\n'
+              sed 's/^/> /' "$RELEASE_NOTES_WARNINGS"
+            fi
+
+            echo
+            cat "$RUNNER_TEMP/release-notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Its own artifact: it stays out of the packages that are pushed and attached to the release.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
 
       - name: Check formatting
         run: dotnet csharpier check .
@@ -100,6 +137,11 @@ jobs:
         with:
           name: packages
           path: artifacts
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: release-notes
 
       # The tag goes first: it is reversible, the nuget.org push is not. A re-run finds the tag on
       # the same commit (pack job guarantees it) and resumes.
@@ -154,4 +196,4 @@ jobs:
           fi
 
           gh release create "v$VERSION" artifacts/*.nupkg \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "v$VERSION" $prerelease_flag
+            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file release-notes/release-notes.md --title "v$VERSION" $prerelease_flag
