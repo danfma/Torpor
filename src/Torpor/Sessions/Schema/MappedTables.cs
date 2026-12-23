@@ -105,6 +105,7 @@ internal sealed class MappedTables
         {
             var column = edge.ForeignKey[position];
             var key = DefinitionOf(owner, keyOrdinals[position]);
+            var isRootColumn = child.Shape.Columns[..child.Shape.RootColumnCount].Contains(column);
 
             TableOf(child)
                 .Add(
@@ -113,11 +114,7 @@ internal sealed class MappedTables
                         column,
                         key?.For(column, isNullable: child is SubclassModel),
                         ComparesNullability: false,
-                        OnlyWriter: child
-                            .Shape.Columns[..child.Shape.RootColumnCount]
-                            .Contains(column)
-                            ? null
-                            : subtypeMembers
+                        OnlyWriter: isRootColumn ? null : subtypeMembers
                     ),
                     ColumnOrigin.OwnerKey
                 );

@@ -87,7 +87,46 @@ public class SchemaCreationSubtypeKeyTests
 
         await Assert
             .That(mismatches[0].Message)
-            .Contains("in the class hierarchy only the 'Keg' members of Jetty._members write it");
+            .EndsWith(
+                "is NOT NULL without a default, and in the class hierarchy the 'Keg' members of Jetty._members write it but not every insert does, so an insert that leaves it out fails. Make that member and the column nullable, give the collection another key column, or give the column a default."
+            );
+    }
+
+    [Test]
+    public async Task ValidationAsksForANullableColumnThatOnlyTheCollectionKeyAdds()
+    {
+        Declare<Berth>(
+            "berths",
+            [Column<Guid>("id")],
+            associations: OwnsKey<Berth, Cask>("berth_id")
+        );
+
+        Declare<Tow>("tows", [Column<Guid>("id"), Column<string>("kind")], discriminator: "kind");
+
+        var database = CatalogBuilder.Empty();
+
+        database.Table("public.berths").Column("id", "uuid");
+
+        database
+            .Table("public.tows")
+            .Column("id", "uuid")
+            .Column("kind", "text")
+            .Column("berth_id", "uuid");
+
+        var mismatches = Mismatches(Compile(Register<Berth>, Register<Tow>, Stored), database);
+
+        await Assert
+            .That(mismatches.Select(mismatch => (mismatch.Kind, mismatch.Column)))
+            .IsEquivalentTo(
+                [(SchemaMismatchKind.UnmappedRequiredColumn, (string?)"berth_id")],
+                CollectionOrdering.Matching
+            );
+
+        await Assert
+            .That(mismatches[0].Message)
+            .EndsWith(
+                "is NOT NULL without a default, and in the class hierarchy the 'Cask' members of Berth._members write it but not every insert does, so it must be nullable or have a default."
+            );
     }
 
     [Test]
@@ -221,6 +260,12 @@ public class SchemaCreationSubtypeKeyTests
         await Assert
             .That(mismatches.Select(mismatch => mismatch.Kind))
             .IsEquivalentTo([SchemaMismatchKind.ColumnRejectsNull], CollectionOrdering.Matching);
+
+        await Assert
+            .That(mismatches[0].Message)
+            .EndsWith(
+                "is NOT NULL, but its member can hold null: writing null fails. The column has to accept NULL: in the class hierarchy the 'Tun' members of Pier._members write it but not every insert does, so making the member required does not fix it."
+            );
     }
 
     [Test]
@@ -269,6 +314,9 @@ public class SchemaCreationSubtypeKeyTests
     private static void Poured(MappingCatalog catalog) =>
         catalog.AddSubclass<Haul, Keg>(DiscriminatorFilter.Of("keg"));
 
+    private static void Stored(MappingCatalog catalog) =>
+        catalog.AddSubclass<Tow, Cask>(DiscriminatorFilter.Of("cask"));
+
     private static void Tapped(MappingCatalog catalog) =>
         catalog.AddSubclass<Freight, Drum>(DiscriminatorFilter.Of("drum"));
 
@@ -315,6 +363,12 @@ public class SchemaCreationSubtypeKeyTests
     private sealed class Crock : Ware;
 
     private sealed class DockSlip;
+
+    private sealed class Berth;
+
+    private class Tow;
+
+    private sealed class Cask : Tow;
 
     private sealed class Jetty;
 

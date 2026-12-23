@@ -235,7 +235,7 @@ internal sealed class SchemaComparer
                     SchemaMismatchKind.UnmappedRequiredColumn,
                     table,
                     expected.Name,
-                    $"{where} is NOT NULL without a default, and in the class hierarchy only {writer} write it, so it must be nullable or have a default."
+                    $"{where} is NOT NULL without a default, and in the class hierarchy {writer} write it but not every insert does, {PartialWriterAdvice(expected)}"
                 );
             }
 
@@ -258,11 +258,6 @@ internal sealed class SchemaComparer
             }
         }
     }
-
-    // Reported as ColumnRejectsNull, whose fix, a nullable column, serves the partial writer too.
-    private static bool RejectsTheNullOfAMember(ExpectedColumn expected, DatabaseColumn actual) =>
-        expected is { ComparesNullability: true, Definition.IsNullable: true }
-        && actual.IsNullable is false;
 
     private void CompareColumn(
         ExpectedTable table,
@@ -310,11 +305,16 @@ internal sealed class SchemaComparer
         }
         else if (!nullable && definition.IsNullable)
         {
+            var partialWriter =
+                expected.OnlyWriter is { } writer && actual.RequiresValue
+                    ? $" The column has to accept NULL: in the class hierarchy {writer} write it but not every insert does, so making the member required does not fix it."
+                    : "";
+
             Report(
                 SchemaMismatchKind.ColumnRejectsNull,
                 table,
                 expected.Name,
-                $"{where} is NOT NULL, but its member can hold null: writing null fails."
+                $"{where} is NOT NULL, but its member can hold null: writing null fails.{partialWriter}"
             );
         }
     }
@@ -341,6 +341,17 @@ internal sealed class SchemaComparer
         string? column,
         string message
     ) => _found.Add(new SchemaMismatch(kind, table.Table, column, table.Entity, message));
+
+    // Reported as ColumnRejectsNull, whose fix, a nullable column, serves the partial writer too.
+    private static bool RejectsTheNullOfAMember(ExpectedColumn expected, DatabaseColumn actual) =>
+        expected is { ComparesNullability: true, Definition.IsNullable: true }
+        && actual.IsNullable is false;
+
+    // A member that cannot hold null would turn a column that is merely nullable into ColumnAllowsNull.
+    private static string PartialWriterAdvice(ExpectedColumn expected) =>
+        expected is { ComparesNullability: true, Definition.IsNullable: false }
+            ? "so an insert that leaves it out fails. Make that member and the column nullable, give the collection another key column, or give the column a default."
+            : "so it must be nullable or have a default.";
 
     private static string Text(long value) => value.ToString(CultureInfo.InvariantCulture);
 

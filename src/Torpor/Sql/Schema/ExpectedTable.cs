@@ -150,14 +150,14 @@ internal sealed class ExpectedTable(TableName table, string entity)
         PrimaryKey is { } key
         && key.Columns.Names.StartsWith(columns.Names, StringComparer.Ordinal);
 
-    // Of several partial writers the first by ordinal text is named, whatever order they came in.
-    private static bool ComesBefore(string writer, ExpectedColumn kept) =>
-        kept.OnlyWriter is null || string.CompareOrdinal(writer, kept.OnlyWriter) < 0;
-
     private string NameOf(KeyColumns columns, string suffix)
     {
         var parts = (string[])[Table.Name, .. columns.Names];
 
         return DerivedIdentifier.For(string.Join('_', parts), suffix);
     }
+
+    // Of several partial writers the first by ordinal text is named, whatever order they came in.
+    private static bool ComesBefore(string writer, ExpectedColumn kept) =>
+        kept.OnlyWriter is null || string.CompareOrdinal(writer, kept.OnlyWriter) < 0;
 }

@@ -12,11 +12,11 @@
   that fails startup on a mismatch (Decisions 1 and 8). Every other decision is the implementer's
   recommended default and is open for the owner (see *Open for the owner*).
 - **Amended by [ADR-0040](0040-schema-ddl-generation.md) (2026-12-22):** besides the enum DDL,
-  Torpor now writes a create script for an empty schema, as text. It still runs no DDL, and
-  validation changes in one case only, below: it does not compare the primary keys, foreign keys and indexes the script
-  writes (Decision 9). One case was added to validation with it: in a class hierarchy, a required
-  column without a default that only the key of a subtype's collection is left to write is reported
-  even when another entity maps the column. A database that passed before can now fail at start-up.
+  Torpor now writes a create script for an empty schema, as text. It still runs no DDL. Validation
+  still does not compare the primary keys, foreign keys and indexes the script writes (Decision 9);
+  it changes in one case only, described next. In a class hierarchy, a required column without a
+  default that only the key of a subtype's collection is left to write is reported even when another
+  entity maps the column. A database that passed before can now fail at start-up.
 - **Builds on:** ADR-0004 (dialects and providers), ADR-0010 and ADR-0016 (version columns,
   `xmin`), ADR-0013 (tenancy), ADR-0019 (key-owning collections), ADR-0021 (enum storage and its
   DDL), ADR-0027 (`jsonb`). Designed to take ADR-0026 (composite keys) without rework
@@ -106,7 +106,7 @@ For every mapped entity, its table, and for every mapped column:
 | `ColumnType` | The column's type cannot hold the mapping's provider type (Decision 5). |
 | `ColumnAllowsNull` | The column accepts NULL, but the member cannot hold null: loading a row with NULL would fail. |
 | `ColumnRejectsNull` | The column is `NOT NULL`, but the member can hold null: writing null would fail. |
-| `UnmappedRequiredColumn` | A column that an `INSERT` does not write is `NOT NULL`, has no default, is not an identity or generated column, so that insert would fail: a column no mapping writes, or the owner key of a key-owning collection of one subtype of a hierarchy, which only that subtype's rows write (ADR-0034, §4.2). |
+| `UnmappedRequiredColumn` | A column that an `INSERT` does not write is `NOT NULL`, has no default, is not an identity or generated column, so that insert would fail: a column no mapping writes, or the owner key of a key-owning collection of one subtype of a hierarchy, which only that subtype's rows write (ADR-0034, §4.2). When a nullable member maps that column too, the case is reported as `ColumnRejectsNull`. |
 | `MissingEnumType` | A native enum type (ADR-0021) is not found. |
 | `EnumTypeLabels` | A native enum type's labels are not exactly the mapping's labels (a missing label fails a write, an extra one fails a read). |
 | `MissingEnumConstraint` | The check constraint ADR-0021 names for a numeric, flags or text enum column is not on the table, or does not involve the column. |
