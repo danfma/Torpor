@@ -36,16 +36,23 @@ var orders = await session
 ```
 
 ```csharp
-// tests/Torpor.Samples.Tests/Contexts/PagedQueryTests.cs
-context
-    .Session.Query<Order>()
-    .Where(OrderColumns.Id.In(Ids))
-    .Where(OrderColumns.Status.Eq(OrderStatus.Draft))
-    .OrderBy(OrderColumns.Number)
-    .OrderBy(OrderColumns.Id.Desc())
-    .Skip(skip)
-    .Take(take)
-    .ListAsync()
+// The draft page of samples/Ordering, written as criteria
+static ValueTask<IList<Order>> DraftPage(
+    ISession session,
+    OrderId[] ids,
+    int skip,
+    int take,
+    CancellationToken cancellationToken
+) =>
+    session
+        .Query<Order>()
+        .Where(OrderColumns.Id.In(ids))
+        .Where(OrderColumns.Status.Eq(OrderStatus.Draft))
+        .OrderBy(OrderColumns.Number)
+        .OrderBy(OrderColumns.Id.Desc())
+        .Skip(skip)
+        .Take(take)
+        .ListAsync(cancellationToken);
 ```
 
 - A descriptor offers `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`, `In`, `IsNull`, `IsNotNull`, and `Like`
@@ -273,9 +280,60 @@ public partial ValueTask<IList<Order>> InStatus(
 - A null array or collection given to `Contains`, or a default `ImmutableArray<T>`, throws
   `ArgumentNullException` before a query is sent.
 - A `Page` parameter is the [page](#paging) of the list; the text says nothing about it.
-- What is not listed here (joins, projections, functions, arithmetic) is TORP0092, which says on
+- A [function](#functions) of a member compares as the member does.
+- What is not listed here (joins, projections, arithmetic, other calls) is TORP0092, which says on
   the token what to write instead. Use criteria or `[Sql]` for it. Paging written in the text is a
   build error too: take a `Page` parameter.
+
+### Functions
+
+A query calls functions in two ways that send the same SQL:
+
+| C#, on a `string` member | SQL-style name |
+|---|---|
+| `c.Name.ToLower()`, `c.Name.ToUpper()` | `lower(c.Name)`, `upper(c.Name)` |
+| `c.Name.StartsWith(p)` | `starts_with(c.Name, p)` |
+| `c.Name.EndsWith(p)`, `c.Name.Contains(p)` | none |
+| `o.Notes ?? fallback` | `coalesce(o.Notes, fallback)` |
+| none | `trim(c.Name)`, `length(c.Name)`, `like(c.Name, pattern)` |
+
+```csharp
+// samples/Ordering/Ordering.Persistence/OrderingSession.CustomerRepository.cs
+[Query("from c in Customers where lower(c.Name) == name orderby c.Id select c")]
+private partial ValueTask<IList<Customer>> NamedInLowerCase(
+    string name,
+    CancellationToken cancellationToken
+);
+```
+
+- `StartsWith`, `EndsWith` and `Contains` take their argument literally. In `like` the pattern is
+  SQL's: `%` and `_` are wildcards.
+- A function is compared with a parameter or a literal of its result's type, not with a member or
+  another call. Lower a parameter before the call, as the sample's `Named` does.
+- Text functions take `string` members. A value object or an enum stored as text is TORP0094.
+- A string literal is written with double quotes, as in C#.
+- `using static Torpor.Contexts.QueryFunctions;` makes a text with SQL-style names compile as C#.
+
+`[SqlFunction]` on the context declares a function of the database, with its result and argument
+types. A schema is written as a member access, and one named like a C# keyword takes `@`
+(`@public.similarity`). A function that returns `bool` is a condition by itself.
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/QueryTexts/CaptionShelf.cs
+[Aggregate(typeof(Caption))]
+[SqlFunction("strpos", typeof(int), typeof(string), typeof(string))]
+[SqlFunction("pg_catalog.textregexeq", typeof(bool), typeof(string), typeof(string))]
+internal sealed partial class CaptionShelf
+```
+
+In criteria the same functions are in `Functions` (`Torpor.Sessions.Queries.Criteria`), and
+`Functions.Call<TEntity, TResult>` calls one of the database by its name:
+
+```csharp
+var ada = session.Query<Customer>().Where(Functions.Lower(CustomerColumns.Name).Eq("ada"));
+```
+
+A value given to a function is bound as it is, with no converter.
 
 ## Paging
 
