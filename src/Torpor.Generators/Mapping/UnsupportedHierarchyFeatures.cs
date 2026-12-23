@@ -89,6 +89,14 @@ internal static class UnsupportedHierarchyFeatures
                 root.ElementCollections.Select(bag =>
                     ($"The element collection '{bag.Name}' of '{root.EntityDisplayName}'", bag.Call)
                 )
+            )
+            .Concat(
+                root.ManyToMany.Select(collection =>
+                    (
+                        $"The many-to-many collection '{collection.FieldName}' of '{root.EntityDisplayName}'",
+                        collection.Call
+                    )
+                )
             );
 
     private static IEnumerable<(string Feature, SourceSpan? Call)> Associations(
@@ -130,6 +138,15 @@ internal static class UnsupportedHierarchyFeatures
                     .Select(collection =>
                         (
                             $"A collection of '{types[collection.ChildIdentity]}', a type of a hierarchy,",
+                            collection.Call
+                        )
+                    )
+            )
+            .Concat(
+                flat.ManyToMany.Where(collection => types.ContainsKey(collection.TargetIdentity))
+                    .Select(collection =>
+                        (
+                            $"A many-to-many collection of '{types[collection.TargetIdentity]}', a type of a hierarchy,",
                             collection.Call
                         )
                     )

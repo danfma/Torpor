@@ -93,10 +93,13 @@ internal static class HierarchyResolver
     )
     {
         var validated = ElementTableResolver.Validate(resolved);
-        var joined = ManyToManyResolver.Validate(validated, entities);
-        var supported = UnsupportedHierarchyFeatures.Reject(hierarchies, [.. joined]);
 
-        return HierarchyModelPass.Apply(PropagateRejections(supported));
+        // Before the many-to-many resolver: a side in a hierarchy is refused for that, not for what
+        // its counterpart there could not declare.
+        var supported = UnsupportedHierarchyFeatures.Reject(hierarchies, [.. validated]);
+        var joined = ManyToManyResolver.Validate(EquatableArray.From(supported), entities);
+
+        return HierarchyModelPass.Apply(PropagateRejections([.. joined]));
     }
 
     /// <summary>

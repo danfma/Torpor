@@ -987,9 +987,10 @@ Temporary: it goes away as the features it names are implemented.
 
 **Cause.** One of the following, none of which table-per-hierarchy inheritance supports yet:
 
-- a root or subclass mapping declares a `ManyToOne` or a `OneToMany`;
+- a root or subclass mapping declares a `ManyToOne` or a `OneToMany`, or a root mapping declares a
+  `ManyToMany`;
 - a root mapping declares a `Bag` (`SubclassMapping` has none);
-- another mapping references, or collects, a type of a hierarchy;
+- another mapping references, or collects (`OneToMany` or `ManyToMany`), a type of a hierarchy;
 - a session context lists a type of a hierarchy as an `[Aggregate]`, or a query method returns,
   takes or names one.
 
