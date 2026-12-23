@@ -29,12 +29,6 @@ namespace Torpor.Benchmarks.Hierarchy;
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 public abstract class HierarchyBenchmarks
 {
-    /// <summary>The category of the benchmarks that use a session.</summary>
-    protected const string Stateful = nameof(Stateful);
-
-    /// <summary>The category of the benchmarks that use a stateless session.</summary>
-    protected const string Stateless = nameof(Stateless);
-
     private protected PaymentStorage Storage { get; private set; } = null!;
 
     /// <summary>Recreates the tables, then prepares what the benchmarks pass.</summary>

@@ -16,6 +16,9 @@ namespace Torpor.Benchmarks.Hierarchy;
 /// </remarks>
 public class HierarchyGetBenchmarks : HierarchyBenchmarks
 {
+    private const string Stateful = nameof(Stateful);
+    private const string Stateless = nameof(Stateless);
+
     private int _operation;
 
     [Benchmark(Baseline = true)]

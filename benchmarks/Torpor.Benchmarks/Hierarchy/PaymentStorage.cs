@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using Npgsql;
 using Torpor.Benchmarks.Database;
@@ -90,13 +89,6 @@ internal sealed class PaymentStorage : IDisposable
     /// <inheritdoc/>
     public void Dispose() => _dataSource.Dispose();
 
-    private static Guid[] IdsOf(int kind) =>
-        [
-            .. Enumerable
-                .Range(1, RowsPerKind)
-                .Select(index => new Guid(index, (short)kind, 0, new byte[8])),
-        ];
-
     private void Seed()
     {
         using var session = Sessions.OpenSession();
@@ -122,4 +114,11 @@ internal sealed class PaymentStorage : IDisposable
 
         command.ExecuteNonQuery();
     }
+
+    private static Guid[] IdsOf(int kind) =>
+        [
+            .. Enumerable
+                .Range(1, RowsPerKind)
+                .Select(index => new Guid(index, (short)kind, 0, new byte[8])),
+        ];
 }

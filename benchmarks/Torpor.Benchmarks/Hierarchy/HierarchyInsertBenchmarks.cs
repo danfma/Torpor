@@ -20,7 +20,7 @@ public class HierarchyInsertBenchmarks : HierarchyBenchmarks
     private const string StatefulCards = "StatefulCards";
     private const string StatefulMixed = "StatefulMixed";
     private const string StatelessCards = "StatelessCards";
-    private const string StatelessBoth = "StatelessMixed";
+    private const string StatelessMixedRows = "StatelessMixed";
 
     private List<FlatPayment> _flatCards = [];
     private List<FlatPayment> _flatMixed = [];
@@ -52,11 +52,11 @@ public class HierarchyInsertBenchmarks : HierarchyBenchmarks
     public Task StatelessSubtype() => InsertMultipleAsync(_cards);
 
     [Benchmark(Baseline = true)]
-    [BenchmarkCategory(StatelessBoth)]
+    [BenchmarkCategory(StatelessMixedRows)]
     public Task StatelessFlatMixed() => InsertMultipleAsync(_flatMixed);
 
     [Benchmark]
-    [BenchmarkCategory(StatelessBoth)]
+    [BenchmarkCategory(StatelessMixedRows)]
     public Task StatelessMixed() => InsertMultipleAsync(_mixed);
 
     /// <summary>Removes the last invocation's rows and builds new ones.</summary>
