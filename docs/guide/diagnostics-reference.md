@@ -978,17 +978,20 @@ combining `ConvertedBy`).
 
 **Fix.** Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone on a supported enum.
 
-### TORP0166: Hierarchy feature not supported yet
+### TORP0166: Many-to-many over a hierarchy not supported yet
 
 Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
-Temporary: it goes away when session contexts support hierarchies.
+Temporary: it goes away when many-to-many collections support hierarchies. It is reported for a
+many-to-many only; session contexts take the types of a hierarchy.
 
 > `{0} is not supported yet by table-per-hierarchy inheritance`
 
-**Cause.** A session context lists a type of a hierarchy as an `[Aggregate]`, or a query method
-returns, takes or names one.
+**Cause.** One of the following:
 
-**Fix.** Use `ISession` or `IStatelessSession` directly for the types of the hierarchy.
+- a root mapping declares a `ManyToMany` (`SubclassMapping` has none);
+- another mapping declares a `ManyToMany` of a type of a hierarchy.
+
+**Fix.** Map the join table as an entity of its own, with a `ManyToOne` to each side.
 
 ### TORP0167: Hierarchy columns that no concrete type stores
 
@@ -1030,6 +1033,146 @@ accepted values are those of the enum's storage (ADR-0021):
 - as text or as a native enum, the declared values.
 
 **Fix.** Use a member of the enum, or for a `[Flags]` enum a combination of its members.
+
+### TORP0170: The ManyToMany target is not mapped in this compilation
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The target '{1}' of the collection '{0}' has no mapping in this compilation; map it here (a mapping in another assembly cannot be read yet)`
+
+**Cause.** The target of the collection has no mapping in this compilation, so there is no key and table to join to.
+
+**Fix.** Map the target in the same assembly. A target mapped in another assembly cannot be read yet.
+
+### TORP0171: Invalid ManyToMany join table
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The collection '{0}' {1}`
+
+**Cause.** The owning side does not name its join table with a non-empty constant, or the `.Inverse` side declares `.Table` or `.Schema`.
+
+**Fix.** Name the table with `.Table("name")` on the owning side only.
+
+### TORP0172: Invalid ManyToMany key columns
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The collection '{0}' {1}`
+
+**Cause.** The owning side lacks `.Key` or `.ManyToMany`, or the `.Inverse` side declares one of them.
+
+**Fix.** Name both column lists on the owning side only: `.Key` for the owner's key and `.ManyToMany` for the target's.
+
+### TORP0173: ManyToMany column count differs from the key's leaves
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `.{1}(...) of the collection '{0}' names {2} column(s) for a key of '{3}' that has {4} leaf(s); name one column per leaf`
+
+**Cause.** A join key has more or fewer columns than the primary key it points at has leaves.
+
+**Fix.** Name one column per key leaf, in the key's order.
+
+### TORP0174: Duplicate ManyToMany join column
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The collection '{0}' cannot use the join column '{1}': {2}`
+
+**Cause.** A side names a column twice, two names differ only in letter case, a self-referential collection uses one column for both sides, or one side has no column of its own.
+
+**Fix.** Give each side distinct columns. Only two different entities may share a column, such as a tenant key leaf, written identically on both sides.
+
+### TORP0175: Shared ManyToMany join column has two types
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The shared join column '{1}' of the collection '{0}' holds '{2}' for the owner and '{3}' for the target`
+
+**Cause.** A column shared by both join keys maps to a different provider or database type on each side.
+
+**Fix.** Make the two key leaves use the same type, or give the sides separate columns.
+
+### TORP0176: ManyToMany join table collides with another table
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The join table '{0}' of the collection '{1}' collides with {2}`
+
+**Cause.** The join table is also the table of an entity, of an element collection or of another owning many-to-many, or differs from one only in letter case.
+
+**Fix.** Use a table of its own, and map only one side as the owner; the other side uses `.Inverse`.
+
+### TORP0177: The ManyToMany Inverse is not an owning ManyToMany of the target
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The collection '{0}' names '{1}' as its inverse, but '{2}' has no owning ManyToMany field '{1}' of '{3}'`
+
+**Cause.** `.Inverse` must name a `ManyToMany` field of the target that points back at this entity and is not itself inverse.
+
+**Fix.** Name the owning field of the target, or remove `.Inverse` and map this side as the owner.
+
+### TORP0178: Unsupported ManyToMany Cascade
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The cascade of the collection '{0}' {1}`
+
+**Cause.** Targets are shared between owners, so a many-to-many collection cascades only `Cascade.None` or, on the owning side, `Cascade.Persist`. The value must be a compile-time constant.
+
+**Fix.** Remove the cascade, or use `Cascade.Persist` on the owning side and delete targets explicitly.
+
+### TORP0179: Invalid ManyToMany OptimisticLock
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The OptimisticLock of the collection '{0}' {1}`
+
+**Cause.** `.OptimisticLock` is on the inverse side, which writes nothing, or its argument is not a compile-time constant.
+
+**Fix.** Declare it on the owning side with `true` or `false`.
+
+### TORP0180: Global-to-tenant ManyToMany
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `Global entity '{0}' cannot declare a ManyToMany to tenant-scoped entity '{1}'`
+
+**Cause.** A global entity would read a tenant's rows through the join table without a tenant predicate.
+
+**Fix.** Make the owner tenant-scoped, or remove the collection from the global entity.
+
+### TORP0181: Invalid ManyToMany schema or tenant column
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The collection '{0}' {1}`
+
+**Cause.** `.Schema` or `.TenantColumn` is empty or not constant, the tenant column is also a key column, `.TenantColumn` is set although both entities are global, or `.TenantColumn` is on the inverse side.
+
+**Fix.** Pass a non-empty constant that no key column uses, on the owning side of a tenant entity.
+
+### TORP0182: Duplicate ManyToMany mapping
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The collections {0} of '{1}' {2}`
+
+**Cause.** One owner maps the same target through the same join table twice, or two `.Inverse` collections name one owning field.
+
+**Fix.** Keep one of the two collections.
+
+### TORP0183: The ManyToMany BatchSize is not a constant of at least 1
+
+Error, `Torpor.Mapping`. See [ADR-0035](../adr/0035-many-to-many-collections.md).
+
+> `The batch size of the collection '{0}' must be a compile-time constant int of at least 1`
+
+**Cause.** `.BatchSize` is not a compile-time constant `int` of at least 1.
+
+**Fix.** Pass a constant of 1 or more, or remove the call.
 
 ### TORP0190: Invalid element collection field
 
@@ -1445,15 +1588,19 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 **Fix.** Declare it `public sealed partial class Name;` and let the generator add the base class and the constructor.
 
-### TORP0073: The aggregate has no mapping in this assembly
+### TORP0073: The aggregate cannot have a repository
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `'{0}' is listed as an aggregate of '{1}' but has no ClassMapping in this assembly; the context must live in the assembly of its mappings`
+> `'{0}' is listed as an aggregate of '{1}' but {2}`
 
-**Cause.** An `[Aggregate(typeof(T))]` names an entity with no `ClassMapping` in this assembly.
+**Cause.** An `[Aggregate(typeof(T))]` names an entity with no `ClassMapping` in this assembly, or an
+abstract subclass of a table-per-hierarchy mapping with no concrete type below it
+([`TORP0168`](#torp0168-abstract-subclass-with-no-concrete-type-below-it)). No row can be of such a
+class, so it has no repository. The message says which.
 
-**Fix.** Put the context in the assembly of its mappings, or map the entity there.
+**Fix.** Put the context in the assembly of its mappings, or map the entity there. For an abstract
+subclass, map a concrete type below it, or remove the `[Aggregate]`.
 
 ### TORP0074: Two aggregates produce the same member or are the same entity
 
@@ -1501,9 +1648,9 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `'{0}' returns '{1}'{2}`
 
-**Cause.** The return type is not one the query kind produces (the message lists them), or it is declared where nullable annotations are disabled.
+**Cause.** The return type is not one the query kind produces (the message lists them), it is declared where nullable annotations are disabled, or a signature or `[Sql]` method returns rows of an abstract subclass with no concrete type below it ([`TORP0168`](#torp0168-abstract-subclass-with-no-concrete-type-below-it)), which no row can be of.
 
-**Fix.** Return `ValueTask<IList<T>>`, `ValueTask<T?>`, `ValueTask<T>`, `ValueTask<long>` or `ValueTask<bool>` for a signature query; `[Sql]` also takes scalars, DTOs and `ValueTask`.
+**Fix.** Return `ValueTask<IList<T>>`, `ValueTask<T?>`, `ValueTask<T>`, `ValueTask<long>` or `ValueTask<bool>` for a signature query; `[Sql]` also takes scalars, DTOs and `ValueTask`. For rows of a subclass no row can be of, map a concrete type below it, or remove the method.
 
 ### TORP0079: The query returns another entity than the one it reads
 

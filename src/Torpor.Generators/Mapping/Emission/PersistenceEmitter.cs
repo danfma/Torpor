@@ -22,6 +22,7 @@ internal sealed class PersistenceEmitter
     private readonly EmittedEntity _entity;
     private readonly List<ICollectionWriter> _collections;
     private readonly List<ElementCollectionMemberWriter> _elementCollections;
+    private readonly List<ICollectionWriter> _manyToMany;
     private readonly CodeWriter _code = new();
 
     private PersistenceEmitter(EntityMap map)
@@ -40,6 +41,11 @@ internal sealed class PersistenceEmitter
         _elementCollections = map
             .ElementCollections.OrderBy(bag => bag.Index)
             .Select(bag => new ElementCollectionMemberWriter(bag, map.EntityType, map.Identity))
+            .ToList();
+
+        _manyToMany = map
+            .ManyToMany.OrderBy(collection => collection.Index)
+            .Select(collection => (ICollectionWriter)new ManyToManyMemberWriter(collection, map))
             .ToList();
     }
 
@@ -98,7 +104,8 @@ internal sealed class PersistenceEmitter
             _entity.Members,
             Contract,
             _collections,
-            _elementCollections
+            _elementCollections,
+            _manyToMany
         );
 
         shape.WriteShapeField(_map.Columns.ToList(), hierarchyArguments: null);
@@ -308,7 +315,7 @@ internal sealed class PersistenceEmitter
             _map,
             Contract,
             writers,
-            _collections,
+            [.. _collections, .. _manyToMany],
             _elementCollections
         );
 
@@ -328,7 +335,7 @@ internal sealed class PersistenceEmitter
             _code,
             [new ConstructorAccessor(_map.EntityType, Instantiate)],
             _entity.Members.Select(member => member.Writer),
-            _collections,
+            [.. _collections, .. _manyToMany],
             _elementCollections
         );
 

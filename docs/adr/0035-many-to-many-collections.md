@@ -652,7 +652,9 @@ WHERE "course_id" = $1
 - **Read-only owner (ADR-0032 Decision 4):** modifying either an owning or inverse bag on a
   read-only owner is refused at flush (`InvalidOperationException`, matching
   `ReadOnlyOwnerChanged` at `CollectionCascadePass.cs:L225-L237`); `IsDirty()` reports `true`
-  without throwing (ADR-0025).
+  without throwing (ADR-0025). The refusal at flush applies from Slices 2 and 3; until then the flush
+  throws `NotSupportedException` for a replaced list, read-only owner or not, and `IsDirty()`
+  already reports `true`.
 - **Immutable owner (`Mutable(false)`, ADR-0032 Decision 7):** an owning many-to-many bag may
   be populated before initial `Insert`, but cannot be modified after load.
 
@@ -869,11 +871,79 @@ Hand-built catalogs bypass the generator, so `CollectionEdges.Of` and `CompiledC
 mirror the semantic rules of `TORP0170`–`TORP0182` with `InvalidOperationException` guards.
 Compile-time constant checks (`TORP0178`, `TORP0179`, `TORP0181` non-constant arguments) have no
 runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
-`EntityAssociations.Create` (`src/Torpor/Sessions/Associations/EntityAssociations.cs:L78`).
+`EntityAssociations.Create` (`src/Torpor/Sessions/Associations/EntityAssociations.cs`), and for
+a many-to-many in the constructor of `ManyToManyEdge`.
 
 ## Implementation slices
 
-1. **Slice 1 — DSL, diagnostics, metadata, and generator (`TORP0170`–`TORP0183`):**
+**Built: Slice 1.** Slices 2 to 5 are not built, apart from what `#161` merged ahead of them (the
+join SQL AST, the `ISqlDialect` overloads and the join metadata).
+
+Schema validation does not look at join tables until Slice 4: `ValidateSchemaAsync` reports nothing
+about a join table that is missing or has other columns, so its success says nothing about one. The
+derived schema model (ADR-0040 slice 1) does not describe join tables either: `ExpectedTables()`
+holds the entity and element tables only, with no table, key, foreign key or index for a
+many-to-many. It neither fails on a mapped one nor invents a table. A schema creation script derived
+from that model (ADR-0040 slice 2) has to add the join table (its slice 3) or refuse the mapping,
+or it leaves the table out without saying so.
+
+### Limits of Slice 1 with table-per-hierarchy (ADR-0034)
+
+A many-to-many with a type of a hierarchy on either side is refused. The generator reports
+`TORP0166` and a hand-built catalog fails to compile with `InvalidOperationException`
+(`ManyToManyHierarchyLimit`):
+
+| Shape | Behaviour |
+|---|---|
+| Declared on a hierarchy root, its field on the root or on a CLR base of it | `TORP0166` |
+| Declared on a subtype | `SubclassMapping` has no `ManyToMany`, so it does not compile. A hand-written root persistence that declares one for a subtype is refused at registration: the edge must read the root |
+| Target is a hierarchy root or one of its subtypes, owning or `.Inverse` | `TORP0166` (not `TORP0177` for the inverse) |
+
+**ADR-0034 Slice 5** (associations in hierarchies) left these limits in place: it is built for the
+other associations and does not include many-to-many, as its text records. They are lifted together
+with this ADR's Slices 2 and 3, which build the loading and writing, by resolving both sides through
+`HierarchyRoots`, as the other associations do. The generator's refusal is
+`ManyToManyHierarchyRefusal`.
+
+A flat entity whose collection field is declared on an abstract CLR base is not in a hierarchy and
+gets no diagnostic of its own: `ManyToMany` has no `DeclaredOn`, the field is not found on the
+mapped type, and startup verification refuses the mapping (`MappingMismatchException`), as for any
+field named without `DeclaredOn`.
+
+Until Slices 2 and 3 land, a mapped many-to-many collection is checked and described, and a session
+refuses whatever would have to load or write its join table with `NotSupportedException`:
+
+- the field of a loaded or added entity holds a list whose every member throws, so it is never read
+  as empty and `LazyCollections.IsInitialized` answers `false`;
+- `Initialize` and `Query().Fetch` of the association throw, stateful and stateless;
+- `Add` of an entity whose list has members throws;
+- `Add` of an entity that holds the list of another one, or the list of a row it was loaded from
+  (an evicted or detached entity), throws;
+- the flush throws when the domain replaced the list, by another entity's list too, or when an owning
+  side is deleted (its join rows would stay). Deleting an inverse side writes its own row only.
+
+`IsDirty` does not throw for any of these (ADR-0025, item 6): it answers `true` for a replaced list
+it has to inspect, on either side and on a read-only owner too, and for a write already pending, a
+delete included.
+
+`IStatelessSession` writes ignore collections as ADR-0033 documents: a stateless insert writes no
+join row, and a stateless delete of an owner leaves its join rows to the database's constraints.
+
+Where the built code differs from, or completes, the text above:
+
+- Each side of a join table keeps at least one column the other side does not use: a side made only
+  of shared columns is `TORP0174`, as the join metadata of `#161` already refuses it at run time.
+- On the inverse side, `.TenantColumn` is `TORP0181`; `.Table` and `.Schema` are `TORP0171`; `.Key`
+  and `.ManyToMany` are `TORP0172`.
+- A `.Table` argument that is not a non-empty constant is `TORP0171`. A key column list keeps
+  `TORP0113`, and an `.Inverse` argument keeps `TORP0002` and `TORP0019`, as elsewhere in the DSL.
+- The `Cascade` rule of `TORP0178` is enforced on a hand-built catalog by `ManyToManyEdge` itself.
+  The other catalog guards are in `ManyToManyEdges`, which `CollectionEdges.Of` calls. A shared
+  column's types are compared there only when both entities describe their columns.
+- A tenant column omitted on a hand-built edge stands for the one of the entity that owns the join
+  table, on either side.
+
+1. **Slice 1 (built) — DSL, diagnostics, metadata, and generator (`TORP0170`–`TORP0183`):**
    - `ManyToManyMapping<TTarget>`, `ClassMapping.ManyToMany<TTarget>`, `ManyToManyEdge`,
      `ManyToManyAssociation<TOwner, TTarget>`, `IAssociationVisitor.ManyToMany`,
      `CollectionEdges` validation, and `MappingDiagnostics`.
@@ -890,6 +960,10 @@ runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
      composite native-enum owner keys; bind owner/session `ITenantBinder` for Tenant -> Global;
      `EntityRows` deduplication; `ReadOnly` R1 behavior; stateless loader preserving 3-field
      64-byte layout.
+   - Left by Slice 1: `ManyToManyMemberWriter.WriteLoaderLookup` is empty until there is a loader;
+     the emitters keep a list per collection kind side by side (`PersistenceEmitter`,
+     `AssociationMembersWriter`, `AssociationsEmitter`); `ManyToManyReader`'s primary constructor
+     takes each of the mapping reader's services separately.
    - Gate: `Torpor.Npgsql.Scenarios` (single/composite/native-enum keys, `id`/`tenant_id` name
      collision, Tenant -> Global, shared target dedup, `BatchSize`, `Fetch`, `ReadOnly`,
      stateless `Fetch` column alignment), `Torpor.Allocations.Tests` unchanged on existing
@@ -909,6 +983,9 @@ runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
      remove+promote+re-add, RLS/tenancy, implicit transaction rollback), plus Native AOT publish
      (`aot-spikes` / scenarios, zero trim/AOT warnings).
 4. **Slice 4 — Schema validation (ADR-0029) and docs:**
+   - Left by Slice 1: claimed table names are kept in separate registries (`JoinTableNames` in the
+     generator, `ManyToManyEdges` and `CompiledCatalog` at run time), which the join-table entries
+     below have to agree with.
    - Join-table entries in `CompiledCatalog.NamedSchemas()` and `ExpectedTables()`. Per accepted
      Question 9, PK/unique/FK reading (`contype IN ('p', 'u', 'f')`) is deferred to a separate
      ADR-0029 amendment.

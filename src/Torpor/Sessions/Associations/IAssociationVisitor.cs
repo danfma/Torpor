@@ -10,6 +10,9 @@ internal interface IAssociationVisitor<TEntity, out TResult>
     TResult ManyToOne<TTarget>(ManyToOneAssociation<TEntity, TTarget> association)
         where TTarget : class;
 
+    TResult ManyToMany<TTarget>(ManyToManyAssociation<TEntity, TTarget> association)
+        where TTarget : class;
+
     TResult ElementCollection<TElement>(
         ElementCollectionAssociation<TEntity, TElement> association
     );

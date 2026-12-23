@@ -80,7 +80,11 @@ public sealed class SessionFactory
     /// would need. It opens one connection from <see cref="Provider"/>, reads the catalog, and
     /// sends nothing else; building the factory never does this.
     /// </summary>
-    /// <remarks>Every failure, a refusal included, faults the returned task; none is thrown before it.</remarks>
+    /// <remarks>
+    /// Every failure, a refusal included, faults the returned task; none is thrown before it. The join
+    /// table of a many-to-many collection is not compared yet (ADR-0035, Slice 4): success says
+    /// nothing about it.
+    /// </remarks>
     /// <param name="cancellationToken">Cancels the catalog reads.</param>
     /// <returns>A task that completes when the database matches.</returns>
     /// <exception cref="SchemaValidationException">
