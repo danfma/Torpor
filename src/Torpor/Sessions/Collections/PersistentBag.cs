@@ -255,7 +255,8 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
         !_detached && _loader.IsLoadedBy(session);
 
     /// <summary>
-    /// Marks a many-to-many bag that a flush replaced in its owner, so assigning it back is a change.
+    /// Marks a loaded many-to-many bag whose rows a flush of another list of its owner changed, so
+    /// assigning it back is a change.
     /// </summary>
     internal void MarkSuperseded()
     {

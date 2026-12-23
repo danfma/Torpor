@@ -24,6 +24,9 @@ internal sealed class JoinKeyState<TTargetId>(Action<TTargetId, ParameterSink> b
     /// <summary>What <see cref="Snapshot"/> becomes once the writes of this flush are accepted.</summary>
     public HashSet<TTargetId>? Next;
 
+    /// <summary>Whether this flush writes a link of the collection.</summary>
+    public bool Writes;
+
     public List<TTargetId> Inserting { get; } = [];
 
     public List<TTargetId> Deleting { get; } = [];

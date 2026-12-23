@@ -146,6 +146,54 @@ public sealed partial class ManyToManyWriteTests
     }
 
     [Test]
+    public async Task AFlushThatWritesNoLinkLeavesTheOtherListsAsTheyWere()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var original = article.Labels;
+
+        article.Replace([session.Get<Label, int>(4)!]);
+        session.Flush();
+        _ = original.Count;
+
+        var added = session.Get<Label, int>(3)!;
+
+        article.Labels.Add(added);
+        article.Labels.Remove(added);
+        session.Flush();
+        database.Statements.Clear();
+        article.Replace(original);
+        session.Flush();
+
+        await Assert.That(database.Statements).IsEmpty();
+    }
+
+    [Test]
+    public async Task AListReadBeforeItsOwnerWasDeletedIsWrittenWhenAddedBack()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var original = article.Labels;
+
+        _ = original.Count;
+        article.Replace([]);
+        session.Delete(article);
+        session.Flush();
+        database.Statements.Clear();
+        article.Replace(original);
+        session.Add(article);
+        session.Flush();
+
+        await Assert.That(database.Statements).Contains($"{InsertLink} [1,2]");
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ReadingAnUnreadListThatWasGivenBackWritesNothing(bool flushedInBetween)

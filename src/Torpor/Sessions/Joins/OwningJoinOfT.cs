@@ -113,6 +113,21 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
 
     public override void Forget(PersistentBag<TTarget> bag) => _states.Remove(bag);
 
+    public override void OwnerDeleted(object owner)
+    {
+        if (!_known.TryGetValue(owner, out var known))
+        {
+            return;
+        }
+
+        _known.Remove(owner);
+
+        foreach (var bag in known)
+        {
+            bag.Detach();
+        }
+    }
+
     public override void Keep(PersistentBag<TTarget> bag, TTarget member) =>
         (StateOf(bag).PendingInsertIds ??= []).Add(identify(member));
 
@@ -130,7 +145,21 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         state.Snapshot = bag.IsInitialized ? written : null;
         state.PendingInsertIds = null;
         state.Next = null;
-        Supersede(bag);
+
+        // A flush that wrote no link leaves what the other lists read true.
+        if (state.Writes)
+        {
+            Supersede(bag);
+
+            return;
+        }
+
+        var known = KnownOf(bag.Owner);
+
+        if (!known.Contains(bag))
+        {
+            known.Add(bag);
+        }
     }
 
     public override void Rebaselined(PersistentBag<TTarget> bag)
@@ -272,6 +301,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         next.UnionWith(state.Inserting);
         next.ExceptWith(state.Deleting);
         state.Next = next;
+        state.Writes = replaced || state.Inserting.Count > 0 || state.Deleting.Count > 0;
     }
 
     // A loaded list with no snapshot replaced the one the rows were read into: every link of the
