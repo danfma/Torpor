@@ -37,11 +37,34 @@ internal sealed class ConstructionAdvice(ConstructionSelection construction, Pro
     }
 
     /// <summary>
+    /// The needed members an initializer leaves unset. What only the constructor takes, no
+    /// initializer sets, so the way out is said before that form is tried.
+    /// </summary>
+    public string NotSet(IReadOnlyList<ProjectedMember> missing)
+    {
+        var isConstructorOnly = missing.Any(member =>
+            member.Role.IsParameter && member.Role.InitializedProperty is null
+        );
+
+        var remedy = isConstructorOnly
+            ? "; "
+                + (
+                    OutsideTheConstructor()
+                    ?? $"pass what the constructor takes by position in 'new {type.SimpleName}(...)'"
+                )
+            : "";
+
+        var names = string.Join(", ", missing.Select(member => member.Name));
+
+        return $"'new {type.SimpleName} {{ ... }}' does not set {names}{remedy}";
+    }
+
+    /// <summary>
     /// What to say of a member outside the constructor that is needed, or that the initializer
     /// names, or null without one: it has no position, and the forms are not mixed. The initializer
     /// fills the class when it can set each parameter in use; otherwise neither form does.
     /// </summary>
-    public string? OutsideTheConstructor()
+    private string? OutsideTheConstructor()
     {
         var unfilled = type
             .Members.Where(member => !member.Role.IsParameter && IsInUse(member))

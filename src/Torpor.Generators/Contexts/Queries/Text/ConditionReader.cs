@@ -340,7 +340,7 @@ internal sealed class ConditionReader(string variable)
         return null;
     }
 
-    private static ComparisonOperator? OperatorOf(SyntaxKind kind) =>
+    internal static ComparisonOperator? OperatorOf(SyntaxKind kind) =>
         kind switch
         {
             SyntaxKind.EqualsExpression => ComparisonOperator.Equal,

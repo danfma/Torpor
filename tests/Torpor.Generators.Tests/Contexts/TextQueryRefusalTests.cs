@@ -229,6 +229,26 @@ public sealed class TextQueryRefusalTests
         "'o.Notes!.ToLowerInvariant()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
     )]
     [Arguments(
+        "from o in Orders where o.Notes!.Contains<char>(prefix) select o",
+        "Contains<char>",
+        "'o.Notes!.Contains<char>(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.ToLower<char>().Contains(prefix) select o",
+        "ToLower<char>",
+        "'o.Notes!.ToLower<char>()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.Contains(prefix) == true select o",
+        "Contains",
+        "'o.Notes!.Contains(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where false != (o.Notes!.StartsWith(prefix)) select o",
+        "StartsWith",
+        "'o.Notes!.StartsWith(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
         "from o in Orders where o.Notes select o",
         "o.Notes",
         "'o.Notes' as a condition is not supported yet; compare it, as in 'o.Member == value'"

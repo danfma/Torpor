@@ -89,23 +89,7 @@ internal sealed class ConstructionTargets(
             return targets;
         }
 
-        // What only the constructor takes, no initializer sets: say so before that form is tried.
-        var remedy = missing.Any(member =>
-            member.Role.IsParameter && member.Role.InitializedProperty is null
-        )
-            ? "; "
-                + (
-                    _advice.OutsideTheConstructor()
-                    ?? $"pass what the constructor takes by position in 'new {type.SimpleName}(...)'"
-                )
-            : "";
-
-        var names = string.Join(", ", missing.Select(member => member.Name));
-
-        refuse(
-            construction.Range,
-            $"'new {type.SimpleName} {{ ... }}' does not set {names}{remedy}"
-        );
+        refuse(construction.Range, _advice.NotSet(missing));
 
         return null;
     }

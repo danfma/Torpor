@@ -7,7 +7,6 @@ cost: { minutes: 4, tokens: 21371 }
 id: l-1890d9d8
 scope: repo
 status: active
-replaces: l-5d44d152
 src: agent
 touches:
   - src/Torpor.Generators/Contexts/Queries/Text/UnsupportedConstructs.cs

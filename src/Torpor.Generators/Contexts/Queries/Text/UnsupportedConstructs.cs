@@ -203,20 +203,40 @@ internal static class UnsupportedConstructs
     /// and its translation, as far as the text tells. It answers for the plain shapes only: the
     /// member of the row, or its <c>ToLower</c> or <c>ToUpper</c>, given parameters and string
     /// literals. Another call or path is judged by the binder, which may refuse it too. An
-    /// <c>orderby</c> key takes no call, with or without the <c>!</c>.
+    /// <c>orderby</c> key takes no call, and a call that is a condition is compared with nothing,
+    /// with or without the <c>!</c>.
     /// </summary>
     private static bool IsStoppedByForgivingAlone(
         InvocationExpressionSyntax call,
         string variable
     ) =>
         !call.Ancestors().OfType<OrderingSyntax>().Any()
+        && !IsComparedCondition(call)
         && call.DescendantNodes()
             .Any(node => node.IsKind(SyntaxKind.SuppressNullableWarningExpression))
         && Suggested(call)
-            is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } plain
+            is InvocationExpressionSyntax
+            {
+                Expression: MemberAccessExpressionSyntax { Name: IdentifierNameSyntax } access
+            } plain
         && IsStringMember(access, plain)
         && IsPlainReceiver(access.Expression, variable)
         && plain.ArgumentList.Arguments.All(argument => IsPlainValue(argument, variable));
+
+    /// <summary>Whether the call is a condition written as an operand of a comparison.</summary>
+    private static bool IsComparedCondition(InvocationExpressionSyntax call)
+    {
+        var outer = call.Ancestors()
+            .FirstOrDefault(node =>
+                !node.IsKind(SyntaxKind.ParenthesizedExpression)
+                && !node.IsKind(SyntaxKind.SuppressNullableWarningExpression)
+            );
+
+        return outer is BinaryExpressionSyntax comparison
+            && ConditionReader.OperatorOf(comparison.Kind()) is not null
+            && call.Expression is MemberAccessExpressionSyntax access
+            && FunctionTable.IsMemberCondition(access.Name.Identifier.ValueText);
+    }
 
     private static bool IsStringMember(
         MemberAccessExpressionSyntax access,
@@ -233,7 +253,7 @@ internal static class UnsupportedConstructs
             inner
                 is InvocationExpressionSyntax
                 {
-                    Expression: MemberAccessExpressionSyntax access
+                    Expression: MemberAccessExpressionSyntax { Name: IdentifierNameSyntax } access
                 } call
             && call.ArgumentList.Arguments.Count == 0
             && IsStringMember(access, call)
