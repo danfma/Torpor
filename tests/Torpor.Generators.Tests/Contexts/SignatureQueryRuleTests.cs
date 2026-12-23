@@ -116,7 +116,7 @@ public sealed class SignatureQueryRuleTests
         await Assert
             .That(diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
             .IsEqualTo(
-                $"'CountAll' carries [{named}], so Torpor does not read it as a signature query; another generator must implement it, or the attribute must be removed"
+                $"'CountAll' carries [{named}], so Torpor does not write it as a repository query; another generator must implement it, or the attribute must be removed"
             );
 
         await Assert

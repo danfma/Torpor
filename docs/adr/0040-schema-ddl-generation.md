@@ -234,6 +234,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | No column definitions (a hand-written persistence, ADR-0029 Decision 3) | `Entity '{entity}' has no column definitions, so the column types of table '{table}' are unknown.` |
 | Shared table, a column the script creates with another type or nullability | `Entities '{a}' and '{b}' map table '{table}' and disagree about column '{column}'.` |
 | Shared table, another key | `Entities '{a}' and '{b}' map table '{table}' and disagree about its primary key.` |
+| Shared table, a hierarchy's discriminator not mapped | `Entity '{entity}' maps table '{table}' of a class hierarchy and not its discriminator column '{column}', so it cannot insert a row.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
 | Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
 | A foreign key over two column types, in any reference, collection or element table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
@@ -247,7 +248,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
 | One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
 | A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
-| Class hierarchy, until slice 3 | `Entity '{root}' is the root of a class hierarchy, which the script does not support yet.` |
+| A many-to-many collection, until join tables are created (#94) | `The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet.` |
 
 - A dialect without `ISchemaDdlDialect` is checked first and alone:
   `The dialect '{type}' cannot write a schema creation script.`
@@ -258,7 +259,9 @@ The method throws one `InvalidOperationException`. Its message starts with
   The dialect answers: `ISchemaDdlDialect.IsCatalogTypeName` and `IsCatalogRelationName`.
   `IsBuiltInType` cannot: it says which types a script may use without creating them (`jsonb`), and
   `circle` is a type of the catalog that it may not. In PostgreSQL the types are those of
-  `pg_catalog` in version 18, their array types, and every name that starts with `pg_`. The relations
+  `pg_catalog` in version 18, their array types, and every name that starts with `pg_`. So are
+  `smallserial`, `serial`, `bigserial` and their aliases `serial2`, `serial4` and `serial8`, which are
+  in no catalog: without a schema the parser makes such a column an integer with a sequence. The relations
   are the names that start with `pg_`. A table may have the name of a catalog type, such as `date`.
 - **What shares names.** In one schema, tables, indexes and primary keys share names. Tables and enum
   types share names too (PostgreSQL gives every table a type of its own name), but an enum type may
@@ -395,16 +398,15 @@ if (args is ["schema"])
      is declared on one (ADR-0034, Slice 5), gets no foreign key and no index until slice 3 resolves
      it to the root's table.
 2. **The script (built).** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7
-   below. A class hierarchy is refused.
+   below. A class hierarchy was refused until slice 3.
 
    *As built:*
    - `EnumDdl()` now lists the types without a schema first, then by schema and name, where it
      ordered them by their printed name. A user's snapshot of it can change.
-   - `ExpectedTable` records as data every declaration of every column, every declared primary key, a
-     key-owning collection it cannot hold a foreign key for, and a hierarchy it stores. Validation
+   - `ExpectedTable` records as data every declaration of every column, every declared primary key, and a
+     key-owning collection it cannot hold a foreign key for. Validation
      still takes the first declaration. `Torpor.Sql.Schema` reads that data: `SchemaRefusals` writes
      the messages and `SchemaCreationPlan` orders the statements.
-   - A hierarchy is recognized by the root's discriminator, not by missing keys: the root has them.
    - `CompiledCatalog.Compile` now refuses a many-to-one that names another number of columns than
      its target's key, as it does for collections and element tables. The generator refuses it at
      build time; this guards a hand-built catalog.
@@ -429,10 +431,31 @@ if (args is ["schema"])
      - `ISchemaDdlDialect` was validated with PostgreSQL only. A second dialect needs the 63-byte
        rule moved out of `ScriptedNames`, `DefaultTypeOf` may need to know whether a column is part
        of a key, and SQLite has no `ALTER TABLE ... ADD CONSTRAINT`.
-   - Test 1's "all scenario mappings" leaves out the class hierarchies, and one more scenario shows
-     that the whole registry is refused for them alone. Under Native AOT the tests run in CI only.
+   - Test 1's "all scenario mappings" left out the class hierarchies until slice 3. Under Native AOT
+     the tests run in CI only.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
    reference, and a key-owning collection on a subtype, whose key column must be nullable.
+
+   *As built, hierarchies only (join tables wait for #94):*
+   - A hierarchy is the one table of its root: the columns up to the discriminator keep their
+     nullability, the discriminator is `NOT NULL`, those after it are nullable, and it holds the
+     foreign keys, indexes and element tables of every type's associations.
+   - A reference to a subtype is a foreign key to the hierarchy's primary key. PostgreSQL does not
+     check the discriminator of the referenced row.
+   - The column a key-owning collection adds for a child that is a subtype is nullable. A collection
+     that a subtype declares adds a `NOT NULL` column to a flat child, as any owner does.
+   - No `CHECK` ties the discriminator to the columns of its type (ADR-0034, §4).
+   - The table assembly moved from `CompiledCatalog` to `Torpor.Sessions.Schema.MappedTables`, and
+     the refusals are split by what they judge.
+   - A table of a hierarchy that another entity maps without the discriminator column is refused:
+     that entity could not insert a row. Decided by the implementation, not confirmed.
+   - A shared key column must have one database type as well as one provider type (TORP0114), so the
+     generator refuses what the script refused: a native enum on one side and text on the other.
+     Enum type names are compared as written. Decided by the implementation, not confirmed.
+   - A many-to-many collection stays refused (Decision 6). ADR-0035 slice 4 describes its join
+     table; the keys of Decision 4 must land with it, or the refusal stays.
+   - Round trip: all mappings of `Torpor.Npgsql.Scenarios`, hierarchies included, script and
+     validate. A scenario pins the columns and keys of a generated hierarchy, and saves and reads it.
 4. **Guide (built).** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column
    of the table in Context), the `23502` and `23503` cases, and recipes for Flyway, DbUp and Atlas.
    `docs/specification.md:409` and ADR-0029 are updated. *Exit:* each recipe we print was run once.
@@ -444,10 +467,9 @@ if (args is ["schema"])
    - The `23502` fix the guide gives is a column default. Dropping the `NOT NULL` makes validation
      report `ColumnAllowsNull`.
    - Without join tables, the `23503` case the guide gives is a delete of a row that another row
-     references. Decision 3's join rows are slice 3.
-   - Since #179 a mapping can declare a many-to-many collection. Its join table is in neither the
-     expected tables nor the script, and the script does not refuse it: the guide says so. ADR-0035
-     slice 4 adds it. *Decided by the implementation, not confirmed.*
+     references. The join rows of Decision 4 wait for the join tables (#94).
+   - A many-to-many collection is refused (Decision 6), so the guide tells the reader to map the join
+     table as an entity.
    - The recipes were run on 2026-12-23 against PostgreSQL 18.7, from the text of the guide: Flyway
      Community 13.15.0, `dbup-postgresql` 7.0.1 on .NET SDK 11.0.100, and Atlas 1.4.8 without a
      login. None is a dependency of the repository, so CI does not run them.
@@ -456,6 +478,11 @@ if (args is ["schema"])
      and an add; the guide replaces it with `RENAME COLUMN` and `atlas migrate hash`.
    - The Atlas variant for mappings that name schemas, without `search_path` in either URL, was run
      once on a script with `CREATE SCHEMA` and an enum type in that schema.
+   - A table written by hand belongs in the Atlas desired state: on 2026-12-23, Atlas 1.4.8 drafted
+     `DROP TABLE` for a table that only a migration created, and no change once a file of the desired
+     state held it.
+   - The guide says that a named schema, `public` included, needs `CREATE` on the database (`42501`
+     without it, on PostgreSQL 18), and what to do without that privilege.
 
 **Conflicts.** ADR-0035 slice 4 (#94) adds join tables to `CompiledCatalog.ExpectedTables()`, and
 ADR-0034 slice 5 (#93) changes the same class. Merge slice 1 before them, or rebase it after.

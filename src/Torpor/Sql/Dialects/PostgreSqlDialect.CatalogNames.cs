@@ -26,6 +26,13 @@ public sealed partial class PostgreSqlDialect
         .Split(' ')
         .ToFrozenSet(StringComparer.Ordinal);
 
+    // Not types of the catalog: the parser reads them, quoted or not, as an integer column with a
+    // sequence, so a column would never get an enum of one of these names.
+    private static readonly FrozenSet<string> SerialPseudoTypes =
+        "smallserial serial2 serial serial4 bigserial serial8"
+            .Split(' ')
+            .ToFrozenSet(StringComparer.Ordinal);
+
     /// <inheritdoc />
     public bool IsCatalogTypeName(string name)
     {
@@ -36,6 +43,7 @@ public sealed partial class PostgreSqlDialect
         return IsCatalogRelationName(name)
             || name.StartsWith("_pg_", StringComparison.Ordinal)
             || CatalogTypes.Contains(name)
+            || SerialPseudoTypes.Contains(name)
             || (name.StartsWith('_') && CatalogTypes.Contains(name[1..]));
     }
 

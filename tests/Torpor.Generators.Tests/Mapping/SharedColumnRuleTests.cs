@@ -24,6 +24,21 @@ public sealed class SharedColumnRuleTests
         public readonly record struct DeckKey(Guid TenantId, Guid Id);
         public readonly record struct CabinKey(Guid TenantId, Guid Id);
         public readonly record struct BunkKey(int TenantId, Guid Id);
+        public enum Wing { Aft, Fore }
+        public readonly record struct BerthKey(Wing Wing, Guid Id);
+        public readonly record struct LockerKey(Wing Wing, Guid Id);
+
+        public sealed class Berth
+        {
+            private BerthKey _id;
+            private IList<Locker> _lockers = new List<Locker>();
+        }
+
+        public sealed class Locker
+        {
+            private LockerKey _id;
+            private BerthKey? _berth;
+        }
 
         public sealed class Deck
         {
@@ -303,6 +318,92 @@ public sealed class SharedColumnRuleTests
                     key.Property(k => k.TenantId).Column("tenant_id");
                     key.Property(k => k.Id).Column("id");
                 });
+            }
+        }
+        """;
+
+    [Test]
+    [Arguments(".AsString()", true)]
+    [Arguments(".AsNativeEnum(\"wing\")", false)]
+    [Arguments(".AsNativeEnum(\"public.wing\")", true)]
+    public async Task AReferenceSharingANativeEnumLeafNeedsTheSameDatabaseType(
+        string storage,
+        bool refused
+    )
+    {
+        var (run, _) = Run(
+            Berth(""),
+            Locker(
+                storage,
+                """ManyToOne<Berth?, BerthKey>("_berth").KeyOnly().Columns("wing", "berth_id");"""
+            )
+        );
+
+        await Assert.That(run.Results.Single().Exception).IsNull();
+        await Assert.That(Ids(run).Contains("TORP0114")).IsEqualTo(refused);
+    }
+
+    [Test]
+    [Arguments(".AsString()", true)]
+    [Arguments(".AsNativeEnum(\"wing\")", false)]
+    public async Task AKeyOwningCollectionSharingANativeEnumLeafNeedsTheSameDatabaseType(
+        string storage,
+        bool refused
+    )
+    {
+        var (run, _) = Run(
+            Berth(
+                """OneToMany<Locker>("_lockers").Key("wing", "berth_id").Cascade(Cascade.All | Cascade.DeleteOrphans);"""
+            ),
+            Locker(storage, "")
+        );
+
+        await Assert.That(run.Results.Single().Exception).IsNull();
+        await Assert.That(Ids(run).Contains("TORP0114")).IsEqualTo(refused);
+    }
+
+    private static string Berth(string body) => $$"""
+        #nullable enable
+        using System;
+        using Shop;
+        using Torpor.Mapping;
+
+        namespace Shop.Persistence;
+
+        public sealed class BerthMapping : ClassMapping<Berth>
+        {
+            public BerthMapping()
+            {
+                Table("berths");
+                ComponentAsId<BerthKey>("_id", key =>
+                {
+                    key.Property(k => k.Wing).Column("wing").AsNativeEnum("wing");
+                    key.Property(k => k.Id).Column("id");
+                });
+                {{body}}
+            }
+        }
+        """;
+
+    private static string Locker(string storage, string body) => $$"""
+        #nullable enable
+        using System;
+        using Shop;
+        using Torpor.Mapping;
+
+        namespace Shop.Persistence;
+
+        public sealed class LockerMapping : ClassMapping<Locker>
+        {
+            public LockerMapping()
+            {
+                Table("lockers");
+                ComponentAsId<LockerKey>("_id", key =>
+                {
+                    key.Property(k => k.Wing).Column("wing"){{storage}};
+                    key.Property(k => k.Id).Column("id");
+                });
+                {{body}}
             }
         }
         """;

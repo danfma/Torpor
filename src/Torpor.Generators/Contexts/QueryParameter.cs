@@ -6,6 +6,8 @@ namespace Torpor.Generators.Contexts;
 /// A parameter of a query method. <see cref="Type"/> is its type as generated code names it,
 /// compared with a column's value type; <see cref="TypeIdentity"/> is the CLR type, which is what
 /// two members of one name are told apart by; <see cref="TypeDisplay"/> is how messages name it.
+/// <see cref="Element"/> is what an array or a collection holds, and <see cref="Fetched"/> the
+/// entity of an <c>Association&lt;TEntity&gt;</c>, which a query fetches.
 /// </summary>
 internal sealed record QueryParameter(
     string Name,
@@ -15,5 +17,11 @@ internal sealed record QueryParameter(
     bool IsCancellationToken,
     bool IsByReference,
     bool IsNullable,
-    SourceAnchor Span
-);
+    SourceAnchor Span,
+    QueryElement? Element = null,
+    MappedEntityName? Fetched = null
+)
+{
+    /// <summary>Whether the parameter controls the query and is not a value it compares.</summary>
+    public bool IsControl => IsCancellationToken || Fetched is not null;
+}

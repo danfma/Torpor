@@ -88,13 +88,14 @@ internal sealed record EntityMap(
     public string AssociationsType => GeneratedCodeNames.AssociationsTypeOf(TypeStem);
 
     /// <summary>The persistence type with its namespace, as other generated code names it.</summary>
-    public string QualifiedPersistenceType => $"global::{NamespacePrefix}{PersistenceType}";
+    public string QualifiedPersistenceType =>
+        GeneratedCodeNames.Qualified(Namespace, PersistenceType);
 
     /// <summary>The criteria columns type with its namespace, as other generated code names it.</summary>
-    public string QualifiedCriteriaType => $"global::{NamespacePrefix}{CriteriaType}";
+    public string QualifiedCriteriaType => GeneratedCodeNames.Qualified(Namespace, CriteriaType);
 
     /// <summary>The snapshot type with its namespace, as other generated code names it.</summary>
-    public string QualifiedSnapshotType => $"global::{NamespacePrefix}{SnapshotType}";
+    public string QualifiedSnapshotType => GeneratedCodeNames.Qualified(Namespace, SnapshotType);
 
     /// <summary>The identifier member; the reader requires exactly one (TORP0004).</summary>
     public MemberMap Identity => Members.First(member => member.IsIdentity);
@@ -690,7 +691,8 @@ internal enum TypedGetter
 /// <summary>
 /// One database column and the field it is read into. <see cref="Getter"/> reads the type the
 /// provider returns: the converter's provider type when there is a conversion, else
-/// <see cref="ReadType"/>.
+/// <see cref="ReadType"/>. <see cref="EnumMembers"/> holds the constants of the enum the field is,
+/// which a query written as text may name; null for any other type.
 /// </summary>
 internal sealed record MappedColumn(
     ColumnSource Source,
@@ -705,12 +707,23 @@ internal sealed record MappedColumn(
     TypedGetter Getter,
     bool ValueIsPublic,
     bool ProviderIsText,
+    EquatableArray<EnumConstant>? EnumMembers,
     bool ProviderIsReference = false,
     bool SupportsColumnSlice = true
 )
 {
     /// <summary>The type exchanged with the provider: read from the reader and bound as a parameter.</summary>
     public string ProviderType => Conversion?.Provider ?? ReadType;
+
+    /// <summary>
+    /// What two columns that hold one key value must agree on: the provider type, with the database
+    /// type the conversion names, as a native enum does. PostgreSQL accepts no foreign key between a
+    /// native enum and the text of its labels.
+    /// </summary>
+    public string StoredType =>
+        Conversion?.DatabaseTypeExpression is { } database
+            ? $"{ProviderType.TrimEnd('?')} ({database})"
+            : ProviderType.TrimEnd('?');
 
     /// <summary>
     /// What schema validation compares (ADR-0029): a <c>ColumnDefinition</c> with the provider

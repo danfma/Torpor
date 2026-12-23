@@ -144,4 +144,17 @@ internal sealed class DeclaredPersistence<TEntity>
     ) { }
 
     public static void Verify() { }
+
+    /// <summary>Every column, as a concrete type of a hierarchy that has them all would insert.</summary>
+    public static ColumnSet InsertColumnsFor(byte typeTag)
+    {
+        var columns = default(ColumnSet);
+
+        for (var ordinal = 0; ordinal < Declared<TEntity>.Columns.Length; ordinal++)
+        {
+            columns = columns.With(ordinal);
+        }
+
+        return columns;
+    }
 }

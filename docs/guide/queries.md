@@ -8,6 +8,7 @@ needs:
 | One entity by its identifier | `session.GetAsync<T, TId>(id)` | yes |
 | Filters, order and paging built at run time | [criteria](#criteria): `session.Query<T>()` | yes |
 | A fixed equality filter, named in the domain's terms | a [signature query](#repositories-and-signature-queries) on a repository | yes |
+| A filter and an order over mapped members, written as a query | a [`[Query]` method](#query-methods) on a repository | yes |
 | Any SQL, with table and column names taken from the mappings | a [`[Sql]` method](#sql-methods) on a repository | entities yes, DTOs and scalars no |
 | Any SQL, written inline | [native SQL](#native-sql): `session.CreateSQLQuery($"...")` | with `AddEntity`, yes |
 | A read model (DTO) | a [projection](#projections) | no |
@@ -18,8 +19,7 @@ On `IStatelessSession`, queries never flush and return fresh untracked instances
 map ([stateless reading](sessions.md#reading)). On `ISession`, every query runs in the session:
 tracked results share its identity map, and under
 `FlushMode.Auto` pending changes are flushed first ([sessions](sessions.md#flush-modes)). The
-compiled LINQ of [ADR-0014](../adr/0014-compiled-linq.md) and the `[Query]` methods of
-[ADR-0023](../adr/0023-session-context-and-repositories.md) are designed but not built.
+compiled LINQ of [ADR-0014](../adr/0014-compiled-linq.md) is designed but not built.
 
 ## Criteria
 
@@ -163,6 +163,26 @@ The generator adds the base class (`SessionContext`), a constructor taking the `
 `[Aggregate(typeof(Person), Property = "People")]` names a property the default (`Persons`) gets
 wrong.
 
+The root and each subtype of a [table-per-hierarchy mapping](../adr/0034-table-per-hierarchy-inheritance.md)
+may be listed. Their repositories share one identity map, and a subtype's `Query()` and signature
+queries read its own rows only, and its `Get` and `GetAsync` throw `WrongClassException`, not
+return `null`, for the identifier of a row of a sibling type.
+
+A `[Sql]` query is not filtered by the discriminator: `{WirePayment}` is the table of the root. One
+that returns a subtype filters the rows itself, or a row of another type throws
+`WrongClassException`. A count or a command has no such check: `SELECT count(*) FROM {WirePayment}`
+counts every payment, and a `DELETE` over it removes the rows of the siblings too. Filter by the
+discriminator column under its physical name, which no placeholder stands for, such as
+`WHERE kind = 'wire'`.
+
+A placeholder names a class by its simple name. When a flat entity and a type of a hierarchy share
+one, it is ambiguous (`TORP0084`), as for two flat entities: write the namespace-qualified name.
+
+When a collection owns the key of its children, the repositories of its child type and of what
+derives from it have no `Add`. The `Add` of the root repository, and of any other repository above
+such a type, still accepts an instance of it: the session refuses it at the flush with
+`InvalidOperationException`, before it writes anything, unless an owner's collection holds it.
+
 A partial method declared without a body in the repository is a query the generator writes from
 its signature:
 
@@ -212,8 +232,10 @@ public sealed partial class OrderRepository : IDraftOrders
   `ValueTask<T>` exactly one (none throws `InvalidOperationException` naming the method),
   `ValueTask<long>` a count, `ValueTask<bool>` whether any row matches.
 - A `CancellationToken` parameter is passed to the call.
-- Anything richer (another operator, `OR`, an order, a page) is a `[Sql]` method or a method you
-  write over `Query()`, as `IDraftOrders.ListAsync` above is.
+- An `Association<Order>` parameter is a `Fetch` of that association, and several are fetched in
+  order. A count or exists query loads nothing to fetch and refuses one (TORP0077).
+- Anything richer is a [`[Query]` method](#query-methods) (another operator, `OR`, an order), a
+  `[Sql]` method, or a method you write over `Query()`, as `IDraftOrders.ListAsync`, which pages, is.
 
 Use it:
 
@@ -240,6 +262,50 @@ The context does not own its session; register it per scope over the scope's ses
 domain port as one of its repositories ([getting started](getting-started.md#with-the-generic-host)).
 A repository can implement a port of the domain (`IDraftOrders`) so the domain never sees Torpor's
 query types.
+
+## `[Query]` methods
+
+A partial method with `[Query("...")]` is a query written in C#'s query syntax over mapped members.
+The generator translates it at build time into the criteria calls you would write:
+
+```csharp
+// samples/Ordering/Ordering.Persistence/OrderingSession.OrderRepository.cs
+[Query(
+    """
+    from o in Orders
+    where ids.Contains(o.Id) && o.Status == status
+    orderby o.Number, o.Id descending
+    select o
+    """
+)]
+public partial ValueTask<IList<Order>> InStatus(
+    OrderId[] ids,
+    OrderStatus status,
+    CancellationToken cancellationToken = default
+);
+```
+
+- The source after `in` is the repository's own property (`Orders`). `select` returns the range
+  variable. There may be several `where` clauses, joined by `AND`, and one `orderby`. An enum
+  stored as text is ordered by that text, not by the constants' values. `<` and `>` on a string
+  member compare as the database's collation does; C# has no such operator.
+- A condition compares a member (`o.Status`, `o.Total.Amount`) with a parameter or a constant, on
+  either side, or tests it with `== null` or `!= null`. `&&`, `||`, `!` and parentheses combine
+  conditions. `values.Contains(o.Member)` is `In`. A query captures nothing.
+- A constant is a constant of the member's enum (`OrderStatus.Placed`), or a `bool`, number or
+  string literal of exactly the member's type: `100m` for a `decimal`, not `100`. A value object
+  takes a parameter.
+- The return types are those of a signature query. An `Association<Order>` parameter is a `Fetch`,
+  and a `CancellationToken` is passed to the call.
+- A query follows SQL's null semantics, not C#'s. `o.CustomerId != customer` drops the orders with
+  no customer, and the build warns (TORP0230). Write `(o.CustomerId != customer || o.CustomerId == null)`
+  to keep them, or `(o.CustomerId != customer && o.CustomerId != null)` to say they are not wanted,
+  in the same `where`: the warning reads each clause on its own. Under a `!` the two change places,
+  and the message says which to write.
+- A null array or collection given to `Contains`, or a default `ImmutableArray<T>`, throws
+  `ArgumentNullException` before a query is sent.
+- What is not listed here (joins, projections, functions, arithmetic, paging) is TORP0092, which
+  says on the token what to write instead. Use criteria or `[Sql]` for it.
 
 ## `[Sql]` methods
 

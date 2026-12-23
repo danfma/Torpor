@@ -87,7 +87,36 @@ internal sealed class CompiledCatalog
     /// <returns>The script.</returns>
     /// <exception cref="InvalidOperationException">The script cannot be written (Decision 6).</exception>
     public SchemaCreationScript CreationScript(ISqlDialect dialect) =>
-        SchemaCreationPlan.Write(dialect, ExpectedTables(), EnumColumns, NamedSchemas());
+        SchemaCreationPlan.Write(
+            dialect,
+            ExpectedTables(),
+            EnumColumns,
+            NamedSchemas(),
+            JoinTables()
+        );
+
+    /// <summary>
+    /// The join table of every owning many-to-many collection, which <see cref="ExpectedTables"/>
+    /// does not describe yet (ADR-0035, Slice 4). An inverse side shares its owner's table.
+    /// </summary>
+    private IEnumerable<(string Collection, TableName Table)> JoinTables()
+    {
+        foreach (var entity in _entities)
+        {
+            if (entity?.Model is not { } model)
+            {
+                continue;
+            }
+
+            foreach (var edge in model.Associations.ManyToMany.ToArray())
+            {
+                if (!edge.IsInverse)
+                {
+                    yield return ($"{model.EntityName}.{edge.Collection}", edge.JoinTable);
+                }
+            }
+        }
+    }
 
     /// <summary>
     /// The schemas the mappings name explicitly: of a qualified table, and of a qualified native
@@ -134,196 +163,8 @@ internal sealed class CompiledCatalog
         return schemas;
     }
 
-    /// <summary>
-    /// Every table the mappings use, with each column they read or write: the shape's columns
-    /// with their definitions, the owner key a key-owning collection adds to its child's table, and
-    /// the keys and indexes of <see cref="ImpliedKeysAndIndexes"/>. Built on each call, never with the factory.
-    /// </summary>
-    internal List<ExpectedTable> ExpectedTables()
-    {
-        var tables = new Dictionary<TableName, ExpectedTable>();
-        var ordered = new List<ExpectedTable>();
-
-        ExpectedTable TableOf(EntityModel model)
-        {
-            if (!tables.TryGetValue(model.Shape.Table, out var table))
-            {
-                tables[model.Shape.Table] = table = new ExpectedTable(
-                    model.Shape.Table,
-                    model.EntityName
-                );
-
-                ordered.Add(table);
-            }
-
-            return table;
-        }
-
-        foreach (var entity in _entities)
-        {
-            if (entity?.Model is not { } model || model is SubclassModel)
-            {
-                continue;
-            }
-
-            var table = TableOf(model);
-
-            if (model.Shape.DiscriminatorOrdinal >= 0)
-            {
-                table.StoreHierarchy(model.EntityName);
-            }
-
-            var definitions = model.ColumnDefinitions;
-
-            for (var ordinal = 0; ordinal < model.Shape.ColumnCount; ordinal++)
-            {
-                var definition = ExpectedDefinitionFor(model, ordinal, definitions);
-
-                table.Add(
-                    model.EntityName,
-                    new ExpectedColumn(
-                        model.Shape.ColumnAt(ordinal),
-                        definition,
-                        ComparesNullability: true,
-                        IsGenerated: model.Shape.IsVersionGenerated
-                            && ordinal == model.Shape.VersionOrdinal
-                    ),
-                    ColumnOrigin.Mapped
-                );
-            }
-        }
-
-        foreach (var entity in _entities)
-        {
-            if (entity?.Model is not { } owner || owner is SubclassModel)
-            {
-                continue;
-            }
-
-            foreach (var edge in owner.Associations.OneToMany)
-            {
-                if (edge.OwnsKey && ModelOf(edge.Child) is { } child)
-                {
-                    // The owner key holds the owner's key: its columns pair with the owner's key
-                    // columns by position (ADR-0026). A column the child maps itself (a shared key
-                    // leaf) is expected already, with the child's own definition, so Add keeps it.
-                    var keyOrdinals = owner.Shape.KeyOrdinals;
-
-                    // CollectionEdges.Of refused any other count when the catalog was compiled.
-                    if (edge.ForeignKey.Count != keyOrdinals.Length)
-                    {
-                        throw new InvalidOperationException(
-                            $"Invariant: the key-owning collection '{edge.Collection}' of '{owner.EntityName}' names {edge.ForeignKey.Count} key column(s) for a key of {keyOrdinals.Length}."
-                        );
-                    }
-
-                    var described = owner.ColumnDefinitions.Count > 0;
-
-                    // Only the members of a subtype write the key: any other row of the hierarchy is
-                    // inserted without it. The column is held to that even when the subtree covers
-                    // every concrete type, which the catalog cannot tell (ADR-0034, §4.2).
-                    var onlyWriter =
-                        child is SubclassModel
-                            ? $"the '{edge.Child.Name}' members of {owner.EntityType.Name}.{edge.Collection}"
-                            : null;
-
-                    for (var position = 0; position < edge.ForeignKey.Count; position++)
-                    {
-                        var column = edge.ForeignKey[position];
-                        var key = described ? owner.ColumnDefinitions[keyOrdinals[position]] : null;
-
-                        TableOf(child)
-                            .Add(
-                                owner.EntityName,
-                                new ExpectedColumn(
-                                    column,
-                                    key?.For(column, isNullable: false),
-                                    ComparesNullability: false,
-                                    OnlyWriter: onlyWriter
-                                ),
-                                ColumnOrigin.OwnerKey
-                            );
-                    }
-                }
-            }
-
-            var elementTables = entity.Statements.ElementTables;
-
-            for (var index = 0; index < elementTables.Length; index++)
-            {
-                var elementTable = elementTables[index];
-                var edge = owner.Associations.ElementCollections[index];
-                var keyOrdinals = owner.Shape.KeyOrdinals;
-                var described = owner.ColumnDefinitions.Count > 0;
-                var expected = new ExpectedTable(
-                    elementTable.Table,
-                    $"{owner.EntityName}.{edge.Collection}"
-                );
-
-                for (var position = 0; position < elementTable.ForeignKey.Count; position++)
-                {
-                    var column = elementTable.ForeignKey[position];
-                    var key = described ? owner.ColumnDefinitions[keyOrdinals[position]] : null;
-
-                    expected.Add(
-                        expected.Entity,
-                        new ExpectedColumn(
-                            column,
-                            key?.For(column, isNullable: false),
-                            ComparesNullability: true
-                        ),
-                        ColumnOrigin.Element
-                    );
-                }
-
-                if (elementTable.TenantColumn is { } tenantColumn)
-                {
-                    var tenantDef = described
-                        ? owner.ColumnDefinitions[owner.Shape.TenantOrdinal]
-                        : null;
-
-                    expected.Add(
-                        expected.Entity,
-                        new ExpectedColumn(
-                            tenantColumn,
-                            tenantDef?.For(tenantColumn, isNullable: false),
-                            ComparesNullability: true
-                        ),
-                        ColumnOrigin.Element
-                    );
-                }
-
-                foreach (var column in elementTable.ElementColumns)
-                {
-                    expected.Add(
-                        expected.Entity,
-                        new ExpectedColumn(column.Name, column, ComparesNullability: true),
-                        ColumnOrigin.Element
-                    );
-                }
-
-                tables[elementTable.Table] = expected;
-                ordered.Add(expected);
-            }
-        }
-
-        ImpliedKeysAndIndexes.AddTo(tables, _entities);
-
-        return ordered;
-    }
-
-    private EntityModel? ModelOf(Type entityType)
-    {
-        foreach (var entity in _entities)
-        {
-            if (entity?.Model.EntityType == entityType)
-            {
-                return entity.Model;
-            }
-        }
-
-        return null;
-    }
+    /// <summary>The tables the mappings use (<see cref="MappedTables"/>). Built on each call, never with the factory.</summary>
+    internal List<ExpectedTable> ExpectedTables() => MappedTables.Of(_entities);
 
     /// <summary>Gets the subclass model at <paramref name="slot"/> when that slot holds a TPH subclass.</summary>
     public bool TryGetSubclass(int slot, out SubclassModel subclass)
@@ -495,32 +336,6 @@ internal sealed class CompiledCatalog
         {
             throw new AggregateException("Torpor mappings do not match their entities.", failures);
         }
-    }
-
-    private static ColumnDefinition? ExpectedDefinitionFor(
-        EntityModel model,
-        int ordinal,
-        IReadOnlyList<ColumnDefinition> definitions
-    )
-    {
-        if (definitions.Count == 0)
-        {
-            return null;
-        }
-
-        var definition = definitions[ordinal];
-
-        if (model.Shape.DiscriminatorOrdinal < 0)
-        {
-            return definition;
-        }
-
-        return (ordinal - model.Shape.DiscriminatorOrdinal) switch
-        {
-            0 => definition.For(definition.Name, isNullable: false),
-            > 0 => definition.For(definition.Name, isNullable: true),
-            _ => definition,
-        };
     }
 
     private static InvalidOperationException NotRegistered<TEntity>()

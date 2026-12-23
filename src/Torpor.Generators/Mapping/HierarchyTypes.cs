@@ -26,6 +26,7 @@ internal sealed record DiscriminatorSpec(
     string TypeDisplay,
     string ProviderType,
     TypedGetter Getter,
+    EquatableArray<EnumConstant>? EnumMembers,
     EnumStorage? EnumStorage = null
 )
 {
@@ -46,7 +47,8 @@ internal sealed record DiscriminatorSpec(
             EnumStorage is { } storage ? new EnumConversion(storage) : null,
             Getter,
             ValueIsPublic: true,
-            ProviderIsText: ProviderType == "string"
+            ProviderIsText: ProviderType == "string",
+            EnumMembers
         );
 }
 
@@ -121,6 +123,9 @@ internal sealed record SubclassMap(
     public bool HasRowsOfItsOwn => !IsAbstract && DiscriminatorValue is not null;
 
     public string CriteriaType => GeneratedCodeNames.CriteriaTypeOf(TypeStem);
+
+    /// <summary>The criteria columns type with its namespace, as other generated code names it.</summary>
+    public string QualifiedCriteriaType => GeneratedCodeNames.Qualified(Namespace, CriteriaType);
 
     /// <summary>The many-to-one members declared on this subclass in declaration order.</summary>
     public IEnumerable<MemberMap> References =>

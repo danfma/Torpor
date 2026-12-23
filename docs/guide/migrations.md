@@ -81,13 +81,15 @@ if (args is ["schema"])
   default or query index. [Add those in your migrations](#what-to-add-by-hand).
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
-- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem.
-- Class hierarchies are refused for now.
-- The join table of a many-to-many collection is not in the script yet, and nothing reports it: write
-  that table in your migration. Torpor does not load or write it yet either
-  ([ADR-0035](../adr/0035-many-to-many-collections.md)).
+- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
+  many-to-many collection is refused for now, because its join table is not created yet: map the
+  join table as an entity instead, as [the mapping guide](mapping.md) describes.
+- A class hierarchy gets one table. The discriminator is `NOT NULL`, the columns of subtypes are
+  nullable, and the table holds the foreign keys and indexes of every type. A reference to a subtype
+  is a foreign key to that table, so the database does not check the type of the row. An entity that
+  shares the table without mapping the discriminator is refused, because it could not insert a row.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
-  like a built-in type (`date`, `circle`, `money`), or a type or table whose name starts with `pg_`.
+  like a built-in type (`date`, `circle`, `money`, and `serial`, which would become an integer column), or a type or table whose name starts with `pg_`.
   Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_`, or is
   `information_schema`, is refused too.
 - Two entities that share a table and do not map the same columns still get one table. A required
@@ -98,8 +100,11 @@ if (args is ["schema"])
   extension type or a domain refuses the whole script. Generate it from a factory without that
   mapping and the mappings that reference it, and write their tables by hand.
 - With a schema per tenant the names are unqualified: set `search_path` before running it.
-- A mapping that names a schema, `public` included, adds `CREATE SCHEMA IF NOT EXISTS`, and
-  PostgreSQL asks for the `CREATE` privilege on the database even when the schema exists.
+- A mapping that names a schema, `public` included, adds `CREATE SCHEMA IF NOT EXISTS`, such as
+  `CREATE SCHEMA IF NOT EXISTS "public"`. PostgreSQL asks for the `CREATE` privilege on the database
+  for it, even when the schema exists, and otherwise fails with `42501`. Without that privilege,
+  remove the line from the copy you run, if the schema exists, or have it granted:
+  `GRANT CREATE ON DATABASE shop TO app_owner`.
 - A table mapped without a schema and one of the same name mapped in `public` are taken as two
   tables, though a default `search_path` makes them one. Name the schema the same way everywhere.
 
@@ -164,6 +169,10 @@ The test project copies the committed file next to the test binary:
 
 Put these in your migrations. With Flyway or DbUp, edit the copy of the script before its first
 run, or add a later migration. With Atlas, see [its recipe](#atlas).
+
+The same holds for a table you write by hand, such as one with a column of an extension type. With
+Atlas it goes in `desired/2_by_hand.sql`, not only in a migration: the desired state is all Atlas
+compares your migrations with, so it drafts a `DROP TABLE` for a table that is missing there.
 
 ### Two errors to expect
 

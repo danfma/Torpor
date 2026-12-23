@@ -14,10 +14,17 @@ internal sealed record SelectedAggregate(
     ChildOwner? Owner
 )
 {
+    /// <summary>Whether the entity is mapped as a subtype no row can be of, which is no aggregate.</summary>
+    public bool HasNoRows { get; private init; }
+
     /// <summary>What the entity's owner owns of it; nothing when no collection owns it.</summary>
     public ChildOwnership Ownership => Owner?.Ownership ?? ChildOwnership.None;
 
     /// <summary>An aggregate whose entity no mapping of the compilation maps.</summary>
     public static SelectedAggregate Unmapped(AggregateDeclaration declaration) =>
         new(declaration, false, null, null);
+
+    /// <summary>An aggregate whose entity no row can be of.</summary>
+    public static SelectedAggregate WithoutRows(AggregateDeclaration declaration) =>
+        new(declaration, true, null, null) { HasNoRows = true };
 }

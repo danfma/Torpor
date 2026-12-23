@@ -1,6 +1,6 @@
 # ADR-0023: A session context with typed repositories and compile-time queries
 
-- **Status:** Accepted in direction by the owner on 2026-12-08; details below are proposed where marked. **Partially implemented:** slice 1 (the context, typed repositories, signature queries) shipped (Amendment 1); slice 2 (`[Sql]`, the mapped-name hole, the refresh of tracked rows) shipped (Amendment 2); slices 3 and 4 are designed and not built; read Amendment 3 (2026-12-22) before starting slice 3.
+- **Status:** Accepted in direction by the owner on 2026-12-08; details below are proposed where marked. **Partially implemented:** slice 1 (the context, typed repositories, signature queries) shipped (Amendment 1); slice 2 (`[Sql]`, the mapped-name hole, the refresh of tracked rows) shipped (Amendment 2); slice 3 (`[Query]` over what criteria run) shipped (Amendment 4), read with Amendment 3; slice 4 is designed and not built.
 - **Date:** 2026-12-08
 - **Note** ([ADR-0022](0022-explicit-reference-state.md), 2026-12-10): `LazyRef` and `Torpor.Domain`, named in item 13 below, no longer exist; `CascadeFlags` still sits in the namespace `Torpor.Layout`, whose rename is a follow-up.
 - **Closes** specification §8 item 7 (typed entity accessors) and item 8 (mapped identifiers in native SQL). **Amends** [ADR-0006](0006-query-runtime-contract.md) (Decision 3: the interpolated handler gains a mapped-name hole, slice 2; Decision 1: one more public AST node and one more required `ISqlDialect` overload, slice 4) and [ADR-0011](0011-criteria-queries.md) (Exclusions: criteria gain function expressions, slice 4). [ADR-0014](0014-compiled-linq.md) stays deferred; Decision 12 says what of its goal this route meets. Slice 4 adds a required dialect overload: its commit is marked `!`.
@@ -294,7 +294,7 @@ Each is outside the first four slices, has an obvious place in this design, and 
 | **Projections in `[Query]`** | `select new OrderSummary(o.Number, o.Total.Amount)` or an object initializer; the method returns the DTO | A projection in criteria or a select list in the syntax tree |
 | **Joins in `[Query]`** | `join c in Customers on o.CustomerId equals c.Id`: both sides and the key equality are explicit, checked against the mapped reference | A join model in criteria |
 | **Aggregates** | `group … by …` with `Count`, `Sum`, `Min`, `Max`, `Average` as a closed set | Aggregates in criteria |
-| **Paging** | A paging value recognized by type (Open question 3) | The owner's answer; about 40 generator lines |
+| **Paging** | A paging value recognized by type (Open question 3; approved, not built) | A branch of its own; about 40 generator lines |
 | **Provider overrides** | Decision 10 | A second dialect |
 | **Synchronous queries** | The return type without `ValueTask` (Open question 5) | A synchronous caller |
 | **Lock and initialize** | `LockMode` as a control parameter and forwarders (Decisions 3 and 4) | ADR-0020, ADR-0022 |
@@ -329,12 +329,12 @@ Category `Torpor.Context`, reported by the infrastructure generator. All are err
 | Id | Slice | Reported on | Message |
 |---|---|---|---|
 | TORP0072 | 1 | the class | `'{Context}' has [Aggregate] but cannot be a session context: {it is a record \| it is not partial \| it is a file-local type \| it is static \| it is generic \| it is nested in a type that is not partial \| it is nested in a file-local type \| it has the base class '{Base}' \| it declares a primary constructor \| it declares a constructor taking ISession}; declare it as 'public sealed partial class {Context}' and let the generator add the base class and the constructor` |
-| TORP0073 | 1 | the attribute | `'{Entity}' is listed as an aggregate of '{Context}' but has no ClassMapping in this assembly; the context must live in the assembly of its mappings` |
+| TORP0073 | 1 | the attribute | `'{Entity}' is listed as an aggregate of '{Context}' but {has no ClassMapping in this assembly; the context must live in the assembly of its mappings \| is an abstract subclass with no concrete type below it (TORP0168); map a concrete type below it, or remove the [Aggregate]}` |
 | TORP0074 | 1 | the second attribute | `Aggregates '{A}' and '{B}' of '{Context}' {both produce the member '{Name}' \| are the same entity}; list each entity once, and set Property = "…" or Repository = "…" on one [Aggregate] when two entities share a name` |
 | TORP0075 (warning) | 1 | the attribute | `'{Child}' is listed as an aggregate of '{Context}', but it is a child of the collection {Owner}.{Collection} (Cascade.All \| Cascade.DeleteOrphans) and its rows are normally reached through '{Owner}'; remove the [Aggregate], or suppress this warning if '{Child}' is also read on its own` |
 | TORP0076 | 1 | the class | `'{Context}.{X}Repository' declares partial methods, but {'{X}' is not an aggregate of '{Context}'; the aggregates are: {list}; add [Aggregate(typeof({X}))] \| the repository of '{X}' in '{Context}' is named '{Name}'; declare the methods in '{Name}'} or implement them by hand` |
 | TORP0077 | 1 (2, 3) | the method | `'{Method}' cannot be a repository query: {it is generic \| it returns by reference \| parameter '{p}' is ref, in or out \| it has two CancellationToken parameters \| it has the name and the parameters of the generated member '{Member}' \| it has the name of the generated property 'Session' \| it has both [Query] and [Sql]}; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name), [Query] or [Sql]` (the tail names no attribute that does not exist yet. In slice 1 it is `…; a repository query is a partial instance method whose value parameters are equality filters by name, with at most one CancellationToken; write anything else by hand over Query()`; slice 2 names `[Sql]` and slice 3 adds `[Query]`) |
-| TORP0078 | 1 (2) | the return type | `'{Method}' returns '{Type}', which a repository query cannot produce; return ValueTask<IList<Order>>, ValueTask<Order?>, ValueTask<Order>, ValueTask<long> (count) or ValueTask<bool> (exists)` (the list is the kind's own, Decision 4), or `'{Method}' returns '{Type}' where nullable reference types are disabled; enable them and return Order? (zero or one) or Order (exactly one)` |
+| TORP0078 | 1 (2) | the return type | `'{Method}' returns '{Type}', which a repository query cannot produce; return ValueTask<IList<Order>>, ValueTask<Order?>, ValueTask<Order>, ValueTask<long> (count) or ValueTask<bool> (exists)` (the list is the kind's own, Decision 4), or `'{Method}' returns '{Type}' where nullable reference types are disabled; enable them and return Order? (zero or one) or Order (exactly one)`, or, for rows of an abstract subclass with no concrete type below it (ADR-0034), `'{Method}' returns '{Type}', which {a repository query \| a [Sql] query} cannot produce: no row can be of '{Row}', an abstract subclass with no concrete type below it (TORP0168); map a concrete type below it, or remove the method` |
 | TORP0079 | 1 (3) | the return type | `'{Method}' returns '{Returned}' rows, but its query reads '{Read}'` |
 | TORP0080 | 1 | the parameter | `Parameter '{p}' of '{Method}' {matches no mapped member of '{Entity}' \| matches the members {A} and {B} of '{Entity}', which differ only by case \| matches the member '{Member}' of '{Entity}', as parameter '{q}' does}, so it cannot be an equality filter; the members are: {list}; use [Query] or [Sql] for anything else` (in slice 1: `…; write anything else by hand over Query()`; slice 2 names `[Sql]` and slice 3 adds `[Query]`) |
 | TORP0081 | 1 (3, 4) | the parameter | `Parameter '{p}' is '{Type}', but '{Entity}.{Member}' compares with '{ColumnType}' or a numeric type C# converts to it implicitly` (in slice 4, a function's result is named in place of the member: `'lower(c.Name)' compares with 'string'`) |
@@ -353,7 +353,7 @@ Category `Torpor.Context`, reported by the infrastructure generator. All are err
 | TORP0094 | 4 | the call or the argument | `Query: '{name}' takes {n} argument(s) ({types}), but {m} were given`, or `Query: argument {i} of '{name}' is '{Type}', but it takes '{Expected}'` |
 | TORP0095 | 4 | the attribute | `[SqlFunction("{name}")] on '{Context}' cannot be used: {the name is not an identifier or schema.identifier \| it is declared twice with {n} argument(s) \| it hides the built-in '{name}' \| '{Type}' is not a type [Query] can check}` |
 | TORP0096 | 1 | the attribute | `{{Property \| Repository} = "{name}" \| The default name '{name}'} cannot name the {repository property \| repository class} of '{Entity}' in '{Context}': {it is not a C# identifier \| it is the name of the context \| a session context already has a member named '{name}' \| it is also the name of the {repository class \| repository property} of this aggregate}; {remove it to get '{Default}', or choose another name \| set {Property \| Repository} = "…" on its [Aggregate]}` |
-| TORP0097 (information) | 1 | the attribute on the method | `'{Method}' carries [{Attribute}], so Torpor does not read it as a signature query; another generator must implement it, or the attribute must be removed` |
+| TORP0097 (information) | 1 | the attribute on the method | `'{Method}' carries [{Attribute}], so Torpor does not write it as a repository query; another generator must implement it, or the attribute must be removed` |
 | TORP0098 | 1 | the repository part | `'{Context}.{Repository}' is declared {accessibility}, but its members expose {the entity '{Entity}' \| the identifier '{TId}' of '{Entity}'}, which is less accessible; declare the part as internal` |
 | TORP0099 | 2A | the repository part | `'{Context}.{Repository}' cannot be a repository: {it is a record \| it is not partial \| it is static \| it is abstract \| it declares a primary constructor}; declare a non-static, non-abstract partial class without a primary constructor and let the generator add its constructor` |
 | TORP0100 | 2A | the replacement member, or the repository part for a metadata member | `'{Context}.{Repository}.{Member}' is {accessibility}{ static} and cannot replace the public instance {property\|forwarder} '{GeneratedMember}'; declare a public instance member or rename it` |
@@ -432,7 +432,7 @@ Conventions for every slice (the plan's): each test first and seen failing for t
 
 ### Then, the reserved extensions (Decision 11), each a slice of its own when its dependency exists
 
-Paging and DI registration wait only for the owner's answers (Open questions 3 and 4) and are small. The `LockMode` and `Initialize` forwarders ship with ADR-0020 and ADR-0022. Provider overrides wait for a second dialect; `jsonb` paths for `jsonb` mapping; projections, joins and aggregates in `[Query]` for the same features in criteria.
+Paging is approved and not built (Open question 3); DI registration waits only for the owner's answer (Open question 4). Both are small. The `LockMode` and `Initialize` forwarders ship with ADR-0020 and ADR-0022. Provider overrides wait for a second dialect; `jsonb` paths for `jsonb` mapping; projections, joins and aggregates in `[Query]` for the same features in criteria.
 
 ## Amendment 1 (2026-12-08, implementation): what slice 1 shipped and what it settled
 
@@ -457,7 +457,7 @@ Paging and DI registration wait only for the owner's answers (Open questions 3 a
   3. TORP0097 is reported for the first attribute that is not inert, and not for an attribute the compiler could not find (the compiler reports that one). It is reported only in a nested class the context takes for a repository part: the repository of an aggregate, or a class named as one that declares queries.
   4. No method can carry `[Sql]` or `[Query]` before slices 2 and 3 add them, so the reason "it has both [Query] and [Sql]" of TORP0077 is not reported yet. Until then a method written with one of them carries an attribute the compiler cannot find, and is left to the compiler as any method with another attribute is.
   5. `ValueTask<IList<T?>>` and `ValueTask<IList<T>?>` are TORP0078. A list declared where nullable reference types are disabled is accepted: only `T` against `T?` needs the annotation.
-  6. A return type whose rows are another mapped entity of the assembly, listed or not, is TORP0079; any other type is TORP0078.
+  6. A return type whose rows are another mapped entity of the assembly, listed or not, is TORP0079; any other type is TORP0078, and so are the rows of an abstract subclass with no concrete type below it (ADR-0034).
   7. TORP0075 is reported once per attribute, and only for a collection whose cascade holds both `Cascade.All` and `Cascade.DeleteOrphans`. When several such collections have the entity as their child, it names the one that owns the child's key, if there is one, and otherwise the first by owner and then by collection name.
   8. A listed entity whose mapping was rejected for a diagnostic of its own gets no TORP0073 and no repository.
   9. Messages name an entity by its simple name; TORP0081 names types with their namespace, and TORP0078 names the return type without namespaces.
@@ -545,7 +545,7 @@ Written with [ADR-0038](0038-compiled-linq-queries.md), against `main` at `875e0
 ### Decided by the owner (2026-12-22)
 
 1. **`[Query]` text is the query language Torpor builds.** Decision 8 and slices 3 and 4 stand. C# LINQ (ADR-0014) waits until this language works (ADR-0038, Decision 1).
-2. **SQL null semantics, with a warning.** Decision 8 did not say what `o.CustomerId != customer` means for a row with no customer. It means what SQL says: the row is dropped, although C# would keep it. The build reports **TORP0230** (warning, category `Torpor.Context`) on the comparison, by the rule of ADR-0038, Decision 4. It is part of slice 3. Message: `Query: '{path}' can be null, and SQL drops its null rows from this test, where C# would keep them; add '|| {path} == null' to keep them, or '&& {path} != null' to say they are not wanted`. The id is out of this ADR's range because TORP0089 to TORP0095 are all assigned. It travels in `BoundQuery.Warnings`, so it does not stop the query. The owner decided the semantics and the warning; the id, the message and the rule are ADR-0038's.
+2. **SQL null semantics, with a warning.** Decision 8 did not say what `o.CustomerId != customer` means for a row with no customer. It means what SQL says: the row is dropped, although C# would keep it. The build reports **TORP0230** (warning, category `Torpor.Context`) on the comparison, by the rule of ADR-0038, Decision 4. It is part of slice 3. The rule and the message below are those first proposed; what was built replaced both (ADR-0038, Decision 4). Message: `Query: '{path}' can be null, and SQL drops its null rows from this test, where C# would keep them; add '|| {path} == null' to keep them, or '&& {path} != null' to say they are not wanted`. The id is out of this ADR's range because TORP0089 to TORP0095 are all assigned. It travels in `BoundQuery.Warnings`, so it does not stop the query. The owner decided the semantics and the warning; the id, the message and the rule are ADR-0038's.
 3. **The text and template forms of `[Query]` may coexist.** So that they share one language (ADR-0038, Decision 3, which is that ADR's design and not part of the owner's answer), slice 3 separates reading from binding (ADR-0038, Decision 3): the text is read into a neutral, value-equal query model with source positions and no Roslyn node, and the binder sees only that model and the mapping.
 
 ### Corrections to the text above
@@ -572,12 +572,12 @@ These follow from what shipped since, or from two places of this ADR that disagr
 
 ### Work in progress it meets
 
-- **#93 (ADR-0034).** `feat/93-tph-generator` changes `ContextBinder`, `ContextSelection` and `KnownEntity`, and refuses the types of a hierarchy in a context (TORP0166) until ADR-0034 slice 7. Slice 3 should start after that branch merges, and needs nothing else from it. When slice 7 lands, `from p in CardPayments` reads that subtype through its own repository. A test of the subtype inside the text (`p is CardPayment`) stays refused: ADR-0034 defers it to a later ADR. A member of a subtype on its root's source is TORP0085.
+- **#93 (ADR-0034).** `feat/93-tph-generator` changes `ContextBinder`, `ContextSelection` and `KnownEntity`, and refused the types of a hierarchy in a context (TORP0166) until ADR-0034 slice 7, which is built. Slice 3 should start after that branch merges, and needs nothing else from it. With slice 7, `from p in CardPayments` of a later LINQ slice reads that subtype through its own repository. A test of the subtype inside the text (`p is CardPayment`) stays refused: ADR-0034 defers it to a later ADR. A member of a subtype on its root's source is TORP0085.
 - **#94 (ADR-0035).** A many-to-many collection is fetched through its `Association<TEntity>`, like any other. A test on its members inside `where` is refused (TORP0092).
 
 ### Still open
 
-Each has a recommendation. Until the owner answers, slice 3 builds the default.
+Each has a recommendation. Until the owner answers, slice 3 builds the default. The owner accepted the recommendations on 2026-12-22 (Amendment 4).
 
 | # | Question | Default | Recommendation |
 |---|---|---|---|
@@ -590,6 +590,48 @@ Each has a recommendation. Until the owner answers, slice 3 builds the default.
 | g | A source other than the repository's own, for a count or exists query | Not said: TORP0079 covers returned entities only | Refuse, so that a repository reads its own root. TORP0079 needs a second form of its message |
 
 For c to g, "not said" means the implementer has no default: the recommendation is what to build if the owner does not object.
+
+## Amendment 4 (2026-12-22, implementation): slice 3, `[Query]`
+
+Built as Decision 8 and Amendment 3 say. This amendment records what was built where they were silent or could not be followed.
+
+### Recommendations the owner confirmed
+
+On 2026-12-22 the owner accepted the recommendations of Amendment 3's table. The following are built and **confirmed by the owner**:
+
+- **a (Open question 6), literals.** `null`, a constant of the compared column's own enum type, and a `bool`, number or string literal whose C# type is exactly the column's. An enum constant is written into the generated call as its value, so that an attribute on it reaches no generated file. A value object takes no literal, and an `int` literal is refused against a `decimal`, with the suffix to write. The model carries the names and values of the enum's constants.
+- **c.** An `Association<TEntity>` parameter on a count or exists query is TORP0077.
+- **d.** Only `o.Total.Amount` names a component's field. TORP0085 on `o.TotalAmount` names that path.
+- **e.** `<`, `<=`, `>` and `>=` on an enum column are TORP0092. `orderby` on an enum is accepted: the question covers comparisons. On a `bool` they are TORP0092 too, as in C#. On a string they are accepted, as criteria accept them, and compare by the database's collation.
+- **f.** A range variable with the name of a parameter is TORP0092.
+- **g.** A count or exists query over another repository's root is TORP0079, whose message now has a second form.
+
+Question b (paging) is **approved as recommended (owner, 2026-12-22) and not built**: a `Page` value object, `Page.Of(skip, take)`, recognized by type as a control parameter in signature and `[Query]` queries, in a branch of its own. For that reason the paged draft-orders query of the sample stays criteria, and the sample's `[Query]` methods are `OrderRepository.InStatus` and `LargestOfCustomer`, in place of Slices' "the ordered part of the draft-orders query".
+
+### What shipped
+
+- **Runtime:** `Torpor.Contexts.QueryAttribute`. Nothing under `Torpor.Sessions`.
+- **Generator:** three folders under `Contexts.Queries`. `Language` is the value-equal query model, with positions and no Roslyn node, and `Text` reads the string into it. `Translation` binds the model and the mapping to criteria calls, and knows nothing of `Text` (ADR-0038, Decision 3). A signature query and `[Query]` share the terminal calls and the result and parameter rules.
+- **Diagnostics:** TORP0089 to TORP0092 and TORP0230. TORP0079 and TORP0081 take their whole explanation as an argument, and the lists of query kinds in TORP0077 and TORP0080 name `[Query]`. The messages of Decision 13's table are the designed ones; [the diagnostics reference](../guide/diagnostics-reference.md) holds the current texts.
+
+### Points the implementation settled or found
+
+1. **`Contains` takes exactly the column's type.** The argument is a non-nullable array or collection of it, with no numeric widening, since `In` takes a `ReadOnlySpan<TValue>`. A `string` is not a collection. An array is passed as it is, another collection of a reference type is turned into an array through the interface that names its elements, and a struct is spread. A struct is read through the interface too when its public `GetEnumerator` gives another type, or when it has none and two `IEnumerable<T>`. A collection with more than one `IEnumerable<T>` is judged by the first only, so `Contains` of another element type is refused: pass an array. A `ref struct` is not a collection here, since an `async` method cannot read it.
+2. **A nullable `Association<TEntity>`, and one on a `[Sql]` method, are TORP0077.** Several are each fetched, in order.
+3. **A second `orderby` clause is TORP0092:** it would replace the first in C#. One clause takes several keys.
+4. **A count or exists query drops its `orderby`.**
+5. **A comment after the query is not text left over.** `ParseExpression` counts trivia in what it did not consume, so the check looks for a token.
+6. **The range variable by itself** is refused by the binder, not the reader, so that a parameter it hides is reported first (question f).
+7. **Two language attributes are reported by a kind of its own**, registered before the others, and not by the registry's eligibility (Amendment 3, item 1). The languages are listed in `QueryLanguages`: a third one is added there as well as to the registry, and its message names it. One attribute written twice is one language, and only the compiler refuses it.
+8. **A null test on a required column is accepted** (`o.Priority == null`), on purpose: criteria accept it too. A warning can be added later without breaking anyone.
+9. **A null array or collection given to `Contains`, and a default `ImmutableArray<T>`, throw `ArgumentNullException`** before the query is built. `In` takes a span, and a null array or a default `ImmutableArray` is an empty one, so `!ids.Contains(o.Id)` would read every row.
+10. **TORP0230 judges the whole `where` clause**, one column at a time, and its advice joins the null test to the comparison it is reported on. This changes ADR-0038, Decision 4, where the reasons are.
+
+### Known follow-ups
+
+- The refusals of `Contains` and `orderby` forms that depend on the column are made by the binder; they belong there until the reader needs them.
+- Some rules are written twice, for `[Query]` and for `[Sql]`.
+- `ConstantResolver` checks a suggested literal by lexing it with `ParseToken`.
 
 ## Alternatives considered
 
@@ -627,7 +669,7 @@ For c to g, "not said" means the implementer has no default: the recommendation 
 - **Performance** of generated queries, and of the mapped-name hole against literal names: slice 2 wrote the benchmark (`SqlEntityQueryBenchmarks`, note 0018) and did not run it.
 - **Incremental behaviour** of the context pipeline on a large model and in an IDE. Its design (per-context entity selection, no compilation in the outputs, a repository part in another file picked up through the attribute's transform) is built and pinned by the tests of slice 1 (Amendment 1); what it costs per keystroke on a large model is not measured.
 - **The generic attributes** next to the non-generic ones (Decision 10) are designed from reading the code and the language rules; none was compiled. The mapped-name hole and the projection emitted by the context generator are built and tested (Amendment 2).
-- **The position map for multi-line raw literals** (Decision 8) is designed, not prototyped.
+- **The position map for multi-line raw literals** (Decision 8): built by slice 3 and pinned by its position tests (Amendment 4).
 - **A collection as a `[Sql]` parameter** (`= ANY(:ids)`): checked by slice 2 against PostgreSQL: an array is one hole and binds, the empty one included (Amendment 2).
 - **The IDE experience** in Rider and Visual Studio: navigation to a partial method's implementation, diagnostics while typing, and how fast they appear.
 - **NHibernate's behaviour** in the deviations table is from its documentation, not from a probe.
@@ -638,10 +680,10 @@ The default is what the slices build if the question is not answered. Where a ch
 
 1. **The attribute's name and shape.** `[Aggregate(typeof(T))]` repeated; a single `[SessionContext(typeof(A), typeof(B))]`; or a generic `[Aggregate<T>]`. **Recommendation:** the repeated `typeof` form, the `JsonSerializable` analogy he named, with `Property` and `Repository` as its named arguments. **Default:** that.
 2. **Repository and property names.** Nested `Context.OrderRepository` and a property made of the entity's name and `s`, with `Property = "People"` and `Repository = "…"` to override; or top-level repository names; or an inflector. **Recommendation:** nested, one suffix rule, the overrides, no inflector. **Default:** that.
-3. **Paging.** A small `Page` value object (`Page.Of(skip, take)`) recognized by type as a control parameter, in signature and `[Query]` queries; `[Sql]` writes its own `LIMIT :take OFFSET :skip`. **Recommendation:** yes, by type and never by parameter name. **Default:** not built until answered: a generated query has no paging, and a hand-written `Query().Skip(…).Take(…)` covers it.
+3. **Paging.** A small `Page` value object (`Page.Of(skip, take)`) recognized by type as a control parameter, in signature and `[Query]` queries; `[Sql]` writes its own `LIMIT :take OFFSET :skip`. **Recommendation:** yes, by type and never by parameter name. **Approved as recommended (owner, 2026-12-22); not built.** Until it is, a generated query has no paging, and a hand-written `Query().Skip(…).Take(…)` covers it.
 4. **DI registration.** Generate `services.AddOrderingSession()` (the context and each of its repositories, scoped, over the scope's `ISession`) when the compilation can see `IServiceCollection`. **Recommendation:** yes; about ten generated lines. **Default:** not generated; the documentation shows `services.AddScoped(sp => new OrderingSession(sp.GetRequiredService<ISession>()))`.
 5. **Synchronous twins of generated queries.** **Recommendation:** asynchronous only, with `Get` in both forms as the session has it; a return type without `ValueTask` stays TORP0078 and is free to mean "synchronous" later. **Default:** asynchronous only.
-6. **Literals in `[Query]` comparisons** (`o.Total.Amount > 100m`, `o.IsActive == true`, `o.Status == OrderStatus.Placed`). **Recommendation:** accept `null`, a constant of the compared column's own enum type, and a `bool`, numeric or string literal against a column of exactly that primitive type; refuse a literal against a value object. **Default:** `null` only, as the approved spike; literals as function arguments (Decision 9) are not affected.
+6. **Literals in `[Query]` comparisons** (`o.Total.Amount > 100m`, `o.IsActive == true`, `o.Status == OrderStatus.Placed`). **Recommendation:** accept `null`, a constant of the compared column's own enum type, and a `bool`, numeric or string literal against a column of exactly that primitive type; refuse a literal against a value object. **Accepted as recommended (owner, 2026-12-22) and built.** **Default** before that answer: `null` only, as the approved spike; literals as function arguments (Decision 9) are not affected.
 7. **Parameter types.** Exactly the column's type, or also C#'s built-in implicit numeric conversions (Decision 4). **Recommendation and default:** with the numeric conversions; user-defined and nullable conversions stay refused.
 8. **`[Sql]` statements without a result.** `ValueTask` runs `ExecuteUpdateAsync` and discards the count. Returning the affected rows needs a way to tell it from a scalar `SELECT`, for example `[Sql("…", Returns = SqlResult.AffectedRows)]`. **Recommendation:** ship `ValueTask` now and decide the count when a method needs it. **Default:** `ValueTask` only; `ValueTask<int>` is a scalar read.
 9. **The repository of a key-owning child without `Add`** (Decision 2), or with an `Add` that fails at flush as the session's does. **Recommendation and default:** without `Add`; it applies only once ADR-0019 has shipped.

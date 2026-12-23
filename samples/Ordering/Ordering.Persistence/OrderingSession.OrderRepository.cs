@@ -7,6 +7,7 @@ using Ordering.Domain.Orders.Reading;
 using Ordering.Domain.Pricing;
 using Ordering.Persistence.Orders;
 using Torpor.Contexts;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Queries.Criteria;
 
 namespace Ordering.Persistence;
@@ -55,6 +56,44 @@ public sealed partial class OrderingSession
         /// <summary>Tells whether an order is priced in a currency.</summary>
         public partial ValueTask<bool> AnyIn(
             CurrencyCode totalCurrency,
+            CancellationToken cancellationToken = default
+        );
+
+        /// <summary>
+        /// Lists the requested orders in a status, ordered by number. What a signature cannot say
+        /// (a set of identifiers, an order) is written as a query over the mapped members; a page
+        /// is not part of that language yet, so <see cref="IDraftOrders"/> stays criteria.
+        /// </summary>
+        [Query(
+            """
+            from o in Orders
+            where ids.Contains(o.Id) && o.Status == status
+            orderby o.Number, o.Id descending
+            select o
+            """
+        )]
+        public partial ValueTask<IList<Order>> InStatus(
+            OrderId[] ids,
+            OrderStatus status,
+            CancellationToken cancellationToken = default
+        );
+
+        /// <summary>
+        /// Lists a customer's orders worth at least an amount, the largest first, with what the
+        /// caller asks to fetch.
+        /// </summary>
+        [Query(
+            """
+            from o in Orders
+            where o.CustomerId == customer && o.Total.Amount >= minimum
+            orderby o.Total.Amount descending, o.Number
+            select o
+            """
+        )]
+        public partial ValueTask<IList<Order>> LargestOfCustomer(
+            CustomerId customer,
+            decimal minimum,
+            Association<Order> lines,
             CancellationToken cancellationToken = default
         );
 

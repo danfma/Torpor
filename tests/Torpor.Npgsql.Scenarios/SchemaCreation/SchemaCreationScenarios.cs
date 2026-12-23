@@ -6,13 +6,14 @@ using Npgsql;
 using Ordering.Persistence;
 using Torpor.Npgsql.MultiTenancy;
 using Torpor.Npgsql.Scenarios.Database;
-using Torpor.Npgsql.Scenarios.Inheritance.Associations;
+using Torpor.Npgsql.Scenarios.Inheritance.Mapped;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
 using Torpor.Sql.Schema;
+using Torpor.Testing.Sessions;
 
 namespace Torpor.Npgsql.Scenarios.SchemaCreation;
 
@@ -249,77 +250,87 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    public async Task EveryMappingOfTheScenariosButTheHierarchiesValidates()
+    public async Task EveryMappingOfTheScenariosValidates()
     {
-        var registry = new MappingCatalog();
-
-        TorporMappings.AddTo(registry);
-
-        await using var blank = await EmptyDatabase.CreateAsync(database);
-
-        var flat = SessionFactory.Create(
-            NpgsqlProvider.Create(blank.DataSource),
-            FlatScenarioMappings.AddTo
-        );
-
-        // The enum columns of the tables the flat registry has: validating an empty database names
-        // them all.
-        var missing = await Assert
-            .That(() => flat.ValidateSchemaAsync())
-            .Throws<SchemaValidationException>();
-
-        var tables = missing!.Mismatches.Select(mismatch => mismatch.Table).ToHashSet();
-
-        await using var created = await CreatedAsync(catalog =>
-        {
-            FlatScenarioMappings.AddTo(catalog);
-
-            foreach (
-                var column in registry.EnumColumns.Where(column => tables.Contains(column.Table))
-            )
-            {
-                catalog.AddEnumColumn(column);
-            }
-        });
+        await using var created = await CreatedAsync(TorporMappings.AddTo);
 
         await created.Factory.ValidateSchemaAsync();
     }
 
     [Test]
-    public async Task TheWholeRegistryIsRefusedForItsHierarchiesAlone()
+    public async Task AHierarchyHasTheKeysOfEveryTypeAndRequiresNoSubtypeColumn()
     {
-        var refusal = await Assert
-            .That(() => Factory(TorporMappings.AddTo).GenerateSchemaCreationScript())
-            .Throws<InvalidOperationException>();
-
-        var lines = refusal!.Message.Split('\n');
-
-        // The header and one line per hierarchy of the assembly.
-        await Assert.That(lines.Length).IsGreaterThan(1);
+        await using var created = await CreatedAsync(TorporMappings.AddTo);
 
         await Assert
             .That(
-                lines
-                    .Skip(1)
-                    .All(line =>
-                        line.Contains("is the root of a class hierarchy", StringComparison.Ordinal)
-                    )
+                await created.Database.RowsAsync(
+                    """
+                    SELECT attname::text, attnotnull::text
+                    FROM pg_attribute
+                    WHERE attrelid = 'tph_gen_assoc.campaigns'::regclass AND attnum > 0
+                    ORDER BY attname::text COLLATE "C"
+                    """
+                )
             )
-            .IsTrue();
+            .IsEqualTo(
+                Lines(
+                    "archive_id|false",
+                    "folder_id|false",
+                    "kind|true",
+                    "number|true",
+                    "planner_id|false",
+                    "region|true",
+                    "reviewer_id|false",
+                    "sender_id|false",
+                    "tenant_id|true"
+                )
+            );
+
+        await Assert
+            .That(
+                await created.Database.RowsAsync(
+                    """
+                    SELECT conname::text, pg_get_constraintdef(oid)
+                    FROM pg_constraint
+                    WHERE contype IN ('p', 'f') AND connamespace = 'tph_gen_assoc'::regnamespace
+                      AND (conrelid = 'tph_gen_assoc.campaigns'::regclass
+                        OR confrelid = 'tph_gen_assoc.campaigns'::regclass)
+                    ORDER BY conname::text COLLATE "C"
+                    """
+                )
+            )
+            .IsEqualTo(
+                Lines(
+                    "attachments_tenant_id_campaign_region_campaign_number_fkey|FOREIGN KEY (tenant_id, campaign_region, campaign_number) REFERENCES tph_gen_assoc.campaigns(tenant_id, region, number)",
+                    "campaign_notes_tenant_id_campaign_region_campaign_number_fkey|FOREIGN KEY (tenant_id, campaign_region, campaign_number) REFERENCES tph_gen_assoc.campaigns(tenant_id, region, number)",
+                    "campaigns_pkey|PRIMARY KEY (tenant_id, region, number)",
+                    "campaigns_tenant_id_archive_id_fkey|FOREIGN KEY (tenant_id, archive_id) REFERENCES tph_gen_assoc.folders(tenant_id, id)",
+                    "campaigns_tenant_id_folder_id_fkey|FOREIGN KEY (tenant_id, folder_id) REFERENCES tph_gen_assoc.folders(tenant_id, id)",
+                    "campaigns_tenant_id_planner_id_fkey|FOREIGN KEY (tenant_id, planner_id) REFERENCES tph_gen_assoc.planners(tenant_id, id)",
+                    "campaigns_tenant_id_reviewer_id_fkey|FOREIGN KEY (tenant_id, reviewer_id) REFERENCES tph_gen_assoc.planners(tenant_id, id)",
+                    "campaigns_tenant_id_sender_id_fkey|FOREIGN KEY (tenant_id, sender_id) REFERENCES tph_gen_assoc.planners(tenant_id, id)",
+                    "email_recipients_tenant_id_campaign_region_campaign_number_fkey|FOREIGN KEY (tenant_id, campaign_region, campaign_number) REFERENCES tph_gen_assoc.campaigns(tenant_id, region, number)",
+                    "email_tags_tenant_id_campaign_region_campaign_number_fkey|FOREIGN KEY (tenant_id, campaign_region, campaign_number) REFERENCES tph_gen_assoc.campaigns(tenant_id, region, number)",
+                    "reminders_tenant_id_campaign_region_campaign_number_fkey|FOREIGN KEY (tenant_id, campaign_region, campaign_number) REFERENCES tph_gen_assoc.campaigns(tenant_id, region, number)",
+                    "sms_recipients_tenant_id_campaign_region_campaign_number_fkey|FOREIGN KEY (tenant_id, campaign_region, campaign_number) REFERENCES tph_gen_assoc.campaigns(tenant_id, region, number)",
+                    "sms_tags_tenant_id_campaign_region_campaign_number_fkey|FOREIGN KEY (tenant_id, campaign_region, campaign_number) REFERENCES tph_gen_assoc.campaigns(tenant_id, region, number)"
+                )
+            );
     }
 
     [Test]
-    public async Task AHierarchyWithAssociationsIsRefusedAndNothingIsScripted()
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ASessionSavesAndReadsAHierarchyInTheScriptedTables(SessionApi api)
     {
-        var refusal = await Assert
-            .That(() => Factory(FleetSchema.Register).GenerateSchemaCreationScript())
-            .Throws<InvalidOperationException>();
+        await using var created = await CreatedAsync(TorporMappings.AddTo);
 
-        await Assert
-            .That(refusal!.Message)
-            .Contains(
-                $"- Entity '{typeof(Vehicle).FullName}' is the root of a class hierarchy, which the script does not support yet."
-            );
+        await using var dataSource = new NpgsqlSlimDataSourceBuilder(
+            created.Database.ConnectionString
+        ).Build();
+
+        await TphGeneratedAssociationScenarios.SaveAndReadBackAsync(dataSource, api);
     }
 
     [Test]

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Schema;
 
@@ -10,7 +11,7 @@ namespace Torpor.Sql.Schema;
 /// objects with one name, and a mapped name PostgreSQL would cut. In one schema, tables, indexes and
 /// primary keys share names, and so do tables and enum types; in one table, its constraints do.
 /// </summary>
-internal sealed class ScriptedNames
+internal sealed class ScriptedNames(ISchemaDdlDialect dialect)
 {
     private const int MaximumBytes = 63;
 
@@ -18,6 +19,20 @@ internal sealed class ScriptedNames
     private readonly Dictionary<(string Schema, string Name), List<string>> _types = [];
     private readonly Dictionary<(TableName Table, string Name), List<string>> _inTable = [];
     private readonly HashSet<string> _tooLong = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _reserved = new(StringComparer.Ordinal);
+
+    /// <summary>A schema the script creates, or puts an object in.</summary>
+    public void Schema(string schema)
+    {
+        Mapped(schema, $"schema '{schema}'");
+
+        if (dialect.IsReservedSchemaName(schema))
+        {
+            _reserved.Add(
+                $"Schema '{schema}' has a name that the database keeps for itself: name another."
+            );
+        }
+    }
 
     public void Relation(string? schema, string name, string description) =>
         Claim(_inSchema, (schema ?? "", name), description);
@@ -67,7 +82,7 @@ internal sealed class ScriptedNames
             }
         }
 
-        foreach (var problem in _tooLong)
+        foreach (var problem in _tooLong.Concat(_reserved))
         {
             yield return problem;
         }

@@ -14,30 +14,23 @@ internal sealed class SchemaRefusals
 {
     private readonly ISchemaDdlDialect _dialect;
     private readonly HashSet<string> _problems = new(StringComparer.Ordinal);
-    private readonly ScriptedNames _names = new();
-    private readonly HashSet<DatabaseTypeName> _created;
-
-    // Columns already reported for having two types, which their foreign keys do not repeat.
-    private readonly HashSet<ColumnAddress> _twoTypes = [];
+    private readonly ScriptedNames _names;
+    private readonly ScriptedTypes _types;
+    private readonly SharedTableAgreement _agreement;
 
     private SchemaRefusals(ISchemaDdlDialect dialect, EnumDdlPlan enums)
     {
         _dialect = dialect;
-        _created = [.. enums.Types.Select(type => type.Type)];
+        _names = new ScriptedNames(dialect);
+        _types = new ScriptedTypes(dialect, enums, _names, _problems);
+        _agreement = new SharedTableAgreement(dialect, _problems);
     }
 
-    private void Check(ExpectedTable table)
+    private void CheckTable(ExpectedTable table)
     {
-        foreach (var root in table.HierarchyRoots)
-        {
-            _problems.Add(
-                $"Entity '{root}' is the root of a class hierarchy, which the script does not support yet."
-            );
-        }
-
         CheckNames(table);
         CheckColumns(table);
-        CheckKey(table);
+        _agreement.Check(table);
 
         foreach (var conflict in table.UnreferenceableOwners)
         {
@@ -58,7 +51,7 @@ internal sealed class SchemaRefusals
 
         if (name.Schema is { } schema)
         {
-            CheckSchema(schema);
+            _names.Schema(schema);
         }
         else if (_dialect.IsCatalogRelationName(name.Name))
         {
@@ -84,285 +77,38 @@ internal sealed class SchemaRefusals
         }
     }
 
-    private void CheckSchema(string schema)
-    {
-        _names.Mapped(schema, $"schema '{schema}'");
-
-        if (_dialect.IsReservedSchemaName(schema))
-        {
-            _problems.Add(
-                $"Schema '{schema}' has a name that the database keeps for itself: name another."
-            );
-        }
-    }
-
     private void CheckColumns(ExpectedTable table)
     {
         foreach (var declared in ScriptedColumns.Of(table))
         {
-            var column = declared.Column.Name;
-
-            _names.Mapped(column, $"column of table '{table.Table}'");
-            CheckType(table, declared);
+            _names.Mapped(declared.Column.Name, $"column of table '{table.Table}'");
+            _types.Check(table, declared);
         }
-
-        CheckDeclarations(table);
     }
 
-    private void CheckType(ExpectedTable table, DeclaredColumn declared)
+    private void CheckAcrossTables(
+        IReadOnlyList<ExpectedTable> tables,
+        EnumDdlPlan enums,
+        IReadOnlyList<EnumColumnDefinition> enumColumns
+    )
     {
-        if (declared.Column.Definition is not { } definition)
-        {
-            return;
-        }
+        var scripted = ScriptedDefinitions.Of(tables);
+        var keys = new ForeignKeyTypes(_dialect, scripted, _agreement.ColumnsOfTwoTypes, _problems);
+        var enumRefusals = new EnumColumnRefusals(_dialect, scripted, _names, _problems);
 
-        if (definition.DatabaseType is { } type)
-        {
-            _names.Mapped(type.Name, $"type '{type}'");
+        keys.Check(tables);
+        enumRefusals.CheckColumns(enumColumns);
+        enumRefusals.CheckTypes(enums);
+        _problems.UnionWith(_names.Problems());
+    }
 
-            if (type.Schema is { } schema)
-            {
-                _names.Mapped(schema, $"schema '{schema}'");
-            }
-
-            if (!_created.Contains(type) && !_dialect.IsBuiltInType(type))
-            {
-                _problems.Add(
-                    $"Column '{declared.Column.Name}' of table '{table.Table}' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping that declares '{declared.Entity}' and the mappings that reference it, and write their tables by hand."
-                );
-            }
-        }
-        else if (ColumnTypeChoice.For(_dialect, definition) is null)
+    private void CheckJoinTables(IEnumerable<(string Collection, TableName Table)> joinTables)
+    {
+        foreach (var (collection, table) in joinTables)
         {
             _problems.Add(
-                $"Column '{declared.Column.Name}' of table '{table.Table}' ('{declared.Entity}') stores '{definition.ProviderType}', which has no default database type."
+                $"The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet."
             );
-        }
-    }
-
-    /// <summary>What the entities of a table say about their columns, the shared ones included.</summary>
-    private void CheckDeclarations(ExpectedTable table)
-    {
-        // Mapped declarations come first, so a column an entity maps is the one the others meet.
-        var first = new Dictionary<string, DeclaredColumn>(StringComparer.Ordinal);
-
-        foreach (var declared in ScriptedColumns.Created(table))
-        {
-            if (declared.Origin == ColumnOrigin.Mapped)
-            {
-                CheckMapped(table, first, declared);
-            }
-            else
-            {
-                CheckAdded(table, first, declared);
-            }
-        }
-    }
-
-    private void CheckMapped(
-        ExpectedTable table,
-        Dictionary<string, DeclaredColumn> first,
-        DeclaredColumn declared
-    )
-    {
-        if (declared.Column.Definition is not { } definition)
-        {
-            _problems.Add(
-                $"Entity '{declared.Entity}' has no column definitions, so the column types of table '{table.Table}' are unknown."
-            );
-        }
-        else if (!first.TryAdd(declared.Column.Name, declared))
-        {
-            var kept = first[declared.Column.Name];
-            var expected = kept.Column.Definition!;
-            var hasTwoTypes = !HaveOneType(expected, definition);
-
-            if (hasTwoTypes)
-            {
-                _twoTypes.Add(ColumnAddress.Of(table.Table, declared.Column.Name));
-            }
-
-            if (hasTwoTypes || expected.IsNullable != definition.IsNullable)
-            {
-                _problems.Add(
-                    $"Entities '{kept.Entity}' and '{declared.Entity}' map table '{table.Table}' and disagree about column '{declared.Column.Name}'."
-                );
-            }
-        }
-    }
-
-    /// <summary>
-    /// A column a collection or an element table adds takes its definition from the owner, so it is
-    /// reported only when it has another type than the column of that name: a foreign key over it
-    /// would not be accepted. Its nullability is not compared.
-    /// </summary>
-    private void CheckAdded(
-        ExpectedTable table,
-        Dictionary<string, DeclaredColumn> first,
-        DeclaredColumn added
-    )
-    {
-        if (
-            added.Column.Definition is { } definition
-            && !first.TryAdd(added.Column.Name, added)
-            && !HaveOneType(first[added.Column.Name].Column.Definition!, definition)
-        )
-        {
-            _twoTypes.Add(ColumnAddress.Of(table.Table, added.Column.Name));
-
-            _problems.Add(
-                $"Column '{added.Column.Name}' of table '{table.Table}' has one type for '{first[added.Column.Name].Entity}' and another for the key of a collection of '{added.Entity}'."
-            );
-        }
-    }
-
-    private void CheckKey(ExpectedTable table)
-    {
-        var keys = table.DeclaredKeys.OrderBy(key => key.Entity, StringComparer.Ordinal).ToList();
-
-        foreach (var other in keys.Skip(1).Where(key => !key.Columns.Equals(keys[0].Columns)))
-        {
-            _problems.Add(
-                $"Entities '{keys[0].Entity}' and '{other.Entity}' map table '{table.Table}' and disagree about its primary key."
-            );
-        }
-    }
-
-    /// <summary>
-    /// Checks the two columns of every pair of every foreign key: the script creates both, and it
-    /// requires one type of them.
-    /// </summary>
-    private void CheckForeignKeys(IReadOnlyList<ExpectedTable> tables, ScriptedDefinitions scripted)
-    {
-        foreach (var table in tables)
-        {
-            foreach (var foreignKey in table.ForeignKeys)
-            {
-                CheckPairs(table.Table, foreignKey, scripted);
-            }
-        }
-    }
-
-    private void CheckPairs(
-        TableName table,
-        ExpectedForeignKey foreignKey,
-        ScriptedDefinitions scripted
-    )
-    {
-        for (var position = 0; position < foreignKey.Columns.Count; position++)
-        {
-            var referencing = ColumnAddress.Of(table, foreignKey.Columns[position]);
-
-            var referenced = ColumnAddress.Of(
-                foreignKey.Target,
-                foreignKey.TargetColumns[position]
-            );
-
-            // Both sides are reported, so one run names every column that is missing.
-            var isReferencingMissing = ReportIfNotCreated(referencing, foreignKey, scripted);
-            var isReferencedMissing = ReportIfNotCreated(referenced, foreignKey, scripted);
-
-            if (!isReferencingMissing && !isReferencedMissing)
-            {
-                CheckPairTypes(referencing, referenced, foreignKey, scripted);
-            }
-        }
-    }
-
-    private bool ReportIfNotCreated(
-        ColumnAddress column,
-        ExpectedForeignKey foreignKey,
-        ScriptedDefinitions scripted
-    )
-    {
-        if (scripted.Creates(column))
-        {
-            return false;
-        }
-
-        _problems.Add(
-            $"Column '{column.Column}' of table '{column.Table}' is in foreign key '{foreignKey.Name}', and the script does not create it."
-        );
-
-        return true;
-    }
-
-    private void CheckPairTypes(
-        ColumnAddress referencing,
-        ColumnAddress referenced,
-        ExpectedForeignKey foreignKey,
-        ScriptedDefinitions scripted
-    )
-    {
-        if (_twoTypes.Contains(referencing) || _twoTypes.Contains(referenced))
-        {
-            return;
-        }
-
-        // A column without a definition or a type is refused on its own.
-        if (
-            TypeNameOf(scripted[referencing]) is { } type
-            && TypeNameOf(scripted[referenced]) is { } target
-            && type != target
-        )
-        {
-            _problems.Add(
-                $"Column '{referencing.Column}' of table '{referencing.Table}' is '{type.Text}' and column '{referenced.Column}' of table '{referenced.Table}' is '{target.Text}', so foreign key '{foreignKey.Name}' cannot reference it: the script requires one type on both sides."
-            );
-        }
-    }
-
-    private void CheckEnumColumns(
-        IReadOnlyList<EnumColumnDefinition> columns,
-        ScriptedDefinitions scripted
-    )
-    {
-        foreach (var column in columns)
-        {
-            if (!scripted.HasTable(column.Table))
-            {
-                _problems.Add(
-                    $"The enum column '{column.Column}' is on table '{column.Table}', which no mapping uses."
-                );
-            }
-            else if (!scripted.Creates(ColumnAddress.Of(column.Table, column.Column)))
-            {
-                _problems.Add(
-                    $"The enum column '{column.Column}' of table '{column.Table}' is a column that the script does not create."
-                );
-            }
-        }
-    }
-
-    private void CheckEnums(EnumDdlPlan enums)
-    {
-        _problems.UnionWith(enums.Conflicts);
-
-        foreach (var type in enums.Types)
-        {
-            var description = $"enum type '{type.Type}'";
-
-            _names.Type(type.Type.Schema, type.Type.Name, description);
-            _names.Mapped(type.Type.Name, $"type '{type.Type}'");
-
-            if (type.Type.Schema is { } schema)
-            {
-                CheckSchema(schema);
-            }
-            else if (_dialect.IsCatalogTypeName(type.Type.Name))
-            {
-                _problems.Add(
-                    $"The {description} has no schema and has the name of a type of the database's catalog, which its columns would get: name it with its schema, as in 'public.{type.Type.Name}'."
-                );
-            }
-        }
-
-        foreach (var check in enums.Constraints)
-        {
-            var description = $"check of table '{check.Table}'";
-
-            _names.Constraint(check.Table, check.ConstraintName, description);
-            _names.Mapped(check.ConstraintName, description);
         }
     }
 
@@ -372,22 +118,19 @@ internal sealed class SchemaRefusals
         ISchemaDdlDialect dialect,
         IReadOnlyList<ExpectedTable> tables,
         EnumDdlPlan enums,
-        IReadOnlyList<EnumColumnDefinition> enumColumns
+        IReadOnlyList<EnumColumnDefinition> enumColumns,
+        IEnumerable<(string Collection, TableName Table)> joinTables
     )
     {
         var refusals = new SchemaRefusals(dialect, enums);
 
         foreach (var table in tables)
         {
-            refusals.Check(table);
+            refusals.CheckTable(table);
         }
 
-        var scripted = ScriptedDefinitions.Of(tables);
-
-        refusals.CheckForeignKeys(tables, scripted);
-        refusals.CheckEnumColumns(enumColumns, scripted);
-        refusals.CheckEnums(enums);
-        refusals._problems.UnionWith(refusals._names.Problems());
+        refusals.CheckAcrossTables(tables, enums, enumColumns);
+        refusals.CheckJoinTables(joinTables);
 
         var count = refusals._problems.Count;
 
@@ -402,16 +145,4 @@ internal sealed class SchemaRefusals
             $"The schema creation script cannot be written ({count} {(count == 1 ? "problem" : "problems")}):{string.Concat(lines)}"
         );
     }
-
-    private bool HaveOneType(ColumnDefinition one, ColumnDefinition other)
-    {
-        var type = TypeNameOf(one);
-
-        // Two provider types without a default type are not one type for that.
-        return type == TypeNameOf(other)
-            && (type is not null || one.ProviderType == other.ProviderType);
-    }
-
-    private ColumnTypeName? TypeNameOf(ColumnDefinition? definition) =>
-        definition is null ? null : ColumnTypeChoice.NameOf(_dialect, definition);
 }

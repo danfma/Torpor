@@ -12,7 +12,7 @@ decision was taken; the guide links to them instead of repeating them.
    references, entity and element collections, composite keys.
 3. [Sessions, transactions and flush](sessions.md): the identity map, what a flush writes and in
    which order, flush modes, transactions, session state, `EntityRefresh`.
-4. [Queries](queries.md): criteria, repositories and signature queries, `[Sql]` methods, native SQL,
+4. [Queries](queries.md): criteria, repositories and signature queries, `[Query]` and `[Sql]` methods, native SQL,
    projections, fetch strategies.
 5. [Concurrency](concurrency.md): version counters, `xmin`, the owner's version, `LockMode` and
    `Force`.
