@@ -83,6 +83,14 @@ internal static class ReferenceResolver
             resolved = null;
         }
 
+        if (
+            resolved is not null
+            && SharedBackReferences.ReportSharedBackReferences(resolved.Collections, diagnostics)
+        )
+        {
+            resolved = null;
+        }
+
         var all = EquatableArray.From(result.Diagnostics.Concat(diagnostics));
 
         return result with
@@ -100,12 +108,14 @@ internal static class ReferenceResolver
     )
     {
         var root = sub.Root!;
+
         var subject = new Subject(
             sub.EntityIdentity,
             sub.EntityDisplayName,
             root.Tenant,
             root.IdColumns,
-            [.. root.LentColumns]
+            [.. root.LentColumns],
+            AncestorsWithinHierarchy(sub, root)
         );
 
         var (members, collections, diagnostics) = ResolveMembers(
@@ -126,6 +136,14 @@ internal static class ReferenceResolver
                 };
 
         if (resolved is not null && CompositeNameConflicts(resolved, diagnostics))
+        {
+            resolved = null;
+        }
+
+        if (
+            resolved is not null
+            && SharedBackReferences.ReportSharedBackReferences(resolved.Collections, diagnostics)
+        )
         {
             resolved = null;
         }
@@ -197,13 +215,26 @@ internal static class ReferenceResolver
             );
     }
 
+    /// <summary>The identities above a subtype up to the root of its hierarchy.</summary>
+    private static List<string> AncestorsWithinHierarchy(SubclassMap sub, HierarchyRoot root) =>
+        sub
+            .AncestorIdentities.TakeWhile(identity => identity != root.EntityIdentity)
+            .Append(root.EntityIdentity)
+            .ToList();
+
     private sealed record Subject(
         string EntityIdentity,
         string EntityDisplayName,
         MemberMap? Tenant,
         EquatableArray<MappedColumn> IdentityColumns,
-        IReadOnlyList<MappedColumn> LentColumns
-    );
+        IReadOnlyList<MappedColumn> LentColumns,
+        IReadOnlyList<string>? HierarchyAncestors = null
+    )
+    {
+        /// <summary>Whether a reference to the entity of this identity can hold the subject.</summary>
+        public bool IsOrDerivesFrom(string identity) =>
+            identity == EntityIdentity || HierarchyAncestors?.Contains(identity) == true;
+    }
 
     /// <summary>
     /// The generated names of composite references' leaves (ADR-0026), which only the resolution
@@ -244,7 +275,7 @@ internal static class ReferenceResolver
             sub.CriteriaType,
             chainMembers,
             chainCollections,
-            default,
+            EquatableArray.From(root.AncestorElementCollections.Concat(sub.ElementCollections)),
             default,
             SubclassMap.CriteriaColumnsOf(chainMembers),
             diagnostics
@@ -444,6 +475,7 @@ internal static class ReferenceResolver
                 TargetId = target.IdAccessor,
                 TargetTenant = target.Tenant,
                 TargetPersistence = target.Persistence,
+                TargetIsHierarchyType = target.HierarchyRootIdentity is not null,
                 States = states,
             },
         };
@@ -517,6 +549,7 @@ internal static class ReferenceResolver
                 TargetId = target.IdAccessor,
                 TargetTenant = target.Tenant,
                 TargetPersistence = target.Persistence,
+                TargetIsHierarchyType = target.HierarchyRootIdentity is not null,
                 States = states,
                 Leaves = EquatableArray.From(leaves),
             },
@@ -618,7 +651,7 @@ internal static class ReferenceResolver
             ? null
             : child.BackReferences.FirstOrDefault(back =>
                 back.FieldName == collection.InverseField
-                && back.TargetIdentity == map.EntityIdentity
+                && map.IsOrDerivesFrom(back.TargetIdentity)
             );
 
         if (map.Tenant is null && child.IsTenantScoped)
@@ -677,6 +710,8 @@ internal static class ReferenceResolver
         return collection with
         {
             InverseColumns = inverse.ColumnNames,
+            InverseDeclaringType = inverse.DeclaringType,
+            ChildLineage = child.Lineage,
             BackReference = backReference,
             BackReferenceKeyType = inverse.IsKeyOnly ? inverse.KeyFieldType : null,
         };
@@ -840,7 +875,10 @@ internal static class ReferenceResolver
     {
         var mapCanonical = CanonicalIdentity(map.EntityIdentity, known);
 
-        if (child.References.Any(reference => CanonicalIdentity(reference, known) == mapCanonical))
+        if (
+            ReferencesOfRows(child, known)
+                .Any(reference => CanonicalIdentity(reference, known) == mapCanonical)
+        )
         {
             return PipelineDiagnostic.OfSpan(
                 MappingDiagnostics.CollectionKeyChildShared,
@@ -892,6 +930,24 @@ internal static class ReferenceResolver
             )
             : null;
     }
+
+    /// <summary>
+    /// The targets a row of <paramref name="child"/> may reference. In a hierarchy that is what the
+    /// child inherits and declares, and what the types below it declare; a sibling's reference is
+    /// on no row of the child (ADR-0034, §4.2).
+    /// </summary>
+    private static IEnumerable<string> ReferencesOfRows(
+        ReferenceTarget child,
+        Dictionary<string, ReferenceTarget> known
+    ) =>
+        child.HierarchyRootIdentity is null
+            ? child.References
+            : known
+                .Values.Where(target =>
+                    target.Identity == child.Identity || target.Lineage.Contains(child.Identity)
+                )
+                .SelectMany(target => target.BackReferences)
+                .Select(reference => reference.TargetIdentity);
 
     /// <summary>For each entity (canonicalized to its TPH root when applicable), the entities that own the key of a collection holding it, which it ranks above.</summary>
     private static Dictionary<string, List<string>> KeyOwners(

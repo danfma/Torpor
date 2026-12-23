@@ -899,11 +899,11 @@ A many-to-many with a type of a hierarchy on either side is refused. The generat
 | Declared on a subtype | `SubclassMapping` has no `ManyToMany`, so it does not compile. A hand-written root persistence that declares one for a subtype is refused at registration: the edge must read the root |
 | Target is a hierarchy root or one of its subtypes, owning or `.Inverse` | `TORP0166` (not `TORP0177` for the inverse) |
 
-**ADR-0034 Slice 5** (associations in hierarchies) is the slice that should lift these limits,
-together with this ADR's Slices 2 and 3, which build the loading and writing. The runtime half of
-ADR-0034 Slice 5 is built for the other associations and does not include many-to-many: whoever
-lifts the limit resolves both sides through `HierarchyRoots`, as those do. ADR-0034's Slice 5 text
-records the same.
+**ADR-0034 Slice 5** (associations in hierarchies) left these limits in place: it is built for the
+other associations and does not include many-to-many, as its text records. They are lifted together
+with this ADR's Slices 2 and 3, which build the loading and writing, by resolving both sides through
+`HierarchyRoots`, as the other associations do. The generator's refusal is
+`ManyToManyHierarchyRefusal`.
 
 A flat entity whose collection field is declared on an abstract CLR base is not in a hierarchy and
 gets no diagnostic of its own: `ManyToMany` has no `DeclaredOn`, the field is not found on the

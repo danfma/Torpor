@@ -32,12 +32,15 @@ internal sealed class PersistenceEmitter
 
         _collections = map
             .Collections.OrderBy(collection => collection.Index)
-            .Select(collection => (ICollectionWriter)new CollectionMemberWriter(collection, map))
+            .Select(collection =>
+                (ICollectionWriter)
+                    new CollectionMemberWriter(collection, map.EntityType, map.Identity)
+            )
             .ToList();
 
         _elementCollections = map
             .ElementCollections.OrderBy(bag => bag.Index)
-            .Select(bag => new ElementCollectionMemberWriter(bag, map))
+            .Select(bag => new ElementCollectionMemberWriter(bag, map.EntityType, map.Identity))
             .ToList();
 
         _manyToMany = map
@@ -97,7 +100,8 @@ internal sealed class PersistenceEmitter
 
         var associations = new AssociationMembersWriter(
             _code,
-            _entity,
+            _map.EntityType,
+            _entity.Members,
             Contract,
             _collections,
             _elementCollections,

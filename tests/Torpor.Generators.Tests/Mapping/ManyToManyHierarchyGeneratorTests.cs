@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -104,6 +105,23 @@ public sealed class ManyToManyHierarchyGeneratorTests
         await Refused(run, "The many-to-many collection '_tags' of 'Sample.Payment'");
         await Refused(run, "A many-to-many collection of 'Sample.Payment', a type of a hierarchy,");
         await Assert.That(Emitted(run, "TagMapping.g.cs")).IsFalse();
+    }
+
+    [Test]
+    public async Task AReferenceIntoTheRefusedHierarchyAddsNoDiagnosticOfItsOwn()
+    {
+        var run = Run(
+            Mappings(
+                root: $"ManyToMany<Tag>(\"_tags\"){Table};",
+                invoice: "OneToMany<Payment>(\"_payments\").Key(\"invoice_id\").Cascade(Cascade.All | Cascade.DeleteOrphans);"
+            )
+        );
+
+        await Refused(run, "The many-to-many collection '_tags' of 'Sample.Payment'");
+
+        await Assert
+            .That(run.Diagnostics.Select(diagnostic => diagnostic.Id).Distinct())
+            .IsEquivalentTo(["TORP0166"], CollectionOrdering.Any);
     }
 
     [Test]

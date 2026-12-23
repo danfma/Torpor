@@ -66,6 +66,12 @@ internal sealed record EntityMap(
             ? Members
             : Members.Concat(Hierarchy.SubtypeMembers.Select(member => member.Member));
 
+    /// <summary>Every element collection the persistence loads: the root's, then those of its subtypes.</summary>
+    public IEnumerable<ElementBagMap> AllElementCollections =>
+        Hierarchy is null
+            ? ElementCollections
+            : Hierarchy.ElementCollections.Select(element => element.Bag);
+
     /// <summary>
     /// The columns of the shape in shape order: those of <see cref="Columns"/> alone for a flat
     /// mapping, followed by the discriminator and the subtypes' columns for a hierarchy.
@@ -132,13 +138,6 @@ internal sealed record EntityMap(
     /// <summary>Whether the entity owns collections, whose children and back-references only the other mappings know.</summary>
     public bool HasCollections => Collections.Count > 0;
 
-    /// <summary>Whether the entity owns element collections (ADR-0036).</summary>
-    public bool HasElementCollections => ElementCollections.Count > 0;
-
-    /// <summary>Whether the entity has anything the generated associations class describes: a reference or a collection (ADR-0017, ADR-0022, ADR-0036).</summary>
-    public bool HasAssociations =>
-        LoadableReferences.Any() || HasCollections || HasElementCollections || ManyToMany.Count > 0;
-
     /// <summary>The references an association descriptor can name: a key-only member has none (ADR-0022, Decision 3).</summary>
     public IEnumerable<MemberMap> LoadableReferences =>
         References.Where(member => !member.Reference!.IsKeyOnly);
@@ -162,22 +161,7 @@ internal sealed record EntityMap(
                 : EquatableArray.From(
                     References.Select(member => member.Reference!.TargetIdentity)
                 ),
-            EquatableArray.From(
-                References.Select(member => new BackReferenceTarget(
-                    member.FieldName,
-                    member.Reference!.TargetIdentity,
-                    member.Reference.IsComposite
-                        ? member.Reference.KeyColumns
-                        : EquatableArray.From([member.Columns[0].ColumnName]),
-                    member.Reference.IsKeyOnly,
-                    member.Reference.TargetType,
-                    member.Reference.IdType,
-                    member.Reference.IsNullable ? member.FieldType : member.Reference.IdType,
-                    member.Reference.Facts,
-                    member.Reference.TargetDisplay,
-                    member.Reference.IdDisplay
-                ))
-            ),
+            EquatableArray.From(References.Select(BackReferenceTarget.Of)),
             Tenant is not null,
             Tenant,
             IsTph && HierarchyColumnNames.Count > 0
@@ -251,7 +235,7 @@ internal sealed record EntityMap(
     /// </summary>
     public IEnumerable<ValueConversionEntry> ValueConversions =>
         ShapeColumns
-            .Concat(ElementCollections.SelectMany(bag => bag.ElementColumns))
+            .Concat(AllElementCollections.SelectMany(bag => bag.ElementColumns))
             .Select(column => column.Conversion)
             .OfType<ColumnConversion>()
             .Where(conversion => conversion.Registration != DomainRegistration.None)
@@ -266,7 +250,7 @@ internal sealed record EntityMap(
     /// <summary>The distinct enum storages of this mapping's columns, each of which has a generated converter.</summary>
     public IEnumerable<EnumStorage> EnumStorages =>
         ShapeColumns
-            .Concat(ElementCollections.SelectMany(bag => bag.ElementColumns))
+            .Concat(AllElementCollections.SelectMany(bag => bag.ElementColumns))
             .Select(column => column.Conversion)
             .OfType<EnumConversion>()
             .Select(c => c.Storage)
@@ -283,7 +267,7 @@ internal sealed record EntityMap(
                 column.Conversion?.RegistrationStatements(Table, column.ColumnName) ?? []
             )
             .Concat(
-                ElementCollections.SelectMany(bag =>
+                AllElementCollections.SelectMany(bag =>
                     bag.ElementColumns.SelectMany(column =>
                         column.Conversion?.RegistrationStatements(bag.Table, column.ColumnName)
                         ?? []
@@ -298,7 +282,7 @@ internal sealed record EntityMap(
             .Where(member => member.IsComponent && !member.IsProviderType)
             .Select(member => member.FieldType)
             .Concat(
-                ElementCollections
+                AllElementCollections
                     .Where(bag => bag.IsComponent && !bag.ElementIsProviderType)
                     .Select(bag => bag.ElementType)
             )
@@ -501,7 +485,8 @@ internal sealed record ReferenceMap(
     string? TargetPersistence = null,
     EquatableArray<string> KeyColumns = default,
     EquatableArray<string> SharedColumns = default,
-    EquatableArray<ReferenceLeaf> Leaves = default
+    EquatableArray<ReferenceLeaf> Leaves = default,
+    bool TargetIsHierarchyType = false
 )
 {
     /// <summary>Whether the reference names several foreign key columns, one per leaf of a composite key (ADR-0026).</summary>
@@ -563,7 +548,8 @@ internal sealed record ReferenceTarget(
     EquatableArray<string> UnlentColumns = default,
     string? IdDisplay = null,
     string? HierarchyRootIdentity = null,
-    string? HierarchyRootDisplay = null
+    string? HierarchyRootDisplay = null,
+    EquatableArray<string> Lineage = default
 );
 
 /// <summary>
@@ -582,8 +568,28 @@ internal sealed record BackReferenceTarget(
     string KeyFieldType,
     ReferenceFacts? Facts,
     string TargetDisplay,
-    string IdDisplay
-);
+    string IdDisplay,
+    string DeclaringType
+)
+{
+    /// <summary>The reference of <paramref name="member"/> as a collection sees it.</summary>
+    public static BackReferenceTarget Of(MemberMap member) =>
+        new(
+            member.FieldName,
+            member.Reference!.TargetIdentity,
+            member.Reference.IsComposite
+                ? member.Reference.KeyColumns
+                : EquatableArray.From([member.Columns[0].ColumnName]),
+            member.Reference.IsKeyOnly,
+            member.Reference.TargetType,
+            member.Reference.IdType,
+            member.Reference.IsNullable ? member.FieldType : member.Reference.IdType,
+            member.Reference.Facts,
+            member.Reference.TargetDisplay,
+            member.Reference.IdDisplay,
+            member.DeclaringType
+        );
+}
 
 /// <summary>
 /// A one-to-many collection of a mapping, as the reader found it (ADR-0009): the field, the child
@@ -608,7 +614,9 @@ internal sealed record CollectionMap(
     string? BackReferenceKeyType = null,
     bool ChildIsPublic = true,
     EquatableArray<string> KeyColumns = default,
-    bool OptimisticLock = true
+    bool OptimisticLock = true,
+    string? InverseDeclaringType = null,
+    EquatableArray<string> ChildLineage = default
 )
 {
     /// <summary>Whether the collection owns the key columns (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>

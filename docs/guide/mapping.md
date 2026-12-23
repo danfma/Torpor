@@ -406,6 +406,107 @@ document, and reading the owner with its values about 1.4 times. An unchanged ba
 almost nothing, while a document is serialized to be compared
 ([benchmark 0022](../benchmarks/0022-element-collections.md)).
 
+## Hierarchies: one table for a class and its subclasses
+
+A class and the classes derived from it share one table, and a discriminator column says which
+class each row is ([ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md)). This is NHibernate's
+table per class hierarchy. The snippets of this section are compiled by a test.
+
+```csharp
+// The entities
+public sealed class Terminal
+{
+    private Guid _id;
+    private IList<CardPayment> _payments = [];
+}
+
+public abstract class Payment
+{
+    private Guid _id;
+    private decimal _amount;
+}
+
+public sealed class CardPayment : Payment
+{
+    private string _lastDigits = "";
+    private Reference<Terminal, Guid> _terminal;
+    private IList<string> _tags = [];
+}
+
+public sealed class WirePayment : Payment
+{
+    private string _iban = "";
+}
+```
+
+The root is a `ClassMapping<T>` that names the table, the identifier and the discriminator. Each
+subclass is a `SubclassMapping<T>` that names its discriminator value and only what it adds:
+
+```csharp
+// The mappings
+public sealed class TerminalMapping : ClassMapping<Terminal>
+{
+    public TerminalMapping()
+    {
+        Table("terminals");
+        Id<Guid>("_id");
+        OneToMany<CardPayment>("_payments").Inverse("_terminal");
+    }
+}
+
+public sealed class PaymentMapping : ClassMapping<Payment>
+{
+    public PaymentMapping()
+    {
+        Table("payments");
+        Id<Guid>("_id");
+        Discriminator<string>("kind");
+        Field<decimal>("_amount");
+    }
+}
+
+public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+{
+    public CardPaymentMapping()
+    {
+        DiscriminatorValue("card");
+        Field<string>("_lastDigits");
+        ManyToOne<Terminal, Guid>("_terminal");
+        Bag<string>("_tags")
+            .Table("card_payment_tags")
+            .Key("payment_id")
+            .Element(e => e.Column("tag"));
+    }
+}
+
+public sealed class WirePaymentMapping : SubclassMapping<WirePayment>
+{
+    public WirePaymentMapping()
+    {
+        DiscriminatorValue("wire");
+        Field<string>("_iban");
+    }
+}
+```
+
+- **The discriminator** is a column no field maps. Every concrete class has its own
+  `DiscriminatorValue`, a concrete root included; an abstract class has none.
+- **The columns of a subclass must accept NULL** in the table, also when the field is not nullable,
+  because the rows of the other classes leave them empty.
+- **A subclass maps no column of the root**, so a composite reference that shares a column with the
+  root's key is declared on the root (TORP0158).
+- **Associations and bags** may be declared on the root or on a subclass, and may point to either.
+  A subclass has those of the classes above it too.
+- **The names `<Subclass>Columns` and `<Subclass>Associations` are reserved** in the namespace of the
+  mapping, the second when the class declares or inherits an association (TORP0012). Here they are
+  `CardPaymentColumns` and `CardPaymentAssociations`
+  ([queries](queries.md#fetch-strategies)).
+- **A session context does not take a hierarchy yet.** Listing one of its classes as an
+  `[Aggregate]`, or naming one in a query method, is TORP0166: use `ISession` or
+  `IStatelessSession` for them.
+- **Many-to-many does not take a hierarchy yet.** A `ManyToMany` on a root, or of one of its
+  classes, is TORP0166: map the join table as an entity of its own.
+
 ## Composite keys
 
 A composite primary key is one value object, a `readonly record struct`
