@@ -680,6 +680,7 @@ Built as Decision 9 and "Slice 4" say, with QueryFunctions (Open question 11's d
 - A declaration's types are the provider types of ADR-0006 (Decision 5), not nullable. Declarations differ by name and number of arguments. "Hides a built-in" means one of the seven SQL-style names.
 - TORP0230 follows a built-in over exactly one nullable column, as a comparison of that column. `coalesce`, a declared function and a call over two nullable columns are not warned.
 - `orderby` takes members only.
+- A function's name takes any letter C# does, in the build and at run time; a mapped name (Decision 7) takes ASCII only.
 
 **Sample.** `CustomerRepository.Named` lowers its argument in C# and compares it with `lower(c.Name)`.
 

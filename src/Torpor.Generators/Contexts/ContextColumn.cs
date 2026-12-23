@@ -28,6 +28,23 @@ internal sealed record ContextColumn(
 {
     private const string GlobalPrefix = "global::";
 
+    /// <summary>
+    /// The type facts of a function's result, which is no column: it has a name for messages and a
+    /// type, and no place in the row. It may be null whatever the function says.
+    /// </summary>
+    public static ContextColumn ForResult(string written, string type) =>
+        new(
+            Name: written,
+            ValueType: type,
+            IsComparable: true,
+            Ordinal: -1,
+            ComponentMember: null,
+            ComponentField: null,
+            NonComparabilityReason: null,
+            IsNullable: false,
+            EnumMembers: null
+        );
+
     /// <summary>The type a value compared with the column has: the column's, without its nullability.</summary>
     public string ComparedType => ValueType.TrimEnd('?');
 

@@ -1,7 +1,10 @@
 using System;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Torpor.Contexts;
+using Torpor.Generators.Contexts.Queries.Language;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Generators.Tests.Contexts;
 
@@ -64,6 +67,15 @@ public sealed class TextQueryFunctionDiagnosticTests
         );
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0094");
+    }
+
+    /// <summary>The arguments after a refused one are used too: the text names them.</summary>
+    [Test]
+    public async Task ARefusedArgumentIsTheOnlyFinding()
+    {
+        var diagnostic = Refusal("starts_with(coalesce(o.Notes, q), p)", "string? q, string p");
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0081");
     }
 
     [Test]
@@ -188,23 +200,67 @@ public sealed class TextQueryFunctionDiagnosticTests
 
     /// <summary>The markers are there to be read by C# and by an editor, so they match the table.</summary>
     [Test]
-    public async Task TheMarkerMethodsAreTheBuiltInNames()
+    public async Task TheMarkerMethodsHaveTheSignaturesOfTheTable()
     {
         var markers = typeof(QueryFunctions)
             .GetMethods()
             .Where(method => method.DeclaringType == typeof(QueryFunctions))
-            .Select(method => $"{method.Name}/{method.GetParameters().Length}");
-
-        await Assert
-            .That(string.Join(" ", markers))
-            .IsEqualTo(
-                string.Join(
-                    " ",
-                    Torpor.Generators.Contexts.Queries.Translation.FunctionTable.SqlStyle.Select(
-                        function => $"{function.Name}/{function.Parameters.Count}"
-                    )
-                )
+            .Select(method =>
+                $"{method.Name}({string.Join(", ", method.GetParameters().Select(parameter => Keyword(parameter.ParameterType)))}) {Keyword(method.ReturnType)}"
             );
+
+        var table = FunctionTable.SqlStyle.Select(function =>
+            $"{function.Name}({string.Join(", ", function.Parameters)}) {function.Result}"
+        );
+
+        await Assert.That(string.Join("; ", markers)).IsEqualTo(string.Join("; ", table));
+    }
+
+    private static string Keyword(Type type) =>
+        (Nullable.GetUnderlyingType(type) ?? type) switch
+        {
+            var value when value == typeof(string) => "string",
+            var value when value == typeof(int) => "int",
+            var value when value == typeof(bool) => "bool",
+            { IsGenericParameter: true } => "T",
+            var value => value.Name,
+        };
+
+    /// <summary>A declaration the build takes is one the runtime writes, and the reverse.</summary>
+    [Test]
+    [Arguments("name")]
+    [Arguments("schema.name")]
+    [Arguments("_n1")]
+    [Arguments("ação")]
+    [Arguments("1name")]
+    [Arguments("a b")]
+    [Arguments("a.b.c")]
+    [Arguments("a.")]
+    [Arguments("name()")]
+    [Arguments("")]
+    public async Task TheBuildAndTheRuntimeTakeTheSameNames(string name)
+    {
+        var refusedByTheBuild = ContextHarness
+            .Reported(
+                ContextSources.TradingSession,
+                ContextSources.PersistenceFile(
+                    $"[SqlFunction(\"{name}\", typeof(string))] public sealed partial class TradingSession;"
+                )
+            )
+            .Any(found => found.Id == "TORP0095");
+
+        var refusedAtRunTime = false;
+
+        try
+        {
+            FunctionCall.Declared(name);
+        }
+        catch (ArgumentException)
+        {
+            refusedAtRunTime = true;
+        }
+
+        await Assert.That(refusedByTheBuild).IsEqualTo(refusedAtRunTime);
     }
 
     [Test]
@@ -241,6 +297,16 @@ public sealed class TextQueryFunctionDiagnosticTests
         string? declarations = null
     )
     {
+        // A parameter the condition does not name would be refused as unused.
+        parameters = string.Join(
+            ", ",
+            parameters
+                .Split(", ", StringSplitOptions.RemoveEmptyEntries)
+                .Where(parameter =>
+                    Regex.IsMatch(condition, $@"(?<![.\w]){parameter.Split(' ')[1]}\b")
+                )
+        );
+
         var members =
             $"[Query(\"from o in Orders where {condition} select o\")] public partial ValueTask<IList<Order>> Find({parameters});";
 
@@ -256,9 +322,7 @@ public sealed class TextQueryFunctionDiagnosticTests
     {
         var diagnostic = ContextHarness
             .Reported([ContextSources.TradingSession, .. sources])
-            .Single(found =>
-                found.Id.StartsWith("TORP", StringComparison.Ordinal) && found.Id != "TORP0087"
-            );
+            .Single(found => found.Id.StartsWith("TORP", StringComparison.Ordinal));
 
         return (
             diagnostic.Id,

@@ -195,7 +195,8 @@ internal static class UnsupportedConstructs
             or SyntaxKind.DivideExpression
             or SyntaxKind.ModuloExpression =>
                 "compute the value before the call and pass it as a parameter",
-            SyntaxKind.CoalesceExpression => "test for null with '||' instead",
+            SyntaxKind.CoalesceExpression =>
+                "'??' binds looser than a comparison: write '(a ?? b) == value'",
             SyntaxKind.EqualsExpression
             or SyntaxKind.NotEqualsExpression
             or SyntaxKind.LessThanExpression

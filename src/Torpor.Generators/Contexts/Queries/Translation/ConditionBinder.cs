@@ -89,9 +89,7 @@ internal sealed class ConditionBinder(
             );
         }
 
-        return subject.IsCondition
-            ? subject.Code
-            : $"{FunctionBinder.Functions}.IsTrue({subject.Code})";
+        return subject.IsCondition ? subject.Code : CriteriaCalls.IsTrue(subject.Code);
     }
 
     private string? Comparison(ComparisonCondition comparison, int negations)
@@ -155,13 +153,7 @@ internal sealed class ConditionBinder(
         var member = (MemberOperand)operand;
 
         return members.Resolve(member) is { } column
-            ? new Subject(
-                column,
-                _calls.Column(column),
-                members.Written(column),
-                $"'{entity.Name}.{column.Name}'",
-                column.IsNullable ? column : null
-            )
+            ? Subject.Of(entity, column, members.Written(column))
             : null;
     }
 
@@ -194,41 +186,14 @@ internal sealed class ConditionBinder(
             return null;
         }
 
-        if (subject.IsCondition)
+        if (IsRefused(comparison, subject, op))
         {
             MarkUsed(value);
 
-            return Stop(
-                comparison.Range,
-                $"'{subject.Written}' compared with a value",
-                "write the condition alone, or '!' before it"
-            );
+            return null;
         }
 
         var column = subject.Column;
-        var isOrderTest = op is not (ComparisonOperator.Equal or ComparisonOperator.NotEqual);
-
-        if (isOrderTest && column.IsEnum)
-        {
-            MarkUsed(value);
-
-            return Stop(
-                comparison.Range,
-                $"ordering the enum '{subject.Written}'",
-                "an enum stored as text would be compared by its text; test its values with '==' or 'Contains'"
-            );
-        }
-
-        if (isOrderTest && column.ComparedType == "bool")
-        {
-            MarkUsed(value);
-
-            return Stop(
-                comparison.Range,
-                $"ordering the bool '{subject.Written}'",
-                "write '==' or '!='"
-            );
-        }
 
         var argument = value is LiteralOperand literal
             ? constants.Literal(literal, column, subject.Written)
@@ -251,6 +216,38 @@ internal sealed class ConditionBinder(
         }
 
         return CriteriaCalls.Compare(subject.Code, op, bound);
+    }
+
+    /// <summary>A condition is compared with nothing, and an enum or a bool has no order.</summary>
+    private bool IsRefused(ComparisonCondition comparison, Subject subject, ComparisonOperator op)
+    {
+        var isOrderTest = op is not (ComparisonOperator.Equal or ComparisonOperator.NotEqual);
+
+        var refusal = subject switch
+        {
+            { IsCondition: true } => (
+                $"'{subject.Written}' compared with a value",
+                "write the condition alone, or '!' before it"
+            ),
+            { Column.IsEnum: true } when isOrderTest => (
+                $"ordering the enum '{subject.Written}'",
+                "an enum stored as text would be compared by its text; test its values with '==' or 'Contains'"
+            ),
+            { Column.ComparedType: "bool" } when isOrderTest => (
+                $"ordering the bool '{subject.Written}'",
+                "write '==' or '!='"
+            ),
+            _ => ((string Construct, string Instead)?)null,
+        };
+
+        if (refusal is not { } found)
+        {
+            return false;
+        }
+
+        Stop(comparison.Range, found.Construct, found.Instead);
+
+        return true;
     }
 
     private void MarkUsed(QueryOperand value)
@@ -311,7 +308,7 @@ internal sealed class ConditionBinder(
 
         binding.TakenByContains(collection);
 
-        return _calls.In(column, collection);
+        return _calls.In(column, collection, values.LocalOf(collection));
     }
 
     private string? Stop(TextRange range, string construct, string instead)

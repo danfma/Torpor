@@ -17,4 +17,15 @@ internal sealed record Subject(
     string Described,
     ContextColumn? NullColumn,
     bool IsCondition = false
-);
+)
+{
+    /// <summary>A column of the entity as something to compare.</summary>
+    public static Subject Of(ContextEntity entity, ContextColumn column, string written) =>
+        new(
+            column,
+            new CriteriaCalls(entity).Column(column),
+            written,
+            $"'{entity.Name}.{column.Name}'",
+            column.IsNullable ? column : null
+        );
+}

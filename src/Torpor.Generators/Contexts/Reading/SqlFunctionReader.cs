@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
-using Torpor.Generators.Contexts.Queries.Translation;
+using Torpor.Generators.Contexts.Queries.Language;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
 
@@ -108,13 +108,13 @@ internal static class SqlFunctionReader
             return $"it hides the built-in '{name}'";
         }
 
-        var unchecked_ = arguments
+        var unsupported = arguments
             .Prepend(result)
             .FirstOrDefault(type => !ProviderTypes.Contains(type) || IsNullableValue(type));
 
-        if (unchecked_ is not null)
+        if (unsupported is not null)
         {
-            return $"'{TypeDisplay.Readable(unchecked_)}' is not a type [Query] can check";
+            return $"'{TypeDisplay.Readable(unsupported)}' is not a type [Query] can check";
         }
 
         return declared.Any(function =>

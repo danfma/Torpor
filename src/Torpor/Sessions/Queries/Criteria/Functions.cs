@@ -28,10 +28,7 @@ public static class Functions
 
     /// <summary>Gives the number of characters of a text.</summary>
     public static Computed<TEntity, int> Length<TEntity>(Operand<TEntity, string> value)
-        where TEntity : class =>
-        new(new FunctionOperands<TEntity>(FunctionCall.Length, true, value), static (bound, sink) =>
-            sink.Add(bound)
-        );
+        where TEntity : class => Unconverted<TEntity, int>(new(FunctionCall.Length, true, value));
 
     /// <summary>Gives <paramref name="value"/>, or <paramref name="fallback"/> where it is null.</summary>
     public static Computed<TEntity, TValue> Coalesce<TEntity, TValue>(
@@ -144,11 +141,9 @@ public static class Functions
         where TResult : notnull
     {
         // Refuses a name that is no name where the criterion is built, not when it is first rendered.
-        _ = FunctionCall.Declared(name);
+        FunctionCall.ThrowIfNotDeclarable(name);
 
-        return new(new FunctionOperands<TEntity>(name, false, arguments), static (bound, sink) =>
-            sink.Add(bound)
-        );
+        return Unconverted<TEntity, TResult>(new(name, false, arguments));
     }
 
     /// <summary>Uses a function that returns a <c>bool</c> as a condition.</summary>
@@ -164,25 +159,22 @@ public static class Functions
         string function,
         Operand<TEntity, string> value
     )
-        where TEntity : class =>
-        new(new FunctionOperands<TEntity>(function, true, value), static (bound, sink) =>
-            sink.Add(bound)
-        );
+        where TEntity : class => Unconverted<TEntity, string>(new(function, true, value));
 
     private static Criterion<TEntity> Condition<TEntity>(
         string function,
         Operand<TEntity, string> value,
         Operand<TEntity, string> argument
     )
-        where TEntity : class => new FunctionCriterion<TEntity>(Text(function, value, argument));
-
-    private static Computed<TEntity, string> Text<TEntity>(
-        string function,
-        Operand<TEntity, string> value,
-        Operand<TEntity, string> argument
-    )
         where TEntity : class =>
-        new(new FunctionOperands<TEntity>(function, true, value, argument), static (bound, sink) =>
-            sink.Add(bound)
+        new FunctionCriterion<TEntity>(
+            Unconverted<TEntity, bool>(new(function, true, value, argument))
         );
+
+    /// <summary>A result that no mapping converts: what is compared with it is bound as it is.</summary>
+    private static Computed<TEntity, TResult> Unconverted<TEntity, TResult>(
+        FunctionOperands<TEntity> operands
+    )
+        where TEntity : class
+        where TResult : notnull => new(operands, static (bound, sink) => sink.Add(bound));
 }

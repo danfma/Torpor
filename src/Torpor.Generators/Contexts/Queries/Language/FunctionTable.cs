@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 
-namespace Torpor.Generators.Contexts.Queries.Translation;
+namespace Torpor.Generators.Contexts.Queries.Language;
 
 /// <summary>
 /// The one table of the functions a query can call (ADR-0023, Decision 9): the SQL-style built-ins,
@@ -38,8 +38,23 @@ internal static class FunctionTable
         Condition("Contains", "Contains"),
     ];
 
-    /// <summary><c>a ?? b</c>, of a <c>string</c> member, which the binder checks.</summary>
-    public static readonly FunctionSignature Coalescing = Value("??", "Coalesce", Same, Same, Same);
+    /// <summary><c>a ?? b</c>, of a <c>string</c> member; C# converts other types in ways a query does not.</summary>
+    public static readonly FunctionSignature Coalescing = Value(
+        "??",
+        "Coalesce",
+        Same,
+        Same,
+        Same
+    ) with
+    {
+        FirstMustBe = Text,
+    };
+
+    /// <summary>Whether C# calls a member so, with that many arguments besides the member.</summary>
+    public static bool IsMember(string name, int arguments) =>
+        Members.Any(function =>
+            function.Name == name && function.Parameters.Count == arguments + 1
+        );
 
     public static bool IsBuiltInName(string name) =>
         SqlStyle.Any(function => function.Name == name);
@@ -50,7 +65,7 @@ internal static class FunctionTable
             function.Arguments.ToList(),
             function.Result,
             FunctionKind.Declared,
-            function.Name
+            null
         );
 
     private static FunctionSignature Value(

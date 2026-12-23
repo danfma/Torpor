@@ -239,7 +239,7 @@ internal sealed class ConditionReader(string variable)
             case MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } access
                 when isPlain && UnsupportedConstructs.Reads(access.Expression, variable):
                 return
-                    IsMemberFunction(name.Identifier.ValueText, arguments.Count)
+                    FunctionTable.IsMember(name.Identifier.ValueText, arguments.Count)
                     && IsTranslatedReceiver(access.Expression)
                     ? Call(
                         call,
@@ -307,10 +307,6 @@ internal sealed class ConditionReader(string variable)
             SyntaxRanges.RangeOf(call)
         );
     }
-
-    private static bool IsMemberFunction(string name, int arguments) =>
-        name is "ToLower" or "ToUpper" && arguments == 0
-        || name is "StartsWith" or "EndsWith" or Contains && arguments == 1;
 
     /// <summary>A member, or a call that gives a value; <c>(o.Notes)</c> and <c>o.Notes!</c> are neither.</summary>
     private static bool IsTranslatedReceiver(ExpressionSyntax receiver) =>

@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace Torpor.Generators.Contexts.Queries.Translation;
+namespace Torpor.Generators.Contexts.Queries.Language;
 
 /// <summary>What a function's call becomes over criteria.</summary>
 internal enum FunctionKind
@@ -20,11 +20,20 @@ internal enum FunctionKind
 /// <param name="Parameters">The type of each argument; <see cref="FunctionTable.Same"/> for the first argument's own.</param>
 /// <param name="Result">The type of the result, as <see cref="Parameters"/> writes types.</param>
 /// <param name="Kind">What the call becomes.</param>
-/// <param name="Factory">The method of <c>Functions</c>, or the declared name for <see cref="FunctionKind.Declared"/>.</param>
+/// <param name="Factory">The method of <c>Functions</c>; <see langword="null"/> for a declared function, which is written by its name.</param>
+/// <param name="FirstMustBe">The one type the first argument may have, where <see cref="Parameters"/> says any.</param>
 internal sealed record FunctionSignature(
     string Name,
     IReadOnlyList<string> Parameters,
     string Result,
     FunctionKind Kind,
-    string Factory
-);
+    string? Factory,
+    string? FirstMustBe = null
+)
+{
+    /// <summary>
+    /// Whether a null goes through it: it does through a built-in, but not through
+    /// <c>coalesce</c>, and a declared function says nothing.
+    /// </summary>
+    public bool PropagatesNull => Kind != FunctionKind.Declared && Result != FunctionTable.Same;
+}

@@ -136,29 +136,7 @@ public sealed class TextQueryFunctionTests
 
     private static string WhereOf(string condition, string parameters, string? declarations = null)
     {
-        // A parameter the condition does not name would be refused as unused.
-        parameters = string.Join(
-            ", ",
-            parameters
-                .Split(", ", StringSplitOptions.RemoveEmptyEntries)
-                .Where(parameter =>
-                    Regex.IsMatch(condition, $@"(?<![.\w]){parameter.Split(' ')[1]}\b")
-                )
-        );
-
-        var sources = new System.Collections.Generic.List<string>
-        {
-            ContextSources.TradingSession,
-            ContextSources.OrderRepositoryPart(
-                $"[Query(\"from o in Orders where {condition} select o\")] public partial ValueTask<IList<Order>> Find({parameters});"
-            ),
-        };
-
-        if (declarations is not null)
-        {
-            sources.Add(ContextSources.PersistenceFile(declarations));
-        }
-
+        var sources = SourcesFor(condition, NamedBy(condition, parameters), declarations);
         var (run, output) = ContextHarness.Run([.. sources]);
         var source = ContextHarness.ContextSourceOf(run, "TradingSession");
         var errors = ContextHarness.ErrorsOf(output);
@@ -179,5 +157,38 @@ public sealed class TextQueryFunctionTests
         var end = body.IndexOf(".ListAsync(", StringComparison.Ordinal);
 
         return body[start..end];
+    }
+
+    /// <summary>Those of the parameters the condition names: another would be refused as unused.</summary>
+    private static string NamedBy(string condition, string parameters) =>
+        string.Join(
+            ", ",
+            parameters
+                .Split(", ", StringSplitOptions.RemoveEmptyEntries)
+                .Where(parameter =>
+                    Regex.IsMatch(condition, $@"(?<![.\w]){parameter.Split(' ')[1]}\b")
+                )
+        );
+
+    private static System.Collections.Generic.List<string> SourcesFor(
+        string condition,
+        string parameters,
+        string? declarations
+    )
+    {
+        var sources = new System.Collections.Generic.List<string>
+        {
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(
+                $"[Query(\"from o in Orders where {condition} select o\")] public partial ValueTask<IList<Order>> Find({parameters});"
+            ),
+        };
+
+        if (declarations is not null)
+        {
+            sources.Add(ContextSources.PersistenceFile(declarations));
+        }
+
+        return sources;
     }
 }

@@ -9,10 +9,13 @@ namespace Torpor.Generators.Contexts.Queries.Translation;
 internal sealed class ArgumentRules(
     ContextEntity entity,
     ConstantResolver constants,
-    ValueResolver values
+    ValueResolver values,
+    QueryBinding binding
 )
 {
-    public string? Named(ArgumentPosition position, NameOperand name, QueryBinding binding)
+    private readonly CriteriaCalls _calls = new(entity);
+
+    public string? Named(ArgumentPosition position, NameOperand name)
     {
         if (position.Same is { } same)
         {
@@ -20,10 +23,12 @@ internal sealed class ArgumentRules(
             return values.Compared(name, same);
         }
 
-        return values.Argument(name, position) is { } code ? Value(position, code) : null;
+        return values.Argument(name, position) is { } code
+            ? _calls.Value(position.Type, code)
+            : null;
     }
 
-    public string? Literal(ArgumentPosition position, LiteralOperand literal, QueryBinding binding)
+    public string? Literal(ArgumentPosition position, LiteralOperand literal)
     {
         if (position.Same is { } same)
         {
@@ -53,16 +58,13 @@ internal sealed class ArgumentRules(
             || Fits(literal, position.Type)
         )
         {
-            return Value(position, literal.Code);
+            return _calls.Value(position.Type, literal.Code);
         }
 
         binding.Stop(position.Mismatch(literal, literal.Type));
 
         return null;
     }
-
-    private string Value(ArgumentPosition position, string code) =>
-        $"{FunctionBinder.Functions}.Value<{entity.Type}, {position.Type}>({code})";
 
     /// <summary>C# converts an <c>int</c> constant to a smaller or unsigned type that holds it.</summary>
     private static bool Fits(LiteralOperand literal, string type)
@@ -74,10 +76,12 @@ internal sealed class ArgumentRules(
 
         var isNegated = literal.Code.StartsWith("-", StringComparison.Ordinal);
         var digits = isNegated ? literal.Code.Substring(1) : literal.Code;
+
         var magnitude = Convert.ToInt64(
             SyntaxFactory.ParseToken(digits).Value,
             CultureInfo.InvariantCulture
         );
+
         var value = isNegated ? -magnitude : magnitude;
 
         return type switch

@@ -66,7 +66,7 @@ internal static class CriteriaResult
         foreach (var collection in clauses.Contained)
         {
             Guard(code, collection);
-            Read(code, collection);
+            Read(code, collection, method.Parameters.ToList());
         }
 
         code.Line();
@@ -107,7 +107,11 @@ internal static class CriteriaResult
     /// elements by, as a spread takes the type's own <c>GetEnumerator</c>; a struct is spread,
     /// which does not box it.
     /// </summary>
-    private static void Read(CodeWriter code, QueryParameter parameter)
+    private static void Read(
+        CodeWriter code,
+        QueryParameter parameter,
+        IReadOnlyList<QueryParameter> parameters
+    )
     {
         if (parameter.Element is not { Collection: not CollectionKind.Array } element)
         {
@@ -119,7 +123,7 @@ internal static class CriteriaResult
                 ? $"global::System.Linq.Enumerable.ToArray<{element.Type}>(@{parameter.Name})"
                 : $"[.. @{parameter.Name}]";
 
-        code.Line($"{element.Type}[] {CriteriaCalls.LocalOf(parameter)} = {values};");
+        code.Line($"{element.Type}[] {CriteriaCalls.LocalOf(parameter, parameters)} = {values};");
     }
 
     private static IEnumerable<string> BodyOf(

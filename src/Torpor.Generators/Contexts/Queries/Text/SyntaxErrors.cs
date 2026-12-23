@@ -134,7 +134,7 @@ internal static class SyntaxErrors
             "OR" or "or" => "; write '||' instead of 'OR'",
             "NOT" or "not" => "; write '!' instead of 'NOT'",
             "IS" => "; write '== null' or '!= null'",
-            "LIKE" or "like" => "; write the pattern match in [Sql]",
+            "LIKE" or "like" => "; write 'like(member, pattern)'",
             "desc" or "DESC" => "; write 'descending'",
             "asc" or "ASC" => "; write 'ascending'",
             "order" => "; write 'orderby' as one word",

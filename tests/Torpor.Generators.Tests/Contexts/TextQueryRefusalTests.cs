@@ -429,7 +429,7 @@ public sealed class TextQueryRefusalTests
     [Test]
     [Arguments("NOT o.Priority == 1", "write '!' instead of 'NOT'")]
     [Arguments("o.Notes IS null", "write '== null' or '!= null'")]
-    [Arguments("o.Notes LIKE o.Notes", "write the pattern match in [Sql]")]
+    [Arguments("o.Notes LIKE o.Notes", "write 'like(member, pattern)'")]
     public async Task ASpellingOfSqlIsToldTheOneOfCSharp(string condition, string hint)
     {
         var (diagnostic, _) = Single(
@@ -438,6 +438,21 @@ public sealed class TextQueryRefusalTests
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0089");
         await Assert.That(TextQueryLocations.MessageOf(diagnostic)).Contains(hint);
+    }
+
+    /// <summary><c>??</c> binds looser than a comparison, which is what the text got wrong.</summary>
+    [Test]
+    public async Task ACoalescingWithoutParenthesesIsToldWhereTheyGo()
+    {
+        var (diagnostic, _) = Single(
+            $"[Query(\"from o in Orders where o.Notes ?? p == p select o\")] {Rows}(string p);"
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0092");
+
+        await Assert
+            .That(TextQueryLocations.MessageOf(diagnostic))
+            .Contains("write '(a ?? b) == value'");
     }
 
     [Test]

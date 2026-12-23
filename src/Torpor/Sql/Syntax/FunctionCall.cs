@@ -97,6 +97,10 @@ public sealed class FunctionCall : SqlExpression
         return new FunctionCall(name, isBuiltIn: false, Copy(arguments));
     }
 
+    /// <summary>Refuses a name that <see cref="Declared"/> would, without building a call.</summary>
+    internal static void ThrowIfNotDeclarable(string name) =>
+        ThrowIfNotAName(name, qualified: true);
+
     /// <inheritdoc />
     public override void Accept(SqlTextWriter writer)
     {

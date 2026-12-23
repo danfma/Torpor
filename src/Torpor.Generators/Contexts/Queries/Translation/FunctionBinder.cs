@@ -17,14 +17,16 @@ internal sealed class FunctionBinder(
     QueryBinding binding
 )
 {
-    public const string Functions = "global::Torpor.Sessions.Queries.Criteria.Functions";
-
-    private readonly ArgumentRules _arguments = new(entity, constants, values);
+    private readonly ArgumentRules _arguments = new(entity, constants, values, binding);
+    private readonly FunctionSignatures _signatures = new(declared, binding);
+    private readonly CriteriaCalls _calls = new(entity);
 
     public Subject? Bind(CallOperand call)
     {
-        if (SignatureOf(call) is not { } signature)
+        if (_signatures.Of(call) is not { } signature)
         {
+            MarkUsed(call);
+
             return null;
         }
 
@@ -41,19 +43,18 @@ internal sealed class FunctionBinder(
 
             if (Argument(position) is not var (code, column))
             {
+                MarkUsed(call);
+
                 return null;
             }
 
             codes.Add(code);
 
-            // C#'s own operator is translated for text only; coalesce(a, b) takes any type.
-            if (
-                i == 0
-                && call.Form == CallForm.Coalescing
-                && column?.Column.ComparedType != "string"
-            )
+            if (i == 0 && signature.FirstMustBe is { } only && column?.Column.ComparedType != only)
             {
-                return Mismatch(call, signature, column!);
+                MarkUsed(call);
+
+                return Mismatch(call, signature, only, column!);
             }
 
             if (column is not null)
@@ -65,9 +66,30 @@ internal sealed class FunctionBinder(
         return SubjectOf(call, signature, codes, arguments);
     }
 
-    private Subject? Mismatch(CallOperand call, FunctionSignature signature, Subject first)
+    /// <summary>The text of a refused call still names its parameters.</summary>
+    private void MarkUsed(CallOperand call)
     {
-        var position = new ArgumentPosition(call, signature, 0, "string", null);
+        foreach (var argument in call.Arguments)
+        {
+            if (argument is NameOperand name)
+            {
+                values.MarkUsed(name);
+            }
+            else if (argument is CallOperand nested)
+            {
+                MarkUsed(nested);
+            }
+        }
+    }
+
+    private Subject? Mismatch(
+        CallOperand call,
+        FunctionSignature signature,
+        string expected,
+        Subject first
+    )
+    {
+        var position = new ArgumentPosition(call, signature, 0, expected, null);
 
         binding.Stop(position.Mismatch(call.Arguments[0], first.Column.ComparedTypeDisplay));
 
@@ -100,10 +122,8 @@ internal sealed class FunctionBinder(
                 $"'{name.Text}' by itself",
                 $"pass one of its members, such as '{name.Text}.Id'"
             ),
-            NameOperand name => _arguments.Named(position, name, binding) is { } code
-                ? (code, null)
-                : null,
-            LiteralOperand literal => _arguments.Literal(position, literal, binding) is { } code
+            NameOperand name => _arguments.Named(position, name) is { } code ? (code, null) : null,
+            LiteralOperand literal => _arguments.Literal(position, literal) is { } code
                 ? (code, null)
                 : null,
             _ => Stop(argument, "'null' as an argument", "test the member with '== null'"),
@@ -117,13 +137,7 @@ internal sealed class FunctionBinder(
             return null;
         }
 
-        var subject = new Subject(
-            column,
-            $"{entity.ColumnsType}.{column.Name}",
-            members.Written(column),
-            $"'{entity.Name}.{column.Name}'",
-            column.IsNullable ? column : null
-        );
+        var subject = Subject.Of(entity, column, members.Written(column));
 
         return position.Accepts(column.ComparedType)
             ? (subject.Code, subject)
@@ -169,124 +183,23 @@ internal sealed class FunctionBinder(
         List<Subject> read
     )
     {
-        var joined = string.Join(", ", codes);
-
-        var code =
-            signature.Kind == FunctionKind.Declared
-                ? $"{Functions}.Call<{entity.Type}, {signature.Result}>({string.Join(", ", new[] { Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(signature.Factory, quote: true) }.Concat(codes))})"
-                : $"{Functions}.{signature.Factory}({joined})";
-
-        var isSame = signature.Result == FunctionTable.Same;
-
-        var column = isSame
-            ? read[0].Column
-            : new ContextColumn(
-                call.Text,
-                signature.Result,
-                true,
-                -1,
-                null,
-                null,
-                null,
-                false,
-                null
-            );
+        var column =
+            signature.Result == FunctionTable.Same
+                ? read[0].Column
+                : ContextColumn.ForResult(call.Text, signature.Result);
 
         var nullable = read.Select(argument => argument.NullColumn)
             .OfType<ContextColumn>()
             .Distinct()
             .ToList();
 
-        // A null goes through a built-in, but not through coalesce, and a declared function says nothing.
-        var propagates =
-            signature.Kind != FunctionKind.Declared && !isSame && signature.Factory != "Coalesce";
-
         return new Subject(
             column,
-            code,
+            _calls.Function(signature, codes),
             call.Text,
             $"'{call.Text}'",
-            propagates && nullable.Count == 1 ? nullable[0] : null,
+            signature.PropagatesNull && nullable.Count == 1 ? nullable[0] : null,
             signature.Kind == FunctionKind.Condition
-        );
-    }
-
-    private FunctionSignature? SignatureOf(CallOperand call)
-    {
-        var candidates = CandidatesOf(call);
-
-        if (candidates.Count == 0)
-        {
-            Unknown(call);
-
-            return null;
-        }
-
-        var signature = candidates.FirstOrDefault(candidate =>
-            candidate.Parameters.Count == call.Arguments.Count
-        );
-
-        if (signature is not null)
-        {
-            return signature;
-        }
-
-        var first = candidates[0];
-
-        binding.Stop(
-            QueryFinding.Of(
-                ContextDiagnostics.WrongFunctionArguments,
-                call.NameRange,
-                $"'{first.Name}' takes {first.Parameters.Count} argument(s) ({string.Join(", ", first.Parameters.Select(ArgumentPosition.Display))}), but {call.Arguments.Count} were given"
-            )
-        );
-
-        return null;
-    }
-
-    private List<FunctionSignature> CandidatesOf(CallOperand call) =>
-        call.Form switch
-        {
-            CallForm.Coalescing => [FunctionTable.Coalescing],
-            CallForm.Member => FunctionTable.Members.Where(f => f.Name == call.Name).ToList(),
-            _ => FunctionTable
-                .SqlStyle.Where(function => function.Name == call.Name)
-                .Concat(
-                    declared.Where(function => function.Name == call.Name).Select(FunctionTable.Of)
-                )
-                .ToList(),
-        };
-
-    /// <summary>
-    /// A qualified name is a function only where a declaration uses its schema; anything else is
-    /// the call of C# it looks like.
-    /// </summary>
-    private void Unknown(CallOperand call)
-    {
-        if (
-            call.Otherwise is { } otherwise
-            && !declared.Any(function =>
-                function.Schema is { } schema
-                && call.Name.StartsWith(schema + ".", System.StringComparison.Ordinal)
-            )
-        )
-        {
-            binding.Stop(otherwise);
-
-            return;
-        }
-
-        var known = FunctionTable
-            .SqlStyle.Select(function => function.Name)
-            .Concat(declared.Select(function => $"{function.Name} (declared)").Distinct());
-
-        binding.Stop(
-            QueryFinding.Of(
-                ContextDiagnostics.UnknownSqlFunction,
-                call.NameRange,
-                call.Name,
-                string.Join(", ", known)
-            )
         );
     }
 

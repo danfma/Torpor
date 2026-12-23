@@ -117,6 +117,10 @@ internal sealed class ValueResolver(
         return null;
     }
 
+    /// <summary>The local a collection is read into, which takes no parameter's name.</summary>
+    public string LocalOf(QueryParameter values) =>
+        CriteriaCalls.LocalOf(values, method.Parameters.ToList());
+
     /// <summary>Counts the parameter a name stands for as used, where the comparison is refused before it is read.</summary>
     public void MarkUsed(NameOperand value)
     {

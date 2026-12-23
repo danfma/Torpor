@@ -33,6 +33,20 @@ public sealed class TextQueryEmissionTests
         await Assert.That(WhereOf(condition, "int priority")).IsEqualTo($".Where({Orders}.{call})");
     }
 
+    /// <summary>The local a collection is read into takes no parameter's name.</summary>
+    [Test]
+    public async Task AParameterNamedAsTheLocalOfACollectionStillCompiles()
+    {
+        var (_, output) = ContextHarness.Run(
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(
+                "[Query(\"from o in Orders where ids.Contains(o.Id) || __ids.Contains(o.Id) select o\")] public partial ValueTask<IList<Order>> Find(System.Collections.Generic.List<System.Guid> ids, System.Collections.Generic.List<System.Guid> __ids);"
+            )
+        );
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEmpty();
+    }
+
     [Test]
     public async Task AndBindsTighterThanOrAndAChainIsOneJunction()
     {
