@@ -202,7 +202,10 @@ builder.Services.AddTorpor(
   connection's search path, as Torpor's statements find it;
 - every mapped column: its type and its nullability, both ways;
 - the version column (`int4` or `int8` for a counter, the `xid` system column for `xmin`), the
-  tenant column, and the key column a key-owning collection adds to its child's table (by type);
+  tenant column, and the key column a key-owning collection adds to its child's table (by type).
+  When the collection's members are a subtype of a hierarchy, only the rows of that subtype write
+  the column, so it has to be nullable or have a default. This is deliberately so even if every
+  concrete type of the hierarchy is under that subtype;
 - every element collection's table: its key, tenant and element columns, the key and tenant ones
   `NOT NULL`;
 - ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present, on

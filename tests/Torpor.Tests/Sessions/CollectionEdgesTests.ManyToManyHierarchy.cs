@@ -52,6 +52,20 @@ public sealed partial class CollectionEdgesTests
         await Refused(() => CompileWithPayments<Receipt>(), HierarchyRefusal);
     }
 
+    // A subtype's associations are its root's to declare (ADR-0034, §4.2), except a many-to-many.
+    [Test]
+    public async Task AManyToManyOfASubtypeDeclaredByItsRootFails()
+    {
+        Graph<Account>.Associations = Joined(
+            Owns<SavingsAccount, Depot>("savings_depots", "account_id", "depot_id")
+        );
+
+        await Refused(
+            () => Compile<Account, Depot>(),
+            "it must read the owner and the target of its edge"
+        );
+    }
+
     private static CompiledCatalog CompileWithPayments<TOwner>()
         where TOwner : class, new()
     {
@@ -73,4 +87,8 @@ public sealed partial class CollectionEdgesTests
     private sealed class Invoice;
 
     private sealed class Receipt;
+
+    private class Account;
+
+    private sealed class SavingsAccount : Account;
 }

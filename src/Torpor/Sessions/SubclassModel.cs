@@ -8,8 +8,9 @@ using Torpor.Sessions.Tracking;
 namespace Torpor.Sessions;
 
 /// <summary>
-/// A registration recorded by <see cref="MappingCatalog.AddSubclass{TRoot, TSub}"/> before the
-/// root model is resolved during <see cref="CompiledCatalog.Compile"/>.
+/// A registration recorded by
+/// <see cref="MappingCatalog.AddSubclass{TRoot, TSub}(DiscriminatorFilter)"/> before the root model
+/// is resolved during <see cref="CompiledCatalog.Compile"/>.
 /// </summary>
 internal sealed record SubclassEntry(
     int RootSlot,
@@ -22,6 +23,9 @@ internal sealed record SubclassEntry(
     public string SubName => SubType.FullName ?? SubType.Name;
 
     public string RootName => RootType.FullName ?? RootType.Name;
+
+    /// <summary>Creates the model of this subclass over the compiled root.</summary>
+    public SubclassModel CreateModel(EntityModel root) => Create(RootSlot, root, Discriminator);
 }
 
 /// <summary>
@@ -31,7 +35,10 @@ internal sealed record SubclassEntry(
 internal interface ISubtypeTrackerSource<in TRoot>
     where TRoot : class
 {
-    EntityTracker CreateSubtypeTracker<TSub>(EntityTracker rootTracker)
+    EntityTracker CreateSubtypeTracker<TSub>(
+        EntityTracker rootTracker,
+        DiscriminatorFilter discriminator
+    )
         where TSub : class, TRoot;
 }
 
@@ -42,7 +49,10 @@ internal interface ISubtypeTrackerSource<in TRoot>
 internal interface ISubtypeReaderSource<in TRoot>
     where TRoot : class
 {
-    UntrackedEntities<TSub> CreateSubtypeReader<TSub>(UntrackedEntities rootReader)
+    UntrackedEntities<TSub> CreateSubtypeReader<TSub>(
+        UntrackedEntities rootReader,
+        DiscriminatorFilter discriminator
+    )
         where TSub : class, TRoot;
 }
 
@@ -132,11 +142,17 @@ internal sealed class SubclassModel<TRoot, TSub>(
     where TSub : class, TRoot
 {
     public override EntityTracker CreateSubtypeTracker(EntityTracker rootTracker) =>
-        ((ISubtypeTrackerSource<TRoot>)RootModel).CreateSubtypeTracker<TSub>(rootTracker);
+        ((ISubtypeTrackerSource<TRoot>)RootModel).CreateSubtypeTracker<TSub>(
+            rootTracker,
+            DiscriminatorFilter
+        );
 
     public override IStatelessAdmission CreateSubtypeAdmission(StatelessWrites rootWrites) =>
         new SubtypeStatelessAdmission<TRoot, TSub>((StatelessWrites<TRoot>)rootWrites);
 
     public override UntrackedEntities CreateSubtypeReader(UntrackedEntities rootReader) =>
-        ((ISubtypeReaderSource<TRoot>)RootModel).CreateSubtypeReader<TSub>(rootReader);
+        ((ISubtypeReaderSource<TRoot>)RootModel).CreateSubtypeReader<TSub>(
+            rootReader,
+            DiscriminatorFilter
+        );
 }

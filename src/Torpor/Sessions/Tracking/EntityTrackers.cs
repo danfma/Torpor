@@ -202,7 +202,7 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     }
 
     bool ICascadeTrackers.RefusesTenant<TChild>(TChild child) =>
-        Existing(EntitySlot<TChild>.Index) is ICascadeMembers<TChild> tracker
+        ExistingFor<TChild>() is { } tracker
             ? CollectionMembership.RefusesTenant(child, tracker)
             : !_catalog.HasValidMembership(child, _session);
 

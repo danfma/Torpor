@@ -38,32 +38,31 @@ internal abstract class EntityModel
         Shape = shape;
         Associations = associations;
 
+        // Which type may declare an edge depends on the registered subclasses: HierarchyRoots checks it.
         foreach (var edge in associations.ManyToOne)
         {
-            if (
-                edge.Field is { } field
-                && (field.EntityType != entityType || field.TargetType != edge.Target)
-            )
+            if (edge.Field is { } field && field.TargetType != edge.Target)
             {
                 throw new InvalidOperationException(
-                    $"The field of the reference to '{edge.Target}' of entity '{entityName}' reads '{field.EntityType}' and '{field.TargetType}': it must read the owner and the target of its edge."
+                    $"The field of the reference to '{edge.Target}' of entity '{entityName}' reads '{field.TargetType}': it must read the target of its edge."
                 );
             }
         }
 
         foreach (var edge in associations.OneToMany)
         {
-            if (edge.Field.EntityType != entityType || edge.Field.ChildType != edge.Child)
+            if (edge.Field.ChildType != edge.Child)
             {
                 throw new InvalidOperationException(
-                    $"The field reader of the collection '{edge.Collection}' of entity '{entityName}' reads '{edge.Field.EntityType}' and '{edge.Field.ChildType}': it must read the owner and the child of its edge."
+                    $"The field reader of the collection '{edge.Collection}' of entity '{entityName}' reads '{edge.Field.ChildType}': it must read the child of its edge."
                 );
             }
 
             if (
                 edge.OwnerReference is { } ownerReference
                 && (
-                    ownerReference.OwnerType != entityType || ownerReference.ChildType != edge.Child
+                    ownerReference.OwnerType != edge.Field.EntityType
+                    || ownerReference.ChildType != edge.Child
                 )
             )
             {
@@ -79,16 +78,6 @@ internal abstract class EntityModel
             {
                 throw new InvalidOperationException(
                     $"The field reader of the collection '{edge.Collection}' of entity '{entityName}' reads '{edge.Field.EntityType}' and '{edge.Field.ChildType}': it must read the owner and the target of its edge."
-                );
-            }
-        }
-
-        foreach (var edge in associations.ElementCollections)
-        {
-            if (edge.OwnerType != entityType)
-            {
-                throw new InvalidOperationException(
-                    $"The element collection '{edge.Collection}' of entity '{entityName}' belongs to '{edge.OwnerType}', not '{entityType}'."
                 );
             }
         }
@@ -233,15 +222,25 @@ internal abstract class EntityModel<TEntity, TId>
         ) { }
 
     /// <inheritdoc />
-    public EntityTracker CreateSubtypeTracker<TSub>(EntityTracker rootTracker)
+    public EntityTracker CreateSubtypeTracker<TSub>(
+        EntityTracker rootTracker,
+        DiscriminatorFilter discriminator
+    )
         where TSub : class, TEntity =>
-        new SubtypeTracker<TEntity, TSub, TId>((EntityTracker<TEntity, TId>)rootTracker);
+        new SubtypeTracker<TEntity, TSub, TId>(
+            (EntityTracker<TEntity, TId>)rootTracker,
+            discriminator
+        );
 
     /// <inheritdoc />
-    public UntrackedEntities<TSub> CreateSubtypeReader<TSub>(UntrackedEntities rootReader)
+    public UntrackedEntities<TSub> CreateSubtypeReader<TSub>(
+        UntrackedEntities rootReader,
+        DiscriminatorFilter discriminator
+    )
         where TSub : class, TEntity =>
         new SubtypeUntrackedEntities<TEntity, TSub, TId>(
-            (UntrackedEntities<TEntity, TId>)rootReader
+            (UntrackedEntities<TEntity, TId>)rootReader,
+            discriminator
         );
 
     /// <inheritdoc />

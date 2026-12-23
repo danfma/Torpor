@@ -100,7 +100,8 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
 
     /// <summary>
     /// Binds every mapped column of an insert (the generated version excluded). The tenant is one of
-    /// the columns; the owner key of a key-owning collection's child is not, and the caller appends it.
+    /// the columns; the owner key of a key-owning collection's child is not: the statement of such a
+    /// child carries it, and the caller appends it.
     /// </summary>
     /// <param name="entity">The entity.</param>
     /// <param name="sink">The parameters of the command, or of one command of a batch.</param>
@@ -119,6 +120,31 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
         TPersistence.BindInsert(entity, sink);
 
         return _statements.Insert;
+    }
+
+    /// <summary>
+    /// Binds the insert of a member of a hierarchy that is outside the subtree a key-owning
+    /// collection holds (ADR-0034, §4.2): the statement leaves the owner key columns out. A flat
+    /// entity has no such member, so its owner key is never optional.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <param name="sink">The parameters of the command, or of one command of a batch.</param>
+    /// <returns>The statement.</returns>
+    /// <exception cref="InvalidOperationException">The entity type is flat.</exception>
+    public string InsertUnowned(TEntity entity, ParameterSink sink)
+    {
+        if (TPersistence.Shape.DiscriminatorOrdinal < 0)
+        {
+            throw new InvalidOperationException(
+                $"Invariant: the flat entity {typeof(TEntity)} has no member that a key-owning collection leaves without its owner key."
+            );
+        }
+
+        var typeTag = TPersistence.TypeTagOf(entity);
+
+        TPersistence.BindInsertFor(typeTag, entity, sink);
+
+        return _statements.UnownedInsertFor(typeTag);
     }
 
     /// <summary>Binds an update of a set of columns, then the tenant.</summary>

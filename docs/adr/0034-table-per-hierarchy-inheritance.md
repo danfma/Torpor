@@ -351,7 +351,9 @@ Why subtype columns must be DB-nullable even when the C# field is non-nullable: 
   non-nullable `CardPayment` member, hydration throws `InvalidOperationException` immediately
   (same runtime contract as any corrupt `NULL` in a non-nullable column today).
 - `UnmappedRequiredColumn` (`SchemaComparer.cs:L231-L241`) works automatically because the single
-  `ExpectedTable` holds the union of root, discriminator, and subtype columns.
+  `ExpectedTable` holds the union of root, discriminator, and subtype columns. The exception is the
+  owner key of a key-owning `OneToMany<TSub>`: it is a mapped column that only some rows write, so
+  it is reported when it is `NOT NULL` without a default (§4.2).
 - Enum discriminators reuse `MappingCatalog.EnumColumns` and ADR-0021's `MissingEnumType`,
   `EnumTypeLabels`, `MissingEnumConstraint` and `EnumConstraintValues` checks unchanged,
   attached to the root table.
@@ -492,7 +494,7 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
     Built in Slice 4: criteria read the filter through `CriteriaSource`, the projection of the
     model (the root shape and the filter) that a session factory builds once per mapped type.
 
-    Built with Slice 5 and taken into Slice 4: the public, immutable `Torpor.Sessions.DiscriminatorFilter`
+    Built in Slices 4 and 5: the public, immutable `Torpor.Sessions.DiscriminatorFilter`
     (`Of(string[] | int[] | short[] | long[] | char[])` and `NativeEnum(databaseType, labels)`,
     one provider type per filter, non-empty, without duplicates, value equality that ignores
     order) and `MappingCatalog.AddSubclass<TRoot, TSub>(DiscriminatorFilter)`, which hands it to
@@ -577,8 +579,8 @@ expression compilation, and `[UnsafeAccessor]` field access per ADR-0001).
   implements it and the root's source writes, so no adapter repeats the members that send.
 - The type tag stays a `byte`, as §3.1 and the `IEntityPersistence` surface have it, rather than
   a value object.
-- `RefuseInsert` still refuses by the root, not by the `edge.Child` subtree of §3.3; that waits
-  for the associations of Slice 5.
+- `RefuseInsert` refuses by the root when the collection's member type is the root. When it is one
+  subtype, Slice 5 narrowed it to that subtree (see §4).
 - A mixed `InsertMultiple` needs no transaction of its own: statement texts that differ do not
   change the all-or-nothing guarantee of an atomic batch. Under `WriteBatching.Atomic` a returned
   version that fails conversion therefore discards the session, the insert being committed, as
@@ -681,6 +683,82 @@ send `FOR UPDATE` / bump a version before throwing `WrongClassException`.
 | `OwnerGuards` (ADR-0024) | Lives on the single root tracker. Changes on root or subclass collections set `VersionDue.Due` on that entry, sending one version-only `UPDATE` first and alone, then switching the column update to `VersionWrite.AlreadyWritten`. | Single guard, single row version. |
 | `MultiTenancy` (ADR-0013) | `TenantId` lives only on `TRoot` (`TORP0157` on subclasses). `ColumnOwnership.VerifyRow` runs **before** `ReadId` and **before** discriminator switching, so a foreign tenant row throws `TenantMismatchException` without leaking its subtype via `WrongClassException`. `EnsureTenant` dispatches by type tag. | No cross-tenant subtype oracle. |
 | `SessionContext` `[Aggregate]` / `[Sql]` (ADR-0023) | `ContextPipeline` receives both root and subclass entries. `[Aggregate(typeof(Payment))]` and `[Aggregate(typeof(CardPayment))]` may appear on one context as distinct repositories (`SameEntity` compares CLR types); both delegate to the same root identity map. | Zero duplicate instances across repositories. |
+
+Built in Slice 5 (runtime half). The rows above that redirect a subtype to its root are done by one
+collaborator, `HierarchyRoots`, used by `CompiledCatalog`, `FlushRanks` and `CollectionEdges`, and
+it differs from the text above as follows:
+
+- The session factory refuses an association declared by a subtype that is not registered with
+  `AddSubclass`, and an `Association` descriptor whose entity type does not have the member.
+- `ExpectedTables` needed no change for tables: they are keyed by name, and a subtype shares the
+  root shape. It changed for one column: the owner key of a key-owning `OneToMany<TSub>` has to be
+  nullable or have a default, and schema validation reports one that is not
+  (`UnmappedRequiredColumn`). The keys and indexes (ADR-0040) skip an edge to a subtype or declared
+  on one, until that ADR's slice 3.
+  The rule is deliberately conservative: it applies to every edge whose child is a subtype, even
+  when all concrete types are under that subtype and so no insert omits the column. The catalog
+  cannot tell, because it does not know which concrete type a type tag stands for.
+- A hierarchy has one flush rank, its root's. A many-to-one reference or a key-owning collection
+  between two of its types (a subtype and a sibling, or a subtype and the root) is therefore a
+  cycle, which the factory refuses, naming the declaring type and the target of the edge. Such a
+  key is mapped as a plain member.
+- The declaring type of an association is checked by `HierarchyRoots` alone, when the factory is
+  created. `EntityModel` checks only that each field reads the target or child of its edge.
+- One back-reference is refused only when one member type includes the other (root and subtype, or
+  a subtype and its own subtype). Sibling subtype collections may share it: their discriminator
+  values are disjoint. Sibling subtypes that each declare a collection may share it too, since no
+  owner is both.
+- The same refusal holds for entities mapped apart, not as a hierarchy, on one table, when one CLR
+  type derives the other (`Document` and `SignedDocument : Document`): the collections are compared
+  by the child's table, not by its entity type. Both would load the same rows, and with an owned key
+  and `DeleteOrphans` removing a member from one would delete the row the other still holds. A
+  factory with such a mapping was accepted before and is now refused. Mapped on tables of their own,
+  the two share nothing and are accepted. Two limits remain, as before: unrelated CLR types mapped
+  to one table are accepted, and table names are compared as mapped, so `documents` and
+  `public.documents` count as two tables (the factory does not know the search path).
+- That disjointness is checked: the session factory refuses two subclasses of one root,
+  neither a subtype of the other, that share a value, and a subclass that misses a value of
+  one of its own subclasses (`SubtypeDiscriminators`, run by `HierarchyRoots.Of`). Filters of one
+  hierarchy that bind different provider or database types are refused too: there is one column.
+- `ManyToOneEdge.KeyOnly` takes an optional declaring type (an overload beside the two-argument
+  form). Only rows of that type write the column, so an inverse collection of a sibling is refused
+  and a sibling's key-only reference does not stop a key-owning collection. Without it, or with the
+  entity itself as the declaring type, the member is one every row of the entity has, so the factory
+  refuses it, and a full reference of the entity alike, over a column after the discriminator, which
+  only a subtype's rows hold. The generator still refuses associations in a hierarchy (`TORP0166`),
+  so emitting the declaring type is part of its half.
+- Known limit of hand-written catalogs: a subtype named as the declaring type of a column that only
+  a sibling writes (`Truck` for a column of `Car`) is accepted. Generated code always passes the
+  true declaring type.
+- An option that would lift this limit and the conservative owner-key rule above, open for the
+  owner and not built: a public `static virtual Type ConcreteTypeOf(byte typeTag)` on
+  `IEntityPersistence`, which would tell the catalog which columns each subtype inserts and whether
+  any concrete type lies outside a collection's child. It is new public API.
+- The select of a `OneToMany<TSub>` binds the owner key, the discriminator values, then the tenant.
+- Members outside `edge.Child`'s subtree are inserted by a statement without the owner key columns;
+  nothing is bound as `NULL`, so the columns must be nullable or have a default.
+- The field readers answer nothing for a sibling of the declaring type, which batch loads and
+  eviction meet while walking the single identity map.
+- An evicted or deleted entity is removed from the unloaded collections of each of its base types,
+  matched by its runtime type rather than by the tracker that reports it.
+
+- The tracker calls the generic members of `TPersistence` (`ReadId`, through `EntityReader`,
+  `Hydrate`, `Refresh`, `RefreshVersion`, `MatchesRowVersion`, `VerifyTypeTag`) only from non-generic methods, one per column map
+  (`EntityTracker.Rows.cs`), for flat entities too. Called from the materializing methods, which are
+  generic virtual, a persistence that is itself a generic class resolved to a null code pointer
+  under Native AOT and ended the process with a segmentation fault.
+
+Over a stateless session (ADR-0033):
+
+- A `Fetch` of a `OneToMany<TSub>` binds the owner key, the discriminator values, then the tenant,
+  through the subtype's `SubtypeUntrackedEntities`.
+- A `Fetch` of a reference to a subtype reads through the same adapter, so a key that names a
+  sibling's row throws `WrongClassException`.
+- A key-owning collection of one subtype refuses the insert of that subtree only, as each element
+  is admitted and before any statement (`HierarchyStatelessWrites.AdmitType`,
+  `OwnerKeyEdge.Owns`); a sibling is inserted without the owner key columns.
+
+Not built here: the generator emit (Slice 5's other half, with `TORP0037` and `TORP0159`).
 
 ### 5. Polymorphic queries, criteria, and native SQL
 
@@ -853,6 +931,7 @@ is spare.
   before `WrongClassException`). The generator half also needs a `TORP0040` test for an
   inherited reference `_payer` (descriptor `PayerId`) against a field `_payerId`: their accessors
   differ, so `TORP0008` does not catch the pair, which `TORP0166` refuses until then.
+  **Runtime built (see §4.2); the generator half is not.**
 - **Slice 6 (`IStatelessSession` and benchmarks):** Add `SubtypeStatelessWrites` and the
   stateless `Get` of a subtype (`SubtypeUntrackedEntities` was built here, in PR #169: `Get`,
   `Refresh`, `AddEntity`; Slice 4 adds the criteria predicate over it), `TypeTagOf` guards for all

@@ -177,7 +177,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         out bool added
     )
     {
-        var id = Reader.ReadVerifiedId(reader, columns);
+        var id = ReadRowId(reader, columns);
 
         if (_entries.TryFindIndex(id, out var index))
         {
@@ -198,7 +198,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         out int? stale
     )
     {
-        var id = Reader.ReadVerifiedId(reader, columns);
+        var id = ReadRowId(reader, columns);
 
         if (!_entries.TryFindIndex(id, out var index))
         {
@@ -244,7 +244,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             ? open
             : throw new InvalidOperationException("No staging set is open for this query.");
 
-        var id = Reader.ReadVerifiedId(reader, columns);
+        var id = ReadRowId(reader, columns);
 
         if (_entries.TryFindIndex(id, out var index))
         {
@@ -365,37 +365,13 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         where TSub : class, TEntity
         where TColumns : struct, IColumnMap
     {
-        var hydrated = TPersistence.Hydrate(reader, columns, id);
+        var hydrated = HydrateRow(reader, columns, id);
         var typed = RequireSubtype<TSub>(hydrated, id);
 
         TPersistence.AttachLoaders(typed, _loaders, EntityOrigin.Loaded);
 
         return typed;
     }
-
-    private void VerifyRowTypeTag<TColumns>(
-        int index,
-        TId id,
-        DbDataReader reader,
-        TColumns columns
-    )
-        where TColumns : struct, IColumnMap =>
-        VerifyRowClass(_entries.EntityAt(index), id, reader, columns);
-
-    private static void VerifyRowClass<TColumns>(
-        TEntity existing,
-        TId id,
-        DbDataReader reader,
-        TColumns columns
-    )
-        where TColumns : struct, IColumnMap =>
-        TPersistence.VerifyTypeTag(
-            reader,
-            columns,
-            id,
-            TPersistence.TypeTagOf(existing),
-            existing.GetType()
-        );
 
     private static TSub RequireSubtype<TSub>(TEntity entity, TId id)
         where TSub : class, TEntity =>

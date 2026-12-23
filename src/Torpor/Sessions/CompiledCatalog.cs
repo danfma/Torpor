@@ -202,6 +202,14 @@ internal sealed class CompiledCatalog
 
                     var described = owner.ColumnDefinitions.Count > 0;
 
+                    // Only the members of a subtype write the key: any other row of the hierarchy is
+                    // inserted without it. The column is held to that even when the subtree covers
+                    // every concrete type, which the catalog cannot tell (ADR-0034, §4.2).
+                    var onlyWriter =
+                        child is SubclassModel
+                            ? $"the '{edge.Child.Name}' members of {owner.EntityType.Name}.{edge.Collection}"
+                            : null;
+
                     for (var position = 0; position < edge.ForeignKey.Count; position++)
                     {
                         var column = edge.ForeignKey[position];
@@ -212,7 +220,8 @@ internal sealed class CompiledCatalog
                                 new ExpectedColumn(
                                     column,
                                     key?.For(column, isNullable: false),
-                                    ComparesNullability: false
+                                    ComparesNullability: false,
+                                    onlyWriter
                                 )
                             );
                     }
@@ -511,11 +520,14 @@ internal sealed class CompiledCatalog
         var subclasses = catalog.Subclasses;
 
         VerifyAll(registrations);
-        VerifyAssociationOwnership(registrations);
+
+        var roots = HierarchyRoots.Of(registrations, subclasses);
+
+        VerifyAssociationOwnership(registrations, roots);
         ManyToManyHierarchyLimit.Verify(registrations, subclasses);
 
-        var ranks = FlushRanks.Of(registrations);
-        var edges = CollectionEdges.Of(registrations);
+        var ranks = FlushRanks.Of(registrations, roots);
+        var edges = CollectionEdges.Of(registrations, roots);
         var elementTables = ResolveElementTables(registrations);
         var slotCount = Math.Max(registrations.Length, subclasses.Length);
         var entities = new CompiledEntity?[slotCount];
@@ -552,36 +564,9 @@ internal sealed class CompiledCatalog
                 continue;
             }
 
-            if (entry.RootSlot >= registrations.Length || registrations[entry.RootSlot] is null)
-            {
-                if (entry.RootSlot < subclasses.Length && subclasses[entry.RootSlot] is { } parent)
-                {
-                    throw new InvalidOperationException(
-                        $"Subclass '{entry.SubName}' cannot point to '{parent.SubName}', which is itself registered as a subclass. Register subclasses directly against the hierarchy root '{parent.RootName}'."
-                    );
-                }
-
-                throw new InvalidOperationException(
-                    $"Subclass '{entry.SubName}' references unregistered root entity '{entry.RootName}'."
-                );
-            }
-
             var rootCompiled = entities[entry.RootSlot]!;
 
-            if (rootCompiled.Model.Shape.DiscriminatorOrdinal < 0)
-            {
-                throw new InvalidOperationException(
-                    $"Subclass '{entry.SubName}' references root entity '{rootCompiled.Model.EntityName}', which is not a table-per-hierarchy root (DiscriminatorOrdinal is -1)."
-                );
-            }
-
-            VerifyFilterType(entry, rootCompiled.Model);
-
-            var subclassModel = entry.Create(
-                entry.RootSlot,
-                rootCompiled.Model,
-                entry.Discriminator
-            );
+            var subclassModel = entry.CreateModel(rootCompiled.Model);
 
             entities[index] = new CompiledEntity(
                 subclassModel,
@@ -597,24 +582,6 @@ internal sealed class CompiledCatalog
             new MappedNames(provider.Dialect, ShapesOf(registrations, edges)),
             catalog.EnumColumns
         );
-    }
-
-    // A persistence that describes no column leaves the type to whoever registered the filter.
-    private static void VerifyFilterType(SubclassEntry entry, EntityModel root)
-    {
-        if (root.ColumnDefinitions.Count == 0)
-        {
-            return;
-        }
-
-        var column = root.ColumnDefinitions[root.Shape.DiscriminatorOrdinal];
-
-        if (!entry.Discriminator.CanFilter(column))
-        {
-            throw new InvalidOperationException(
-                $"The discriminator filter of subclass '{entry.SubName}' does not hold the type of column '{column.Name}' of '{root.EntityName}', which stores {column.DatabaseType?.ToString() ?? column.ProviderType.Name}."
-            );
-        }
     }
 
     private static ElementTable[][] ResolveElementTables(ReadOnlySpan<EntityModel?> models)
@@ -713,7 +680,10 @@ internal sealed class CompiledCatalog
         return shapes;
     }
 
-    private static void VerifyAssociationOwnership(ReadOnlySpan<EntityModel?> models)
+    private static void VerifyAssociationOwnership(
+        ReadOnlySpan<EntityModel?> models,
+        HierarchyRoots roots
+    )
     {
         foreach (var owner in models)
         {
@@ -741,17 +711,17 @@ internal sealed class CompiledCatalog
 
                 if (!owner.Shape.IsTenantScoped)
                 {
-                    VerifyGlobalTarget(owner, edge.Target, models);
+                    VerifyGlobalTarget(owner, roots.RootOf(edge.Target), models);
                 }
 
-                VerifyReferenceIdentifier(owner, edge, models);
+                VerifyReferenceIdentifier(owner, edge, roots.RootOf(edge.Target), models);
             }
 
             foreach (var edge in owner.Associations.OneToMany)
             {
                 if (!owner.Shape.IsTenantScoped)
                 {
-                    VerifyGlobalTarget(owner, edge.Child, models);
+                    VerifyGlobalTarget(owner, roots.RootOf(edge.Child), models);
                 }
             }
         }
@@ -764,6 +734,7 @@ internal sealed class CompiledCatalog
     private static void VerifyReferenceIdentifier(
         EntityModel owner,
         ManyToOneEdge edge,
+        Type target,
         ReadOnlySpan<EntityModel?> models
     )
     {
@@ -774,7 +745,7 @@ internal sealed class CompiledCatalog
 
         foreach (var candidate in models)
         {
-            if (candidate is null || candidate.EntityType != edge.Target)
+            if (candidate is null || candidate.EntityType != target)
             {
                 continue;
             }

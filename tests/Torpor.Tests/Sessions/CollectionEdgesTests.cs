@@ -276,7 +276,9 @@ public sealed partial class CollectionEdgesTests
         catalog.Add<Persistence<Grain>, Grain, int, Snapshot>();
         catalog.Add<Persistence<Silo>, Silo, int, Snapshot>();
 
-        var keys = CollectionEdges.Of(catalog.Models).OwnerKeys;
+        var keys = CollectionEdges
+            .Of(catalog.Models, HierarchyRoots.Of(catalog.Models, []))
+            .OwnerKeys;
 
         await Assert.That(keys.Count(key => key is not null)).IsEqualTo(1);
         await Assert
