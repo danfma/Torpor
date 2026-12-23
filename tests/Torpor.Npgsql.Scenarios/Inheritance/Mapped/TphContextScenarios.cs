@@ -79,7 +79,7 @@ public abstract class TphContextScenarios(ScenarioDatabase database)
         var factory = Factory(dataSource);
         var tenant = TenantIdentifier.From(Guid.NewGuid());
         var seeded = await SeedAsync(factory, tenant);
-        var added = new EmailCampaign(new CampaignKey("eu", Guid.NewGuid()));
+        var added = new EmailCampaign(CampaignKey.From("eu", Guid.NewGuid()));
 
         await using (var session = factory.OpenSession(tenant))
         {
@@ -115,12 +115,12 @@ public abstract class TphContextScenarios(ScenarioDatabase database)
 
         var reviewer = Guid.NewGuid();
 
-        var email = new EmailCampaign(new CampaignKey("eu", Guid.NewGuid()))
+        var email = new EmailCampaign(CampaignKey.From("eu", Guid.NewGuid()))
         {
             ReviewerId = reviewer,
         };
 
-        var sms = new SmsCampaign(new CampaignKey("us", Guid.NewGuid()));
+        var sms = new SmsCampaign(CampaignKey.From("us", Guid.NewGuid()));
         var folder = new Folder(Guid.NewGuid(), "2026");
 
         // The folder owns the key of its campaigns, so the SMS campaign is saved through it.
