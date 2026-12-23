@@ -30,8 +30,15 @@ public abstract class HierarchyBenchmarks
 
     /// <summary>Closes the data source.</summary>
     [GlobalCleanup]
-    public void Close() => Storage.Dispose();
+    public void Close()
+    {
+        Release();
+        Storage.Dispose();
+    }
 
     /// <summary>Computes what the benchmarks pass, outside the measurement.</summary>
     protected virtual void PrepareArguments() { }
+
+    /// <summary>Disposes what <see cref="PrepareArguments"/> opened, before the data source.</summary>
+    protected virtual void Release() { }
 }

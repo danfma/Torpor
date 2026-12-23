@@ -97,6 +97,11 @@ public class HierarchyFlushBenchmarks : HierarchyBenchmarks
                 .List(),
         ];
 
+        PaymentStorage.Ensure(
+            !_flatSession.IsDirty() && !_cardSession.IsDirty() && !_mixedSession.IsDirty(),
+            "clean sessions"
+        );
+
         PaymentStorage.EnsureCount(_flat.Count, PaymentStorage.RowCount);
         PaymentStorage.EnsureCount(_cards.Count, PaymentStorage.RowCount);
 
@@ -104,6 +109,14 @@ public class HierarchyFlushBenchmarks : HierarchyBenchmarks
             _mixed.OfType<WirePayment>().Count(),
             PaymentStorage.RowCount / 2
         );
+    }
+
+    /// <summary>Disposes the sessions.</summary>
+    protected override void Release()
+    {
+        _flatSession.Dispose();
+        _cardSession.Dispose();
+        _mixedSession.Dispose();
     }
 
     private decimal NextAmount() => ++_operation;

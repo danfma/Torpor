@@ -82,15 +82,23 @@ internal sealed class PaymentStorage : IDisposable
     public static FlatPayment NewFlat(Guid id, string reference) =>
         new(id, reference, 100m, "4242", 3);
 
-    /// <summary>Payments to insert, all of them cards or every other one a wire.</summary>
-    public static List<Payment> NewPayments(int count, bool mixed) =>
+    /// <summary>Card payments to insert.</summary>
+    public static List<Payment> NewCards(int count) =>
         [
             .. Enumerable
                 .Range(0, count)
-                .Select(index =>
-                    mixed && index % 2 != 0
-                        ? (Payment)NewWire(Guid.NewGuid(), InsertedReference)
-                        : NewCard(Guid.NewGuid(), InsertedReference)
+                .Select(static _ => NewCard(Guid.NewGuid(), InsertedReference)),
+        ];
+
+    /// <summary>Payments to insert, every other one a wire.</summary>
+    public static List<Payment> NewCardsAndWires(int count) =>
+        [
+            .. Enumerable
+                .Range(0, count)
+                .Select(static index =>
+                    index % 2 == 0
+                        ? (Payment)NewCard(Guid.NewGuid(), InsertedReference)
+                        : NewWire(Guid.NewGuid(), InsertedReference)
                 ),
         ];
 
@@ -117,6 +125,15 @@ internal sealed class PaymentStorage : IDisposable
 
     /// <inheritdoc/>
     public void Dispose() => _dataSource.Dispose();
+
+    /// <summary>Fails a setup whose benchmark would not measure what it names.</summary>
+    public static void Ensure(bool holds, string expectation)
+    {
+        if (!holds)
+        {
+            throw new InvalidOperationException($"Expected {expectation}.");
+        }
+    }
 
     /// <summary>Fails a setup whose benchmark would measure fewer rows than it names.</summary>
     public static void EnsureCount(int actual, int expected)

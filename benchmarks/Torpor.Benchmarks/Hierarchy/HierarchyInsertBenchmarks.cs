@@ -9,6 +9,11 @@ namespace Torpor.Benchmarks.Hierarchy;
 /// (<c>Add</c> of each and one flush) and a stateless <c>InsertMultiple</c>. The mixed batch holds as
 /// many cards as wires.
 /// </summary>
+/// <remarks>
+/// The writes are not of equal width: the flat entity binds every column of its table, and a subtype
+/// leaves out the two columns of its sibling, so a ratio below one does not say the hierarchy's
+/// dispatch is free.
+/// </remarks>
 public class HierarchyInsertBenchmarks : HierarchyBenchmarks
 {
     private const int Count = 1_000;
@@ -47,8 +52,8 @@ public class HierarchyInsertBenchmarks : HierarchyBenchmarks
     {
         Storage.DeleteInserted();
         _flat = PaymentStorage.NewFlatPayments(Count);
-        _cards = PaymentStorage.NewPayments(Count, mixed: false);
-        _mixed = PaymentStorage.NewPayments(Count, mixed: true);
+        _cards = PaymentStorage.NewCards(Count);
+        _mixed = PaymentStorage.NewCardsAndWires(Count);
     }
 
     private async Task AddAndFlushAsync<TEntity>(List<TEntity> payments)

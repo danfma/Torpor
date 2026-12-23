@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 
@@ -64,11 +65,23 @@ public class HierarchyQueryBenchmarks : HierarchyBenchmarks
         return await session.Query<CardPayment>().Take(PaymentStorage.RowCount).ListAsync();
     }
 
-    /// <summary>Checks that every query reads as many rows as the others.</summary>
+    /// <summary>Checks that every query reads as many rows as the others, the root's of both kinds.</summary>
     protected override void PrepareArguments()
     {
-        PaymentStorage.EnsureCount(Flat().Result.Count, PaymentStorage.RowCount);
-        PaymentStorage.EnsureCount(Root().Result.Count, PaymentStorage.RowCount);
-        PaymentStorage.EnsureCount(Subtype().Result.Count, PaymentStorage.RowCount);
+        using var session = Storage.Sessions.OpenSession();
+        using var stateless = Storage.Sessions.OpenStatelessSession();
+
+        var flat = session.Query<FlatPayment>().Take(PaymentStorage.RowCount).List();
+        var cards = session.Query<CardPayment>().Take(PaymentStorage.RowCount).List();
+        var root = stateless.Query<Payment>().Take(PaymentStorage.RowCount).List();
+
+        PaymentStorage.EnsureCount(flat.Count, PaymentStorage.RowCount);
+        PaymentStorage.EnsureCount(cards.Count, PaymentStorage.RowCount);
+        PaymentStorage.EnsureCount(root.Count, PaymentStorage.RowCount);
+
+        PaymentStorage.Ensure(
+            root.OfType<CardPayment>().Any() && root.OfType<WirePayment>().Any(),
+            "rows of both subtypes from the root"
+        );
     }
 }

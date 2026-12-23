@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -10,6 +11,11 @@ namespace Torpor.Benchmarks.Hierarchy;
 /// new amount. The mixed batch holds as many cards as wires, one column-array statement per subtype.
 /// The unit of work's update of many rows is <see cref="HierarchyFlushBenchmarks"/>.
 /// </summary>
+/// <remarks>
+/// The writes are not of equal width: the flat entity updates every column of its table but the key,
+/// and a subtype only its own and the root's, so a ratio below one does not say the hierarchy's
+/// dispatch is free.
+/// </remarks>
 public class HierarchyUpdateBenchmarks : HierarchyBenchmarks
 {
     private List<FlatPayment> _flat = [];
@@ -61,6 +67,16 @@ public class HierarchyUpdateBenchmarks : HierarchyBenchmarks
         PaymentStorage.EnsureCount(_flat.Count, PaymentStorage.RowCount);
         PaymentStorage.EnsureCount(_cards.Count, PaymentStorage.RowCount);
         PaymentStorage.EnsureCount(_mixed.Count, PaymentStorage.RowCount);
+
+        // An update that stored nothing would still be measured, so one is read back.
+        UpdateAsync(_mixed).GetAwaiter().GetResult();
+
+        var amount = _mixed[0].Amount;
+
+        PaymentStorage.Ensure(
+            session.Get<Payment, Guid>(_mixed[0].Id)?.Amount == amount,
+            "the update of a mixed batch to be stored"
+        );
     }
 
     private async Task UpdateAsync(List<Payment> payments)

@@ -63,5 +63,16 @@ public class HierarchyGetBenchmarks : HierarchyBenchmarks
         return await session.GetAsync<CardPayment, Guid>(NextId());
     }
 
+    /// <summary>Checks that the identifiers find a row, since a miss would be measured as fast.</summary>
+    protected override void PrepareArguments()
+    {
+        using var session = Storage.Sessions.OpenSession();
+
+        var id = Storage.CardIds[0];
+
+        PaymentStorage.Ensure(session.Get<FlatPayment, Guid>(id) is not null, "the flat row");
+        PaymentStorage.Ensure(session.Get<CardPayment, Guid>(id) is not null, "the card row");
+    }
+
     private Guid NextId() => Storage.CardIds[++_operation % PaymentStorage.RowCount];
 }
