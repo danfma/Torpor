@@ -174,8 +174,8 @@ public sealed class NpgsqlParameterBinder : IParameterBinder, IColumnArrayBinder
         ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
 
         // Npgsql refuses to write a string parameter typed as an array, even a NULL one.
-        NpgsqlParameter parameter = databaseType.EndsWith("[]", StringComparison.Ordinal)
-            ? new NpgsqlParameter<string?[]> { DataTypeName = databaseType }
+        var parameter = databaseType.EndsWith("[]", StringComparison.Ordinal)
+            ? (NpgsqlParameter)new NpgsqlParameter<string?[]> { DataTypeName = databaseType }
             : new NpgsqlParameter<string> { DataTypeName = databaseType };
 
         NpgsqlParametersOf(parameters).Add(parameter);
