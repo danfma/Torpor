@@ -49,7 +49,7 @@ internal sealed class ConditionReader(string variable)
                     Name: IdentifierNameSyntax { Identifier.ValueText: Contains }
                 } access,
                 ArgumentList.Arguments: { Count: 1 } arguments
-            } when !StartsAtVariable(access.Expression):
+            } when !UnsupportedConstructs.Reads(access.Expression, variable):
                 return Membership(access.Expression, arguments[0].Expression, expression);
 
             default:

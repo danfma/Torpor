@@ -174,6 +174,16 @@ public sealed class TextQueryRefusalTests
         "'false' as a condition is not supported yet; compare it, as in 'o.Member == value'"
     )]
     [Arguments(
+        "from o in Orders where (o.Notes).Contains(prefix) select o",
+        "Contains",
+        "'(o.Notes).Contains(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.Contains(prefix) select o",
+        "Contains",
+        "'o.Notes!.Contains(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
         "from o in Orders where o.Notes select o",
         "o.Notes",
         "'o.Notes' as a condition is not supported yet; compare it, as in 'o.Member == value'"

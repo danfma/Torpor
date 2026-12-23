@@ -167,7 +167,7 @@ internal static class UnsupportedConstructs
             : "compute the value before the call and pass it as a parameter";
     }
 
-    private static bool Reads(SyntaxNode node, string variable) =>
+    public static bool Reads(SyntaxNode node, string variable) =>
         node.DescendantNodesAndSelf()
             .OfType<IdentifierNameSyntax>()
             .Any(name => name.Identifier.ValueText == variable);

@@ -1620,7 +1620,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `Query: {0}`
 
-**Cause.** The text of `[Query]` is not a C# query expression. The message carries the compiler's own id and message, on the token it stopped at, or names the text left over after the query.
+**Cause.** The text of `[Query]` is not a C# query expression. The message carries the compiler's own id and message, on the token it stopped at, or names the text left over after the query. A preprocessor directive in the text (`#if`, `#region`) is refused too: the text is read without the symbols of the project, so it could drop a filter.
 
 **Fix.** Write `from o in Orders where … orderby … select o`; `and`, `or`, `desc` are written `&&`, `||`, `descending`.
 

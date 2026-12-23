@@ -261,7 +261,8 @@ public partial ValueTask<IList<Order>> InStatus(
 ```
 
 - The source after `in` is the repository's own property (`Orders`). `select` returns the range
-  variable. There may be several `where` clauses, joined by `AND`, and one `orderby`.
+  variable. There may be several `where` clauses, joined by `AND`, and one `orderby`. An enum
+  stored as text is ordered by that text, not by the constants' values.
 - A condition compares a member (`o.Status`, `o.Total.Amount`) with a parameter or a constant, on
   either side, or tests it
   with `== null` or `!= null`. `&&`, `||`, `!` and parentheses combine conditions.
@@ -273,7 +274,8 @@ public partial ValueTask<IList<Order>> InStatus(
   and a `CancellationToken` is passed to the call.
 - A query follows SQL's null semantics, not C#'s. `o.CustomerId != customer` drops the orders with
   no customer, and the build warns (TORP0230). Add `|| o.CustomerId == null` to keep them, or
-  `&& o.CustomerId != null` to say they are not wanted.
+  `&& o.CustomerId != null` to say they are not wanted, in the same `where`: the warning reads
+  each clause on its own.
 - What is not listed here (joins, projections, functions, arithmetic, paging) is TORP0092, which
   says on the token what to write instead. Use criteria or `[Sql]` for it.
 

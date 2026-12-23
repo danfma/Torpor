@@ -660,7 +660,7 @@ Question b (paging) is **not built**. For that reason the paged draft-orders que
 - **Performance** of generated queries, and of the mapped-name hole against literal names: slice 2 wrote the benchmark (`SqlEntityQueryBenchmarks`, note 0018) and did not run it.
 - **Incremental behaviour** of the context pipeline on a large model and in an IDE. Its design (per-context entity selection, no compilation in the outputs, a repository part in another file picked up through the attribute's transform) is built and pinned by the tests of slice 1 (Amendment 1); what it costs per keystroke on a large model is not measured.
 - **The generic attributes** next to the non-generic ones (Decision 10) are designed from reading the code and the language rules; none was compiled. The mapped-name hole and the projection emitted by the context generator are built and tested (Amendment 2).
-- **The position map for multi-line raw literals** (Decision 8) is designed, not prototyped.
+- **The position map for multi-line raw literals** (Decision 8): built by slice 3 and pinned by its position tests (Amendment 4).
 - **A collection as a `[Sql]` parameter** (`= ANY(:ids)`): checked by slice 2 against PostgreSQL: an array is one hole and binds, the empty one included (Amendment 2).
 - **The IDE experience** in Rider and Visual Studio: navigation to a partial method's implementation, diagnostics while typing, and how fast they appear.
 - **NHibernate's behaviour** in the deviations table is from its documentation, not from a probe.
