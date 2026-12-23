@@ -19,8 +19,12 @@ internal sealed class PaymentQueryWorld
     public static readonly Column<CardPayment, decimal> CardAmount = Column<
         CardPayment,
         decimal
-    >.Generated(PaymentPersistence.Shape, PaymentPersistence.AmountOrdinal, static (value, sink) =>
-        sink.Add(value)
+    >.Generated(
+        PaymentPersistence.Shape,
+        PaymentPersistence.AmountOrdinal,
+        "Value",
+        static (value, sink) => sink.Add(value),
+        static (reader, ordinal) => reader.GetDecimal(ordinal)
     );
 
     public PaymentQueryWorld()

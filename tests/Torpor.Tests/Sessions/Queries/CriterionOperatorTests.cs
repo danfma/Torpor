@@ -23,13 +23,17 @@ public sealed class CriterionOperatorTests
     private static readonly Column<object, int> Id = Column<object, int>.Generated(
         Shape,
         0,
-        static (value, sink) => sink.Add(value)
+        "C0",
+        static (value, sink) => sink.Add(value),
+        static (reader, ordinal) => reader.GetInt32(ordinal)
     );
 
     private static readonly TextColumn<object, string> Name = TextColumn<object, string>.Generated(
         Shape,
         1,
-        static (value, sink) => sink.Add(value)
+        "C1",
+        static (value, sink) => sink.Add(value),
+        static (reader, ordinal) => reader.GetString(ordinal)
     );
 
     private static readonly Criterion<object> A = Id.Eq(1);

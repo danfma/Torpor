@@ -73,6 +73,12 @@ internal sealed class QuotingDialect(Func<string, string> quote) : ISqlDialect
     public void Write(CountStatement expression, SqlTextWriter writer) =>
         throw new NotSupportedException();
 
+    public void Write(DistinctSelectStatement statement, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(DistinctCountStatement statement, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
     public void Write(LockingSelectStatement statement, SqlTextWriter writer) =>
         throw new NotSupportedException();
 

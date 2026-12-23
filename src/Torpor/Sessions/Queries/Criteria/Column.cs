@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -17,15 +18,25 @@ public class Column<TEntity, TValue> : Operand<TEntity, TValue>
     private readonly Action<TValue, ParameterSink> _bind;
 
     /// <summary>Initializes generated metadata against the persistence's cached shape.</summary>
-    private protected Column(EntityShape shape, int ordinal, Action<TValue, ParameterSink> bind)
+    private protected Column(
+        EntityShape shape,
+        int ordinal,
+        string memberName,
+        Action<TValue, ParameterSink> bind,
+        Func<DbDataReader, int, TValue> read
+    )
     {
         ArgumentNullException.ThrowIfNull(shape);
+        ArgumentException.ThrowIfNullOrEmpty(memberName);
         ArgumentNullException.ThrowIfNull(bind);
+        ArgumentNullException.ThrowIfNull(read);
         ArgumentOutOfRangeException.ThrowIfNegative(ordinal);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(ordinal, shape.ColumnCount);
         Shape = shape;
         Ordinal = ordinal;
         _bind = bind;
+        MemberName = memberName;
+        Read = read;
     }
 
     /// <summary>Gets the owning persistence shape.</summary>
@@ -33,6 +44,15 @@ public class Column<TEntity, TValue> : Operand<TEntity, TValue>
 
     /// <summary>Gets the physical shape ordinal.</summary>
     public int Ordinal { get; }
+
+    /// <summary>Gets the name of the generated member that holds this column, such as <c>TotalAmount</c>.</summary>
+    public string MemberName { get; }
+
+    /// <summary>
+    /// Reads the column of a row where it is not NULL, converted as entity hydration converts it;
+    /// the caller decides NULL first (ADR-0041, Decision 2).
+    /// </summary>
+    internal Func<DbDataReader, int, TValue> Read { get; }
 
     /// <summary>
     /// Gets the column as a hole of a native query, quoted by the session's dialect and never
@@ -53,8 +73,10 @@ public class Column<TEntity, TValue> : Operand<TEntity, TValue>
     public static Column<TEntity, TValue> Generated(
         EntityShape shape,
         int ordinal,
-        Action<TValue, ParameterSink> bind
-    ) => new(shape, ordinal, bind);
+        string memberName,
+        Action<TValue, ParameterSink> bind,
+        Func<DbDataReader, int, TValue> read
+    ) => new(shape, ordinal, memberName, bind, read);
 
     /// <summary>Gets the column as a hole of a native query, qualified by a table alias: <c>o."status"</c>.</summary>
     /// <param name="alias">The alias, written unquoted: ASCII letters, digits and <c>_</c>, not starting with a digit.</param>

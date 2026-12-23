@@ -9,10 +9,9 @@ namespace Torpor.Sessions.Schema;
 /// <summary>
 /// Gives the expected tables the primary keys, foreign keys and indexes the mappings imply
 /// (ADR-0040, Decision 4). It only describes: what a script cannot write is left out here and is
-/// refused where the script is written. Join tables are not described yet. Of a class hierarchy,
-/// the root gets its primary key and the keys and indexes of its own associations. An edge to a
-/// subtype, or declared on one, gets none until the slice that describes hierarchies (ADR-0040,
-/// slice 3).
+/// refused where the script is written. Join tables are not described yet. A class hierarchy is one
+/// table, which holds the keys and indexes of every type's associations, and a reference to a
+/// subtype is a reference to it.
 /// </summary>
 internal sealed class ImpliedKeysAndIndexes
 {
@@ -33,19 +32,13 @@ internal sealed class ImpliedKeysAndIndexes
     {
         foreach (var edge in model.Associations.ManyToOne)
         {
-            // Compile refuses an unmapped target, so a target unknown here is a subtype.
-            if (
-                IsOwnEdge(model, edge.DeclaringType)
-                && _entities.TryGetValue(edge.Target, out var target)
-            )
-            {
-                AddForeignKey(
-                    model.Shape.Table,
-                    TenantColumnOf(model.Shape),
-                    edge.Columns,
-                    target.Shape
-                );
-            }
+            // Compile refuses an unmapped target.
+            AddForeignKey(
+                model.Shape.Table,
+                TenantColumnOf(model.Shape),
+                edge.Columns,
+                _entities[edge.Target].Shape
+            );
         }
     }
 
@@ -57,15 +50,7 @@ internal sealed class ImpliedKeysAndIndexes
     {
         foreach (var edge in owner.Associations.OneToMany)
         {
-            // As for a reference: a child unknown here is a subtype.
-            if (
-                !IsOwnEdge(owner, edge.Field.EntityType)
-                || !_entities.TryGetValue(edge.Child, out var child)
-            )
-            {
-                continue;
-            }
-
+            var child = _entities[edge.Child];
             var tenant = TenantColumnOf(child.Shape);
 
             if (edge.OwnsKey)
@@ -103,26 +88,12 @@ internal sealed class ImpliedKeysAndIndexes
 
     private void AddElementTables(EntityModel owner, ReadOnlySpan<Sql.Syntax.ElementTable> elements)
     {
-        for (var index = 0; index < elements.Length; index++)
+        foreach (var element in elements)
         {
-            if (!IsOwnEdge(owner, owner.Associations.ElementCollections[index].OwnerType))
-            {
-                continue;
-            }
-
-            var element = elements[index];
-
             AddForeignKey(element.Table, element.TenantColumn, element.ForeignKey, owner.Shape);
             _tables[element.Table].AddIndex(TenantFirst(element.TenantColumn, element.ForeignKey));
         }
     }
-
-    /// <summary>
-    /// Whether an edge is one every row of the entity has, rather than one a subtype declares. A
-    /// key-only reference that names no declaring type is.
-    /// </summary>
-    private static bool IsOwnEdge(EntityModel model, Type? declaring) =>
-        declaring is null || declaring == model.EntityType;
 
     /// <summary>
     /// A foreign key to a tenant-owned target carries the tenant of the referencing table; to a
@@ -154,10 +125,15 @@ internal sealed class ImpliedKeysAndIndexes
     {
         var keys = new ImpliedKeysAndIndexes(tables);
 
-        // Every entity is known, with its key, before the first edge that names it.
+        // Every entity is known, with its key, before the first edge that names it. A subtype has the
+        // table and the key of its root.
         foreach (var entity in entities)
         {
-            if (entity?.Model is { } model && model is not SubclassModel)
+            if (entity?.Model is SubclassModel subtype)
+            {
+                keys._entities[subtype.EntityType] = subtype.RootModel;
+            }
+            else if (entity?.Model is { } model)
             {
                 keys.AddPrimaryKey(model);
             }

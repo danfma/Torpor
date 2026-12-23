@@ -74,8 +74,12 @@ internal static class ColumnReadExpression
     /// <paramref name="ordinal"/> and converted. Converters never receive NULL: the caller decides
     /// NULL before it reads.
     /// </summary>
-    public static string ValueOf(MappedColumn column, string ordinal, string table) =>
-        column.ReadValue(Provided(column, ordinal), table);
+    public static string ValueOf(
+        MappedColumn column,
+        string ordinal,
+        string table,
+        string fromProvider = GeneratedCodeNames.FromProvider
+    ) => column.ReadValue(Provided(column, ordinal), table, fromProvider);
 
     /// <summary>The provider value: a typed getter never boxes, whatever the provider.</summary>
     private static string Provided(MappedColumn column, string ordinal) =>
