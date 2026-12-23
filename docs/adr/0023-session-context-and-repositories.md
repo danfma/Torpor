@@ -1,6 +1,6 @@
 # ADR-0023: A session context with typed repositories and compile-time queries
 
-- **Status:** Accepted in direction by the owner on 2026-12-08; details below are proposed where marked. **Partially implemented:** slice 1 (the context, typed repositories, signature queries) shipped (Amendment 1); slice 2 (`[Sql]`, the mapped-name hole, the refresh of tracked rows) shipped (Amendment 2); slice 3 (`[Query]` over what criteria run) shipped (Amendment 4), read with Amendment 3; paging (`Page`) shipped (Amendment 5); slice 4 is designed and not built.
+- **Status:** Accepted in direction by the owner on 2026-12-08; details below are proposed where marked. **Partially implemented:** slice 1 (the context, typed repositories, signature queries) shipped (Amendment 1); slice 2 (`[Sql]`, the mapped-name hole, the refresh of tracked rows) shipped (Amendment 2); slice 3 (`[Query]` over what criteria run) shipped (Amendment 4), read with Amendment 3; paging (`Page`) shipped (Amendment 5); slice 4 (functions) shipped (Amendment 6).
 - **Date:** 2026-12-08
 - **Note** ([ADR-0022](0022-explicit-reference-state.md), 2026-12-10): `LazyRef` and `Torpor.Domain`, named in item 13 below, no longer exist; `CascadeFlags` still sits in the namespace `Torpor.Layout`, whose rename is a follow-up.
 - **Closes** specification §8 item 7 (typed entity accessors) and item 8 (mapped identifiers in native SQL). **Amends** [ADR-0006](0006-query-runtime-contract.md) (Decision 3: the interpolated handler gains a mapped-name hole, slice 2; Decision 1: one more public AST node and one more required `ISqlDialect` overload, slice 4) and [ADR-0011](0011-criteria-queries.md) (Exclusions: criteria gain function expressions, slice 4). [ADR-0014](0014-compiled-linq.md) stays deferred; Decision 12 says what of its goal this route meets. Slice 4 adds a required dialect overload: its commit is marked `!`.
@@ -660,6 +660,30 @@ And these follow from the rules already here, and are **decided by the implement
 ### Open
 
 **A page without `orderby` is not reported.** Criteria accept it, and so do both kinds of query here. **Recommendation, not built:** warn for a `[Query]` that takes a `Page` and has no `orderby`, which its author can fix in the same text and cannot see at run time. Do not warn for a signature query: it has no way to order, so the warning would forbid paging it. Neither would tell that an `orderby` is total.
+
+## Amendment 6 (2026-12-23, implementation): slice 4, the functions
+
+Built as Decision 9 and "Slice 4" say, with QueryFunctions (Open question 11's default). The points below are where the ADR was silent. Each is **decided by the implementation, not confirmed**.
+
+**Runtime.**
+
+- `FunctionCall` has two factories, `BuiltIn` and `Declared`, and a constant for each of the eight built-ins: `lower`, `upper`, `trim`, `length`, `coalesce`, `starts_with`, `ends_with` and `contains`. `Declared` accepts only an identifier or `schema.identifier`, because the name is written into the statement.
+- PostgreSQL writes the suffix test as `starts_with(reverse(x), reverse(y))` and the substring test as `strpos(x, y) > 0`. Neither reads `%` or `_` as a wildcard, and each argument is written once, in order.
+- The criteria functions are `Torpor.Sessions.Queries.Criteria.Functions`. `Call<TEntity, TResult>` calls a function by its name, `Value<TEntity, TValue>` gives it a value and `IsTrue` uses a `bool` result as a condition. `Column<TEntity, TValue>` and `Computed<TEntity, TValue>` share the new base `Operand<TEntity, TValue>`.
+- A value given to a function, and one compared with the result of `Call`, is bound with no converter.
+
+**`[Query]`.**
+
+- A function is compared with a parameter, a constant or `null`. A comparison with a member or with another call is TORP0092, and so is a comparison in which neither side reads the row (`lower(name) == name`, `o.PlacedAt < now()` against a member).
+- `coalesce(a, b)` takes any type, `a` must be a member or a call, and `b` is bound as `a` binds its values, converter included. `??` is translated for `string` only.
+- A qualified name is a function when it is declared. Where only its schema is declared it is TORP0093; anywhere else it is TORP0092, as the call of C# it looks like.
+- A declaration's types are the provider types of ADR-0006 (Decision 5), not nullable. Declarations differ by name and number of arguments. "Hides a built-in" means one of the seven SQL-style names.
+- TORP0230 follows a built-in over exactly one nullable column, as a comparison of that column. `coalesce`, a declared function and a call over two nullable columns are not warned.
+- `orderby` takes members only.
+
+**Sample.** `CustomerRepository.Named` lowers its argument in C# and compares it with `lower(c.Name)`.
+
+**Paging follow-ups.** `skip`, `take`, `limit`, `offset`, `.Skip(…)` and `.Take(…)` written in a query's text name the `Page` parameter in their TORP0089. A `[Sql]` text that names an `Association` parameter reports TORP0077 alone.
 
 ## Alternatives considered
 
