@@ -242,5 +242,7 @@ declarations and their reading by the generator) and 91.3 ns at `8ab67de9`, the 
 element collections, [ADR-0036](../adr/0036-element-collections.md)). The later commits measured
 gave 92 to 94 ns, except `5e71bfd8`, whose run was noisy (104.2 ± 8.2 ns). The step is therefore at
 #159 and does not come from the hierarchies. The 1.4 ns between the first two commits is not settled:
-their intervals do not overlap, but each is from a single run. The cause inside #159 is not proven
-yet. A fix follows ([#93](https://github.com/danfma/Torpor/issues/93)).
+their intervals do not overlap, but each is from a single run. The cause inside #159 was found and
+fixed afterwards ([#93](https://github.com/danfma/Torpor/issues/93),
+[benchmark 0024](0024-clean-flush-write-kinds.md)): types without collections are back to about 1 ns of
+before, and a type that owns a collection keeps about 8%.

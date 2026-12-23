@@ -457,6 +457,33 @@ internal enum StoredRowsState : byte
    is dirty and non-empty. Never emitted for `Removed` / deleting owners.
 6. `WriteKind.Delete` — entity deletes (descending `FlushRank`).
 
+**Which kinds a flush walks (decided and built after the slice, Refs #93).** A session pays for a
+write kind only when a type it tracks can write it. The first build walked all six kinds in every
+session, which made the clean flush of one order about 25% slower though no type had an element
+collection ([benchmark 0024](../benchmarks/0024-clean-flush-write-kinds.md)).
+
+- Each tracker declares what it can write (`EntityTracker.PossibleWrites`, a `WriteKindSet`), fixed
+  when the tracker is created: the entity row kinds, plus `WriteKindSet.ElementRows` when the
+  tracker has an element write source.
+- `FlushOrder` is the one place that joins them (`PossibleWrites`). `FlushOrder.WalkOf` gives the
+  kinds of a set in the order above, from an array built once per process. A tracker placed later
+  extends the set from the next walk. The element rows are recorded by the cascade pass, which runs
+  before the walk, so a walk in progress never misses one.
+- `ResetElementWrites`, `AcceptElementWrites` and `RejectElementWrites` visit the collection owners
+  only when a tracked type can write collection rows (`FlushOrder.ElementWriteOwnerCount`).
+- A session allocates nothing more than before the kinds were added: the choice is a value and a
+  flag, not a list per session.
+- The join rows of ADR-0035 take a set of their own, never `ElementRows`: a session with only
+  element collections must not walk the join kinds, nor the reverse. The tracker of the owning side
+  declares that set, the tracker of an `.Inverse` side does not, the join write source only
+  executes, and their settlement is skipped unless a tracked type declares the set. ADR-0035 numbers
+  its join kinds from 5, values that `ElementDelete` and `ElementInsert` now hold.
+
+The order and the statements of a flush did not change. `FlushOrderWriteKindsTests` counts what a
+clean flush asks each tracker for, so a kind walked by every session fails a test without timing.
+Types that own no collection are back to their earlier clean-flush time. A type that owns one is
+still about 6–8 ns per flush slower, in the cascade pass.
+
 **Dedicated `ElementCollectionWriteSource` (no `PendingWrite` / `EntryState` pollution):**
 
 `PendingWrite` (`PendingWrite.cs:L19-L24`) holds only `(Source, Index, Kind, Changes)`, and
@@ -786,8 +813,10 @@ subclass of a table-per-hierarchy mapping (ADR-0034) rejects the whole hierarchy
    `AsJsonb` `IList<T>`, and update `docs/specification.md`, `docs/guide/`, and diagnostics docs.
    *Gate:* zero trim/AOT warnings, clean-flush pin green, benchmark note committed.
    A clean flush of flat entities went from 73.5 to 91.3 ns at #159
-   ([benchmark 0023](../benchmarks/0023-table-per-hierarchy.md#flat-tables-before-and-after-the-hierarchy-work));
-   a fix follows.
+   ([benchmark 0023](../benchmarks/0023-table-per-hierarchy.md#flat-tables-before-and-after-the-hierarchy-work)).
+   The cause was found and fixed
+   ([benchmark 0024](../benchmarks/0024-clean-flush-write-kinds.md)): types without
+   collections are back to about 1 ns of before, and a type that owns a collection keeps about 8%.
 
 ## Consequences and Not built
 
