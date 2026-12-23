@@ -93,6 +93,7 @@ internal sealed class JtRole
 
     public Guid Tenant { get; private set; }
 }
+
 #pragma warning restore CS0649, IDE0044
 
 internal sealed class JtArticleMapping : ClassMapping<JtArticle>

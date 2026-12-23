@@ -144,6 +144,7 @@ public sealed partial class JoinTableSchemaTests
             .ToList();
 
         await Assert.That(names.Count).IsEqualTo(3);
+
         await Assert
             .That(names.All(name => name.Length <= 63 && Shortened().IsMatch(name)))
             .IsTrue();

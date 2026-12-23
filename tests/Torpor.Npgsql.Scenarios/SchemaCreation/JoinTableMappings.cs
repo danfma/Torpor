@@ -109,6 +109,7 @@ public sealed class SouthItem
 
     public Guid Id => _id;
 }
+
 #pragma warning restore CS0649, IDE0044
 
 public sealed class PlaylistMapping : ClassMapping<Playlist>
