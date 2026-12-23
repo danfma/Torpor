@@ -443,6 +443,11 @@ if (args is ["schema"])
    - No `CHECK` ties the discriminator to the columns of its type (ADR-0034, §4).
    - The table assembly moved from `CompiledCatalog` to `Torpor.Sessions.Schema.MappedTables`, and
      the refusals are split by what they judge.
+   - Since #179 a mapping can declare a many-to-many collection, whose join table is described by no
+     expected table yet. The script refuses it, with `The script does not create the join table
+     '{table}' of the many-to-many collection '{collection}' of '{owner}' yet.` ADR-0035 slice 4
+     describes the table; the keys of Decision 4 must land with it, or the refusal stays.
+     *Decided by the implementation, not confirmed.*
    - Round trip: all mappings of `Torpor.Npgsql.Scenarios`, hierarchies included, script and
      validate. A scenario pins the columns and keys of a generated hierarchy, and saves and reads it.
 4. **Guide.** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column

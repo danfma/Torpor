@@ -32,6 +32,13 @@ internal sealed class SchemaRefusals
         CheckColumns(table);
         _agreement.Check(table);
 
+        foreach (var join in table.JoinTables)
+        {
+            _problems.Add(
+                $"The script does not create the join table '{join.Table}' of the many-to-many collection '{join.Collection}' of '{join.Owner}' yet."
+            );
+        }
+
         foreach (var conflict in table.UnreferenceableOwners)
         {
             _problems.Add(

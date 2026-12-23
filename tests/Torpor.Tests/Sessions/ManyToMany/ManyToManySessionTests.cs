@@ -484,6 +484,22 @@ public sealed class ManyToManySessionTests
             );
     }
 
+    [Test]
+    public async Task TheCreationScriptRefusesAJoinTableItCannotCreate()
+    {
+        var factory = CreateFactory(out _);
+
+        var refusal = Assert.Throws<InvalidOperationException>(() =>
+            factory.GenerateSchemaCreationScript()
+        );
+
+        await Assert
+            .That(refusal!.Message)
+            .Contains(
+                $"- The script does not create the join table 'article_labels' of the many-to-many collection '_labels' of '{typeof(Article).FullName}' yet."
+            );
+    }
+
     private static ISession Open(out ScriptedDriver driver) =>
         CreateFactory(out driver).OpenSession();
 

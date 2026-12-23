@@ -81,7 +81,9 @@ if (args is ["schema"])
   default or query index. Add those to your copy.
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
-- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem.
+- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. The
+  join table of a many-to-many collection is refused for now: map the join table as an entity
+  instead, as [the mapping guide](mapping.md) describes.
 - A class hierarchy gets one table. The discriminator is `NOT NULL`, the columns of subtypes are
   nullable, and the table holds the foreign keys and indexes of every type. A reference to a subtype
   is a foreign key to that table, so the database does not check the type of the row.
