@@ -334,6 +334,64 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     }
 
     [Test]
+    public async Task ARoleWithoutCreateOnTheDatabaseRunsAScriptOfPublicTables()
+    {
+        await using var empty = await EmptyDatabase.CreateAsync(database);
+
+        await using var role = await LoginRole.CreateAsync(empty.DataSource, static name =>
+            $"GRANT USAGE, CREATE ON SCHEMA public TO {name}"
+        );
+
+        await using var dataSource = new NpgsqlSlimDataSourceBuilder(
+            new NpgsqlConnectionStringBuilder(empty.ConnectionString)
+            {
+                Username = role.Name,
+                Password = role.Password,
+                Pooling = false,
+            }.ConnectionString
+        ).Build();
+
+        var factory = SessionFactory.Create(
+            NpgsqlProvider.Create(dataSource),
+            ScriptedMappings.PublicSchema
+        );
+
+        await using var script = dataSource.CreateCommand(
+            factory.GenerateSchemaCreationScript().ToString()
+        );
+
+        await script.ExecuteNonQueryAsync();
+
+        await factory.ValidateSchemaAsync();
+
+        await Assert
+            .That(
+                await empty.RowsAsync(
+                    "SELECT has_database_privilege("
+                        + $"'{role.Name}', current_database(), 'CREATE')::text"
+                )
+            )
+            .IsEqualTo("false");
+    }
+
+    [Test]
+    public async Task ADatabaseWithoutPublicRefusesTheFirstTableOfIt()
+    {
+        await using var empty = await EmptyDatabase.CreateAsync(database);
+
+        await empty.ExecuteAsync("DROP SCHEMA public CASCADE");
+
+        var script = Factory(ScriptedMappings.PublicSchema).GenerateSchemaCreationScript();
+
+        var refused = await Assert
+            .That(async () => await empty.ExecuteAsync(script.ToString()))
+            .Throws<PostgresException>();
+
+        await Assert.That(refused!.SqlState).IsEqualTo(PostgresErrorCodes.InvalidSchemaName);
+        await Assert.That(refused.MessageText).IsEqualTo("schema \"public\" does not exist");
+    }
+
+    [Test]
     public async Task ASchemaPerTenantRouteValidatesAfterTheScriptRanWithItsSearchPath()
     {
         await using var empty = await EmptyDatabase.CreateAsync(database);

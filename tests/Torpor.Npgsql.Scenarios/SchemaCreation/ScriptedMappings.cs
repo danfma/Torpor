@@ -103,6 +103,16 @@ public sealed class DialMapping : ClassMapping<Dial>
     }
 }
 
+public sealed class AlmanacMapping : ClassMapping<Almanac>
+{
+    public AlmanacMapping()
+    {
+        Schema("public");
+        Table("almanacs");
+        Id<Guid>("_id");
+    }
+}
+
 /// <summary>The mappings of the creation script scenarios.</summary>
 public static class ScriptedMappings
 {
@@ -133,6 +143,9 @@ public static class ScriptedMappings
 
         catalog.Add<StorageBinPersistence, StorageBin, Guid, StorageBinSnapshot>();
     }
+
+    public static void PublicSchema(MappingCatalog catalog) =>
+        catalog.Add<AlmanacPersistence, Almanac, Guid, AlmanacSnapshot>();
 
     public static void SharedTable(MappingCatalog catalog)
     {
