@@ -12,9 +12,8 @@ namespace Torpor.Sql;
 /// <remarks>
 /// <b>Binary contract with generated code.</b> Generated projection code compiled into user
 /// assemblies calls <see cref="IsNone"/>, <see cref="TryGet{TMember}"/> and
-/// <see cref="EnsureMember{TMember}"/>; neither <see cref="None"/> nor <see cref="Has"/> has a
-/// generated caller. Before 1.0 any release may break them, recorded as
-/// <c>feat!:</c> or <c>refactor!:</c>, and user assemblies are rebuilt; from 1.0 they change only
+/// <see cref="EnsureMember{TMember}"/>; <see cref="None"/> has no generated caller. Before 1.0 any
+/// release may break them, recorded as <c>feat!:</c> or <c>refactor!:</c>, and user assemblies are rebuilt; from 1.0 they change only
 /// additively.
 /// </remarks>
 public readonly struct ProjectionColumnReaders
@@ -37,7 +36,7 @@ public readonly struct ProjectionColumnReaders
     /// <summary>Tells whether a column fills a member.</summary>
     /// <param name="member">The member's position in the projection's shape.</param>
     /// <returns>False for a member no column fills, and always for <see cref="None"/>.</returns>
-    public bool Has(int member) => _members is { } members && members[member].Read is not null;
+    internal bool Has(int member) => _members is { } members && members[member].Read is not null;
 
     /// <summary>Gets the reader of the column that fills a member.</summary>
     /// <typeparam name="TMember">The member's type, never its nullable form.</typeparam>

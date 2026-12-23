@@ -131,9 +131,11 @@ public interface IProjectedCriteria<TRow>
 - The delegates travel in their own type, `ProjectionColumnReaders`, keyed by member. It has a valid
   `None`, which native SQL passes: there the map exists only after the result header arrives.
   `ProjectionColumnMap` stays ordinals only.
-- The type also answers `IsNone` (native SQL) and `Has(member)` (a column fills the member).
-  `Validate` uses them to refuse a member whose column has another type, and to skip a member without
-  a column. Generated code uses `IsNone` to choose the text of the NULL error (Decision 3).
+- The type also answers `IsNone` (native SQL). `Validate` calls `EnsureMember<TMember>(member)` to
+  refuse a member whose column has another type, and to skip a member without a column. Generated
+  code uses `IsNone` to choose the text of the NULL error (Decision 3).
+- **Amended** (the owner, 2026-12-23): `Has(member)`, whether a column fills the member, is internal.
+  Only the runtime asks it.
 - The contract becomes `Validate(ValueConversions, ProjectionColumnReaders)` and
   `Read(reader, columns, readers, conversions)`. Generated code asks
   `readers.TryGet<TMember>(member, out var read)` and reads by type only when `IsNone`.
@@ -381,7 +383,11 @@ projection; the NHibernate component row; how NHibernate treats a fetch or a loc
 ## As built
 
 Slices 1 to 5 (2026-12-23). The points below are **decided by the implementation, not confirmed by
-the owner**; each takes the narrower public API.
+the owner**, except those listed here; each takes the narrower public API.
+
+**Confirmed as public by the owner, 2026-12-23:** `NullableReferenceProjections`,
+`NullableValueProjections` (with `OrNull`), `ProjectionColumnReaders.EnsureMember<TMember>` and
+`ProjectionShape.NullInProjectedMember`.
 
 **Slice 1**
 
@@ -429,10 +435,10 @@ the owner**; each takes the narrower public API.
   projection's static members and builds the reader over column delegates for value and enum types.
   No IL warning, right values. Decision 2's shape holds.
 - `ProjectionColumnReaders` is in `Torpor.Sql`, beside `ProjectionColumnMap`. Its public members are
-  `None`, `IsNone`, `Has`, `TryGet<TMember>` and `EnsureMember<TMember>`, which `Validate` calls.
-  Generated code calls `IsNone`, `TryGet` and `EnsureMember`; neither `None` nor `Has` has a
-  generated caller. `TryGet<TMember>` matches the column's type exactly, not
-  a base type of it.
+  `None`, `IsNone`, `TryGet<TMember>` and `EnsureMember<TMember>`, which `Validate` calls; `Has` is
+  internal (Decision 2, amended). Generated code calls `IsNone`, `TryGet` and `EnsureMember`; `None`
+  has no generated caller. `TryGet<TMember>` matches the column's type exactly, not a base type of
+  it.
 - Generated `Read` reads a member by its type whenever `TryGet` gives false, not only when
   `IsNone`. `Validate`, which runs first, is what refuses a column of another type.
 - `OrNull` has no effect on a projection added to a list: the member says whether a NULL is allowed.

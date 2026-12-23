@@ -130,8 +130,7 @@ public sealed class PublicQueryContractTests
         await Assert
             .That(SurfaceOf(typeof(ProjectionColumnReaders)))
             .IsEqualTo(
-                "ProjectionColumnReaders.Boolean Has(Int32) | "
-                    + "ProjectionColumnReaders.Boolean IsNone { get; } | "
+                "ProjectionColumnReaders.Boolean IsNone { get; } | "
                     + "ProjectionColumnReaders.Boolean TryGet(Int32, Func`3&?) | "
                     + "ProjectionColumnReaders.Void EnsureMember(Int32) | "
                     + "ProjectionColumnReaders.static ProjectionColumnReaders None { get; }"
