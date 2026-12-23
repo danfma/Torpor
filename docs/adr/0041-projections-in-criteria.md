@@ -430,7 +430,8 @@ the owner**; each takes the narrower public API.
   No IL warning, right values. Decision 2's shape holds.
 - `ProjectionColumnReaders` is in `Torpor.Sql`, beside `ProjectionColumnMap`. Its public members are
   `None`, `IsNone`, `Has`, `TryGet<TMember>` and `EnsureMember<TMember>`, which `Validate` calls.
-  Generated code calls them all but `Has`. `TryGet<TMember>` matches the column's type exactly, not
+  Generated code calls `IsNone`, `TryGet` and `EnsureMember`; neither `None` nor `Has` has a
+  generated caller. `TryGet<TMember>` matches the column's type exactly, not
   a base type of it.
 - Generated `Read` reads a member by its type whenever `TryGet` gives false, not only when
   `IsNone`. `Validate`, which runs first, is what refuses a column of another type.

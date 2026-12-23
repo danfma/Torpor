@@ -488,7 +488,11 @@ public sealed class TextQuerySelectionTests
         "TORP0292",
         "cannot fill Note besides the constructor, so write criteria with a projection list"
     )]
-    [Arguments("new Extra { Priority = o.Priority }", "TORP0292", "pass it by position")]
+    [Arguments(
+        "new Extra { Priority = o.Priority }",
+        "TORP0292",
+        "cannot fill Note besides the constructor, so write criteria with a projection list"
+    )]
     [Arguments("new Extra { Missing = o.Priority }", "TORP0292", "has no property 'Missing'")]
     [Arguments("new Extra { Note = o.Notes, Note = o.Notes }", "TORP0292", "set twice")]
     public async Task ARefusedNewReportsOneFindingThatSaysWhy(

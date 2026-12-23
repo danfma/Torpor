@@ -55,7 +55,7 @@ public sealed class ProjectionAllocationTests
 
     /// <summary>
     /// As the query of one value, for a list of one column read into a result. What ran before in
-    /// the process moves it by about 70 bytes, so the pin is the middle of what was measured.
+    /// the process moves it: 2,976 to 3,048 bytes were measured, and the pin covers that range.
     /// </summary>
     [Test]
     public async Task AListQueryAllocatesThisMoreThanReadingItsRowsByHand()

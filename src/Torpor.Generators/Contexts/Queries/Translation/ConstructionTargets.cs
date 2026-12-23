@@ -39,18 +39,31 @@ internal sealed class ConstructionTargets(
             return targets;
         }
 
-        var taken =
-            parameters.Count == 0
-                ? "none; write 'new " + type.SimpleName + " { Member = ... }'"
-                : string.Join(", ", parameters.Select(member => member.Name))
-                    + (OutsideTheConstructor() is { } unfilled ? $"; {unfilled}" : "");
-
         refuse(
             construction.Range,
-            $"'new {type.SimpleName}(...)' has {count} argument(s), but the constructor of '{type.SimpleName}' takes: {taken}"
+            parameters.Count == 0
+                ? TakesNoArgument()
+                : $"'new {type.SimpleName}(...)' has {count} argument(s), but the constructor of '{type.SimpleName}' takes: {Taken(parameters)}"
         );
 
         return null;
+    }
+
+    private string Taken(List<ProjectedMember> parameters)
+    {
+        var names = string.Join(", ", parameters.Select(member => member.Name));
+
+        return OutsideTheConstructor() is { } unfilled ? $"{names}; {unfilled}" : names;
+    }
+
+    /// <summary>The initializer to write instead, with what it must set, or else what it may.</summary>
+    private string TakesNoArgument()
+    {
+        var needed = type.Members.Where(member => member.IsNeeded).ToList();
+        var members = needed.Count > 0 ? needed : type.Members.ToList();
+        var assignments = string.Join(", ", members.Select(member => $"{member.Name} = ..."));
+
+        return $"the constructor of '{type.SimpleName}' takes no argument, so write 'new {type.SimpleName} {{ {assignments} }}'";
     }
 
     /// <summary>The settable members an initializer names.</summary>
@@ -111,13 +124,16 @@ internal sealed class ConstructionTargets(
     }
 
     /// <summary>
-    /// Why neither form of <c>new</c> creates the class, or null when one may: a needed member
-    /// outside the constructor has no position, and the forms are not mixed.
+    /// Why neither form of <c>new</c> creates the class as asked, or null when one may: a member
+    /// outside the constructor that is needed, or that the initializer names, has no position,
+    /// and the forms are not mixed.
     /// </summary>
     private string? OutsideTheConstructor()
     {
         var unfilled = type
-            .Members.Where(member => member.IsNeeded && !member.Role.IsParameter)
+            .Members.Where(member =>
+                !member.Role.IsParameter && (member.IsNeeded || IsInitialized(member.Name))
+            )
             .Select(member => member.Name)
             .ToList();
 
@@ -125,6 +141,10 @@ internal sealed class ConstructionTargets(
             ? null
             : $"'select new' cannot fill {string.Join(", ", unfilled)} besides the constructor, so write criteria with a projection list, or [Sql]";
     }
+
+    /// <summary>Whether an initializer sets the member.</summary>
+    private bool IsInitialized(string name) =>
+        construction.Arguments.Any(argument => argument.Member?.Text == name);
 
     private string ReasonAgainst(string name, bool isRepeated)
     {
@@ -137,8 +157,14 @@ internal sealed class ConstructionTargets(
             member.Name == name && member.Role.IsParameter
         );
 
-        return isParameter
-            ? $"'{name}' of '{type.SimpleName}' is filled by the constructor; pass it by position in 'new {type.SimpleName}(...)'"
-            : $"'{type.SimpleName}' has no property '{name}' that 'new {type.SimpleName} {{ ... }}' can set";
+        if (!isParameter)
+        {
+            return $"'{type.SimpleName}' has no property '{name}' that 'new {type.SimpleName} {{ ... }}' can set";
+        }
+
+        var remedy = OutsideTheConstructor()
+            ?? $"pass it by position in 'new {type.SimpleName}(...)'";
+
+        return $"'{name}' of '{type.SimpleName}' is filled by the constructor; {remedy}";
     }
 }

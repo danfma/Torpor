@@ -35,6 +35,11 @@ public sealed class TextQueryDtoSelectionTests
             public string? Note { get; set; }
         }
 
+        public sealed record Mixed(int Priority)
+        {
+            public required string? Note { get; init; }
+        }
+
         #nullable disable
         public sealed class Loose
         {
@@ -80,13 +85,18 @@ public sealed class TextQueryDtoSelectionTests
         await Assert.That(source).Contains("SetProjection");
     }
 
+    private const string CannotFillNote =
+        "'select new' cannot fill Note besides the constructor, so write criteria with a projection list, or [Sql]";
+
+    private const string SetPriority =
+        "the constructor of 'Counted' takes no argument, so write 'new Counted { Priority = ... }'";
+
     [Test]
-    [Arguments("new Counted(o.Priority)", "Counted", "write 'new Counted { Member = ... }'")]
-    [Arguments(
-        "new Tagged { Note = o.Notes }",
-        "Tagged",
-        "pass what the constructor takes by position in 'new Tagged(...)'"
-    )]
+    [Arguments("new Counted(o.Priority)", "Counted", SetPriority)]
+    [Arguments("new Tagged { Note = o.Notes }", "Tagged", CannotFillNote)]
+    [Arguments("new Tagged { Priority = o.Priority, Note = o.Notes }", "Tagged", CannotFillNote)]
+    [Arguments("new Mixed { Priority = o.Priority, Note = o.Notes }", "Mixed", CannotFillNote)]
+    [Arguments("new Mixed { Note = o.Notes }", "Mixed", CannotFillNote)]
     public async Task ARefusedFormOfNewNamesTheFormThatWorks(
         string select,
         string row,
@@ -101,6 +111,69 @@ public sealed class TextQueryDtoSelectionTests
         await Assert
             .That(finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
             .Contains(remedy);
+    }
+
+    [Test]
+    public async Task TheInitializerNamedForAParameterlessClassCompiles()
+    {
+        var (run, output) = ContextHarness.Run(
+            Sources("new Counted { Priority = o.Priority }", "Counted")
+        );
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("Tagged")]
+    [Arguments("Mixed")]
+    public async Task SqlNamedForAMemberBesideTheConstructorCompiles(string row)
+    {
+        var (run, output) = ContextHarness.Run(
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(
+                $"[Sql(\"SELECT priority, notes AS note FROM orders\")] public partial ValueTask<IList<{row}>> Find();"
+            ),
+            Dtos
+        );
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("Tagged")]
+    [Arguments("Mixed")]
+    public async Task AProjectionListNamedForAMemberBesideTheConstructorCompiles(string row)
+    {
+        var (ids, errors) = RecommendedCriteria.Compile(
+            Dtos,
+            $$"""
+            using Shop;
+            using Shop.Persistence;
+            using Torpor.Sessions;
+            using Torpor.Sessions.Queries;
+            using Torpor.Sessions.Queries.Criteria;
+
+            internal static class Recommended
+            {
+                public static object Rows(ISession session) =>
+                    session
+                        .Query<Order>()
+                        .SetProjection(
+                            Projections
+                                .ProjectionList<Order>()
+                                .Add(Projections.Property(OrderColumns.Priority), "Priority")
+                                .Add(Projections.Property(OrderColumns.Notes), "Note")
+                        )
+                        .SetResultTransformer(Transformers.AliasToBean<{{row}}>())
+                        .List();
+            }
+            """
+        );
+
+        await Assert.That(ids).IsEmpty();
+        await Assert.That(errors).IsEmpty();
     }
 
     private static string[] Sources(string select, string row) =>

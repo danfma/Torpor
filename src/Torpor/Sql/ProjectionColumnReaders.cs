@@ -11,8 +11,9 @@ namespace Torpor.Sql;
 /// </summary>
 /// <remarks>
 /// <b>Binary contract with generated code.</b> Generated projection code compiled into user
-/// assemblies calls the public members except <see cref="Has"/>, which has no generated caller.
-/// Before 1.0 any release may break them, recorded as
+/// assemblies calls <see cref="IsNone"/>, <see cref="TryGet{TMember}"/> and
+/// <see cref="EnsureMember{TMember}"/>; neither <see cref="None"/> nor <see cref="Has"/> has a
+/// generated caller. Before 1.0 any release may break them, recorded as
 /// <c>feat!:</c> or <c>refactor!:</c>, and user assemblies are rebuilt; from 1.0 they change only
 /// additively.
 /// </remarks>

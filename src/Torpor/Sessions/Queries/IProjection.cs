@@ -5,7 +5,8 @@ using Torpor.Sql;
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
-/// How the rows of a native query, or of a criteria that reads columns, become <typeparamref name="TResult"/> (ADR-0006, Decision 7):
+/// How the rows of a native query, or of a criteria that reads columns, become
+/// <typeparamref name="TResult"/> (ADR-0006, Decision 7):
 /// the port the generator implements for each <c>Transformers.AliasToBean&lt;T&gt;()</c> call, as
 /// <see cref="IEntityPersistence{TEntity, TId, TSnapshot}"/> is for an entity. A projection written
 /// by hand is used through <see cref="ResultTransformer{TResult}.Generated{TProjection}"/>.

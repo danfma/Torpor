@@ -57,6 +57,7 @@ public sealed class Projection<TEntity, TValue>
     /// <summary>
     /// Gets or sets what <c>OrNull</c> made of this projection, kept so that asking again allocates
     /// nothing. It is a <see cref="Projection{TEntity, TValue}"/> of the nullable value.
+    /// The cast back is safe: the <c>class</c> and <c>struct</c> constraints give one per TValue.
     /// </summary>
     internal object? NullableForm { get; set; }
 
