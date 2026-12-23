@@ -38,7 +38,9 @@ internal sealed record ArgumentPosition(
         QueryFinding.Of(
             ContextDiagnostics.WrongFunctionArguments,
             argument.Range,
-            $"argument {Index + 1} of '{Signature.Name}' is '{argument.Text}', which is stored through a converter, and a function reads what is stored; compare the member itself, or use [Sql]"
+            Same?.Column.IsConverted == true
+                ? $"argument {Index + 1} of '{Signature.Name}' is '{argument.Text}', but the first is stored through a converter; give it a parameter or a literal, which are bound as the first is"
+                : $"argument {Index + 1} of '{Signature.Name}' is '{argument.Text}', which is stored through a converter, and a function reads what is stored; compare the member itself, or use [Sql]"
         );
 
     public static string Display(string type) =>

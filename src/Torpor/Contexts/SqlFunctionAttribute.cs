@@ -9,7 +9,9 @@ namespace Torpor.Contexts;
 /// <remarks>
 /// The types are those of one column that need no converter, such as <c>string</c>, <c>int</c>,
 /// <c>decimal</c>, <c>DateTimeOffset</c> or <c>Guid</c>. A function that returns <c>bool</c> is a
-/// condition by itself.
+/// condition by itself. The name is written into the statement without quotes: PostgreSQL reads it
+/// in lower case, and a function created under a quoted name, or named by a reserved word, cannot
+/// be declared.
 /// </remarks>
 /// <param name="name">The function, as <c>identifier</c> or <c>schema.identifier</c>.</param>
 /// <param name="result">The type the function returns.</param>

@@ -317,7 +317,16 @@ internal sealed class ConditionReader(string variable)
 
     /// <summary>A member, or a call that gives a value; <c>(o.Notes)</c> and <c>o.Notes!</c> are neither.</summary>
     private static bool IsTranslatedReceiver(ExpressionSyntax receiver) =>
-        receiver is InvocationExpressionSyntax || NamesOf(receiver) is not null;
+        receiver
+            is InvocationExpressionSyntax
+                or ParenthesizedExpressionSyntax
+                {
+                    Expression: BinaryExpressionSyntax
+                    {
+                        RawKind: (int)SyntaxKind.CoalesceExpression
+                    }
+                }
+        || NamesOf(receiver) is not null;
 
     /// <summary>The names of <c>a.b.c</c>; <see langword="null"/> for anything else.</summary>
     private static List<QueryName>? NamesOf(ExpressionSyntax expression)

@@ -315,7 +315,8 @@ private partial ValueTask<IList<Customer>> NamedInLowerCase(
 - `using static Torpor.Contexts.QueryFunctions;` makes a text with SQL-style names compile as C#.
 
 `[SqlFunction]` on the context declares a function of the database, with its result and argument
-types. A schema is written as a member access, and one named like a C# keyword takes `@`
+types. The name is sent without quotes, so PostgreSQL reads it in lower case: a function created
+under a quoted name cannot be declared. A schema is written as a member access, and one named like a C# keyword takes `@`
 (`@public.similarity`). A function that returns `bool` is a condition by itself.
 
 ```csharp

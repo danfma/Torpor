@@ -107,6 +107,15 @@ public sealed class TextQueryFunctionTests
     }
 
     [Test]
+    public async Task AParenthesizedCoalescingIsAReceiver()
+    {
+        var where = WhereOf("(o.Notes ?? p).Contains(p)", "string p");
+
+        await Assert.That(where).Contains("Functions.Contains(");
+        await Assert.That(where).Contains("Functions.Coalesce(");
+    }
+
+    [Test]
     [Arguments("!o.Notes.StartsWith(p)")]
     [Arguments("lower(o.Notes) != p")]
     [Arguments("!like(o.Notes, p)")]

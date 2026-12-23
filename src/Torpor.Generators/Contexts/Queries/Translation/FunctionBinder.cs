@@ -156,7 +156,10 @@ internal sealed class FunctionBinder(
             return Mismatch(position, argument, subject.Column.ComparedTypeDisplay);
         }
 
-        if (subject.Column.IsConverted && !position.TakesConverted)
+        // Beside a converted column, another column or result would be read in another form.
+        var isMixed = position.Same?.Column.IsConverted == true;
+
+        if (isMixed || subject.Column.IsConverted && !position.TakesConverted)
         {
             binding.Stop(position.Converted(argument));
 

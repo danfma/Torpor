@@ -35,6 +35,9 @@ public sealed class TextQueryConvertedColumnTests
     [Arguments("like(o.Notes, p)")]
     [Arguments("lower(o.Notes ?? p) == p")]
     [Arguments("starts_with(p, o.Notes)")]
+    [Arguments("coalesce(o.Notes, o.Total.Currency) == p")]
+    [Arguments("(o.Notes ?? lower(o.Total.Currency)) == p")]
+    [Arguments("coalesce(o.Notes, lower(p)) == p")]
     public async Task AFunctionOfAConvertedColumnIsRefused(string condition)
     {
         var (run, _) = Find(condition);
