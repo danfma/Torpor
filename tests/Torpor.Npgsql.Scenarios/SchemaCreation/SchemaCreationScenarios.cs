@@ -6,6 +6,7 @@ using Npgsql;
 using Ordering.Persistence;
 using Torpor.Npgsql.MultiTenancy;
 using Torpor.Npgsql.Scenarios.Database;
+using Torpor.Npgsql.Scenarios.Inheritance.Associations;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql;
@@ -317,6 +318,20 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
                     )
             )
             .IsTrue();
+    }
+
+    [Test]
+    public async Task AHierarchyWithAssociationsIsRefusedAndNothingIsScripted()
+    {
+        var refusal = await Assert
+            .That(() => Factory(FleetSchema.Register).GenerateSchemaCreationScript())
+            .Throws<InvalidOperationException>();
+
+        await Assert
+            .That(refusal!.Message)
+            .Contains(
+                $"- Entity '{typeof(Vehicle).FullName}' is the root of a class hierarchy, which the script does not support yet."
+            );
     }
 
     [Test]

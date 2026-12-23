@@ -42,20 +42,8 @@ public sealed class TenantCatalogGuardsTests
     }
 
     [Test]
-    public async Task AReferenceFieldOfAnotherOwnerOrTargetIsRefusedWhenTheModelIsBuilt()
+    public async Task AReferenceFieldOfAnotherTargetIsRefusedWhenTheModelIsBuilt()
     {
-        await Assert
-            .That(() =>
-                new EntityModel<
-                    TenantWidget,
-                    int,
-                    TenantWidgetSnapshot,
-                    DeferredPersistence<FieldOfAnotherOwner>
-                >()
-            )
-            .ThrowsExactly<InvalidOperationException>()
-            .WithMessageContaining("must read the owner and the target of its edge");
-
         await Assert
             .That(() =>
                 new EntityModel<
@@ -66,7 +54,31 @@ public sealed class TenantCatalogGuardsTests
                 >()
             )
             .ThrowsExactly<InvalidOperationException>()
-            .WithMessageContaining("must read the owner and the target of its edge");
+            .WithMessageContaining("must read the target of its edge");
+    }
+
+    [Test]
+    public async Task AReferenceFieldOfAnotherOwnerIsRefusedWhenTheFactoryIsBuilt()
+    {
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new Torpor.Tests.Sql.Providers.NoopBinder(),
+            new ScriptedDataSource(new())
+        );
+
+        await Assert
+            .That(() =>
+                SessionFactory.Create(provider, static catalog =>
+                    catalog.Add<
+                        DeferredPersistence<FieldOfAnotherOwner>,
+                        TenantWidget,
+                        int,
+                        TenantWidgetSnapshot
+                    >()
+                )
+            )
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("not the entity or one of its registered subclasses");
     }
 
     [Test]

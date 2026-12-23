@@ -18,7 +18,10 @@ public enum SchemaMismatchKind
     /// <summary>The column is NOT NULL, but the member can hold null: writing null fails.</summary>
     ColumnRejectsNull,
 
-    /// <summary>A column no mapping writes is NOT NULL without a default: every insert fails.</summary>
+    /// <summary>
+    /// A column an insert does not write is NOT NULL without a default, so that insert fails: a
+    /// column no mapping writes, or the key column that only one subtype of a hierarchy writes.
+    /// </summary>
     UnmappedRequiredColumn,
 
     /// <summary>A native enum type is not found.</summary>

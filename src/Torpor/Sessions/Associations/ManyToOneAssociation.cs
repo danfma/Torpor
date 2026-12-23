@@ -51,8 +51,12 @@ public sealed class ManyToOneAssociation<TEntity, TTarget> : Association<TEntity
             throw NotOf($"its reference points to '{edge.Target}'");
         }
 
-        return edge.Field
+        var field = edge.Field
             ?? throw NotOf("its member holds only the key, so there is no target to load");
+
+        RequireDeclaredBy(field.EntityType);
+
+        return field;
     }
 
     internal override TResult Accept<TResult>(IAssociationVisitor<TEntity, TResult> visitor) =>

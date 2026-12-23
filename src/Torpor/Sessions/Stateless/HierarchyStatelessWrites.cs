@@ -10,7 +10,8 @@ namespace Torpor.Sessions.Stateless;
 
 /// <summary>
 /// The writes of a stateless session for a table-per-hierarchy root (ADR-0034, §3.4): it guards the
-/// concrete type of every element before any statement, refuses an update per type, and runs a
+/// concrete type of every element before any statement, refuses an update per type and the insert of
+/// a subtype a key-owning collection owns, and runs a
 /// column-array update per type, disabled per data source and type.
 /// </summary>
 internal sealed partial class HierarchyStatelessWrites<
@@ -97,6 +98,11 @@ internal sealed partial class HierarchyStatelessWrites<
         if (kind == WriteKind.Update)
         {
             RefuseUpdateOfType(tag, entity);
+        }
+
+        if (kind == WriteKind.Insert && OwnerKey is { } edge && edge.Owns(entity))
+        {
+            throw OwnedInsertRefused(edge, entity.GetType());
         }
 
         if (index == 0)

@@ -225,6 +225,16 @@ internal sealed class SchemaComparer
                 continue;
             }
 
+            if (expected.OnlyWriter is { } writer && actual.RequiresValue)
+            {
+                Report(
+                    SchemaMismatchKind.UnmappedRequiredColumn,
+                    table,
+                    expected.Name,
+                    $"{where} is NOT NULL without a default, and is written only by {writer}, so it must be nullable or have a default."
+                );
+            }
+
             if (expected.Definition is { } definition)
             {
                 CompareColumn(table, expected, definition, actual, where);

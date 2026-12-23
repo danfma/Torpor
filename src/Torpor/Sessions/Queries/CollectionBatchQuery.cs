@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
 using Torpor.Sql.Binding;
@@ -72,15 +71,15 @@ internal static class CollectionBatchQuery
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,
-        ITenantBinder tenant
-    ) => PrepareSingle<UncheckedPrepare>(connection, binder, select, ownerKey, owner, tenant);
+        ICollectionScopeBinder scope
+    ) => PrepareSingle<UncheckedPrepare>(connection, binder, select, ownerKey, owner, scope);
 
     /// <summary>Executes a prepared grouped read synchronously and translates array-binding failures before the first row.</summary>
     public static List<TChild>[] ExecuteGroups<TChild, TRows, TExecutor>(
         SessionConnection connection,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        ITenantBinder tenant,
+        ICollectionScopeBinder scope,
         TRows rows,
         TExecutor executor
     )
@@ -91,7 +90,7 @@ internal static class CollectionBatchQuery
             connection,
             binder,
             request,
-            tenant,
+            scope,
             rows,
             executor
         );
@@ -101,7 +100,7 @@ internal static class CollectionBatchQuery
         SessionConnection connection,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        ITenantBinder tenant,
+        ICollectionScopeBinder scope,
         TRows rows,
         TExecutor executor,
         CancellationToken cancellationToken
@@ -113,7 +112,7 @@ internal static class CollectionBatchQuery
             connection,
             binder,
             request,
-            tenant,
+            scope,
             rows,
             executor,
             cancellationToken
@@ -125,7 +124,7 @@ internal static class CollectionBatchQuery
         IUserTransactionSource transactions,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        ITenantBinder tenant,
+        ICollectionScopeBinder scope,
         TRows rows
     )
         where TChild : class
@@ -140,7 +139,7 @@ internal static class CollectionBatchQuery
                 request.CommandText,
                 request.OwnerKey,
                 request.Touched,
-                tenant
+                scope
             );
 
             var children = new QueryCommand(connection, command, transactions).Read<
@@ -155,7 +154,7 @@ internal static class CollectionBatchQuery
             connection,
             binder,
             request,
-            tenant,
+            scope,
             rows,
             new FetchGroupExecutor<TChild, TRows>(connection, transactions)
         );
@@ -167,7 +166,7 @@ internal static class CollectionBatchQuery
         IUserTransactionSource transactions,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        ITenantBinder tenant,
+        ICollectionScopeBinder scope,
         TRows rows,
         CancellationToken cancellationToken
     )
@@ -185,7 +184,7 @@ internal static class CollectionBatchQuery
                 request.CommandText,
                 request.OwnerKey,
                 request.Touched,
-                tenant
+                scope
             );
 
             var children = await new QueryCommand(connection, command, transactions)
@@ -203,7 +202,7 @@ internal static class CollectionBatchQuery
                 connection,
                 binder,
                 request,
-                tenant,
+                scope,
                 rows,
                 new FetchGroupExecutor<TChild, TRows>(connection, transactions),
                 cancellationToken
@@ -217,7 +216,7 @@ internal static class CollectionBatchQuery
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,
-        ITenantBinder tenant
+        ICollectionScopeBinder scope
     )
         where TGuard : struct, IPrepareGuard
     {
@@ -234,7 +233,7 @@ internal static class CollectionBatchQuery
                 var sink = new ParameterSink(command.Parameters, binder);
 
                 ownerKey.Bind(owner, sink);
-                tenant.BindTenant(sink);
+                scope.BindScope(sink);
 
                 return command;
             }
@@ -255,7 +254,7 @@ internal static class CollectionBatchQuery
         SessionConnection connection,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        ITenantBinder tenant
+        ICollectionScopeBinder scope
     )
         where TGuard : struct, IPrepareGuard
     {
@@ -283,7 +282,7 @@ internal static class CollectionBatchQuery
                 }
 
                 collector.BindArray(command.Parameters);
-                tenant.BindTenant(new ParameterSink(command.Parameters, binder));
+                scope.BindScope(new ParameterSink(command.Parameters, binder));
 
                 return (command, collector.Keys);
             }
@@ -304,7 +303,7 @@ internal static class CollectionBatchQuery
         SessionConnection connection,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        ITenantBinder tenant,
+        ICollectionScopeBinder scope,
         TRows rows,
         TExecutor executor
     )
@@ -314,7 +313,7 @@ internal static class CollectionBatchQuery
         where TGuard : struct, IPrepareGuard
     {
         var progress = new ExecutionProgress();
-        var (command, keys) = PrepareBatch<TGuard>(connection, binder, request, tenant);
+        var (command, keys) = PrepareBatch<TGuard>(connection, binder, request, scope);
 
         try
         {
@@ -338,7 +337,7 @@ internal static class CollectionBatchQuery
         SessionConnection connection,
         IParameterBinder binder,
         CollectionBatchRequest request,
-        ITenantBinder tenant,
+        ICollectionScopeBinder scope,
         TRows rows,
         TExecutor executor,
         CancellationToken cancellationToken
@@ -349,7 +348,7 @@ internal static class CollectionBatchQuery
         where TGuard : struct, IPrepareGuard
     {
         var progress = new ExecutionProgress();
-        var (command, keys) = PrepareBatch<TGuard>(connection, binder, request, tenant);
+        var (command, keys) = PrepareBatch<TGuard>(connection, binder, request, scope);
 
         try
         {

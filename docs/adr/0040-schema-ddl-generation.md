@@ -382,9 +382,9 @@ if (args is ["schema"])
    - A key-owning collection of a global child of a tenant-owned owner gets its index and no foreign
      key. Slice 2 refuses it.
    - The root of a class hierarchy gets its primary key, foreign keys and indexes; only the subclass
-     models are skipped. Today `CompiledCatalog.Compile` refuses a reference or a collection that
-     names a subtype. When that is allowed (#93), the edge gets no foreign key and no index until
-     slice 3 resolves it to the root's table.
+     models are skipped. A reference, a collection or an element collection that names a subtype, or
+     is declared on one (ADR-0034, Slice 5), gets no foreign key and no index until slice 3 resolves
+     it to the root's table.
 2. **The script (built).** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7
    below. A class hierarchy is refused.
 

@@ -10,8 +10,9 @@ namespace Torpor.Sessions.Schema;
 /// Gives the expected tables the primary keys, foreign keys and indexes the mappings imply
 /// (ADR-0040, Decision 4). It only describes: what a script cannot write is left out here and is
 /// refused where the script is written. Join tables are not described yet. Of a class hierarchy,
-/// the root gets its primary key, foreign keys and indexes, and only the models of the subclasses
-/// are skipped.
+/// the root gets its primary key and the keys and indexes of its own associations. An edge to a
+/// subtype, or declared on one, gets none until the slice that describes hierarchies (ADR-0040,
+/// slice 3).
 /// </summary>
 internal sealed class ImpliedKeysAndIndexes
 {
@@ -32,9 +33,11 @@ internal sealed class ImpliedKeysAndIndexes
     {
         foreach (var edge in model.Associations.ManyToOne)
         {
-            // Compile refuses an unmapped target. A subtype target is skipped until the slice that
-            // adds hierarchies resolves it to its root's table.
-            if (_entities.TryGetValue(edge.Target, out var target))
+            // Compile refuses an unmapped target, so a target unknown here is a subtype.
+            if (
+                IsOwnEdge(model, edge.DeclaringType)
+                && _entities.TryGetValue(edge.Target, out var target)
+            )
             {
                 AddForeignKey(
                     model.Shape.Table,
@@ -54,8 +57,11 @@ internal sealed class ImpliedKeysAndIndexes
     {
         foreach (var edge in owner.Associations.OneToMany)
         {
-            // As for a reference: a subtype child is skipped until hierarchies are described.
-            if (!_entities.TryGetValue(edge.Child, out var child))
+            // As for a reference: a child unknown here is a subtype.
+            if (
+                !IsOwnEdge(owner, edge.Field.EntityType)
+                || !_entities.TryGetValue(edge.Child, out var child)
+            )
             {
                 continue;
             }
@@ -97,12 +103,26 @@ internal sealed class ImpliedKeysAndIndexes
 
     private void AddElementTables(EntityModel owner, ReadOnlySpan<Sql.Syntax.ElementTable> elements)
     {
-        foreach (var element in elements)
+        for (var index = 0; index < elements.Length; index++)
         {
+            if (!IsOwnEdge(owner, owner.Associations.ElementCollections[index].OwnerType))
+            {
+                continue;
+            }
+
+            var element = elements[index];
+
             AddForeignKey(element.Table, element.TenantColumn, element.ForeignKey, owner.Shape);
             _tables[element.Table].AddIndex(TenantFirst(element.TenantColumn, element.ForeignKey));
         }
     }
+
+    /// <summary>
+    /// Whether an edge is one every row of the entity has, rather than one a subtype declares. A
+    /// key-only reference that names no declaring type is.
+    /// </summary>
+    private static bool IsOwnEdge(EntityModel model, Type? declaring) =>
+        declaring is null || declaring == model.EntityType;
 
     /// <summary>
     /// A foreign key to a tenant-owned target carries the tenant of the referencing table; to a

@@ -243,10 +243,12 @@ public sealed class MappingCatalog
     /// <para>
     /// <see cref="CompiledCatalog.Compile"/> refuses a filter whose provider type, or native enum
     /// type, is not that of the root's discriminator column, when the root's persistence describes
-    /// its columns. The values themselves stay the caller's duty: they must be those of every
-    /// concrete type in the subtree of <typeparamref name="TSub"/>, as the column stores them. A
-    /// missing or foreign value makes a query of <typeparamref name="TSub"/> miss rows or fail with
-    /// <see cref="WrongClassException"/>.
+    /// its columns. Among the filters of one hierarchy it refuses those that bind different types,
+    /// a parent's that misses a value of one of its subclasses, and two that share a value although
+    /// neither subclass derives from the other. What it cannot see stays the caller's duty: the
+    /// values must be those of every concrete type in the subtree of <typeparamref name="TSub"/>,
+    /// as the column stores them. A missing or foreign value makes a query of
+    /// <typeparamref name="TSub"/> miss rows or fail with <see cref="WrongClassException"/>.
     /// </para>
     /// </summary>
     /// <typeparam name="TRoot">The mapped root entity type.</typeparam>

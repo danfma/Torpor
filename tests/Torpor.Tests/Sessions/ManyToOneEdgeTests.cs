@@ -26,6 +26,20 @@ public sealed class ManyToOneEdgeTests
     }
 
     [Test]
+    public async Task AKeyOnlyEdgeGivenADeclaringTypeRefusesNone()
+    {
+        await Assert
+            .That(() => ManyToOneEdge.KeyOnly(typeof(Customer), "customer_id", null!))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() =>
+                ManyToOneEdge.KeyOnly(typeof(Customer), KeyColumns.Of("customer_id"), null!)
+            )
+            .Throws<ArgumentNullException>();
+    }
+
+    [Test]
     public async Task AKeyOnlyEdgeHasNoFieldAndAFullOneHasIt()
     {
         var field = ReferenceField.For<Order, Customer, int>(Read, Write);
@@ -33,6 +47,7 @@ public sealed class ManyToOneEdgeTests
         await Assert
             .That(ManyToOneEdge.KeyOnly(typeof(Customer), "customer_id").IsKeyOnly)
             .IsTrue();
+
         await Assert
             .That(ManyToOneEdge.Reference(typeof(Customer), "customer_id", field).IsKeyOnly)
             .IsFalse();
@@ -44,9 +59,11 @@ public sealed class ManyToOneEdgeTests
         await Assert
             .That(() => ManyToOneEdge.KeyOnly(null!, "customer_id"))
             .Throws<ArgumentNullException>();
+
         await Assert
             .That(() => ManyToOneEdge.KeyOnly(typeof(Customer), " "))
             .Throws<ArgumentException>();
+
         await Assert.That(() => EntityAssociations.Create([default])).Throws<ArgumentException>();
     }
 
