@@ -1,3 +1,6 @@
+using System;
+using System.Globalization;
+using Microsoft.CodeAnalysis.CSharp;
 using Torpor.Generators.Contexts.Queries.Language;
 
 namespace Torpor.Generators.Contexts.Queries.Translation;
@@ -47,6 +50,7 @@ internal sealed class ArgumentRules(
         if (
             literal.Type == position.Type
             || NumericConversions.IsImplicit(literal.Type, position.Type)
+            || Fits(literal, position.Type)
         )
         {
             return Value(position, literal.Code);
@@ -59,4 +63,30 @@ internal sealed class ArgumentRules(
 
     private string Value(ArgumentPosition position, string code) =>
         $"{FunctionBinder.Functions}.Value<{entity.Type}, {position.Type}>({code})";
+
+    /// <summary>C# converts an <c>int</c> constant to a smaller or unsigned type that holds it.</summary>
+    private static bool Fits(LiteralOperand literal, string type)
+    {
+        if (literal.Type != "int")
+        {
+            return false;
+        }
+
+        var isNegated = literal.Code.StartsWith("-", StringComparison.Ordinal);
+        var digits = isNegated ? literal.Code.Substring(1) : literal.Code;
+        var magnitude = Convert.ToInt64(
+            SyntaxFactory.ParseToken(digits).Value,
+            CultureInfo.InvariantCulture
+        );
+        var value = isNegated ? -magnitude : magnitude;
+
+        return type switch
+        {
+            "sbyte" => value is >= sbyte.MinValue and <= sbyte.MaxValue,
+            "byte" => value is >= byte.MinValue and <= byte.MaxValue,
+            "short" => value is >= short.MinValue and <= short.MaxValue,
+            "uint" => value >= uint.MinValue,
+            _ => false,
+        };
+    }
 }

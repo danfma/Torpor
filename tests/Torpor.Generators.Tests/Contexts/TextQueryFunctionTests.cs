@@ -8,6 +8,14 @@ namespace Torpor.Generators.Tests.Contexts;
 /// <summary>The criteria calls generated for the functions of <c>[Query]</c> (ADR-0023, Decision 9).</summary>
 public sealed class TextQueryFunctionTests
 {
+    private const string Declarations = """
+        [SqlFunction("ext.unaccent", typeof(string), typeof(string))]
+        [SqlFunction("public.similar", typeof(bool), typeof(string), typeof(string))]
+        [SqlFunction("widen", typeof(long), typeof(int), typeof(long))]
+        [SqlFunction("narrow", typeof(int), typeof(string), typeof(short), typeof(byte), typeof(sbyte), typeof(uint))]
+        public sealed partial class TradingSession;
+        """;
+
     private const string Orders = "global::Shop.Persistence.OrderColumns";
     private const string F = "global::Torpor.Sessions.Queries.Criteria.Functions";
     private const string Value = F + ".Value<global::Shop.Order, string>";
@@ -116,12 +124,15 @@ public sealed class TextQueryFunctionTests
         await Assert.That(diagnostics.Select(found => found.Id)).Contains("TORP0230");
     }
 
-    private const string Declarations = """
-        [SqlFunction("ext.unaccent", typeof(string), typeof(string))]
-        [SqlFunction("public.similar", typeof(bool), typeof(string), typeof(string))]
-        [SqlFunction("widen", typeof(long), typeof(int), typeof(long))]
-        public sealed partial class TradingSession;
-        """;
+    /// <summary>C# converts an <c>int</c> constant that fits to a smaller parameter.</summary>
+    [Test]
+    public async Task AWholeLiteralThatFitsASmallerParameterIsTaken()
+    {
+        var where = WhereOf("narrow(o.Notes, 2, 3, -4, 0x10) == 1", "", Declarations);
+
+        await Assert.That(where).Contains("Value<global::Shop.Order, short>(2)");
+        await Assert.That(where).Contains("Value<global::Shop.Order, uint>(0x10)");
+    }
 
     private static string WhereOf(string condition, string parameters, string? declarations = null)
     {

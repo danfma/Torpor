@@ -52,6 +52,21 @@ public sealed class TextQueryFunctionDiagnosticTests
     }
 
     [Test]
+    public async Task AWholeLiteralThatDoesNotFitItsParameterIsRefused()
+    {
+        var diagnostic = Refusal(
+            "narrow(o.Notes, 40000) == 1",
+            "",
+            """
+            [SqlFunction("narrow", typeof(int), typeof(string), typeof(short))]
+            public sealed partial class TradingSession;
+            """
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0094");
+    }
+
+    [Test]
     public async Task AnUnknownNameListsTheDeclaredOnesToo()
     {
         var diagnostic = Refusal(
