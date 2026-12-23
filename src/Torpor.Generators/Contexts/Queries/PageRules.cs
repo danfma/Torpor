@@ -52,7 +52,7 @@ internal static class PageRules
     {
         if (pages.Count > 1)
         {
-            return "it has two Page parameters";
+            return "it has more than one Page parameter";
         }
 
         var page = pages[0];

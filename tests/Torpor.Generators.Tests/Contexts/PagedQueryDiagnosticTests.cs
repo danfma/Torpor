@@ -42,7 +42,7 @@ public sealed class PagedQueryDiagnosticTests
     {
         await AssertRefused(
             $"{attribute}public partial ValueTask<IList<Order>> Find({Page} first, {Page} second);",
-            "it has two Page parameters"
+            "it has more than one Page parameter"
         );
     }
 
@@ -67,6 +67,17 @@ public sealed class PagedQueryDiagnosticTests
             $$"""[Sql("SELECT {o.*} FROM {Order o}")] public partial {{result}} Find({{Page}} page);""",
             "parameter 'page' is a Page, which [Sql] does not apply; write LIMIT :take OFFSET :skip in its text and take the two numbers as int parameters"
         );
+    }
+
+    /// <summary>The text that reads the page as a value is one mistake, and one error.</summary>
+    [Test]
+    public async Task ASqlTextThatNamesThePageIsReportedOnce()
+    {
+        var diagnostic = Refusal(
+            $$"""[Sql("SELECT {o.*} FROM {Order o} LIMIT :page")] public partial ValueTask<IList<Order>> Find({{Page}} page);"""
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0077");
     }
 
     [Test]

@@ -51,6 +51,30 @@ public sealed class PagedQueryTests
         await Assert.That(generated.Sql).Contains(" LIMIT ");
     }
 
+    /// <summary>The total is counted with the filter of the pages, and with no paging.</summary>
+    [Test]
+    public async Task TheCountOfTheDraftsSendsTheFilterOfTheirPages()
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow([("count", 3L)]);
+        scenario.Database.ReturnsRow([("count", 3L)]);
+
+        await ((IDraftOrders)new OrderingSession(session).Orders).CountAsync(Ids);
+
+        await session
+            .Query<Order>()
+            .Where(OrderColumns.Id.In(Ids))
+            .Where(OrderColumns.Status.Eq(OrderStatus.Draft))
+            .CountAsync();
+
+        var commands = scenario.Database.Commands;
+
+        await Assert.That(commands[0].Sql).IsEqualTo(commands[1].Sql);
+        await Assert.That(commands[0].ParameterText).IsEqualTo(commands[1].ParameterText);
+    }
+
     [Test]
     public async Task APageOfASignatureQuerySendsTheSkipAndTakeOfItsCriteria()
     {

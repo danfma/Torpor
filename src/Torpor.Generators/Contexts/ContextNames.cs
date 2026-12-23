@@ -51,7 +51,7 @@ internal static class ContextNames
     /// <summary>The CLR name of <see cref="Association"/>, as a type identity starts.</summary>
     public const string AssociationIdentity = "Torpor.Sessions.Associations.Association`1";
 
-    /// <summary>The page a query applies, as generated code names it.</summary>
+    /// <summary>The page a query applies, by the qualified name a parameter is recognized by.</summary>
     public const string Page = "global::Torpor.Sessions.Queries.Page";
 
     /// <summary>The criteria query of an entity, open: its type argument is the entity.</summary>

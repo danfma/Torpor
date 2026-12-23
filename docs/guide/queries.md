@@ -200,8 +200,7 @@ public sealed partial class OrderRepository : IDraftOrders
   order. A count or exists query loads nothing to fetch and refuses one (TORP0077).
 - A `Page` parameter is the [page](#paging) of the list.
 - Anything richer is a [`[Query]` method](#query-methods) (another operator, `OR`, an order), a
-  `[Sql]` method, or a method you write over `Query()`, as `IDraftOrders.CountAsync`, which counts
-  a set of identifiers, is.
+  `[Sql]` method, or a method you write over `Query()`.
 
 Use it:
 
@@ -270,9 +269,9 @@ public partial ValueTask<IList<Order>> InStatus(
   `!(o.CustomerId == customer) || o.CustomerId == null`, in parentheses if more follows.
 - A null array given to `Contains` throws `ArgumentNullException` before a query is sent.
 - A `Page` parameter is the [page](#paging) of the list; the text says nothing about it.
-- What is not listed here (joins, projections, functions, arithmetic, paging in the text) is
-  TORP0092, which says on the token what to write instead. Use criteria or `[Sql]` for it, and a
-  `Page` parameter for paging.
+- What is not listed here (joins, projections, functions, arithmetic) is TORP0092, which says on
+  the token what to write instead. Use criteria or `[Sql]` for it. Paging written in the text is a
+  build error too: take a `Page` parameter.
 
 ## Paging
 

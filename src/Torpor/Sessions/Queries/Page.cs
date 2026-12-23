@@ -34,6 +34,10 @@ public readonly record struct Page
     /// <exception cref="InvalidOperationException">This is <c>default(Page)</c>.</exception>
     public int Take => _isCreated ? _take : throw NotAPage();
 
+    /// <summary>The bounds of the page, or <c>default(Page)</c> where there is none.</summary>
+    public override string ToString() =>
+        _isCreated ? $"Page {{ Skip = {_skip}, Take = {_take} }}" : "default(Page)";
+
     /// <summary>Creates the page that passes over <paramref name="skip"/> rows and returns at most <paramref name="take"/>.</summary>
     /// <param name="skip">The rows to pass over, zero or more.</param>
     /// <param name="take">The most rows to return, zero or more, as the criteria's <c>Take</c> accepts.</param>
@@ -46,10 +50,6 @@ public readonly record struct Page
 
         return new Page(skip, take);
     }
-
-    /// <summary>The bounds of the page, or <c>default(Page)</c> where there is none.</summary>
-    public override string ToString() =>
-        _isCreated ? $"Page {{ Skip = {_skip}, Take = {_take} }}" : "default(Page)";
 
     private static InvalidOperationException NotAPage() =>
         new("default(Page) is not a page; create one with Page.Of(skip, take).");

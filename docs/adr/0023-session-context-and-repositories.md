@@ -641,8 +641,8 @@ Open question 3 is answered and built. This amendment records what was built whe
 
 - **Runtime:** `Torpor.Sessions.Queries.Page`, a `readonly record struct` with a private constructor, the factory `Of(int skip, int take)`, and `Skip` and `Take`. Nothing else in the runtime changes: a page is the criteria's `Skip` and `Take`.
 - **Generator:** a parameter of that type, under any name, is a control parameter of signature and `[Query]` methods. Its rules are in `Contexts.Queries.PageRules`, and the generated call ends in `.Skip(@page.Skip).Take(@page.Take)`.
-- **Diagnostics:** no new id. Every refusal is TORP0077 with its own reason: a count or exists query; a result of one entity (`T` or `T?`); two `Page` parameters; a nullable `Page`; and a `[Sql]` method, whose message says to write `LIMIT :take OFFSET :skip` and take two `int` parameters. A page named in the text of a `[Query]` is refused as any control parameter is (TORP0081).
-- **Sample:** the paged draft-orders query is `OrderRepository.PageOfDrafts`, a `[Query]`, as Slices intended. `IDraftOrders` keeps its `int` numbers, so the domain still sees no Torpor type. The count stays criteria.
+- **Diagnostics:** no new id. Every refusal is TORP0077 with its own reason: a count or exists query; a result of one entity (`T` or `T?`); more than one `Page` parameter; a nullable `Page`; and a `[Sql]` method, whose message says to write `LIMIT :take OFFSET :skip` and take two `int` parameters, and whose text naming the page adds no TORP0086. A page named in the text of a `[Query]` is refused as any control parameter is (TORP0081).
+- **Sample:** the paged draft-orders query is `OrderRepository.PageOfDrafts`, a `[Query]`, as Slices intended. `IDraftOrders` keeps its `int` numbers, so the domain still sees no Torpor type. Its count is `CountOfDrafts`, a `[Query]` with the same `where`, so the total and the pages are filtered by the same words.
 
 ### Points the implementation settled
 

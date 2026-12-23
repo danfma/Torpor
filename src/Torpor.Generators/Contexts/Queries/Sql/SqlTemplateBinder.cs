@@ -134,6 +134,12 @@ internal sealed class SqlTemplateBinder
             return [new SqlParameterPiece(parameter.Name)];
         }
 
+        // A page is refused as the method's parameter, which says all there is to say of its name.
+        if (_method.Parameters.Any(page => page.IsPage && page.Name == parameter.Name))
+        {
+            return [];
+        }
+
         var names =
             _values.Count == 0 ? "none" : string.Join(", ", _values.Select(value => value.Name));
 

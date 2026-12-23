@@ -9,7 +9,6 @@ using Ordering.Persistence.Orders;
 using Torpor.Contexts;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Queries;
-using Torpor.Sessions.Queries.Criteria;
 
 namespace Ordering.Persistence;
 
@@ -20,9 +19,9 @@ public sealed partial class OrderingSession
     /// each parameter named after a mapped member is an equality filter, and the return type
     /// decides the result. What needs more (a set of identifiers, an order) is written as a query
     /// over the mapped members or by hand over the generated columns. This repository implements
-    /// the domain's <see cref="IDraftOrders"/> both ways, and explicitly: its members read only
-    /// drafts, which their names do not say beside the repository's own, so they are reached
-    /// through the port.
+    /// the domain's <see cref="IDraftOrders"/> with queries of its own, and explicitly: its members
+    /// read only drafts, which their names do not say beside the repository's own, so they are
+    /// reached through the port.
     /// </summary>
     public sealed partial class OrderRepository : IDraftOrders
     {
@@ -148,13 +147,23 @@ public sealed partial class OrderingSession
             CancellationToken cancellationToken
         );
 
+        /// <summary>Counts the requested draft orders, with the filter of their pages.</summary>
+        [Query(
+            """
+            from o in Orders
+            where ids.Contains(o.Id) && o.Status == OrderStatus.Draft
+            select o
+            """
+        )]
+        private partial ValueTask<long> CountOfDrafts(
+            OrderId[] ids,
+            CancellationToken cancellationToken
+        );
+
         /// <summary>Counts the requested draft orders without paging or materialization.</summary>
         ValueTask<long> IDraftOrders.CountAsync(
             OrderId[] ids,
             CancellationToken cancellationToken
-        ) => Drafts(ids).CountAsync(cancellationToken);
-
-        private ICriteria<Order> Drafts(OrderId[] ids) =>
-            Query().Where(OrderColumns.Id.In(ids)).Where(OrderColumns.Status.Eq(OrderStatus.Draft));
+        ) => CountOfDrafts(ids, cancellationToken);
     }
 }
