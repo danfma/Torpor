@@ -424,7 +424,8 @@ await factory.ValidateSchemaAsync(tenant);    // TenantIsolation.Database: one t
   column `xmin` for a generated version, both always `NOT NULL` even when the mapped member is
   nullable); the tenant column; the owner key a key-owning collection adds to its child's table (by
   type); every element collection's table (ADR-0036), whose key and tenant columns must be
-  `NOT NULL`; ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present,
+  `NOT NULL`; the join table of every owning many-to-many collection (ADR-0035), whose columns must
+  all be `NOT NULL`; ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present,
   on the column, listing exactly the values or labels; a flags constraint by presence); and the
   columns no mapping writes that are `NOT NULL` without a default, which every insert would miss.
 - **Types** are judged by the provider type: `int` needs `int4` exactly, a `string` takes `text`,

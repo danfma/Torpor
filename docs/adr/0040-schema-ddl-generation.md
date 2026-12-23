@@ -185,11 +185,11 @@ ordinary key column, and nothing is added for it.
 |---|---|
 | Primary key of an entity table | `[tenant,] <identifier columns in key order>` |
 | Primary key of an element table | None: duplicates are legal in a bag |
-| Primary key of a join table (slice 3) | `[tenant,] <owner key>, <target key>`, a shared column once |
+| Primary key of a join table | `[tenant,] <owner key>, <target key>`, a shared column once |
 | Foreign key to a tenant-owned target | `(tenant, <key columns>)` references `(tenant, <target key>)` |
 | Foreign key to a global target | `(<key columns>)` references `(<target key>)`; no tenant |
 | Index of a collection key | `[tenant,] <key columns>` of the child or element table |
-| Second index of a join table (slice 3) | `[tenant,] <target key>`, for inverse loads and target deletes |
+| Second index of a join table | `[tenant,] <target key>`, for inverse loads and target deletes |
 
 - **Foreign keys come from** each many-to-one edge (`KeyOnly()` included), each key-owning collection,
   each element table, and both sides of a join table. An inverse collection adds only its index: the
@@ -240,7 +240,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Shared table, a required column that only a subtype collection's key is left to write | `Column '{column}' of table '{table}' is NOT NULL as '{entity}' maps it, and in the class hierarchy the '{subtype}' members of {owner}.{collection} write it but not every insert does, so an insert that leaves it out would fail. Make that member nullable.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
 | Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
-| A foreign key over two column types, in any reference, collection or element table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
+| A foreign key over two column types, in any reference, collection, element table or join table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
 | A foreign key over a column the script does not create | `Column '{column}' of table '{table}' is in foreign key '{name}', and the script does not create it.` |
 | A database type the script does not create | `Column '{column}' of table '{table}' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping that declares '{entity}' and the mappings that reference it, and write their tables by hand.` |
 | An enum column, native or not, on a table no mapping uses | `The enum column '{column}' is on table '{table}', which no mapping uses.` |
@@ -251,7 +251,6 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
 | One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
 | A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
-| A many-to-many collection, until join tables are created (#94) | `The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet.` |
 
 - A dialect without `ISchemaDdlDialect` is checked first and alone:
   `The dialect '{type}' cannot write a schema creation script.`
@@ -311,7 +310,8 @@ The method throws one `InvalidOperationException`. Its message starts with
   6. `CREATE INDEX`.
 - **Sort inside each group:** schema (none first), then table, then object name, all ordinal. Columns:
   the entity's mapping order, then the columns a key-owning collection adds, in key order. Element
-  table: owner key, tenant, element columns. In a shared table, the entities are taken in ordinal order
+  table: owner key, tenant, element columns. Join table (ADR-0035): owner key, target key, tenant, a
+  shared column once; its primary key has the tenant first. In a shared table, the entities are taken in ordinal order
   of their full names, and each adds the columns not yet there.
 - **Why not catalog order:** an entity's slot is a process-wide counter
   (`src/Torpor/Sessions/EntitySlot.cs:17`), so it depends on which type was used first. The text also
@@ -456,10 +456,10 @@ if (args is ["schema"])
        of a key, and SQLite has no `ALTER TABLE ... ADD CONSTRAINT`.
    - Test 1's "all scenario mappings" left out the class hierarchies until slice 3. Under Native AOT
      the tests run in CI only.
-3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
+3. **Inheritance and join tables (built).** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
    reference, and a key-owning collection on a subtype, whose key column must be nullable.
 
-   *As built, hierarchies only (join tables wait for #94):*
+   *As built, hierarchies:*
    - A hierarchy is the one table of its root: the columns up to the discriminator keep their
      nullability, the discriminator is `NOT NULL`, those after it are nullable, and it holds the
      foreign keys, indexes and element tables of every type's associations.
@@ -476,10 +476,19 @@ if (args is ["schema"])
    - A shared key column must have one database type as well as one provider type (TORP0114), so the
      generator refuses what the script refused: a native enum on one side and text on the other.
      Enum type names are compared as written. Decided by the implementation, not confirmed.
-   - A many-to-many collection stays refused (Decision 6). ADR-0035 slice 4 describes its join
-     table; the keys of Decision 4 must land with it, or the refusal stays.
    - Round trip: all mappings of `Torpor.Npgsql.Scenarios`, hierarchies included, script and
      validate. A scenario pins the columns and keys of a generated hierarchy, and saves and reads it.
+
+   *As built, join tables (with ADR-0035 slice 4):*
+   - Each owning many-to-many is one table, with the primary key, the two foreign keys and the second
+     index of Decision 4; the inverse side adds nothing. The refusal of Decision 6 for a
+     many-to-many, and its message, are gone.
+   - The foreign keys and the index take the names of Decision 5 from all their columns, the tenant
+     included.
+   - `GenerateSchemaCreationScript()` still refuses what the other rules refuse, in a join table as
+     in any other: a column over 63 bytes, a name two objects share, a type it does not create.
+   - A many-to-many with a type of a class hierarchy is still refused when the factory is built
+     (ADR-0035), so no script sees one yet.
 4. **Guide (built).** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column
    of the table in Context), the `23502` and `23503` cases, and recipes for Flyway, DbUp and Atlas.
    `docs/specification.md:409` and ADR-0029 are updated. *Exit:* each recipe we print was run once.
@@ -491,9 +500,10 @@ if (args is ["schema"])
    - The `23502` fix the guide gives is a column default. Dropping the `NOT NULL` makes validation
      report `ColumnAllowsNull`.
    - Without join tables, the `23503` case the guide gives is a delete of a row that another row
-     references. The join rows of Decision 4 wait for the join tables (#94).
-   - A many-to-many collection is refused (Decision 6), so the guide tells the reader to map the join
-     table as an entity.
+     references. The join rows of Decision 4 came later, with the join tables (#94).
+   - A many-to-many collection was refused (Decision 6) when the guide was written. Since join
+     tables are created, the guide says what the script writes for one, and that a linked row cannot
+     be deleted while its link is there.
    - The recipes were run on 2026-12-23 against PostgreSQL 18.7, from the text of the guide: Flyway
      Community 13.15.0, `dbup-postgresql` 7.0.1 on .NET SDK 11.0.100, and Atlas 1.4.8 without a
      login. None is a dependency of the repository, so CI does not run them.
