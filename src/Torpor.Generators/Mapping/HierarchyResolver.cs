@@ -1102,6 +1102,7 @@ internal static class HierarchyResolver
                     chain.Take(chain.Count - 1).SelectMany(s => s.Collections)
                 )
             );
+
             var ancestorElementCollections = EquatableArray.From(
                 finalizedRoot.ElementCollections.Concat(
                     chain.Take(chain.Count - 1).SelectMany(s => s.ElementCollections)

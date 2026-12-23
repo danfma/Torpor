@@ -140,11 +140,13 @@ public sealed partial class TphAssociationGeneratorTests
         await Assert
             .That(run.Diagnostics.Select(found => found.Id))
             .IsEquivalentTo(["TORP0168"], CollectionOrdering.Any);
+
         await Assert.That(ErrorsOf(output)).IsEmpty();
 
         await Assert
             .That(Source(run, "CardPaymentMapping.Associations"))
             .IsEqualTo(Source(without, "CardPaymentMapping.Associations"));
+
         await Assert
             .That(Source(run, "WirePaymentMapping.Associations"))
             .IsEqualTo(Source(without, "WirePaymentMapping.Associations"));
