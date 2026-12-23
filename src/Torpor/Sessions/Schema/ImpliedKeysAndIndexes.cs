@@ -96,9 +96,9 @@ internal sealed class ImpliedKeysAndIndexes
 
     /// <summary>
     /// A join table is the set of its links: its primary key, a foreign key to each side, and an
-    /// index on the target key, after the tenant column when there is one, for the loads from the
-    /// other side. It also serves the delete of a target, except of a global target in a tenant's
-    /// join table, whose foreign key leaves the tenant out.
+    /// index on the columns of the foreign key to the target, for the loads from the other side and
+    /// the delete of a target. Those are the target key, after the tenant column when the target has
+    /// a tenant: a global target is deleted by its key alone.
     /// </summary>
     private void AddJoinTable(MappedJoinTable joinTable)
     {
@@ -109,13 +109,14 @@ internal sealed class ImpliedKeysAndIndexes
         expected.ClaimPrimaryKey(expected.Entity, TenantFirst(tenant, joinTable.LinkColumns()));
         AddForeignKey(table, tenant, joinTable.Join.OwnerKey, joinTable.Owner.Shape);
         AddForeignKey(table, tenant, joinTable.Join.TargetKey, joinTable.Target.Shape);
-        expected.AddIndex(TenantFirst(tenant, joinTable.Join.TargetKey));
+        expected.AddIndex(
+            ReferencingColumns(tenant, joinTable.Join.TargetKey, joinTable.Target.Shape)
+        );
     }
 
     /// <summary>
-    /// A foreign key to a tenant-owned target carries the tenant of the referencing table; to a
-    /// global one it carries none. A global table never references a tenant-owned one here: Compile
-    /// refuses the reference, and the owner of a collection is recorded instead.
+    /// Adds the foreign key of those columns. A global table never references a tenant-owned one
+    /// here: Compile refuses the reference, and the owner of a collection is recorded instead.
     /// </summary>
     private void AddForeignKey(
         TableName table,
@@ -126,7 +127,7 @@ internal sealed class ImpliedKeysAndIndexes
     {
         _tables[table]
             .AddForeignKey(
-                target.IsTenantScoped ? TenantFirst(tenant, columns) : columns,
+                ReferencingColumns(tenant, columns, target),
                 target.Table,
                 PrimaryKeyOf(target)
             );
@@ -186,6 +187,16 @@ internal sealed class ImpliedKeysAndIndexes
 
         return TenantFirst(TenantColumnOf(shape), KeyColumns.Of(columns));
     }
+
+    /// <summary>
+    /// The columns of a foreign key: to a tenant-owned target they carry the tenant of the
+    /// referencing table; to a global one they carry none.
+    /// </summary>
+    private static KeyColumns ReferencingColumns(
+        string? tenant,
+        KeyColumns columns,
+        EntityShape target
+    ) => target.IsTenantScoped ? TenantFirst(tenant, columns) : columns;
 
     private static string? TenantColumnOf(EntityShape shape) =>
         shape.IsTenantScoped ? shape.ColumnAt(shape.TenantOrdinal) : null;

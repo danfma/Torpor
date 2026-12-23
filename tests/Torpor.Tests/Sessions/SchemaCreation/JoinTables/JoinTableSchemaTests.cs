@@ -147,9 +147,7 @@ public sealed partial class JoinTableSchemaTests
                 "FOREIGN KEY (\"organization_tenant\", \"regional_organization_id\") REFERENCES \"jt_organizations\" (\"organization_tenant\", \"id\")"
             );
 
-        await Assert
-            .That(statements[3])
-            .EndsWith($"ON \"{table}\" (\"organization_tenant\", \"certification_label_id\")");
+        await Assert.That(statements[3]).EndsWith($"ON \"{table}\" (\"certification_label_id\")");
 
         var names = Script(Organizations)
             .Statements.Select(NameOf)
