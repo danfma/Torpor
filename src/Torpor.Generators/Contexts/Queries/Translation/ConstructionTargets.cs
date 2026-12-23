@@ -39,22 +39,15 @@ internal sealed class ConstructionTargets(
             return targets;
         }
 
-        var taken = string.Join(", ", parameters.Select(member => member.Name));
-
-        var unfilled = type
-            .Members.Where(member => member.IsNeeded && !member.Role.IsParameter)
-            .Select(member => member.Name)
-            .ToList();
-
-        // A member outside the constructor has no position: neither form of 'new' reaches it here.
-        var remedy =
-            unfilled.Count == 0
-                ? ""
-                : $"; 'select new' cannot fill {string.Join(", ", unfilled)} besides the constructor, so write criteria with a projection list, or [Sql]";
+        var taken =
+            parameters.Count == 0
+                ? "none; write 'new " + type.SimpleName + " { Member = ... }'"
+                : string.Join(", ", parameters.Select(member => member.Name))
+                    + (OutsideTheConstructor() is { } unfilled ? $"; {unfilled}" : "");
 
         refuse(
             construction.Range,
-            $"'new {type.SimpleName}(...)' has {count} argument(s), but the constructor of '{type.SimpleName}' takes: {taken}{remedy}"
+            $"'new {type.SimpleName}(...)' has {count} argument(s), but the constructor of '{type.SimpleName}' takes: {taken}"
         );
 
         return null;
@@ -91,7 +84,6 @@ internal sealed class ConstructionTargets(
             .Members.Where(member =>
                 member.IsNeeded && targets.All(target => target.Member != member)
             )
-            .Select(member => member.Name)
             .ToList();
 
         if (missing.Count == 0)
@@ -99,12 +91,39 @@ internal sealed class ConstructionTargets(
             return targets;
         }
 
+        // What the constructor takes, no initializer sets: say so before the other form is tried.
+        var remedy = missing.Any(member => member.Role.IsParameter)
+            ? "; "
+                + (
+                    OutsideTheConstructor()
+                    ?? $"pass what the constructor takes by position in 'new {type.SimpleName}(...)'"
+                )
+            : "";
+
+        var names = string.Join(", ", missing.Select(member => member.Name));
+
         refuse(
             construction.Range,
-            $"'new {type.SimpleName} {{ ... }}' does not set {string.Join(", ", missing)}"
+            $"'new {type.SimpleName} {{ ... }}' does not set {names}{remedy}"
         );
 
         return null;
+    }
+
+    /// <summary>
+    /// Why neither form of <c>new</c> creates the class, or null when one may: a needed member
+    /// outside the constructor has no position, and the forms are not mixed.
+    /// </summary>
+    private string? OutsideTheConstructor()
+    {
+        var unfilled = type
+            .Members.Where(member => member.IsNeeded && !member.Role.IsParameter)
+            .Select(member => member.Name)
+            .ToList();
+
+        return unfilled.Count == 0 || type.Members.All(member => !member.Role.IsParameter)
+            ? null
+            : $"'select new' cannot fill {string.Join(", ", unfilled)} besides the constructor, so write criteria with a projection list, or [Sql]";
     }
 
     private string ReasonAgainst(string name, bool isRepeated)

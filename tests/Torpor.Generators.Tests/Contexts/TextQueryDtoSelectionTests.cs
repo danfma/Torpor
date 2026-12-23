@@ -25,6 +25,16 @@ public sealed class TextQueryDtoSelectionTests
 
         public sealed record Ranked(int Priority);
 
+        public sealed class Counted
+        {
+            public required int Priority { get; init; }
+        }
+
+        public sealed record Tagged(int Priority)
+        {
+            public string? Note { get; set; }
+        }
+
         #nullable disable
         public sealed class Loose
         {
@@ -61,6 +71,7 @@ public sealed class TextQueryDtoSelectionTests
     [Arguments("new Shop . Ranked(o.Priority)")]
     [Arguments("new Shop\\n.Ranked(o.Priority)")]
     [Arguments("new global :: Shop.Ranked(o.Priority)")]
+    [Arguments("new @Ranked(o.Priority)")]
     public async Task AQualifiedNameIsTheSameNameHoweverItIsSpaced(string select)
     {
         var (source, ids) = Generated(select, "Ranked");
@@ -69,15 +80,41 @@ public sealed class TextQueryDtoSelectionTests
         await Assert.That(source).Contains("SetProjection");
     }
 
-    private static (string Source, string Ids) Generated(string select, string row)
+    [Test]
+    [Arguments("new Counted(o.Priority)", "Counted", "write 'new Counted { Member = ... }'")]
+    [Arguments(
+        "new Tagged { Note = o.Notes }",
+        "Tagged",
+        "pass what the constructor takes by position in 'new Tagged(...)'"
+    )]
+    public async Task ARefusedFormOfNewNamesTheFormThatWorks(
+        string select,
+        string row,
+        string remedy
+    )
     {
-        var (run, _) = ContextHarness.Run(
+        var (run, _) = ContextHarness.Run(Sources(select, row));
+        var finding = run.Diagnostics.Single();
+
+        await Assert.That(finding.Id).IsEqualTo("TORP0292");
+
+        await Assert
+            .That(finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
+            .Contains(remedy);
+    }
+
+    private static string[] Sources(string select, string row) =>
+        [
             ContextSources.TradingSession,
             ContextSources.OrderRepositoryPart(
                 $"[Query(\"from o in Orders select {select}\")] public partial ValueTask<IList<{row}>> Find();"
             ),
-            Dtos
-        );
+            Dtos,
+        ];
+
+    private static (string Source, string Ids) Generated(string select, string row)
+    {
+        var (run, _) = ContextHarness.Run(Sources(select, row));
 
         return (
             ContextHarness.ContextSourceOf(run, "TradingSession"),

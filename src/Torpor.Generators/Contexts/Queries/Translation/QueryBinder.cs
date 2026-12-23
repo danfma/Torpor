@@ -62,14 +62,6 @@ internal sealed class QueryBinder(
             : BoundQuery.Planned(method, plan, binding.Warnings);
     }
 
-    private static RowsRead RowsOf(QueryReading reading) =>
-        reading switch
-        {
-            ReadQuery { Model.Selection: null } => RowsRead.Entities,
-            ReadQuery => RowsRead.Values,
-            _ => RowsRead.Unknown,
-        };
-
     /// <summary>Its own findings, unless the context's declaration may be what is wrong.</summary>
     private static BoundQuery Refused(QueryMethod method, QueryBinding binding) =>
         binding.MayCallARefusedDeclaration
@@ -273,4 +265,12 @@ internal sealed class QueryBinder(
 
         return true;
     }
+
+    private static RowsRead RowsOf(QueryReading reading) =>
+        reading switch
+        {
+            ReadQuery { Model.Selection: null } => RowsRead.Entities,
+            ReadQuery => RowsRead.Values,
+            _ => RowsRead.Unknown,
+        };
 }

@@ -162,14 +162,6 @@ internal sealed class SelectionReader(string variable)
             : null;
     }
 
-    /// <summary>The type as its tokens write it: the spaces and line breaks between them are not its name.</summary>
-    private static string NameOf(TypeSyntax type) =>
-        string.Concat(type.DescendantTokens().Select(token => token.Text));
-
-    /// <summary>Whether a function or method is applied somewhere in the expression.</summary>
-    private static bool Calls(ExpressionSyntax expression) =>
-        expression.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any();
-
     private QuerySelection? Refuse(ExpressionSyntax expression)
     {
         Refusal ??= UnsupportedConstructs.Of(
@@ -182,4 +174,12 @@ internal sealed class SelectionReader(string variable)
 
         return null;
     }
+
+    /// <summary>The type as its tokens write it: the spaces and line breaks between them are not its name.</summary>
+    private static string NameOf(TypeSyntax type) =>
+        string.Concat(type.DescendantTokens().Select(token => token.Text));
+
+    /// <summary>Whether a function or method is applied somewhere in the expression.</summary>
+    private static bool Calls(ExpressionSyntax expression) =>
+        expression.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any();
 }

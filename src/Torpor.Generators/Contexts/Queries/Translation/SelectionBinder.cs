@@ -234,8 +234,9 @@ internal sealed class SelectionBinder(
             return false;
         }
 
-        var full = Display(TypeNameText.WithoutTypeArguments(rowType));
-        var name = Display(written);
+        var full = Display(TypeNameText.WithoutTypeArguments(rowType)).Replace("@", "");
+        // '@' is how a name is written, not part of it.
+        var name = Display(written).Replace("@", "");
 
         return full == name || full.EndsWith("." + name, System.StringComparison.Ordinal);
     }
