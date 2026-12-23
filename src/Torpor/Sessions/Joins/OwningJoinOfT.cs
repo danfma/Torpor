@@ -23,8 +23,9 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
     private readonly ConditionalWeakTable<PersistentBag<TTarget>, JoinKeyState<TTargetId>> _states =
         new();
 
-    // The bag whose rows were last known for each owner, so the one it replaces is not trusted again.
-    private readonly ConditionalWeakTable<object, PersistentBag<TTarget>> _latest = new();
+    // The bags of each owner that know its rows. A load adds one; only an accepted flush of one makes
+    // the others stale.
+    private readonly ConditionalWeakTable<object, List<PersistentBag<TTarget>>> _known = new();
 
     public override void EnsureFillable(PersistentBag<TTarget> bag, IList<TTarget> rows)
     {
@@ -43,13 +44,11 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         state.Snapshot = loaded;
         state.PendingInsertIds = null;
         state.UnwrittenIds?.ExceptWith(loaded);
-        // A list its owner no longer holds, read after a flush replaced it: the read writes nothing,
-        // and if the list is assigned back it replaces again.
-        if (
-            _latest.TryGetValue(bag.Owner, out var latest)
-            && !ReferenceEquals(latest, bag)
-            && !bag.Loader.OwnerHolds(bag.Owner, bag)
-        )
+        var known = KnownOf(bag.Owner);
+
+        // A list its owner no longer holds, read after another one was known: the read writes
+        // nothing, and if the list is assigned back it replaces again.
+        if (known.Count > 0 && !known.Contains(bag) && !bag.Loader.OwnerHolds(bag.Owner, bag))
         {
             state.Snapshot = null;
             bag.MarkSuperseded();
@@ -57,26 +56,39 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
             return;
         }
 
-        Supersede(bag);
+        if (!known.Contains(bag))
+        {
+            known.Add(bag);
+        }
     }
 
-    // A replaced list given back later must count as a replacement again: what it knew of the rows
-    // is no longer what the database holds.
-    private void Supersede(PersistentBag<TTarget> bag)
+    // What the other lists knew of the rows is no longer what the database holds, so one of them
+    // given back replaces again. An unloaded one is left unmarked: it loads the rows when read.
+    private void Supersede(PersistentBag<TTarget> written)
     {
-        if (_latest.TryGetValue(bag.Owner, out var previous))
+        var known = KnownOf(written.Owner);
+
+        foreach (var other in known)
         {
-            if (ReferenceEquals(previous, bag))
+            if (ReferenceEquals(other, written))
             {
-                return;
+                continue;
             }
 
-            _states.Remove(previous);
-            previous.MarkSuperseded();
+            _states.Remove(other);
+
+            if (other.IsInitialized)
+            {
+                other.MarkSuperseded();
+            }
         }
 
-        _latest.AddOrUpdate(bag.Owner, bag);
+        known.Clear();
+        known.Add(written);
     }
+
+    private List<PersistentBag<TTarget>> KnownOf(object owner) =>
+        _known.GetValue(owner, static _ => []);
 
     private static void EnsureKeptAreAmong(
         PersistentBag<TTarget> bag,

@@ -74,8 +74,9 @@ loaded, and send only what changed:
 - an `UPDATE` of only the changed columns per changed entity, and nothing for a clean one;
 - a `DELETE` per deleted entity;
 - the cascades of collections ([mapping](mapping.md#one-to-many-collections));
-- a `DELETE` or an `INSERT` per link added to or removed from an owning
-  [many-to-many collection](mapping.md#many-to-many-collections);
+- an `INSERT` per link added to an owning
+  [many-to-many collection](mapping.md#many-to-many-collections) and a `DELETE` per link removed, or,
+  for a replaced list, one `DELETE` of the owner's links and an `INSERT` per link;
 - a `DELETE` and an `INSERT` per value for each changed
   [element collection](mapping.md#element-collections-values-in-a-child-table).
 

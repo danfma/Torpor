@@ -31,6 +31,8 @@ internal sealed class DeletedBagDetacher : ICollectionVisitor
     )
         where TTarget : class
     {
+        // The delete refuses another owner's list before this runs; the owner test keeps the
+        // detach to the entity's own list all the same.
         if (
             field is PersistentBag<TTarget> bag
             && ReferenceEquals(bag.Owner, visit.Owner)

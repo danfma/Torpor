@@ -61,6 +61,65 @@ public sealed partial class ManyToManyWriteTests
         article.Replace(original);
         session.Flush();
 
+        await Assert
+            .That(database.Statements)
+            .IsEquivalentTo(
+                [$"{DeleteLinks} [1]", $"{InsertLink} [1,2]"],
+                CollectionOrdering.Matching
+            );
+    }
+
+    [Test]
+    public async Task ReadingAListGivenBackLeavesTheCurrentOneAsItWas()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var original = article.Labels;
+
+        article.Replace([session.Get<Label, int>(4)!]);
+        session.Flush();
+        database.Statements.Clear();
+
+        var current = article.Labels;
+
+        article.Replace(original);
+        _ = original.Count;
+        article.Replace(current);
+
+        await Assert.That(session.IsDirty()).IsFalse();
+
+        session.Flush();
+
+        await Assert.That(database.Statements).IsEmpty();
+    }
+
+    [Test]
+    public async Task AListReadWhileHeldIsReplacedAgainOnceAnotherOneIsWritten()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var original = article.Labels;
+
+        article.Replace([session.Get<Label, int>(4)!]);
+        session.Flush();
+
+        var current = article.Labels;
+
+        article.Replace(original);
+        _ = original.Count;
+        article.Replace(current);
+        current.Add(session.Get<Label, int>(3)!);
+        session.Flush();
+        database.Statements.Clear();
+        article.Replace(original);
+        session.Flush();
+
         await Assert.That(database.Statements[0]).IsEqualTo($"{DeleteLinks} [1]");
     }
 
