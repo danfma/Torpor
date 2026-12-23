@@ -11,17 +11,19 @@ namespace Torpor.Generators.Contexts.Reading;
 
 /// <summary>
 /// Reads the <c>[SqlFunction]</c> attributes of a context, on any of its parts: the functions that
-/// can be called, and TORP0095 for each declaration that cannot.
+/// can be called, TORP0095 for each declaration that cannot, and what that one meant to declare.
 /// </summary>
 internal static class SqlFunctionReader
 {
     public static (
         IReadOnlyList<DeclaredFunction> Functions,
-        IReadOnlyList<PipelineDiagnostic> Refusals
+        IReadOnlyList<PipelineDiagnostic> Refusals,
+        IReadOnlyList<RefusedFunction> Refused
     ) Read(INamedTypeSymbol context, CancellationToken cancellation)
     {
         var functions = new List<DeclaredFunction>();
         var refusals = new List<PipelineDiagnostic>();
+        var refused = new List<RefusedFunction>();
 
         foreach (var attribute in context.GetAttributes())
         {
@@ -47,6 +49,8 @@ internal static class SqlFunctionReader
                     )
                 );
 
+                refused.Add(new RefusedFunction(name, arguments.Count));
+
                 continue;
             }
 
@@ -59,7 +63,7 @@ internal static class SqlFunctionReader
             );
         }
 
-        return (functions, refusals);
+        return (functions, refusals, refused);
     }
 
     /// <summary>The attribute's three arguments, or nothing where the source is half typed: the compiler reports that.</summary>

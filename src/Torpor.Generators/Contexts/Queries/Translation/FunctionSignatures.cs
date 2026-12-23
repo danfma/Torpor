@@ -6,23 +6,18 @@ namespace Torpor.Generators.Contexts.Queries.Translation;
 
 /// <summary>
 /// Which function a call names, among the built-ins and those the context declares. A call that
-/// gives <see langword="null"/> has left its finding in the binding.
+/// gives <see langword="null"/> has stopped the binding, with its finding unless the function is
+/// one a refused <c>[SqlFunction]</c> meant to declare.
 /// </summary>
 internal sealed class FunctionSignatures(
     IReadOnlyList<DeclaredFunction> declared,
+    IReadOnlyList<RefusedFunction> refused,
     QueryBinding binding
 )
 {
     public FunctionSignature? Of(CallOperand call)
     {
         var candidates = CandidatesOf(call);
-
-        if (candidates.Count == 0)
-        {
-            Unknown(call);
-
-            return null;
-        }
 
         var signature = candidates.FirstOrDefault(candidate =>
             candidate.Parameters.Count == call.Arguments.Count
@@ -31,6 +26,20 @@ internal sealed class FunctionSignatures(
         if (signature is not null)
         {
             return signature;
+        }
+
+        if (IsRefusedDeclaration(call, hasNoOther: candidates.Count == 0))
+        {
+            binding.StopForARefusedDeclaration();
+
+            return null;
+        }
+
+        if (candidates.Count == 0)
+        {
+            Unknown(call);
+
+            return null;
         }
 
         var takes = candidates.Select(candidate =>
@@ -47,6 +56,16 @@ internal sealed class FunctionSignatures(
 
         return null;
     }
+
+    /// <summary>
+    /// Only a call by name, as SQL writes it, can reach a declaration. Where nothing else has the
+    /// name, any number of arguments means the refused one.
+    /// </summary>
+    private bool IsRefusedDeclaration(CallOperand call, bool hasNoOther) =>
+        call.Form is not (CallForm.Coalescing or CallForm.Member)
+        && refused.Any(function =>
+            function.Name == call.Name && (hasNoOther || function.Arguments == call.Arguments.Count)
+        );
 
     private List<FunctionSignature> CandidatesOf(CallOperand call) =>
         call.Form switch

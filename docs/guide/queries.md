@@ -296,7 +296,8 @@ public partial ValueTask<IList<Order>> InStatus(
   no customer, and the build warns (TORP0230). Write `(o.CustomerId != customer || o.CustomerId == null)`
   to keep them, or `(o.CustomerId != customer && o.CustomerId != null)` to say they are not wanted,
   in the same `where`: the warning reads each clause on its own. Under a `!` the two change places,
-  and the message says which to write.
+  and the message says which to write. A built-in function that reads two nullable columns, as
+  `!starts_with(o.Member, o.Other)` does, gets no warning: say what you want of their null rows.
 - A null array or collection given to `Contains`, or a default `ImmutableArray<T>`, throws
   `ArgumentNullException` before a query is sent.
 - A `Page` parameter is the [page](#paging) of the list; the text says nothing about it.

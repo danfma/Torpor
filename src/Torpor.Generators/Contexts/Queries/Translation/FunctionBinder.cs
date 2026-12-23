@@ -11,6 +11,7 @@ namespace Torpor.Generators.Contexts.Queries.Translation;
 internal sealed class FunctionBinder(
     ContextEntity entity,
     IReadOnlyList<DeclaredFunction> declared,
+    IReadOnlyList<RefusedFunction> refused,
     MemberResolver members,
     ValueResolver values,
     ConstantResolver constants,
@@ -18,7 +19,7 @@ internal sealed class FunctionBinder(
 )
 {
     private readonly ArgumentRules _arguments = new(entity, constants, values, binding);
-    private readonly FunctionSignatures _signatures = new(declared, binding);
+    private readonly FunctionSignatures _signatures = new(declared, refused, binding);
     private readonly CriteriaCalls _calls = new(entity);
 
     public Subject? Bind(CallOperand call)

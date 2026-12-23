@@ -46,10 +46,16 @@ internal sealed class QueryBinder(
 
         var plan = Plan(method, model, binding);
 
-        return plan is null || binding.Refusals.Count > 0
-            ? BoundQuery.Refused(method, binding.Refusals)
+        return plan is null || binding.IsStopped || binding.Refusals.Count > 0
+            ? Refused(method, binding)
             : BoundQuery.Planned(method, plan, binding.Warnings);
     }
+
+    /// <summary>A binding stopped with no finding of its own stopped for a refused declaration.</summary>
+    private static BoundQuery Refused(QueryMethod method, QueryBinding binding) =>
+        binding.Refusals.Count > 0
+            ? BoundQuery.Refused(method, binding.Refusals)
+            : BoundQuery.RefusedByTheContext(method);
 
     private CriteriaQuery? Plan(QueryMethod method, QueryModel model, QueryBinding binding)
     {
@@ -111,6 +117,7 @@ internal sealed class QueryBinder(
         var functions = new FunctionBinder(
             entity,
             selection.Declaration.Functions.ToList(),
+            selection.Declaration.RefusedFunctions.ToList(),
             members,
             values,
             constants,

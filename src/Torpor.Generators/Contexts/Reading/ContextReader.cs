@@ -58,7 +58,10 @@ internal static class ContextReader
             .ToList();
 
         var containers = ContextClassRules.ContainersOf(symbol).ToList();
-        var (functions, functionRefusals) = SqlFunctionReader.Read(symbol, cancellation);
+        var (functions, functionRefusals, refusedFunctions) = SqlFunctionReader.Read(
+            symbol,
+            cancellation
+        );
 
         return new ContextDeclaration(
             symbol.ContainingNamespace.IsGlobalNamespace
@@ -77,7 +80,8 @@ internal static class ContextReader
                 PartsOf(symbol, aggregates, context.SemanticModel.Compilation, kinds, cancellation)
             ),
             EquatableArray.From(functions),
-            EquatableArray.From(functionRefusals)
+            EquatableArray.From(functionRefusals),
+            EquatableArray.From(refusedFunctions)
         );
     }
 

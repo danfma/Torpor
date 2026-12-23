@@ -38,10 +38,19 @@ internal sealed record ArgumentPosition(
         QueryFinding.Of(
             ContextDiagnostics.WrongFunctionArguments,
             argument.Range,
-            Same?.Column.IsConverted == true
-                ? $"argument {Index + 1} of '{Signature.Name}' is '{argument.Text}', but the first is stored through a converter; give it a parameter or a literal, which are bound as the first is"
-                : $"argument {Index + 1} of '{Signature.Name}' is '{argument.Text}', which is stored through a converter, and a function reads what is stored; compare the member itself, or use [Sql]"
+            $"argument {Index + 1} of '{Signature.Name}' is '{argument.Text}', {WhyNot()}"
         );
+
+    private string WhyNot() =>
+        Same?.Column switch
+        {
+            { IsStoredByEnumMapping: true } =>
+                "but the first is an enum, stored by name or by number as its mapping says, and the build does not check that two columns store it alike; give it a parameter or a constant, which are bound as the first is",
+            { IsConverted: true } =>
+                "but the first is stored through a converter; give it a parameter or a literal, which are bound as the first is",
+            _ =>
+                "which is stored through a converter, and a function reads what is stored; compare the member itself, or use [Sql]",
+        };
 
     public static string Display(string type) =>
         type == FunctionTable.Same ? "any type" : type.Replace(GlobalPrefix, "");

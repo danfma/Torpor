@@ -1821,9 +1821,10 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `[SqlFunction("{0}")] on '{1}' cannot be used: {2}`
 
-**Cause.** The name is not an identifier or `schema.identifier`, it is declared twice with the same number of arguments, it hides a built-in, or a type is not one `[Query]` checks: the types one column holds without a converter, not nullable.
+**Cause.** The name is not an identifier or `schema.identifier`, it is declared twice with the same number of arguments, it hides a built-in, a type is not one `[Query]` checks: the types one column holds without a converter, not nullable, or it is a `schema.Contains` with one argument, which is read as `values.Contains(o.Member)`.
 
-**Fix.** Correct the declaration the message names.
+**Fix.** Correct the declaration the message names. A query that calls a refused declaration reports
+nothing of its own for that call: its method throws until the declaration is fixed.
 
 ### TORP0096: The name given to an aggregate's repository cannot be used
 
@@ -1885,7 +1886,9 @@ Warning, `Torpor.Context`. See [ADR-0038](../adr/0038-compiled-linq-queries.md),
 `!=`, or another comparison or `Contains` under a `!`. The clause is judged as a whole, one column at a
 time, so `o.Member != x && o.Member == y` is not warned (`== y` drops the null row in C# too) and
 `o.Member != x || !(o.Member == null)` is. There is one warning per column and clause, on a
-comparison that causes it.
+comparison that causes it. A built-in function that reads two nullable columns, as
+`!starts_with(o.Member, o.Other)` does, is not warned, although SQL drops the rows where either is
+null: test the columns yourself.
 
 `{1}` is the advice, which depends on whether the comparison is under an odd number of `!`:
 

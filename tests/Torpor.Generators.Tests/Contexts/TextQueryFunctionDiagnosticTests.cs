@@ -259,6 +259,86 @@ public sealed class TextQueryFunctionDiagnosticTests
     }
 
     [Test]
+    [Arguments("""("f", typeof(object))""", "f(o.Notes) == p")]
+    [Arguments("""("f", typeof(string), typeof(int?))""", "f(o.Priority) == p")]
+    [Arguments("""("f", typeof(Shop.OrderNumber))""", "f() == p")]
+    [Arguments("""("ext.f", typeof(string), typeof(object))""", "ext.f(o.Notes) == p")]
+    [Arguments(
+        """("lower", typeof(string), typeof(string), typeof(string))""",
+        "lower(o.Notes, p) == p"
+    )]
+    [Arguments("""("f", typeof(bool), typeof(object))""", "f(o.Notes)")]
+    [Arguments("""("f", typeof(string), typeof(object))""", "lower(f(o.Notes)) == p")]
+    public async Task ACallOfARefusedDeclarationReportsTheDeclarationOnly(
+        string arguments,
+        string condition
+    )
+    {
+        var diagnostic = Single(
+            ContextSources.OrderRepositoryPart(
+                $"[Query(\"from o in Orders where {condition} select o\")] public partial ValueTask<IList<Order>> Find(string p);"
+            ),
+            ContextSources.PersistenceFile(
+                $"""
+                [SqlFunction{arguments}]
+                public sealed partial class TradingSession;
+                """
+            )
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0095");
+    }
+
+    /// <summary>Only the refused arity is silent: the accepted one is still checked.</summary>
+    [Test]
+    public async Task ACallOfTheAcceptedArityOfARefusedNameIsStillChecked()
+    {
+        var diagnostics = ContextHarness.Reported(
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(
+                """[Query("from o in Orders where f(o.Priority) == p select o")] public partial ValueTask<IList<Order>> Find(string p);"""
+            ),
+            ContextSources.PersistenceFile(
+                """
+                [SqlFunction("f", typeof(string), typeof(string))]
+                [SqlFunction("f", typeof(string), typeof(object), typeof(object))]
+                public sealed partial class TradingSession;
+                """
+            )
+        );
+
+        await Assert
+            .That(string.Join(" ", diagnostics.Select(found => found.Id).Order()))
+            .IsEqualTo("TORP0094 TORP0095");
+    }
+
+    /// <summary>The refused query still has a body, so C# reports no missing implementation.</summary>
+    [Test]
+    public async Task AQueryOfARefusedDeclarationIsGivenAThrowingBody()
+    {
+        var (run, output) = ContextHarness.Run(
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(
+                """[Query("from o in Orders where f(o.Notes) == p select o")] public partial ValueTask<IList<Order>> Find(string p);"""
+            ),
+            ContextSources.PersistenceFile(
+                """
+                [SqlFunction("f", typeof(string), typeof(object))]
+                public sealed partial class TradingSession;
+                """
+            )
+        );
+
+        var source = ContextHarness.ContextSourceOf(run, "TradingSession");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Find"))
+            .Contains("has a Torpor build error");
+    }
+
+    [Test]
     public async Task ADeclarationRepeatedWithTheSameArityIsRefusedOnce()
     {
         var diagnostic = Single(

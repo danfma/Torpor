@@ -6,8 +6,9 @@ using Torpor.Generators.Pipeline;
 namespace Torpor.Generators.Contexts.Queries;
 
 /// <summary>
-/// A query method and what it becomes. A method with <see cref="Refusals"/> has no
-/// <see cref="Plan"/> and is implemented with a body that throws; a planned one may still have
+/// A query method and what it becomes. A refused one has no <see cref="Plan"/> and is implemented
+/// with a body that throws; its <see cref="Refusals"/> say why, and are empty where a declaration
+/// of the context already does. A planned one may still have
 /// <see cref="Warnings"/>, which are reported and do not stop it.
 /// </summary>
 internal sealed record BoundQuery
@@ -57,4 +58,7 @@ internal sealed record BoundQuery
 
         return new BoundQuery(method, null, Array.AsReadOnly(refusals.ToArray()), []);
     }
+
+    /// <summary>A query refused only for what a declaration of its context reports.</summary>
+    public static BoundQuery RefusedByTheContext(QueryMethod method) => new(method, null, [], []);
 }

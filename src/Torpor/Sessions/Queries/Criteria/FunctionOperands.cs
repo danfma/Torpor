@@ -19,11 +19,6 @@ internal sealed class FunctionOperands<TEntity>
         params ReadOnlySpan<Operand<TEntity>> operands
     )
     {
-        foreach (var operand in operands)
-        {
-            ArgumentNullException.ThrowIfNull(operand, nameof(operands));
-        }
-
         _name = name;
         _isBuiltIn = isBuiltIn;
         _operands = operands.ToArray();

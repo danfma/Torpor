@@ -193,6 +193,11 @@ public static class Functions
         // Refuses a name that is no name where the criterion is built, not when it is first rendered.
         FunctionCall.ThrowIfNotDeclarable(name);
 
+        foreach (var argument in arguments)
+        {
+            ArgumentNullException.ThrowIfNull(argument, nameof(arguments));
+        }
+
         return Unconverted<TEntity, TResult>(new(name, isBuiltIn: false, arguments));
     }
 

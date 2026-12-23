@@ -96,8 +96,6 @@ public class Column<TEntity, TValue> : Operand<TEntity, TValue>
     /// <summary>Creates a descending sort key.</summary>
     public Order<TEntity> Desc() => new(Shape, Ordinal, true);
 
-    internal void Bind(TValue value, ParameterSink sink) => _bind(value, sink);
-
     internal override void ValidateOperand(EntityShape shape) =>
         Criterion<TEntity>.ValidateShape(Shape, shape);
 

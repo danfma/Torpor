@@ -24,7 +24,8 @@ internal sealed record ContextDeclaration(
     EquatableArray<AggregateDeclaration> Aggregates,
     EquatableArray<RepositoryPart> Parts,
     EquatableArray<DeclaredFunction> Functions,
-    EquatableArray<PipelineDiagnostic> FunctionRefusals
+    EquatableArray<PipelineDiagnostic> FunctionRefusals,
+    EquatableArray<RefusedFunction> RefusedFunctions
 )
 {
     /// <summary>The part the user declared for the repository of an aggregate, or <see langword="null"/> when there is none.</summary>

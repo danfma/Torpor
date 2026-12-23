@@ -182,6 +182,10 @@ public sealed class FunctionCriteriaTests
         await Assert.That(Named(() => Functions.Like(name, (string)null!))).IsEqualTo("pattern");
         await Assert.That(Named(() => Functions.Lower<Customer>(null!))).IsEqualTo("value");
         await Assert.That(Named(() => Functions.Length<Customer>(null!))).IsEqualTo("value");
+
+        await Assert
+            .That(Named(() => Functions.Call<Customer, bool>("ext.f", name, null!)))
+            .IsEqualTo("arguments");
     }
 
     private static string? Named(Action call)
