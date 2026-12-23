@@ -54,4 +54,11 @@ public interface ISchemaDdlDialect
     /// <param name="name">The schema name.</param>
     /// <returns><see langword="true"/> when the name is reserved.</returns>
     bool IsReservedSchemaName(string name);
+
+    /// <summary>
+    /// Whether every new database has this schema, so a script uses it without creating it.
+    /// </summary>
+    /// <param name="name">The schema name, as the mapping writes it.</param>
+    /// <returns><see langword="true"/> when the script leaves its creation out.</returns>
+    bool IsBuiltInSchema(string name);
 }

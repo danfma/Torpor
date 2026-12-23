@@ -103,11 +103,15 @@ if (args is ["schema"])
   extension type or a domain refuses the whole script. Generate it from a factory without that
   mapping and the mappings that reference it, and write their tables by hand.
 - With a schema per tenant the names are unqualified: set `search_path` before running it.
-- A mapping that names a schema, `public` included, adds `CREATE SCHEMA IF NOT EXISTS`, such as
-  `CREATE SCHEMA IF NOT EXISTS "public"`. PostgreSQL asks for the `CREATE` privilege on the database
+- A mapping that names a schema other than `public` adds `CREATE SCHEMA IF NOT EXISTS`, such as
+  `CREATE SCHEMA IF NOT EXISTS "billing"`. PostgreSQL asks for the `CREATE` privilege on the database
   for it, even when the schema exists, and otherwise fails with `42501`. Without that privilege,
   remove the line from the copy you run, if the schema exists, or have it granted:
   `GRANT CREATE ON DATABASE shop TO app_owner`.
+- The script never creates `public`, which every new PostgreSQL database has. Tables and types mapped
+  to it are still written as `"public"."orders"`, and the role needs `CREATE` on that schema. In a
+  database whose `public` schema was dropped, the first statement that creates an object in it, such
+  as a `CREATE TABLE`, fails with `3F000`: `schema "public" does not exist`. Create the schema first.
 - A table mapped without a schema and one of the same name mapped in `public` are taken as two
   tables, though a default `search_path` makes them one. Name the schema the same way everywhere.
 

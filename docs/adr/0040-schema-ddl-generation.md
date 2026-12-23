@@ -288,8 +288,8 @@ The method throws one `InvalidOperationException`. Its message starts with
 - A `NOT NULL` column that only one entity of a shared table maps is **not** a problem. It stays
   `NOT NULL`, as validation expects (`SchemaComparer.CompareColumn`). Two
   exceptions, both in the table of a class hierarchy, are refused: an entity that does not map the
-  discriminator, which is required and has no default (*decided by the implementation, not
-  confirmed*), and a mapped `NOT NULL` column that is also the key of a collection of a subtype,
+  discriminator, which is required and has no default, also when that entity is only read
+  (*confirmed by the owner on 2026-12-23*), and a mapped `NOT NULL` column that is also the key of a collection of a subtype,
   which the other rows are inserted without. Validation reports the second one too, unless the
   column has a default.
 - Validation keeps accepting what the script refuses, with the one exception above: since #101 it
@@ -300,7 +300,8 @@ The method throws one `InvalidOperationException`. Its message starts with
 ### 7. Order, determinism and safety
 
 - **Order of statements:**
-  1. `CREATE SCHEMA IF NOT EXISTS`, for each schema a mapping names (`CompiledCatalog.cs:87`);
+  1. `CREATE SCHEMA IF NOT EXISTS`, for each schema a mapping names (`CompiledCatalog.cs:87`) that
+     the dialect does not have built in (below);
   2. `CREATE TYPE ... AS ENUM`;
   3. `CREATE TABLE`, with its columns and then `CONSTRAINT ... PRIMARY KEY`;
   4. `ALTER TABLE ... ADD CONSTRAINT` for enum checks;
@@ -319,6 +320,14 @@ The method throws one `InvalidOperationException`. Its message starts with
 - **Quoting:** every identifier goes through `ISqlDialect.QuoteIdentifier`.
 - **Nothing destructive.** Tables use plain `CREATE TABLE`: on a database that has the table, the script
   must stop, not skip it. Only `CREATE SCHEMA` uses `IF NOT EXISTS`, because schemas are often shared.
+- **No `CREATE SCHEMA` for `public`** (amended; decided by the owner on 2026-12-23, built). PostgreSQL
+  asks for `CREATE` on the database even when the schema exists, so the statement failed for a role
+  without it, and PostgreSQL creates `public` in every new database. Tables and types mapped to
+  `public` keep the `"public".` prefix. In a database whose `public` schema was dropped, the first
+  statement that creates an object in it fails (`3F000`, `schema "public" does not exist`). The rule
+  is the dialect's, not the plan's: `ISchemaDdlDialect.IsBuiltInSchema(string name)`, true in
+  PostgreSQL for `public` alone, compared ordinally (`"Public"` is another schema). The member's name
+  was decided by the implementation, not confirmed.
 - **Schema per tenant:** the names are unqualified, so the runner sets `search_path` first. Running it
   on a Torpor tenant route fails, as ADR-0013 warns (`docs/adr/0013-multi-tenancy.md:85-87`).
 
@@ -344,8 +353,8 @@ CREATE INDEX "order_lines_order_id_idx" ON "order_lines" ("order_id");
 - `Torpor.Sql.Syntax`: `CreateSchemaStatement`, `CreateTableStatement`, `AddForeignKeyStatement` and
   `CreateIndexStatement`, written by an optional `ISchemaDdlDialect`. It has one `Write` per node and
   `string? DefaultTypeOf(Type providerType)`, `bool IsBuiltInType(DatabaseTypeName type)`,
-  `bool IsCatalogTypeName(string name)`, `bool IsCatalogRelationName(string name)` and
-  `bool IsReservedSchemaName(string name)`. The interface has one implementation and is not settled:
+  `bool IsCatalogTypeName(string name)`, `bool IsCatalogRelationName(string name)`,
+  `bool IsReservedSchemaName(string name)` and `bool IsBuiltInSchema(string name)` (Decision 7). The interface has one implementation and is not settled:
   a second dialect may split the judging of names from the writing. It is
   separate from `ISqlDialect` for the reason `IJsonSqlDialect` is
   (`src/Torpor/Sql/Syntax/IJsonSqlDialect.cs:27`): other dialects still compile. `PostgreSqlDialect`
@@ -458,7 +467,8 @@ if (args is ["schema"])
    - The table assembly moved from `CompiledCatalog` to `Torpor.Sessions.Schema.MappedTables`, and
      the refusals are split by what they judge.
    - A table of a hierarchy that another entity maps without the discriminator column is refused:
-     that entity could not insert a row. Decided by the implementation, not confirmed.
+     that entity could not insert a row. It is refused also when the entity is only read.
+     Confirmed by the owner on 2026-12-23.
    - A shared key column must have one database type as well as one provider type (TORP0114), so the
      generator refuses what the script refused: a native enum on one side and text on the other.
      Enum type names are compared as written. Decided by the implementation, not confirmed.
@@ -491,8 +501,9 @@ if (args is ["schema"])
    - A table written by hand belongs in the Atlas desired state: on 2026-12-23, Atlas 1.4.8 drafted
      `DROP TABLE` for a table that only a migration created, and no change once a file of the desired
      state held it.
-   - The guide says that a named schema, `public` included, needs `CREATE` on the database (`42501`
-     without it, on PostgreSQL 18), and what to do without that privilege.
+   - The guide says that a named schema other than `public` needs `CREATE` on the database (`42501`
+     without it, on PostgreSQL 18), what to do without that privilege, and what happens in a database
+     without `public` (Decision 7).
 
 **Conflicts.** ADR-0035 slice 4 (#94) adds join tables to `CompiledCatalog.ExpectedTables()`, and
 ADR-0034 slice 5 (#93) changes the same class. Merge slice 1 before them, or rebase it after.

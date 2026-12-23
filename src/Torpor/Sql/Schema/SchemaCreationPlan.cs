@@ -113,7 +113,7 @@ internal sealed class SchemaCreationPlan
             .ToList();
 
         return new SchemaCreationScript([
-            .. schemas.Select(plan.CreateSchema),
+            .. schemas.Where(name => !schema.IsBuiltInSchema(name)).Select(plan.CreateSchema),
             .. enums.Types,
             .. sorted.Select(plan.CreateTable),
             .. enums.Constraints,

@@ -20,6 +20,8 @@ internal sealed class CitextDialect : DelegatingDialect, ISchemaDdlDialect
     public bool IsBuiltInType(DatabaseTypeName type) =>
         type == DatabaseTypeName.From("citext") || Schema.IsBuiltInType(type);
 
+    public bool IsBuiltInSchema(string name) => Schema.IsBuiltInSchema(name);
+
     public string? DefaultTypeOf(Type providerType) => Schema.DefaultTypeOf(providerType);
 
     public void Write(CreateSchemaStatement statement, SqlTextWriter writer) =>
