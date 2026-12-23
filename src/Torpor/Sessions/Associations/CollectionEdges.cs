@@ -164,11 +164,11 @@ internal static class CollectionEdges
         return selections;
     }
 
-    // Two collections hold the same rows only when their members are rows of one table, one member
-    // type includes the other and one owner can be of both declaring types. That covers types mapped
-    // apart on one table, whatever entity each is; on tables of their own they share nothing. Within
-    // a table-per-hierarchy, sibling subtypes are told apart by their discriminator, as members and
-    // as owners (ADR-0034, §4.2).
+    // Refused when both collections load one table by one key, one member type includes the other
+    // and one owner can be of both declaring types. That covers related types mapped apart on one
+    // table, whatever entity each is. Within a table-per-hierarchy, sibling subtypes are told apart
+    // by their discriminator, as members and as owners. Unrelated types mapped to one table, and one
+    // table named with and without its schema, are not detected (ADR-0034, §4.2).
     private static void RequireNewBackReference(
         List<BackReferenceClaim> backReferences,
         EntityModel owner,
@@ -188,7 +188,7 @@ internal static class CollectionEdges
                 throw Fail(
                     owner,
                     edge,
-                    $"the collection '{claim.Collection}' already loads '{child.EntityName}' by the column(s) {edge.ForeignKey}, so both would hold the same rows"
+                    $"the collection '{claim.Collection}' already loads '{claim.Child.Name}' from the table {claim.Table} by the column(s) {edge.ForeignKey}, so both would hold the same rows"
                 );
             }
         }
