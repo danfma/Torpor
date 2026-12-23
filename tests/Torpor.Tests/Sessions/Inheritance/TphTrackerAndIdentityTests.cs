@@ -853,6 +853,12 @@ public sealed class TphTrackerAndIdentityTests
             string databaseType
         ) { }
 
+        public void AddArrayWithDatabaseType(
+            DbParameterCollection parameters,
+            string?[] values,
+            string databaseType
+        ) { }
+
         public void AddArray<T>(DbParameterCollection parameters, T[] values)
             where T : notnull => Values.Add(values);
     }

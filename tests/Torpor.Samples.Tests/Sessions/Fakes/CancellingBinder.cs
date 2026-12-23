@@ -55,4 +55,14 @@ internal sealed class CancellingBinder : IParameterBinder
         Source?.Cancel();
         _inner.AddNullWithDatabaseType(parameters, databaseType);
     }
+
+    public void AddArrayWithDatabaseType(
+        DbParameterCollection parameters,
+        string?[] values,
+        string databaseType
+    )
+    {
+        Source?.Cancel();
+        _inner.AddArrayWithDatabaseType(parameters, values, databaseType);
+    }
 }

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
+using Torpor.Conversion.Arrays;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -23,6 +25,12 @@ internal sealed class EnumConversion<TEnum, TProvider, TConverter> : ValueConver
 
     public override string Registration =>
         $"generated enum storage '{_storageKey}' ({TypeNames.Of<TEnum>()} to {TypeNames.Of<TProvider>()})";
+
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.Of<TEnum, TProvider>(
+            new ConvertedElements<TEnum, TProvider, TConverter>(),
+            Registration
+        );
 
     public override TEnum Read(DbDataReader reader, int ordinal) =>
         TConverter.FromProvider(ProviderColumns.Read<TProvider>(reader, ordinal));

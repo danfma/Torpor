@@ -30,6 +30,12 @@ internal abstract class ValueConversion
     public virtual object? ClaimKey => null;
 
     /// <summary>
+    /// Gets the entries of the collections of this entry's type, which bind each element through this
+    /// registration; none unless the entry overrides it.
+    /// </summary>
+    public virtual IReadOnlyList<ValueConversion> Collections => [];
+
+    /// <summary>
     /// Whether <paramref name="other"/> is the same registration: the same <see cref="ClaimKey"/>, or
     /// with none, the same entry kind and type arguments, so the same (type, provider, converter), or
     /// the same component.
@@ -72,7 +78,6 @@ internal abstract class ValueConversion<T> : ValueConversion
     /// <param name="memberName">The projection member that reads it, or null for a scalar.</param>
     public virtual void EnsureUsable(string? memberName) { }
 
-    public sealed override ValueConversion AmbiguousWith(
-        IReadOnlyList<ValueConversion> registrations
-    ) => new AmbiguousConversion<T>(registrations);
+    public override ValueConversion AmbiguousWith(IReadOnlyList<ValueConversion> registrations) =>
+        new AmbiguousConversion<T>(registrations);
 }

@@ -52,6 +52,14 @@ internal sealed class FakeBinder : IParameterBinder
     public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) =>
         FakeParametersOf(parameters).Bind(new BoundParameter(typeof(string), null, databaseType));
 
+    public void AddArrayWithDatabaseType(
+        DbParameterCollection parameters,
+        string?[] values,
+        string databaseType
+    ) =>
+        FakeParametersOf(parameters)
+            .Bind(new BoundParameter(typeof(string[]), string.Join(",", values), databaseType));
+
     private static FakeParameters FakeParametersOf(DbParameterCollection parameters) =>
         parameters as FakeParameters
         ?? throw new ArgumentException("FakeBinder only binds FakeParameters.", nameof(parameters));
