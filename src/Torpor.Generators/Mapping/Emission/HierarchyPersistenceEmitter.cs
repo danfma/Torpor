@@ -25,6 +25,8 @@ internal sealed class HierarchyPersistenceEmitter
             $"{TorporRuntime.EntityPersistence}<{map.EntityType}, {map.Identity.FieldType}, {map.SnapshotType}>";
     }
 
+    private HierarchyAssociationWriter Associations => new(_code, _layout, _contract);
+
     public static string Emit(EntityMap map)
     {
         var emitter = new HierarchyPersistenceEmitter(map);
@@ -208,8 +210,6 @@ internal sealed class HierarchyPersistenceEmitter
             elements
         );
     }
-
-    private HierarchyAssociationWriter Associations => new(_code, _layout, _contract);
 
     /// <summary>
     /// A new instance of a type of the hierarchy for the startup probe of a reference to it

@@ -18,15 +18,15 @@ internal static class ElementBagOwnerRules
     /// The rules of a bag a subclass mapping declares, against the owner its root gives it.
     /// </summary>
     /// <returns><see langword="false"/> when the bag cannot be generated.</returns>
-    public static bool Inherited(
+    public static bool ValidateInherited(
         ElementBagOwner owner,
         ElementBagMap bag,
         Action<Microsoft.CodeAnalysis.DiagnosticDescriptor, string[]> report
     )
     {
-        var valid = KeyColumnCount(owner, bag.FieldName, bag.KeyColumns.Count, report);
-        valid &= DeclaredTenant(owner, bag.FieldName, bag.TenantDeclared, report);
-        OptimisticLock(owner, bag.FieldName, bag.LockDeclared, report);
+        var valid = ValidateKeyColumnCount(owner, bag.FieldName, bag.KeyColumns.Count, report);
+        valid &= ValidateDeclaredTenant(owner, bag.FieldName, bag.TenantDeclared, report);
+        ReportIneffectiveLock(owner, bag.FieldName, bag.LockDeclared, report);
 
         // A declared tenant column was compared with the others as the mapping was read.
         if (bag.TenantDeclared || owner.TenantColumn is not { } tenant)
@@ -61,7 +61,7 @@ internal static class ElementBagOwnerRules
     }
 
     /// <summary>TORP0112 when the key columns do not match the owner's key; nothing when the key is unknown.</summary>
-    public static bool KeyColumnCount(
+    public static bool ValidateKeyColumnCount(
         ElementBagOwner owner,
         string field,
         int keyColumns,
@@ -87,7 +87,7 @@ internal static class ElementBagOwnerRules
     }
 
     /// <summary>A tenant column declared for an owner that has no tenant.</summary>
-    public static bool DeclaredTenant(
+    public static bool ValidateDeclaredTenant(
         ElementBagOwner owner,
         string field,
         bool declared,
@@ -108,7 +108,7 @@ internal static class ElementBagOwnerRules
     }
 
     /// <summary>An explicit optimistic lock that no version of the owner can take.</summary>
-    public static void OptimisticLock(
+    public static void ReportIneffectiveLock(
         ElementBagOwner owner,
         string field,
         bool declaredOn,

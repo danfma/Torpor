@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Torpor.Generators.Mapping.Reading;
@@ -11,6 +12,30 @@ namespace Torpor.Generators.Mapping;
 /// </summary>
 internal static class SharedBackReferences
 {
+    /// <summary>
+    /// Adds TORP0037 for the collections of one mapping whose member types differ; the reader
+    /// reports those of one member type.
+    /// </summary>
+    public static bool Among(
+        EquatableArray<CollectionMap> collections,
+        List<PipelineDiagnostic> diagnostics
+    )
+    {
+        var shared = (
+            from first in collections
+            from second in collections
+            where
+                first.Index < second.Index
+                && first.ChildIdentity != second.ChildIdentity
+                && Between(first, second)
+            select Report(first, second, second.Call)
+        ).ToList();
+
+        diagnostics.AddRange(shared);
+
+        return shared.Count > 0;
+    }
+
     public static bool Between(CollectionMap first, CollectionMap second) =>
         !first.IsKeyOwning
         && !second.IsKeyOwning

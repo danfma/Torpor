@@ -609,7 +609,7 @@ internal sealed class ElementBagReader
 
         if (owner is not null)
         {
-            ElementBagOwnerRules.OptimisticLock(
+            ElementBagOwnerRules.ReportIneffectiveLock(
                 owner,
                 bag.FieldName,
                 bag.ExplicitOptimisticLockTrue,
@@ -661,7 +661,12 @@ internal sealed class ElementBagReader
 
         if (
             owner is not null
-            && !ElementBagOwnerRules.KeyColumnCount(owner, bag.FieldName, keys.Count, ReportAt(bag))
+            && !ElementBagOwnerRules.ValidateKeyColumnCount(
+                owner,
+                bag.FieldName,
+                keys.Count,
+                ReportAt(bag)
+            )
         )
         {
             hasError = true;
@@ -682,7 +687,7 @@ internal sealed class ElementBagReader
     {
         var hasError =
             owner is not null
-            && !ElementBagOwnerRules.DeclaredTenant(
+            && !ElementBagOwnerRules.ValidateDeclaredTenant(
                 owner,
                 bag.FieldName,
                 bag.TenantDeclared,

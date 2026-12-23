@@ -41,8 +41,10 @@ internal static class HierarchyResolver
     {
         var targets = new List<ReferenceTarget>();
         var rejected = new List<string>();
+        var results = hierarchies.ToList();
+        var withRows = IdentitiesWithRows(results);
 
-        foreach (var result in hierarchies)
+        foreach (var result in results)
         {
             if (result.Map is { } map)
             {
@@ -50,7 +52,10 @@ internal static class HierarchyResolver
             }
             else if (result.Subclass is { } sub)
             {
-                targets.Add(sub.AsTarget);
+                if (withRows.Contains(sub.EntityIdentity))
+                {
+                    targets.Add(sub.AsTarget);
+                }
             }
             else
             {
@@ -60,6 +65,18 @@ internal static class HierarchyResolver
 
         return new MappedEntities(EquatableArray.From(targets), EquatableArray.From(rejected));
     }
+
+    /// <summary>The subclasses a row can be of: the concrete ones and what they derive from.</summary>
+    private static HashSet<string> IdentitiesWithRows(IEnumerable<MappingResult> results) =>
+        new(
+            results
+                .Select(result => result.Subclass)
+                .OfType<SubclassMap>()
+                .Where(subclass => !subclass.IsAbstract)
+                .SelectMany(subclass =>
+                    subclass.AncestorIdentities.Prepend(subclass.EntityIdentity)
+                )
+        );
 
     /// <summary>
     /// Resolves references for every mapping and propagates any post-resolution rejection across
@@ -904,8 +921,11 @@ internal static class HierarchyResolver
 
             foreach (var bag in sub.ElementCollections)
             {
-                valid &= ElementBagOwnerRules.Inherited(owner, bag, (descriptor, arguments) =>
-                    AddDiagnostic(state.Added[subIdx], descriptor, bag.Call, arguments)
+                valid &= ElementBagOwnerRules.ValidateInherited(
+                    owner,
+                    bag,
+                    (descriptor, arguments) =>
+                        AddDiagnostic(state.Added[subIdx], descriptor, bag.Call, arguments)
                 );
             }
         }

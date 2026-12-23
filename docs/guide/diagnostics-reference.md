@@ -297,7 +297,7 @@ Error, `Torpor.Mapping`. See [ADR-0008](../adr/0008-many-to-one.md).
 
 > `The target '{1}' of the reference '{0}' has no mapping in this compilation; map it here (a mapping in another assembly cannot be read yet)`
 
-**Cause.** The target of a `ManyToOne` has no mapping in this compilation. Mappings in another assembly cannot be read yet.
+**Cause.** The target of a `ManyToOne` has no mapping in this compilation, or is an abstract subclass of a table-per-hierarchy mapping with no concrete type below it (`TORP0168`). Mappings in another assembly cannot be read yet.
 
 **Fix.** Map the target in the same assembly.
 
@@ -327,7 +327,7 @@ Error, `Torpor.Mapping`. See [ADR-0009](../adr/0009-one-to-many.md).
 
 > `The child '{1}' of the collection '{0}' has no mapping in this compilation; map it here (a mapping in another assembly cannot be read yet)`
 
-**Cause.** The child of a `OneToMany` has no mapping in this compilation.
+**Cause.** The child of a `OneToMany` has no mapping in this compilation, or is an abstract subclass of a table-per-hierarchy mapping with no concrete type below it (`TORP0168`).
 
 **Fix.** Map the child in the same assembly.
 

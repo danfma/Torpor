@@ -64,6 +64,7 @@ internal sealed record HierarchyModel(
 
         var subtypes = SubtypesOf(
             chains,
+            root.EntityIdentity,
             rootMembers,
             declared,
             root.DiscriminatorValue is not null
@@ -134,6 +135,7 @@ internal sealed record HierarchyModel(
 
     private static List<HierarchySubtype> SubtypesOf(
         IReadOnlyList<IReadOnlyList<SubclassMap>> chains,
+        string rootIdentity,
         List<HierarchyMember> rootMembers,
         Dictionary<string, List<HierarchyMember>> declared,
         bool rootIsConcrete
@@ -160,11 +162,16 @@ internal sealed record HierarchyModel(
                         subclass.MappingMetadataName,
                         subclass.MappingIsPublic && subclass.EntityIsPublic
                     ),
-                    EquatableArray.From(chain.Select(node => node.EntityIdentity)),
+                    EquatableArray.From(
+                        chain.Select(node => node.EntityIdentity).Prepend(rootIdentity)
+                    ),
                     ProbeTagOf(subclass, chains, rootIsConcrete)
                 );
             })
             .ToList();
+
+    private static bool HasRowsOfItsOwn(SubclassMap subtype) =>
+        !subtype.IsAbstract && subtype.DiscriminatorValue is not null;
 
     /// <summary>The discriminator values of the concrete types in the subtree of a subtype.</summary>
     private static IEnumerable<string> ValuesBelow(
@@ -174,7 +181,7 @@ internal sealed record HierarchyModel(
         chains
             .Where(chain => chain.Any(node => node.EntityIdentity == subtype.EntityIdentity))
             .Select(chain => chain[chain.Count - 1])
-            .Where(node => !node.IsAbstract && node.DiscriminatorValue is not null)
+            .Where(HasRowsOfItsOwn)
             .Select(node => node.DiscriminatorValue!.LiteralExpression);
 
     /// <summary>
@@ -193,7 +200,7 @@ internal sealed record HierarchyModel(
         {
             var node = chain[chain.Count - 1];
 
-            if (node.IsAbstract || node.DiscriminatorValue is null)
+            if (!HasRowsOfItsOwn(node))
             {
                 continue;
             }
@@ -239,7 +246,7 @@ internal sealed record HierarchyModel(
         {
             var subclass = chains[index][chains[index].Count - 1];
 
-            if (subclass.IsAbstract || subclass.DiscriminatorValue is not { } value)
+            if (!HasRowsOfItsOwn(subclass) || subclass.DiscriminatorValue is not { } value)
             {
                 continue;
             }

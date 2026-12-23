@@ -90,6 +90,29 @@ public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task AKeyOwningCollectionOfASubtypeAndAReferenceToAnAbstractOneLoad(SessionApi api)
+    {
+        await using var dataSource = await CampaignDatabase.OpenAsync(database);
+        var factory = Factory(dataSource);
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        var seeded = await SeedAsync(factory, tenant, api);
+
+        await using var session = factory.OpenSession(tenant);
+
+        var folder = (await session.Get<Folder, Guid>(api, seeded.Folder))!;
+        var reminder = (await session.Get<Reminder, Guid>(api, seeded.Reminder))!;
+
+        await session.Initialize(api, folder, FolderAssociations.Campaigns);
+        await session.Initialize(api, reminder, ReminderAssociations.Campaign);
+
+        await Assert.That(folder.Campaigns.Single().Id).IsEqualTo(seeded.Sms);
+        await Assert.That(reminder.Campaign.Target).IsTypeOf<EmailCampaign>();
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task RemovedMembersOfASubtypeCollectionAreDeleted(SessionApi api)
     {
         await using var dataSource = await CampaignDatabase.OpenAsync(database);
@@ -234,6 +257,12 @@ public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database
 
         var sms = new SmsCampaign(new CampaignKey("us", Guid.NewGuid()));
 
+        var folder = new Folder(Guid.NewGuid(), "2026");
+
+        // The folder owns the key of its campaigns, and a sibling type references it.
+        folder.Campaigns.Add(sms);
+        email.Archive = folder;
+
         email.Recipients.Add(new EmailRecipient(Guid.NewGuid(), email, "a@example.org"));
         email.Attachments.Add(new Attachment(Guid.NewGuid(), "logo"));
         email.Tags.Add("launch");
@@ -242,12 +271,21 @@ public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database
         sms.Tags.Add("urgent");
 
         session.Add(planner);
+        session.Add(folder);
         session.Add(email);
-        session.Add(sms);
+        var reminder = new Reminder(Guid.NewGuid(), email);
+
+        session.Add(reminder);
         await session.Flush(api);
 
-        return new Seeded(planner.Id, email.Id, sms.Id);
+        return new Seeded(planner.Id, email.Id, sms.Id, folder.Id, reminder.Id);
     }
 
-    private sealed record Seeded(Guid Planner, CampaignKey Email, CampaignKey Sms);
+    private sealed record Seeded(
+        Guid Planner,
+        CampaignKey Email,
+        CampaignKey Sms,
+        Guid Folder,
+        Guid Reminder
+    );
 }

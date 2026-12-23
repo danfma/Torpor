@@ -24,7 +24,18 @@ internal static class CampaignDatabase
             sender_id uuid NULL,
             planner_id uuid NULL,
             reviewer_id uuid NULL,
+            archive_id uuid NULL,
+            folder_id uuid NULL,
             PRIMARY KEY (region, number)
+        );
+
+        CREATE TABLE tph_gen_assoc.folders (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, name text NOT NULL);
+
+        CREATE TABLE tph_gen_assoc.reminders (
+            id uuid PRIMARY KEY,
+            tenant_id uuid NOT NULL,
+            campaign_region text NOT NULL,
+            campaign_number uuid NOT NULL
         );
 
         CREATE TABLE tph_gen_assoc.campaign_notes (

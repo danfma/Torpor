@@ -772,6 +772,10 @@ Built by the generator half of Slice 5:
   another. `TORP0159` covers key-owning collections. An element collection of a subclass is checked
   against the root's key, tenant and version (`TORP0112`, `TORP0199`, `TORP0200`).
 - Every subclass reserves the name `<SubStem>Associations`, whether or not it has associations.
+- A subclass no row can be of (`TORP0168`) is registered nowhere, so a reference to it is
+  `TORP0028` and a collection of it `TORP0033`, at the association.
+- `TORP0063` looks at the references a row of the collection's member can hold (inherited, its own
+  and those of types below it). A sibling's reference does not refuse a key-owning collection.
 
 ### 5. Polymorphic queries, criteria, and native SQL
 

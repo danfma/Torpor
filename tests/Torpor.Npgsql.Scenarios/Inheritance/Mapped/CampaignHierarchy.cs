@@ -60,13 +60,30 @@ public abstract class Campaign : IIdentified<CampaignKey>
     public IList<CampaignNote> Notes => _notes;
 }
 
-public sealed class EmailCampaign : Campaign
+/// <summary>An abstract type between the root and its concrete types, with a reference of its own.</summary>
+public abstract class DirectCampaign : Campaign
+{
+    private Reference<Planner, Guid> _planner;
+
+    protected DirectCampaign() { }
+
+    protected DirectCampaign(CampaignKey key)
+        : base(key) { }
+
+    public Reference<Planner, Guid> Planner
+    {
+        get => _planner;
+        set => _planner = value;
+    }
+}
+
+public sealed class EmailCampaign : DirectCampaign
 {
     private readonly IList<EmailRecipient> _recipients = [];
     private readonly IList<Attachment> _attachments = [];
     private readonly IList<string> _tags = [];
 
-    private Reference<Planner, Guid> _planner;
+    private Reference<Folder, Guid> _archive;
     private Guid? _reviewerId;
 
     private EmailCampaign() { }
@@ -74,10 +91,10 @@ public sealed class EmailCampaign : Campaign
     public EmailCampaign(CampaignKey key)
         : base(key) { }
 
-    public Reference<Planner, Guid> Planner
+    public Reference<Folder, Guid> Archive
     {
-        get => _planner;
-        set => _planner = value;
+        get => _archive;
+        set => _archive = value;
     }
 
     public Guid? ReviewerId
@@ -94,7 +111,7 @@ public sealed class EmailCampaign : Campaign
 }
 
 /// <summary>A sibling of <see cref="EmailCampaign"/> whose collections have the same field names.</summary>
-public sealed class SmsCampaign : Campaign
+public sealed class SmsCampaign : DirectCampaign
 {
     private readonly IList<SmsRecipient> _recipients = [];
     private readonly IList<string> _tags = [];
@@ -129,6 +146,53 @@ public sealed class Attachment : IIdentified<Guid>
     public Guid TenantId { get; private set; }
 
     public string Name => _name;
+}
+
+/// <summary>Owns the key of the campaigns of one subtype, which have no reference back.</summary>
+public sealed class Folder : IIdentified<Guid>
+{
+    private readonly Guid _id;
+    private readonly IList<SmsCampaign> _campaigns = [];
+
+    private string _name = "";
+
+    private Folder() { }
+
+    public Folder(Guid id, string name)
+    {
+        _id = id;
+        _name = name;
+    }
+
+    public Guid Id => _id;
+
+    public Guid TenantId { get; private set; }
+
+    public string Name => _name;
+
+    public IList<SmsCampaign> Campaigns => _campaigns;
+}
+
+/// <summary>A flat entity that references an abstract subtype.</summary>
+public sealed class Reminder : IIdentified<Guid>
+{
+    private readonly Guid _id;
+
+    private Reference<DirectCampaign, CampaignKey> _campaign;
+
+    private Reminder() { }
+
+    public Reminder(Guid id, DirectCampaign campaign)
+    {
+        _id = id;
+        _campaign = campaign;
+    }
+
+    public Guid Id => _id;
+
+    public Guid TenantId { get; private set; }
+
+    public Reference<DirectCampaign, CampaignKey> Campaign => _campaign;
 }
 
 public sealed class CampaignNote : IIdentified<Guid>

@@ -67,6 +67,12 @@ internal sealed class ReferenceMemberWriter(
 
     public int Index => Reference.Index;
 
+    /// <summary>Whether the tenant check reads the target: only a full reference to a tenant-scoped entity holds one.</summary>
+    public bool ChecksTenant => !IsKeyOnly && Reference.TargetTenant is not null;
+
+    /// <summary>The persistence of a hierarchy builds the type it is asked for; a flat one has one type.</summary>
+    private string ProbedType => Reference.TargetIsHierarchyType ? $"<{Reference.TargetType}>" : "";
+
     public void WriteHydration(CodeWriter code, int firstOrdinal, string table)
     {
         if (Reference.IsComposite)
@@ -131,13 +137,7 @@ internal sealed class ReferenceMemberWriter(
 
     public string? SnapshotChanged(string snapshot) => null;
 
-    /// <summary>Whether the tenant check reads the target: only a full reference to a tenant-scoped entity holds one.</summary>
-    public bool ChecksTenant => !IsKeyOnly && Reference.TargetTenant is not null;
-
     public string Edge() => IsKeyOnly ? KeyOnlyEdge() : FullEdge();
-
-    /// <summary>The persistence of a hierarchy builds the type it is asked for; a flat one has one type.</summary>
-    private string ProbedType => Reference.TargetIsHierarchyType ? $"<{Reference.TargetType}>" : "";
 
     /// <summary>A key-only member has no typed field to read, so a subtype's names itself (ADR-0034, §4.2).</summary>
     private string KeyOnlyEdge()

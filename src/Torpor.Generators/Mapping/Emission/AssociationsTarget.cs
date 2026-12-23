@@ -41,7 +41,7 @@ internal sealed record AssociationsTarget(
     {
         var model = root.Hierarchy!;
 
-        var chain = new HashSet<string>(subtype.ChainIdentities) { root.EntityIdentity };
+        var chain = new HashSet<string>(subtype.ChainIdentities);
 
         var references = subtype
             .Members.Select(member => member.Declaration)

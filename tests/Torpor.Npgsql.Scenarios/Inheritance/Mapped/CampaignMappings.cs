@@ -38,12 +38,50 @@ public sealed class CampaignMapping : ClassMapping<Campaign>
     }
 }
 
+public sealed class DirectCampaignMapping : SubclassMapping<DirectCampaign>
+{
+    public DirectCampaignMapping()
+    {
+        ManyToOne<Planner?, System.Guid>("_planner").Column("planner_id");
+    }
+}
+
+public sealed class FolderMapping : ClassMapping<Folder>
+{
+    public FolderMapping()
+    {
+        Schema("tph_gen_assoc");
+        Table("folders");
+        Id<System.Guid>("_id").Column("id");
+        TenantId(folder => folder.TenantId).Column("tenant_id");
+        Field<string>("_name").Column("name");
+
+        OneToMany<SmsCampaign>("_campaigns")
+            .Key("folder_id")
+            .Cascade(Cascade.All | Cascade.DeleteOrphans);
+    }
+}
+
+public sealed class ReminderMapping : ClassMapping<Reminder>
+{
+    public ReminderMapping()
+    {
+        Schema("tph_gen_assoc");
+        Table("reminders");
+        Id<System.Guid>("_id").Column("id");
+        TenantId(reminder => reminder.TenantId).Column("tenant_id");
+
+        ManyToOne<DirectCampaign, CampaignKey>("_campaign")
+            .Columns("campaign_region", "campaign_number");
+    }
+}
+
 public sealed class EmailCampaignMapping : SubclassMapping<EmailCampaign>
 {
     public EmailCampaignMapping()
     {
         DiscriminatorValue("email");
-        ManyToOne<Planner?, System.Guid>("_planner").Column("planner_id");
+        ManyToOne<Folder?, System.Guid>("_archive").Column("archive_id");
         ManyToOne<Planner?, System.Guid>("_reviewerId").KeyOnly().Column("reviewer_id");
 
         OneToMany<EmailRecipient>("_recipients")

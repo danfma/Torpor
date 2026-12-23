@@ -34,7 +34,7 @@ internal static class HierarchySubtypeChecks
 
             var found = subtype.HasRows
                 ? NameConflictsOf(names, subtype, result.DeclarationSpan)
-                    .Concat(SharedBackReferencesOf(root, model, subtype))
+                    .Concat(SharedBackReferencesOf(model, subtype))
                     .ToList()
                 : [NeverRegistered(result)];
 
@@ -58,7 +58,6 @@ internal static class HierarchySubtypeChecks
 
     /// <summary>Collections the subtype declares over a key an inherited collection already loads by.</summary>
     private static IEnumerable<PipelineDiagnostic> SharedBackReferencesOf(
-        EntityMap root,
         HierarchyModel model,
         HierarchySubtype subtype
     )
@@ -66,10 +65,7 @@ internal static class HierarchySubtypeChecks
         var inherited = model
             .Collections.Where(collection =>
                 collection.DeclaringIdentity != subtype.EntityIdentity
-                && (
-                    collection.DeclaringIdentity == root.EntityIdentity
-                    || subtype.ChainIdentities.Contains(collection.DeclaringIdentity)
-                )
+                && subtype.ChainIdentities.Contains(collection.DeclaringIdentity)
             )
             .Select(collection => collection.Declaration)
             .ToList();

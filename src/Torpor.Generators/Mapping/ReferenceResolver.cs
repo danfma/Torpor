@@ -83,7 +83,7 @@ internal static class ReferenceResolver
             resolved = null;
         }
 
-        if (resolved is not null && ShareABackReference(resolved.Collections, diagnostics))
+        if (resolved is not null && SharedBackReferences.Among(resolved.Collections, diagnostics))
         {
             resolved = null;
         }
@@ -133,6 +133,11 @@ internal static class ReferenceResolver
                 };
 
         if (resolved is not null && CompositeNameConflicts(resolved, diagnostics))
+        {
+            resolved = null;
+        }
+
+        if (resolved is not null && SharedBackReferences.Among(resolved.Collections, diagnostics))
         {
             resolved = null;
         }
@@ -214,30 +219,6 @@ internal static class ReferenceResolver
         ancestors.Add(root.EntityIdentity);
 
         return ancestors;
-    }
-
-    /// <summary>
-    /// TORP0037 between collections of one mapping whose member types differ; the reader reports
-    /// those of one member type.
-    /// </summary>
-    private static bool ShareABackReference(
-        EquatableArray<CollectionMap> collections,
-        List<PipelineDiagnostic> diagnostics
-    )
-    {
-        var shared = (
-            from first in collections
-            from second in collections
-            where
-                first.Index < second.Index
-                && first.ChildIdentity != second.ChildIdentity
-                && SharedBackReferences.Between(first, second)
-            select SharedBackReferences.Report(first, second, second.Call)
-        ).ToList();
-
-        diagnostics.AddRange(shared);
-
-        return shared.Count > 0;
     }
 
     private sealed record Subject(
@@ -889,7 +870,10 @@ internal static class ReferenceResolver
     {
         var mapCanonical = CanonicalIdentity(map.EntityIdentity, known);
 
-        if (child.References.Any(reference => CanonicalIdentity(reference, known) == mapCanonical))
+        if (
+            ReferencesOfRows(child, known)
+                .Any(reference => CanonicalIdentity(reference, known) == mapCanonical)
+        )
         {
             return PipelineDiagnostic.OfSpan(
                 MappingDiagnostics.CollectionKeyChildShared,
@@ -941,6 +925,24 @@ internal static class ReferenceResolver
             )
             : null;
     }
+
+    /// <summary>
+    /// The targets a row of <paramref name="child"/> may reference. In a hierarchy that is what the
+    /// child inherits and declares, and what the types below it declare; a sibling's reference is
+    /// on no row of the child (ADR-0034, §4.2).
+    /// </summary>
+    private static IEnumerable<string> ReferencesOfRows(
+        ReferenceTarget child,
+        Dictionary<string, ReferenceTarget> known
+    ) =>
+        child.HierarchyRootIdentity is null
+            ? child.References
+            : known
+                .Values.Where(target =>
+                    target.Identity == child.Identity || target.Lineage.Contains(child.Identity)
+                )
+                .SelectMany(target => target.BackReferences)
+                .Select(reference => reference.TargetIdentity);
 
     /// <summary>For each entity (canonicalized to its TPH root when applicable), the entities that own the key of a collection holding it, which it ranks above.</summary>
     private static Dictionary<string, List<string>> KeyOwners(

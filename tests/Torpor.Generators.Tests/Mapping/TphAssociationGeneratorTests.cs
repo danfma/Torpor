@@ -17,6 +17,12 @@ public sealed class TphAssociationGeneratorTests
 
         namespace Shop;
 
+        public sealed class Desk
+        {
+            private Guid _id;
+            private IList<Payment> _payments = [];
+        }
+
         public sealed class Customer
         {
             private Guid _id;
@@ -39,6 +45,9 @@ public sealed class TphAssociationGeneratorTests
             private IList<string> _tags = [];
             private Guid? _payerId;
             private IList<Line> _cardHistory = [];
+            private Reference<Desk, Guid> _desk;
+            private IList<Note> _notes = [];
+            private IList<Reply> _replies = [];
         }
 
         public sealed class WirePayment : Payment
@@ -47,10 +56,21 @@ public sealed class TphAssociationGeneratorTests
             private IList<string> _tags = [];
         }
 
+        public abstract class VoidPayment : Payment { }
+
+        public class Note
+        {
+            private Guid _id;
+            private Reference<Payment, Guid> _payment;
+        }
+
+        public sealed class Reply : Note { }
+
         public sealed class Line
         {
             private Guid _id;
             private Reference<Payment, Guid> _payment;
+            private Reference<VoidPayment, Guid> _void;
         }
 
         public sealed class CardLine
@@ -84,6 +104,16 @@ public sealed class TphAssociationGeneratorTests
             }
         }
 
+        public sealed class DeskMapping : ClassMapping<Desk>
+        {
+            public DeskMapping()
+            {
+                Table("desks");
+                Id<Guid>("_id");
+                /*desk*/
+            }
+        }
+
         public sealed class PaymentMapping : ClassMapping<Payment>
         {
             public PaymentMapping()
@@ -103,6 +133,7 @@ public sealed class TphAssociationGeneratorTests
             {
                 DiscriminatorValue("card");
                 ManyToOne<Customer, Guid>("_issuer");
+                ManyToOne<Desk, Guid>("_desk");
                 ManyToOne<Customer?, Guid>("_reviewerId").KeyOnly();
                 OneToMany<CardLine>("_lines").Inverse("_payment");
                 Bag<string>("_tags").Table("card_tags").Key("payment_id").Element(e => e.Column("tag"));
@@ -120,6 +151,26 @@ public sealed class TphAssociationGeneratorTests
             }
         }
 
+        public sealed class NoteMapping : ClassMapping<Note>
+        {
+            public NoteMapping()
+            {
+                Table("notes");
+                Id<Guid>("_id");
+                Discriminator<string>("kind");
+                DiscriminatorValue("note");
+                ManyToOne<Payment, Guid>("_payment");
+            }
+        }
+
+        public sealed class ReplyMapping : SubclassMapping<Reply>
+        {
+            public ReplyMapping()
+            {
+                DiscriminatorValue("reply");
+            }
+        }
+
         public sealed class LineMapping : ClassMapping<Line>
         {
             public LineMapping()
@@ -127,6 +178,7 @@ public sealed class TphAssociationGeneratorTests
                 Table("lines");
                 Id<Guid>("_id");
                 ManyToOne<Payment, Guid>("_payment");
+                /*line*/
             }
         }
 
@@ -211,6 +263,10 @@ public sealed class TphAssociationGeneratorTests
         "OneToMany<Payment>(\"_payments\").Inverse(\"_payer\"); OneToMany<CardPayment>(\"_cards\").Inverse(\"_payer\");"
     )]
     [Arguments("/*card*/", "OneToMany<Line>(\"_cardHistory\").Inverse(\"_payment\");")]
+    [Arguments(
+        "/*card*/",
+        "OneToMany<Note>(\"_notes\").Inverse(\"_payment\"); OneToMany<Reply>(\"_replies\").Inverse(\"_payment\");"
+    )]
     public async Task CollectionsThatWouldLoadTheSameRowsAreRefused(
         string placeholder,
         string declaration
@@ -219,6 +275,60 @@ public sealed class TphAssociationGeneratorTests
         var (run, _) = Run(Mappings.Replace(placeholder, declaration));
 
         await Assert.That(Messages(run)).Contains("TORP0037");
+    }
+
+    /// <summary>A sibling's reference is on no row of the collection's members.</summary>
+    [Test]
+    [Arguments("WirePayment", false)]
+    [Arguments("CardPayment", true)]
+    public async Task OnlyAReferenceOfTheMembersRefusesAKeyOwningCollection(
+        string member,
+        bool refused
+    )
+    {
+        var (run, _) = Run(
+            Mappings.Replace(
+                "/*desk*/",
+                $"OneToMany<{member}>(\"_payments\").Key(\"owner_desk_id\").Cascade(Cascade.All | Cascade.DeleteOrphans);"
+            )
+        );
+
+        await Assert.That(Messages(run).Contains("TORP0063")).IsEqualTo(refused);
+        await Assert.That(Messages(run).Length == 0).IsEqualTo(!refused);
+    }
+
+    [Test]
+    public async Task AReferenceToASubclassNoRowIsOfIsRefused()
+    {
+        var (run, _) = Run(
+            Mappings.Replace("/*line*/", "ManyToOne<VoidPayment, Guid>(\"_void\");")
+                + """
+                public sealed class VoidPaymentMapping : SubclassMapping<VoidPayment>
+                {
+                    public VoidPaymentMapping() { }
+                }
+                """
+        );
+
+        await Assert.That(Messages(run)).Contains("TORP0028");
+    }
+
+    [Test]
+    [Arguments(".TenantColumn(\"payment_id\")", "TORP0199")]
+    [Arguments(".OptimisticLock(true)", "TORP0200")]
+    public async Task ADeclarationOfASubtypeBagTheRootCannotServeIsReported(
+        string declaration,
+        string diagnostic
+    )
+    {
+        var (run, _) = Run(
+            Mappings.Replace(
+                "\"card_tags\").Key(\"payment_id\")",
+                "\"card_tags\").Key(\"payment_id\")" + declaration
+            )
+        );
+
+        await Assert.That(Messages(run)).Contains(diagnostic);
     }
 
     [Test]
