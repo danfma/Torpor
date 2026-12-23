@@ -147,7 +147,7 @@ Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
 
 > `Namespace '{0}' already declares '{1}', which mapping '{2}' generates`
 
-**Cause.** The mapping's namespace already declares a type the generator emits (`<Entity>Persistence`, `<Entity>Snapshot`, `<Entity>Columns`, and `<Entity>Associations` for an entity with an association).
+**Cause.** The mapping's namespace already declares a type the generator emits (`<Entity>Persistence`, `<Entity>Snapshot`, `<Entity>Columns`, and `<Entity>Associations` for an entity with an association). A subclass of a hierarchy emits `<Entity>Columns`, and `<Entity>Associations` when it declares or inherits an association.
 
 **Fix.** Rename or move your type, or move the mapping to another namespace.
 
@@ -297,9 +297,9 @@ Error, `Torpor.Mapping`. See [ADR-0008](../adr/0008-many-to-one.md).
 
 > `The target '{1}' of the reference '{0}' has no mapping in this compilation; map it here (a mapping in another assembly cannot be read yet)`
 
-**Cause.** The target of a `ManyToOne` has no mapping in this compilation. Mappings in another assembly cannot be read yet.
+**Cause.** The target of a `ManyToOne` has no mapping in this compilation, or is an abstract subclass of a table-per-hierarchy mapping with no concrete type below it (`TORP0168`). Mappings in another assembly cannot be read yet.
 
-**Fix.** Map the target in the same assembly.
+**Fix.** Map the target in the same assembly. For an abstract subclass with no rows, map a concrete subclass below it.
 
 ### TORP0029: The ManyToOne identifier type is not the target's
 
@@ -327,9 +327,9 @@ Error, `Torpor.Mapping`. See [ADR-0009](../adr/0009-one-to-many.md).
 
 > `The child '{1}' of the collection '{0}' has no mapping in this compilation; map it here (a mapping in another assembly cannot be read yet)`
 
-**Cause.** The child of a `OneToMany` has no mapping in this compilation.
+**Cause.** The child of a `OneToMany` has no mapping in this compilation, or is an abstract subclass of a table-per-hierarchy mapping with no concrete type below it (`TORP0168`).
 
-**Fix.** Map the child in the same assembly.
+**Fix.** Map the child in the same assembly. For an abstract subclass with no rows, map a concrete subclass below it.
 
 ### TORP0034: OneToMany has no Inverse
 
@@ -367,7 +367,7 @@ Error, `Torpor.Mapping`. See [ADR-0009](../adr/0009-one-to-many.md).
 
 > `The collections {0} name the same back-reference '{1}' of '{2}'; they would load the same rows`
 
-**Cause.** Two collections of the same owner name the same back-reference of the child; they would load the same rows.
+**Cause.** Two collections of the same owner name the same back-reference of the child; they would load the same rows. In a table-per-hierarchy mapping this includes collections declared on different types of the hierarchy, when one member type includes the other.
 
 **Fix.** Give each collection its own `ManyToOne` on the child, or keep one collection.
 
@@ -981,19 +981,14 @@ combining `ConvertedBy`).
 ### TORP0166: Hierarchy feature not supported yet
 
 Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
-Temporary: it goes away as the features it names are implemented.
+Temporary: it goes away when session contexts support hierarchies.
 
 > `{0} is not supported yet by table-per-hierarchy inheritance`
 
-**Cause.** One of the following, none of which table-per-hierarchy inheritance supports yet:
+**Cause.** A session context lists a type of a hierarchy as an `[Aggregate]`, or a query method
+returns, takes or names one.
 
-- a root or subclass mapping declares a `ManyToOne` or a `OneToMany`;
-- a root mapping declares a `Bag` (`SubclassMapping` has none);
-- another mapping references, or collects, a type of a hierarchy;
-- a session context lists a type of a hierarchy as an `[Aggregate]`, or a query method returns,
-  takes or names one.
-
-**Fix.** Keep associations out of the hierarchy and use `ISession` or `IStatelessSession` directly for its types.
+**Fix.** Use `ISession` or `IStatelessSession` directly for the types of the hierarchy.
 
 ### TORP0167: Hierarchy columns that no concrete type stores
 

@@ -720,8 +720,9 @@ as-is: `TORP0008` (generated accessor collision), `TORP0013` (repeated `Key`, `T
 (multiple `Schema`), `TORP0059` (invalid `BatchSize`), `TORP0101` (non-constant `OptimisticLock`),
 `TORP0112` (key column count mismatch), `TORP0113` (invalid column list), `TORP0120` (`AsJsonb` on a
 component leaf), and the enum-storage and type-visibility diagnostics. The cross-entity table check
-runs before hierarchy rejection propagation, so a `TORP0192` or `TORP0026` on the root of a
-table-per-hierarchy mapping (ADR-0034) rejects the whole hierarchy.
+runs before hierarchy rejection propagation, so a `TORP0192` or `TORP0026` on the root or a
+subclass of a table-per-hierarchy mapping (ADR-0034) rejects the whole hierarchy. A
+`SubclassMapping` has `Bag` too (ADR-0034, Section 4.2).
 
 | Code | Severity | Trigger |
 |---|---|---|
@@ -805,7 +806,6 @@ table-per-hierarchy mapping (ADR-0034) rejects the whole hierarchy.
 - **Indexed lists** (`ListIndex` / NHibernate `<list>`) and order-preserving child-table columns.
 - **Maps / dictionaries** (NHibernate `<map>`) and unique sets (`<set>`).
 - **Nested element collections** (a `Bag` inside a `Component` element).
-- **Element collections of a subclass:** `SubclassMapping` (ADR-0034) has no `Bag` (`TORP0001`).
 - **`OneToMany` or `ManyToOne` / `.KeyOnly()` references** inside element components.
 - **`AsJsonb` elements or leaves** inside element components (use ADR-0027 directly on the owner).
 - **Keyed incremental / multiset diff** and multi-row `INSERT` / `unnest` write optimization.

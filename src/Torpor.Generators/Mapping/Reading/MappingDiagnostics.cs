@@ -853,7 +853,7 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
-    /// <summary>Temporary: removed as ADR-0034 Slices 5 and 7 support what it names.</summary>
+    /// <summary>Temporary: removed when ADR-0034 Slice 7 supports session contexts over a hierarchy.</summary>
     public static readonly DiagnosticDescriptor HierarchyFeatureNotSupported = new(
         "TORP0166",
         "Hierarchy feature not supported yet",

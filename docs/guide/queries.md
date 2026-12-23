@@ -123,6 +123,9 @@ var cards = session
 
 A query of the root cannot filter on a column that only a subclass has: query the subclass.
 
+A subclass has its own associations class too, `CardPaymentAssociations`, with the inherited
+references and collections and its own. Pass its descriptors to `Fetch` and `Initialize`.
+
 ### Logical operators
 
 `&`, `|` and `!` build what `Restrictions.And`, `Or` and `Not` build, with the same SQL and

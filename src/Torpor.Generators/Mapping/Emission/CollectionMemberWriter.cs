@@ -11,8 +11,11 @@ namespace Torpor.Generators.Mapping.Emission;
 /// its reference type (ADR-0022), for the cascade's "set both sides" check. A
 /// key-owning collection (ADR-0019) has no such field in its child: only its own field is accessed.
 /// </summary>
-internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap owner)
-    : ICollectionWriter
+internal sealed class CollectionMemberWriter(
+    CollectionMap collection,
+    string ownerType,
+    MemberMap identity
+) : ICollectionWriter
 {
     private const string ListType = CollectionFieldType.Qualified;
 
@@ -22,7 +25,9 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
 
     private string FieldType => $"{ListType}<{Child}>";
 
-    private string OwnerId => owner.Identity.FieldType;
+    private string OwnerId => identity.FieldType;
+
+    private string InverseHolder => collection.InverseDeclaringType ?? Child;
 
     private ReferenceStates BackReference =>
         collection.BackReference
@@ -42,7 +47,7 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
                 ? $"{TorporRuntime.BatchSize}.From({collection.BatchSize}), "
                 : $"{TorporRuntime.BatchSize}.One, "
         )
-        + $"{TorporRuntime.CollectionFieldReader}.For<{owner.EntityType}, {Child}>(static entity => {Accessor()}(entity))"
+        + $"{TorporRuntime.CollectionFieldReader}.For<{ownerType}, {Child}>(static entity => {Accessor()}(entity))"
         + (collection.IsKeyOwning ? ", OwnsKey: true" : "")
         + (collection.OptimisticLock ? "" : ", OptimisticLock: false")
         + OwnerReferenceArgument()
@@ -60,7 +65,7 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
     private string OwnerReferenceArgument() =>
         collection.IsKeyOwning || collection.BackReference is null
             ? ""
-            : $", OwnerReference: {TorporRuntime.OwnerReference}.For<{owner.EntityType}, {Child}>({Accessor(CollectionOwnerWrite)})";
+            : $", OwnerReference: {TorporRuntime.OwnerReference}.For<{ownerType}, {Child}>({Accessor(CollectionOwnerWrite)})";
 
     private string LoaderName => $"collection{Index}";
 
@@ -82,14 +87,14 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         if (collection.IsKeyOwning)
         {
             code.Line(
-                $"cascade.Visit({Index}, ref {Accessor()}(entity), {AccessorsClass}.{owner.Identity.AccessorName}(entity));"
+                $"cascade.Visit({Index}, ref {Accessor()}(entity), {AccessorsClass}.{identity.AccessorName}(entity));"
             );
 
             return;
         }
 
         code.Line(
-            $"cascade.Visit({Index}, ref {Accessor()}(entity), {AccessorsClass}.{owner.Identity.AccessorName}(entity), "
+            $"cascade.Visit({Index}, ref {Accessor()}(entity), {AccessorsClass}.{identity.AccessorName}(entity), "
                 + $"static child => {Accessor(CollectionBackReference)}(child));"
         );
     }
@@ -120,7 +125,7 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
     {
         code.Line();
         code.Line(GeneratedSyntax.FieldAccessorAttribute(collection.FieldName));
-        code.Line($"public static extern ref {FieldType} {Name}({owner.EntityType} entity);");
+        code.Line($"public static extern ref {FieldType} {Name}({ownerType} entity);");
 
         if (collection.IsKeyOwning)
         {
@@ -138,8 +143,9 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         }
 
         code.Line(
-            $"public static extern ref {BackReference.ReferenceType} {Name}{CollectionInverse}({Child} child);"
+            $"public static extern ref {BackReference.ReferenceType} {Name}{CollectionInverse}({InverseHolder} child);"
         );
+
         code.Line();
         WriteOwnerWrite(code);
         code.Line();
@@ -149,9 +155,11 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         code.Line($"ref var reference = ref {Name}{CollectionInverse}(child);");
         code.Line();
         code.Open($"if (reference.TryGetValue(out {BackReference.LoadedType} loaded))");
+
         code.Line(
-            $"return new {TorporRuntime.BackReference}<{OwnerId}>({AccessorsClass}.{owner.Identity.AccessorName}(loaded.{BackReference.LoadedProperty}));"
+            $"return new {TorporRuntime.BackReference}<{OwnerId}>({AccessorsClass}.{identity.AccessorName}(loaded.{BackReference.LoadedProperty}));"
         );
+
         code.Close();
         code.Line();
         code.Line(
@@ -168,7 +176,10 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
     {
         var holder = $"{TorporRuntime.BackReference}<{OwnerId}>";
 
-        code.Line($"public static extern ref {keyType} {Name}{CollectionInverse}({Child} child);");
+        code.Line(
+            $"public static extern ref {keyType} {Name}{CollectionInverse}({InverseHolder} child);"
+        );
+
         code.Line();
         code.Open($"public static {holder} {Name}{CollectionBackReference}({Child} child)");
         code.Line($"var key = {Name}{CollectionInverse}(child);");
@@ -193,11 +204,12 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
     private void WriteOwnerWrite(CodeWriter code)
     {
         var comparer = $"{GeneratedSyntax.EqualityComparer}<{OwnerId}>.Default";
-        var ownerKey = $"{AccessorsClass}.{owner.Identity.AccessorName}(owner)";
+        var ownerKey = $"{AccessorsClass}.{identity.AccessorName}(owner)";
 
         code.Open(
-            $"public static void {Name}{CollectionOwnerWrite}({Child} child, {owner.EntityType} owner)"
+            $"public static void {Name}{CollectionOwnerWrite}({Child} child, {ownerType} owner)"
         );
+
         code.Line($"ref var reference = ref {Name}{CollectionInverse}(child);");
         code.Line();
         code.Open(

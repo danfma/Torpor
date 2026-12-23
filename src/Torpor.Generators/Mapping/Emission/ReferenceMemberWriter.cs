@@ -67,6 +67,12 @@ internal sealed class ReferenceMemberWriter(
 
     public int Index => Reference.Index;
 
+    /// <summary>Whether the tenant check reads the target: only a full reference to a tenant-scoped entity holds one.</summary>
+    public bool ChecksTenant => !IsKeyOnly && Reference.TargetTenant is not null;
+
+    /// <summary>The persistence of a hierarchy builds the type it is asked for; a flat one has one type.</summary>
+    private string ProbedType => Reference.TargetIsHierarchyType ? $"<{Reference.TargetType}>" : "";
+
     public void WriteHydration(CodeWriter code, int firstOrdinal, string table)
     {
         if (Reference.IsComposite)
@@ -131,10 +137,18 @@ internal sealed class ReferenceMemberWriter(
 
     public string? SnapshotChanged(string snapshot) => null;
 
-    public string Edge() =>
-        IsKeyOnly
-            ? $"{TorporRuntime.ManyToOneEdge}.KeyOnly(typeof({Reference.TargetType}), {KeyColumnsExpression()})"
-            : FullEdge();
+    public string Edge() => IsKeyOnly ? KeyOnlyEdge() : FullEdge();
+
+    /// <summary>A key-only member has no typed field to read, so a subtype's names itself (ADR-0034, §4.2).</summary>
+    private string KeyOnlyEdge()
+    {
+        var declaring =
+            scope.HierarchyRootType is { } root && member.DeclaringType != root
+                ? $", typeof({member.DeclaringType})"
+                : "";
+
+        return $"{TorporRuntime.ManyToOneEdge}.KeyOnly(typeof({Reference.TargetType}), {KeyColumnsExpression()}{declaring})";
+    }
 
     public void WriteVerification(CodeWriter code)
     {
@@ -333,7 +347,7 @@ internal sealed class ReferenceMemberWriter(
         code.Line($"{Reference.IdType} key;");
         code.Line();
         code.Open("try");
-        code.Line($"target = {TargetPersistence}.{ProbeInstance}();");
+        code.Line($"target = {TargetPersistence}.{ProbeInstance}{ProbedType}();");
         code.Close();
         code.Open($"catch ({GeneratedSyntax.Exception} exception)");
         code.Line($"return {built} + exception.GetType().Name + \": \" + exception.Message;");
