@@ -93,6 +93,8 @@ internal static class ScenarioSchema
                 + "\n"
                 + Contexts.TextQueryScenarios.Ddl
                 + "\n"
+                + Contexts.FunctionQueryScenarios.Ddl
+                + "\n"
                 + RowVersions.RowVersionScenarios.Ddl
                 + "\n"
                 + RowVersions.ConvertedVersionScenarios.Ddl

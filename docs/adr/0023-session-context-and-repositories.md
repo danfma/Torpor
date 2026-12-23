@@ -1,6 +1,6 @@
 # ADR-0023: A session context with typed repositories and compile-time queries
 
-- **Status:** Accepted in direction by the owner on 2026-12-08; details below are proposed where marked. **Partially implemented:** slice 1 (the context, typed repositories, signature queries) shipped (Amendment 1); slice 2 (`[Sql]`, the mapped-name hole, the refresh of tracked rows) shipped (Amendment 2); slice 3 (`[Query]` over what criteria run) shipped (Amendment 4), read with Amendment 3; slice 4 is designed and not built.
+- **Status:** Accepted in direction by the owner on 2026-12-08; details below are proposed where marked. **Partially implemented:** slice 1 (the context, typed repositories, signature queries) shipped (Amendment 1); slice 2 (`[Sql]`, the mapped-name hole, the refresh of tracked rows) shipped (Amendment 2); slice 3 (`[Query]` over what criteria run) shipped (Amendment 4), read with Amendment 3; paging (`Page`) shipped (Amendment 5); slice 4 (functions) shipped (Amendment 6).
 - **Date:** 2026-12-08
 - **Amended by [ADR-0041](0041-projections-in-criteria.md) (2026-12-23):** Decisions 4 and 8: `[Query]` may select and return a DTO or a column value.
 - **Note** ([ADR-0022](0022-explicit-reference-state.md), 2026-12-10): `LazyRef` and `Torpor.Domain`, named in item 13 below, no longer exist; `CascadeFlags` still sits in the namespace `Torpor.Layout`, whose rename is a follow-up.
@@ -158,7 +158,7 @@ A partial method without a body, declared in a repository part, is a query the g
   In signature and `[Query]` queries `T` is the repository's entity. In `[Sql]` it may be any mapped entity of the assembly, because SQL joins freely.
 - **Entity, scalar or DTO, decided in that order.** `T` is a mapped entity of the assembly. `S` is a scalar: a type of the core's own set, read from one column with no registration (ADR-0006, Decision 4: the sixteen value types listed there, with `string` and `byte[]`), or a type a mapping of this assembly stores in one column (a value object with a converter, an enum). `D` is any other class. So `string` and `byte[]` are scalars although they are classes, and a value object is a scalar, never a DTO.
 - **`T?` against `T` needs nullable annotations.** A return type declared where nullable reference types are disabled is neither "zero or one" nor "exactly one": TORP0078, asking for the annotation. The generator never guesses from an oblivious type.
-- **Control parameters are recognized by type, never by name.** A `CancellationToken` (at most one, in any position) is passed to the asynchronous call. Every other parameter is a value of the query. Three more control types are reserved on the same rule, each when its dependency exists: `Association<TEntity>` becomes `Fetch(...)` in signature and `[Query]` queries (slice 3; `ISQLQuery` has no fetch); `LockMode` becomes `SetLockMode(...)` (with ADR-0020); a paging value becomes `Skip`/`Take` (Open question 3).
+- **Control parameters are recognized by type, never by name.** A `CancellationToken` (at most one, in any position) is passed to the asynchronous call. Every other parameter is a value of the query. Three more control types are reserved on the same rule, each when its dependency exists: `Association<TEntity>` becomes `Fetch(...)` in signature and `[Query]` queries (slice 3; `ISQLQuery` has no fetch); `LockMode` becomes `SetLockMode(...)` (with ADR-0020); a `Page` becomes `Skip`/`Take` in signature and `[Query]` queries (Amendment 5).
 - **A value parameter's type** is checked where the generator knows the column it meets (signature and `[Query]`): it must be the column's domain type `V`, whether the column is `V` or `V?`, or a type C# converts to `V` by a built-in implicit numeric conversion (`int` to `long` or `decimal`, and so on: the closed table of the C# specification, matched by type name, because the query text has no semantic model): **TORP0081** otherwise. This closes the spike's exact-type gap (S9) without importing C#'s user-defined and nullable conversions (*proposed*, Open question 7). **A nullable parameter (`V?`) is refused**, for a nullable column too: `column = NULL` is never true, so a filter that may be null has no single meaning. A null test is written `o.Member == null` in `[Query]`. The generated call (`Column.Gt(@minimum)`) is then converted by the C# compiler itself. `[Sql]` does not check a parameter's type: the column a hole meets is unknown without parsing SQL.
 - **A method with an error** is implemented with a body that throws `NotSupportedException`, so the build reports the Torpor error only (S8). A syntax error, an unsupported construct or an unknown member stops the translation of that query; identifier and parameter problems accumulate, so one build shows them all.
 - **Every value parameter of a `[Sql]` or `[Query]` method must be used by its query** (**TORP0087**): an unused filter is the bug this API exists to prevent. In a signature query every value parameter is a filter by definition.
@@ -276,7 +276,7 @@ public partial ValueTask<IList<Order>> LargeOrders(OrderStatus status, decimal m
 - **Text functions take `string` members.** A value object or an enum stored as text is not a `string` to this binder (an enum column is never a text column, ADR-0021 Decision 2): TORP0094, naming the member's type. Accepting a member by its provider type is not designed.
 - **Per dialect.** The node carries a name that says whether it is a built-in or a declaration. A dialect renders each built-in from its own table and renders a declared name as written, schema-qualified, with its argument list. A built-in a dialect has no rendering for throws `NotSupportedException` naming the function and the dialect when the statement is rendered; it is never passed through verbatim. `ISqlDialect.Write(FunctionCall, SqlTextWriter)` is a **required** overload, with no default (ADR-0006, Decision 1).
 - **`[SqlFunction]` declarations** are checked at build time: a name that is not an identifier or `schema.identifier`, a declaration repeated with the same name and arity, one that hides a built-in, or a type the binder cannot check is **TORP0095**.
-- **The marker methods.** `Torpor.Contexts.QueryFunctions` (*proposed name*) is a public static class with one method per built-in, named and typed as the query writes it (`public static string lower(string value)`), each throwing `NotSupportedException`. Torpor never calls them and `[Query]` does not need them. With `using static`, a query text using SQL-style names compiles as real C# (S7), which keeps the text paste-able into a future compiled LINQ and gives the names a signature an IDE can show. Lower-case names break the .NET naming rules, suppressed for that one class. A test keeps the class and the generator's function table in step. A user who wants the same for a declared function writes its marker.
+- **The marker methods.** `Torpor.Contexts.QueryFunctions` (name confirmed by the owner on 2026-12-23, Amendment 6) is a public static class with one method per built-in, named and typed as the query writes it (`public static string lower(string value)`), each throwing `NotSupportedException`. Torpor never calls them and `[Query]` does not need them. With `using static`, a query text using SQL-style names compiles as real C# (S7), which keeps the text paste-able into a future compiled LINQ and gives the names a signature an IDE can show. Lower-case names break the .NET naming rules, suppressed for that one class. A test keeps the class and the generator's function table in step. A user who wants the same for a declared function writes its marker.
 
 ## Decision 10: more than one provider: the shape reserved now (owner decision 7)
 
@@ -295,7 +295,7 @@ Each is outside the first four slices, has an obvious place in this design, and 
 | **Projections in `[Query]`** | `select new OrderSummary(o.Number, o.Total.Amount)` or an object initializer; the method returns the DTO | A projection in criteria or a select list in the syntax tree |
 | **Joins in `[Query]`** | `join c in Customers on o.CustomerId equals c.Id`: both sides and the key equality are explicit, checked against the mapped reference | A join model in criteria |
 | **Aggregates** | `group … by …` with `Count`, `Sum`, `Min`, `Max`, `Average` as a closed set | Aggregates in criteria |
-| **Paging** | A paging value recognized by type (Open question 3; approved, not built) | A branch of its own; about 40 generator lines |
+| **Paging** | A `Page` recognized by type (Open question 3; **built**, Amendment 5) | A branch of its own; about 40 generator lines |
 | **Provider overrides** | Decision 10 | A second dialect |
 | **Synchronous queries** | The return type without `ValueTask` (Open question 5) | A synchronous caller |
 | **Lock and initialize** | `LockMode` as a control parameter and forwarders (Decisions 3 and 4) | ADR-0020, ADR-0022 |
@@ -433,7 +433,7 @@ Conventions for every slice (the plan's): each test first and seen failing for t
 
 ### Then, the reserved extensions (Decision 11), each a slice of its own when its dependency exists
 
-Paging is approved and not built (Open question 3); DI registration waits only for the owner's answer (Open question 4). Both are small. The `LockMode` and `Initialize` forwarders ship with ADR-0020 and ADR-0022. Provider overrides wait for a second dialect; `jsonb` paths for `jsonb` mapping; projections, joins and aggregates in `[Query]` for the same features in criteria.
+Paging is built (Amendment 5); DI registration waits only for the owner's answer (Open question 4), and is small. The `LockMode` and `Initialize` forwarders ship with ADR-0020 and ADR-0022. Provider overrides wait for a second dialect; `jsonb` paths for `jsonb` mapping; projections, joins and aggregates in `[Query]` for the same features in criteria.
 
 ## Amendment 1 (2026-12-08, implementation): what slice 1 shipped and what it settled
 
@@ -607,7 +607,7 @@ On 2026-12-22 the owner accepted the recommendations of Amendment 3's table. The
 - **f.** A range variable with the name of a parameter is TORP0092.
 - **g.** A count or exists query over another repository's root is TORP0079, whose message now has a second form.
 
-Question b (paging) is **approved as recommended (owner, 2026-12-22) and not built**: a `Page` value object, `Page.Of(skip, take)`, recognized by type as a control parameter in signature and `[Query]` queries, in a branch of its own. For that reason the paged draft-orders query of the sample stays criteria, and the sample's `[Query]` methods are `OrderRepository.InStatus` and `LargestOfCustomer`, in place of Slices' "the ordered part of the draft-orders query".
+Question b (paging) is **approved as recommended (owner, 2026-12-22) and not built**: a `Page` value object, `Page.Of(skip, take)`, recognized by type as a control parameter in signature and `[Query]` queries, in a branch of its own. For that reason the paged draft-orders query of the sample stays criteria, and the sample's `[Query]` methods are `OrderRepository.InStatus` and `LargestOfCustomer`, in place of Slices' "the ordered part of the draft-orders query". **Built since, with the draft-orders query moved to `[Query]`: Amendment 5.**
 
 ### What shipped
 
@@ -634,6 +634,67 @@ Question b (paging) is **approved as recommended (owner, 2026-12-22) and not bui
 - Some rules are written twice, for `[Query]` and for `[Sql]`.
 - `ConstantResolver` checks a suggested literal by lexing it with `ParseToken`.
 
+## Amendment 5 (2026-12-23, implementation): paging, `Page.Of(skip, take)`
+
+Open question 3 is answered and built. This amendment records what was built where the question was silent.
+
+### What shipped
+
+- **Runtime:** `Torpor.Sessions.Queries.Page`, a `readonly record struct` with a private constructor, the factory `Of(int skip, int take)`, and `Skip` and `Take`. Nothing else in the runtime changes: a page is the criteria's `Skip` and `Take`.
+- **Generator:** a parameter of that type, under any name, is a control parameter of signature and `[Query]` methods. Its rules are in `Contexts.Queries.PageRules`, and the generated call ends in `.Skip(@page.Skip).Take(@page.Take)`.
+- **Diagnostics:** no new id. Every refusal is TORP0077 with its own reason: a count or exists query; a result of one entity (`T` or `T?`); more than one `Page` parameter; a nullable or an optional `Page`; and a `[Sql]` method, whose message says to write `LIMIT :take OFFSET :skip` and take two `int` parameters, and whose text naming the page adds no TORP0086. A page named in the text of a `[Query]` is refused as any control parameter is (TORP0081).
+- **Sample:** the paged draft-orders query is `OrderRepository.PageOfDrafts`, a `[Query]`, as Slices intended. `IDraftOrders` keeps its `int` numbers, so the domain still sees no Torpor type. Its count is `CountOfDrafts`, a `[Query]` with the same `where`, so the total and the pages are filtered by the same words.
+
+### Points the implementation settled
+
+These two were asked of the coordinator, who did not answer then. Both are **confirmed by the owner on 2026-12-23**.
+
+1. **The namespace is `Torpor.Sessions.Queries`**, next to the other values of a query, not `Torpor.Contexts`, which holds what declares a context and its queries.
+2. **`default(Page)` is not a page.** Criteria accept `Take(0)`, so `Page.Of(0, 0)` is the empty page; an unset `Page` would read no row without a word. It is distinct from `Page.Of(0, 0)`, and reading its bounds throws `InvalidOperationException`, before any statement. This follows the rule that the `default` of a value object is invalid.
+
+And these follow from the rules already here, and are **decided by the implementation, not confirmed** where they are public behaviour:
+
+3. **`skip` and `take` are zero or more**, as the criteria's `Skip` and `Take` check them, with `ArgumentOutOfRangeException` naming the argument.
+4. **A nullable `Page` is refused**, as a nullable `Association<TEntity>` is: "no page" is a second method. It can be widened later without breaking anyone. The refusal of `Page?` is **confirmed by the owner on 2026-12-23**. **An optional `Page` is refused for the same reason** (built with the closing review notes of #99): its only default is `default(Page)`, so every call that omitted it would throw at run time.
+5. **One entity takes no page.** `ValueTask<T?>` with a page would turn "two rows are an error" into "the first of the page".
+
+### Open
+
+**A page without `orderby` is not reported.** Criteria accept it, and so do both kinds of query here. **Recommendation, not built:** warn for a `[Query]` that takes a `Page` and has no `orderby`, which its author can fix in the same text and cannot see at run time. Do not warn for a signature query: it has no way to order, so the warning would forbid paging it. Neither would tell that an `orderby` is total.
+
+## Amendment 6 (2026-12-23, implementation): slice 4, the functions
+
+Built as Decision 9 and "Slice 4" say, with QueryFunctions (Open question 11's default). The points below are where the ADR was silent. Each is **decided by the implementation, not confirmed**, except where it says otherwise.
+
+**Runtime.**
+
+- `FunctionCall` has two factories, `BuiltIn` and `Declared`, and a constant for each of the eight built-ins: `lower`, `upper`, `trim`, `length`, `coalesce`, `starts_with`, `ends_with` and `contains`. `Declared` accepts only an identifier or `schema.identifier`, because the name is written into the statement.
+- PostgreSQL writes the suffix test as `starts_with(reverse(x), reverse(y))` and the substring test as `strpos(x, y) > 0`. Neither reads `%` or `_` as a wildcard, and each argument is written once, in order.
+- The names are **confirmed by the owner on 2026-12-23**: `Functions`, `Operand`, `Computed`, `QueryFunctions` and `[SqlFunction]`, with two changes the owner asked for. What gives a value is in `Torpor.Sessions.Queries.Criteria.Functions`: `Lower`, `Upper`, `Trim`, `Length`, `Coalesce`, `Value<TEntity, TValue>`, which gives a function a value, and `SqlFunction<TEntity, TResult>`, which calls a function by its name. What gives a condition is in the existing `Restrictions`, as NHibernate has `Restrictions.Like`: `Like`, `StartsWith`, `EndsWith`, `Contains` and `IsTrue`, which uses a `bool` result as a condition. `Column<TEntity, TValue>` and `Computed<TEntity, TValue>` share the new base `Operand<TEntity, TValue>`.
+- A value given to a function, and one compared with the result of `SqlFunction`, is bound with no converter.
+- `Column<TEntity, TValue>` and `Computed<TEntity, TValue>` each declare `Eq`, `Ne`, `Lt`, `Le`, `Gt` and `Ge`. One declaration would have to be on the public base `Operand<TEntity, TValue>`, which adds public members to it, beyond the names the owner confirmed, so the repetition stays. Each builds its own criterion, and `Column` keeps the internal ones over a shape and an ordinal, which `TextColumn` and `JsonColumn` need whatever `Column` does.
+
+**`[Query]`.**
+
+- A function is compared with a parameter, a constant or `null`. A comparison with a member or with another call is TORP0092, and so is a comparison in which neither side reads the row (`lower(name) == name`, `o.PlacedAt < now()` against a member).
+- `coalesce(a, b)` takes any type, `a` must be a member or a call, and `b` is bound as `a` binds its values, converter included. `??` is translated for `string` only.
+- A qualified name is a function when it is declared. Where only its schema is declared it is TORP0093; anywhere else it is TORP0092, as the call of C# it looks like.
+- A null name, result type or argument type is TORP0095, and a reserved word as a name is not checked.
+- A declaration's types are the provider types of ADR-0006 (Decision 5), not nullable. Declarations differ by name and number of arguments. "Hides a built-in" means one of the seven SQL-style names.
+- TORP0230 follows a built-in over exactly one nullable column, as a comparison of that column. `coalesce`, a declared function and a call over two nullable columns are not warned: with two, no single null test says which rows to keep.
+- `orderby` takes members only.
+- A C# call's receiver is the same inside parentheses: `(o.Notes).ToLower()` is `o.Notes.ToLower()`.
+- A rewrite offered for a C# member says where SQL differs. `trim` removes spaces only, not all white space as `Trim()` does, and `length` counts code points where `Length` counts UTF-16 units. `ToLower` and `ToUpper` are translated, not suggested, and follow the database's locale, not the current culture, which the guide says. `length` is not offered for a column with a converter, which TORP0094 would refuse. `trim` is offered for any receiver and says it takes no such column: it is suggested while the text is read, before the column is known, and `length` where the column is resolved.
+- A column with a converter is refused in a function (TORP0094), since the function would read the stored form and the arguments are bound as written. The first argument of `coalesce` is the exception, and beside it the second is a parameter or a literal. An enum mapped with no converter of its own is stored through the enum mapping's conversion, so the same rule covers two such columns; the message says it is an enum and that the build does not compare how the two are stored. A `coalesce` of a converted `bool` is compared, never a condition by itself.
+- A qualified name ending in `Contains` with one argument cannot be declared (TORP0095): it is written as a test of a collection is.
+- A call of a function that a refused declaration meant to declare reports nothing: the query is given its throwing body and TORP0095 alone is reported. That is a call by the refused name with the refused number of arguments, or with any number where nothing else has the name. Where the call also matches an accepted function, and the query cannot be translated, the declaration alone is reported: any other mistake of that query shows once the declaration is fixed. Both hold for a query whose binding reaches the call. A mistake that stops the binding ahead of it, such as an unknown member in an earlier term of `&&`, is reported beside TORP0095, so the order of the terms decides what one build shows. A comparison whose two sides read the row stops before either call is looked up, so it is reported beside TORP0095 too. The extra error is true, and the behaviour is kept. A name no query can write as a function (`a.b.c`), and a refused `schema.Contains`, are still read as the C# they look like.
+- A condition that reads no member (`starts_with(p, q)`, a declared `flag()`) is TORP0092, as a comparison of no member is.
+- A function's name takes any letter C# does, in the build and at run time; a mapped name (Decision 7) takes ASCII only.
+
+**Sample.** `CustomerRepository.Named` lowers its argument in C# and compares it with `lower(c.Name)`.
+
+**Paging follow-ups.** `skip`, `take`, `limit`, `offset`, `.Skip(…)` and `.Take(…)` written in a query's text name the `Page` parameter in their TORP0089. A `[Sql]` text that names an `Association` parameter reports TORP0077 alone.
+
 ## Alternatives considered
 
 - **HQL** (the owner's first idea, built in commit `7df68b0` and replaced): a lexer and a parser to own (about 355 lines for a small subset) and a third dialect to learn, for the same queries.
@@ -654,6 +715,7 @@ Question b (paging) is **approved as recommended (owner, 2026-12-22) and not bui
 | D7 | The LINQ provider accepts an expression and fails at execution for what it cannot translate | A closed list, a build error for the rest, never client evaluation | Native AOT and early errors (ADR-0014's rule) |
 | D8 | SQL functions registered on the dialect or the LINQ registry at configuration | `[SqlFunction]` on the context, checked at build time | No run-time registry |
 | D9 | `Flush` | `Flush`, forwarded | None; listed because EF Core's `SaveChanges` was considered and refused |
+| D10 | `Projections.SqlFunction(name, type, projections)`, which takes and gives `IProjection` | `Functions.SqlFunction<TEntity, TResult>(name, operands)`, which takes `Operand` and gives `Computed` | The name is NHibernate's (owner, 2026-12-23); the operands and the result are typed, so a wrong comparison is a compile error |
 
 ## Consequences
 
@@ -681,7 +743,7 @@ The default is what the slices build if the question is not answered. Where a ch
 
 1. **The attribute's name and shape.** `[Aggregate(typeof(T))]` repeated; a single `[SessionContext(typeof(A), typeof(B))]`; or a generic `[Aggregate<T>]`. **Recommendation:** the repeated `typeof` form, the `JsonSerializable` analogy he named, with `Property` and `Repository` as its named arguments. **Default:** that.
 2. **Repository and property names.** Nested `Context.OrderRepository` and a property made of the entity's name and `s`, with `Property = "People"` and `Repository = "…"` to override; or top-level repository names; or an inflector. **Recommendation:** nested, one suffix rule, the overrides, no inflector. **Default:** that.
-3. **Paging.** A small `Page` value object (`Page.Of(skip, take)`) recognized by type as a control parameter, in signature and `[Query]` queries; `[Sql]` writes its own `LIMIT :take OFFSET :skip`. **Recommendation:** yes, by type and never by parameter name. **Approved as recommended (owner, 2026-12-22); not built.** Until it is, a generated query has no paging, and a hand-written `Query().Skip(…).Take(…)` covers it.
+3. **Paging.** A small `Page` value object (`Page.Of(skip, take)`) recognized by type as a control parameter, in signature and `[Query]` queries; `[Sql]` writes its own `LIMIT :take OFFSET :skip`. **Recommendation:** yes, by type and never by parameter name. **Approved as recommended (owner, 2026-12-22) and built (Amendment 5).**
 4. **DI registration.** Generate `services.AddOrderingSession()` (the context and each of its repositories, scoped, over the scope's `ISession`) when the compilation can see `IServiceCollection`. **Recommendation:** yes; about ten generated lines. **Default:** not generated; the documentation shows `services.AddScoped(sp => new OrderingSession(sp.GetRequiredService<ISession>()))`.
 5. **Synchronous twins of generated queries.** **Recommendation:** asynchronous only, with `Get` in both forms as the session has it; a return type without `ValueTask` stays TORP0078 and is free to mean "synchronous" later. **Default:** asynchronous only.
 6. **Literals in `[Query]` comparisons** (`o.Total.Amount > 100m`, `o.IsActive == true`, `o.Status == OrderStatus.Placed`). **Recommendation:** accept `null`, a constant of the compared column's own enum type, and a `bool`, numeric or string literal against a column of exactly that primitive type; refuse a literal against a value object. **Accepted as recommended (owner, 2026-12-22) and built.** **Default** before that answer: `null` only, as the approved spike; literals as function arguments (Decision 9) are not affected.
@@ -689,5 +751,5 @@ The default is what the slices build if the question is not answered. Where a ch
 8. **`[Sql]` statements without a result.** `ValueTask` runs `ExecuteUpdateAsync` and discards the count. Returning the affected rows needs a way to tell it from a scalar `SELECT`, for example `[Sql("…", Returns = SqlResult.AffectedRows)]`. **Recommendation:** ship `ValueTask` now and decide the count when a method needs it. **Default:** `ValueTask` only; `ValueTask<int>` is a scalar read.
 9. **The repository of a key-owning child without `Add`** (Decision 2), or with an `Add` that fails at flush as the session's does. **Recommendation and default:** without `Add`; it applies only once ADR-0019 has shipped.
 10. **Two parameter spellings:** bare names in `[Query]`, `:name` in `[Sql]`. **Recommendation and default:** keep both; each is its language's own, and SQL cannot use bare names without a parser.
-11. **The marker class** (`QueryFunctions`, Decision 9): its name, and whether it ships with slice 4 or waits for compiled LINQ. **Recommendation and default:** ship it with slice 4, since it costs one line per function and documents the signatures.
+11. **The marker class** (`QueryFunctions`, Decision 9): its name, and whether it ships with slice 4 or waits for compiled LINQ. **Recommendation and default:** ship it with slice 4, since it costs one line per function and documents the signatures. **Shipped with slice 4; the name `QueryFunctions` is confirmed by the owner on 2026-12-23** (Amendment 6).
 12. **The session's tenant as a reserved `[Sql]` parameter** (a `:tenant` Torpor fills from `ISession.TenantIdentifier`). **Recommendation:** no; ADR-0013 (Decision 7) keeps native SQL explicit, and a hand-written method can pass it. **Default:** not built.

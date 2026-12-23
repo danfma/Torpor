@@ -52,6 +52,11 @@ internal sealed class ConditionReader(string variable)
             } when !UnsupportedConstructs.Reads(access.Expression, variable):
                 return Membership(access.Expression, arguments[0], expression);
 
+            case InvocationExpressionSyntax call:
+                return Operand(call) is CallOperand condition
+                    ? new FunctionCondition(condition, range)
+                    : null;
+
             default:
                 return Refuse<QueryCondition>(
                     StartsAtVariable(expression)
@@ -176,6 +181,19 @@ internal sealed class ConditionReader(string variable)
             return literal;
         }
 
+        if (expression is InvocationExpressionSyntax invocation)
+        {
+            return Call(invocation);
+        }
+
+        if (
+            expression is BinaryExpressionSyntax coalesce
+            && coalesce.IsKind(SyntaxKind.CoalesceExpression)
+        )
+        {
+            return Coalescing(coalesce);
+        }
+
         if (NamesOf(expression) is not { } names)
         {
             return Refuse<QueryOperand>(UnsupportedConstructs.Of(expression, variable));
@@ -187,6 +205,134 @@ internal sealed class ConditionReader(string variable)
             ? new MemberOperand(EquatableArray.From(names.Skip(1)), text, range)
             : new NameOperand(EquatableArray.From(names), text, range);
     }
+
+    private CallOperand? Coalescing(BinaryExpressionSyntax coalesce) =>
+        Operand(coalesce.Left) is { } left && Operand(coalesce.Right) is { } right
+            ? new CallOperand(
+                CallForm.Coalescing,
+                "??",
+                SyntaxRanges.RangeOf(coalesce.OperatorToken),
+                EquatableArray.From([left, right]),
+                null,
+                coalesce.ToString(),
+                SyntaxRanges.RangeOf(coalesce)
+            )
+            : null;
+
+    /// <summary>
+    /// The three shapes of a call: a name, a method on what the row gives, and a name qualified by
+    /// a schema, which only the binder can tell from a call of C#.
+    /// </summary>
+    private CallOperand? Call(InvocationExpressionSyntax call)
+    {
+        var arguments = call.ArgumentList.Arguments;
+
+        var isPlain = arguments.All(argument =>
+            argument.NameColon is null && argument.RefKindKeyword.IsKind(SyntaxKind.None)
+        );
+
+        switch (call.Expression)
+        {
+            case IdentifierNameSyntax name when isPlain:
+                return CallOperandOf(
+                    call,
+                    CallForm.Function,
+                    name,
+                    name.Identifier.ValueText,
+                    null,
+                    null
+                );
+
+            case MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } access
+                when isPlain && UnsupportedConstructs.Reads(access.Expression, variable):
+                return
+                    FunctionTable.IsMember(name.Identifier.ValueText, arguments.Count)
+                    && IsTranslatedReceiver(access.Expression)
+                    ? CallOperandOf(
+                        call,
+                        CallForm.Member,
+                        name,
+                        name.Identifier.ValueText,
+                        access.Expression,
+                        null
+                    )
+                    : Refuse<CallOperand>(UnsupportedConstructs.Of(call, variable));
+
+            case MemberAccessExpressionSyntax
+            {
+                Expression: IdentifierNameSyntax schema,
+                Name: IdentifierNameSyntax name
+            } when isPlain:
+                var otherwise = UnsupportedConstructs.Of(call, variable);
+                var inner = new ConditionReader(variable);
+
+                // An argument that cannot be read makes this a call of C#, which is what is said.
+                return inner.CallOperandOf(
+                    call,
+                    CallForm.Function,
+                    name,
+                    $"{schema.Identifier.ValueText}.{name.Identifier.ValueText}",
+                    null,
+                    otherwise
+                ) ?? Refuse<CallOperand>(otherwise);
+
+            default:
+                return Refuse<CallOperand>(UnsupportedConstructs.Of(call, variable));
+        }
+    }
+
+    private CallOperand? CallOperandOf(
+        InvocationExpressionSyntax call,
+        CallForm form,
+        SimpleNameSyntax name,
+        string written,
+        ExpressionSyntax? receiver,
+        QueryFinding? otherwise
+    )
+    {
+        var operands = new List<QueryOperand>();
+
+        var expressions = call.ArgumentList.Arguments.Select(argument => argument.Expression);
+
+        foreach (var expression in receiver is null ? expressions : expressions.Prepend(receiver))
+        {
+            if (Operand(expression) is not { } operand)
+            {
+                return null;
+            }
+
+            operands.Add(operand);
+        }
+
+        return new CallOperand(
+            form,
+            written,
+            SyntaxRanges.RangeOf(name.Identifier),
+            EquatableArray.From(operands),
+            otherwise,
+            call.ToString(),
+            SyntaxRanges.RangeOf(call)
+        );
+    }
+
+    /// <summary>
+    /// A member, a call that gives a value or a <c>??</c>, in any number of parentheses;
+    /// <c>o.Notes!</c> is none of them.
+    /// </summary>
+    private static bool IsTranslatedReceiver(ExpressionSyntax receiver)
+    {
+        var inner = Unparenthesized(receiver);
+
+        return inner
+                is InvocationExpressionSyntax
+                    or BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression }
+            || NamesOf(inner) is not null;
+    }
+
+    private static ExpressionSyntax Unparenthesized(ExpressionSyntax expression) =>
+        expression is ParenthesizedExpressionSyntax parenthesized
+            ? Unparenthesized(parenthesized.Expression)
+            : expression;
 
     /// <summary>The names of <c>a.b.c</c>; <see langword="null"/> for anything else.</summary>
     internal static List<QueryName>? NamesOf(ExpressionSyntax expression)

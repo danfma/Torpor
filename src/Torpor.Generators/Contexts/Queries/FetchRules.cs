@@ -27,6 +27,17 @@ internal static class FetchRules
         }
     }
 
+    /// <summary>TORP0077 for each association parameter of a <c>[Sql]</c> method, which fetches none.</summary>
+    public static IEnumerable<PipelineDiagnostic> SqlRefusalsOf(QueryMethod method) =>
+        method
+            .Parameters.Where(parameter => parameter.Fetched is not null)
+            .Select(parameter =>
+                DeclarationRules.NotAQuery(
+                    method,
+                    $"parameter '{parameter.Name}' is an association, which [Sql] does not fetch; fetch it in a signature or [Query] query"
+                )
+            );
+
     /// <summary>The names of the parameters a query fetches, in order.</summary>
     public static IReadOnlyList<string> Of(QueryMethod method) =>
         method

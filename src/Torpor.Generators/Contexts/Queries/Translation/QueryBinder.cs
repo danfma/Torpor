@@ -30,7 +30,11 @@ internal sealed class QueryBinder(
 
         var projects = reading is ReadQuery { Model.Selection: not null };
 
-        foreach (var refusal in FetchRules.RefusalsOf(method, entity, projects))
+        var controls = FetchRules
+            .RefusalsOf(method, entity, projects)
+            .Concat(PageRules.RefusalsOf(method, entity));
+
+        foreach (var refusal in controls)
         {
             binding.Refuse(refusal);
         }
@@ -53,10 +57,16 @@ internal sealed class QueryBinder(
 
         var plan = Plan(method, model, dto, binding);
 
-        return plan is null || binding.Refusals.Count > 0
-            ? BoundQuery.Refused(method, binding.Refusals)
+        return plan is null || binding.IsStopped || binding.Refusals.Count > 0
+            ? Refused(method, binding)
             : BoundQuery.Planned(method, plan, binding.Warnings);
     }
+
+    /// <summary>Its own findings, unless the context's declaration may be what is wrong.</summary>
+    private static BoundQuery Refused(QueryMethod method, QueryBinding binding) =>
+        binding.MayCallARefusedDeclaration
+            ? BoundQuery.RefusedByTheContext(method)
+            : BoundQuery.Refused(method, binding.Refusals);
 
     private CriteriaQuery? Plan(
         QueryMethod method,
@@ -112,7 +122,8 @@ internal sealed class QueryBinder(
             filters,
             orderings,
             FetchRules.Of(method),
-            binding.Contained
+            binding.Contained,
+            PageRules.Of(method)
         );
 
         return new CriteriaQuery(
@@ -132,18 +143,29 @@ internal sealed class QueryBinder(
     )
     {
         var variable = model.Variable.Text;
-        var constants = new ConstantResolver(members, binding);
+        var constants = new ConstantResolver(binding);
         var values = new ValueResolver(method, entity, members, constants, variable, binding);
+
+        var functions = new FunctionBinder(
+            entity,
+            selection.Declaration.Functions.ToList(),
+            selection.Declaration.RefusedFunctions.ToList(),
+            members,
+            values,
+            constants,
+            binding
+        );
+
         var filters = new List<string>();
 
         foreach (var filter in model.Filters.TakeWhile(_ => !binding.IsStopped))
         {
             var condition = new ConditionBinder(
                 entity,
-                method.Parameters,
                 members,
                 values,
                 constants,
+                functions,
                 binding
             );
 

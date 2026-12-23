@@ -13,8 +13,7 @@ its generated code (a refused repository query gets a body that throws), and the
 assembly still generates. Ids are never reused: TORP0030 and TORP0032 were retired with `LazyRef`
 ([ADR-0022](../adr/0022-explicit-reference-state.md)). Some gaps are held for designed work:
 TORP0027 is reserved for the typed-accessor safety net ([ADR-0008](../adr/0008-many-to-one.md),
-Decision 7), and TORP0093 to TORP0095 are designed for the functions of `[Query]`
-([ADR-0023](../adr/0023-session-context-and-repositories.md), Decision 13), which are not built.
+Decision 7).
 TORP0060 stays unallocated ([ADR-0017](../adr/0017-fetch-strategies.md)), and the other gaps
 were never allocated.
 
@@ -1638,9 +1637,9 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `'{0}' cannot be a repository query: {1}; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name), [Query] or [Sql]; write anything else by hand over Query()`
 
-**Cause.** A partial method cannot be a repository query: it is generic, returns by reference, has `ref`/`in`/`out` parameters, more than one `CancellationToken`, two query attributes, or redeclares a generated member. An `Association<TEntity>` parameter is refused on a count or exists query, when it is nullable or of another entity than the query reads, and on a `[Sql]` method. A `[Sql]` method is also refused when it sets `RefreshEntity` to a value `EntityRefresh` does not define, sets `RefreshEntity` or `ReadOnly = true` but returns no entity (a DTO, a scalar or a command tracks nothing, so it has nothing to refresh and no mode to set), or sets `RefreshEntity` to `Version` for an entity without a version. The reason in the message says which.
+**Cause.** A partial method cannot be a repository query: it is generic, returns by reference, has `ref`/`in`/`out` parameters, more than one `CancellationToken`, two query attributes, or redeclares a generated member. An `Association<TEntity>` parameter is refused on a count or exists query, when it is nullable or of another entity than the query reads, and on a `[Sql]` method. A `Page` parameter is refused on a count or exists query, on one that returns a single entity, when it is nullable or optional (it has a default value or `[Optional]`), when there are two, and on a `[Sql]` method. A `[Sql]` method is also refused when it sets `RefreshEntity` to a value `EntityRefresh` does not define, sets `RefreshEntity` or `ReadOnly = true` but returns no entity (a DTO, a scalar or a command tracks nothing, so it has nothing to refresh and no mode to set), or sets `RefreshEntity` to `Version` for an entity without a version. The reason in the message says which.
 
-**Fix.** Write a partial instance method with value parameters and at most one `CancellationToken`, with no attribute, `[Query]` or `[Sql]`. Write anything else by hand over `Query()`. Drop `RefreshEntity` or `ReadOnly` from a `[Sql]` method that returns no entity, and use `Full` for an entity without a version.
+**Fix.** Write a partial instance method with value parameters and at most one `CancellationToken`, with no attribute, `[Query]` or `[Sql]`. Write anything else by hand over `Query()`. Take a `Page` only in a signature or `[Query]` method that returns `ValueTask<IList<T>>`; in `[Sql]` write `LIMIT :take OFFSET :skip` and take two `int` parameters. Drop `RefreshEntity` or `ReadOnly` from a `[Sql]` method that returns no entity, and use `Full` for an entity without a version.
 
 ### TORP0078: The return type is not one a repository query produces
 
@@ -1678,7 +1677,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `Parameter '{0}' is '{1}', but {2}`
 
-**Cause.** The parameter's type is neither the member's domain type nor a type C# converts to it implicitly (a nullable parameter is refused). In `[Query]`, `values.Contains(o.Member)` takes a non-nullable array or collection of exactly the member's type, and an `Association<TEntity>` or a `CancellationToken` is not a value.
+**Cause.** The parameter's type is neither the member's domain type nor a type C# converts to it implicitly (a nullable parameter is refused). In `[Query]`, `values.Contains(o.Member)` takes a non-nullable array or collection of exactly the member's type, and an `Association<TEntity>`, a `Page` or a `CancellationToken` is not a value.
 
 **Fix.** Declare the parameter with the member's type; for a null test write `o.Member == null`.
 
@@ -1790,11 +1789,44 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' (the range variable, a member or 'new' of members), comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else`
+> `Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' (the range variable, a member or 'new' of members), comparisons (==, !=, <, <=, >, >=) of a member or a function with a parameter, an enum constant or a literal of its own type, '== null' and '!= null', &&, ||, ! and parentheses, values.Contains(o.Member), ToLower, ToUpper, StartsWith, EndsWith, Contains and ?? on a string member, and the functions lower, upper, trim, length, coalesce, starts_with, like and those [SqlFunction] declares; use [Sql] for anything else`
 
 **Cause.** The text parses as C#, but holds what `[Query]` does not translate. The message names it, says what to write where one line can, and lists what is supported.
 
 **Fix.** Rewrite it as the message says, write criteria by hand over `Query()`, or use `[Sql]`.
+
+### TORP0093: The query names no known SQL function
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Query: '{0}' is not a known SQL function; known: {1}; declare others with [SqlFunction] on the context, or use [Sql]`
+
+**Cause.** The query calls a name that is neither a built-in function nor one the context declares.
+
+**Fix.** Use one of the names listed, declare the database function with `[SqlFunction]` on the context, or write the query in `[Sql]`.
+
+### TORP0094: A function of the query takes other arguments
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Query: {0}`
+
+**Cause.** A function is called with another number of arguments than it takes, or with an argument of another type. A text function takes `string` members only, not a value object or an enum stored as text. A column with a converter is taken only as the first argument of `coalesce`, and beside it the second is a parameter or a literal.
+
+**Fix.** Give the arguments the message names, or compare the member without the function.
+
+### TORP0095: A [SqlFunction] declaration cannot be used
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `[SqlFunction("{0}")] on '{1}' cannot be used: {2}`
+
+**Cause.** The name, the result type or an argument type is null, the name is not an identifier or `schema.identifier`, it is declared twice with the same number of arguments, it hides a built-in, a type is not one `[Query]` checks: the types one column holds without a converter, not nullable, or it is a `schema.Contains` with one argument, which is read as `values.Contains(o.Member)`.
+
+**Fix.** Correct the declaration the message names. A query that calls a refused declaration reports
+nothing of its own for that call: its method throws until the declaration is fixed. A mistake that
+stops the build before it reaches the call is still reported, such as an unknown member in an earlier
+term, or a comparison whose two sides read the row.
 
 ### TORP0096: The name given to an aggregate's repository cannot be used
 
@@ -1856,7 +1888,10 @@ Warning, `Torpor.Context`. See [ADR-0038](../adr/0038-compiled-linq-queries.md),
 `!=`, or another comparison or `Contains` under a `!`. The clause is judged as a whole, one column at a
 time, so `o.Member != x && o.Member == y` is not warned (`== y` drops the null row in C# too) and
 `o.Member != x || !(o.Member == null)` is. There is one warning per column and clause, on a
-comparison that causes it.
+comparison that causes it. A built-in function that reads two nullable columns, as
+`!starts_with(o.Member, o.Other)` does, is not warned, although SQL drops the rows where either is
+null: test the columns yourself. `coalesce` and the functions `[SqlFunction]` declares are never
+warned: the build does not know what they answer for a null.
 
 `{1}` is the advice, which depends on whether the comparison is under an odd number of `!`:
 

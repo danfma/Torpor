@@ -1,20 +1,21 @@
 using System.Collections.Generic;
 using System.Linq;
-using Torpor.Generators.Contexts.Queries.Translation;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Contexts.Queries;
 
 /// <summary>
 /// What composes a query over criteria: the criterion of each <c>Where</c>, the key of each
-/// <c>OrderBy</c>, the association parameters to fetch and the collections <c>Contains</c> takes,
-/// which are checked and read before any of it is built.
+/// <c>OrderBy</c>, the association parameters to fetch, the collections <c>Contains</c> takes,
+/// which are checked and read before any of it is built, and the <c>Page</c> parameter, if there is
+/// one.
 /// </summary>
 internal sealed record CriteriaClauses(
     IEnumerable<string> Filters,
     IEnumerable<string> Orderings,
     IEnumerable<string> Fetches,
-    IReadOnlyList<QueryParameter> Contained
+    IReadOnlyList<QueryParameter> Contained,
+    string? Page
 );
 
 /// <summary>
@@ -39,6 +40,7 @@ internal static class CriteriaResult
             + string.Concat(clauses.Filters.Select(filter => $".Where({filter})"))
             + string.Concat(clauses.Orderings.Select(ordering => $".OrderBy({ordering})"))
             + string.Concat(clauses.Fetches.Select(fetch => $".Fetch(@{fetch})"))
+            + (clauses.Page is { } page ? $".Skip(@{page}.Skip).Take(@{page}.Take)" : "")
             + projection;
 
         var isAwaited = shape is ReturnShape.Single or ReturnShape.Exists;
@@ -127,7 +129,7 @@ internal static class CriteriaResult
             ? $"global::System.Linq.Enumerable.ToArray<{element.Type}>(@{parameter.Name})"
             : $"[.. @{parameter.Name}]";
 
-        code.Line($"{element.Type}[] {CriteriaCalls.LocalOf(parameter, parameters)} = {values};");
+        code.Line($"{element.Type}[] {CollectionLocals.Of(parameter, parameters)} = {values};");
     }
 
     private static IEnumerable<string> BodyOf(

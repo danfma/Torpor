@@ -160,6 +160,66 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
     }
 
     [Test]
+    public async Task AContainsQueryReadsThePageItsCriteriaRead()
+    {
+        await using var scenario = NpgsqlScenario.Open(database);
+        var errands = new[] { ErrandCoded("page-a"), ErrandCoded("page-b"), ErrandCoded("page-c") };
+
+        await SaveErrandsAsync(scenario, errands);
+
+        await using var session = scenario.Factory.OpenSession();
+        var board = new ErrandBoard(session).Errands;
+        var codes = errands.Select(errand => errand.Code).ToArray();
+
+        var (second, secondSql) = await SentAsync(scenario, () =>
+            board.PageAmongCodes(codes, Page.Of(1, 1))
+        );
+
+        var (_, writtenSql) = await SentAsync(scenario, () =>
+            session
+                .Query<Errand>()
+                .Where(ErrandColumns.Code.In(codes))
+                .OrderBy(ErrandColumns.Code)
+                .Skip(1)
+                .Take(1)
+                .ListAsync()
+        );
+
+        await Assert.That(secondSql).IsEqualTo(writtenSql);
+        await Assert.That(second.Single().Id).IsEqualTo(errands[1].Id);
+        await Assert.That(await board.PageAmongCodes(codes, Page.Of(3, 2))).IsEmpty();
+        await Assert.That(await board.PageAmongCodes(codes, Page.Of(0, 0))).IsEmpty();
+    }
+
+    [Test]
+    public async Task ASignatureListReadsThePageItsCriteriaRead()
+    {
+        await using var scenario = NpgsqlScenario.Open(database);
+        var runner = Guid.NewGuid();
+        var run = new[] { ErrandCoded("run-a", runner), ErrandCoded("run-b", runner) };
+
+        await SaveErrandsAsync(scenario, run);
+
+        await using var session = scenario.Factory.OpenSession();
+        var board = new ErrandBoard(session).Errands;
+
+        var (all, allSql) = await SentAsync(scenario, () => board.RunBy(runner, Page.Of(0, 5)));
+
+        var (_, writtenSql) = await SentAsync(scenario, () =>
+            session
+                .Query<Errand>()
+                .Where(ErrandColumns.Runner.Eq(runner))
+                .Skip(0)
+                .Take(5)
+                .ListAsync()
+        );
+
+        await Assert.That(allSql).IsEqualTo(writtenSql);
+        await Assert.That(Listed(all)).IsEqualTo(Listed(run));
+        await Assert.That((await board.RunBy(runner, Page.Of(1, 5))).Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task ARowWithANullKeyShowsWhatSqlDoesWithInequality()
     {
         await using var scenario = NpgsqlScenario.Open(database);

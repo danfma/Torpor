@@ -36,29 +36,23 @@ var orders = await session
 ```
 
 ```csharp
-// samples/Ordering/Ordering.Persistence/OrderingSession.OrderRepository.cs
-/// <summary>Lists a deterministic page from the requested draft orders.</summary>
-ValueTask<IList<Order>> IDraftOrders.ListAsync(
+// The draft page of samples/Ordering, written as criteria
+static ValueTask<IList<Order>> DraftPage(
+    ISession session,
     OrderId[] ids,
     int skip,
     int take,
     CancellationToken cancellationToken
 ) =>
-    Drafts(ids)
+    session
+        .Query<Order>()
+        .Where(OrderColumns.Id.In(ids))
+        .Where(OrderColumns.Status.Eq(OrderStatus.Draft))
         .OrderBy(OrderColumns.Number)
         .OrderBy(OrderColumns.Id.Desc())
         .Skip(skip)
         .Take(take)
         .ListAsync(cancellationToken);
-
-/// <summary>Counts the requested draft orders without paging or materialization.</summary>
-ValueTask<long> IDraftOrders.CountAsync(
-    OrderId[] ids,
-    CancellationToken cancellationToken
-) => Drafts(ids).CountAsync(cancellationToken);
-
-private ICriteria<Order> Drafts(OrderId[] ids) =>
-    Query().Where(OrderColumns.Id.In(ids)).Where(OrderColumns.Status.Eq(OrderStatus.Draft));
 ```
 
 - A descriptor offers `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`, `In`, `IsNull`, `IsNotNull`, and `Like`
@@ -234,8 +228,9 @@ public sealed partial class OrderRepository : IDraftOrders
 - A `CancellationToken` parameter is passed to the call.
 - An `Association<Order>` parameter is a `Fetch` of that association, and several are fetched in
   order. A count or exists query loads nothing to fetch and refuses one (TORP0077).
+- A `Page` parameter is the [page](#paging) of the list.
 - Anything richer is a [`[Query]` method](#query-methods) (another operator, `OR`, an order), a
-  `[Sql]` method, or a method you write over `Query()`, as `IDraftOrders.ListAsync`, which pages, is.
+  `[Sql]` method, or a method you write over `Query()`.
 
 Use it:
 
@@ -301,11 +296,129 @@ public partial ValueTask<IList<Order>> InStatus(
   no customer, and the build warns (TORP0230). Write `(o.CustomerId != customer || o.CustomerId == null)`
   to keep them, or `(o.CustomerId != customer && o.CustomerId != null)` to say they are not wanted,
   in the same `where`: the warning reads each clause on its own. Under a `!` the two change places,
-  and the message says which to write.
+  and the message says which to write. A built-in function that reads two nullable columns, as
+  `!starts_with(o.Member, o.Other)` does, gets no warning, and neither does `coalesce` or a function
+  `[SqlFunction]` declares: say what you want of their null rows.
 - A null array or collection given to `Contains`, or a default `ImmutableArray<T>`, throws
   `ArgumentNullException` before a query is sent.
-- What is not listed here (joins, projections, functions, arithmetic, paging) is TORP0092, which
-  says on the token what to write instead. Use criteria or `[Sql]` for it.
+- A `Page` parameter is the [page](#paging) of the list; the text says nothing about it.
+- A [function](#functions) of a member compares as the member does.
+- What is not listed here (joins, projections, arithmetic, other calls) is TORP0092, which says on
+  the token what to write instead. Use criteria or `[Sql]` for it. Paging written in the text is a
+  build error too: take a `Page` parameter.
+
+### Functions
+
+A query calls functions in two ways that send the same SQL:
+
+| C#, on a `string` member | SQL-style name |
+|---|---|
+| `c.Name.ToLower()`, `c.Name.ToUpper()` | `lower(c.Name)`, `upper(c.Name)` |
+| `c.Name.StartsWith(p)` | `starts_with(c.Name, p)` |
+| `c.Name.EndsWith(p)`, `c.Name.Contains(p)` | none |
+| `o.Notes ?? fallback` | `coalesce(o.Notes, fallback)` |
+| none | `trim(c.Name)`, `length(c.Name)`, `like(c.Name, pattern)` |
+
+```csharp
+// samples/Ordering/Ordering.Persistence/OrderingSession.CustomerRepository.cs
+[Query("from c in Customers where lower(c.Name) == name orderby c.Id select c")]
+private partial ValueTask<IList<Customer>> NamedInLowerCase(
+    string name,
+    CancellationToken cancellationToken
+);
+```
+
+- The database runs the function, so its rules apply, not C#'s. `trim` removes spaces only, not
+  tabs or line breaks as `Trim()` does. `length` counts a character outside the Basic Multilingual
+  Plane, such as an emoji, once, where `Length` counts two. `lower` and `upper`, `ToLower()` and
+  `ToUpper()` included, follow the database's locale and not the current culture: with
+  `en_US.utf8`, `upper('ß')` is `'ẞ'`, where C# keeps `'ß'`.
+- `StartsWith`, `EndsWith` and `Contains` take their argument literally. In `like` the pattern is
+  SQL's: `%` and `_` are wildcards.
+- A function is compared with a parameter or a literal of its result's type, not with a member or
+  another call. Lower a parameter before the call, as the sample's `Named` does.
+- Text functions take `string` members. A value object or an enum stored as text is TORP0094.
+- A string literal is written with double quotes, as in C#.
+- The only literals a function takes are strings and whole numbers, except in `coalesce`, whose
+  fallback is a constant of the member's type. Pass a `bool` or a `decimal` as a parameter.
+- `using static Torpor.Contexts.QueryFunctions;` makes a text with SQL-style names compile as C#.
+
+`[SqlFunction]` on the context declares a function of the database, with its result and argument
+types. The name is sent without quotes, so PostgreSQL reads it in lower case: a function created
+under a quoted name cannot be declared. A schema named like the range variable is read as the
+variable: rename the variable. The build does not check for reserved words: a call of a function
+named by one may fail when the query runs, or be read as SQL's own construct.
+
+A schema is written as a member access, and one named like a C# keyword takes `@`
+(`@public.similarity`). A function that returns `bool` is a condition by itself.
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/QueryTexts/CaptionShelf.cs
+[Aggregate(typeof(Caption))]
+[SqlFunction("strpos", typeof(int), typeof(string), typeof(string))]
+[SqlFunction("pg_catalog.textregexeq", typeof(bool), typeof(string), typeof(string))]
+internal sealed partial class CaptionShelf
+```
+
+In criteria (`Torpor.Sessions.Queries.Criteria`) the functions that give a value are in `Functions`,
+and `Functions.SqlFunction<TEntity, TResult>` calls one of the database by its name. The conditions,
+`Like`, `StartsWith`, `EndsWith`, `Contains` and `IsTrue` of a `bool` function, are in
+`Restrictions`:
+
+```csharp
+var ada = session.Query<Customer>().Where(Functions.Lower(CustomerColumns.Name).Eq("ada"));
+```
+
+A value given to a function is bound as it is, with no converter. A column with a converter holds
+something else than your values, so `[Query]` refuses it in a function (TORP0094), except as the
+first argument of `coalesce`. Criteria do not refuse it: give the function the stored form, except
+with `Coalesce`, whose fallback and comparisons go through the converter of its first operand.
+
+## Paging
+
+A signature or `[Query]` method that returns a list takes a `Page` (`Torpor.Sessions.Queries`):
+
+```csharp
+// samples/Ordering/Ordering.Persistence/OrderingSession.OrderRepository.cs
+[Query(
+    """
+    from o in Orders
+    where ids.Contains(o.Id) && o.Status == OrderStatus.Draft
+    orderby o.Number, o.Id descending
+    select o
+    """
+)]
+private partial ValueTask<IList<Order>> PageOfDrafts(
+    OrderId[] ids,
+    Page page,
+    CancellationToken cancellationToken
+);
+```
+
+```csharp
+// samples/Ordering/Ordering.Persistence/OrderingSession.OrderRepository.cs
+ValueTask<IList<Order>> IDraftOrders.ListAsync(
+    OrderId[] ids,
+    int skip,
+    int take,
+    CancellationToken cancellationToken
+) => PageOfDrafts(ids, Page.Of(skip, take), cancellationToken);
+```
+
+- `Page.Of(skip, take)` passes over `skip` rows and returns at most `take`. It is the criteria's
+  `Skip` and `Take`: the same SQL and parameters. Neither number may be negative
+  (`ArgumentOutOfRangeException`), and `Page.Of(0, 0)` is an empty page.
+- `default(Page)` is not a page: the call throws `InvalidOperationException` before a statement is
+  sent. So a parameter cannot be optional: `Page page = default` does not mean "every row", and the
+  build refuses it (TORP0077). Declare a second method without the page.
+- The parameter is recognized by its type, under any name. A method takes at most one, not
+  nullable and not optional. A count, an exists or a one-entity result refuses it (TORP0077).
+- **Order the rows.** Without an `orderby` that tells every row apart, PostgreSQL may repeat or
+  leave out rows from one page to the next, and nothing warns. A signature query has no order, so
+  page a `[Query]` that ends its `orderby` with a unique member, as the identifier above.
+- A fetched association does not change the page: it is read by its own statement, never a `JOIN`.
+- A `[Sql]` method refuses a `Page` (TORP0077): write `LIMIT :take OFFSET :skip` in its text and
+  take the two numbers as `int` parameters.
 
 ## `[Sql]` methods
 
@@ -516,6 +629,14 @@ The generator replaces each `AliasToBean<T>()` call with a generated reader
 a settable property). A column no member accepts, two columns for one member, or a needed member
 without a column throws `InvalidOperationException` before the first row is read. Value objects and enums of a mapped entity are read through their
 converters and storages.
+
+A converter whose domain type is itself a provider type, such as a `string` to `string`
+converter that encrypts or normalizes a text, is not applied by these reads. Native SQL read
+through `AliasToBean<T>()`, and a scalar or a scalar list (`UniqueResult<T>`, `List<T>`), converts
+by the CLR type alone, and such a converter is not registered for its type: it applies to the
+column of its mapping only, or it would rewrite every `string` any query reads. The stored value is
+returned. Reading the entity applies the converter; a DTO or a scalar that needs the domain value
+has to call `FromProvider` itself, or the member can be given a type of its own.
 
 ### Columns of a criteria
 

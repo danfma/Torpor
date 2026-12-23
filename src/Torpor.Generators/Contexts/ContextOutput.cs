@@ -1,3 +1,4 @@
+using System.Linq;
 using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Contexts.Emission;
 using Torpor.Generators.Contexts.Queries;
@@ -23,7 +24,11 @@ internal sealed record ContextOutput(
         return new ContextOutput(
             selection.Declaration.HintName,
             binding.Context is null ? null : ContextEmitter.Emit(binding.Context),
-            EquatableArray.From(binding.Diagnostics)
+            EquatableArray.From(
+                selection
+                    .Declaration.RefusedFunctions.Select(function => function.Refusal)
+                    .Concat(binding.Diagnostics)
+            )
         );
     }
 }

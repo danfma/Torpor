@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Contexts;
 using Torpor.Samples.Tests.Ledgers;
+using Torpor.Sessions.Queries;
 
 namespace Torpor.Samples.Tests.Contexts;
 
@@ -22,6 +23,8 @@ internal sealed partial class LedgerBook
 {
     internal sealed partial class LedgerRepository
     {
+        public partial ValueTask<IList<Ledger>> Paged(Page page);
+
         [Query("from l in Ledgers where l.Id == id select l")]
         public partial ValueTask<Ledger?> Matching(Guid id);
 

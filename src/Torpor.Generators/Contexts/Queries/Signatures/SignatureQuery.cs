@@ -10,7 +10,8 @@ namespace Torpor.Generators.Contexts.Queries.Signatures;
 internal sealed record SignatureQuery(
     ReturnShape Shape,
     IReadOnlyList<EqualityFilter> Filters,
-    IReadOnlyList<string> Fetches
+    IReadOnlyList<string> Fetches,
+    string? Page
 ) : QueryPlan
 {
     public override void Write(

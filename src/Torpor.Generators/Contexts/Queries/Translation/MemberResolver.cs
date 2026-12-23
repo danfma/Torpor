@@ -86,9 +86,17 @@ internal sealed class MemberResolver(ContextEntity entity, string variable, Quer
             : Unsupported(
                 member,
                 $"'{member.Text}', which reads inside '{Written(within)}',",
-                "compare the member itself, or read inside it in [Sql]"
+                IsLengthOfText(member, within)
+                    ? $"write 'length({Written(within)})', which counts a character outside the Basic Multilingual Plane, such as an emoji, as one, while C# Length counts two"
+                    : "compare the member itself, or read inside it in [Sql]"
             );
     }
+
+    /// <summary>Whether <c>length</c> takes the column: a function reads no converted one.</summary>
+    private static bool IsLengthOfText(MemberOperand member, ContextColumn within) =>
+        within.ComparedType == "string"
+        && !within.IsConverted
+        && member.Path == within.Path + ".Length";
 
     private QueryFinding UnknownMember(MemberOperand member)
     {
