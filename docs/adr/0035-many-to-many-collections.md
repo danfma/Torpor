@@ -984,6 +984,10 @@ Where the built code differs from, or completes, the text above:
      stateless `Fetch` column alignment), `Torpor.Allocations.Tests` unchanged on existing
      stateless list pins.
 3. **Slice 3 — `JoinKeyState`, `JoinWriteSource`, `FlushOrder`, `QueuedRowRegistry`, ADR-0024:**
+   - Left by Slice 2: a many-to-many is visited through flags of the collection visitor
+     (`Detaches`, `Evicts`) instead of a method of its own, with eviction in `EntityEviction`; the
+     many-to-many loader derives from the one-to-many one, whose constructors repeat their
+     assignments; and a loader's slot is a plain `int` beside an edge's position.
    - `JoinKeyState<TTargetId>`, duplicate refusal (incl. re-added distinct instance),
      `WriteKind.JoinDeleteByOwner` / `JoinDelete` / `JoinInsert`, exhaustive allow-lists for
      `ChecksRows` / `ReturnsVersion` / `MayNeed`, `JoinWriteSource` + `PendingWriteCursor`

@@ -51,7 +51,7 @@ public abstract partial class ManyToManyScenarios(ScenarioDatabase database)
         CREATE TABLE IF NOT EXISTS m2m_projects (id uuid PRIMARY KEY, tenant_id uuid NOT NULL);
         CREATE TABLE IF NOT EXISTS m2m_members (
             id uuid PRIMARY KEY,
-            tenant_id uuid NOT NULL,
+            member_tenant uuid NOT NULL,
             name text NOT NULL
         );
         CREATE TABLE IF NOT EXISTS m2m_project_members (
@@ -60,6 +60,11 @@ public abstract partial class ManyToManyScenarios(ScenarioDatabase database)
             tenant_id uuid NOT NULL,
             PRIMARY KEY (tenant_id, project_id, member_id)
         );
+        CREATE TABLE IF NOT EXISTS m2m_clubs (id uuid PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS m2m_badges (id uuid PRIMARY KEY, club_id uuid NOT NULL);
+        CREATE TABLE IF NOT EXISTS m2m_club_tags (club_id uuid NOT NULL, tag_id uuid NOT NULL);
+        CREATE TABLE IF NOT EXISTS m2m_club_courses (club_id uuid NOT NULL, course_id uuid NOT NULL);
+        CREATE TABLE IF NOT EXISTS m2m_club_notes (club_id uuid NOT NULL, note text NOT NULL);
         CREATE TABLE IF NOT EXISTS m2m_routes (
             region m2m_region NOT NULL,
             number integer NOT NULL,
@@ -332,6 +337,14 @@ public abstract partial class ManyToManyScenarios(ScenarioDatabase database)
             },
             TenantIsolation.Column
         );
+
+    private static SessionFactory CreateClubFactory(NpgsqlDataSource dataSource) =>
+        SessionFactory.Create(NpgsqlProvider.Create(dataSource), catalog =>
+        {
+            AddCourses(catalog);
+            catalog.Add<M2mClubPersistence, M2mClub, Guid, M2mClubSnapshot>();
+            catalog.Add<M2mBadgePersistence, M2mBadge, Guid, M2mBadgeSnapshot>();
+        });
 
     private static void AddCourses(MappingCatalog catalog)
     {

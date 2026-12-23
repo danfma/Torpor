@@ -15,10 +15,10 @@ internal sealed class SessionJoinCollectionLoader<TTarget>(
     Type ownerType,
     ManyToManyEdge edge,
     CollectionSupport support,
-    int index,
+    int slot,
     int join,
     ICollectionOwners? owners
-) : SessionCollectionLoader<TTarget>(source, ownerType, edge, support, index, join, owners)
+) : SessionCollectionLoader<TTarget>(source, ownerType, edge, support, slot, join, owners)
     where TTarget : class
 {
     private readonly OwnerTenantScope _scope = new(support.OwnerTenant);

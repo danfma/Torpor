@@ -74,6 +74,7 @@ public sealed class M2mMember
 {
     private readonly Guid _id;
     private string _name = "";
+    private IList<M2mProject> _projects = [];
 
     private M2mMember() { }
 
@@ -82,6 +83,39 @@ public sealed class M2mMember
     public Guid Tenant { get; private set; }
 
     public string Name => _name;
+
+    public IList<M2mProject> Projects => _projects;
+}
+
+/// <summary>A collection of each kind, so a many-to-many loader's slot differs from its edge.</summary>
+public sealed class M2mClub
+{
+    private readonly Guid _id;
+    private IList<M2mBadge> _badges = [];
+    private IList<M2mTag> _tags = [];
+    private IList<M2mCourse> _courses = [];
+    private IList<string> _notes = [];
+
+    private M2mClub() { }
+
+    public Guid Id => _id;
+
+    public IList<M2mBadge> Badges => _badges;
+
+    public IList<M2mTag> Tags => _tags;
+
+    public IList<M2mCourse> Courses => _courses;
+
+    public IList<string> Notes => _notes;
+}
+
+public sealed class M2mBadge
+{
+    private readonly Guid _id;
+
+    private M2mBadge() { }
+
+    public Guid Id => _id;
 }
 
 public enum M2mRegion
@@ -214,8 +248,9 @@ internal sealed class M2mMemberMapping : ClassMapping<M2mMember>
     {
         Table("m2m_members");
         Id<Guid>("_id").Column("id");
-        TenantId(member => member.Tenant).Column("tenant_id");
+        TenantId(member => member.Tenant).Column("member_tenant");
         Field<string>("_name").Column("name");
+        ManyToMany<M2mProject>("_projects").Inverse("_members");
     }
 }
 
@@ -288,5 +323,38 @@ internal sealed class M2mBookMapping : ClassMapping<M2mBook>
         });
 
         Field<string>("_title").Column("title");
+    }
+}
+
+internal sealed class M2mClubMapping : ClassMapping<M2mClub>
+{
+    public M2mClubMapping()
+    {
+        Table("m2m_clubs");
+        Id<Guid>("_id").Column("id");
+        OneToMany<M2mBadge>("_badges").Key("club_id").Cascade(Cascade.All | Cascade.DeleteOrphans);
+
+        ManyToMany<M2mTag>("_tags")
+            .Table("m2m_club_tags")
+            .Key("club_id")
+            .ManyToMany("tag_id")
+            .BatchSize(10);
+
+        ManyToMany<M2mCourse>("_courses")
+            .Table("m2m_club_courses")
+            .Key("club_id")
+            .ManyToMany("course_id")
+            .BatchSize(10);
+
+        Bag<string>("_notes").Table("m2m_club_notes").Key("club_id").Element(e => e.Column("note"));
+    }
+}
+
+internal sealed class M2mBadgeMapping : ClassMapping<M2mBadge>
+{
+    public M2mBadgeMapping()
+    {
+        Table("m2m_badges");
+        Id<Guid>("_id").Column("id");
     }
 }

@@ -23,35 +23,35 @@ namespace Torpor.Sessions.Loading;
 internal class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
     where TChild : class
 {
-    // Keep (_associations, _support, _index) instead of storing OneToManyEdge or unpacking its
+    // Keep (_associations, _support, _slot) instead of storing OneToManyEdge or unpacking its
     // fields: OneToManyEdge is a readonly record struct, so keeping it or its unpacked fields would
     // grow this loader (one per collection edge read, per session) past 64 B and raise the
     // stateless list allocation pins.
     private readonly EntityAssociations _associations;
     private readonly CollectionSupport _support;
-    private readonly int _index;
+    private readonly int _slot;
 
     public StatelessCollectionLoader(
         Type ownerType,
         EntityAssociations associations,
         CollectionSupport support,
-        int index
+        int slot
     )
         : this(
             ownerType,
             associations,
             support,
-            index,
-            associations.OneToMany[index].Collection,
-            associations.OneToMany[index].Cascade,
-            associations.OneToMany[index].OptimisticLock
+            slot,
+            associations.OneToMany[slot].Collection,
+            associations.OneToMany[slot].Cascade,
+            associations.OneToMany[slot].OptimisticLock
         ) { }
 
     private protected StatelessCollectionLoader(
         Type ownerType,
         EntityAssociations associations,
         CollectionSupport support,
-        int index,
+        int slot,
         string collection,
         Cascade cascade,
         bool optimisticLock
@@ -60,7 +60,7 @@ internal class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
     {
         _associations = associations;
         _support = support;
-        _index = index;
+        _slot = slot;
     }
 
     private protected EntityAssociations Associations => _associations;
@@ -68,7 +68,7 @@ internal class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
     private protected CollectionSupport Support => _support;
 
     /// <summary>The position of the loader among all the collection loaders of the entity.</summary>
-    private protected int Slot => _index;
+    private protected int Slot => _slot;
 
     internal override bool AllowDatabaseTypes => _support.HasDatabaseTypedKeys;
 
@@ -76,7 +76,7 @@ internal class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
 
     internal override void LinkLoaded(IList<TChild> members, object owner)
     {
-        var edge = _associations.OneToMany[_index];
+        var edge = _associations.OneToMany[_slot];
 
         if (edge.OwnsKey)
         {
@@ -96,8 +96,8 @@ internal class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
             this,
             field,
             new FetchSelects(
-                _support.Selects[_index],
-                _support.ArraySelects[_index],
+                _support.Selects[_slot],
+                _support.ArraySelects[_slot],
                 readKey,
                 _support.OwnerKey
             ),
@@ -107,7 +107,7 @@ internal class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
 
     private protected virtual (CollectionFieldReader Field, KeyColumns ReadKey) FieldAndReadKey()
     {
-        var edge = _associations.OneToMany[_index];
+        var edge = _associations.OneToMany[_slot];
 
         return (edge.Field, edge.ForeignKey);
     }

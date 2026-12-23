@@ -135,6 +135,27 @@ public abstract partial class ManyToManyScenarios
         await Assert
             .That(string.Join(',', fetched.SelectMany(p => p.Members).Select(m => m.Name)))
             .IsEqualTo("ann,ann");
+
+        // From the inverse side, which reads the owning side's tenant column, not its own.
+        await using var inverse = CreateTenantFactory(source.DataSource)
+            .OpenSession(TenantIdentifier.From(tenant));
+
+        var member = (await inverse.Get<M2mMember, Guid>(api, ann))!;
+
+        await inverse.Initialize(api, member.Projects);
+
+        await Assert
+            .That(string.Join(',', member.Projects.Select(p => p.Id).Order()))
+            .IsEqualTo(string.Join(',', new[] { project, second }.Order()));
+
+        await using var others = CreateTenantFactory(source.DataSource)
+            .OpenSession(TenantIdentifier.From(other));
+
+        var stranger = (await others.Get<M2mMember, Guid>(api, eve))!;
+
+        await others.Initialize(api, stranger.Projects);
+
+        await Assert.That(stranger.Projects.Count).IsEqualTo(0);
     }
 
     [Test]

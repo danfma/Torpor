@@ -38,14 +38,14 @@ internal class SessionCollectionLoader<TChild> : CollectionLoader<TChild>, IBatc
         Type ownerType,
         OneToManyEdge edge,
         CollectionSupport support,
-        int index,
+        int slot,
         ICollectionOwners? owners
     )
         : base(ownerType, edge.Collection, edge.Cascade, edge.OptimisticLock)
     {
         _source = source;
-        _select = support.Selects[index];
-        _arraySelect = support.ArraySelects[index];
+        _select = support.Selects[slot];
+        _arraySelect = support.ArraySelects[slot];
         _ownerKey = support.OwnerKey;
         _foreignKey = edge.ForeignKey;
         _batchSize = edge.BatchSize;
@@ -63,15 +63,15 @@ internal class SessionCollectionLoader<TChild> : CollectionLoader<TChild>, IBatc
         Type ownerType,
         ManyToManyEdge edge,
         CollectionSupport support,
-        int index,
+        int slot,
         int join,
         ICollectionOwners? owners
     )
         : base(ownerType, edge.Collection, edge.Cascade, edge.OptimisticLock, readOnly: true)
     {
         _source = source;
-        _select = support.Selects[index];
-        _arraySelect = support.ArraySelects[index];
+        _select = support.Selects[slot];
+        _arraySelect = support.ArraySelects[slot];
         _ownerKey = support.OwnerKey;
         _foreignKey = support.JoinReadKeys[join];
         _batchSize = edge.BatchSize;

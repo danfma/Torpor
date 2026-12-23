@@ -149,8 +149,8 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
     internal StatelessCollectionLoader<TTarget> StatelessManyToMany<TTarget>(int index)
         where TTarget : class => StatelessCollection<TTarget>(JoinSlot(index));
 
-    /// <summary>Gets the stateless loader of the collection at <paramref name="index"/> (ADR-0033, Decision 5).</summary>
-    internal StatelessCollectionLoader<TChild> StatelessCollection<TChild>(int index)
+    /// <summary>Gets the stateless loader of the collection at <paramref name="slot"/> (ADR-0033, Decision 5).</summary>
+    internal StatelessCollectionLoader<TChild> StatelessCollection<TChild>(int slot)
         where TChild : class
     {
         if (!IsStateless)
@@ -159,10 +159,10 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
                 ? new InvalidOperationException(
                     $"The association loaders of entity '{_owner.FullName}' belong to a tracked session, not a stateless session."
                 )
-                : NoCollection(index);
+                : NoCollection(slot);
         }
 
-        return StatelessCollectionIn<TChild>(index);
+        return StatelessCollectionIn<TChild>(slot);
     }
 
     /// <summary>Gets the loader of one element collection of the entity, creating it on first use (ADR-0036).</summary>
@@ -300,11 +300,11 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
         }
     }
 
-    private InvalidOperationException NoStatelessCollection(int index) =>
+    private InvalidOperationException NoStatelessCollection(int slot) =>
         new(
             _support is null
-                ? $"The association loaders of entity '{_owner.FullName}' belong to a stateless session without collection support for index {index}."
-                : $"Entity '{_owner.FullName}' has no collection at index {index}: it declares {_collections.Length}."
+                ? $"The association loaders of entity '{_owner.FullName}' belong to a stateless session without collection support for index {slot}."
+                : $"Entity '{_owner.FullName}' has no collection at index {slot}: it declares {_collections.Length}."
         );
 
     private InvalidOperationException NoCollectionOfKind(string kind, int index, int declared) =>
@@ -313,9 +313,9 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
                 + $"it declares {declared}, or these loaders belong to no session."
         );
 
-    private InvalidOperationException NoCollection(int index) =>
+    private InvalidOperationException NoCollection(int slot) =>
         new(
-            $"Entity '{_owner.FullName}' has no collection at index {index}: "
+            $"Entity '{_owner.FullName}' has no collection at index {slot}: "
                 + $"it declares {_collections.Length}, or these loaders belong to no session."
         );
 
