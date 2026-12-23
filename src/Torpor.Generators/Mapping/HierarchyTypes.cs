@@ -122,6 +122,9 @@ internal sealed record SubclassMap(
 
     public string CriteriaType => GeneratedCodeNames.CriteriaTypeOf(TypeStem);
 
+    /// <summary>The criteria columns type with its namespace, as other generated code names it.</summary>
+    public string QualifiedCriteriaType => GeneratedCodeNames.Qualified(Namespace, CriteriaType);
+
     /// <summary>The many-to-one members declared on this subclass in declaration order.</summary>
     public IEnumerable<MemberMap> References =>
         Members.Where(member => member.IsReference).OrderBy(member => member.Reference!.Index);

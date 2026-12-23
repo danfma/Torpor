@@ -978,22 +978,20 @@ combining `ConvertedBy`).
 
 **Fix.** Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone on a supported enum.
 
-### TORP0166: Session context or many-to-many over a hierarchy not supported yet
+### TORP0166: Many-to-many over a hierarchy not supported yet
 
 Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
-Temporary: it goes away when session contexts and many-to-many support hierarchies.
+Temporary: it goes away when many-to-many collections support hierarchies. It is reported for a
+many-to-many only; session contexts take the types of a hierarchy.
 
 > `{0} is not supported yet by table-per-hierarchy inheritance`
 
 **Cause.** One of the following:
 
-- a session context lists a type of a hierarchy as an `[Aggregate]`, or a query method returns,
-  takes or names one;
 - a root mapping declares a `ManyToMany` (`SubclassMapping` has none);
 - another mapping declares a `ManyToMany` of a type of a hierarchy.
 
-**Fix.** For a session context, use `ISession` or `IStatelessSession` directly for the types of the
-hierarchy. For a many-to-many, map the join table as an entity of its own.
+**Fix.** Map the join table as an entity of its own, with a `ManyToOne` to each side.
 
 ### TORP0167: Hierarchy columns that no concrete type stores
 
@@ -1590,15 +1588,19 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 **Fix.** Declare it `public sealed partial class Name;` and let the generator add the base class and the constructor.
 
-### TORP0073: The aggregate has no mapping in this assembly
+### TORP0073: The aggregate cannot have a repository
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `'{0}' is listed as an aggregate of '{1}' but has no ClassMapping in this assembly; the context must live in the assembly of its mappings`
+> `'{0}' is listed as an aggregate of '{1}' but {2}`
 
-**Cause.** An `[Aggregate(typeof(T))]` names an entity with no `ClassMapping` in this assembly.
+**Cause.** An `[Aggregate(typeof(T))]` names an entity with no `ClassMapping` in this assembly, or an
+abstract subclass of a table-per-hierarchy mapping with no concrete type below it
+([`TORP0168`](#torp0168-abstract-subclass-with-no-concrete-type-below-it)). No row can be of such a
+class, so it has no repository. The message says which.
 
-**Fix.** Put the context in the assembly of its mappings, or map the entity there.
+**Fix.** Put the context in the assembly of its mappings, or map the entity there. For an abstract
+subclass, map a concrete type below it, or remove the `[Aggregate]`.
 
 ### TORP0074: Two aggregates produce the same member or are the same entity
 
@@ -1646,9 +1648,9 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `'{0}' returns '{1}'{2}`
 
-**Cause.** The return type is not one the query kind produces (the message lists them), or it is declared where nullable annotations are disabled.
+**Cause.** The return type is not one the query kind produces (the message lists them), it is declared where nullable annotations are disabled, or a signature or `[Sql]` method returns rows of an abstract subclass with no concrete type below it ([`TORP0168`](#torp0168-abstract-subclass-with-no-concrete-type-below-it)), which no row can be of.
 
-**Fix.** Return `ValueTask<IList<T>>`, `ValueTask<T?>`, `ValueTask<T>`, `ValueTask<long>` or `ValueTask<bool>` for a signature query; `[Sql]` also takes scalars, DTOs and `ValueTask`.
+**Fix.** Return `ValueTask<IList<T>>`, `ValueTask<T?>`, `ValueTask<T>`, `ValueTask<long>` or `ValueTask<bool>` for a signature query; `[Sql]` also takes scalars, DTOs and `ValueTask`. For rows of a subclass no row can be of, map a concrete type below it, or remove the method.
 
 ### TORP0079: The query returns another entity than the one it reads
 

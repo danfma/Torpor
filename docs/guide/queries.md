@@ -163,6 +163,26 @@ The generator adds the base class (`SessionContext`), a constructor taking the `
 `[Aggregate(typeof(Person), Property = "People")]` names a property the default (`Persons`) gets
 wrong.
 
+The root and each subtype of a [table-per-hierarchy mapping](../adr/0034-table-per-hierarchy-inheritance.md)
+may be listed. Their repositories share one identity map, and a subtype's `Query()` and signature
+queries read its own rows only, and its `Get` and `GetAsync` throw `WrongClassException`, not
+return `null`, for the identifier of a row of a sibling type.
+
+A `[Sql]` query is not filtered by the discriminator: `{WirePayment}` is the table of the root. One
+that returns a subtype filters the rows itself, or a row of another type throws
+`WrongClassException`. A count or a command has no such check: `SELECT count(*) FROM {WirePayment}`
+counts every payment, and a `DELETE` over it removes the rows of the siblings too. Filter by the
+discriminator column under its physical name, which no placeholder stands for, such as
+`WHERE kind = 'wire'`.
+
+A placeholder names a class by its simple name. When a flat entity and a type of a hierarchy share
+one, it is ambiguous (`TORP0084`), as for two flat entities: write the namespace-qualified name.
+
+When a collection owns the key of its children, the repositories of its child type and of what
+derives from it have no `Add`. The `Add` of the root repository, and of any other repository above
+such a type, still accepts an instance of it: the session refuses it at the flush with
+`InvalidOperationException`, before it writes anything, unless an owner's collection holds it.
+
 A partial method declared without a body in the repository is a query the generator writes from
 its signature:
 
