@@ -85,11 +85,7 @@ public class SchemaCreationHierarchyTests
     [Test]
     public async Task AnEntityThatSharesTheTableAndMapsTheDiscriminatorIsScripted()
     {
-        Declare<Lamp>(
-            "lamps",
-            [Column<Guid>("id"), Column<string>("kind")],
-            discriminator: "kind"
-        );
+        Declare<Lamp>("lamps", [Column<Guid>("id"), Column<string>("kind")], discriminator: "kind");
 
         Declare<LampLabel>("lamps", [Column<Guid>("id"), Column<string>("kind")]);
 
