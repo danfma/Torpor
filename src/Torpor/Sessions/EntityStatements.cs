@@ -431,21 +431,6 @@ internal sealed class EntityStatements
                 this
             );
 
-    private static JoinTable[] JoinTablesOf(ReadOnlySpan<ChildSelection> collections)
-    {
-        var joinTables = new List<JoinTable>();
-
-        foreach (var selection in collections)
-        {
-            if (selection.Join is { } join)
-            {
-                joinTables.Add(join);
-            }
-        }
-
-        return [.. joinTables];
-    }
-
     // The many-to-many selections follow the one-to-many ones; a batch or a fetch reads each
     // row's owner back from the join table's aliased columns.
     private static KeyColumns[] ReadKeysOf(ReadOnlySpan<ChildSelection> collections)
@@ -768,5 +753,20 @@ internal sealed class EntityStatements
 
             Volatile.Write(ref flags[typeTag], true);
         }
+    }
+
+    private static JoinTable[] JoinTablesOf(ReadOnlySpan<ChildSelection> collections)
+    {
+        var joinTables = new List<JoinTable>();
+
+        foreach (var selection in collections)
+        {
+            if (selection.Join is { } join)
+            {
+                joinTables.Add(join);
+            }
+        }
+
+        return [.. joinTables];
     }
 }
