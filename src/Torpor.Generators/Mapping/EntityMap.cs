@@ -276,9 +276,8 @@ internal sealed record EntityMap(
 
     /// <summary>The component types of this mapping, each once, never a provider type.</summary>
     public IEnumerable<string> ComponentTypes =>
-        AllMembers
-            .Where(member => member.IsComponent && !member.IsProviderType)
-            .Select(member => member.FieldType)
+        ComponentMembers
+            .ComponentTypesOf(AllMembers)
             .Concat(
                 AllElementCollections
                     .Where(bag => bag.IsComponent && !bag.ElementIsProviderType)

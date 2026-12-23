@@ -11,8 +11,8 @@ namespace Torpor.Generators.Contexts;
 /// identifier type (as generated code names it and as the CLR identifies it), whether each is
 /// public, the generated
 /// <c>&lt;Stem&gt;Columns</c> class and its members, the expression of its shape (the instance
-/// the generated persistence holds, which a native query's mapped names are looked up by), the
-/// collections it owns and the types it maps as components. Built from the mapping generator's own <see cref="EntityMap"/>, because a
+/// the generated persistence holds, which a native query's mapped names are looked up by) and the
+/// types it maps as components. What its collections own is in <see cref="CollectionOwner"/>. Built from the mapping generator's own <see cref="EntityMap"/>, because a
 /// generator never sees another generator's output (ADR-0023, S3).
 /// </summary>
 internal sealed record ContextEntity(
@@ -75,8 +75,7 @@ internal sealed record ContextEntity(
 
     /// <summary>
     /// A subtype of a hierarchy: the shape, the identifier and the version of its root, the columns
-    /// of the root, of its ancestors and of itself under its own columns class, and the collections
-    /// it declares. What it inherits stays with the type that declares it, which names it.
+    /// of the root, of its ancestors and of itself under its own columns class.
     /// </summary>
     public static ContextEntity Of(EntityMap root, HierarchySubtype subtype, SubclassMap subclass)
     {
@@ -101,10 +100,8 @@ internal sealed record ContextEntity(
     /// </summary>
     private static EquatableArray<string> ComponentsOf(HierarchySubtype subtype) =>
         EquatableArray.From(
-            subtype
-                .Members.Select(member => member.Declaration)
-                .Where(member => member.IsComponent && !member.IsProviderType)
-                .Select(member => member.FieldType)
+            ComponentMembers
+                .ComponentTypesOf(subtype.Members.Select(member => member.Declaration))
                 .Distinct()
                 .OrderBy(type => type, StringComparer.Ordinal)
         );
