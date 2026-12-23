@@ -28,9 +28,8 @@ internal sealed record ContextEntity(
     EquatableArray<ContextColumn> Columns,
     EquatableArray<string> Components,
     bool IsVersioned,
-    EquatableArray<string> CollectionNames,
-    EquatableArray<string> ManyToManyNames,
-    EquatableArray<string> BaseIdentities = default
+    EquatableArray<string> BaseIdentities = default,
+    EquatableArray<string> CollectionNames = default
 )
 {
     /// <summary>Whether a public member can expose the entity and its identifier: both are public.</summary>
@@ -72,34 +71,40 @@ internal sealed record ContextEntity(
             ColumnsOf(map.CriteriaColumns, map.CriteriaType),
             EquatableArray.From(map.ComponentTypes),
             map.Version is not null,
-            EquatableArray.From(CollectionNamesOf(map.Collections, map.ElementCollections)),
-            EquatableArray.From(map.ManyToMany.Select(collection => collection.Name))
+            CollectionNames: CollectionNamesOf(map)
         );
     }
 
     /// <summary>
+    /// The names of every collection of the entity's own class, of any kind. A query cannot read one
+    /// yet, and says so instead of saying the member is not mapped.
+    /// </summary>
+    private static EquatableArray<string> CollectionNamesOf(EntityMap map) =>
+        EquatableArray.From(
+            map.Collections.Select(collection => collection.Name)
+                .Concat(map.ElementCollections.Select(bag => bag.Name))
+                .Concat(map.ManyToMany.Select(collection => collection.Name))
+                .Concat(
+                    map.Hierarchy is { } hierarchy
+                        ? hierarchy
+                            .ElementCollections.Where(element =>
+                                element.DeclaringIdentity == map.EntityIdentity
+                            )
+                            .Select(element => element.Declaration.Name)
+                        : []
+                )
+        );
+
+    /// <summary>
     /// A subtype of a hierarchy: the shape, the identifier and the version of its root, the columns
-    /// of the root, of its ancestors and of itself under its own columns class, and the collections
-    /// of the root and of <paramref name="chain"/>: its ancestors below the root and itself. It lists no
+    /// of the root, of its ancestors and of itself under its own columns class. It lists no
     /// components: the root lists those of every subtype and is searched with it, and a copy here
     /// would change what a context selects on an edit of a sibling.
     /// </summary>
-    public static ContextEntity Of(
-        EntityMap root,
-        HierarchySubtype subtype,
-        SubclassMap subclass,
-        IEnumerable<SubclassMap> chain
-    )
+    public static ContextEntity Of(EntityMap root, HierarchySubtype subtype, SubclassMap subclass)
     {
-        var entity = Of(root);
-
-        var collections = chain.SelectMany(node =>
-            CollectionNamesOf(node.Collections, node.ElementCollections)
-        );
-
-        return entity with
+        return Of(root) with
         {
-            CollectionNames = EquatableArray.From(entity.CollectionNames.Concat(collections)),
             Identity = subtype.EntityIdentity,
             Type = subtype.EntityType,
             Name = subclass.EntityName,
@@ -112,11 +117,6 @@ internal sealed record ContextEntity(
             ),
         };
     }
-
-    private static IEnumerable<string> CollectionNamesOf(
-        EquatableArray<CollectionMap> collections,
-        EquatableArray<ElementBagMap> elements
-    ) => collections.Select(collection => collection.Name).Concat(elements.Select(bag => bag.Name));
 
     private static EquatableArray<ContextColumn> ColumnsOf(
         IEnumerable<CriteriaColumn> columns,

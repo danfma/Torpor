@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace Torpor.Generators.Tests.Contexts;
@@ -211,6 +212,50 @@ public sealed class TextQueryEmissionTests
         var (_, output) = ContextHarness.RunOrderRepository(members);
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    /// <summary>A spread of a struct with two element types does not say which it takes (CS1640).</summary>
+    [Test]
+    public async Task AStructWithTwoElementTypesIsReadThroughTheFirst()
+    {
+        const string members = """
+            public readonly struct Ids : IEnumerable<System.Guid>, IEnumerable<string>
+            {
+                IEnumerator<System.Guid> IEnumerable<System.Guid>.GetEnumerator() => null!;
+
+                IEnumerator<string> IEnumerable<string>.GetEnumerator() => null!;
+
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => null!;
+            }
+
+            [Query("from o in Orders where ids.Contains(o.Id) select o")]
+            public partial ValueTask<IList<Order>> Find(Ids ids);
+            """;
+
+        var (_, output) = ContextHarness.RunOrderRepository(members);
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    /// <summary>A <c>ref struct</c> cannot be read by an async method, so it is no collection here.</summary>
+    [Test]
+    public async Task ARefStructCollectionIsRefused()
+    {
+        const string members = """
+            public ref struct Ids : IEnumerable<System.Guid>
+            {
+                IEnumerator<System.Guid> IEnumerable<System.Guid>.GetEnumerator() => null!;
+
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => null!;
+            }
+
+            [Query("from o in Orders where ids.Contains(o.Id) select o")]
+            public partial ValueTask<bool> Any(Ids ids);
+            """;
+
+        var diagnostics = TextQueryLocations.Reported(members);
+
+        await Assert.That(diagnostics.Select(diagnostic => diagnostic.Id)).Contains("TORP0081");
     }
 
     [Test]

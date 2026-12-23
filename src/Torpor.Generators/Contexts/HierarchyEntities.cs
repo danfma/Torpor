@@ -36,25 +36,23 @@ internal static class HierarchyEntities
             }
         }
 
-        var subclasses = new Dictionary<string, SubclassMap>(StringComparer.Ordinal);
+        var owners = new Dictionary<string, CollectionOwner>(StringComparer.Ordinal);
 
         foreach (var entity in read)
         {
-            if (entity.Subclass is { } subclass)
+            if (entity.Owner is { } owner)
             {
-                subclasses[entity.Identity] = subclass;
+                owners[entity.Identity] = owner;
             }
         }
 
-        return EquatableArray.From(
-            read.SelectMany(entity => Completed(entity, layouts, subclasses))
-        );
+        return EquatableArray.From(read.SelectMany(entity => Completed(entity, layouts, owners)));
     }
 
     private static IEnumerable<KnownEntity> Completed(
         ReadEntity read,
         Dictionary<string, (EntityMap Root, HierarchySubtype Subtype)> layouts,
-        Dictionary<string, SubclassMap> subclasses
+        Dictionary<string, CollectionOwner> owners
     )
     {
         if (
@@ -70,15 +68,32 @@ internal static class HierarchyEntities
             layout.Subtype.HasRows
                 ? new KnownEntity(
                     read.Identity,
-                    ContextEntity.Of(
-                        layout.Root,
-                        layout.Subtype,
-                        subclass,
-                        layout.Subtype.ChainIdentities.Skip(1).Select(node => subclasses[node])
-                    ),
+                    ContextEntity.Of(layout.Root, layout.Subtype, subclass) with
+                    {
+                        CollectionNames = CollectionsOf(layout.Root, layout.Subtype, owners),
+                    },
                     read.Owner
                 )
                 : KnownEntity.WithoutRows(read.Identity),
         ];
     }
+
+    /// <summary>The collections a subtype has: those of its own class and of every class above it.</summary>
+    private static EquatableArray<string> CollectionsOf(
+        EntityMap root,
+        HierarchySubtype subtype,
+        Dictionary<string, CollectionOwner> owners
+    ) =>
+        EquatableArray.From(
+            subtype
+                .ChainIdentities.Where(owners.ContainsKey)
+                .SelectMany(identity => owners[identity].Collections)
+                .Select(collection => collection.Name)
+                .Concat(
+                    root.Hierarchy!.ElementCollections.Where(element =>
+                            subtype.ChainIdentities.Contains(element.DeclaringIdentity)
+                        )
+                        .Select(element => element.Declaration.Name)
+                )
+        );
 }
