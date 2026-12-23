@@ -125,15 +125,19 @@ public interface IProjectedCriteria<TRow>
 - `SetResultTransformer` builds the `ProjectionColumnMap` once, from the alias list, with today's
   resolver. It does not use the column-map cache. That cache is keyed by command text, stops at 64
   entries (`ColumnMapCache.cs:40`), and criteria make many texts. So names fail before any I/O.
-- The map also carries the column delegates, by select position. `Read` keeps its signature. A
-  generated member read asks the map for a delegate of its own type, and reads by type only without
-  one (native SQL).
-- `Validate` gains the map: `Validate(ValueConversions, ProjectionColumnMap)`. A member with a
-  delegate is checked against it: the column's type, or its nullable form. An `int` column does not
-  fill a `long` member. Only members without a delegate are checked against the registry.
+- The delegates travel in their own type, `ProjectionColumnReaders`, keyed by member. It has a valid
+  `None`, which native SQL passes: there the map exists only after the result header arrives.
+  `ProjectionColumnMap` stays ordinals only.
+- The contract becomes `Validate(ValueConversions, ProjectionColumnReaders)` and
+  `Read(reader, columns, readers, conversions)`. Generated code asks
+  `readers.TryGet<TMember>(member, out var read)` and reads by type when it gets `false`.
+- A member with a delegate is checked against it: the column's type, or its nullable form. An `int`
+  column does not fill a `long` member. With `None`, members are checked against the registry as
+  today. In criteria, a member that no column fills is not checked at all.
 - **A hand-written `IProjection<T>`** may ignore the delegates, and would then return stored values.
   So criteria refuse it unless it declares `static virtual bool UsesColumnReaders` as `true` (default
-  `false`; the generator writes `true`). Native SQL accepts it as today.
+  `false`; the generator writes `true`). This is the implementer's promise, which Torpor cannot check,
+  and its documentation says so. Native SQL accepts any projection, as today.
 
 So a column projects as it hydrates: its converter, its enum storage and its `jsonb` metadata. An enum
 stored two ways in one factory, which `AliasToBean` over SQL refuses, works here.
@@ -174,11 +178,18 @@ ORDER BY "number" LIMIT $3
 
 - **No SQL aliases.** Torpor built the select list, so it knows each column's position. The statement
   is today's `SelectStatement` with fewer columns.
-- `Distinct` wraps it in a new node, `DistinctSelectStatement`, as `LockingSelectStatement` wraps a
-  select today. PostgreSQL then requires each `ORDER BY` expression in the select list (**probed**).
-  Torpor checks it at the terminal, before any I/O.
+- `Distinct` needs a complete new node, `DistinctSelectStatement`, with its own table, columns,
+  `where`, order and paging. It cannot wrap a `SelectStatement` as the lock does: `DISTINCT` goes
+  inside its text. The dialect shares the common body between the two.
+
+  ```sql
+  SELECT DISTINCT "status" FROM "orders" WHERE "tenant_id" = $1 ORDER BY "status" LIMIT $2
+  ```
+
+  PostgreSQL then requires each `ORDER BY` expression in the select list (**probed**). Torpor checks
+  it at the terminal, before any I/O.
 - `Count` ignores order and paging, as today. Without `Distinct` it runs today's `COUNT(*)`. With it,
-  a second new node: `SELECT COUNT(*) FROM (SELECT DISTINCT ...) AS d`. `COUNT(DISTINCT c)` would be
+  a second new node, which wraps the first: `SELECT COUNT(*) FROM (SELECT DISTINCT ...) AS d`. `COUNT(DISTINCT c)` would be
   wrong: **probed**, it gave 3 where the list has 4 rows, one of them NULL.
 - `ISqlDialect` gains one `Write` member for each node. Dialect implementers must add them.
 
@@ -288,7 +299,7 @@ Targets, pinned in `Torpor.Allocations.Tests` in Release:
 | Topic | NHibernate 5.7.1 | Torpor | Reason |
 |---|---|---|---|
 | Result type | `IList`, cast by the caller; `object[]` rows without a transformer | Typed; a list needs a transformer | Types, no boxing |
-| Alias | Needed: `AliasToBean` skips a column without one ([source](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Transform/AliasToBeanResultTransformer.cs#L132)) | Defaults to the column's name; an unmatched column throws | A silent empty member is a bug |
+| Alias | Needed: `AliasToBean` skips a column without one ([source](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Transform/AliasToBeanResultTransformer.cs#L132)) | Defaults to the column's member name; an unmatched column throws | A silent empty member is a bug |
 | `AliasToBean` | Sets fields and properties by reflection | Constructor and public members, built at build time | Native AOT (ADR-0006) |
 | `SetProjection` | Anywhere in the chain ([source](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Impl/CriteriaImpl.cs#L537)); several arguments | Last, one argument | One builder, typed |
 | `ProjectionList` | Mutable | Immutable | As all Torpor criteria |
