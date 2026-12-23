@@ -759,14 +759,10 @@ public abstract partial class NpgsqlScenarios
 
         await using (await scenario.Orders.LockAsync(id))
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-
             // The UPDATE waits for the row lock until the token cancels it on the server. It runs alone,
             // in autocommit: the server cancels the statement and the connection stays open, so the
             // change stays pending and the session usable.
-            await Assert
-                .That(async () => await session.FlushAsync(timeout.Token))
-                .Throws<OperationCanceledException>();
+            await AssertCancelledWhileBlockedAsync(scenario, session);
         }
 
         await Assert.That((await scenario.Orders.FindAsync(id))!.Notes).IsEqualTo("fragile");
@@ -795,14 +791,10 @@ public abstract partial class NpgsqlScenarios
 
         await using (await scenario.Orders.LockAsync(locked))
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-
             // The batch's first UPDATE applies, the second waits for the row lock until the token
             // cancels it on the server (57014). The connection stays open, so the whole batch
             // rolled back as one implicit transaction and both changes stay pending.
-            await Assert
-                .That(async () => await session.FlushAsync(timeout.Token))
-                .Throws<OperationCanceledException>();
+            await AssertCancelledWhileBlockedAsync(scenario, session);
         }
 
         await Assert.That((await scenario.Orders.FindAsync(free))!.Notes).IsEqualTo("fragile");
@@ -1598,5 +1590,24 @@ public abstract partial class NpgsqlScenarios
         var isNull = reader.GetBoolean(2) ? "" : " (not NULL)";
 
         return $"{typeof(T).Name}: {reader.GetString(0)} | {reader.GetString(1)}{isNull}";
+    }
+
+    /// <summary>
+    /// Cancels a flush only once the server says its UPDATE waits for the lock. A timer can fire
+    /// before the statement reaches the server: the driver then has no answer from the server to
+    /// report, and the session rightly discards itself, its outcome unknown.
+    /// </summary>
+    private static async Task AssertCancelledWhileBlockedAsync(
+        NpgsqlScenario scenario,
+        ISession session
+    )
+    {
+        using var cancellation = new CancellationTokenSource();
+        var flush = session.FlushAsync(cancellation.Token).AsTask();
+
+        await scenario.Backends.WaitForLockWaitAsync("UPDATE", flush, TimeSpan.FromSeconds(30));
+        await cancellation.CancelAsync();
+
+        await Assert.That(async () => await flush).Throws<OperationCanceledException>();
     }
 }

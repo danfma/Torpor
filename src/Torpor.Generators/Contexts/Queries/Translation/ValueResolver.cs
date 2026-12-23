@@ -21,9 +21,11 @@ internal sealed class ValueResolver(
     public bool IsVariable(NameOperand value) =>
         value.Names.Count == 1 && value.Names[0].Text == variable;
 
-    /// <summary>The argument of a comparison with the column, as generated code writes it.</summary>
-    public string? Compared(NameOperand value, ContextColumn column)
+    /// <summary>The argument of a comparison with a column or a result, as generated code writes it.</summary>
+    public string? Compared(NameOperand value, Subject subject, bool isArgument = false)
     {
+        var column = subject.Column;
+
         // A parameter hides a type of its name, as in C#.
         if (Named(value.Names[0].Text) is null && ConstantResolver.NamesTheEnumOf(value, column))
         {
@@ -40,17 +42,63 @@ internal sealed class ValueResolver(
             return "@" + parameter.Name;
         }
 
+        if (parameter.IsNullable && isArgument)
+        {
+            RefuseNullableArgument(parameter);
+
+            return null;
+        }
+
         binding.Refuse(
             parameter.IsNullable
                 ? ParameterRules.Refused(
                     parameter,
-                    $"a nullable parameter cannot be compared, since '= NULL' is never true; make it non-nullable, or write '{members.Written(column)} == null' for a null test"
+                    $"a nullable parameter cannot be compared, since '= NULL' is never true; make it non-nullable, or write '{subject.Written} == null' for a null test"
                 )
-                : ParameterRules.DoesNotCompare(parameter, entity, column)
+                : ParameterRules.DoesNotCompare(parameter, subject.Described, column)
         );
 
         return null;
     }
+
+    /// <summary>The parameter given to a function, as generated code writes it.</summary>
+    public string? Argument(NameOperand value, ArgumentPosition position)
+    {
+        if (ParameterOf(value, column: null) is not { } parameter)
+        {
+            return null;
+        }
+
+        if (
+            !parameter.IsNullable
+            && (
+                parameter.Type == position.Type
+                || NumericConversions.IsImplicit(parameter.Type, position.Type)
+            )
+        )
+        {
+            return "@" + parameter.Name;
+        }
+
+        if (parameter.IsNullable)
+        {
+            RefuseNullableArgument(parameter);
+        }
+        else
+        {
+            binding.Stop(position.Mismatch(value, parameter.TypeDisplay));
+        }
+
+        return null;
+    }
+
+    private void RefuseNullableArgument(QueryParameter parameter) =>
+        binding.Refuse(
+            ParameterRules.Refused(
+                parameter,
+                "a nullable parameter cannot be given to a function; make it non-nullable"
+            )
+        );
 
     /// <summary>The array or collection that <c>Contains</c> tests the column with.</summary>
     public QueryParameter? Contained(NameOperand value, ContextColumn column)
@@ -79,10 +127,20 @@ internal sealed class ValueResolver(
         return null;
     }
 
+    /// <summary>The local a collection is read into, which takes no parameter's name.</summary>
+    public string LocalOf(QueryParameter values) => CollectionLocals.Of(values, method.Parameters);
+
     /// <summary>Counts the parameter a name stands for as used, where the comparison is refused before it is read.</summary>
-    public void MarkUsed(NameOperand value)
+    public void MarkUsed(QueryOperand value)
     {
-        if (Named(value.Names[0].Text) is { } parameter)
+        if (value is CallOperand call)
+        {
+            foreach (var argument in call.Arguments)
+            {
+                MarkUsed(argument);
+            }
+        }
+        else if (value is NameOperand name && Named(name.Names[0].Text) is { } parameter)
         {
             binding.Use(parameter);
         }
@@ -91,7 +149,7 @@ internal sealed class ValueResolver(
     private QueryParameter? Named(string name) =>
         method.Parameters.FirstOrDefault(parameter => parameter.Name.TrimStart('@') == name);
 
-    private QueryParameter? ParameterOf(NameOperand value, ContextColumn column)
+    private QueryParameter? ParameterOf(NameOperand value, ContextColumn? column)
     {
         var head = value.Names[0];
 
@@ -143,20 +201,20 @@ internal sealed class ValueResolver(
     }
 
     /// <summary>What a name that is no parameter may have meant: a member written without the variable, or a constant.</summary>
-    private string HintFor(NameOperand value, ContextColumn column)
+    private string HintFor(NameOperand value, ContextColumn? column)
     {
         if (value.Names.Count > 1)
         {
             return $"; pass '{value.Text}' as a parameter of the method";
         }
 
-        var constant = column.EnumMembers?.FirstOrDefault(member =>
+        var constant = column?.EnumMembers?.FirstOrDefault(member =>
             member.Name == value.Names[0].Text
         );
 
         if (constant is not null)
         {
-            return $"; write '{column.ShortTypeName}.{constant.Written()}' for the constant";
+            return $"; write '{column!.ShortTypeName}.{constant.Written()}' for the constant";
         }
 
         var meant = entity.Columns.FirstOrDefault(candidate =>

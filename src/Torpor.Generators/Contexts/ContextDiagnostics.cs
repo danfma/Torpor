@@ -190,7 +190,34 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor UnsupportedInQuery = new(
         "TORP0092",
         "The query uses a construct [Query] does not support",
-        "Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else",
+        "Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member or a function with a parameter, an enum constant or a literal of its own type, '== null' and '!= null', &&, ||, ! and parentheses, values.Contains(o.Member), ToLower, ToUpper, StartsWith, EndsWith, Contains and ?? on a string member, and the functions lower, upper, trim, length, coalesce, starts_with, like and those [SqlFunction] declares; use [Sql] for anything else",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnknownSqlFunction = new(
+        "TORP0093",
+        "The query names no known SQL function",
+        "Query: '{0}' is not a known SQL function; known: {1}; declare others with [SqlFunction] on the context, or use [Sql]",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor WrongFunctionArguments = new(
+        "TORP0094",
+        "A function of the query takes other arguments",
+        "Query: {0}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnusableSqlFunction = new(
+        "TORP0095",
+        "A [SqlFunction] declaration cannot be used",
+        "[SqlFunction(\"{0}\")] on '{1}' cannot be used: {2}",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

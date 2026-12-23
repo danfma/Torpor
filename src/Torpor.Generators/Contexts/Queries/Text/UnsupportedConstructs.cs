@@ -149,8 +149,9 @@ internal static class UnsupportedConstructs
         call.Expression is MemberAccessExpressionSyntax access ? access.Name : call.Expression;
 
     /// <summary>
-    /// The advice for a call. A rewrite is offered only where it means the same: <c>==</c> for an
-    /// <c>Equals</c> of one argument, <c>values.Contains</c> for the static form of <c>Contains</c>.
+    /// The advice for a call: <c>==</c> for an <c>Equals</c> of one argument, <c>values.Contains</c>
+    /// for the static form of <c>Contains</c>, and <c>trim</c> for <c>Trim</c>. The last does not
+    /// mean the same, since SQL's removes spaces only, and the advice says so.
     /// </summary>
     private static string InsteadOf(InvocationExpressionSyntax call, string variable)
     {
@@ -174,9 +175,35 @@ internal static class UnsupportedConstructs
             return $"write 'values.Contains({variable}.Member)', where 'values' is a parameter";
         }
 
+        if (method == "Trim" && arguments.Count == 0 && Reads(access!.Expression, variable))
+        {
+            return $"write 'trim({Suggested(access.Expression)})', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space, and which takes no column with a converter";
+        }
+
         return Reads(call, variable)
             ? "a call that reads the row is not translated; write the test in [Sql]"
             : "compute the value before the call and pass it as a parameter";
+    }
+
+    /// <summary>
+    /// The receiver as a query takes it: without any <c>!</c> of C#, and without the parentheses
+    /// around the whole.
+    /// </summary>
+    private static ExpressionSyntax Suggested(ExpressionSyntax receiver)
+    {
+        var forgiving = receiver
+            .DescendantNodesAndSelf()
+            .OfType<PostfixUnaryExpressionSyntax>()
+            .Where(node => node.IsKind(SyntaxKind.SuppressNullableWarningExpression));
+
+        var plain = receiver.ReplaceNodes(forgiving, (_, rewritten) => rewritten.Operand);
+
+        while (plain is ParenthesizedExpressionSyntax parenthesized)
+        {
+            plain = parenthesized.Expression;
+        }
+
+        return plain;
     }
 
     public static bool Reads(SyntaxNode node, string variable) =>
@@ -195,7 +222,8 @@ internal static class UnsupportedConstructs
             or SyntaxKind.DivideExpression
             or SyntaxKind.ModuloExpression =>
                 "compute the value before the call and pass it as a parameter",
-            SyntaxKind.CoalesceExpression => "test for null with '||' instead",
+            SyntaxKind.CoalesceExpression =>
+                "'??' binds looser than a comparison: write '(a ?? b) == value'",
             SyntaxKind.EqualsExpression
             or SyntaxKind.NotEqualsExpression
             or SyntaxKind.LessThanExpression
