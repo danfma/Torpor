@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Torpor.Conversion;
 using Torpor.Sql.Enums;
 using Torpor.Sql.Syntax;
 
@@ -16,15 +15,15 @@ internal sealed class SchemaRefusals
     private readonly ISchemaDdlDialect _dialect;
     private readonly HashSet<string> _problems = new(StringComparer.Ordinal);
     private readonly ScriptedNames _names = new();
-    private readonly HashSet<DatabaseTypeName> _creatable;
+    private readonly HashSet<DatabaseTypeName> _created;
+
+    // Columns already reported for having two types, which their foreign keys do not repeat.
+    private readonly HashSet<(TableName, string)> _twoTypes = [];
 
     private SchemaRefusals(ISchemaDdlDialect dialect, EnumDdlPlan enums)
     {
         _dialect = dialect;
-
-        // A jsonb column names a type every database has; a native enum needs its CREATE TYPE.
-        _creatable = [.. enums.Types.Select(type => type.Type)];
-        _creatable.Add(DatabaseTypeName.From(JsonbDocuments.DatabaseType));
+        _created = [.. enums.Types.Select(type => type.Type)];
     }
 
     private void Check(ExpectedTable table)
@@ -108,10 +107,10 @@ internal sealed class SchemaRefusals
                 _names.Mapped(schema, $"schema '{schema}'");
             }
 
-            if (!_creatable.Contains(type))
+            if (!_created.Contains(type) && !_dialect.IsBuiltInType(type))
             {
                 _problems.Add(
-                    $"Column '{declared.Column.Name}' of table '{table.Table}' has the database type '{type}'. The script creates only the types that the mappings register, so this table has to be written by hand for now."
+                    $"Column '{declared.Column.Name}' of table '{table.Table}' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping of '{declared.Entity}' and the mappings that reference it, and write their tables by hand."
                 );
             }
         }
@@ -158,8 +157,14 @@ internal sealed class SchemaRefusals
         {
             var kept = first[declared.Column.Name];
             var expected = kept.Column.Definition!;
+            var hasTwoTypes = !HaveOneType(expected, definition);
 
-            if (!HaveOneType(expected, definition) || expected.IsNullable != definition.IsNullable)
+            if (hasTwoTypes)
+            {
+                _twoTypes.Add((table.Table, declared.Column.Name));
+            }
+
+            if (hasTwoTypes || expected.IsNullable != definition.IsNullable)
             {
                 _problems.Add(
                     $"Entities '{kept.Entity}' and '{declared.Entity}' map table '{table.Table}' and disagree about column '{declared.Column.Name}'."
@@ -185,6 +190,8 @@ internal sealed class SchemaRefusals
             && !HaveOneType(first[added.Column.Name].Column.Definition!, definition)
         )
         {
+            _twoTypes.Add((table.Table, added.Column.Name));
+
             _problems.Add(
                 $"Column '{added.Column.Name}' of table '{table.Table}' has one type for '{first[added.Column.Name].Entity}' and another for the key of a collection of '{added.Entity}'."
             );
@@ -204,23 +211,14 @@ internal sealed class SchemaRefusals
     }
 
     /// <summary>
-    /// Compares the two columns of every pair of every foreign key, as the script writes them: the
-    /// database accepts no key over two types.
+    /// Checks the two columns of every pair of every foreign key: the script creates both, and it
+    /// requires one type of them.
     /// </summary>
-    private void CheckForeignKeys(IReadOnlyList<ExpectedTable> tables)
+    private void CheckForeignKeys(
+        IReadOnlyList<ExpectedTable> tables,
+        Dictionary<TableName, Dictionary<string, ColumnDefinition?>> scripted
+    )
     {
-        var scripted = tables.ToDictionary(
-            table => table.Table,
-            table =>
-                ScriptedColumns
-                    .Of(table)
-                    .ToDictionary(
-                        declared => declared.Column.Name,
-                        declared => declared.Column.Definition,
-                        StringComparer.Ordinal
-                    )
-        );
-
         foreach (var table in tables)
         {
             foreach (var foreignKey in table.ForeignKeys)
@@ -238,39 +236,87 @@ internal sealed class SchemaRefusals
     {
         for (var position = 0; position < foreignKey.Columns.Count; position++)
         {
-            var column = foreignKey.Columns[position];
-            var target = foreignKey.TargetColumns[position];
+            var referencing = (Table: table, Column: foreignKey.Columns[position]);
+            var referenced = (Table: foreignKey.Target, Column: foreignKey.TargetColumns[position]);
 
-            // A column without a definition is refused on its own.
-            if (
-                scripted[table].GetValueOrDefault(column) is { } referencing
-                && scripted[foreignKey.Target].GetValueOrDefault(target) is { } referenced
-                && !HaveOneType(referencing, referenced)
-            )
+            var isCreated = IsCreated(referencing, foreignKey, scripted);
+
+            // Both sides are checked, so one run names every column that is missing.
+            if (IsCreated(referenced, foreignKey, scripted) && isCreated)
+            {
+                CheckPairTypes(referencing, referenced, foreignKey, scripted);
+            }
+        }
+    }
+
+    private bool IsCreated(
+        (TableName Table, string Column) column,
+        ExpectedForeignKey foreignKey,
+        Dictionary<TableName, Dictionary<string, ColumnDefinition?>> scripted
+    )
+    {
+        if (scripted[column.Table].ContainsKey(column.Column))
+        {
+            return true;
+        }
+
+        _problems.Add(
+            $"Column '{column.Column}' of table '{column.Table}' is in foreign key '{foreignKey.Name}', and the script does not create it."
+        );
+
+        return false;
+    }
+
+    private void CheckPairTypes(
+        (TableName Table, string Column) referencing,
+        (TableName Table, string Column) referenced,
+        ExpectedForeignKey foreignKey,
+        Dictionary<TableName, Dictionary<string, ColumnDefinition?>> scripted
+    )
+    {
+        if (_twoTypes.Contains(referencing) || _twoTypes.Contains(referenced))
+        {
+            return;
+        }
+
+        // A column without a definition or a type is refused on its own.
+        if (
+            TypeNameOf(scripted[referencing.Table][referencing.Column]) is { } type
+            && TypeNameOf(scripted[referenced.Table][referenced.Column]) is { } target
+            && type != target
+        )
+        {
+            _problems.Add(
+                $"Column '{referencing.Column}' of table '{referencing.Table}' is '{type}' and column '{referenced.Column}' of table '{referenced.Table}' is '{target}', so foreign key '{foreignKey.Name}' cannot reference it: the script requires one type on both sides."
+            );
+        }
+    }
+
+    private void CheckEnumColumns(
+        IReadOnlyList<EnumColumnDefinition> columns,
+        Dictionary<TableName, Dictionary<string, ColumnDefinition?>> scripted
+    )
+    {
+        foreach (var column in columns)
+        {
+            if (!scripted.TryGetValue(column.Table, out var created))
             {
                 _problems.Add(
-                    $"Column '{column}' of table '{table}' stores '{StoredType(referencing)}' and column '{target}' of table '{foreignKey.Target}' stores '{StoredType(referenced)}', so foreign key '{foreignKey.Name}' cannot reference it."
+                    $"The enum column '{column.Column}' is on table '{column.Table}', which no mapping uses."
+                );
+            }
+            else if (!created.ContainsKey(column.Column))
+            {
+                _problems.Add(
+                    $"The enum column '{column.Column}' of table '{column.Table}' is a column that the script does not create."
                 );
             }
         }
     }
 
-    private void CheckEnums(
-        EnumDdlPlan enums,
-        IReadOnlyList<EnumColumnDefinition> columns,
-        IReadOnlyList<ExpectedTable> tables
-    )
+    private void CheckEnums(EnumDdlPlan enums)
     {
-        var created = tables.Select(table => table.Table).ToHashSet();
-
         _problems.UnionWith(enums.Conflicts);
-
-        foreach (var column in columns.Where(column => !created.Contains(column.Table)))
-        {
-            _problems.Add(
-                $"The enum column '{column.Column}' is on table '{column.Table}', which no mapping uses."
-            );
-        }
 
         foreach (var type in enums.Types)
         {
@@ -310,8 +356,11 @@ internal sealed class SchemaRefusals
             refusals.Check(table);
         }
 
-        refusals.CheckForeignKeys(tables);
-        refusals.CheckEnums(enums, enumColumns, tables);
+        var scripted = ScriptedDefinitions(tables);
+
+        refusals.CheckForeignKeys(tables, scripted);
+        refusals.CheckEnumColumns(enumColumns, scripted);
+        refusals.CheckEnums(enums);
         refusals._problems.UnionWith(refusals._names.Problems());
 
         var count = refusals._problems.Count;
@@ -328,9 +377,25 @@ internal sealed class SchemaRefusals
         );
     }
 
-    private static bool HaveOneType(ColumnDefinition one, ColumnDefinition other) =>
-        one.ProviderType == other.ProviderType && one.DatabaseType == other.DatabaseType;
+    private bool HaveOneType(ColumnDefinition one, ColumnDefinition other) =>
+        TypeNameOf(one) == TypeNameOf(other);
 
-    private static string StoredType(ColumnDefinition definition) =>
-        definition.DatabaseType?.ToString() ?? definition.ProviderType.ToString();
+    private string? TypeNameOf(ColumnDefinition? definition) =>
+        definition is null ? null : ColumnTypeChoice.NameOf(_dialect, definition);
+
+    /// <summary>The columns the script creates, by table, with the definition it types each by.</summary>
+    private static Dictionary<TableName, Dictionary<string, ColumnDefinition?>> ScriptedDefinitions(
+        IReadOnlyList<ExpectedTable> tables
+    ) =>
+        tables.ToDictionary(
+            table => table.Table,
+            table =>
+                ScriptedColumns
+                    .Of(table)
+                    .ToDictionary(
+                        declared => declared.Column.Name,
+                        declared => declared.Column.Definition,
+                        StringComparer.Ordinal
+                    )
+        );
 }

@@ -20,4 +20,13 @@ internal static class ColumnTypeChoice
             ? TextColumnType.Of(text)
             : null;
     }
+
+    /// <summary>The name of that type, by which columns are compared and messages show them.</summary>
+    public static string? NameOf(ISchemaDdlDialect dialect, ColumnDefinition definition) =>
+        For(dialect, definition) switch
+        {
+            NamedColumnType named => named.Name.ToString(),
+            TextColumnType text => text.Text,
+            _ => null,
+        };
 }

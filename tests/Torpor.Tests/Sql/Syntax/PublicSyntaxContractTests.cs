@@ -488,7 +488,9 @@ public sealed class PublicSyntaxContractTests
         yield return "TextColumnType.String Text { get; }";
         yield return "TextColumnType.static TextColumnType Of(String)";
         yield return "ISchemaDdlDialect.abstract String? DefaultTypeOf(Type)";
+        yield return "ISchemaDdlDialect.abstract Boolean IsBuiltInType(DatabaseTypeName)";
         yield return "PostgreSqlDialect.String? DefaultTypeOf(Type)";
+        yield return "PostgreSqlDialect.Boolean IsBuiltInType(DatabaseTypeName)";
     }
 
     private static System.Collections.Generic.IEnumerable<string> JoinMembers()

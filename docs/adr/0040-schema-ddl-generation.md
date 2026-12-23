@@ -232,11 +232,13 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Shared table, another key | `Entities '{a}' and '{b}' map table '{table}' and disagree about its primary key.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
 | Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
-| A foreign key over two types, in any reference, collection or element table | `Column '{column}' of table '{table}' stores '{type}' and column '{other}' of table '{target}' stores '{other type}', so foreign key '{name}' cannot reference it.` |
-| A database type the script does not create | `Column '{column}' of table '{table}' has the database type '{type}'. The script creates only the types that the mappings register, so this table has to be written by hand for now.` |
+| A foreign key over two column types, in any reference, collection or element table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
+| A foreign key over a column the script does not create | `Column '{column}' of table '{table}' is in foreign key '{name}', and the script does not create it.` |
+| A database type the script does not create | `Column '{column}' of table '{table}' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping of '{entity}' and the mappings that reference it, and write their tables by hand.` |
 | An enum column, native or not, on a table no mapping uses | `The enum column '{column}' is on table '{table}', which no mapping uses.` |
+| An enum column, native or not, that the script does not create on a mapped table | `The enum column '{column}' of table '{table}' is a column that the script does not create.` |
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
-| One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`src/Torpor/Sql/Enums/EnumDdlPlan.cs:69`) |
+| One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
 | A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
 | Class hierarchy, until slice 3 | `Entity '{root}' is the root of a class hierarchy, which the script does not support yet.` |
 
@@ -249,9 +251,16 @@ The method throws one `InvalidOperationException`. Its message starts with
 - A name without a schema and the same name in `public` are taken as two tables (or two types), though
   a default `search_path` makes them one. The script does not know the `search_path` it runs with.
 - **Database types** (decided by the implementation in slice 2, **not yet confirmed by the owner**).
-  The script names `jsonb` and the native enum types that are registered with `CREATE TYPE`, and no
+  The script names the native enum types that are registered with `CREATE TYPE`, and the types the
+  dialect says every database has (`ISchemaDdlDialect.IsBuiltInType`: `jsonb` in PostgreSQL), and no
   other. An extension type or a domain, which only a hand-written persistence can name, is refused.
-  Schema validation still accepts it. An opt-in for external types is a later, additive step.
+  One such column refuses the whole script; the way out is a factory without that mapping and the
+  ones that reference it. Schema validation still accepts it. An opt-in for external types is a
+  later, additive step.
+- **One column type** is what two columns need, in a shared table or in a foreign key: the type the
+  script would write, not the CLR type, so `string` and `char`, or `short` and `byte`, agree. The
+  script requires one type even where PostgreSQL takes two, such as `integer` and `bigint`. A column
+  reported for having two types is not reported again by its foreign keys.
 - Mapped names are refused, not shortened: validation compares them as written.
 - A `NOT NULL` column that only one entity of a shared table maps is **not** a problem. It stays
   `NOT NULL`, as validation expects (`src/Torpor/Sql/Schema/SchemaComparer.cs:283`).
@@ -304,9 +313,10 @@ CREATE INDEX "order_lines_order_id_idx" ON "order_lines" ("order_id");
   `SchemaCreationScript` are here too; the naming rule is in `src/Shared` (Decision 5).
 - `Torpor.Sql.Syntax`: `CreateSchemaStatement`, `CreateTableStatement`, `AddForeignKeyStatement` and
   `CreateIndexStatement`, written by an optional `ISchemaDdlDialect`. It has one `Write` per node and
-  `string? DefaultTypeOf(Type providerType)`. It is separate from `ISqlDialect` for the reason
-  `IJsonSqlDialect` is (`src/Torpor/Sql/Syntax/IJsonSqlDialect.cs:27`): other dialects still compile.
-  `PostgreSqlDialect` implements it.
+  `string? DefaultTypeOf(Type providerType)`, and `bool IsBuiltInType(DatabaseTypeName type)`. It is
+  separate from `ISqlDialect` for the reason `IJsonSqlDialect` is
+  (`src/Torpor/Sql/Syntax/IJsonSqlDialect.cs:27`): other dialects still compile. `PostgreSqlDialect`
+  implements it.
 - No reflection and no runtime code generation. Nothing runs on a session path.
 
 ### 9. Use
@@ -368,6 +378,8 @@ if (args is ["schema"])
    below. A class hierarchy is refused.
 
    *As built:*
+   - `EnumDdl()` now lists the types without a schema first, then by schema and name, where it
+     ordered them by their printed name. A user's snapshot of it can change.
    - `ExpectedTable` records as data every declaration of every column, every declared primary key, a
      key-owning collection it cannot hold a foreign key for, and a hierarchy it stores. Validation
      still takes the first declaration. `Torpor.Sql.Schema` reads that data: `SchemaRefusals` writes
@@ -383,7 +395,7 @@ if (args is ["schema"])
        with three or more objects of one name, each is reported against the first;
      - the columns that entities map themselves are compared with each other; a column that a
        collection adds is compared by type alone with the column of that name, mapped or added,
-       since PostgreSQL refuses a foreign key over two types;
+       since the script writes one type for it;
      - an array of a nullable type has the column type of the array of that type;
      - the 63-byte limit, the shared names and the messages that name PostgreSQL are in the core
        (`ScriptedNames`), not behind `ISchemaDdlDialect`: a second dialect has to move them;

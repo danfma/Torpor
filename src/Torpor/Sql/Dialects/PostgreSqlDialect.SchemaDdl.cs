@@ -31,6 +31,9 @@ public sealed partial class PostgreSqlDialect : ISchemaDdlDialect
     }
 
     /// <inheritdoc />
+    public bool IsBuiltInType(DatabaseTypeName type) => type == DatabaseTypeName.From("jsonb");
+
+    /// <inheritdoc />
     public void Write(CreateSchemaStatement statement, SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(statement);

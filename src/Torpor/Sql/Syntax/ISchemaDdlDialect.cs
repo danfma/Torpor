@@ -27,4 +27,11 @@ public interface ISchemaDdlDialect
     /// </summary>
     /// <param name="providerType">The type the driver reads and writes, never a <see cref="Nullable{T}"/>.</param>
     string? DefaultTypeOf(Type providerType);
+
+    /// <summary>
+    /// Whether every database has the named type, so a column may name it although the script does
+    /// not create it.
+    /// </summary>
+    /// <param name="type">The type a mapping names.</param>
+    bool IsBuiltInType(DatabaseTypeName type);
 }

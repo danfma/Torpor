@@ -52,7 +52,7 @@ public sealed class SchemaCreationRefusalTests
         await Assert
             .That(Refusal(Register<Note>))
             .IsEqualTo(
-                $"{One}Column 'body' of table 'notes' has the database type '{type}'. The script creates only the types that the mappings register, so this table has to be written by hand for now."
+                $"{One}Column 'body' of table 'notes' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping of '{Name<Note>()}' and the mappings that reference it, and write their tables by hand."
             );
     }
 
@@ -310,8 +310,8 @@ public sealed class SchemaCreationRefusalTests
 
         await Assert
             .That(Refusal(Register<Shelf>, Register<Jar>, Register<Lid>))
-            .Contains(
-                $"Column 'shelf_id' of table 'jars' has one type for '{Name<Lid>()}' and another for the key of a collection of '{Name<Shelf>()}'."
+            .IsEqualTo(
+                $"{One}Column 'shelf_id' of table 'jars' has one type for '{Name<Lid>()}' and another for the key of a collection of '{Name<Shelf>()}'."
             );
     }
 
@@ -382,7 +382,7 @@ public sealed class SchemaCreationRefusalTests
         await Assert
             .That(message)
             .IsEqualTo(
-                $"{One}Column 'kind' of table 'sightings' stores 'System.String' and column 'kind' of table 'species' stores 'kind', so foreign key 'sightings_kind_seq_fkey' cannot reference it."
+                $"{One}Column 'kind' of table 'sightings' is 'text' and column 'kind' of table 'species' is 'kind', so foreign key 'sightings_kind_seq_fkey' cannot reference it: the script requires one type on both sides."
             );
     }
 
@@ -400,7 +400,7 @@ public sealed class SchemaCreationRefusalTests
         await Assert
             .That(Refusal(Register<Vault>, Register<Coin>))
             .IsEqualTo(
-                $"{One}Column 'vault_id' of table 'coins' stores 'System.String' and column 'id' of table 'vaults' stores 'System.Guid', so foreign key 'coins_vault_id_fkey' cannot reference it."
+                $"{One}Column 'vault_id' of table 'coins' is 'text' and column 'id' of table 'vaults' is 'uuid', so foreign key 'coins_vault_id_fkey' cannot reference it: the script requires one type on both sides."
             );
     }
 
@@ -453,6 +453,78 @@ public sealed class SchemaCreationRefusalTests
     }
 
     [Test]
+    [Arguments("vault_id", "code", "vaults")]
+    [Arguments("code", "id", "coins")]
+    public async Task AForeignKeyOverAColumnTheScriptDoesNotCreate(
+        string column,
+        string target,
+        string table
+    )
+    {
+        var vaults = new ExpectedTable(TableName.From("vaults"), "Vault");
+        var coins = new ExpectedTable(TableName.From("coins"), "Coin");
+
+        vaults.Add("Vault", Added<Guid>("id"), ColumnOrigin.Mapped);
+        coins.Add("Coin", Added<Guid>("vault_id"), ColumnOrigin.Mapped);
+        coins.AddForeignKey(KeyColumns.Of(column), vaults.Table, KeyColumns.Of(target));
+
+        await Assert
+            .That(TableRefusal(coins, vaults))
+            .IsEqualTo(
+                $"{One}Column 'code' of table '{table}' is in foreign key 'coins_{column}_fkey', and the script does not create it."
+            );
+    }
+
+    [Test]
+    public async Task AnEnumColumnThatNoMappingCreatesOnAMappedTable()
+    {
+        Declare<Painted>("painted", [Column<Guid>("id"), Column<string>("mood")]);
+
+        var message = Refusal(Register<Painted>, catalog =>
+            catalog.AddEnumColumn(TextEnumColumn.Of(null, "painted", "mod", "painted_mod", "calm"))
+        );
+
+        await Assert
+            .That(message)
+            .IsEqualTo(
+                $"{One}The enum column 'mod' of table 'painted' is a column that the script does not create."
+            );
+    }
+
+    [Test]
+    public async Task ProviderTypesOfOneColumnTypeShareATableAndAForeignKey()
+    {
+        Declare<Letter>("letters", [Column<string>("code"), Column<short>("n")], ["code", "n"]);
+
+        Declare<Stamp>(
+            "stamps",
+            [Column<char>("code"), Column<byte>("n"), Column<DateTime>("at")],
+            ["code"],
+            associations: References<Letter>("code", "n")
+        );
+
+        Declare<Postmark>(
+            "stamps",
+            [Column<string>("code"), Column<sbyte>("n"), Column<DateTimeOffset>("at")],
+            ["code"]
+        );
+
+        var message = Refusal(Register<Letter>, Register<Stamp>, Register<Postmark>);
+
+        await Assert.That(message).IsEqualTo("no refusal");
+    }
+
+    [Test]
+    public async Task ADialectSaysWhichNamedTypesExistWithoutBeingCreated()
+    {
+        Declare<Memo>("memos", [Column<Guid>("id"), Column<string>("body", type: "citext")]);
+
+        var message = Refusal(Compile(Register<Memo>), new CitextDialect());
+
+        await Assert.That(message).IsEqualTo("no refusal");
+    }
+
+    [Test]
     public async Task SeveralProblemsAreListedTogetherInOrdinalOrder()
     {
         Declare<First>("zz", [Column<Guid>("id"), Column<uint>("n")]);
@@ -469,6 +541,25 @@ public sealed class SchemaCreationRefusalTests
 
     private static ExpectedColumn Added<T>(string name) =>
         new(name, Column<T>(name), ComparesNullability: false);
+
+    private static string TableRefusal(params ExpectedTable[] tables)
+    {
+        try
+        {
+            SchemaRefusals.ThrowIfAny(
+                PostgreSqlDialect.Instance,
+                tables,
+                new EnumDdlPlan(PostgreSqlDialect.Instance),
+                []
+            );
+        }
+        catch (InvalidOperationException failure)
+        {
+            return failure.Message;
+        }
+
+        return "no refusal";
+    }
 
     private static string Name<T>() => typeof(T).FullName!;
 
@@ -545,4 +636,14 @@ public sealed class SchemaCreationRefusalTests
     private sealed class Note;
 
     private sealed class Leaflet;
+
+    private sealed class Painted;
+
+    private sealed class Letter;
+
+    private sealed class Stamp;
+
+    private sealed class Postmark;
+
+    private sealed class Memo;
 }

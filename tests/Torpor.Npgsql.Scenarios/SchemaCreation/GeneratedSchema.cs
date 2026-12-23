@@ -46,7 +46,7 @@ public static class GeneratedSchema
     }
 
     // The hand-built catalog registers no enum column for the region of its composite key, which a
-    // generated registry does; without it the script would name a type it never creates.
+    // generated registry does; without it the script is refused.
     private static void ElementCollections(MappingCatalog catalog)
     {
         ElementCollectionCatalog.AddTo(catalog);
