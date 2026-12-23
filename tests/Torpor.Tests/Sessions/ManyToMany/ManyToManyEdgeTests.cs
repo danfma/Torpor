@@ -30,6 +30,15 @@ public sealed class ManyToManyEdgeTests
     public async Task AnIncompleteBatchSizeIsRefused() =>
         await Assert.That(() => Edge(batchSize: default(BatchSize))).Throws<ArgumentException>();
 
+    [Test]
+    [Arguments("Keys repeat. (Parameter 'keys')", "Keys repeat")]
+    [Arguments("Keys repeat. Arg_ParamName_Name, keys", "Keys repeat. Arg_ParamName_Name, keys")]
+    public async Task TheReasonOfACatalogErrorDropsOnlyTheParameterSuffix(
+        string message,
+        string reason
+    ) =>
+        await Assert.That(ManyToManyEdges.ReasonOf(new WordedException(message))).IsEqualTo(reason);
+
     private static ManyToManyEdge Edge(
         Cascade cascade = Cascade.None,
         BatchSize? batchSize = null
@@ -44,15 +53,6 @@ public sealed class ManyToManyEdgeTests
             KeyColumns.Of("label_id"),
             cascade: cascade
         );
-
-    [Test]
-    [Arguments("Keys repeat. (Parameter 'keys')", "Keys repeat")]
-    [Arguments("Keys repeat. Arg_ParamName_Name, keys", "Keys repeat. Arg_ParamName_Name, keys")]
-    public async Task TheReasonOfACatalogErrorDropsOnlyTheParameterSuffix(
-        string message,
-        string reason
-    ) =>
-        await Assert.That(ManyToManyEdges.ReasonOf(new WordedException(message))).IsEqualTo(reason);
 
     private sealed class WordedException(string message) : ArgumentException("", "keys")
     {

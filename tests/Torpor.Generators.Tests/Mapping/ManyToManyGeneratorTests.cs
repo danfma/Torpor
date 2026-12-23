@@ -44,40 +44,6 @@ public sealed class ManyToManyGeneratorTests
         ManyToMany<Course>("_courses").Inverse("_tags");
         """;
 
-    private static string Mappings(
-        string course,
-        string tag = "",
-        string courseExtra = "",
-        string tagExtra = ""
-    ) => $$"""
-        using System;
-        using Torpor.Mapping;
-
-        namespace Sample;
-
-        internal sealed class CourseMapping : ClassMapping<Course>
-        {
-            public CourseMapping()
-            {
-                Table("courses");
-                Id<long>("_id").Column("id");
-                {{courseExtra}}
-                {{course}}
-            }
-        }
-
-        internal sealed class TagMapping : ClassMapping<Tag>
-        {
-            public TagMapping()
-            {
-                Table("tags");
-                Id<long>("_id").Column("id");
-                {{tagExtra}}
-                {{tag}}
-            }
-        }
-        """;
-
     [Test]
     public async Task RunWithBothSidesEmitsEdgesDescriptorsAndRefusals()
     {
@@ -527,8 +493,8 @@ public sealed class ManyToManyGeneratorTests
     [Test]
     public async Task RunWhileTheMappingIsHalfTypedDoesNotCrash()
     {
-        string[] partial =
-        [
+        var partial = new[]
+        {
             "ManyToMany<>(\"_tags\");",
             "ManyToMany<Missing>(\"_tags\").Table(\"t\");",
             "ManyToMany<Tag>();",
@@ -539,7 +505,7 @@ public sealed class ManyToManyGeneratorTests
             "ManyToMany<Tag>(\"_tags\").Cascade().BatchSize().OptimisticLock().Schema().TenantColumn();",
             "ManyToMany<Tag>(\"_tags\").",
             "ManyToMany<Tag[]>(\"_tags\").Table(\"t\").Key(\"a\").ManyToMany(\"b\");",
-        ];
+        };
 
         foreach (var statement in partial)
         {
@@ -636,6 +602,40 @@ public sealed class ManyToManyGeneratorTests
                     key.Property(k => k.Tenant).Column("tenant_id");
                     key.Property(k => k.Code).Column("code");
                 });
+            }
+        }
+        """;
+
+    private static string Mappings(
+        string course,
+        string tag = "",
+        string courseExtra = "",
+        string tagExtra = ""
+    ) => $$"""
+        using System;
+        using Torpor.Mapping;
+
+        namespace Sample;
+
+        internal sealed class CourseMapping : ClassMapping<Course>
+        {
+            public CourseMapping()
+            {
+                Table("courses");
+                Id<long>("_id").Column("id");
+                {{courseExtra}}
+                {{course}}
+            }
+        }
+
+        internal sealed class TagMapping : ClassMapping<Tag>
+        {
+            public TagMapping()
+            {
+                Table("tags");
+                Id<long>("_id").Column("id");
+                {{tagExtra}}
+                {{tag}}
             }
         }
         """;
