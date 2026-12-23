@@ -5,6 +5,7 @@ using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Joins;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Syntax;
@@ -73,6 +74,7 @@ internal sealed class EntityStatements
         Insert = _renderer.Render(_syntax.Insert());
         Delete = _renderer.Render(_syntax.Delete());
         JoinReadKeys = ReadKeysOf(collections);
+        Joins = RenderJoins(collections);
         CollectionSelects = RenderCollections(collections, array: false);
         CollectionArraySelects = RenderCollections(collections, array: true);
         ElementTables = elementTables.IsEmpty ? [] : elementTables.ToArray();
@@ -103,6 +105,9 @@ internal sealed class EntityStatements
     /// owner's key, in declaration order.
     /// </summary>
     public KeyColumns[] JoinReadKeys { get; }
+
+    /// <summary>Gets the writes of each many-to-many collection's join table, in declaration order.</summary>
+    public JoinStatements[] Joins { get; }
 
     /// <summary>Gets the statement that loads one row by its key.</summary>
     public string SelectById { get; }
@@ -442,6 +447,30 @@ internal sealed class EntityStatements
         }
 
         return [.. keys];
+    }
+
+    private JoinStatements[] RenderJoins(ReadOnlySpan<ChildSelection> collections)
+    {
+        var joins = new List<JoinStatements>();
+
+        foreach (var selection in collections)
+        {
+            if (selection.Join is not { } join)
+            {
+                continue;
+            }
+
+            joins.Add(
+                new JoinStatements(
+                    _renderer.Render(join.Insert()),
+                    _renderer.Render(join.DeletePair()),
+                    _renderer.Render(join.DeleteByOwner()),
+                    join.HasSharedColumns ? join.SharedOwnerIndices.ToArray() : null
+                )
+            );
+        }
+
+        return [.. joins];
     }
 
     private string[] RenderCollections(ReadOnlySpan<ChildSelection> collections, bool array)

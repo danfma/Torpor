@@ -1,0 +1,291 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using Torpor.Sessions.Collections;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Sessions.Joins;
+
+/// <summary>
+/// The join rows of one owning edge, closed over the target's identifier by the target's tracker,
+/// so nothing boxes a key. The state of each bag is held weakly, so a bag that is no longer
+/// referenced takes it along.
+/// </summary>
+/// <typeparam name="TTarget">The member entity.</typeparam>
+/// <typeparam name="TTargetId">The identifier of the target.</typeparam>
+internal sealed class OwningJoin<TTarget, TTargetId>(
+    Func<TTarget, TTargetId> identify,
+    Action<TTargetId, ParameterSink> bind
+) : OwningJoin<TTarget>
+    where TTarget : class
+    where TTargetId : notnull, IEquatable<TTargetId>
+{
+    private readonly ConditionalWeakTable<PersistentBag<TTarget>, JoinKeyState<TTargetId>> _states =
+        new();
+
+    public override void Filling(PersistentBag<TTarget> bag, IList<TTarget> rows)
+    {
+        var state = StateOf(bag);
+        var loaded = IdsOf(rows);
+
+        if (state.PendingInsertIds is { } kept && !kept.IsSubsetOf(loaded))
+        {
+            throw new InvalidOperationException(
+                $"The collection '{bag.Loader.Collection}' of '{bag.Loader.OwnerType.FullName}' cannot be loaded: it holds a link to a target that was evicted before it was written, which loading would hide. Flush the session, or evict the owner, first."
+            );
+        }
+
+        state.Snapshot = loaded;
+        state.PendingInsertIds = null;
+        state.UnwrittenIds?.ExceptWith(loaded);
+    }
+
+    public override bool Holds(IList<TTarget> rows, TTarget member)
+    {
+        var id = identify(member);
+
+        foreach (var row in rows)
+        {
+            if (identify(row).Equals(id))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public override void Forget(PersistentBag<TTarget> bag) => _states.Remove(bag);
+
+    public override void Keep(PersistentBag<TTarget> bag, TTarget member) =>
+        (StateOf(bag).PendingInsertIds ??= []).Add(identify(member));
+
+    public override bool HasKept(PersistentBag<TTarget> bag) =>
+        _states.TryGetValue(bag, out var state) && state.PendingInsertIds is { Count: > 0 };
+
+    public override void Accepted(PersistentBag<TTarget> bag)
+    {
+        if (!_states.TryGetValue(bag, out var state) || state.Next is not { } written)
+        {
+            return;
+        }
+
+        // An unloaded bag knows none of the other links, so it keeps no snapshot.
+        state.Snapshot = bag.IsInitialized ? written : null;
+        state.PendingInsertIds = null;
+        state.Next = null;
+    }
+
+    public override void Rebaselined(PersistentBag<TTarget> bag)
+    {
+        var state = StateOf(bag);
+        var current = IdsOf(bag.Members);
+
+        state.Next = null;
+
+        if (!bag.IsInitialized)
+        {
+            if (state.PendingInsertIds is { } kept)
+            {
+                current.UnionWith(kept);
+                state.PendingInsertIds = null;
+            }
+
+            state.UnwrittenIds = current;
+
+            return;
+        }
+
+        // A replaced list has no snapshot: it stays so, and a later change rewrites every link.
+        if (state.Snapshot is not { } snapshot)
+        {
+            return;
+        }
+
+        state.UnlinkedIds = new HashSet<TTargetId>(snapshot);
+        state.UnlinkedIds.ExceptWith(current);
+        current.ExceptWith(snapshot);
+        state.UnwrittenIds = current;
+    }
+
+    public override bool IsUnwritten(PersistentBag<TTarget> bag, TTarget member) =>
+        _states.TryGetValue(bag, out var state)
+        && state.UnwrittenIds is { } unwritten
+        && unwritten.Contains(identify(member));
+
+    public override bool HasChanges(PersistentBag<TTarget> bag, bool ownerIsAdded)
+    {
+        var state = StateOf(bag);
+        var current = new HashSet<TTargetId>();
+
+        if (FirstRepeated(bag, state, current, out _))
+        {
+            return true;
+        }
+
+        if (ownerIsAdded || !bag.IsInitialized)
+        {
+            return current.Count > 0;
+        }
+
+        if (state.Snapshot is not { } snapshot)
+        {
+            return true;
+        }
+
+        foreach (var id in current)
+        {
+            if (!snapshot.Contains(id) && state.UnwrittenIds?.Contains(id) != true)
+            {
+                return true;
+            }
+        }
+
+        foreach (var id in snapshot)
+        {
+            if (!current.Contains(id) && state.UnlinkedIds?.Contains(id) != true)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public override void Collect(
+        PersistentBag<TTarget> bag,
+        in JoinOwner owner,
+        JoinWriteSource writes
+    )
+    {
+        var state = StateOf(bag);
+        var current = new HashSet<TTargetId>();
+
+        state.Next = null;
+        state.Inserting.Clear();
+        state.Deleting.Clear();
+
+        if (FirstRepeated(bag, state, current, out var repeated))
+        {
+            throw new InvalidOperationException(
+                $"The collection '{bag.Loader.Collection}' of '{owner.OwnerType.FullName}' holds the target with identifier '{repeated}' twice, and a join table links two rows once."
+            );
+        }
+
+        // A loaded list with no snapshot replaced the one the rows were read into: every link of
+        // the owner is deleted and the current ones inserted.
+        var replaced = !owner.IsAdded && bag.IsInitialized && state.Snapshot is null;
+        var snapshot = owner.IsAdded || replaced ? null : state.Snapshot;
+        var next = new HashSet<TTargetId>(snapshot ?? []);
+
+        if (replaced)
+        {
+            writes.DeleteByOwner(owner);
+        }
+
+        foreach (var id in current)
+        {
+            var linked = snapshot?.Contains(id) == true;
+            var unwritten = !owner.IsAdded && state.UnwrittenIds?.Contains(id) == true;
+
+            if (linked || unwritten)
+            {
+                continue;
+            }
+
+            next.Add(id);
+            state.Inserting.Add(id);
+            writes.Insert(owner, state, state.Inserting.Count - 1);
+        }
+
+        if (bag.IsInitialized && snapshot is not null)
+        {
+            foreach (var id in snapshot)
+            {
+                if (current.Contains(id) || state.UnlinkedIds?.Contains(id) == true)
+                {
+                    continue;
+                }
+
+                next.Remove(id);
+                state.Deleting.Add(id);
+                writes.Delete(owner, state, state.Deleting.Count - 1);
+            }
+        }
+
+        state.Next = next;
+    }
+
+    private JoinKeyState<TTargetId> StateOf(PersistentBag<TTarget> bag) =>
+        _states.TryGetValue(bag, out var state) ? state : Added(bag);
+
+    private JoinKeyState<TTargetId> Added(PersistentBag<TTarget> bag)
+    {
+        var state = new JoinKeyState<TTargetId>(bind);
+
+        _states.Add(bag, state);
+
+        return state;
+    }
+
+    private HashSet<TTargetId> IdsOf(IList<TTarget>? members)
+    {
+        var ids = new HashSet<TTargetId>(members?.Count ?? 0);
+
+        if (members is not null)
+        {
+            foreach (var member in members)
+            {
+                ids.Add(identify(member));
+            }
+        }
+
+        return ids;
+    }
+
+    /// <summary>Fills <paramref name="current"/> with the bag's targets, stopping at one held twice.</summary>
+    private bool FirstRepeated(
+        PersistentBag<TTarget> bag,
+        JoinKeyState<TTargetId> state,
+        HashSet<TTargetId> current,
+        out TTargetId repeated
+    )
+    {
+        repeated = default!;
+
+        if (bag.Members is { } members)
+        {
+            foreach (var member in members)
+            {
+                var id = identify(
+                    member
+                        ?? throw new InvalidOperationException(
+                            $"The collection '{bag.Loader.Collection}' of '{bag.Loader.OwnerType.FullName}' holds a null member."
+                        )
+                );
+
+                if (!current.Add(id))
+                {
+                    repeated = id;
+
+                    return true;
+                }
+            }
+        }
+
+        if (!bag.IsInitialized && state.PendingInsertIds is { } kept)
+        {
+            foreach (var id in kept)
+            {
+                if (!current.Add(id))
+                {
+                    repeated = id;
+
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+}

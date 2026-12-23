@@ -10,6 +10,7 @@ using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
+using Torpor.Sessions.Joins;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Locking;
 using Torpor.Sessions.MultiTenancy;
@@ -1377,6 +1378,9 @@ internal sealed class Session
 
     EntityStanding ICollectionSource.StandingOf<TChild>(TChild child) =>
         _trackers.ExistingFor<TChild>()?.StandingOf(child) ?? EntityStanding.Untracked;
+
+    OwningJoin<TChild> ICollectionSource.CreateJoin<TChild>() =>
+        _trackers.For<TChild>().CreateJoin();
 
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);

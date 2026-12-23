@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Torpor.Mapping;
+using Torpor.Sessions.Loading;
 
 namespace Torpor.Sessions.Collections;
 
@@ -12,10 +13,6 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
     public bool HasWrites { get; private set; }
 
     public bool IsComplete => HasWrites;
-
-    public bool DecidesWrites => true;
-
-    public bool Detaches => false;
 
     public void CountOwnerVersionWrite(bool ownerIsVersioned)
     {
@@ -145,6 +142,87 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
             HasWrites = orphans.Next() is not null;
         }
+    }
+
+    public void VisitManyToMany<TTarget>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TTarget> field
+    )
+        where TTarget : class
+    {
+        // A deleted owner is pending already, and its join rows go with it.
+        if (HasWrites || visit.Mode is CascadeMode.Removed or CascadeMode.Forgotten)
+        {
+            return;
+        }
+
+        var bag = field as PersistentBag<TTarget>;
+
+        if (bag is not null && !ReferenceEquals(bag.Owner, visit.Owner))
+        {
+            HasWrites = true;
+
+            return;
+        }
+
+        var own = bag is { IsDetached: false } && visit.Loaders.HoldsManyToMany(index, bag.Loader);
+
+        if (visit.Mode == CascadeMode.ReadOnly)
+        {
+            HasWrites = !own || bag!.Modified;
+
+            return;
+        }
+
+        if (own && !bag!.Modified)
+        {
+            return;
+        }
+
+        var loader = (SessionJoinCollectionLoader<TTarget>)visit.Loaders.ManyToMany<TTarget>(index);
+
+        var members = own ? bag!.Members : field;
+        var tracker = trackers.ExistingMembersOf<TTarget>();
+        var persists = (loader.Cascade & Cascade.Persist) != 0;
+
+        if (members is not null)
+        {
+            foreach (var member in members)
+            {
+                if (tracker?.StandingOf(member) == EntityStanding.Removed && loader.IsOwning)
+                {
+                    HasWrites = true;
+
+                    return;
+                }
+            }
+        }
+
+        if (
+            persists
+            && new NewMemberCandidates<TTarget>(members, tracker, own ? bag : null).Next()
+                is not null
+        )
+        {
+            HasWrites = true;
+
+            return;
+        }
+
+        if (!loader.IsOwning)
+        {
+            return;
+        }
+
+        _membershipChanged |= OwnerVersionChange.IsDue(visit.Mode, loader, field);
+
+        // A list the flush has not adopted yet is one it writes, unless a new owner holds nothing.
+        // Nothing is created here: the walk over the trackers must not add one.
+        HasWrites = own
+            ? loader.CreatedJoin?.HasChanges(bag!, ownerIsAdded: visit.Mode == CascadeMode.Added)
+                ?? true
+            : visit.Mode != CascadeMode.Added || field is { Count: > 0 };
     }
 
     public void VisitElement<TElement, TOwnerId>(

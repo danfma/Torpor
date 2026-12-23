@@ -22,7 +22,7 @@ namespace Torpor.Sessions.Tracking;
 /// </remarks>
 internal sealed class SharedOwnerKeyCheck : IParameterBinder
 {
-    private readonly OwnerKeyEdge _edge;
+    private readonly OwnerKeyEdge? _edge;
     private readonly int[] _positions;
     private readonly KeptValue?[] _kept;
 
@@ -39,6 +39,17 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
         _positions = edge.SharedInsertParameters
             ?? throw new ArgumentException("The edge shares no column.", nameof(edge));
         _kept = new KeptValue?[_positions.Length];
+    }
+
+    /// <summary>
+    /// Creates the check of a join row (ADR-0035): the owner's key is bound first and kept, then the
+    /// target's, whose shared leaves are compared and dropped.
+    /// </summary>
+    /// <param name="positions">For each leaf of the target's key, the owner's parameter that writes the same column, or <c>-1</c>.</param>
+    public SharedOwnerKeyCheck(int[] positions)
+    {
+        _positions = positions;
+        _kept = new KeptValue?[positions.Length];
     }
 
     /// <inheritdoc />
@@ -68,7 +79,7 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
     /// <returns>The exception to throw.</returns>
     public InvalidOperationException Refusal(string child) =>
         new(
-            $"{child} is in the collection {_edge.Owner}.{_edge.Collection}, whose key is written in the columns {_edge.Columns}, but the child holds {_kept[_mismatch]?.Describe() ?? "NULL"} in its column '{_edge.Columns[_mismatch]}' and its owner's key holds another value there. A column the child shares with its owner's key holds one value (ADR-0026): add the child to an owner of its own key."
+            $"{child} is in the collection {_edge!.Owner}.{_edge.Collection}, whose key is written in the columns {_edge.Columns}, but the child holds {_kept[_mismatch]?.Describe() ?? "NULL"} in its column '{_edge.Columns[_mismatch]}' and its owner's key holds another value there. A column the child shares with its owner's key holds one value (ADR-0026): add the child to an owner of its own key."
         );
 
     /// <inheritdoc />

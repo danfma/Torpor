@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Torpor.Sessions.Joins;
 using Torpor.Sessions.Writes;
 
 namespace Torpor.Sessions.Tracking;
@@ -36,6 +37,9 @@ internal sealed class FlushOrder
         WriteKind.VersionOnly,
         WriteKind.Insert,
         WriteKind.Update,
+        WriteKind.JoinDeleteByOwner,
+        WriteKind.JoinDelete,
+        WriteKind.JoinInsert,
         WriteKind.ElementDelete,
         WriteKind.ElementInsert,
         WriteKind.Delete,
@@ -116,6 +120,12 @@ internal sealed class FlushOrder
     /// <summary>Enumerates the trackers without allocating, in placement order.</summary>
     /// <returns>The enumerator.</returns>
     public List<EntityTracker>.Enumerator GetEnumerator() => _trackers.GetEnumerator();
+
+    /// <summary>
+    /// Gets or sets the session's join writes (ADR-0035): flat lists written between the entity
+    /// writes, <see langword="null"/> until a flush changes an owning many-to-many collection.
+    /// </summary>
+    public JoinWriteSource? Joins { get; set; }
 
     /// <summary>Gets the write kind of a step of the flush.</summary>
     /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>

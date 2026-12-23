@@ -56,11 +56,11 @@ public sealed class ManyToManyGeneratorTests
 
         await Assert.That(course).Contains("ManyToManyEdge.Owning(typeof(");
         await Assert.That(course).Contains("KeyColumns.Of(\"course_id\"), ");
-        await Assert.That(course).Contains("ManyToManyAttachment.EnsureAdoptable(");
-        await Assert.That(course).Contains("ManyToManyAttachment.Attach(ref ");
-        await Assert.That(course).Contains("owning: true);");
+        await Assert.That(course).Contains("CollectionAttachment.EnsureAdoptable(");
+        await Assert.That(course).Contains("CollectionAttachment.Attach(ref ");
+        await Assert.That(course).Contains("cascade.VisitManyToMany<global::Sample.Tag>(0, ref ");
         await Assert.That(tag).Contains("ManyToManyEdge.Inverse(typeof(");
-        await Assert.That(tag).Contains("owning: false);");
+        await Assert.That(tag).Contains("cascade.VisitManyToMany<global::Sample.Course>(0, ref ");
 
         // The inverse side takes the table with the key columns swapped.
         await Assert

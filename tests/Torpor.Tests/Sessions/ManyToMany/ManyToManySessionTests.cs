@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Mapping;
 using Torpor.Sessions;
-using Torpor.Sessions.Collections;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
@@ -16,13 +15,10 @@ using TUnit.Assertions.Enums;
 namespace Torpor.Tests.Sessions.ManyToMany;
 
 /// <summary>
-/// Until Torpor writes join tables (ADR-0035, Slice 3), a session refuses whatever would need one
-/// written, instead of dropping a change.
+/// How a session treats the list of a many-to-many as an entity comes and goes (ADR-0035).
 /// </summary>
 public sealed class ManyToManySessionTests
 {
-    private const string Refusal = "does not yet write its join table";
-
     [Test]
     public async Task AListMovedFromAnotherEntityFailsTheFlush()
     {
@@ -33,16 +29,12 @@ public sealed class ManyToManySessionTests
 
         other.Replace([]);
         session.Add(other);
+        session.Flush();
         article.Replace(other.Labels);
 
         await Assert.That(session.IsDirty()).IsTrue();
-
-        await Assert
-            .That(() => session.Flush())
-            .Throws<NotSupportedException>()
-            .WithMessageContaining(Refusal);
-
-        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+        await Assert.That(() => session.Flush()).Throws<InvalidOperationException>();
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(1);
     }
 
     [Test]
@@ -54,10 +46,7 @@ public sealed class ManyToManySessionTests
 
         article.Replace(session.Get<Article, int>(1)!.Labels);
 
-        await Assert
-            .That(() => session.Add(article))
-            .Throws<NotSupportedException>()
-            .WithMessageContaining(Refusal);
+        await Assert.That(() => session.Add(article)).Throws<InvalidOperationException>();
     }
 
     [Test]
@@ -68,44 +57,6 @@ public sealed class ManyToManySessionTests
         session.Delete(session.Get<Article, int>(1)!);
 
         await Assert.That(session.IsDirty()).IsTrue();
-    }
-
-    [Test]
-    public async Task AddingAnEntityLoadedElsewhereThrows()
-    {
-        using var first = Open(out _);
-        using var second = Open(out var driver);
-
-        var article = first.Get<Article, int>(1)!;
-
-        first.Evict(article);
-
-        await Assert
-            .That(() => second.Add(article))
-            .Throws<NotSupportedException>()
-            .WithMessageContaining(Refusal);
-
-        second.Flush();
-
-        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
-    }
-
-    [Test]
-    public async Task ARefusedAddLeavesTheDeleteOfAnUnseenEntityPending()
-    {
-        using var session = Open(out var driver);
-        var label = new Label(3);
-
-        label.Replace([new Article(2)]);
-        session.Delete(label);
-
-        await Assert.That(() => session.Add(label)).Throws<NotSupportedException>();
-
-        session.Flush();
-
-        await Assert.That(driver.NonQueryCalls).IsEqualTo(1);
-        await Assert.That(driver.Events).DoesNotContain("insert");
-        await Assert.That(session.IsDirty()).IsFalse();
     }
 
     [Test]
@@ -125,40 +76,7 @@ public sealed class ManyToManySessionTests
     }
 
     [Test]
-    public async Task AReplacedCollectionFailsTheFlushAndIsDirty()
-    {
-        using var session = Open(out var driver);
-
-        var article = session.Get<Article, int>(1)!;
-
-        article.Replace([new Label(2)]);
-
-        await Assert
-            .That(() => session.Flush())
-            .Throws<NotSupportedException>()
-            .WithMessageContaining(Refusal);
-
-        await Assert.That(session.IsDirty()).IsTrue();
-        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
-    }
-
-    [Test]
-    public async Task MembersAddedToAReplacedCollectionAnswerDirtyWithoutRefusing()
-    {
-        using var session = Open(out var driver);
-
-        var article = session.Get<Article, int>(1)!;
-
-        article.Replace([]);
-        article.Labels.Add(new Label(2));
-
-        await Assert.That(session.IsDirty()).IsTrue();
-        await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
-        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
-    }
-
-    [Test]
-    public async Task ACollectionReplacedByNullAnswersDirtyAndFailsTheFlush()
+    public async Task ACollectionReplacedByNullDeletesEveryLink()
     {
         using var session = Open(out var driver);
 
@@ -167,49 +85,16 @@ public sealed class ManyToManySessionTests
         article.Replace(null!);
 
         await Assert.That(session.IsDirty()).IsTrue();
-        await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
-        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
-    }
 
-    [Test]
-    public async Task TheDirtyCheckDoesNotRefuseTheDeleteOfAnOwningSide()
-    {
-        var inspection = new CollectionWriteInspection(new InspectionMembers());
-        var article = new Article(5);
+        session.Flush();
 
-        var visit = new CollectionCascade(
-            inspection,
-            article,
-            CascadeMode.Removed,
-            new InspectionLoaders(new InspectionLoader(Cascade.None, new InspectionOwnerKey()))
-        );
-
-        ManyToManyAttachment.EnsureUnchanged(
-            article.Labels,
-            in visit,
-            article,
-            0,
-            "_labels",
-            owning: true
-        );
-
-        await Assert.That(inspection.HasWrites).IsTrue();
-    }
-
-    [Test]
-    public async Task AMemberRefusedByTheSessionListLeavesTheSessionClean()
-    {
-        using var session = Open(out _);
-
-        var article = session.Get<Article, int>(1)!;
-
-        await Assert.That(() => article.Labels.Add(new Label(2))).Throws<NotSupportedException>();
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(1);
+        await Assert.That(article.Labels).IsEmpty();
         await Assert.That(session.IsDirty()).IsFalse();
-        await Assert.That(LazyCollections.IsInitialized(article.Labels)).IsFalse();
     }
 
     [Test]
-    public async Task AReplacedCollectionOfTheInverseSideAnswersDirtyAndFailsTheFlush()
+    public async Task AReplacedCollectionOfTheInverseSideWritesNothing()
     {
         using var session = Open(out var driver);
 
@@ -217,71 +102,9 @@ public sealed class ManyToManySessionTests
 
         label.Replace([new Article(2)]);
 
-        await Assert.That(session.IsDirty()).IsTrue();
-        await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
-        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
-    }
+        await Assert.That(session.IsDirty()).IsFalse();
 
-    [Test]
-    public async Task AddingAnEntityWithMembersThrowsAndKeepsItsList()
-    {
-        using var session = Open(out _);
-        var article = new Article(5);
-
-        article.Replace([new Label(2)]);
-
-        await Assert
-            .That(() => session.Add(article))
-            .Throws<NotSupportedException>()
-            .WithMessageContaining(Refusal);
-
-        await Assert.That(article.Labels.Count).IsEqualTo(1);
-    }
-
-    [Test]
-    public async Task AnEntityAddedWithoutMembersIsSavedAndItsCollectionRefusesChanges()
-    {
-        using var session = Open(out var driver);
-        var article = new Article(5);
-
-        article.Replace([]);
-        session.Add(article);
         session.Flush();
-
-        await Assert.That(driver.NonQueryCalls).IsEqualTo(1);
-        await Assert.That(() => article.Labels.Add(new Label(2))).Throws<NotSupportedException>();
-    }
-
-    [Test]
-    public async Task DeletingAnOwningSideFailsTheFlush()
-    {
-        using var session = Open(out var driver);
-
-        session.Delete(session.Get<Article, int>(1)!);
-
-        await Assert.That(session.IsDirty()).IsTrue();
-
-        await Assert
-            .That(() => session.Flush())
-            .Throws<NotSupportedException>()
-            .WithMessageContaining("cannot be deleted");
-
-        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
-    }
-
-    [Test]
-    public async Task DeletingAnOwningSideTheSessionNeverSawFailsTheFlush()
-    {
-        using var session = Open(out var driver);
-
-        session.Delete(new Article(9));
-
-        await Assert.That(session.IsDirty()).IsTrue();
-
-        await Assert
-            .That(() => session.Flush())
-            .Throws<NotSupportedException>()
-            .WithMessageContaining("cannot be deleted");
 
         await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
     }
@@ -340,10 +163,6 @@ public sealed class ManyToManySessionTests
     }
 
     [Test]
-    public async Task DetachingElementBagsDecidesNoJoinRow() =>
-        await Assert.That(ElementBagDetacher.Instance.DecidesWrites).IsFalse();
-
-    [Test]
     public async Task AReplacedCollectionOfAReadOnlyEntityFailsTheFlushAndIsDirty()
     {
         using var session = Open(out var driver);
@@ -354,7 +173,7 @@ public sealed class ManyToManySessionTests
         article.Replace([new Label(2)]);
 
         await Assert.That(session.IsDirty()).IsTrue();
-        await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
+        await Assert.That(() => session.Flush()).Throws<InvalidOperationException>();
         await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
     }
 

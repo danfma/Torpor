@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Joins;
 
 namespace Torpor.Tests.Sessions.Fakes;
 
@@ -154,4 +155,6 @@ internal sealed class InspectionMembers
 
         return true;
     }
+
+    public JoinWriteSource Joins => throw new NotSupportedException();
 }

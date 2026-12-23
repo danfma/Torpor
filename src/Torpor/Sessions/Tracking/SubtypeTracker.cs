@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Joins;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Writes;
 using Torpor.Sql;
@@ -108,6 +109,8 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
         _root.AcceptIncrement(index, outcome);
 
     public override bool Delete(TSub entity) => _root.Delete(entity);
+
+    public override void BindKey(TId id, ParameterSink sink) => _root.BindKey(id, sink);
 
     public override void CascadeForgotten(TSub entity, CollectionCascadePass pass) =>
         _root.CascadeForgotten(entity, pass);

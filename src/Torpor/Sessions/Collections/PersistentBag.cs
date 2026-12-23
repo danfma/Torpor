@@ -20,7 +20,7 @@ namespace Torpor.Sessions.Collections;
 /// <remarks>Not thread-safe, like the session that loads it.</remarks>
 /// <typeparam name="T">The member entity.</typeparam>
 [EditorBrowsable(EditorBrowsableState.Never)]
-internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueuedRowBag<T>
+internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection, IQueuedRowBag<T>
     where T : class
 {
     private readonly object _owner;
@@ -153,7 +153,8 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
         (_queued ??= new QueuedItems()).AddEntry(item, withRow, postBaseline: true);
         _modified = true;
 
-        if (withRow)
+        // An owning many-to-many drops the link of a new target that is evicted, so it is found too.
+        if (withRow || _loader.WritesJoin)
         {
             _loader.TrackQueuedWithRow(this);
         }
@@ -262,13 +263,18 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
 
         _detached = true;
         UntrackQueuedWithRow();
+        _loader.CreatedJoin?.Forget(this);
     }
 
-    void IQueuedRowBag.DetachFromRegistry() => _detached = true;
+    void IQueuedRowBag.DetachFromRegistry()
+    {
+        _detached = true;
+        _loader.CreatedJoin?.Forget(this);
+    }
 
     private void UntrackQueuedWithRow()
     {
-        if (_queued is { HasAnyWithRow: true })
+        if (_queued is { HasAnyWithRow: true } || _loader.WritesJoin)
         {
             _loader.UntrackQueuedWithRow(this);
         }
@@ -299,7 +305,11 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
         // With Persist, only unwritten additions from a read-only promotion stay queued.
         // Without Persist, untracked additions stay queued until load, while tracked and deleted
         // rows belong to the database query.
-        if ((_loader.Cascade & Cascade.Persist) != 0)
+        if (_loader.Join is { } join)
+        {
+            KeepUnlinkedQueued(join);
+        }
+        else if ((_loader.Cascade & Cascade.Persist) != 0)
         {
             _queued =
                 _items is null && unwritten is not null
@@ -360,6 +370,13 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
 
         _modified = false;
 
+        if (_loader.Join is { } owning)
+        {
+            owning.Rebaselined(this);
+
+            return;
+        }
+
         if (_items is null && _queued is { } queued)
         {
             if (queued.MarkBaseline(_loader))
@@ -395,7 +412,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     /// <param name="member">A member the bag holds.</param>
     /// <returns><see langword="true"/> if the member is unwritten.</returns>
     internal bool IsUnwritten(T member) =>
-        _unwrittenCount > 0 && HoldsInstance(Unwritten(), member);
+        _loader.CreatedJoin is { } join
+            ? join.IsUnwritten(this, member)
+            : _unwrittenCount > 0 && HoldsInstance(Unwritten(), member);
 
     /// <summary>
     /// Removes every pre-eviction occurrence of <paramref name="member"/> marked as having a row
@@ -406,6 +425,13 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     void IQueuedRowBag.RemoveEvictedWithRow(object member)
     {
         var row = (T)member;
+
+        if (_loader.Join is { } join)
+        {
+            RemoveEvictedLink(join, row);
+
+            return;
+        }
 
         if (
             _detached
@@ -639,6 +665,8 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     /// </summary>
     private void Fill(List<T> rows)
     {
+        // Before anything changes: it refuses a load that would hide a link still to be written.
+        _loader.Join?.Filling(this, rows);
         _loader.LinkLoaded(rows, _owner);
 
         // The unwritten members queued before the load stay unwritten, unless the rows hold them now:
@@ -660,7 +688,14 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
 
             foreach (var added in queued)
             {
-                if (!ContainsInstance(rows, added))
+                // A link is its target's identifier: the row may be another instance of it.
+                if (
+                    !(
+                        _loader.Join is { } join
+                            ? join.Holds(rows, added)
+                            : ContainsInstance(rows, added)
+                    )
+                )
                 {
                     rows.Add(added);
                 }
@@ -1154,6 +1189,52 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
                 _items.RemoveRange(kept, removed);
                 _flags.RemoveRange(kept, removed);
             }
+        }
+
+        /// <summary>Removes every occurrence of a member, telling what the removed ones were.</summary>
+        public bool Remove(T member, out bool hadRow, out bool postBaseline)
+        {
+            var removed = false;
+
+            hadRow = false;
+            postBaseline = false;
+
+            for (var index = _items.Count - 1; index >= 0; index--)
+            {
+                if (!ReferenceEquals(_items[index], member))
+                {
+                    continue;
+                }
+
+                hadRow |= (_flags[index] & QueuedEntryFlags.WithRow) != 0;
+                postBaseline |= (_flags[index] & QueuedEntryFlags.PostBaseline) != 0;
+                _items.RemoveAt(index);
+                _flags.RemoveAt(index);
+                removed = true;
+            }
+
+            return removed;
+        }
+
+        /// <summary>Keeps only the members a predicate holds for, as entries of the baseline.</summary>
+        public void KeepOnly<TState>(TState state, Func<TState, T, bool> keeps)
+        {
+            var kept = 0;
+
+            for (var index = 0; index < _items.Count; index++)
+            {
+                var member = _items[index];
+
+                if (keeps(state, member))
+                {
+                    _items[kept] = member;
+                    _flags[kept] = QueuedEntryFlags.None;
+                    kept++;
+                }
+            }
+
+            _items.RemoveRange(kept, _items.Count - kept);
+            _flags.RemoveRange(kept, _flags.Count - kept);
         }
 
         public bool RemoveWithRow(T member)

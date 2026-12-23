@@ -67,7 +67,7 @@ internal class SessionCollectionLoader<TChild> : CollectionLoader<TChild>, IBatc
         int join,
         ICollectionOwners? owners
     )
-        : base(ownerType, edge.Collection, edge.Cascade, edge.OptimisticLock, readOnly: true)
+        : base(ownerType, edge.Collection, edge.Cascade, edge.OptimisticLock)
     {
         _source = source;
         _select = support.Selects[slot];

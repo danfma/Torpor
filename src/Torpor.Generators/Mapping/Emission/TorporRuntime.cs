@@ -97,9 +97,6 @@ internal static class TorporRuntime
     public const string ManyToManyAssociation =
         "global::Torpor.Sessions.Associations.ManyToManyAssociation";
 
-    public const string ManyToManyAttachment =
-        "global::Torpor.Sessions.Collections.ManyToManyAttachment";
-
     public const string Cascade = "global::Torpor.Mapping.Cascade";
 
     public const string EntityOrigin = "global::Torpor.Sessions.EntityOrigin";

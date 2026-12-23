@@ -14,10 +14,6 @@ internal sealed class ElementBagDetacher : ICollectionVisitor
 
     private ElementBagDetacher() { }
 
-    public bool DecidesWrites => false;
-
-    public bool Detaches => false;
-
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
         int index,
@@ -27,6 +23,13 @@ internal sealed class ElementBagDetacher : ICollectionVisitor
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId> { }
+
+    public void VisitManyToMany<TTarget>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TTarget> field
+    )
+        where TTarget : class { }
 
     public void VisitElement<TElement, TOwnerId>(
         in CollectionCascade visit,

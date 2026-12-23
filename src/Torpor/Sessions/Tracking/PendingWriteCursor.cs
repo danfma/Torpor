@@ -57,6 +57,21 @@ internal struct PendingWriteCursor : IPendingWrites
         {
             var kind = FlushOrder.KindAt(_step);
 
+            // The join writes are flat lists of the session, not entries of its trackers.
+            if (IsJoin(kind))
+            {
+                if (_order.Joins?.NextWrite(kind, _nextEntry) is { Exists: true } join)
+                {
+                    _nextEntry = join.Index + 1;
+
+                    return join;
+                }
+
+                _nextEntry = 0;
+
+                continue;
+            }
+
             for (; _position < _order.Count; _position++)
             {
                 var write = _order.TrackerAt(kind, _position).NextWrite(kind, _nextEntry);
@@ -98,6 +113,21 @@ internal struct PendingWriteCursor : IPendingWrites
         {
             var kind = FlushOrder.KindAt(step);
 
+            if (IsJoin(kind))
+            {
+                if (
+                    (!checkedOnly || kind.ChecksRows())
+                    && _order.Joins?.HasWrite(kind, start) == true
+                )
+                {
+                    return true;
+                }
+
+                start = 0;
+
+                continue;
+            }
+
             for (; position < _order.Count; position++)
             {
                 var tracker = _order.TrackerAt(kind, position);
@@ -116,4 +146,7 @@ internal struct PendingWriteCursor : IPendingWrites
 
         return false;
     }
+
+    private static bool IsJoin(WriteKind kind) =>
+        kind is WriteKind.JoinDeleteByOwner or WriteKind.JoinDelete or WriteKind.JoinInsert;
 }

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Joins;
 using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Loading;
@@ -32,6 +33,10 @@ internal interface ICollectionSource : ICollectionFetchSource
         where TChild : class;
 
     /// <summary>Throws what a load would throw first: a session that cannot be used, or a statement that is reading.</summary>
+    /// <summary>Creates the join rows of an owning many-to-many edge that targets <typeparamref name="TChild"/>.</summary>
+    OwningJoin<TChild> CreateJoin<TChild>()
+        where TChild : class;
+
     void ThrowIfCannotLoad();
 
     /// <summary>

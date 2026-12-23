@@ -1,6 +1,7 @@
 using System;
 using Torpor.Conversion;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Joins;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 
@@ -148,6 +149,8 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
 
+    JoinWriteSource ICascadeTrackers.Joins => _flushOrder.Joins ??= new JoinWriteSource();
+
     /// <summary>
     /// Starts walking the pending writes of a flush whose cascade pass has run. It must run after the
     /// pass in every flush: whether a guard is due is what the pass recorded (ADR-0024).
@@ -289,6 +292,8 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     public void ResetElementWrites()
     {
+        _flushOrder.Joins?.Clear();
+
         for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
         {
             _flushOrder.CollectionOwnerAt(position).ResetElementWrites();
@@ -297,6 +302,8 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     public void AcceptElementWrites()
     {
+        _flushOrder.Joins?.Clear();
+
         for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
         {
             _flushOrder.CollectionOwnerAt(position).AcceptElementWrites();
@@ -305,6 +312,8 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     public void RejectElementWrites()
     {
+        _flushOrder.Joins?.Clear();
+
         for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
         {
             _flushOrder.CollectionOwnerAt(position).RejectElementWrites();

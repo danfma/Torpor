@@ -24,7 +24,7 @@ public sealed class ElementCollectionWriteTests
     {
         var order = new Torpor.Sessions.Tracking.FlushOrder();
 
-        await Assert.That(Torpor.Sessions.Tracking.FlushOrder.KindCount).IsEqualTo(6);
+        await Assert.That(Torpor.Sessions.Tracking.FlushOrder.KindCount).IsEqualTo(9);
         await Assert
             .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(0))
             .IsEqualTo(WriteKind.VersionOnly);
@@ -35,13 +35,13 @@ public sealed class ElementCollectionWriteTests
             .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(2))
             .IsEqualTo(WriteKind.Update);
         await Assert
-            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(3))
+            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(6))
             .IsEqualTo(WriteKind.ElementDelete);
         await Assert
-            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(4))
+            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(7))
             .IsEqualTo(WriteKind.ElementInsert);
         await Assert
-            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(5))
+            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(8))
             .IsEqualTo(WriteKind.Delete);
         await Assert
             .That(

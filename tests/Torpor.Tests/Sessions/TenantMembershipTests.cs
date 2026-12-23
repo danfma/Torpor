@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Joins;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Tracking;
 using Torpor.Tests.Sessions.Fakes;
@@ -207,6 +208,8 @@ public sealed class TenantMembershipTests
 
         public IOwnerLinks<TChild>? ExistingOwnerLinksOf<TChild>()
             where TChild : class => null;
+
+        public JoinWriteSource Joins => throw new NotSupportedException();
     }
 
     private sealed class GlobalMembers : ICascadeTrackers, ICascadeMembers<object>
@@ -261,6 +264,8 @@ public sealed class TenantMembershipTests
 
         public void CascadeForgotten(object entity, CollectionCascadePass pass) =>
             throw new InvalidOperationException("Unexpected forgotten cascade.");
+
+        public JoinWriteSource Joins => throw new NotSupportedException();
     }
 
     private sealed class FixedLoaders(CollectionLoader<object> loader) : ICollectionLoaders
@@ -271,6 +276,9 @@ public sealed class TenantMembershipTests
         public bool Holds(int index, object loader) => false;
 
         public bool HoldsManyToMany(int index, object loader) => false;
+
+        public CollectionLoader<TTarget> ManyToMany<TTarget>(int index)
+            where TTarget : class => throw new NotSupportedException();
     }
 
     private sealed class Loaders(Cascade cascade) : ICollectionLoaders
@@ -281,6 +289,9 @@ public sealed class TenantMembershipTests
         public bool Holds(int index, object loader) => false;
 
         public bool HoldsManyToMany(int index, object loader) => false;
+
+        public CollectionLoader<TTarget> ManyToMany<TTarget>(int index)
+            where TTarget : class => throw new NotSupportedException();
     }
 
     private sealed class UnreadLoader<TChild>(Cascade cascade)

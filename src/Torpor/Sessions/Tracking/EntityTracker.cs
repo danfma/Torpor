@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Joins;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
@@ -328,6 +329,9 @@ internal abstract partial class EntityTracker<TEntity>
     /// <param name="pass">The write pass that cancels the forgotten entity's children.</param>
     public abstract void CascadeForgotten(TEntity entity, CollectionCascadePass pass);
 
+    /// <summary>Creates the join rows of an edge that targets this entity, closed over its identifier (ADR-0035).</summary>
+    public abstract OwningJoin<TEntity> CreateJoin();
+
     /// <summary>
     /// Tells whether this instance is tracked, by reference, and not marked for deletion (ADR-0031,
     /// Decision 4); found by a scan when its identifier was altered in memory.
@@ -583,6 +587,11 @@ internal abstract class EntityTracker<TEntity, TId>
     /// <returns>Its mapped identifier.</returns>
     public abstract TId IdOf(TEntity entity);
 
+    /// <summary>Binds an identifier of the entity, as its key columns take it.</summary>
+    public abstract void BindKey(TId id, ParameterSink sink);
+
+    public override OwningJoin<TEntity> CreateJoin() => new OwningJoin<TEntity, TId>(IdOf, BindKey);
+
     /// <summary>Writes the statement and key parameters that load one row into a command.</summary>
     /// <param name="id">The identifier.</param>
     /// <param name="command">A new command with no parameters.</param>
@@ -659,7 +668,7 @@ internal abstract class EntityTracker<TEntity, TId>
 internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
     : EntityTracker<TEntity, TId>,
         ICollectionOwners,
-        IElementWriteHost
+        ICollectionWriteHost
     where TEntity : class
     where TId : notnull, IEquatable<TId>
     where TSnapshot : struct
@@ -1205,6 +1214,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         }
     }
 
+    public override void BindKey(TId id, ParameterSink sink) => TPersistence.BindId(id, sink);
+
     public override void CascadeForgotten(TEntity entity, CollectionCascadePass pass)
     {
         if (_hasCollections)
@@ -1689,7 +1700,15 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             VerifyOwnershipThrough(index + 1);
             TPersistence.CascadeCollections(
                 entity,
-                new CollectionCascade(pass, entity, mode, _loaders, index, _loaders.ElementWrites)
+                new CollectionCascade(
+                    pass,
+                    entity,
+                    mode,
+                    _loaders,
+                    index,
+                    _loaders.ElementWrites,
+                    this
+                )
             );
         }
     }
@@ -1700,29 +1719,30 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     public override void RejectElementWrites() => _loaders.ElementWrites?.RejectWrites();
 
-    EntityAssociations IElementWriteHost.Associations => TPersistence.Associations;
+    EntityAssociations ICollectionWriteHost.Associations => TPersistence.Associations;
 
-    EntityStatements IElementWriteHost.Statements => _statements;
+    EntityStatements ICollectionWriteHost.Statements => _statements;
 
-    ICollectionOwnerKey IElementWriteHost.OwnerKey => _loaders.ElementOwnerKey!;
+    ICollectionOwnerKey ICollectionWriteHost.OwnerKey => _loaders.OwnerKey!;
 
-    bool IElementWriteHost.IsRemovedAt(int entryIndex) => IsRemoved(_entries.StateAt(entryIndex));
+    bool ICollectionWriteHost.IsRemovedAt(int entryIndex) =>
+        IsRemoved(_entries.StateAt(entryIndex));
 
-    bool IElementWriteHost.IsReadOnlyAt(int entryIndex) => ReadOnlyAt(entryIndex);
+    bool ICollectionWriteHost.IsReadOnlyAt(int entryIndex) => ReadOnlyAt(entryIndex);
 
-    void IElementWriteHost.ThrowIfIdentifierAltered(int entryIndex) =>
+    void ICollectionWriteHost.ThrowIfIdentifierAltered(int entryIndex) =>
         ThrowIfIdentifierAltered(entryIndex);
 
-    void IElementWriteHost.EnsureOwnership(int entryIndex) =>
+    void ICollectionWriteHost.EnsureOwnership(int entryIndex) =>
         _ownership.Ensure(
             _entries.EntityAt(entryIndex),
             TenantAssignment.Verify,
             TenantOperations.WriteBinding
         );
 
-    void IElementWriteHost.BindTenant(ParameterSink sink) => _ownership.Bind(sink);
+    void ICollectionWriteHost.BindTenant(ParameterSink sink) => _ownership.Bind(sink);
 
-    object IElementWriteHost.EntityAt(int entryIndex) => _entries.EntityAt(entryIndex);
+    object ICollectionWriteHost.EntityAt(int entryIndex) => _entries.EntityAt(entryIndex);
 
     public override bool MarkVersionDue(object owner)
     {
