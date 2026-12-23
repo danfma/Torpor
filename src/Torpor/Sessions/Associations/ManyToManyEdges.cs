@@ -163,15 +163,26 @@ internal static class ManyToManyEdges
             return null;
         }
 
+        return OwningSideOf(owner, edge, target) is { } owning
+            ? TenantColumnOf(owning, target)
+            : null;
+    }
+
+    private static ManyToManyEdge? OwningSideOf(
+        EntityModel owner,
+        ManyToManyEdge inverse,
+        EntityModel target
+    )
+    {
         foreach (var owning in target.Associations.ManyToMany)
         {
             if (
                 !owning.IsInverse
-                && owning.Collection == edge.InverseField
+                && owning.Collection == inverse.InverseField
                 && owning.Target == owner.EntityType
             )
             {
-                return TenantColumnOf(owning, target);
+                return owning;
             }
         }
 
@@ -202,39 +213,28 @@ internal static class ManyToManyEdges
 
     private static void VerifyInverse(EntityModel owner, ManyToManyEdge edge, EntityModel target)
     {
-        foreach (var owning in target.Associations.ManyToMany)
+        if (OwningSideOf(owner, edge, target) is not { } owning)
         {
-            if (
-                owning.IsInverse
-                || owning.Collection != edge.InverseField
-                || owning.Target != owner.EntityType
-            )
-            {
-                continue;
-            }
-
-            if (
-                owning.JoinTable != edge.JoinTable
-                || !owning.OwnerKey.Equals(edge.TargetKey)
-                || !owning.TargetKey.Equals(edge.OwnerKey)
-                || (edge.TenantColumn is { } declared && declared != TenantColumnOf(owning, target))
-            )
-            {
-                throw Fail(
-                    owner,
-                    edge,
-                    $"its join table, key columns or tenant column differ from those of '{edge.InverseField}' of '{target.EntityName}'"
-                );
-            }
-
-            return;
+            throw Fail(
+                owner,
+                edge,
+                $"'{target.EntityName}' has no owning many-to-many collection '{edge.InverseField}' of '{owner.EntityName}'"
+            );
         }
 
-        throw Fail(
-            owner,
-            edge,
-            $"'{target.EntityName}' has no owning many-to-many collection '{edge.InverseField}' of '{owner.EntityName}'"
-        );
+        if (
+            owning.JoinTable != edge.JoinTable
+            || !owning.OwnerKey.Equals(edge.TargetKey)
+            || !owning.TargetKey.Equals(edge.OwnerKey)
+            || (edge.TenantColumn is { } declared && declared != TenantColumnOf(owning, target))
+        )
+        {
+            throw Fail(
+                owner,
+                edge,
+                $"its join table, key columns or tenant column differ from those of '{edge.InverseField}' of '{target.EntityName}'"
+            );
+        }
     }
 
     /// <summary>The message without the parameter name .NET appends, which means nothing to a mapping.</summary>

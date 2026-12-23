@@ -102,10 +102,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
         get => Loaded()[index];
         set
         {
-            var items = Loaded();
-
-            _loader.ThrowIfReadOnly(_owner);
-
+            var items = Writable();
             var replaced = items[index];
 
             items[index] = value;
@@ -134,7 +131,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     /// </summary>
     /// <param name="item">The member.</param>
     /// <exception cref="LazyInitializationException">The bag is uninitialized and its session is disposed or stateless.</exception>
-    /// <exception cref="NotSupportedException">The bag is loaded and read-only (for example, fetched by a stateless session).</exception>
+    /// <exception cref="NotSupportedException">The bag is read-only (for example, fetched by a stateless session).</exception>
     public void Add(T item)
     {
         if (_items is { } items)
@@ -165,9 +162,8 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     /// <inheritdoc />
     public void Insert(int index, T item)
     {
-        var items = Loaded();
+        var items = Writable();
 
-        _loader.ThrowIfReadOnly(_owner);
         items.Insert(index, item);
         _modified = true;
     }
@@ -175,10 +171,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     /// <inheritdoc />
     public bool Remove(T item)
     {
-        var items = Loaded();
-
-        _loader.ThrowIfReadOnly(_owner);
-
+        var items = Writable();
         var index = items.IndexOf(item);
 
         if (index < 0)
@@ -199,10 +192,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     /// <inheritdoc />
     public void RemoveAt(int index)
     {
-        var items = Loaded();
-
-        _loader.ThrowIfReadOnly(_owner);
-
+        var items = Writable();
         var item = items[index];
 
         items.RemoveAt(index);
@@ -212,9 +202,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     /// <inheritdoc />
     public void Clear()
     {
-        var items = Loaded();
-
-        _loader.ThrowIfReadOnly(_owner);
+        var items = Writable();
 
         if (_unwrittenCount == 0)
         {
@@ -576,6 +564,22 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
         }
 
         return withoutRow?.ToArray();
+    }
+
+    // A read-only bag refuses a change before it loads: a refusal is no reason to send a select.
+    private IList<T> Writable()
+    {
+        if (_items is null)
+        {
+            ThrowIfCannotLoad();
+            _loader.ThrowIfReadOnly(_owner);
+        }
+
+        var items = Loaded();
+
+        _loader.ThrowIfReadOnly(_owner);
+
+        return items;
     }
 
     private IList<T> Loaded()

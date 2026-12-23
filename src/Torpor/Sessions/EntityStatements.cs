@@ -431,17 +431,17 @@ internal sealed class EntityStatements
     // row's owner back from the join table's aliased columns.
     private static KeyColumns[] ReadKeysOf(ReadOnlySpan<ChildSelection> collections)
     {
-        List<KeyColumns>? keys = null;
+        var keys = new List<KeyColumns>();
 
         foreach (var selection in collections)
         {
             if (selection.Join is { } join)
             {
-                (keys ??= []).Add(KeyColumns.Of([.. join.GroupColumns]));
+                keys.Add(KeyColumns.Of([.. join.GroupColumns]));
             }
         }
 
-        return keys is null ? [] : [.. keys];
+        return [.. keys];
     }
 
     private string[] RenderCollections(ReadOnlySpan<ChildSelection> collections, bool array)

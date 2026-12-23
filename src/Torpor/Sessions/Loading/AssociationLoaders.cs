@@ -101,39 +101,39 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
                 _associations.ManyToMany.Length
             );
 
-    private StatelessCollectionLoader<TChild> StatelessCollectionIn<TChild>(int index)
+    private StatelessCollectionLoader<TChild> StatelessCollectionIn<TChild>(int slot)
         where TChild : class
     {
-        if ((uint)index >= (uint)_collections.Length || _support is not { } support)
+        if ((uint)slot >= (uint)_collections.Length || _support is not { } support)
         {
-            throw NoStatelessCollection(index);
+            throw NoStatelessCollection(slot);
         }
 
-        return _collections[index] switch
+        return _collections[slot] switch
         {
-            null => CreateStatelessCollection<TChild>(support, index),
+            null => CreateStatelessCollection<TChild>(support, slot),
             StatelessCollectionLoader<TChild> loader => loader,
-            var other => throw WrongCollectionType<TChild>(index, other),
+            var other => throw WrongCollectionType<TChild>(slot, other),
         };
     }
 
-    private SessionCollectionLoader<TChild> CollectionOf<TChild>(int index)
+    private SessionCollectionLoader<TChild> CollectionOf<TChild>(int slot)
         where TChild : class
     {
         if (
             _session is not { } session
             || _support is not { } support
-            || (uint)index >= (uint)_collections.Length
+            || (uint)slot >= (uint)_collections.Length
         )
         {
-            throw NoCollection(index);
+            throw NoCollection(slot);
         }
 
-        return _collections[index] switch
+        return _collections[slot] switch
         {
-            null => CreateCollection<TChild>(session, support, index),
+            null => CreateCollection<TChild>(session, support, slot),
             SessionCollectionLoader<TChild> loader => loader,
-            var other => throw WrongCollectionType<TChild>(index, other),
+            var other => throw WrongCollectionType<TChild>(slot, other),
         };
     }
 
@@ -226,26 +226,26 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
 
     private StatelessCollectionLoader<TChild> CreateStatelessCollection<TChild>(
         CollectionSupport support,
-        int index
+        int slot
     )
         where TChild : class
     {
-        EnsureEdgeFor<TChild>(index);
+        EnsureEdgeFor<TChild>(slot);
 
-        var join = _associations.JoinIndexOf(index);
+        var join = _associations.JoinIndexOf(slot);
 
         var loader =
             join < 0
-                ? new StatelessCollectionLoader<TChild>(_owner, _associations, support, index)
+                ? new StatelessCollectionLoader<TChild>(_owner, _associations, support, slot)
                 : new StatelessJoinCollectionLoader<TChild>(
                     _owner,
                     _associations,
                     support,
-                    index,
+                    slot,
                     _associations.ManyToMany[join]
                 );
 
-        _collections[index] = loader;
+        _collections[slot] = loader;
 
         return loader;
     }
@@ -253,22 +253,22 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
     private SessionCollectionLoader<TChild> CreateCollection<TChild>(
         ICollectionSource session,
         CollectionSupport support,
-        int index
+        int slot
     )
         where TChild : class
     {
-        EnsureEdgeFor<TChild>(index);
+        EnsureEdgeFor<TChild>(slot);
 
-        var join = _associations.JoinIndexOf(index);
+        var join = _associations.JoinIndexOf(slot);
 
         var loader =
             join < 0
                 ? new SessionCollectionLoader<TChild>(
                     session,
                     _owner,
-                    _associations.OneToMany[index],
+                    _associations.OneToMany[slot],
                     support,
-                    index,
+                    slot,
                     _owners
                 )
                 : new SessionJoinCollectionLoader<TChild>(
@@ -276,27 +276,27 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
                     _owner,
                     _associations.ManyToMany[join],
                     support,
-                    index,
+                    slot,
                     join,
                     _owners
                 );
 
-        _collections[index] = loader;
+        _collections[slot] = loader;
 
         return loader;
     }
 
-    private void EnsureEdgeFor<TChild>(int index)
+    private void EnsureEdgeFor<TChild>(int slot)
         where TChild : class
     {
-        var join = _associations.JoinIndexOf(index);
+        var join = _associations.JoinIndexOf(slot);
 
         var child =
-            join < 0 ? _associations.OneToMany[index].Child : _associations.ManyToMany[join].Target;
+            join < 0 ? _associations.OneToMany[slot].Child : _associations.ManyToMany[join].Target;
 
         if (child != typeof(TChild))
         {
-            throw WrongCollectionType<TChild>(index, child);
+            throw WrongCollectionType<TChild>(slot, child);
         }
     }
 
@@ -319,11 +319,16 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
                 + $"it declares {_collections.Length}, or these loaders belong to no session."
         );
 
-    private InvalidOperationException WrongCollectionType<TChild>(int index, object existing) =>
-        new(
-            $"The collection at index {index} of entity '{_owner.FullName}' is declared for '{existing}', "
+    private InvalidOperationException WrongCollectionType<TChild>(int slot, object existing)
+    {
+        var join = _associations.JoinIndexOf(slot);
+        var (kind, index) = join < 0 ? ("collection", slot) : ("many-to-many collection", join);
+
+        return new InvalidOperationException(
+            $"The {kind} at index {index} of entity '{_owner.FullName}' is declared for '{existing}', "
                 + $"but '{typeof(TChild)}' was asked for: the persistence names a different child than the mapping."
         );
+    }
 
     /// <summary>Gets the loaders of an entity with no associations: asking one of them is an error.</summary>
     internal static AssociationLoaders None { get; } =

@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using Npgsql;
 using Torpor.Npgsql.Scenarios.Inheritance.Mapped;
+using Torpor.Npgsql.Scenarios.ManyToMany;
 using Torpor.Npgsql.Scenarios.SchemaCreation;
 using Torpor.Sessions;
 
@@ -17,7 +18,7 @@ namespace Torpor.Npgsql.IntegrationTests;
 public sealed class FlatScenarioMappingsTests
 {
     [Test]
-    public async Task TheyLeaveNoEntityOutButTheHierarchies()
+    public async Task TheyLeaveNoEntityOutButTheRefusedOnes()
     {
         await using var unreachable = NpgsqlDataSource.Create("Host=localhost");
         var registry = new MappingCatalog();
@@ -53,9 +54,24 @@ public sealed class FlatScenarioMappingsTests
             typeof(SmsRecipient),
         }.Select(type => type.FullName!);
 
+        // The script refuses a join table (ADR-0035), so the many-to-many fixtures are out too.
+        var manyToManyFixtures = new[]
+        {
+            typeof(M2mAccount),
+            typeof(M2mBook),
+            typeof(M2mCourse),
+            typeof(M2mMember),
+            typeof(M2mProject),
+            typeof(M2mRoute),
+            typeof(M2mShelf),
+            typeof(M2mStop),
+            typeof(M2mTag),
+        }.Select(type => type.FullName!);
+
         var missing = EntityNames(registry)
             .Except(EntityNames(flat))
             .Except(hierarchyFixtures)
+            .Except(manyToManyFixtures)
             .Where(name => !name.StartsWith(scriptScenarios, StringComparison.Ordinal))
             .Where(name =>
                 !refusal!.Message.Contains($"'{name}' is the root", StringComparison.Ordinal)

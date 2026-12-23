@@ -934,8 +934,9 @@ decided by the implementation, not confirmed:
   loaded throws too, where a writable bag queues the member: nothing would write it.
 - The list of an added entity is not wrapped in a bag: it stays the list that refuses every use,
   after the flush too. Another session loads the collection.
-- A detached entity that reaches another session with the bag of an earlier one gets a fresh,
-  unloaded bag. The old one was read-only, so nothing is lost.
+- A detached entity that reaches another session with the bag of an earlier one, or the session
+  that evicted it, gets a fresh, unloaded bag. The old one was read-only, so nothing is lost.
+- A change to a read-only list not yet loaded is refused without selecting it first.
 - A one-to-many and a many-to-many loader of an entity share one array, the many-to-many ones last.
   The many-to-many loaders, of a session and stateless, are subclasses, so that a one-to-many
   loader keeps its size.

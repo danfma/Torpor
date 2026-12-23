@@ -183,6 +183,7 @@ internal sealed class M2mAccountMapping : ClassMapping<M2mAccount>
         Table("m2m_accounts");
         Id<Guid>("_id").Column("id");
         TenantId(account => account.Tenant).Column("tenant_id");
+
         ManyToMany<M2mTag>("_tags")
             .Table("m2m_account_tags")
             .Key("account_id")
@@ -198,6 +199,7 @@ internal sealed class M2mProjectMapping : ClassMapping<M2mProject>
         Table("m2m_projects");
         Id<Guid>("_id").Column("id");
         TenantId(project => project.Tenant).Column("tenant_id");
+
         ManyToMany<M2mMember>("_members")
             .Table("m2m_project_members")
             .Key("project_id")

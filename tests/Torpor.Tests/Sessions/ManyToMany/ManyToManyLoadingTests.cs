@@ -73,15 +73,15 @@ public sealed class ManyToManyLoadingTests
         var labels = session.Get<Article, int>(1)!.Labels;
         var label = labels[0];
 
-        Action[] changes =
-        [
+        var changes = new Action[]
+        {
             () => labels.Add(new Label(9)),
             () => labels.Insert(0, new Label(9)),
             () => labels.Remove(label),
             () => labels.RemoveAt(0),
             () => labels.Clear(),
             () => labels[0] = new Label(9),
-        ];
+        };
 
         foreach (var change in changes)
         {
@@ -260,6 +260,54 @@ public sealed class ManyToManyLoadingTests
             .Throws<InvalidOperationException>();
 
         await Assert.That(failure!.Message).Contains("names a different child");
+
+        await Assert
+            .That(failure.Message)
+            .Contains("The many-to-many collection at index 0 of entity");
+    }
+
+    [Test]
+    public async Task AnUnloadedCollectionRefusesEveryChangeWithoutSelectingIt()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var labels = session.Get<Article, int>(1)!.Labels;
+        var selects = database.Selects.Count;
+
+        var changes = new Action[]
+        {
+            () => labels.Insert(0, new Label(9)),
+            () => labels.Remove(new Label(9)),
+            () => labels.RemoveAt(0),
+            () => labels.Clear(),
+            () => labels[0] = new Label(9),
+        };
+
+        foreach (var change in changes)
+        {
+            await Assert.That(change).Throws<NotSupportedException>();
+        }
+
+        await Assert.That(database.Selects.Count).IsEqualTo(selects);
+    }
+
+    [Test]
+    public async Task AnEvictedEntityTakenBackByTheSameSessionGetsAFreshLazyList()
+    {
+        var database = new JoinDatabase((1, 5));
+
+        using var session = database.Open();
+
+        var label = session.Get<Label, int>(5)!;
+        var evicted = label.Articles;
+
+        session.Evict(label);
+        session.Delete(label);
+
+        await Assert.That(label.Articles).IsNotSameReferenceAs(evicted);
+        await Assert.That(label.Articles.Single().Id).IsEqualTo(1);
     }
 
     [Test]

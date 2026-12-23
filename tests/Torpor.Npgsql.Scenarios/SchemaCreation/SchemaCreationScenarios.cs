@@ -297,7 +297,7 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    public async Task TheWholeRegistryIsRefusedForItsHierarchiesAlone()
+    public async Task TheWholeRegistryIsRefusedForHierarchiesAndJoinTablesAlone()
     {
         var refusal = await Assert
             .That(() => Factory(TorporMappings.AddTo).GenerateSchemaCreationScript())
@@ -305,7 +305,7 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
 
         var lines = refusal!.Message.Split('\n');
 
-        // The header and one line per hierarchy of the assembly.
+        // The header, then one line per hierarchy and per many-to-many of the assembly.
         await Assert.That(lines.Length).IsGreaterThan(1);
 
         await Assert
@@ -314,6 +314,7 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
                     .Skip(1)
                     .All(line =>
                         line.Contains("is the root of a class hierarchy", StringComparison.Ordinal)
+                        || line.Contains("is a many-to-many over", StringComparison.Ordinal)
                     )
             )
             .IsTrue();

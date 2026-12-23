@@ -77,7 +77,7 @@ public static class ManyToManyAttachment
                 if (
                     field is PersistentBag<T> bag
                     && ReferenceEquals(bag.Owner, entity)
-                    && !ReferenceEquals(bag.Loader, loader)
+                    && (bag.IsDetached || !ReferenceEquals(bag.Loader, loader))
                 )
                 {
                     field = new PersistentBag<T>(entity, loader, items: null, modified: false);

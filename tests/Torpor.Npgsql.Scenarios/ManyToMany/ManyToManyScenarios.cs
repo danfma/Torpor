@@ -172,7 +172,10 @@ public abstract partial class ManyToManyScenarios(ScenarioDatabase database)
         await using var session = CreateFactory(source.DataSource).OpenSession();
 
         var criteria = session.Query<M2mCourse>().Fetch(M2mCourseAssociations.Tags);
+        var start = log.Statements.Length;
         var all = api == SessionApi.Sync ? criteria.List() : await criteria.ListAsync();
+
+        await Assert.That(Statements(log, start)).IsEqualTo(2);
 
         var one = all.Single(c => c.Id == first);
         var two = all.Single(c => c.Id == second);

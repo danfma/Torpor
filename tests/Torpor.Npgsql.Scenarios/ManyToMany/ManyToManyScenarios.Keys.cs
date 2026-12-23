@@ -1,10 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Threading;
 using System.Threading.Tasks;
-using Npgsql;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Npgsql.Scenarios.Diagnostics;
 using Torpor.Sessions;
@@ -126,6 +123,17 @@ public abstract partial class ManyToManyScenarios
 
         await Assert.That(all.Count).IsEqualTo(2);
         await Assert.That(two.Members.Single()).IsSameReferenceAs(one.Members.Single());
+
+        // A fresh session, so both owners are unloaded and one array select reads them.
+        await using var fetching = CreateTenantFactory(source.DataSource)
+            .OpenSession(TenantIdentifier.From(tenant));
+
+        var fetch = fetching.Query<M2mProject>().Fetch(M2mProjectAssociations.Members);
+        var fetched = api == SessionApi.Sync ? fetch.List() : await fetch.ListAsync();
+
+        await Assert
+            .That(string.Join(',', fetched.SelectMany(p => p.Members).Select(m => m.Name)))
+            .IsEqualTo("ann,ann");
     }
 
     [Test]
