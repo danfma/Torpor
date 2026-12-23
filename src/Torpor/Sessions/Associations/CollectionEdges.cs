@@ -164,10 +164,11 @@ internal static class CollectionEdges
         return selections;
     }
 
-    // Two collections hold the same rows only when their members are rows of one entity, one member
-    // type includes the other and one owner can be of both declaring types. Types mapped apart are
-    // entities of their own, whatever their CLR inheritance. Within a table-per-hierarchy, sibling
-    // subtypes are told apart by their discriminator, as members and as owners (ADR-0034, §4.2).
+    // Two collections hold the same rows only when their members are rows of one table, one member
+    // type includes the other and one owner can be of both declaring types. That covers types mapped
+    // apart on one table, whatever entity each is; on tables of their own they share nothing. Within
+    // a table-per-hierarchy, sibling subtypes are told apart by their discriminator, as members and
+    // as owners (ADR-0034, §4.2).
     private static void RequireNewBackReference(
         List<BackReferenceClaim> backReferences,
         EntityModel owner,
@@ -179,7 +180,7 @@ internal static class CollectionEdges
         {
             if (
                 claim.Key.Equals(edge.ForeignKey)
-                && claim.Rows == child.EntityType
+                && claim.Table == child.Shape.Table
                 && Related(claim.Child, edge.Child)
                 && Related(claim.Declaring, edge.Field.EntityType)
             )
@@ -194,7 +195,7 @@ internal static class CollectionEdges
 
         backReferences.Add(
             new BackReferenceClaim(
-                child.EntityType,
+                child.Shape.Table,
                 edge.Child,
                 edge.Field.EntityType,
                 edge.ForeignKey,
@@ -366,7 +367,7 @@ internal static class CollectionEdges
         first.IsAssignableTo(second) || second.IsAssignableTo(first);
 
     private readonly record struct BackReferenceClaim(
-        Type Rows,
+        TableName Table,
         Type Child,
         Type Declaring,
         KeyColumns Key,
