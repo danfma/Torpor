@@ -9,7 +9,7 @@ namespace Torpor.Sessions.Queries.Criteria;
 /// <see cref="ISQLQuery.UniqueResult{T}"/> (ADR-0041, Decision 1).
 /// </summary>
 /// <typeparam name="TRow">What the row is read as.</typeparam>
-internal struct UniqueRow<TRow>(IRowSource<TRow> source) : IMaterializer<TRow?>
+internal struct UniqueCriteriaRow<TRow>(IRowSource<TRow> source) : IMaterializer<TRow?>
 {
     private TRow? _row;
     private bool _found;

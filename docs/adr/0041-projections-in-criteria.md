@@ -444,6 +444,7 @@ the owner**; each takes the narrower public API.
 - An initializer names settable or `init` properties only. A constructor parameter without a
   default is filled by position.
 - `new` of a mapped entity is TORP0292: `select o` reads entities.
+- A list of nullable rows with a `new` is TORP0078: a `new` always creates its row.
 - A `ValueTask<T>` of one value selects through `OrNull`, so that no row is told apart from a value
   type's default. It throws naming the method. A NULL in a column mapped NOT NULL reads there as
   no row.

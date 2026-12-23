@@ -94,7 +94,9 @@ internal sealed class QueryBinder(
 
         var selected =
             model.Selection is { } selects && !binding.IsStopped
-                ? new SelectionBinder(method, members, dto, binding).Bind(selects)
+                ? new SelectionBinder(method, members, dto, binding, selection.MappedRows).Bind(
+                    selects
+                )
                 : null;
 
         if (!binding.IsStopped)

@@ -212,7 +212,8 @@ public sealed class CriteriaProjectionListTests
         var query = list.SetResultTransformer(Transformers.AliasToBean<WidgetRow>());
         var exception = await Assert.That(() => query.List()).Throws<InvalidOperationException>();
 
-        await Assert.That(exception!.Message).Contains("'Name'");
+        await Assert.That(exception!.Message).Contains("Column 'name' is NULL");
+        await Assert.That(exception.Message).Contains("'Name'");
         await Assert.That(exception.Message).Contains("IsNotNull()");
     }
 
@@ -246,6 +247,45 @@ public sealed class CriteriaProjectionListTests
     }
 
     [Test]
+    public async Task AColumnAddedWithOrNullFillsANullableMemberOfItsType()
+    {
+        using var world = new ListWorld(false, [1, null]);
+
+        var list = Projections
+            .ProjectionList<TenantWidget>()
+            .Add(Projections.Property(Id).OrNull())
+            .Add(Projections.Property(Name).OrNull());
+
+        var rows = world
+            .Query()
+            .SetProjection(list)
+            .SetResultTransformer(Transformers.AliasToBean<LooseRow>())
+            .List();
+
+        await Assert.That(rows.Single()).IsEqualTo(new LooseRow(101, null));
+    }
+
+    [Test]
+    public async Task APreparationFailureOfAProjectionIsCarriedByTheTask()
+    {
+        using var world = new ListWorld(false, [1, "a"]);
+        var query = world.Query().SetProjection(Projections.Property(Name));
+        world.Binder.FailsBinding = true;
+
+        var tasks = new Task[]
+        {
+            query.ListAsync().AsTask(),
+            query.UniqueResultAsync().AsTask(),
+            query.CountAsync().AsTask(),
+        };
+
+        foreach (var task in tasks)
+        {
+            await Assert.That(() => task).Throws<InvalidOperationException>();
+        }
+    }
+
+    [Test]
     public async Task ALockedCriteriaRefusesAList()
     {
         using var world = new ListWorld(false);
@@ -276,7 +316,7 @@ public sealed class CriteriaProjectionListTests
             var factory = SessionFactory.Create(
                 new DatabaseProvider(
                     PostgreSqlDialect.Instance,
-                    new RecordingBinder(),
+                    Binder,
                     new ScriptedDataSource(driver)
                 )
                 {
@@ -290,6 +330,8 @@ public sealed class CriteriaProjectionListTests
             _session = stateless ? null : factory.OpenSession(tenant);
             _stateless = stateless ? factory.OpenStatelessSession(tenant) : null;
         }
+
+        public RecordingBinder Binder { get; } = new();
 
         public string Text { get; private set; } = "";
 

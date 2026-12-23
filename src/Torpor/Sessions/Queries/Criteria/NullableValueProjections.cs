@@ -26,7 +26,14 @@ public static class NullableValueProjections
             projection.MemberName,
             (reader, ordinal) => read(reader, ordinal),
             allowsNull: true,
-            projection.IsDistinct
+            projection.IsDistinct,
+            projection.Underlying
+                ?? new ProjectedColumn(
+                    projection.Ordinal,
+                    typeof(TValue),
+                    read,
+                    projection.MemberName
+                )
         );
     }
 }

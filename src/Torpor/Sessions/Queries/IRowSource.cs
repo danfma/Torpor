@@ -1,8 +1,8 @@
 using System.Data.Common;
 
-namespace Torpor.Sessions.Queries.Criteria;
+namespace Torpor.Sessions.Queries;
 
-/// <summary>How a projected criteria turns the current row of its own select into a value.</summary>
+/// <summary>How the current row of a select of known columns becomes a value.</summary>
 /// <typeparam name="TRow">What one row is read as.</typeparam>
 internal interface IRowSource<out TRow>
 {

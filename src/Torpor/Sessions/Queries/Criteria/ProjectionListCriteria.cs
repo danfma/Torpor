@@ -8,8 +8,7 @@ internal sealed class ProjectionListCriteria<TEntity>(
     ProjectingSession session,
     CriteriaDefinition<TEntity> definition,
     ProjectedStatements statements,
-    ProjectedColumn[] columns,
-    string[] aliases
+    ProjectedColumn[] columns
 ) : IProjectionListCriteria
     where TEntity : class
 {
@@ -24,7 +23,7 @@ internal sealed class ProjectionListCriteria<TEntity>(
             session,
             definition,
             statements,
-            transformer.CreateProjected(session.Catalog.Conversions, columns, aliases)
+            transformer.CreateProjected(session.Conversions, columns)
         );
     }
 }

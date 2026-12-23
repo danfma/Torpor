@@ -31,7 +31,7 @@ internal static class CriteriaResult
         CriteriaClauses clauses,
         string name,
         string modifiers,
-        string projection = ""
+        string projection
     )
     {
         var criteria =

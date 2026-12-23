@@ -70,7 +70,7 @@ public sealed class ProjectionList<TEntity>
 
         foreach (var item in _items)
         {
-            if (string.Equals(item.Alias, alias, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(item.Column.Alias, alias, StringComparison.OrdinalIgnoreCase))
             {
                 throw new ArgumentException(
                     $"The list has the alias '{alias}' already.",
@@ -79,12 +79,15 @@ public sealed class ProjectionList<TEntity>
             }
         }
 
-        var column = new ProjectedColumn(projection.Ordinal, typeof(TValue), projection.Read);
+        // A value column after OrNull keeps its own type and reader: the member says what NULL is.
+        var column = projection.Underlying is { } underlying
+            ? underlying with
+            {
+                Alias = alias,
+            }
+            : new ProjectedColumn(projection.Ordinal, typeof(TValue), projection.Read, alias);
 
-        return new(
-            [.. _items, new ProjectionListItem(projection.Shape, column, alias)],
-            IsDistinct
-        );
+        return new([.. _items, new ProjectionListItem(projection.Shape, column)], IsDistinct);
     }
 
     internal ProjectionList<TEntity> AsDistinct() => new(_items, isDistinct: true);

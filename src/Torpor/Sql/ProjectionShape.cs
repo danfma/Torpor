@@ -59,7 +59,7 @@ public sealed class ProjectionShape
     /// The same error for a column a criteria projects, which the application can filter.
     /// </summary>
     /// <param name="member">The member's position in the shape.</param>
-    /// <param name="column">The alias of the column that held the NULL.</param>
+    /// <param name="column">The result column that held the NULL, by its database name.</param>
     /// <returns>The exception to throw, naming the member, the projected type and the column.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The shape has no such member.</exception>
     public InvalidOperationException NullInProjectedMember(int member, string column)
@@ -68,7 +68,7 @@ public sealed class ProjectionShape
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(member, _members.Length);
 
         return new InvalidOperationException(
-            $"The column of '{column}' is NULL but member '{_members[member].Name}' of '{ResultName}' is not nullable. "
+            $"Column '{column}' is NULL but member '{_members[member].Name}' of '{ResultName}' is not nullable. "
                 + "Declare the member nullable, or filter the NULLs with IsNotNull()."
         );
     }

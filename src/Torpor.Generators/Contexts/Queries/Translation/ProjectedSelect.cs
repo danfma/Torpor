@@ -19,26 +19,27 @@ internal abstract record ProjectedSelect
     /// <param name="entity">The entity the query reads.</param>
     public abstract string Calls(ContextEntity entity);
 
-    protected static string Property(ContextEntity entity, string column) =>
-        $"{Projections}.Property({entity.ColumnsType}.{column})";
+    protected static string Property(ContextEntity entity, ContextColumn column) =>
+        $"{Projections}.Property({new CriteriaCalls(entity).Column(column)})";
 
     /// <summary>One column; <c>OrNull</c> where the method may give no value.</summary>
-    internal sealed record Value(string Column, bool OrNull, bool IsValueType) : ProjectedSelect
+    internal sealed record Value(ContextColumn Column, bool OrNull, bool IsValueType)
+        : ProjectedSelect
     {
-        public override string Calls(ContextEntity entity)
+        public override string Calls(ContextEntity entity) => $".SetProjection({Selected(entity)})";
+
+        private string Selected(ContextEntity entity)
         {
             var property = Property(entity, Column);
 
-            if (OrNull)
+            if (!OrNull)
             {
-                var owner = IsValueType
-                    ? "NullableValueProjections"
-                    : "NullableReferenceProjections";
-
-                property = $"{Criteria}{owner}.OrNull({property})";
+                return property;
             }
 
-            return $".SetProjection({property})";
+            var owner = IsValueType ? "NullableValueProjections" : "NullableReferenceProjections";
+
+            return $"{Criteria}{owner}.OrNull({property})";
         }
     }
 
@@ -57,7 +58,7 @@ internal abstract record ProjectedSelect
             );
 
             var transformer =
-                $"global::Torpor.Sessions.Queries.ResultTransformer<{Type.QualifiedName}>.Generated<{ProjectionNames.StructOf(Type)}>()";
+                $"{ContextNames.ResultTransformer}<{Type.QualifiedName}>.Generated<{ProjectionNames.StructOf(Type)}>()";
 
             return $".SetProjection({Projections}.ProjectionList<{entity.Type}>(){additions}).SetResultTransformer({transformer})";
         }
@@ -65,4 +66,4 @@ internal abstract record ProjectedSelect
 }
 
 /// <summary>A column of a <c>new</c> and the member it fills.</summary>
-internal sealed record SelectedColumn(string Column, string Member);
+internal sealed record SelectedColumn(ContextColumn Column, string Member);

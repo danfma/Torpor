@@ -29,7 +29,8 @@ internal static class SignatureQueryEmitter
                 []
             ),
             name,
-            modifiers
+            modifiers,
+            projection: ""
         );
     }
 }

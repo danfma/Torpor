@@ -19,9 +19,11 @@ public sealed class Projection<TEntity, TValue>
         string memberName,
         Func<DbDataReader, int, TValue> read,
         bool allowsNull,
-        bool isDistinct
+        bool isDistinct,
+        ProjectedColumn? underlying = null
     )
     {
+        Underlying = underlying;
         Shape = shape;
         Ordinal = ordinal;
         MemberName = memberName;
@@ -33,6 +35,12 @@ public sealed class Projection<TEntity, TValue>
     internal EntityShape Shape { get; }
 
     internal int Ordinal { get; }
+
+    /// <summary>
+    /// Gets the column before <c>OrNull</c> gave a value column a nullable type; null when
+    /// <typeparamref name="TValue"/> is the column's own type.
+    /// </summary>
+    internal ProjectedColumn? Underlying { get; }
 
     /// <summary>Gets the generated member that holds the column, the default alias.</summary>
     internal string MemberName { get; }

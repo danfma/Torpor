@@ -1,6 +1,5 @@
 using System;
 using Torpor.Conversion;
-using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sql;
 
 namespace Torpor.Sessions.Queries;
@@ -35,8 +34,7 @@ internal sealed class ProjectionTransformer<TResult, TProjection> : ResultTransf
 
     internal override IRowSource<TResult> CreateProjected(
         ValueConversions conversions,
-        ProjectedColumn[] columns,
-        string[] aliases
+        ProjectedColumn[] columns
     )
     {
         if (!TProjection.UsesColumnReaders)
@@ -48,6 +46,7 @@ internal sealed class ProjectionTransformer<TResult, TProjection> : ResultTransf
         }
 
         var shape = TProjection.Shape;
+        var aliases = Array.ConvertAll(columns, column => column.Alias);
         var map = ProjectionColumnResolver.Resolve(shape, aliases);
         var members = new ProjectionColumnReaders.Member[shape.MemberCount];
 
@@ -56,7 +55,7 @@ internal sealed class ProjectionTransformer<TResult, TProjection> : ResultTransf
             if (map.Has(member))
             {
                 var column = columns[map[member]];
-                members[member] = new(aliases[map[member]], column.ValueType, column.Read);
+                members[member] = new(column.Alias, column.ValueType, column.Read);
             }
         }
 

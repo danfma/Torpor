@@ -24,7 +24,8 @@ public static class NullableReferenceProjections
             projection.MemberName,
             projection.Read,
             allowsNull: true,
-            projection.IsDistinct
+            projection.IsDistinct,
+            projection.Underlying
         );
     }
 }

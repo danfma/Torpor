@@ -15,7 +15,7 @@ internal static class FetchRules
     public static IEnumerable<PipelineDiagnostic> RefusalsOf(
         QueryMethod method,
         ContextEntity read,
-        bool projects = false
+        bool projects
     )
     {
         foreach (var parameter in method.Parameters)

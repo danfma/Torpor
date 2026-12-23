@@ -172,6 +172,24 @@ public sealed class TextQuerySelectionTests
         "TORP0292",
         "Quantity"
     )]
+    [Arguments(
+        "new Order()",
+        "public partial ValueTask<IList<Order>> Find();",
+        "TORP0092",
+        "new Order()"
+    )]
+    [Arguments(
+        "new Customer { Name = o.Notes }",
+        "public partial ValueTask<IList<Customer>> Find();",
+        "TORP0292",
+        "Customer"
+    )]
+    [Arguments(
+        "new Customer { Name = o.Notes }",
+        "public partial ValueTask<IList<Customer?>> Find();",
+        "TORP0078",
+        ""
+    )]
     [Arguments("o.Priority", "public partial ValueTask<IList<int>?> Find();", "TORP0078", "")]
     [Arguments("o.Priority", "public partial ValueTask Find();", "TORP0078", "")]
     [Arguments(

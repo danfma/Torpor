@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Conversion;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
@@ -29,7 +30,7 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
     StatelessElementCollectionSource elementCollections,
     StatelessReaders readers,
     TenantIdentifier? tenant,
-    CompiledCatalog catalog
+    ValueConversions conversions
 )
     where TEntity : class
 {
@@ -72,7 +73,7 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
         return fetches;
     }
 
-    public ProjectingSession Projecting => new(origin, dialect, binder, reader, catalog);
+    public ProjectingSession Projecting => new(origin, dialect, binder, reader, conversions);
 
     public DbCommand Prepare(CriteriaDefinition<TEntity> definition, CriteriaCommandShape shape) =>
         CriteriaCommandBuilder.Prepare(origin, dialect, binder, reader, definition, shape);

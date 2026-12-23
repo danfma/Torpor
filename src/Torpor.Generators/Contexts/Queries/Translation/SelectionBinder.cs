@@ -14,13 +14,10 @@ internal sealed class SelectionBinder(
     QueryMethod method,
     MemberResolver members,
     DtoReading dto,
-    QueryBinding binding
+    QueryBinding binding,
+    EquatableArray<string> mappedRows
 )
 {
-    /// <summary>What <c>long</c> and <c>bool</c> mean after a <c>select</c>: one value, not a count.</summary>
-    public static ReturnShape ShapeOf(ReturnShape shape) =>
-        shape is ReturnShape.Count or ReturnShape.Exists ? ReturnShape.Single : shape;
-
     /// <summary>The bound select, or <see langword="null"/> after the findings that say why not.</summary>
     public ProjectedSelect? Bind(QuerySelection selection)
     {
@@ -30,6 +27,12 @@ internal sealed class SelectionBinder(
         if (
             shape is not (ReturnShape.List or ReturnShape.Optional or ReturnShape.Single)
             || rows.ListIsNullable
+            // A 'new' always creates its row, so a list of them has no NULL to hold.
+            || (
+                selection is ConstructionSelection
+                && shape == ReturnShape.List
+                && rows.RowIsNullable
+            )
         )
         {
             binding.Refuse(
@@ -82,51 +85,77 @@ internal sealed class SelectionBinder(
 
         // Exactly one value: no row must be told apart from a value, so it reads as null and throws.
         return new ProjectedSelect.Value(
-            column.Name,
+            column,
             nullable || shape == ReturnShape.Single,
             rows.RowIsValueType
         );
     }
 
-    private ProjectedSelect? BoundConstruction(ConstructionSelection construction, QueryReturn rows)
+    private ProjectedSelect.Construction? BoundConstruction(
+        ConstructionSelection construction,
+        QueryReturn rows
+    )
     {
-        if (!Names(construction.Type.Text, rows.RowType))
-        {
-            return Mismatch(
-                construction.Type.Range,
-                $"the query creates '{construction.Type.Text}', but '{method.Name}' returns '{rows.Display}'"
-            );
-        }
-
-        if (dto.Type is not { } type)
-        {
-            foreach (var diagnostic in dto.Diagnostics)
-            {
-                binding.Refuse(diagnostic);
-            }
-
-            return dto.Diagnostics.Count > 0
-                ? null
-                : Mismatch(
-                    construction.Type.Range,
-                    $"'{construction.Type.Text}' is not a class that rows can be read into"
-                );
-        }
-
-        foreach (var diagnostic in dto.Diagnostics)
-        {
-            binding.Warn(diagnostic);
-        }
-
-        var targets = construction.IsNamed
-            ? NamedTargets(construction, type)
-            : PositionalTargets(construction, type);
-
-        if (targets is null)
+        if (ProjectedTypeOf(construction, rows) is not { } type)
         {
             return null;
         }
 
+        var targets = new ConstructionTargets(construction, type, Mismatch).Find();
+
+        return targets is null ? null : Columns(type, targets);
+    }
+
+    /// <summary>The class the <c>new</c> creates, or null after the findings that say why not.</summary>
+    private ProjectedType? ProjectedTypeOf(ConstructionSelection construction, QueryReturn rows)
+    {
+        var written = construction.Type;
+
+        if (!Names(written.Text, rows.RowType))
+        {
+            Mismatch(
+                written.Range,
+                $"the query creates '{written.Text}', but '{method.Name}' returns '{rows.Display}'"
+            );
+
+            return null;
+        }
+
+        if (rows.RowIdentity is { } row && mappedRows.Contains(row))
+        {
+            Mismatch(
+                written.Range,
+                $"'{written.Text}' is a mapped entity; write 'select' of the range variable to read entities"
+            );
+
+            return null;
+        }
+
+        foreach (var diagnostic in dto.Diagnostics)
+        {
+            if (dto.Type is null)
+            {
+                binding.Refuse(diagnostic);
+            }
+            else
+            {
+                binding.Warn(diagnostic);
+            }
+        }
+
+        if (dto.Type is null && dto.Diagnostics.Count == 0)
+        {
+            Mismatch(written.Range, $"'{written.Text}' is not a class that rows can be read into");
+        }
+
+        return dto.Type;
+    }
+
+    private ProjectedSelect.Construction? Columns(
+        ProjectedType type,
+        IReadOnlyList<(SelectedArgument Argument, ProjectedMember Member)> targets
+    )
+    {
         var columns = new List<SelectedColumn>();
         var fits = true;
 
@@ -145,93 +174,10 @@ internal sealed class SelectionBinder(
                 $"member '{member.Name}' of '{type.SimpleName}' is '{Display(member.ValueType)}'"
             );
 
-            columns.Add(new SelectedColumn(column.Name, member.Name));
+            columns.Add(new SelectedColumn(column, member.Name));
         }
 
         return fits ? new ProjectedSelect.Construction(type, EquatableArray.From(columns)) : null;
-    }
-
-    /// <summary>The constructor parameters the arguments go to, by position.</summary>
-    private List<(SelectedArgument, ProjectedMember)>? PositionalTargets(
-        ConstructionSelection construction,
-        ProjectedType type
-    )
-    {
-        var parameters = type.Members.Where(member => member.Role.IsParameter).ToList();
-        var count = construction.Arguments.Count;
-
-        var targets = construction
-            .Arguments.Zip(parameters, (argument, member) => (argument, member))
-            .ToList();
-
-        var missing = type
-            .Members.Where(member => member.IsNeeded)
-            .Except(targets.Select(t => t.member));
-
-        if (count <= parameters.Count && !missing.Any())
-        {
-            return targets;
-        }
-
-        Mismatch(
-            construction.Range,
-            $"'new {type.SimpleName}(...)' has {count} argument(s), but '{type.SimpleName}' takes: {string.Join(", ", type.Members.Where(member => member.Role.IsParameter || member.IsNeeded).Select(member => member.Name))}"
-        );
-
-        return null;
-    }
-
-    /// <summary>The settable members an initializer names.</summary>
-    private List<(SelectedArgument, ProjectedMember)>? NamedTargets(
-        ConstructionSelection construction,
-        ProjectedType type
-    )
-    {
-        var targets = new List<(SelectedArgument, ProjectedMember)>();
-
-        foreach (var argument in construction.Arguments)
-        {
-            var name = argument.Member!;
-
-            var member = type.Members.FirstOrDefault(candidate =>
-                candidate.Name == name.Text
-                && (
-                    candidate.Role.InitializedProperty is not null
-                    || candidate.Role.AssignedProperty is not null
-                )
-            );
-
-            if (member is null || targets.Any(target => target.Item2 == member))
-            {
-                Mismatch(
-                    name.Range,
-                    $"'{type.SimpleName}' has no property '{name.Text}' that 'new {type.SimpleName} {{ ... }}' can set once"
-                );
-
-                return null;
-            }
-
-            targets.Add((argument, member));
-        }
-
-        var missing = type
-            .Members.Where(member =>
-                member.IsNeeded && targets.All(target => target.Item2 != member)
-            )
-            .Select(member => member.Name)
-            .ToList();
-
-        if (missing.Count == 0)
-        {
-            return targets;
-        }
-
-        Mismatch(
-            construction.Range,
-            $"'new {type.SimpleName} {{ ... }}' does not set {string.Join(", ", missing)}"
-        );
-
-        return null;
     }
 
     /// <summary>TORP0291 for another type, TORP0290 for a column that may be null into a target that may not.</summary>
@@ -272,14 +218,14 @@ internal sealed class SelectionBinder(
         return true;
     }
 
-    private ProjectedSelect? Mismatch(TextRange range, string message)
-    {
+    private void Mismatch(TextRange range, string message) =>
         binding.Refuse(
             QueryFinding.Of(ContextDiagnostics.ConstructionDoesNotMatch, range, message)
         );
 
-        return null;
-    }
+    /// <summary>What <c>long</c> and <c>bool</c> mean after a <c>select</c>: one value, not a count.</summary>
+    public static ReturnShape ShapeOf(ReturnShape shape) =>
+        shape is ReturnShape.Count or ReturnShape.Exists ? ReturnShape.Single : shape;
 
     /// <summary>Whether the written name is the type's, simple or qualified.</summary>
     private static bool Names(string written, string? rowType)
@@ -292,7 +238,9 @@ internal sealed class SelectionBinder(
         var generic = rowType.IndexOf('<');
         var full = Display(generic < 0 ? rowType : rowType.Substring(0, generic));
 
-        return full == written || full.EndsWith("." + written, System.StringComparison.Ordinal);
+        var name = Display(written);
+
+        return full == name || full.EndsWith("." + name, System.StringComparison.Ordinal);
     }
 
     private static string Display(string type) => type.Replace("global::", "");

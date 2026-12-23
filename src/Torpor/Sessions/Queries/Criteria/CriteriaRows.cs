@@ -5,7 +5,7 @@ namespace Torpor.Sessions.Queries.Criteria;
 
 /// <summary>The materializer of a projected list: every row, in order.</summary>
 /// <typeparam name="TRow">What one row is read as.</typeparam>
-internal readonly struct ProjectedRows<TRow>(IRowSource<TRow> source) : IMaterializer<IList<TRow>>
+internal readonly struct CriteriaRows<TRow>(IRowSource<TRow> source) : IMaterializer<IList<TRow>>
 {
     private readonly List<TRow> _rows = [];
 

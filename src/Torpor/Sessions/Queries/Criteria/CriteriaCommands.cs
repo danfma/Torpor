@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Conversion;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
@@ -21,7 +22,7 @@ internal readonly struct CriteriaCommands<TEntity>(
     ISqlDialect dialect,
     IParameterBinder binder,
     AssociationLoadScope scope,
-    CompiledCatalog catalog
+    ValueConversions conversions
 )
     where TEntity : class
 {
@@ -80,7 +81,7 @@ internal readonly struct CriteriaCommands<TEntity>(
     }
 
     /// <summary>Gets what a projected criteria needs of the session; its rows are never tracked.</summary>
-    public ProjectingSession Projecting => new(origin, dialect, binder, tracker, catalog);
+    public ProjectingSession Projecting => new(origin, dialect, binder, tracker, conversions);
 
     /// <summary>Prepares the command of one shape of a definition, CPU only; a failure to prepare disposes it.</summary>
     /// <param name="definition">The definition.</param>

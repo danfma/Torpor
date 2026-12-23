@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Flushing;
@@ -23,7 +24,7 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
     where TEntity : class
 {
     public IList<TRow> List() =>
-        QueryRun.Run<IList<TRow>, MaterializedRows<IList<TRow>, ProjectedRows<TRow>>>(
+        QueryRun.Run<IList<TRow>, MaterializedRows<IList<TRow>, CriteriaRows<TRow>>>(
             session.Origin,
             PrepareSelect(),
             new(new(source), CommandBehavior.Default),
@@ -34,19 +35,27 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
     {
         EnsureSelectable();
 
-        return cancellationToken.IsCancellationRequested
-            ? ValueTask.FromCanceled<IList<TRow>>(cancellationToken)
-            : QueryRun.RunAsync<IList<TRow>, MaterializedRows<IList<TRow>, ProjectedRows<TRow>>>(
-                session.Origin,
-                Prepare(statements.Select),
-                new(new(source), CommandBehavior.Default),
-                StatementKind.Query,
-                cancellationToken
-            );
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<IList<TRow>>(cancellationToken);
+        }
+
+        if (!TryPrepare(statements.Select, out var command, out var failure))
+        {
+            return ValueTask.FromException<IList<TRow>>(failure);
+        }
+
+        return QueryRun.RunAsync<IList<TRow>, MaterializedRows<IList<TRow>, CriteriaRows<TRow>>>(
+            session.Origin,
+            command,
+            new(new(source), CommandBehavior.Default),
+            StatementKind.Query,
+            cancellationToken
+        );
     }
 
     public TRow? UniqueResult() =>
-        QueryRun.Run<TRow?, MaterializedRows<TRow?, UniqueRow<TRow>>>(
+        QueryRun.Run<TRow?, MaterializedRows<TRow?, UniqueCriteriaRow<TRow>>>(
             session.Origin,
             PrepareSelect(),
             new(new(source), CommandBehavior.Default),
@@ -57,15 +66,23 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
     {
         EnsureSelectable();
 
-        return cancellationToken.IsCancellationRequested
-            ? ValueTask.FromCanceled<TRow?>(cancellationToken)
-            : QueryRun.RunAsync<TRow?, MaterializedRows<TRow?, UniqueRow<TRow>>>(
-                session.Origin,
-                Prepare(statements.Select),
-                new(new(source), CommandBehavior.Default),
-                StatementKind.Query,
-                cancellationToken
-            );
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<TRow?>(cancellationToken);
+        }
+
+        if (!TryPrepare(statements.Select, out var command, out var failure))
+        {
+            return ValueTask.FromException<TRow?>(failure);
+        }
+
+        return QueryRun.RunAsync<TRow?, MaterializedRows<TRow?, UniqueCriteriaRow<TRow>>>(
+            session.Origin,
+            command,
+            new(new(source), CommandBehavior.Default),
+            StatementKind.Query,
+            cancellationToken
+        );
     }
 
     public long Count()
@@ -84,13 +101,17 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
     {
         CriteriaCommandBuilder.EnsureRunnable(session.Origin);
 
-        return cancellationToken.IsCancellationRequested
-            ? ValueTask.FromCanceled<long>(cancellationToken)
-            : CriteriaCommandBuilder.RunCountAsync(
-                session.Origin,
-                Prepare(statements.Count),
-                cancellationToken
-            );
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<long>(cancellationToken);
+        }
+
+        if (!TryPrepare(statements.Count, out var command, out var failure))
+        {
+            return ValueTask.FromException<long>(failure);
+        }
+
+        return CriteriaCommandBuilder.RunCountAsync(session.Origin, command, cancellationToken);
     }
 
     private void EnsureSelectable()
@@ -118,5 +139,21 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
             session.Tenant,
             definition,
             shape
+        );
+
+    private bool TryPrepare(
+        CriteriaCommandShape shape,
+        [NotNullWhen(true)] out DbCommand? command,
+        [NotNullWhen(false)] out Exception? failure
+    ) =>
+        CriteriaCommandBuilder.TryPrepare(
+            session.Origin,
+            session.Dialect,
+            session.Binder,
+            session.Tenant,
+            definition,
+            shape,
+            out command,
+            out failure
         );
 }

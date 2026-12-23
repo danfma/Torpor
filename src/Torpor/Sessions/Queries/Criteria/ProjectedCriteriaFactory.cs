@@ -45,21 +45,18 @@ internal static class ProjectedCriteriaFactory
 
         var selected = new (Sql.EntityShape, int)[items.Length];
         var columns = new ProjectedColumn[items.Length];
-        var aliases = new string[items.Length];
 
         for (var i = 0; i < items.Length; i++)
         {
             selected[i] = (items[i].Shape, items[i].Column.Ordinal);
             columns[i] = items[i].Column;
-            aliases[i] = items[i].Alias;
         }
 
         return new ProjectionListCriteria<TEntity>(
             session,
             definition,
             definition.Project(selected, list.IsDistinct),
-            columns,
-            aliases
+            columns
         );
     }
 }

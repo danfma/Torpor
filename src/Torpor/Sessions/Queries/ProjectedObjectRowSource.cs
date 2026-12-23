@@ -2,7 +2,7 @@ using System.Data.Common;
 using Torpor.Conversion;
 using Torpor.Sql;
 
-namespace Torpor.Sessions.Queries.Criteria;
+namespace Torpor.Sessions.Queries;
 
 /// <summary>Reads the current row of a list's select into a result, through its projection.</summary>
 /// <typeparam name="TResult">The type each row is read as.</typeparam>

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using Torpor.Conversion;
-using Torpor.Sessions.Queries.Criteria;
 
 namespace Torpor.Sessions.Queries;
 
@@ -54,12 +53,10 @@ public abstract class ResultTransformer<TResult>
     /// </summary>
     /// <param name="conversions">The value conversions of the session's factory.</param>
     /// <param name="columns">The selected columns, in select order.</param>
-    /// <param name="aliases">The member each column fills, in the same order.</param>
     /// <returns>The reader of each row.</returns>
     /// <exception cref="System.InvalidOperationException">The columns do not fit the result.</exception>
     internal abstract IRowSource<TResult> CreateProjected(
         ValueConversions conversions,
-        ProjectedColumn[] columns,
-        string[] aliases
+        ProjectedColumn[] columns
     );
 }

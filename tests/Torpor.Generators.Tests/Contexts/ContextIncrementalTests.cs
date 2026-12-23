@@ -273,7 +273,6 @@ public sealed class ContextIncrementalTests
         await Assert.That(edited.SyntaxTrees.Contains(location.SourceTree!)).IsTrue();
     }
 
-    /// <summary>The run reasons a step gave for the trading context.</summary>
     [Test]
     public async Task AnUnrelatedEditLeavesASelectNewQueryCached()
     {
@@ -301,6 +300,7 @@ public sealed class ContextIncrementalTests
         await Assert.That(ReasonsOf(result, ContextPipeline.EmitStep)).IsEqualTo(Cached);
     }
 
+    /// <summary>The run reasons a step gave for the trading context.</summary>
     private static string ReasonsOf(GeneratorRunResult result, string step) =>
         ContextHarness.ReasonsOf(result, step, "TradingSession");
 }

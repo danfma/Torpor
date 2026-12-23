@@ -198,7 +198,7 @@ internal sealed class StatelessSession
                 ElementCollections,
                 Readers,
                 TenantIdentifier,
-                _catalog
+                _catalog.Conversions
             ),
             new(_catalog.CriteriaSourceOf<TEntity>())
         );
