@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Torpor.Sql;
 
 namespace Torpor.Conversion;
 
@@ -20,7 +21,7 @@ public static class JsonbDocuments
     private const int MaxRetainedBufferBytes = 64 * 1024;
 
     /// <summary>The database type a document is written as: PostgreSQL <c>jsonb</c>.</summary>
-    public const string DatabaseType = "jsonb";
+    public const string DatabaseType = JsonbTypeName.Value;
 
     [ThreadStatic]
     private static ScratchWriter? _scratch;

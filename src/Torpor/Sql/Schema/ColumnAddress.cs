@@ -1,3 +1,5 @@
+using System;
+
 namespace Torpor.Sql.Schema;
 
 /// <summary>A column of a table.</summary>
@@ -13,5 +15,11 @@ internal readonly record struct ColumnAddress
 
     public string Column { get; }
 
-    public static ColumnAddress Of(TableName table, string column) => new(table, column);
+    public static ColumnAddress Of(TableName table, string column)
+    {
+        TableName.ThrowIfDefault(table, nameof(table));
+        ArgumentException.ThrowIfNullOrWhiteSpace(column);
+
+        return new ColumnAddress(table, column);
+    }
 }
