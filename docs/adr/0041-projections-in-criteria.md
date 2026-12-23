@@ -135,7 +135,7 @@ public interface IProjectedCriteria<TRow>
   refuse a member whose column has another type, and to skip a member without a column. Generated
   code uses `IsNone` to choose the text of the NULL error (Decision 3).
 - **Amended** (the owner, 2026-12-23): `Has(member)`, whether a column fills the member, is
-  internal. Only the runtime asks it.
+  internal. Only the type itself asks it.
 - The contract becomes `Validate(ValueConversions, ProjectionColumnReaders)` and
   `Read(reader, columns, readers, conversions)`. Generated code asks
   `readers.TryGet<TMember>(member, out var read)` and reads by type only when `IsNone`.
@@ -462,7 +462,8 @@ the owner**, except those listed here; each takes the narrower public API.
 - The two forms of `new` are not mixed: `new T(...) { ... }` is refused (TORP0092), as are an empty
   `new T()`, named arguments, a call, arithmetic and a nested `new`.
 - An initializer names settable or `init` properties only. A constructor parameter without a
-  default is filled by position.
+  default is filled by position, unless it is also a `required` property, which an initializer sets
+  by name.
 - `new` of a mapped entity is TORP0292: `select o` reads entities.
 - A list of nullable rows with a `new` is TORP0078: a `new` always creates its row.
 - A `ValueTask<T>` of one value selects without `OrNull`, so a NULL in a column mapped NOT NULL
