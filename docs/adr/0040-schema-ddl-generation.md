@@ -202,7 +202,8 @@ ordinary key column, and nothing is added for it.
 - **The second index of a join table serves inverse loads and target deletes** (amended; decided by
   the owner on 2026-12-23, built). The delete of a global target looks up the join rows by the target
   key alone, because that foreign key has no tenant, and an index that starts with the tenant column
-  does not serve that lookup. So a join table of a tenant-owned owner and a global target indexes
+  does not serve that lookup. There is no inverse load to lose: a global target has no inverse side to
+  a tenant-owned owner, so this index serves only the delete. So a join table of a tenant-owned owner and a global target indexes
   `(<target key>)`. Every other join table keeps `[tenant,] <target key>`. The name of Decision 5
   follows the columns: `account_tags_tag_id_idx`, not `account_tags_tenant_id_tag_id_idx`.
 - **An index is skipped** when its columns are, in order, the start of the table's primary key.
@@ -491,7 +492,7 @@ if (args is ["schema"])
      index of Decision 4; the inverse side adds nothing. The refusal of Decision 6 for a
      many-to-many, and its message, are gone.
    - The foreign keys and the index take the names of Decision 5 from all their columns, the tenant
-     included.
+     included when they have it (Decision 4).
    - `GenerateSchemaCreationScript()` still refuses what the other rules refuse, in a join table as
      in any other: a column over 63 bytes, a name two objects share, a type it does not create.
    - A many-to-many with a type of a class hierarchy is still refused when the factory is built

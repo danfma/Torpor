@@ -98,7 +98,8 @@ internal sealed class ImpliedKeysAndIndexes
     /// A join table is the set of its links: its primary key, a foreign key to each side, and an
     /// index on the columns of the foreign key to the target, for the loads from the other side and
     /// the delete of a target. Those are the target key, after the tenant column when the target has
-    /// a tenant: a global target is deleted by its key alone.
+    /// a tenant: a global target is deleted by its key alone, and has no inverse side to a
+    /// tenant-owned owner.
     /// </summary>
     private void AddJoinTable(MappedJoinTable joinTable)
     {
