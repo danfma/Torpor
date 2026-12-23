@@ -8,7 +8,7 @@ namespace Torpor.Generators.Contexts.Queries.Signatures;
 /// <summary>
 /// Binds the partial methods of one repository as signature queries (ADR-0023, Decisions 4 and 5):
 /// every value parameter names a member of the entity's columns and is an equality filter, a
-/// <c>CancellationToken</c> is passed on, and the return type decides the result. Everything a
+/// control parameter is applied by its type, and the return type decides the result. Everything a
 /// method breaks is found, so one build shows it all; a method that breaks anything has no plan.
 /// </summary>
 internal sealed class SignatureQueryBinder
@@ -39,6 +39,7 @@ internal sealed class SignatureQueryBinder
             .Prepend(_declaration.RefusalOf(method))
             .OfType<PipelineDiagnostic>()
             .Concat(FetchRules.RefusalsOf(method, _entity))
+            .Concat(PageRules.RefusalsOf(method, _entity))
             .ToList();
 
         if (refusals.Count > 0)
@@ -57,7 +58,12 @@ internal sealed class SignatureQueryBinder
 
         return BoundQuery.Planned(
             method,
-            new SignatureQuery(method.Return.Shape, filters, FetchRules.Of(method))
+            new SignatureQuery(
+                method.Return.Shape,
+                filters,
+                FetchRules.Of(method),
+                PageRules.Of(method)
+            )
         );
     }
 
@@ -123,7 +129,7 @@ internal sealed class SignatureQueryBinder
 
         return ParameterRules.Compares(parameter, column)
             ? null
-            : ParameterRules.DoesNotCompare(parameter, _entity, column);
+            : ParameterRules.DoesNotCompare(parameter, $"'{_entity.Name}.{column.Name}'", column);
     }
 
     /// <summary>TORP0080: the parameter does not name exactly one member that no other parameter names.</summary>

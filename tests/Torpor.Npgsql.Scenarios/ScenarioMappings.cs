@@ -26,6 +26,7 @@ public static class ScenarioMappings
         catalog.Add<TopicPersistence, Topic, string, TopicSnapshot>();
         catalog.Add<WorkItemPersistence, WorkItem, Guid, WorkItemSnapshot>();
         catalog.Add<ErrandPersistence, Errand, Guid, ErrandSnapshot>();
+        catalog.Add<CaptionPersistence, Caption, Guid, CaptionSnapshot>();
         catalog.Add<AlbumPersistence, Album, Guid, AlbumSnapshot>();
         catalog.Add<TrackPersistence, Track, Guid, TrackSnapshot>();
         catalog.Add<CreditPersistence, Credit, Guid, CreditSnapshot>();

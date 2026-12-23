@@ -11,7 +11,7 @@ namespace Torpor.Sessions.Queries.Criteria;
 /// <summary>A generated physical column with a domain-typed parameter binder.</summary>
 /// <typeparam name="TEntity">The mapped entity.</typeparam>
 /// <typeparam name="TValue">The non-null domain value.</typeparam>
-public class Column<TEntity, TValue>
+public class Column<TEntity, TValue> : Operand<TEntity, TValue>
     where TEntity : class
     where TValue : notnull
 {
@@ -118,7 +118,15 @@ public class Column<TEntity, TValue>
     /// <summary>Creates a descending sort key.</summary>
     public Order<TEntity> Desc() => new(Shape, Ordinal, true);
 
-    internal void Bind(TValue value, ParameterSink sink) => _bind(value, sink);
+    internal override void ValidateOperand(EntityShape shape) =>
+        Criterion<TEntity>.ValidateShape(Shape, shape);
+
+    internal override SqlExpression OperandSyntax(ref int parameter) =>
+        ColumnReference.Named(Shape.ColumnAt(Ordinal));
+
+    internal override void BindOperand(ParameterSink sink) { }
+
+    internal override void BindValue(TValue value, ParameterSink sink) => _bind(value, sink);
 
     private Criterion<TEntity> Compare(
         TValue value,

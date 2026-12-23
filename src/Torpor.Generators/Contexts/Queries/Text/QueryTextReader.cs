@@ -25,7 +25,7 @@ internal static class QueryTextReader
 
         if (SyntaxFactory.ParseTokens(text).First().Text != "from")
         {
-            return null;
+            return SyntaxErrors.PagingAround(text) is { } paging ? new RefusedQuery(paging) : null;
         }
 
         var expression = SyntaxFactory.ParseExpression(text, consumeFullText: false);

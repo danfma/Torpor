@@ -7,12 +7,12 @@ internal static class ParameterRules
 {
     public static PipelineDiagnostic DoesNotCompare(
         QueryParameter parameter,
-        ContextEntity entity,
+        string described,
         ContextColumn column
     ) =>
         Refused(
             parameter,
-            $"'{entity.Name}.{column.Name}' compares with '{column.ComparedTypeDisplay}' or a numeric type C# converts to it implicitly"
+            $"{described} compares with '{column.ComparedTypeDisplay}' or a numeric type C# converts to it implicitly"
         );
 
     public static PipelineDiagnostic Refused(QueryParameter parameter, string reason) =>

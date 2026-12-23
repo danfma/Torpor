@@ -174,7 +174,7 @@ internal sealed class InCriterion<TEntity, TValue> : Criterion<TEntity>
     {
         foreach (var value in _values)
         {
-            _column.Bind(ValueSnapshot.Copy(value), sink);
+            _column.BindValue(ValueSnapshot.Copy(value), sink);
         }
     }
 }

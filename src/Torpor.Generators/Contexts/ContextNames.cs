@@ -18,6 +18,9 @@ internal static class ContextNames
     /// <summary>Metadata name of the attribute that makes a partial method a query written as text.</summary>
     public const string QueryAttribute = "Torpor.Contexts.QueryAttribute";
 
+    /// <summary>Metadata name of the attribute that declares a function of the database.</summary>
+    public const string SqlFunctionAttribute = "Torpor.Contexts.SqlFunctionAttribute";
+
     /// <summary>The refresh a <c>[Sql]</c> query asks for, as generated code names it.</summary>
     public const string EntityRefresh = "global::Torpor.Sessions.EntityRefresh";
 
@@ -50,6 +53,9 @@ internal static class ContextNames
 
     /// <summary>The CLR name of <see cref="Association"/>, as a type identity starts.</summary>
     public const string AssociationIdentity = "Torpor.Sessions.Associations.Association`1";
+
+    /// <summary>The page a query applies, by the qualified name a parameter is recognized by.</summary>
+    public const string Page = "global::Torpor.Sessions.Queries.Page";
 
     /// <summary>The criteria query of an entity, open: its type argument is the entity.</summary>
     public const string Criteria = "global::Torpor.Sessions.Queries.Criteria.ICriteria";
