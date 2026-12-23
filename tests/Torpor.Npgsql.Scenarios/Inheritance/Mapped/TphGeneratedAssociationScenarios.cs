@@ -224,7 +224,7 @@ public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database
         await using var session = factory.OpenSession(TenantIdentifier.From(Guid.NewGuid()));
 
         var planner = (await foreign.Get<Planner, Guid>(api, seeded.Planner))!;
-        var email = new EmailCampaign(new CampaignKey("eu", Guid.NewGuid())) { Planner = planner };
+        var email = new EmailCampaign(CampaignKey.From("eu", Guid.NewGuid())) { Planner = planner };
 
         await Assert.That(() => session.Add(email)).Throws<TenantMismatchException>();
     }
@@ -248,14 +248,14 @@ public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database
 
         var planner = new Planner(Guid.NewGuid(), "Ada");
 
-        var email = new EmailCampaign(new CampaignKey("eu", Guid.NewGuid()))
+        var email = new EmailCampaign(CampaignKey.From("eu", Guid.NewGuid()))
         {
             Sender = planner,
             Planner = planner,
             ReviewerId = planner.Id,
         };
 
-        var sms = new SmsCampaign(new CampaignKey("us", Guid.NewGuid()));
+        var sms = new SmsCampaign(CampaignKey.From("us", Guid.NewGuid()));
 
         var folder = new Folder(Guid.NewGuid(), "2026");
 

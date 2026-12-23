@@ -46,7 +46,7 @@ internal static class HierarchyEntities
             || !layouts.TryGetValue(read.Identity, out var layout)
         )
         {
-            return [new KnownEntity(read.Identity, read.Entity)];
+            return [new KnownEntity(read.Identity, read.Entity, read.Owner)];
         }
 
         return
@@ -54,7 +54,8 @@ internal static class HierarchyEntities
             layout.Subtype.HasRows
                 ? new KnownEntity(
                     read.Identity,
-                    ContextEntity.Of(layout.Root, layout.Subtype, subclass)
+                    ContextEntity.Of(layout.Root, layout.Subtype, subclass),
+                    read.Owner
                 )
                 : new KnownEntity(read.Identity, null, HasNoRows: true),
         ];

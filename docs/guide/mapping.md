@@ -501,9 +501,8 @@ public sealed class WirePaymentMapping : SubclassMapping<WirePayment>
   mapping, the second when the class declares or inherits an association (TORP0012). Here they are
   `CardPaymentColumns` and `CardPaymentAssociations`
   ([queries](queries.md#fetch-strategies)).
-- **A session context does not take a hierarchy yet.** Listing one of its classes as an
-  `[Aggregate]`, or naming one in a query method, is TORP0166: use `ISession` or
-  `IStatelessSession` for them.
+- **A session context takes the root and each subclass as an `[Aggregate]`**, with a repository of
+  its own over one identity map ([queries](queries.md#repositories-and-signature-queries)).
 
 ## Composite keys
 

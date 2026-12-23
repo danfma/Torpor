@@ -1,5 +1,7 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
 using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Mapping;
@@ -143,6 +145,9 @@ public sealed partial class TphAssociationGeneratorTests
 
         await Assert.That(ErrorsOf(output)).IsEmpty();
 
+        // The position of an edge is the index of its descriptor.
+        await Assert.That(EdgesOf(run)).IsEqualTo(EdgesOf(without));
+
         await Assert
             .That(Source(run, "CardPaymentMapping.Associations"))
             .IsEqualTo(Source(without, "CardPaymentMapping.Associations"));
@@ -151,6 +156,14 @@ public sealed partial class TphAssociationGeneratorTests
             .That(Source(run, "WirePaymentMapping.Associations"))
             .IsEqualTo(Source(without, "WirePaymentMapping.Associations"));
     }
+
+    private static string EdgesOf(GeneratorDriverRunResult run) =>
+        string.Join(
+            "\n",
+            Source(run, "PaymentMapping")
+                .Split('\n')
+                .Where(line => line.Contains("ManyToOneEdge", StringComparison.Ordinal))
+        );
 
     /// <summary>No row is of it, so the runtime has no edge and no order to find.</summary>
     [Test]

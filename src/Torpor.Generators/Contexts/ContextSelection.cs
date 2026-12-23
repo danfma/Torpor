@@ -141,8 +141,8 @@ internal sealed record ContextSelection(
         EquatableArray<KnownEntity> known
     ) =>
         known
-            .Select(candidate => candidate.Entity)
-            .OfType<ContextEntity>()
+            .Select(candidate => candidate.Owner)
+            .OfType<CollectionOwner>()
             .SelectMany(candidate =>
                 candidate
                     .Collections.Where(collection =>

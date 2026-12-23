@@ -7,4 +7,13 @@ namespace Torpor.Generators.Contexts;
 /// A subtype that no row can be of (<see cref="HasNoRows"/>) is the exception: it is mapped for a
 /// query that names it, and cannot be an aggregate.
 /// </summary>
-internal sealed record KnownEntity(string Identity, ContextEntity? Entity, bool HasNoRows = false);
+/// <param name="Identity">The CLR identity of the entity.</param>
+/// <param name="Entity">What a context generates from.</param>
+/// <param name="Owner">What it declares to own, which a class no row can be of does not.</param>
+/// <param name="HasNoRows">Whether it is an abstract subtype with no concrete type below it.</param>
+internal sealed record KnownEntity(
+    string Identity,
+    ContextEntity? Entity,
+    CollectionOwner? Owner = null,
+    bool HasNoRows = false
+);

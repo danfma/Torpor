@@ -10,6 +10,7 @@ namespace Torpor.Generators.Contexts;
 internal sealed record ReadEntity(
     string Identity,
     ContextEntity? Entity,
+    CollectionOwner? Owner = null,
     SubclassMap? Subclass = null,
     EntityMap? Root = null
 )
@@ -17,11 +18,17 @@ internal sealed record ReadEntity(
     public static ReadEntity Of(MappingResult result) =>
         result switch
         {
-            { Subclass: { } subclass } => new(result.EntityIdentity, null, subclass),
-            { Map: { HasPersistence: true } map } => new(
+            { Subclass: { } subclass } => new(
                 result.EntityIdentity,
-                ContextEntity.Of(map),
-                Root: map.Hierarchy is null ? null : map
+                null,
+                CollectionOwner.Of(subclass.EntityName, subclass.Collections),
+                Subclass: subclass
+            ),
+            { Map: { } map } => new(
+                result.EntityIdentity,
+                map.HasPersistence ? ContextEntity.Of(map) : null,
+                CollectionOwner.Of(map.EntityName, map.Collections),
+                Root: map is { HasPersistence: true, Hierarchy: not null } ? map : null
             ),
             _ => new(result.EntityIdentity, null),
         };

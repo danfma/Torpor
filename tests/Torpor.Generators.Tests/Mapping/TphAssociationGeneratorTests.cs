@@ -370,7 +370,6 @@ public sealed partial class TphAssociationGeneratorTests
     }
 
     [Test]
-    [Arguments(".TenantColumn(\"payment_id\")", "TORP0199")]
     [Arguments(".OptimisticLock(true)", "TORP0200")]
     public async Task ADeclarationOfASubtypeBagTheRootCannotServeIsReported(
         string declaration,

@@ -771,7 +771,8 @@ Built by the generator half of Slice 5:
   the owner derives from within its hierarchy.
 - `TORP0037` also covers two inverse collections of one owner whose member types include one
   another. `TORP0159` covers key-owning collections. An element collection of a subclass is checked
-  against the root's key, tenant and version (`TORP0112`, `TORP0199`, `TORP0200`).
+  against the root's key, tenant and version (`TORP0026`, `TORP0112`, `TORP0195`, `TORP0198`,
+  `TORP0199`, `TORP0200`).
 - A subclass reserves the name `<SubStem>Associations` only when it gets that class, which is when
   it can have rows and declares or inherits an association a descriptor names. `TORP0012` for it is
   reported once the hierarchy is resolved; `<SubStem>Columns` is still checked as the mapping is read.
@@ -779,6 +780,9 @@ Built by the generator half of Slice 5:
   `TORP0028` and a collection of it `TORP0033`, at the association. A class above a subclass that
   was rejected for a diagnostic of its own is not judged so: the lost one may be what gives it
   rows, and the mappings that use it are rejected quietly.
+- A session context reads what the collections of a hierarchy own: the child of one gets
+  `TORP0075` as an aggregate, and no `Add` when the collection owns its key (ADR-0023, Decision 2).
+  A subclass no row can be of has no edge at run time, so its collections take nothing away.
 - A composite reference declared on a subclass shares no column with the root: its key cannot
   overlap the root's columns (`TORP0158`, as any column of a subclass). Declare it on the root to
   share one.
@@ -984,9 +988,8 @@ is spare.
     and `[Sql]` queries. No public API was added.
   - `ReadEntity.Of` reads a subclass mapping and the layout of its root apart, and
     `HierarchyEntities` joins them. A context entity of a subtype has the root's shape, identifier
-    and version, the columns of its chain under `<SubStem>Columns`, and the collections it
-    declares itself. An inherited collection stays with the type that declares it, which is the one
-    `TORP0075` names.
+    and version, the columns of its chain under `<SubStem>Columns`. An inherited collection stays with the type
+    that declares it, which is the one `TORP0075` names.
   - A collection owns the rows of its child and of what derives from it, so `TORP0075` and the
     omission of `Add` apply to that subtree. With a key-owning `OneToMany<TRoot>`, no
     repository of the hierarchy has `Add`.

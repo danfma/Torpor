@@ -5,7 +5,25 @@ using Torpor.Testing.Kernel;
 namespace Torpor.Npgsql.Scenarios.Inheritance.Mapped;
 
 /// <summary>The composite key of every campaign of the hierarchy.</summary>
-public readonly record struct CampaignKey(string Region, Guid Number);
+public readonly record struct CampaignKey
+{
+    private CampaignKey(string region, Guid number)
+    {
+        Region = region;
+        Number = number;
+    }
+
+    public string Region { get; }
+
+    public Guid Number { get; }
+
+    public static CampaignKey From(string region, Guid number)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(region);
+
+        return new CampaignKey(region, number);
+    }
+}
 
 /// <summary>A flat target of references that the root and a subtype declare.</summary>
 public sealed class Planner : IIdentified<Guid>

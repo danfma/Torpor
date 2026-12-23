@@ -26,7 +26,6 @@ internal sealed record ContextEntity(
     bool IsEntityPublic,
     bool IsIdPublic,
     EquatableArray<ContextColumn> Columns,
-    EquatableArray<ChildCollection> Collections,
     EquatableArray<string> Components,
     bool IsVersioned,
     EquatableArray<string> BaseIdentities = default
@@ -69,7 +68,6 @@ internal sealed record ContextEntity(
             map.EntityIsPublic,
             map.IdentifierIsPublic,
             ColumnsOf(map.CriteriaColumns, map.CriteriaType),
-            EquatableArray.From(map.Collections.Select(ChildCollection.Of)),
             EquatableArray.From(map.ComponentTypes),
             map.Version is not null
         );
@@ -91,7 +89,6 @@ internal sealed record ContextEntity(
             IsEntityPublic = subclass.EntityIsPublic,
             Columns = ColumnsOf(subtype.CriteriaColumns, subclass.CriteriaType),
             Components = ComponentsOf(subtype),
-            Collections = EquatableArray.From(subclass.Collections.Select(ChildCollection.Of)),
             BaseIdentities = EquatableArray.From(
                 subtype.ChainIdentities.Where(identity => identity != subtype.EntityIdentity)
             ),
