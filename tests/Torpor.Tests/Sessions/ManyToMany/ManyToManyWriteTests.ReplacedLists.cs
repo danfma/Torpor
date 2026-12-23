@@ -227,6 +227,56 @@ public sealed partial class ManyToManyWriteTests
     }
 
     [Test]
+    [Arguments("flush")]
+    [Arguments("delete")]
+    [Arguments("evict")]
+    [Arguments("clear")]
+    public async Task AReplacedListStaysReplacedThroughAPromotionFromReadOnly(string then)
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var original = article.Labels;
+
+        _ = original.Count;
+        article.Replace([]);
+        session.Flush();
+        session.SetReadOnly(article, true);
+        article.Replace(original);
+        session.SetReadOnly(article, false);
+        article.Replace([]);
+
+        switch (then)
+        {
+            case "delete":
+                session.Delete(article);
+                session.Flush();
+                session.Add(article);
+
+                break;
+            case "evict":
+                session.Evict(article);
+                session.Add(article);
+
+                break;
+            case "clear":
+                session.Clear();
+                session.Add(article);
+
+                break;
+        }
+
+        session.Flush();
+        database.Statements.Clear();
+        article.Replace(original);
+        session.Flush();
+
+        await Assert.That(database.Statements).Contains($"{InsertLink} [1,2]");
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task AListReadBeforeItsOwnerWasForgottenIsWrittenWhenAddedBack(bool cleared)

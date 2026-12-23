@@ -179,9 +179,17 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
             return;
         }
 
-        // A replaced list has no snapshot: it stays so, and a later change rewrites every link.
+        // A replaced list has no snapshot: it stays so, and a later change rewrites every link. It
+        // is kept among the owner's lists, so it is still made stale or dropped with the others.
         if (state.Snapshot is not { } snapshot)
         {
+            var known = KnownOf(bag.Owner);
+
+            if (!known.Contains(bag))
+            {
+                known.Add(bag);
+            }
+
             return;
         }
 
