@@ -5,9 +5,6 @@ using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Flushing;
-using Torpor.Sessions.MultiTenancy;
-using Torpor.Sql.Binding;
-using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions.Queries.Criteria;
 
@@ -18,19 +15,18 @@ namespace Torpor.Sessions.Queries.Criteria;
 /// <typeparam name="TEntity">The mapped entity.</typeparam>
 /// <typeparam name="TRow">What one row is read as.</typeparam>
 internal sealed class ProjectedCriteria<TEntity, TRow>(
-    IQueryOrigin origin,
-    ISqlDialect dialect,
-    IParameterBinder binder,
-    ITenantBinder tenantBinder,
+    ProjectingSession session,
     CriteriaDefinition<TEntity> definition,
     ProjectedStatements statements,
     IRowSource<TRow> source
 ) : IProjectedCriteria<TRow>
     where TEntity : class
 {
+    private readonly IQueryOrigin _origin = session.Origin;
+
     public IList<TRow> List() =>
         QueryRun.Run<IList<TRow>, MaterializedRows<IList<TRow>, ProjectedRows<TRow>>>(
-            origin,
+            _origin,
             PrepareSelect(),
             new(new(source), CommandBehavior.Default),
             StatementKind.Query
@@ -43,7 +39,7 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
         return cancellationToken.IsCancellationRequested
             ? ValueTask.FromCanceled<IList<TRow>>(cancellationToken)
             : QueryRun.RunAsync<IList<TRow>, MaterializedRows<IList<TRow>, ProjectedRows<TRow>>>(
-                origin,
+                _origin,
                 Prepare(statements.Select),
                 new(new(source), CommandBehavior.Default),
                 StatementKind.Query,
@@ -53,7 +49,7 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
 
     public TRow? UniqueResult() =>
         QueryRun.Run<TRow?, MaterializedRows<TRow?, UniqueRow<TRow>>>(
-            origin,
+            _origin,
             PrepareSelect(),
             new(new(source), CommandBehavior.Default),
             StatementKind.Query
@@ -66,7 +62,7 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
         return cancellationToken.IsCancellationRequested
             ? ValueTask.FromCanceled<TRow?>(cancellationToken)
             : QueryRun.RunAsync<TRow?, MaterializedRows<TRow?, UniqueRow<TRow>>>(
-                origin,
+                _origin,
                 Prepare(statements.Select),
                 new(new(source), CommandBehavior.Default),
                 StatementKind.Query,
@@ -76,10 +72,10 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
 
     public long Count()
     {
-        CriteriaCommandBuilder.EnsureRunnable(origin);
+        CriteriaCommandBuilder.EnsureRunnable(_origin);
 
         return QueryRun.Run<long, MaterializedRows<long, CountRows>>(
-            origin,
+            _origin,
             Prepare(statements.Count),
             new(new(), CommandBehavior.Default),
             StatementKind.Query
@@ -88,12 +84,12 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
 
     public ValueTask<long> CountAsync(CancellationToken cancellationToken = default)
     {
-        CriteriaCommandBuilder.EnsureRunnable(origin);
+        CriteriaCommandBuilder.EnsureRunnable(_origin);
 
         return cancellationToken.IsCancellationRequested
             ? ValueTask.FromCanceled<long>(cancellationToken)
             : CriteriaCommandBuilder.RunCountAsync(
-                origin,
+                _origin,
                 Prepare(statements.Count),
                 cancellationToken
             );
@@ -101,7 +97,7 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
 
     private void EnsureSelectable()
     {
-        CriteriaCommandBuilder.EnsureRunnable(origin);
+        CriteriaCommandBuilder.EnsureRunnable(_origin);
 
         if (statements.Refusal is { } refusal)
         {
@@ -117,5 +113,12 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
     }
 
     private DbCommand Prepare(CriteriaCommandShape shape) =>
-        CriteriaCommandBuilder.Prepare(origin, dialect, binder, tenantBinder, definition, shape);
+        CriteriaCommandBuilder.Prepare(
+            _origin,
+            session.Dialect,
+            session.Binder,
+            session.Tenant,
+            definition,
+            shape
+        );
 }

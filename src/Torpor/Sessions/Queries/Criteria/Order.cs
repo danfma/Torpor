@@ -72,8 +72,9 @@ public sealed class Order<TEntity>
             ? $"column '{_shape.ColumnAt(_ordinal)}'"
             : $"a path inside column '{_shape.ColumnAt(_ordinal)}'";
 
-    /// <summary>Gets whether the key is the column at <paramref name="ordinal"/> itself.</summary>
-    internal bool SortsBy(int ordinal) => _jsonPath is null && _ordinal == ordinal;
+    /// <summary>Gets whether the key is one of the columns at <paramref name="ordinals"/> itself.</summary>
+    internal bool SortsByOneOf(int[] ordinals) =>
+        _jsonPath is null && Array.IndexOf(ordinals, _ordinal) >= 0;
 
     internal void Validate(EntityShape shape) => Criterion<TEntity>.ValidateShape(_shape, shape);
 

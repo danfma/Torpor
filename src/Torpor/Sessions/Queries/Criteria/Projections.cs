@@ -21,7 +21,37 @@ public static class Projections
     {
         ArgumentNullException.ThrowIfNull(column);
 
-        return new(column.Shape, column.Ordinal, column.Read, allowsNull: false, isDistinct: false);
+        return new(
+            column.Shape,
+            new(column.Ordinal, column.MemberName, typeof(TValue), column.Read),
+            column.Read,
+            allowsNull: false,
+            isDistinct: false
+        );
+    }
+
+    /// <summary>
+    /// Starts a list of columns that fill the members of a result: add to it, then
+    /// <see cref="IProjectionListCriteria.SetResultTransformer{TResult}"/> says which.
+    /// </summary>
+    /// <typeparam name="TEntity">The mapped entity.</typeparam>
+    /// <returns>The empty list.</returns>
+    public static ProjectionList<TEntity> ProjectionList<TEntity>()
+        where TEntity : class => new([], isDistinct: false);
+
+    /// <summary>
+    /// Reads each row of <paramref name="list"/> once; NULL counts as a value. The count of the
+    /// criteria is the number of those rows. Sort keys must be among the selected columns.
+    /// </summary>
+    /// <typeparam name="TEntity">The mapped entity.</typeparam>
+    /// <param name="list">The columns to read distinct rows of.</param>
+    /// <returns>The distinct list.</returns>
+    public static ProjectionList<TEntity> Distinct<TEntity>(ProjectionList<TEntity> list)
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(list);
+
+        return list.AsDistinct();
     }
 
     /// <summary>
@@ -41,7 +71,7 @@ public static class Projections
 
         return new(
             projection.Shape,
-            projection.Ordinal,
+            projection.Column,
             projection.Read,
             projection.AllowsNull,
             isDistinct: true

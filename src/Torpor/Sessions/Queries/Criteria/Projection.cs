@@ -15,14 +15,14 @@ public sealed class Projection<TEntity, TValue>
 {
     internal Projection(
         EntityShape shape,
-        int ordinal,
+        ProjectedColumn column,
         Func<DbDataReader, int, TValue> read,
         bool allowsNull,
         bool isDistinct
     )
     {
         Shape = shape;
-        Ordinal = ordinal;
+        Column = column;
         Read = read;
         AllowsNull = allowsNull;
         IsDistinct = isDistinct;
@@ -30,7 +30,7 @@ public sealed class Projection<TEntity, TValue>
 
     internal EntityShape Shape { get; }
 
-    internal int Ordinal { get; }
+    internal ProjectedColumn Column { get; }
 
     /// <summary>Gets the read of a value that is not NULL, converted as entity hydration converts it.</summary>
     internal Func<DbDataReader, int, TValue> Read { get; }

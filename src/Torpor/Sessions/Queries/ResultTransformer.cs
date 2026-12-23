@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using Torpor.Conversion;
+using Torpor.Sessions.Queries.Criteria;
 
 namespace Torpor.Sessions.Queries;
 
@@ -45,4 +47,19 @@ public abstract class ResultTransformer<TResult>
     /// <param name="commandText">The command's text, the key of its column map.</param>
     /// <returns>A new reader, for that execution only.</returns>
     internal abstract RowReader<TResult> CreateReader(CompiledCatalog catalog, string commandText);
+
+    /// <summary>
+    /// Creates the rows of a criteria's list of columns, checking their names and types against the
+    /// result, before any I/O (ADR-0041, Decision 2).
+    /// </summary>
+    /// <param name="conversions">The value conversions of the session's factory.</param>
+    /// <param name="columns">The selected columns, in select order.</param>
+    /// <param name="aliases">The member each column fills, in the same order.</param>
+    /// <returns>The reader of each row.</returns>
+    /// <exception cref="System.InvalidOperationException">The columns do not fit the result.</exception>
+    internal abstract IRowSource<TResult> CreateProjected(
+        ValueConversions conversions,
+        ProjectedColumn[] columns,
+        string[] aliases
+    );
 }

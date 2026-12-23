@@ -793,7 +793,7 @@ internal sealed class Session
         ThrowIfUnusable();
 
         return new SessionCriteria<TEntity>(
-            new(this, _trackers.For<TEntity>(), _dialect, _binder, ScopeOf<TEntity>()),
+            new(this, _trackers.For<TEntity>(), _dialect, _binder, ScopeOf<TEntity>(), _catalog),
             new(_catalog.CriteriaSourceOf<TEntity>())
         );
     }

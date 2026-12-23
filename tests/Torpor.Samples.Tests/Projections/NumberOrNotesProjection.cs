@@ -33,17 +33,19 @@ internal readonly struct NumberOrNotesProjection : IProjection<NumberOnly>, IPro
 
     static ProjectionShape IProjection<NotesOnly>.Shape => NotesFirst;
 
-    public static void Validate(ValueConversions conversions) { }
+    public static void Validate(ValueConversions conversions, ProjectionColumnReaders readers) { }
 
     static NumberOnly IProjection<NumberOnly>.Read(
         DbDataReader reader,
         ProjectionColumnMap columns,
+        ProjectionColumnReaders readers,
         ValueConversions conversions
     ) => new(reader.GetString(columns[0]));
 
     static NotesOnly IProjection<NotesOnly>.Read(
         DbDataReader reader,
         ProjectionColumnMap columns,
+        ProjectionColumnReaders readers,
         ValueConversions conversions
     ) => new(reader.GetString(columns[0]));
 }

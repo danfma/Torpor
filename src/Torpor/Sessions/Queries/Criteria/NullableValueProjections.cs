@@ -22,7 +22,7 @@ public static class NullableValueProjections
 
         return new(
             projection.Shape,
-            projection.Ordinal,
+            projection.Column,
             (reader, ordinal) => read(reader, ordinal),
             allowsNull: true,
             projection.IsDistinct

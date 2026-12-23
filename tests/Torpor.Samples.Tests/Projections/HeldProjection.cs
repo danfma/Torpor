@@ -16,12 +16,13 @@ internal readonly struct HeldProjection<T> : IProjection<Held<T>>
 
     public static ProjectionShape Shape => Members;
 
-    public static void Validate(ValueConversions conversions) =>
+    public static void Validate(ValueConversions conversions, ProjectionColumnReaders readers) =>
         conversions.EnsureReadable<T>("Value");
 
     public static Held<T> Read(
         DbDataReader reader,
         ProjectionColumnMap columns,
+        ProjectionColumnReaders readers,
         ValueConversions conversions
     ) => new() { Value = conversions.Read<T>(reader, columns[0]) };
 }

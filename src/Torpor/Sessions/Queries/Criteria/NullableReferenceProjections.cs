@@ -20,7 +20,7 @@ public static class NullableReferenceProjections
 
         return new(
             projection.Shape,
-            projection.Ordinal,
+            projection.Column,
             projection.Read,
             allowsNull: true,
             projection.IsDistinct

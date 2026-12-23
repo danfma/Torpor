@@ -95,15 +95,17 @@ public sealed class PublicQueryContractTests
         await Assert
             .That(SurfaceOf(typeof(IProjection<>)))
             .IsEqualTo(
-                "IProjection`1.static ProjectionShape Shape { get; } | "
-                    + "IProjection`1.static TResult Read(DbDataReader, ProjectionColumnMap, ValueConversions) | "
-                    + "IProjection`1.static Void Validate(ValueConversions)"
+                "IProjection`1.static Boolean UsesColumnReaders { get; } | "
+                    + "IProjection`1.static ProjectionShape Shape { get; } | "
+                    + "IProjection`1.static TResult Read(DbDataReader, ProjectionColumnMap, ProjectionColumnReaders, ValueConversions) | "
+                    + "IProjection`1.static Void Validate(ValueConversions, ProjectionColumnReaders)"
             );
         await Assert
             .That(SurfaceOf(typeof(ProjectionShape)))
             .IsEqualTo(
                 "ProjectionShape.Int32 MemberCount { get; } | "
                     + "ProjectionShape.InvalidOperationException NullInMember(Int32, String) | "
+                    + "ProjectionShape.InvalidOperationException NullInProjectedMember(Int32, String) | "
                     + "ProjectionShape.String ResultName { get; } | "
                     + "ProjectionShape.static ProjectionShape Create(String, ProjectionMember[])"
             );

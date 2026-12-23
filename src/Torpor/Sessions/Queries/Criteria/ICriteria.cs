@@ -122,6 +122,20 @@ public interface ICriteria<TEntity>
     IProjectedCriteria<TRow> SetProjection<TRow>(Projection<TEntity, TRow> projection);
 
     /// <summary>
+    /// Reads the columns of <paramref name="projections"/> of each matching row, for
+    /// <see cref="IProjectionListCriteria.SetResultTransformer{TResult}"/> to read into a result;
+    /// see <see cref="SetProjection{TRow}(Projection{TEntity, TRow})"/> for what it keeps of the
+    /// criteria.
+    /// </summary>
+    /// <param name="projections">The columns, from <see cref="Projections.ProjectionList{TEntity}"/>.</param>
+    /// <returns>A criteria of the columns, without terminals.</returns>
+    /// <exception cref="System.InvalidOperationException">
+    /// The list is empty, the criteria has a lock mode or a <see cref="Fetch"/>, or a column is not
+    /// of this entity as the session compiled it.
+    /// </exception>
+    IProjectionListCriteria SetProjection(ProjectionList<TEntity> projections);
+
+    /// <summary>
     /// Returns matching entities in database row order: tracked by an <see cref="ISession"/>, or
     /// fresh untracked instances on an <see cref="IStatelessSession"/>.
     /// </summary>

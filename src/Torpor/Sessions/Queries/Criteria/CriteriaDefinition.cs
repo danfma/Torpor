@@ -66,16 +66,26 @@ internal sealed class CriteriaDefinition<TEntity>
     internal bool? ReadOnly { get; }
 
     /// <summary>
-    /// The statements that read <paramref name="projection"/> with this filter, order and paging
+    /// The statements that read <paramref name="columns"/> with this filter, order and paging
     /// (ADR-0041, Decisions 4 and 5).
     /// </summary>
+    /// <param name="columns">The selected columns: the shape each belongs to and its ordinal.</param>
+    /// <param name="distinct">Whether each row is read once.</param>
     /// <exception cref="InvalidOperationException">
-    /// The criteria has a lock or a fetch, or the projection is of another mapping of the entity.
+    /// The criteria has a lock or a fetch, or a column is of another mapping of the entity.
     /// </exception>
-    internal ProjectedStatements Project<TValue>(Projection<TEntity, TValue> projection)
+    internal ProjectedStatements Project(
+        ReadOnlySpan<(EntityShape Shape, int Ordinal)> columns,
+        bool distinct
+    )
     {
-        ArgumentNullException.ThrowIfNull(projection);
-        Criterion<TEntity>.ValidateShape(projection.Shape, Shape);
+        var ordinals = new int[columns.Length];
+
+        for (var i = 0; i < ordinals.Length; i++)
+        {
+            Criterion<TEntity>.ValidateShape(columns[i].Shape, Shape);
+            ordinals[i] = columns[i].Ordinal;
+        }
 
         if (RowLock is not null)
         {
@@ -92,16 +102,14 @@ internal sealed class CriteriaDefinition<TEntity>
             );
         }
 
-        var ordinal = projection.Ordinal;
-
-        return projection.IsDistinct
+        return distinct
             ? new(
-                new DistinctSelectShape<TEntity>(Shape, ordinal, _orders, _skip, _take),
-                new DistinctCountShape(Shape, ordinal),
-                UnselectedOrder(ordinal)
+                new DistinctSelectShape<TEntity>(Shape, ordinals, _orders, _skip, _take),
+                new DistinctCountShape(Shape, ordinals),
+                UnselectedOrder(ordinals)
             )
             : new(
-                new ColumnSelectShape<TEntity>(Shape, ordinal, _orders, _skip, _take),
+                new ColumnSelectShape<TEntity>(Shape, ordinals, _orders, _skip, _take),
                 Count,
                 null
             );
@@ -185,13 +193,13 @@ internal sealed class CriteriaDefinition<TEntity>
         new(Source, _predicate, _orders, _skip, _take, Fetches, RowLock, readOnly);
 
     /// <summary>PostgreSQL requires every sort key of a distinct select among its columns.</summary>
-    private string? UnselectedOrder(int ordinal)
+    private string? UnselectedOrder(int[] ordinals)
     {
         foreach (var order in _orders)
         {
-            if (!order.SortsBy(ordinal))
+            if (!order.SortsByOneOf(ordinals))
             {
-                return $"A distinct projection of column '{Shape.ColumnAt(ordinal)}' cannot be sorted by {order.Description}: "
+                return $"A distinct projection cannot be sorted by {order.Description}: "
                     + "a distinct select sorts only by the columns it selects.";
             }
         }

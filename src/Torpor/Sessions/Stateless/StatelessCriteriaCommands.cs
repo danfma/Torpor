@@ -28,7 +28,8 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
     StatelessCollectionSource collections,
     StatelessElementCollectionSource elementCollections,
     StatelessReaders readers,
-    TenantIdentifier? tenant
+    TenantIdentifier? tenant,
+    CompiledCatalog catalog
 )
     where TEntity : class
 {
@@ -71,19 +72,7 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
         return fetches;
     }
 
-    public IProjectedCriteria<TRow> Project<TRow>(
-        CriteriaDefinition<TEntity> definition,
-        Projection<TEntity, TRow> projection
-    ) =>
-        new ProjectedCriteria<TEntity, TRow>(
-            origin,
-            dialect,
-            binder,
-            reader,
-            definition,
-            definition.Project(projection),
-            new ColumnRowSource<TEntity, TRow>(projection)
-        );
+    public ProjectingSession Projecting => new(origin, dialect, binder, reader, catalog);
 
     public DbCommand Prepare(CriteriaDefinition<TEntity> definition, CriteriaCommandShape shape) =>
         CriteriaCommandBuilder.Prepare(origin, dialect, binder, reader, definition, shape);
