@@ -17,7 +17,7 @@
     section = section $0 "\n"
 
     # A heading, also in a list or a quote, or made by an underline.
-    if (level || $0 ~ /^[ \t>*+0-9.-]*#+[ \t]|^ ? ? ?(=+|-+)[ \t]*$/) {
+    if (level || $0 ~ /^[ \t>*+0-9.-]*#+[ \t]|^[ \t>]*(=+|-+)[ \t]*$/) {
       heading = 1
     }
   } else if (level && tolower($0) ~ /^ *#+[ \t]*breaking/) {
@@ -33,7 +33,8 @@
 
   if (in_paragraph) {
     paragraph = paragraph "\n" $0
-  } else if (!seen && match(tolower($0), /^[ \t]*([-*+][ \t]+)?\*\*breaking:\*\*[ \t]*/)) {
+  } else if (match(tolower($0), /^[ \t]*([-*+][ \t]+)?\*\*breaking:\*\*[ \t]*/)) {
+    again = seen
     seen = 1
     in_paragraph = 1
     paragraph = substr($0, RLENGTH + 1)
@@ -51,7 +52,7 @@ END {
 
   # After "...:" comes a list or a code block, which the paragraph leaves out.
   if (heading || length(text) > 1500 || text ~ /``|~~~|\\`/ || prose ~ /`|<[A-Za-z\/!?]|-->/ ||
-      prose ~ /(^|[^A-Za-z0-9_])@[A-Za-z0-9]/ || (!section_level && text ~ /:$/)) {
+      prose ~ /(^|[^A-Za-z0-9])@[A-Za-z0-9]/ || (!section_level && (again || text ~ /:$/))) {
     exit 3
   }
   if (text != "") {

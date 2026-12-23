@@ -128,7 +128,9 @@ titles.
   in the body is not read. It is not copied when it has a heading, a second `Breaking` section, a
   code fence, an HTML tag or comment or an `@mention` (tags and mentions inside a code span are
   fine), a backtick that is escaped, doubled or not paired on its line, is longer than 1,500
-  characters, or is a paragraph that ends in a colon: the notes then say to see the pull request. Either that or a
+  characters, or is a paragraph that ends in a colon or is followed by another `**Breaking:**` one: the notes then say
+  to see the pull request. A `## Breaking` line inside a code block or comment of the body is taken
+  for the heading, so read the text before approving. Either that or a
   breaking PR with no text raises a warning in the run summary.
 - **Range:** a pre-release starts at the last `v*` tag, a stable release at the last stable tag (the
   whole history if there is none). Promoting a commit that already has a tag (`beta` right after

@@ -146,6 +146,10 @@ commit "feat!: heading in a list (#24)"
 commit "feat!: two sections (#25)"
 commit "fix: bind \`id = @id\` in SQL (#26)"
 commit "fix: stray \` before <details> for @hubot (#27)"
+commit "feat!: two paragraphs (#28)"
+commit "feat!: underline in a list (#29)"
+commit "feat!: mention after an underscore (#30)"
+commit "fix: support *@baz* (#31)"
 commit "revert: drop the footer (#34)"
 commit "feat!: Reference<T> for @octocat and \`Query<T>()\` (#22)"
 commit "chore: footer only
@@ -177,6 +181,9 @@ printf '## Breaking\nPlain.\n' | body 22
 printf '## Breaking\nUse \\`<details>\\` now.\n' | body 23
 printf '## Breaking\n- ## Big\n' | body 24
 printf '## Breaking API\nOne.\n## Breaking behaviour\nTwo.\n' | body 25
+printf '**Breaking:** one.\n\n**Breaking:** two.\n' | body 28
+printf '## Breaking\n1.  Big\n    ===\n' | body 29
+printf '## Breaking\nAsk _@octocat_ now.\n' | body 30
 
 notes 0.2.0-alpha.1
 line "a section, at any case of Breaking Change" '  Call `New<T>()` instead of `Old()`, mail a@b.com.'
@@ -211,6 +218,10 @@ refused "a paragraph that ends in a colon is not copied" 21
 refused "a backtick outside a code span is not copied" 23
 refused "a heading in a list is not copied" 24
 refused "a second section is not copied" 25
+refused "a second paragraph label is not copied" 28
+refused "an underlined heading in a list is not copied" 29
+refused "a mention after an underscore is not copied" 30
+has "a mention after punctuation in a title is quoted" 'Support *`@baz`*'
 has "a mention inside code in a title is left alone" 'Bind `id = @id` in SQL'
 has "a stray backtick hides nothing in a title" 'Stray  before &lt;details> for `@hubot`'
 warns "missing text" "#14 has no breaking section"

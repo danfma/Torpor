@@ -83,7 +83,7 @@ escape() {
   printf '%s\n' "$1" \
     | awk 'BEGIN { FS = OFS = "`" } NF && NF % 2 == 0 { gsub(/`/, "") }
         { for (i = 1; i <= NF; i += 2) gsub(/</, "\\&lt;", $i) } 1' \
-    | sed -E ':a; s/^((([^`]|`[^`]*`)*[[:space:](])?)(@[A-Za-z0-9][A-Za-z0-9\/-]*)/\1`\4`/; ta'
+    | sed -E ':a; s/^((([^`]|`[^`]*`)*[^A-Za-z0-9`])?)(@[A-Za-z0-9][A-Za-z0-9\/-]*)/\1`\4`/; ta'
 }
 
 # Writes the migration text of a breaking change, indented under its entry.
