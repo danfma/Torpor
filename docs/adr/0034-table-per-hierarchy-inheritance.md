@@ -981,9 +981,13 @@ is spare.
   against one. A clean flush of 100 entities took 1.08×–1.11× as long (cause not investigated),
   allocating 0 B on both sides, and a stateless `Get` of a subtype 1.03×. Card-only inserts and
   stateless updates took 0.92×–0.96×. No difference in time was seen for `Query`, the other `Get`s,
-  dirty flushes and mixed inserts. The run does not compare flat entities before and after this
-  ADR, so it does not show the gate's zero regression on flat entities: that part of the gate is
-  still open.**
+  dirty flushes and mixed inserts.**
+  **Flat entities were also compared before and after the hierarchy work, from `e783039d` to
+  `dfb27dc9`
+  ([benchmark 0023](../benchmarks/0023-table-per-hierarchy.md#flat-tables-before-and-after-the-hierarchy-work)).
+  No regression was traced to this ADR. Every row was within 3% but a clean flush, 24% slower, an
+  increase that belongs to #159 of [ADR-0036](0036-element-collections.md): it is there at that
+  commit, and its cause is not proven yet.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`

@@ -126,9 +126,14 @@ public class HierarchyQueryBenchmarks : HierarchyBenchmarks
         EnsureCount(flatCards.Count, PaymentStorage.RowsPerKind);
         EnsureCount(cards.Count, PaymentStorage.RowsPerKind);
 
+        var wireRows = flat.Count(static payment => payment.Kind == PaymentKinds.Wire);
+
+        EnsureCount(root.OfType<WirePayment>().Count(), wireRows);
+        EnsureCount(rootStateful.OfType<WirePayment>().Count(), wireRows);
+
         EnsureCount(
-            root.OfType<WirePayment>().Count(),
-            flat.Count(static payment => payment.Kind == PaymentKinds.Wire)
+            statelessFlat.Count(static payment => payment.Kind == PaymentKinds.Wire),
+            wireRows
         );
 
         Ensure(
@@ -139,6 +144,11 @@ public class HierarchyQueryBenchmarks : HierarchyBenchmarks
         Ensure(
             flatCards.All(static payment => payment.Kind == PaymentKinds.Card),
             "only card rows from the filtered flat query"
+        );
+
+        Ensure(
+            statelessFlatCards.All(static payment => payment.Kind == PaymentKinds.Card),
+            "only card rows from the filtered stateless flat query"
         );
     }
 }

@@ -22,7 +22,8 @@ An interval covers the samples of one run, so a difference of a few percent may 
   update of cards only (0.91×). The flat class is a wider object than a subtype, and its writes bind
   the columns of both subtypes.
 
-This run does not compare flat entities before and after table-per-hierarchy was added.
+This run does not compare flat entities before and after table-per-hierarchy was added. A later,
+separate comparison does: [Flat tables before and after the hierarchy work](#flat-tables-before-and-after-the-hierarchy-work).
 
 ## Machine and method
 
@@ -48,12 +49,14 @@ measured operations before measuring starts; nothing was measured again with the
 The benchmark assembly registers all its mappings in one `TorporMappings.AddTo`, so the four new
 ones add 32 B to each per-session array with a slot per entity type in the other benchmarks that
 call it: 32 B for a session, 64 B for a stateless session that reads. The code is in `benchmarks/Torpor.Benchmarks/Hierarchy/`.
-BenchmarkDotNet warned that the insert iterations (down to about 18 ms) and the stateless update
-iterations (about 29–38 ms) are shorter than the 100 ms it recommends.
+BenchmarkDotNet warned that insert and stateless update iterations are shorter than the 100 ms it
+recommends. The figures taken from the warning, about 18 ms for the inserts and about 29–38 ms for
+the stateless updates, are of the shortest iterations it names, not of typical ones.
 
-`Ratio` and `Alloc ratio` are BenchmarkDotNet's own, against the flat row above. `Ratio` is a ratio
-of means, so it can differ from the quotient of the two P50s; `StatelessMixed` of the inserts is the
-one row where they point in opposite directions.
+`Ratio` and `Alloc ratio` are BenchmarkDotNet's own, against the flat row above. `Ratio` is the mean
+of the distribution of the ratios, so it can differ from the quotient of the two means and from that
+of the two P50s; `StatelessMixed` of the inserts is the one row where `Ratio` and the P50s point in
+opposite directions.
 
 The `Mean ± error` column is the mean and half of its 99.9% confidence interval.
 
@@ -171,3 +174,50 @@ the 2.79 KB each of these accounts for.
 
 [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md) expects this: §3.4 runs one column-array
 `UPDATE` per type that has two or more rows, inside one transaction (open question 5).
+
+## Flat tables before and after the hierarchy work
+
+A separate comparison, on flat entities only. The base is `e783039d`, the last commit before the
+first code of [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md), and the head is
+`dfb27dc9`. Everything merged between the two is in the comparison, not only that ADR.
+
+The benchmarks are the Torpor methods, run with `scripts/run-benchmarks.sh` and filters on them, on
+two identical 4 vCPU Arm cloud VMs. Each row was measured with both sides on one VM, in 4
+interleaved rounds. A figure below is the median of the 4 P50s. Single rounds can be far from it:
+some were about 40% slower than the other three.
+
+| Benchmark | Base | Head | Head against base |
+|---|---:|---:|---:|
+| ChildrenOfOneBenchmarks.Torpor, 10 children | 353.6 μs | 356.4 μs | +0.81% |
+| ChildrenOfOneBenchmarks.TorporFetch, 10 children | 359.2 μs | 361.9 μs | +0.74% |
+| ChildrenOfOneBenchmarks.Torpor, 100 children | 351.6 μs | 359.1 μs | +2.12% |
+| ChildrenOfOneBenchmarks.TorporFetch, 100 children | 351.0 μs | 360.1 μs | +2.59% |
+| GetByIdBenchmarks.Torpor | 177.2 μs | 178.7 μs | +0.82% |
+| LoadManyByIdBenchmarks.Torpor, 10 | 1.303 ms | 1.323 ms | +1.50% |
+| StatelessListBenchmarks.Tracked, 1000 | 2.462 ms | 2.477 ms | +0.63% |
+| StatelessListBenchmarks.ReadOnly, 1000 | 2.130 ms | 2.170 ms | +1.90% |
+| StatelessListBenchmarks.Stateless, 1000 | 1.965 ms | 1.980 ms | +0.79% |
+| StatelessListBenchmarks.Dto, 1000 | 1.347 ms | 1.349 ms | +0.19% |
+| HydrationBenchmarks.Torpor | 53.55 ns | 54.53 ns | +1.85% |
+| HydrationBenchmarks.TorporThroughTracker | 61.28 ns | 61.75 ns | +0.77% |
+| InsertManyBenchmarks.Torpor, 10 | 539.8 μs | 539.6 μs | -0.02% |
+| InsertManyBenchmarks.Torpor, 100 | 2.756 ms | 2.761 ms | +0.19% |
+| LoadModifyFlushBenchmarks.Torpor | 417.2 μs | 424.9 μs | +1.82% |
+| UnchangedFlushBenchmarks.Torpor | 188.2 μs | 188.8 μs | +0.32% |
+| UpdateManyBenchmarks.Torpor, 10 | 2.062 ms | 2.071 ms | +0.44% |
+| UpdateManyBenchmarks.Torpor, 100 | 16.23 ms | 16.18 ms | -0.28% |
+| CleanFlushBenchmarks.TorporFlush | 73.85 ns | 91.87 ns | **+24.39%** |
+
+In the full reports of the first round, what each side allocates is equal within 0.1 KB.
+
+Every row is within 3% but `CleanFlushBenchmarks.TorporFlush`, which went from 73.85 to 91.87 ns
+(+24%).
+
+That benchmark was then run at single commits, 2 launches each. The means were 73.5 ns at
+`e783039d` and 91.3 ns at `8ab67de9` (#159, element collections,
+[ADR-0036](../adr/0036-element-collections.md)). The later commits measured gave 92 to 94 ns, except
+`5e71bfd8`, whose run was noisy (104.2 ± 8.2 ns). The whole increase is therefore there at
+`8ab67de9`, and it does not come from the hierarchies. One commit lies between the two,
+`7cb7f4d7` (#158), which adds the hierarchy mapping declarations and their reading by the generator;
+it was not measured alone. A fix is in progress on the branch `fix/clean-flush-write-kinds`. The
+cause inside #159 is not proven yet.
