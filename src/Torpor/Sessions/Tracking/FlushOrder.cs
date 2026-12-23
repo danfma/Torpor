@@ -51,7 +51,7 @@ internal sealed class FlushOrder
     private List<EntityTracker>? _collectionOwners;
     private List<EntityTracker>? _ownedChildren;
     private WriteKindSet _possibleWrites = WriteKindSet.EntityRows;
-    private bool _writesCollectionRows;
+    private bool _writesElementRows;
 
     /// <summary>
     /// Gets the write kinds a flush has to walk: those of the entity rows, and the others that a
@@ -73,7 +73,7 @@ internal sealed class FlushOrder
     /// <see cref="CollectionOwnerCount"/> when a tracked type can write such rows, and none
     /// otherwise, so a session that cannot write them pays nothing for them.
     /// </summary>
-    public int ElementWriteOwnerCount => _writesCollectionRows ? CollectionOwnerCount : 0;
+    public int ElementWriteOwnerCount => _writesElementRows ? CollectionOwnerCount : 0;
 
     /// <summary>Gets whether any tracker has a database-generated version (ADR-0016), so a flush reads the versions its writes return.</summary>
     public bool HasGeneratedVersions { get; private set; }
@@ -81,8 +81,8 @@ internal sealed class FlushOrder
     /// <summary>
     /// Gets the step a flush starts at when the cascade pass found no guard due, which skips the
     /// guard phase (ADR-0024): the guards are step 0 of <see cref="KindAt"/> and this is the step after
-    /// them, a constant a unit test keeps in step with the kinds. It holds for every
-    /// <see cref="WalkOf"/> too, because each set has the guards.
+    /// them, a constant a unit test keeps in step with the kinds. It holds for the
+    /// <see cref="WalkOf"/> of <see cref="PossibleWrites"/> too, because that set always has the guards.
     /// </summary>
     public const int StepAfterGuards = 1;
 
@@ -103,7 +103,7 @@ internal sealed class FlushOrder
         _trackers.Insert(position, tracker);
         HasGeneratedVersions |= tracker.HasGeneratedVersion;
         _possibleWrites |= tracker.PossibleWrites;
-        _writesCollectionRows |= tracker.PossibleWrites.Overlaps(WriteKindSet.ElementRows);
+        _writesElementRows |= tracker.PossibleWrites.Overlaps(WriteKindSet.ElementRows);
 
         if (tracker.HasCollections)
         {
