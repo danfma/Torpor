@@ -117,6 +117,13 @@ internal static class MappingRegistryEmitter
         foreach (var mapping in registry.Entries)
         {
             code.Line($"catalog.Add<{TypeArguments(mapping)}>();");
+
+            foreach (var subclass in mapping.Subclasses)
+            {
+                code.Line(
+                    $"catalog.AddSubclass<{mapping.Entity}, {subclass.EntityType}>({subclass.Filter});"
+                );
+            }
         }
 
         var conversions = ConversionStatements(registry).ToList();

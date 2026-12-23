@@ -3,6 +3,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
 using Torpor.Mapping;
+using Torpor.Sessions;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -41,6 +42,28 @@ internal static class PersistenceVerification
 
                 return string.Join(" | ", problems);
             }
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    /// <summary>
+    /// Loads both assemblies in isolation and registers the mappings in a new catalog, which reads
+    /// each shape and so runs the static initialiser of each persistence.
+    /// </summary>
+    public static void Register(byte[] domain, byte[] persistence)
+    {
+        var context = new IsolatedAssemblies(domain);
+
+        try
+        {
+            context
+                .LoadFromStream(new MemoryStream(persistence))
+                .GetType("Shop.Persistence.TorporMappings")!
+                .GetMethod("AddTo")!
+                .Invoke(null, [new MappingCatalog()]);
         }
         finally
         {

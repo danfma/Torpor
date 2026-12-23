@@ -96,7 +96,7 @@ The statements come types first, then constraints, each once, in a stable order.
 (The statements are those `tests/Torpor.Tests/Sql/Enums/EnumDdlTests.cs` pins, which gives the
 constraint names by hand. The names shown are the ones the generator gives a mapping:
 `<table>_<column>_enum_check`, shortened with a hash past 63 bytes
-(`src/Torpor.Generators/Mapping/Enums/EnumConstraintName.cs`).)
+(`src/Shared/DerivedIdentifier.cs`).)
 
 The scenarios apply it as a migration would:
 

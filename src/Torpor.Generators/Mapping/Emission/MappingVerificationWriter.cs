@@ -15,13 +15,18 @@ namespace Torpor.Generators.Mapping.Emission;
 /// <param name="members">The writer of each member, which probes the member's own accessors.</param>
 /// <param name="collections">The writer of each collection, which probes its own accessors.</param>
 /// <param name="elementCollections">The writer of each element collection, which probes its own accessors.</param>
+/// <param name="constructors">
+/// The constructors to probe when the class builds instances of several types, as a hierarchy does
+/// (ADR-0034); <see langword="null"/> when it builds the mapped entity alone.
+/// </param>
 internal sealed class MappingVerificationWriter(
     CodeWriter code,
     EntityMap map,
     string contract,
     IReadOnlyList<IMemberWriter> members,
     IReadOnlyList<ICollectionWriter> collections,
-    IReadOnlyList<ElementCollectionMemberWriter>? elementCollections = null
+    IReadOnlyList<ElementCollectionMemberWriter>? elementCollections = null,
+    IReadOnlyList<ConstructorProbe>? constructors = null
 )
 {
     private const string ProblemsParameter = $"{GeneratedSyntax.StringList} problems";
@@ -48,7 +53,6 @@ internal sealed class MappingVerificationWriter(
 
     public void WriteVerify()
     {
-        var constructor = "parameterless constructor of " + map.EntityName;
         var entity = GeneratedSyntax.Literal(map.EntityDisplayName);
         var mismatch = TorporRuntime.MappingMismatchException;
 
@@ -56,7 +60,7 @@ internal sealed class MappingVerificationWriter(
         code.Open($"static void {contract}.Verify()");
         code.Line($"var problems = new {GeneratedSyntax.StringList}();");
         code.Line();
-        code.Line($"{ProbeConstructor}(problems, {GeneratedSyntax.Literal(constructor)});");
+        WriteConstructorProbes();
 
         foreach (var member in members)
         {
@@ -83,12 +87,43 @@ internal sealed class MappingVerificationWriter(
         code.Close();
     }
 
+    private void WriteConstructorProbes()
+    {
+        if (constructors is null)
+        {
+            code.Line($"{ProbeConstructor}(problems, {ConstructorOf(map.EntityName)});");
+
+            return;
+        }
+
+        foreach (var constructor in constructors)
+        {
+            var probe = $"static () => _ = {AccessorsClass}.{constructor.Accessor}()";
+
+            code.Line(
+                $"{ProbeConstructor}(problems, {ConstructorOf(constructor.EntityName)}, {probe});"
+            );
+        }
+    }
+
+    private static string ConstructorOf(string entityName) =>
+        GeneratedSyntax.Literal("parameterless constructor of " + entityName);
+
     public void WriteProbes()
     {
         // The constructor really runs: any exception is a problem, including NullReferenceException.
-        code.Open($"private static void {ProbeConstructor}({ProblemsParameter}, string member)");
+        var parameters = $"{ProblemsParameter}, string member";
+        var construct = $"_ = {AccessorsClass}.{Instantiate}();";
+
+        if (constructors is not null)
+        {
+            parameters += $", {GeneratedSyntax.Action} construct";
+            construct = "construct();";
+        }
+
+        code.Open($"private static void {ProbeConstructor}({parameters})");
         code.Open("try");
-        code.Line($"_ = {AccessorsClass}.{Instantiate}();");
+        code.Line(construct);
         code.Close();
         code.Open($"catch ({GeneratedSyntax.MissingMemberException})");
         code.Line(ReportMissing);
@@ -143,3 +178,6 @@ internal sealed class MappingVerificationWriter(
         code.Close();
     }
 }
+
+/// <summary>A constructor a startup probe runs: the accessor that calls it and the class it builds.</summary>
+internal sealed record ConstructorProbe(string EntityName, string Accessor);

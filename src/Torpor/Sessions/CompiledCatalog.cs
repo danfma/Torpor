@@ -5,6 +5,8 @@ using Torpor.Mapping;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries.Criteria;
+using Torpor.Sessions.Schema;
 using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -127,9 +129,10 @@ internal sealed class CompiledCatalog
 
     /// <summary>
     /// Every table the mappings use, with each column they read or write: the shape's columns
-    /// with their definitions, and the owner key a key-owning collection adds to its child's table.
+    /// with their definitions, the owner key a key-owning collection adds to its child's table, and
+    /// the keys and indexes of <see cref="ImpliedKeysAndIndexes"/>. Built on each call, never with the factory.
     /// </summary>
-    private List<ExpectedTable> ExpectedTables()
+    internal List<ExpectedTable> ExpectedTables()
     {
         var tables = new Dictionary<TableName, ExpectedTable>();
         var ordered = new List<ExpectedTable>();
@@ -270,6 +273,8 @@ internal sealed class CompiledCatalog
             }
         }
 
+        ImpliedKeysAndIndexes.AddTo(tables, _entities);
+
         return ordered;
     }
 
@@ -383,6 +388,22 @@ internal sealed class CompiledCatalog
             entity.Model.CreateUntrackedEntities(entity.Statements, tenant);
     }
 
+    /// <summary>Creates the write source of the entity at a slot, such as the root of a hierarchy.</summary>
+    public StatelessWrites CreateStatelessWritesAt(int slot, TenantIdentifier? tenant)
+    {
+        var entity = _entities[slot]!;
+
+        return entity.Model.CreateStatelessWrites(entity.Statements, tenant);
+    }
+
+    /// <summary>Creates the untracked reader of the entity at a slot, such as the root of a hierarchy.</summary>
+    public UntrackedEntities CreateUntrackedEntitiesAt(int slot, TenantIdentifier? tenant)
+    {
+        var entity = _entities[slot]!;
+
+        return entity.Model.CreateUntrackedEntities(entity.Statements, tenant);
+    }
+
     /// <summary>Gets the column maps of an entity's query results.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
     public EntityColumnMapCache ColumnMapsOf<TEntity>()
@@ -390,6 +411,11 @@ internal sealed class CompiledCatalog
 
     public EntityShape ShapeOf<TEntity>()
         where TEntity : class => EntityAt<TEntity>().Model.Shape;
+
+    /// <summary>Gets what the criteria queries of an entity read.</summary>
+    /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
+    public CriteriaSource CriteriaSourceOf<TEntity>()
+        where TEntity : class => EntityAt<TEntity>().CriteriaSource;
 
     /// <summary>Queries tenant membership through the compiled mapping, without creating a tracker.</summary>
     /// <remarks>
@@ -548,7 +574,13 @@ internal sealed class CompiledCatalog
                 );
             }
 
-            var subclassModel = entry.Create(entry.RootSlot, rootCompiled.Model);
+            VerifyFilterType(entry, rootCompiled.Model);
+
+            var subclassModel = entry.Create(
+                entry.RootSlot,
+                rootCompiled.Model,
+                entry.Discriminator
+            );
 
             entities[index] = new CompiledEntity(
                 subclassModel,
@@ -564,6 +596,24 @@ internal sealed class CompiledCatalog
             new MappedNames(provider.Dialect, ShapesOf(registrations, edges)),
             catalog.EnumColumns
         );
+    }
+
+    // A persistence that describes no column leaves the type to whoever registered the filter.
+    private static void VerifyFilterType(SubclassEntry entry, EntityModel root)
+    {
+        if (root.ColumnDefinitions.Count == 0)
+        {
+            return;
+        }
+
+        var column = root.ColumnDefinitions[root.Shape.DiscriminatorOrdinal];
+
+        if (!entry.Discriminator.CanFilter(column))
+        {
+            throw new InvalidOperationException(
+                $"The discriminator filter of subclass '{entry.SubName}' does not hold the type of column '{column.Name}' of '{root.EntityName}', which stores {column.DatabaseType?.ToString() ?? column.ProviderType.Name}."
+            );
+        }
     }
 
     private static ElementTable[][] ResolveElementTables(ReadOnlySpan<EntityModel?> models)

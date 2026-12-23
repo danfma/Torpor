@@ -42,7 +42,9 @@ internal sealed record EntityMap(
     EquatableArray<string> HierarchyUnlentColumns = default,
     EquatableArray<string> HierarchyReferences = default,
     EquatableArray<ElementBagMap> ElementCollections = default,
-    EquatableArray<ManyToManyMap> ManyToMany = default
+    EquatableArray<ManyToManyMap> ManyToMany = default,
+    HierarchyModel? Hierarchy = null,
+    bool IsHierarchyComplete = false
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
@@ -50,6 +52,26 @@ internal sealed record EntityMap(
 
     /// <summary>Whether this mapping is the root of a table-per-hierarchy inheritance tree.</summary>
     public bool IsTph => Discriminator is not null;
+
+    /// <summary>
+    /// Whether code is generated for the mapping. A table-per-hierarchy root has none when its
+    /// hierarchy was never laid out, for one of two reasons: it is one of two mappings of an entity
+    /// (TORP0023), or a subtype was lost to an error, and half a hierarchy is never generated.
+    /// </summary>
+    public bool HasPersistence => Discriminator is null || Hierarchy is not null;
+
+    /// <summary>Every member the persistence reads and writes: the root's, then those of its subtypes.</summary>
+    public IEnumerable<MemberMap> AllMembers =>
+        Hierarchy is null
+            ? Members
+            : Members.Concat(Hierarchy.SubtypeMembers.Select(member => member.Member));
+
+    /// <summary>
+    /// The columns of the shape in shape order: those of <see cref="Columns"/> alone for a flat
+    /// mapping, followed by the discriminator and the subtypes' columns for a hierarchy.
+    /// </summary>
+    public IEnumerable<MappedColumn> ShapeColumns =>
+        Hierarchy is null ? Columns : Hierarchy.ShapeColumns(Discriminator!.Column);
 
     public string SnapshotType => GeneratedCodeNames.SnapshotTypeOf(TypeStem);
 
@@ -205,8 +227,19 @@ internal sealed record EntityMap(
             EquatableArray.From(ValueConversions),
             EquatableArray.From(ComponentTypes),
             EquatableArray.From(RegistrationStatements),
-            IsTph
+            HasPersistence,
+            EquatableArray.From(SubclassRegistrations)
         );
+
+    /// <summary>
+    /// The subclasses <c>AddTo</c> registers: every one a row can be of. An abstract class with
+    /// nothing concrete below it has no row to select, so it is left out.
+    /// </summary>
+    private IEnumerable<SubclassRegistration> SubclassRegistrations =>
+        Hierarchy
+            ?.Subtypes.Where(subtype => subtype.HasRows)
+            .Select(subtype => SubclassRegistration.Of(subtype, Discriminator!.Column))
+        ?? [];
 
     /// <summary>The mapping with its namespace, unique per compilation.</summary>
     public string QualifiedMappingName => NamespacePrefix + MappingName;
@@ -217,7 +250,7 @@ internal sealed record EntityMap(
     /// provider type.
     /// </summary>
     public IEnumerable<ValueConversionEntry> ValueConversions =>
-        Columns
+        ShapeColumns
             .Concat(ElementCollections.SelectMany(bag => bag.ElementColumns))
             .Select(column => column.Conversion)
             .OfType<ColumnConversion>()
@@ -232,7 +265,7 @@ internal sealed record EntityMap(
 
     /// <summary>The distinct enum storages of this mapping's columns, each of which has a generated converter.</summary>
     public IEnumerable<EnumStorage> EnumStorages =>
-        Columns
+        ShapeColumns
             .Concat(ElementCollections.SelectMany(bag => bag.ElementColumns))
             .Select(column => column.Conversion)
             .OfType<EnumConversion>()
@@ -245,7 +278,7 @@ internal sealed record EntityMap(
     /// document's metadata (ADR-0027).
     /// </summary>
     public IEnumerable<string> RegistrationStatements =>
-        Columns
+        ShapeColumns
             .SelectMany(column =>
                 column.Conversion?.RegistrationStatements(Table, column.ColumnName) ?? []
             )
@@ -261,7 +294,7 @@ internal sealed record EntityMap(
 
     /// <summary>The component types of this mapping, each once, never a provider type.</summary>
     public IEnumerable<string> ComponentTypes =>
-        Members
+        AllMembers
             .Where(member => member.IsComponent && !member.IsProviderType)
             .Select(member => member.FieldType)
             .Concat(
@@ -898,7 +931,8 @@ internal sealed record RegistryEntry(
     EquatableArray<ValueConversionEntry> ValueConversions,
     EquatableArray<string> ComponentTypes,
     EquatableArray<string> RegistrationStatements,
-    bool IsTph = false
+    bool HasPersistence = true,
+    EquatableArray<SubclassRegistration> Subclasses = default
 );
 
 /// <summary>

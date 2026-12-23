@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text;
 using Torpor.Generators.Emission;
 using Torpor.Generators.Pipeline;
+using Torpor.Layout;
 
 namespace Torpor.Generators.Mapping.Enums;
 
@@ -51,6 +52,18 @@ internal abstract record EnumStorage(
 
     /// <summary>How the converter's summary says the enum is stored.</summary>
     protected abstract string Description { get; }
+
+    /// <summary>
+    /// Why <c>ToProvider</c> of the converter would refuse <paramref name="value"/>, or null when it
+    /// converts it: how a value the mapping writes down is checked at build time.
+    /// </summary>
+    public string? RefusalOf(long value) => Accepts(value) ? null : UndeclaredPhrase(EnumDisplay);
+
+    /// <summary>Whether <c>ToProvider</c> of the converter converts <paramref name="value"/>.</summary>
+    protected abstract bool Accepts(long value);
+
+    /// <summary>What the error says about an undeclared value: <c>is not a value of X</c>, or the bits it has.</summary>
+    protected abstract string UndeclaredPhrase(string enumName);
 
     /// <summary>Writes the converter: the file, its class and its conversions.</summary>
     public string Emit()

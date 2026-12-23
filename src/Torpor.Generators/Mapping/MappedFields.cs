@@ -67,6 +67,7 @@ internal static class MappedFields
         }
 
         var propagated = HierarchyResolver.ValidateAcrossMappings(
+            hierarchies,
             EquatableArray.From(resolved),
             entities
         );

@@ -232,7 +232,7 @@ public sealed class TphStatementsAndCatalogTests
     }
 
     [Test]
-    public async Task EntityWriterRefusesUnimplementedTphStatelessUpdates()
+    public async Task EntityWriterUpdatesAHierarchyOnlyPerTypeTag()
     {
         var statements = new EntityStatements(
             PaymentPersistence.Shape,
@@ -255,19 +255,19 @@ public sealed class TphStatementsAndCatalogTests
         var card = new CardPayment(Guid.NewGuid(), 10m, "4242");
         var dataSource = new ScriptedDataSource(new ScriptedDriver());
 
-        await Assert
-            .That(() => writer.FullUpdate(card, new RecordingBinder().Sink()))
-            .Throws<NotSupportedException>();
+        var full = writer.FullUpdate(card, new RecordingBinder().Sink());
 
-        await Assert.That(() => writer.ColumnArrayFullUpdate).Throws<NotSupportedException>();
+        await Assert.That(full).IsEqualTo(statements.FullUpdateFor(PaymentDiscriminator.CardTag));
+
+        await Assert.That(() => writer.ColumnArrayFullUpdate).Throws<InvalidOperationException>();
 
         await Assert
             .That(() => writer.IsColumnArrayUpdateDisabledFor(dataSource))
-            .Throws<NotSupportedException>();
+            .Throws<InvalidOperationException>();
 
         await Assert
             .That(() => writer.DisableColumnArrayUpdateFor(dataSource))
-            .Throws<NotSupportedException>();
+            .Throws<InvalidOperationException>();
     }
 
     [Test]
@@ -326,7 +326,9 @@ public sealed class TphStatementsAndCatalogTests
     {
         var unregistered = new MappingCatalog();
 
-        unregistered.AddSubclass<Payment, CardPayment>();
+        unregistered.AddSubclass<Payment, CardPayment>(
+            DiscriminatorFilter.Of("card", "credit_card")
+        );
 
         await Assert
             .That(() => CompiledCatalog.Compile(unregistered, Provider))
@@ -335,7 +337,7 @@ public sealed class TphStatementsAndCatalogTests
         var nonTph = new MappingCatalog();
 
         nonTph.Add<FlatRootPersistence, FlatRoot, Guid, FlatRootSnapshot>();
-        nonTph.AddSubclass<FlatRoot, FlatSub>();
+        nonTph.AddSubclass<FlatRoot, FlatSub>(DiscriminatorFilter.Of("sub"));
 
         await Assert
             .That(() => CompiledCatalog.Compile(nonTph, Provider))
@@ -344,14 +346,24 @@ public sealed class TphStatementsAndCatalogTests
         var chained = NewPaymentCatalog();
 
         await Assert
-            .That(() => chained.AddSubclass<CardPayment, CreditCardPayment>())
+            .That(() =>
+                chained.AddSubclass<CardPayment, CreditCardPayment>(
+                    DiscriminatorFilter.Of("credit_card")
+                )
+            )
             .Throws<InvalidOperationException>();
 
         var chainedUnregistered = new MappingCatalog();
 
         chainedUnregistered.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
-        chainedUnregistered.AddSubclass<Payment, CardPayment>();
-        chainedUnregistered.AddSubclass<CardPayment, CreditCardPayment>();
+
+        chainedUnregistered.AddSubclass<Payment, CardPayment>(
+            DiscriminatorFilter.Of("card", "credit_card")
+        );
+
+        chainedUnregistered.AddSubclass<CardPayment, CreditCardPayment>(
+            DiscriminatorFilter.Of("credit_card")
+        );
 
         await Assert
             .That(() => CompiledCatalog.Compile(chainedUnregistered, Provider))
@@ -362,13 +374,17 @@ public sealed class TphStatementsAndCatalogTests
         self.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
 
         await Assert
-            .That(() => self.AddSubclass<Payment, Payment>())
+            .That(() => self.AddSubclass<Payment, Payment>(DiscriminatorFilter.Of("card")))
             .Throws<InvalidOperationException>();
 
         var duplicate = NewPaymentCatalog();
 
         await Assert
-            .That(() => duplicate.AddSubclass<Payment, CardPayment>())
+            .That(() =>
+                duplicate.AddSubclass<Payment, CardPayment>(
+                    DiscriminatorFilter.Of("card", "credit_card")
+                )
+            )
             .Throws<InvalidOperationException>();
     }
 
@@ -438,14 +454,39 @@ public sealed class TphStatementsAndCatalogTests
             .IsTrue();
     }
 
+    [Test]
+    [Arguments("int")]
+    [Arguments("char")]
+    [Arguments("native enum")]
+    public async Task CompileRefusesAFilterThatDoesNotHoldTheDiscriminatorColumnType(string kind)
+    {
+        var catalog = new MappingCatalog();
+
+        catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
+
+        catalog.AddSubclass<Payment, WirePayment>(
+            kind switch
+            {
+                "int" => DiscriminatorFilter.Of(1),
+                "char" => DiscriminatorFilter.Of('w'),
+                _ => DiscriminatorFilter.NativeEnum("billing.kind", "wire"),
+            }
+        );
+
+        await Assert
+            .That(() => CompiledCatalog.Compile(catalog, Provider))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("payment_kind");
+    }
+
     private static MappingCatalog NewPaymentCatalog()
     {
         var catalog = new MappingCatalog();
 
         catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
-        catalog.AddSubclass<Payment, CardPayment>();
-        catalog.AddSubclass<Payment, CreditCardPayment>();
-        catalog.AddSubclass<Payment, WirePayment>();
+        catalog.AddSubclass<Payment, CardPayment>(DiscriminatorFilter.Of("card", "credit_card"));
+        catalog.AddSubclass<Payment, CreditCardPayment>(DiscriminatorFilter.Of("credit_card"));
+        catalog.AddSubclass<Payment, WirePayment>(DiscriminatorFilter.Of("wire"));
 
         return catalog;
     }

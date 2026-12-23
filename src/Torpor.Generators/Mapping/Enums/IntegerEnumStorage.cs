@@ -20,6 +20,8 @@ internal sealed record IntegerEnumStorage(
 
     protected override string Description => "as an integer";
 
+    protected override bool Accepts(long value) => DeclaredValues.Contains(value);
+
     protected override string IsDeclaredExpression(string value) =>
         $"{value} is {string.Join(" or ", DeclaredValues.Select(declared => Number(declared, NumberType)))}";
 

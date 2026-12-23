@@ -23,14 +23,14 @@ internal sealed record MappingRegistry(
 
     /// <summary>
     /// Orders the entries by persistence type and finds duplicate entities across all entries
-    /// (including TPH roots for <c>TORP0023</c>), while excluding TPH roots from emitted registry
-    /// entries until Slices 2/3.
+    /// (every mapping of an entity, so <c>TORP0023</c> sees a hierarchy root mapped twice), and
+    /// leaves out of the registry the entries with no generated persistence.
     /// </summary>
     public static MappingRegistry Of(IEnumerable<RegistryEntry> entries)
     {
         var ordered = entries.OrderBy(entry => entry.Persistence, StringComparer.Ordinal).ToList();
         var duplicates = DuplicateMapping.In(ordered);
-        var emittable = ordered.Where(entry => !entry.IsTph).ToList();
+        var emittable = ordered.Where(entry => entry.HasPersistence).ToList();
 
         var conversions = emittable.SelectMany(entry => entry.ValueConversions).Distinct();
         var components = emittable.SelectMany(entry => entry.ComponentTypes).Distinct();

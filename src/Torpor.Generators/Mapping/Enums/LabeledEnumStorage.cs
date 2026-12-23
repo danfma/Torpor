@@ -23,6 +23,12 @@ internal abstract record LabeledEnumStorage(
     /// <summary>The stored names as a storage key holds them: escaped and joined.</summary>
     protected string LabelsKey => string.Join(",", Labels.Select(KeyEscaped));
 
+    protected sealed override bool Accepts(long value) =>
+        Members.Any(member => member.Value == value);
+
+    protected sealed override string UndeclaredPhrase(string enumName) =>
+        $"is not a declared member of {enumName}";
+
     protected sealed override void WriteConversions(CodeWriter code)
     {
         WriteToProvider(code);
@@ -55,7 +61,7 @@ internal abstract record LabeledEnumStorage(
         }
 
         code.Line(
-            $"        _ => throw {Failure($"{{value}} is not a declared member of {Interpolated(EnumDisplay)}")},"
+            $"        _ => throw {Failure($"{{value}} {UndeclaredPhrase(Interpolated(EnumDisplay))}")},"
         );
 
         code.Line("    };");

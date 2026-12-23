@@ -60,4 +60,11 @@ public sealed class EnumConstraintNameTests
         await Assert.That(name).IsEqualTo(stem + "_x_enum_check");
         await Assert.That(Encoding.UTF8.GetByteCount(name)).IsEqualTo(63);
     }
+
+    /// <summary>The names are in users' databases, so one shortened name is pinned as a literal.</summary>
+    [Test]
+    public async Task AShortenedNameKeepsItsHash() =>
+        await Assert
+            .That(EnumConstraintName.For(new string('a', 41), "é" + new string('b', 20)))
+            .IsEqualTo(new string('a', 41) + "__fab2285d_enum_check");
 }

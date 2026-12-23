@@ -79,7 +79,7 @@ internal static class HierarchyResolver
             resolved[i] = ReferenceResolver.Resolve(hierarchies[i], entities, referenceType);
         }
 
-        return ValidateAcrossMappings(EquatableArray.From(resolved), entities);
+        return ValidateAcrossMappings(hierarchies, EquatableArray.From(resolved), entities);
     }
 
     /// <summary>
@@ -87,14 +87,16 @@ internal static class HierarchyResolver
     /// pipeline and the <see cref="MappedFields"/> suppressor, which must accept the same mappings.
     /// </summary>
     public static EquatableArray<MappingResult> ValidateAcrossMappings(
+        EquatableArray<MappingResult> hierarchies,
         EquatableArray<MappingResult> resolved,
         MappedEntities entities
     )
     {
         var validated = ElementTableResolver.Validate(resolved);
         var joined = ManyToManyResolver.Validate(validated, entities);
+        var supported = UnsupportedHierarchyFeatures.Reject(hierarchies, [.. joined]);
 
-        return PropagateRejections([.. joined]);
+        return HierarchyModelPass.Apply(PropagateRejections(supported));
     }
 
     /// <summary>
@@ -466,18 +468,13 @@ internal static class HierarchyResolver
 
         if (!rootItem.IsAbstract && rootMap.DiscriminatorValue is { } rootValue)
         {
-            if (rootValue.ValueTypeIdentity != disc.TypeIdentity)
-            {
-                AddDiagnostic(
-                    state.Added[rootIndex],
-                    MappingDiagnostics.InvalidDiscriminatorValue,
-                    rootValue.Call ?? rootItem.DeclarationSpan,
-                    rootMap.EntityDisplayName,
-                    disc.TypeDisplay
-                );
-
-                invalid = true;
-            }
+            invalid |= !ValidateDiscriminatorValue(
+                state.Added[rootIndex],
+                disc,
+                rootValue,
+                rootMap.EntityDisplayName,
+                rootItem.DeclarationSpan
+            );
         }
 
         invalid |= !ValidateSubclassDiscriminatorValues(state, disc, subIndices);
@@ -512,6 +509,14 @@ internal static class HierarchyResolver
             indexByEntity
         );
 
+        invalid |= !ValidateColumnsAreStored(
+            state,
+            rootMap,
+            subIndices,
+            subByEntity,
+            indexByEntity
+        );
+
         if (invalid)
         {
             RejectHierarchy(rootIndex, subIndices, state.Rejected);
@@ -520,6 +525,7 @@ internal static class HierarchyResolver
         }
 
         ReportImmutableOrphanDeletions(state, rootMap, subIndices);
+
         FinalizeHierarchy(
             state,
             rootIndex,
@@ -607,22 +613,64 @@ internal static class HierarchyResolver
                 continue;
             }
 
-            if (value.ValueTypeIdentity != disc.TypeIdentity)
-            {
-                AddDiagnostic(
+            if (
+                !ValidateDiscriminatorValue(
                     state.Added[subIdx],
-                    MappingDiagnostics.InvalidDiscriminatorValue,
-                    value.Call ?? state.Results[subIdx].DeclarationSpan,
+                    disc,
+                    value,
                     sub.EntityDisplayName,
-                    disc.TypeDisplay
-                );
-
+                    state.Results[subIdx].DeclarationSpan
+                )
+            )
+            {
                 state.Rejected[subIdx] = true;
                 valid = false;
             }
         }
 
         return valid;
+    }
+
+    /// <summary>
+    /// The value of a concrete type is of the discriminator's type (TORP0160) and, for an enum, one
+    /// the column stores (TORP0169): the converter runs in the static initialiser of the generated
+    /// persistence, so a value it refuses would fail the whole mapping at startup.
+    /// </summary>
+    private static bool ValidateDiscriminatorValue(
+        List<PipelineDiagnostic> diagnostics,
+        DiscriminatorSpec disc,
+        DiscriminatorValueSpec value,
+        string entityDisplayName,
+        SourceSpan? declaration
+    )
+    {
+        if (value.ValueTypeIdentity != disc.TypeIdentity)
+        {
+            AddDiagnostic(
+                diagnostics,
+                MappingDiagnostics.InvalidDiscriminatorValue,
+                value.Call ?? declaration,
+                entityDisplayName,
+                disc.TypeDisplay
+            );
+
+            return false;
+        }
+
+        if (disc.EnumStorage?.RefusalOf(value.EnumValue) is { } refusal)
+        {
+            AddDiagnostic(
+                diagnostics,
+                MappingDiagnostics.UnstorableDiscriminatorValue,
+                value.Call ?? declaration,
+                entityDisplayName,
+                $"{value.Display} {refusal}"
+            );
+
+            return false;
+        }
+
+        return true;
     }
 
     private static bool ValidateDuplicateDiscriminatorValues(
@@ -846,6 +894,59 @@ internal static class HierarchyResolver
         return valid;
     }
 
+    /// <summary>
+    /// The runtime refuses a shape with subtype columns when no concrete type inserts one, which is
+    /// the case when only abstract types with no concrete type below them map columns (TORP0167).
+    /// A hierarchy that lost a subtype is not judged: the lost one may be what stores them.
+    /// </summary>
+    private static bool ValidateColumnsAreStored(
+        ResolutionState state,
+        EntityMap rootMap,
+        List<int> subIndices,
+        Dictionary<string, SubclassMap> subByEntity,
+        Dictionary<string, int> indexByEntity
+    )
+    {
+        var someTypeStoresColumns = subIndices.Any(idx =>
+            !state.Results[idx].IsAbstract
+            && BuildChain(
+                    state.Results[idx].Subclass!,
+                    state.ParentBySub,
+                    subByEntity,
+                    indexByEntity
+                )
+                .Any(node => node.Members.Count > 0)
+        );
+
+        if (someTypeStoresColumns || state.RootHasRejectedSubclass.Contains(rootMap.EntityIdentity))
+        {
+            return true;
+        }
+
+        var valid = true;
+
+        foreach (var subIdx in subIndices)
+        {
+            var sub = state.Results[subIdx].Subclass!;
+
+            if (sub.Members.Count == 0)
+            {
+                continue;
+            }
+
+            AddDiagnostic(
+                state.Added[subIdx],
+                MappingDiagnostics.HierarchyColumnsNeverStored,
+                state.Results[subIdx].DeclarationSpan,
+                sub.EntityDisplayName
+            );
+
+            valid = false;
+        }
+
+        return valid;
+    }
+
     private static void ReportImmutableOrphanDeletions(
         ResolutionState state,
         EntityMap rootMap,
@@ -917,6 +1018,7 @@ internal static class HierarchyResolver
 
         var finalizedRoot = rootMap with
         {
+            IsHierarchyComplete = !state.RootHasRejectedSubclass.Contains(rootMap.EntityIdentity),
             SubclassIdentities = EquatableArray.From(
                 subIndices.Select(idx => state.Results[idx].EntityIdentity)
             ),

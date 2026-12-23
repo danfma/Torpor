@@ -66,8 +66,8 @@ private ICriteria<Order> Drafts(OrderId[] ids) =>
   (`OrderColumns.TotalAmount`, `OrderColumns.TotalCurrency`), a reference's key is a column
   (`OrderColumns.CustomerId`), and a value object compares with its own type through its
   converter.
-- `Where` calls are joined by `AND`. `Restrictions.And`, `Or` and `Not` combine criteria. A test
-  lists one of each kind of criterion:
+- `Where` calls are joined by `AND`. `Restrictions.And`, `Or` and `Not` combine criteria, and so do
+  the [logical operators](#logical-operators). A test lists one of each kind of criterion:
 
   ```csharp
   // tests/Torpor.Npgsql.Scenarios/CriteriaScenarios.cs
@@ -106,6 +106,41 @@ private ICriteria<Order> Drafts(OrderId[] ids) =>
   ```
 
 `SetLockMode` locks the rows a criteria returns ([concurrency](concurrency.md#pessimistic-locks)).
+
+In a table-per-hierarchy mapping ([ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md)),
+`Query<Payment>()` returns every type, filtered by the root's `<Entity>Columns`.
+
+A query of a subclass returns that class and the classes mapped below it: `Query<CardPayment>()`
+adds a predicate on the discriminator, with the values as parameters. Its `<SubStem>Columns`,
+here `CardPaymentColumns`, holds the inherited columns as well as its own:
+
+```csharp
+var cards = session
+    .Query<CardPayment>()
+    .Where(CardPaymentColumns.Amount.Gt(100m))
+    .OrderBy(CardPaymentColumns.Last4.Asc());
+```
+
+A query of the root cannot filter on a column that only a subclass has: query the subclass.
+
+### Logical operators
+
+`&`, `|` and `!` build what `Restrictions.And`, `Or` and `Not` build, with the same SQL and
+parameters; `&&` and `||` are the same as `&` and `|`, as in NHibernate
+([ADR-0038](../adr/0038-compiled-linq-queries.md), Decision 2). C# precedence and your parentheses
+group the SQL:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/CriteriaScenarios.cs
+var grouped = seeded && (isPlaced || !unannotated) && (isDraft || isPlaced);
+```
+
+Both sides are always evaluated, so neither side can guard the other against a `null`. Each binary
+operator makes a group of two terms: for a list of terms, pass them all to `Restrictions.And` or
+`Or`.
+
+> **Warning:** a criterion is not a condition. `if (criterion)` compiles and never enters its block,
+> and `criterion ? x : y` is always `y`.
 
 ## Repositories and signature queries
 

@@ -9,18 +9,53 @@ namespace Torpor.Sessions.Queries.Criteria;
 internal readonly struct CriteriaRenderContext(
     ISqlDialect dialect,
     PlaceholderStyle placeholders,
-    EntityShape? tenantShape = null
+    CriteriaSource? restriction = null
 ) : IEquatable<CriteriaRenderContext>
 {
     internal ISqlDialect Dialect { get; } = dialect;
 
     internal PlaceholderStyle Placeholders { get; } = placeholders;
 
-    internal EntityShape? TenantShape { get; } = tenantShape;
+    /// <summary>Gets the source whose own predicates the statement adds, if it has any.</summary>
+    internal CriteriaSource? Restriction { get; } = restriction;
 
-    internal SqlExpression? Filter(SqlExpression? predicate, ref int parameter)
+    /// <summary>
+    /// The predicate of the statement: the criteria's own, then the discriminator, then the tenant
+    /// (ADR-0034, Section 5), which is the order their parameters are numbered and bound in.
+    /// </summary>
+    internal SqlExpression? Filter(SqlExpression? predicate, ref int parameter) =>
+        AndTenant(AndDiscriminator(predicate, ref parameter), ref parameter);
+
+    public bool Equals(CriteriaRenderContext other) =>
+        ReferenceEquals(Dialect, other.Dialect)
+        && Placeholders == other.Placeholders
+        && Equals(Restriction, other.Restriction);
+
+    public override bool Equals(object? obj) => obj is CriteriaRenderContext other && Equals(other);
+
+    public override int GetHashCode() =>
+        HashCode.Combine(RuntimeHelpers.GetHashCode(Dialect), Placeholders, Restriction);
+
+    private SqlExpression? AndDiscriminator(SqlExpression? predicate, ref int parameter)
     {
-        if (TenantShape is not { } shape)
+        if (Restriction is not { Discriminator: { } filter, Shape: var shape })
+        {
+            return predicate;
+        }
+
+        var rows = filter.Predicate(
+            ColumnReference.Named(shape.ColumnAt(shape.DiscriminatorOrdinal)),
+            parameter
+        );
+
+        parameter += filter.ParameterCount;
+
+        return And(predicate, rows);
+    }
+
+    private SqlExpression? AndTenant(SqlExpression? predicate, ref int parameter)
+    {
+        if (Restriction is not { Shape: { IsTenantScoped: true } shape })
         {
             return predicate;
         }
@@ -30,16 +65,9 @@ internal readonly struct CriteriaRenderContext(
             ParameterReference.At(parameter++)
         );
 
-        return predicate is null ? tenant : Conjunction.Of([predicate, tenant]);
+        return And(predicate, tenant);
     }
 
-    public bool Equals(CriteriaRenderContext other) =>
-        ReferenceEquals(Dialect, other.Dialect)
-        && Placeholders == other.Placeholders
-        && ReferenceEquals(TenantShape, other.TenantShape);
-
-    public override bool Equals(object? obj) => obj is CriteriaRenderContext other && Equals(other);
-
-    public override int GetHashCode() =>
-        HashCode.Combine(RuntimeHelpers.GetHashCode(Dialect), Placeholders, TenantShape);
+    private static SqlExpression And(SqlExpression? predicate, SqlExpression next) =>
+        predicate is null ? next : Conjunction.Of([predicate, next]);
 }

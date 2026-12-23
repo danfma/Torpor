@@ -113,7 +113,7 @@ internal static class MappingPipeline
 
         // One converter per distinct storage of the whole compilation, however many columns use it.
         var storages = results
-            .Where(static result => result.Map is { IsTph: false })
+            .Where(static result => result.Map is { HasPersistence: true })
             .SelectMany(static (result, _) => result.Map!.EnumStorages.ToImmutableArray())
             .Collect()
             .SelectMany(static (all, _) => all.Distinct().ToImmutableArray())
@@ -139,8 +139,8 @@ internal static class MappingPipeline
         );
 
         // The registry needs only the type names of each registration, so a field edit in a
-        // mapping does not regenerate it. Include TPH roots so TORP0023 catches duplicate roots;
-        // MappingRegistry.Of omits TPH roots from emitted registry entries until Slices 2/3.
+        // mapping does not regenerate it. Every mapped root is included so TORP0023 catches
+        // duplicates, whether or not it has a persistence to register.
         var registry = results
             .Where(static result => result.Map is not null)
             .Select(static (result, _) => result.Map!.RegistryEntry)
@@ -284,15 +284,31 @@ internal static class MappingPipeline
 
     private static void Produce(SourceProductionContext production, MappingResult result)
     {
-        // Slice 1 skips TPH emission cleanly until Slices 2/3/4 add TPH Catalog & Persistence emission.
-        if (result.Map is { IsTph: false } map)
+        if (result.Map is { HasPersistence: true } map)
         {
-            production.AddSource(PersistenceEmitter.HintName(map), PersistenceEmitter.Emit(map));
+            var persistence = map.Hierarchy is null
+                ? PersistenceEmitter.Emit(map)
+                : HierarchyPersistenceEmitter.Emit(map);
+
+            production.AddSource(PersistenceEmitter.HintName(map), persistence);
 
             production.AddSource(
                 map.MappingMetadataName + ".Columns.g.cs",
-                ColumnsEmitter.Emit(map)
+                ColumnsEmitter.Emit(ColumnsTarget.Of(map))
             );
+
+            foreach (var subtype in map.Hierarchy?.Subtypes ?? [])
+            {
+                if (!subtype.HasRows)
+                {
+                    continue;
+                }
+
+                production.AddSource(
+                    subtype.Mapping.MappingMetadataName + ".Columns.g.cs",
+                    ColumnsEmitter.Emit(ColumnsTarget.Of(map, subtype))
+                );
+            }
 
             if (map.HasAssociations)
             {

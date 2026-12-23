@@ -4,6 +4,7 @@ using System.Linq;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -123,6 +124,9 @@ internal abstract class EntityModel
 
     public virtual ColumnSet InsertColumnsFor(byte typeTag) => default;
 
+    /// <summary>What the criteria queries of the entity read.</summary>
+    public virtual CriteriaSource CreateCriteriaSource() => new(Shape);
+
     public abstract void Verify();
 
     /// <summary>Queries an entity's tenant membership without creating a tracker or assigning ownership.</summary>
@@ -205,7 +209,10 @@ internal abstract class EntityModel
 /// operations that need them (hydrate, capture, compare, bind) live on the tracker the model creates,
 /// which is closed over both, so the session reaches them with one virtual call per operation.
 /// </summary>
-internal abstract class EntityModel<TEntity, TId> : EntityModel, ISubtypeTrackerSource<TEntity>
+internal abstract class EntityModel<TEntity, TId>
+    : EntityModel,
+        ISubtypeTrackerSource<TEntity>,
+        ISubtypeReaderSource<TEntity>
     where TEntity : class
     where TId : notnull, IEquatable<TId>
 {
@@ -229,6 +236,13 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel, ISubtypeTracker
     public EntityTracker CreateSubtypeTracker<TSub>(EntityTracker rootTracker)
         where TSub : class, TEntity =>
         new SubtypeTracker<TEntity, TSub, TId>((EntityTracker<TEntity, TId>)rootTracker);
+
+    /// <inheritdoc />
+    public UntrackedEntities<TSub> CreateSubtypeReader<TSub>(UntrackedEntities rootReader)
+        where TSub : class, TEntity =>
+        new SubtypeUntrackedEntities<TEntity, TSub, TId>(
+            (UntrackedEntities<TEntity, TId>)rootReader
+        );
 
     /// <inheritdoc />
     public abstract override EntityTracker<TEntity, TId> CreateTracker(
@@ -442,10 +456,15 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
     {
         public StatelessWrites With<TOwnership>(TOwnership ownership)
             where TOwnership : struct, IEntityOwnership<TEntity> =>
-            new StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>(
-                statements,
-                ownership
-            );
+            TPersistence.Shape.DiscriminatorOrdinal >= 0
+                ? new HierarchyStatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>(
+                    statements,
+                    ownership
+                )
+                : new StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>(
+                    statements,
+                    ownership
+                );
     }
 
     private readonly struct UntrackedEntitiesCreation(
