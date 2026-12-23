@@ -33,7 +33,8 @@ internal sealed class NullRow(
     public bool IsDroppedOnlyBySql(QueryCondition clause) =>
         AnswersOf(clause).Any(answer => answer.CSharp && answer.Sql != true);
 
-    private IEnumerable<NullRowAnswer> AnswersOf(QueryCondition condition) =>
+    // Arrays, never a lazy sequence: a join reads its right side once per answer of its left.
+    private NullRowAnswer[] AnswersOf(QueryCondition condition) =>
         condition switch
         {
             JunctionCondition junction => junction
@@ -41,18 +42,15 @@ internal sealed class NullRow(
                 .Aggregate((left, right) => Joined(left, right, junction.IsOr)),
             NegationCondition negation => AnswersOf(negation.Term)
                 .Select(answer => new NullRowAnswer(!answer.Sql, !answer.CSharp))
-                .Distinct(),
+                .Distinct()
+                .ToArray(),
             _ => tests.TryGetValue(condition, out var test) && test.Column == column
                 ? [test.Answer]
                 : Unread,
         };
 
     /// <summary>C#'s <c>&amp;</c> and <c>|</c> over <c>bool?</c> are SQL's <c>AND</c> and <c>OR</c>.</summary>
-    private static IEnumerable<NullRowAnswer> Joined(
-        IEnumerable<NullRowAnswer> left,
-        IEnumerable<NullRowAnswer> right,
-        bool isOr
-    ) =>
+    private static NullRowAnswer[] Joined(NullRowAnswer[] left, NullRowAnswer[] right, bool isOr) =>
         left.SelectMany(
                 _ => right,
                 (first, second) =>
@@ -60,5 +58,6 @@ internal sealed class NullRow(
                         ? new NullRowAnswer(first.Sql | second.Sql, first.CSharp || second.CSharp)
                         : new NullRowAnswer(first.Sql & second.Sql, first.CSharp && second.CSharp)
             )
-            .Distinct();
+            .Distinct()
+            .ToArray();
 }

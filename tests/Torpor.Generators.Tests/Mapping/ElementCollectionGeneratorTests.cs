@@ -914,7 +914,7 @@ public sealed class ElementCollectionGeneratorTests
     }
 
     [Test]
-    public async Task SubclassMappingBagIsRefusedCleanlyAndTphRootBagSkipsEmission()
+    public async Task BagsOfAHierarchyRootAndItsSubclassAreBothGenerated()
     {
         const string source = """
             #nullable enable
@@ -964,16 +964,14 @@ public sealed class ElementCollectionGeneratorTests
 
         var (run, _) = RunRaw(source);
 
-        await Assert.That(run.Diagnostics.Any(d => d.Id == "CS8785")).IsFalse();
-        await Assert.That(DiagnosticIds(run)).Contains("TORP0001");
-        await Assert
-            .That(
-                run.Results[0]
-                    .GeneratedSources.Any(s =>
-                        s.HintName == "Shop.Persistence.BaseItemMapping.g.cs"
-                    )
-            )
-            .IsFalse();
+        await Assert.That(DiagnosticIds(run)).IsEmpty();
+
+        var persistence = run.Results[0]
+            .GeneratedSources.Single(s => s.HintName == "Shop.Persistence.BaseItemMapping.g.cs")
+            .SourceText.ToString();
+
+        await Assert.That(persistence).Contains("loaders.ElementCollection<string>(0)");
+        await Assert.That(persistence).Contains("loaders.ElementCollection<string>(1)");
     }
 
     [Test]

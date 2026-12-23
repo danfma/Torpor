@@ -201,8 +201,9 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
     {
         await using var scenario = NpgsqlScenario.Open(database);
         var runner = Guid.NewGuid();
+        var other = Guid.NewGuid();
         var byRunner = ErrandCoded("advice-runner", runner);
-        var byOther = ErrandCoded("advice-other", Guid.NewGuid());
+        var byOther = ErrandCoded("advice-other", other);
         var unassigned = ErrandCoded("advice-unassigned");
 
         await SaveErrandsAsync(scenario, byRunner, byOther, unassigned);
@@ -210,16 +211,19 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
         await using var session = scenario.Factory.OpenSession();
         var errands = new ErrandBoard(session).Errands;
         var ids = new[] { byRunner.Id, byOther.Id, unassigned.Id };
+        var code = byOther.Code;
+
+        // '!=', and '==' under a '!': the warned query, then each test its message gives.
         var kept = Listed([byOther, unassigned]);
-        var notWanted = Listed([byOther]);
+        var assigned = Listed([byOther]);
 
         await Assert.That(Listed(await errands.NotRunByOrUnassigned(ids, runner))).IsEqualTo(kept);
 
         await Assert
             .That(Listed(await errands.AssignedButNotRunBy(ids, runner)))
-            .IsEqualTo(notWanted);
+            .IsEqualTo(assigned);
 
-        await Assert.That(Listed(await errands.NegatedRunner(ids, runner))).IsEqualTo(notWanted);
+        await Assert.That(Listed(await errands.NegatedRunner(ids, runner))).IsEqualTo(assigned);
 
         await Assert
             .That(Listed(await errands.NegatedRunnerOrUnassigned(ids, runner)))
@@ -227,7 +231,32 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
 
         await Assert
             .That(Listed(await errands.NegatedRunnerAssigned(ids, runner)))
-            .IsEqualTo(notWanted);
+            .IsEqualTo(assigned);
+
+        // Under a '!' beside another test, which keeps out the errand it names.
+        await Assert.That(await errands.NeitherCodedNorRunBy(ids, code, runner)).IsEmpty();
+
+        await Assert
+            .That(Listed(await errands.NeitherCodedNorRunByOrUnassigned(ids, code, runner)))
+            .IsEqualTo(Listed([unassigned]));
+
+        await Assert.That(await errands.NeitherCodedNorRunByAssigned(ids, code, runner)).IsEmpty();
+
+        // A null test elsewhere in the clause that leaves the null row dropped.
+        var run = Listed([byRunner, byOther]);
+
+        await Assert.That(Listed(await errands.NotRunByOrRun(ids, runner))).IsEqualTo(run);
+
+        await Assert
+            .That(Listed(await errands.NotRunByOrRunKeepingUnassigned(ids, runner)))
+            .IsEqualTo(Listed([byRunner, byOther, unassigned]));
+
+        await Assert.That(Listed(await errands.NotRunByOrRunAssigned(ids, runner))).IsEqualTo(run);
+
+        // Not warned: the other test drops the null row in C# too.
+        await Assert
+            .That(Listed(await errands.RunByTheOther(ids, runner, other)))
+            .IsEqualTo(assigned);
     }
 
     private static string Listed(IEnumerable<Errand> errands) =>

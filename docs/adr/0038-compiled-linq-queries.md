@@ -142,11 +142,29 @@ for an order with no customer, but SQL drops that row. EF Core adds a null check
 difference ([docs](https://learn.microsoft.com/en-us/ef/core/querying/null-comparisons)). Torpor does
 not. It warns:
 
-- **TORP0230 (warning)**, on the comparison inside the text, when a nullable column is tested in a way
-  that C# makes true for null: `!=`, or `==`, `<`, `<=`, `>`, `>=` or `Contains` under a `!`. A `!` over
-  `!=` cancels out and gives no warning.
-- It is not reported when the same `where` clause also tests that column for null. This says what the
-  author wants: `where o.CustomerId != customer || o.CustomerId == null`.
+- **TORP0230 (warning)**, on a comparison inside the text, when a `where` clause can keep in C# a row
+  that holds null in a nullable column, and SQL drops it: typically `!=`, or `==`, `<`, `<=`, `>`, `>=`
+  or `Contains` under a `!`. A `!` over `!=` cancels out and gives no warning.
+- A null test says what the author wants, and silences the warning where it settles the null row:
+  `where (o.CustomerId != customer || o.CustomerId == null)`.
+- **Decision of the implementation (2026-12-23, slice 3).** This replaces "not reported when the same
+  `where` clause also tests that column for null", which warned a clause that drops the row in C# too
+  (`o.CustomerId != a && o.CustomerId == b`) and was silent on one that loses it
+  (`o.CustomerId != a || !(o.CustomerId == null)`). The clause is judged whole, one nullable column at
+  a time: the row holds null in it. Its comparisons and null tests are then fixed (SQL answers
+  `UNKNOWN` to a comparison). Every other test may be true or false, a null test of another column
+  included, and no comparison of another column answers `UNKNOWN`, as if it held a value. Each node
+  carries the set of pairs (C# answer, SQL answer), at most six, so the cost is linear in the clause.
+  The warning is reported when the clause can be true in C# and not true in SQL, once per column and
+  clause, on a comparison that causes it.
+- **The advice** joins the null test to that comparison, which makes SQL answer it as C# does wherever
+  it stands: `(… || o.X == null)` keeps the null rows and `(… && o.X != null)` says they are not
+  wanted, the two changing places under an odd number of `!`. A test written outside the `!` was not
+  advised: beside `!(u || o.X == a)` it keeps rows that `u` excludes.
+- **Arguments are assumed not null:** criteria throw `ArgumentNullException` for a null value, and a
+  nullable parameter is refused.
+- **Known limit:** the sets forget that one test may appear twice, so a clause can be warned for a
+  combination that cannot happen.
 - It applies to the text form from its first version, and to any later form, because the binder reports
   it. ADR-0023 Amendment 3 adds it to that ADR.
 
@@ -250,7 +268,7 @@ slice 2 are in ADR-0023 Amendment 3. The join work extends `JoinSelectStatement`
 the public API contract. Mutation: make `|` build an `And`, and the SQL test must fail.
 
 **Tests of TORP0230:** `!=` and a negated `==`, `<` and `Contains` on a nullable column warn; the same
-on a required column do not; `!(x != p)` does not; a null test in the same clause silences it; a
+on a required column do not; `!(x != p)` does not; a null test that settles the null row silences it; a
 `#pragma` suppresses it; and a PostgreSQL row with a null key shows the SQL result.
 
 ## Probes

@@ -14,14 +14,14 @@ internal sealed class QueryBinding(SourceTextMap map)
     private readonly List<PipelineDiagnostic> _refusals = [];
     private readonly List<PipelineDiagnostic> _warnings = [];
     private readonly HashSet<string> _used = [];
-    private readonly List<string> _guarded = [];
+    private readonly List<QueryParameter> _guarded = [];
 
     public IReadOnlyList<PipelineDiagnostic> Refusals => _refusals;
 
     public IReadOnlyList<PipelineDiagnostic> Warnings => _warnings;
 
-    /// <summary>The arrays and collections the generated method refuses as null before it builds the query.</summary>
-    public IReadOnlyList<string> Guarded => _guarded;
+    /// <summary>The arrays and collections the generated method refuses as absent before it builds the query.</summary>
+    public IReadOnlyList<QueryParameter> Guarded => _guarded;
 
     public bool IsStopped { get; private set; }
 
@@ -31,25 +31,27 @@ internal sealed class QueryBinding(SourceTextMap map)
 
     /// <summary>
     /// A null array is an empty span to <c>In</c>, so <c>!Contains</c> of one reads every row; a
-    /// null collection would throw without naming the parameter.
+    /// default <c>ImmutableArray</c> is one too, and a null collection would throw without naming
+    /// the parameter.
     /// </summary>
     public void Guard(QueryParameter collection)
     {
-        if (!_guarded.Contains(collection.Name))
+        if (!_guarded.Contains(collection))
         {
-            _guarded.Add(collection.Name);
+            _guarded.Add(collection);
         }
     }
 
     public void Refuse(PipelineDiagnostic? refusal)
     {
-        if (refusal is not null)
+        // Two comparisons with one parameter give the same refusal, placed on the parameter.
+        if (refusal is not null && !_refusals.Contains(refusal))
         {
             _refusals.Add(refusal);
         }
     }
 
-    public void Refuse(QueryFinding finding) => _refusals.Add(finding.At(map));
+    public void Refuse(QueryFinding finding) => Refuse(finding.At(map));
 
     public void Stop(QueryFinding finding)
     {

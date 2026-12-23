@@ -77,7 +77,7 @@ public sealed class TextQueryEmissionTests
     [Arguments("List<System.Guid> ids", ToArray)]
     [Arguments("IReadOnlyCollection<System.Guid> ids", ToArray)]
     [Arguments("IEnumerable<System.Guid> ids", ToArray)]
-    public async Task ContainsIsInAndACollectionThatIsNoArrayIsSpread(string parameter, string call)
+    public async Task ContainsIsInOfTheCollectionsElementsAsAnArray(string parameter, string call)
     {
         await Assert
             .That(WhereOf("ids.Contains(o.Id)", parameter))
@@ -135,6 +135,22 @@ public sealed class TextQueryEmissionTests
 
         await Assert.That(implementation).Contains("Id.In([.. @ids])");
         await Assert.That(implementation).DoesNotContain("ThrowIfNull");
+    }
+
+    /// <summary>A default <c>ImmutableArray</c> spreads as an empty span, as a null array does.</summary>
+    [Test]
+    public async Task ADefaultImmutableArrayIsRefusedLikeANullOne()
+    {
+        var implementation = Implementation(
+            "from o in Orders where !ids.Contains(o.Id) select o",
+            "public partial ValueTask<IList<Order>> Find(System.Collections.Immutable.ImmutableArray<System.Guid> ids);"
+        );
+
+        await Assert.That(implementation).Contains("if (@ids.IsDefault)");
+
+        await Assert
+            .That(implementation)
+            .Contains("throw new global::System.ArgumentNullException(nameof(@ids));");
     }
 
     /// <summary>A spread takes the type's own <c>GetEnumerator</c>, which need not give the element.</summary>

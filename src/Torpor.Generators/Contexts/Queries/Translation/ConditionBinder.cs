@@ -214,7 +214,7 @@ internal sealed class ConditionBinder(
 
         _nulls.Compared(membership, column, members.Written(column), passesNull: false, negations);
 
-        if (collection.Element is { IsOfReference: true })
+        if (collection.Element is { Collection: not CollectionKind.Value })
         {
             binding.Guard(collection);
         }

@@ -19,12 +19,16 @@ namespace Torpor.Generators.Mapping;
 /// <param name="RootMembers">The root's own members at their ordinals.</param>
 /// <param name="Subtypes">Every mapped subtype, abstract ones included, in canonical order.</param>
 /// <param name="ConcreteTypes">The types that have rows, in type tag order.</param>
+/// <param name="Collections">The collections of every type, in the order of their index.</param>
+/// <param name="ElementCollections">The element collections of every type, in the order of their index.</param>
 internal sealed record HierarchyModel(
     string ReservedPrefix,
     int DiscriminatorOrdinal,
     EquatableArray<HierarchyMember> RootMembers,
     EquatableArray<HierarchySubtype> Subtypes,
-    EquatableArray<HierarchyConcreteType> ConcreteTypes
+    EquatableArray<HierarchyConcreteType> ConcreteTypes,
+    EquatableArray<HierarchyCollection> Collections,
+    EquatableArray<HierarchyElementCollection> ElementCollections
 )
 {
     /// <summary>The members every subtype declares, each once, in shape order.</summary>
@@ -54,15 +58,20 @@ internal sealed record HierarchyModel(
         var prefix = PrefixFreeIn(root);
         var discriminatorOrdinal = root.Columns.Count();
         var rootMembers = RootMembersOf(root);
-        var declared = DeclaredMembersOf(chains, prefix, discriminatorOrdinal + 1);
-        var subtypes = SubtypesOf(chains, rootMembers, declared);
+        var associations = new HierarchyAssociations(root, prefix);
+
+        var declared = DeclaredMembersOf(chains, associations, discriminatorOrdinal + 1);
+
+        var subtypes = SubtypesOf(chains, root.EntityIdentity, rootMembers, declared);
 
         return new HierarchyModel(
             prefix,
             discriminatorOrdinal,
             EquatableArray.From(rootMembers),
             EquatableArray.From(subtypes),
-            EquatableArray.From(ConcreteTypesOf(root, rootMembers, chains, subtypes))
+            EquatableArray.From(ConcreteTypesOf(root, rootMembers, chains, subtypes)),
+            EquatableArray.From(associations.Collections),
+            EquatableArray.From(associations.ElementCollections)
         );
     }
 
@@ -81,7 +90,7 @@ internal sealed record HierarchyModel(
     /// </summary>
     private static Dictionary<string, List<HierarchyMember>> DeclaredMembersOf(
         IReadOnlyList<IReadOnlyList<SubclassMap>> chains,
-        string prefix,
+        HierarchyAssociations associations,
         int firstOrdinal
     )
     {
@@ -93,10 +102,15 @@ internal sealed record HierarchyModel(
             var subclass = chains[index][chains[index].Count - 1];
             var members = new List<HierarchyMember>(subclass.Members.Count);
 
-            foreach (var member in subclass.Members)
+            // No row is of a type with nothing concrete below it, so nothing loads what it declares.
+            var own = HasRows(subclass, chains)
+                ? associations.Number(subclass, index)
+                : subclass.Members.ToList();
+
+            foreach (var member in own)
             {
                 members.Add(
-                    new HierarchyMember(member, $"{prefix}s{index}_{member.Name}", ordinal)
+                    new HierarchyMember(member, associations.NameIn(index, member.Name), ordinal)
                 );
 
                 ordinal += member.Columns.Count;
@@ -108,8 +122,14 @@ internal sealed record HierarchyModel(
         return declared;
     }
 
+    private static bool HasRows(
+        SubclassMap subtype,
+        IReadOnlyList<IReadOnlyList<SubclassMap>> chains
+    ) => ValuesBelow(subtype, chains).Any();
+
     private static List<HierarchySubtype> SubtypesOf(
         IReadOnlyList<IReadOnlyList<SubclassMap>> chains,
+        string rootIdentity,
         List<HierarchyMember> rootMembers,
         Dictionary<string, List<HierarchyMember>> declared
     ) =>
@@ -134,6 +154,9 @@ internal sealed record HierarchyModel(
                         subclass.TypeStem,
                         subclass.MappingMetadataName,
                         subclass.MappingIsPublic && subclass.EntityIsPublic
+                    ),
+                    EquatableArray.From(
+                        chain.Select(node => node.EntityIdentity).Prepend(rootIdentity)
                     )
                 );
             })
@@ -147,7 +170,7 @@ internal sealed record HierarchyModel(
         chains
             .Where(chain => chain.Any(node => node.EntityIdentity == subtype.EntityIdentity))
             .Select(chain => chain[chain.Count - 1])
-            .Where(node => !node.IsAbstract && node.DiscriminatorValue is not null)
+            .Where(node => node.HasRowsOfItsOwn)
             .Select(node => node.DiscriminatorValue!.LiteralExpression);
 
     /// <summary>
@@ -171,7 +194,8 @@ internal sealed record HierarchyModel(
                     root.EntityType,
                     root.EntityName,
                     rootValue.LiteralExpression,
-                    EquatableArray.From(rootMembers)
+                    EquatableArray.From(rootMembers),
+                    EquatableArray.From([root.EntityIdentity])
                 )
             );
         }
@@ -180,7 +204,7 @@ internal sealed record HierarchyModel(
         {
             var subclass = chains[index][chains[index].Count - 1];
 
-            if (subclass.IsAbstract || subclass.DiscriminatorValue is not { } value)
+            if (!subclass.HasRowsOfItsOwn || subclass.DiscriminatorValue is not { } value)
             {
                 continue;
             }
@@ -191,7 +215,8 @@ internal sealed record HierarchyModel(
                     subclass.EntityType,
                     subclass.EntityName,
                     value.LiteralExpression,
-                    subtypes[index].Members
+                    subtypes[index].Members,
+                    subtypes[index].ChainIdentities
                 )
             );
         }
@@ -201,7 +226,12 @@ internal sealed record HierarchyModel(
 
     private static string PrefixFreeIn(EntityMap root)
     {
-        var names = root.Members.SelectMany(member => member.AccessorNames).ToList();
+        var names = root
+            .Members.SelectMany(member => member.AccessorNames)
+            .Concat(root.Collections.SelectMany(collection => collection.AccessorNames))
+            .Concat(root.ElementCollections.SelectMany(bag => bag.AccessorNames))
+            .ToList();
+
         var prefix = "__";
 
         while (names.Exists(name => name.StartsWith(prefix, StringComparison.Ordinal)))
@@ -224,6 +254,7 @@ internal sealed record HierarchyModel(
 /// with nothing concrete below it.
 /// </param>
 /// <param name="Mapping">The names of its mapping.</param>
+/// <param name="ChainIdentities">The identities of the root, of its ancestors below it, then its own.</param>
 internal sealed record HierarchySubtype(
     string EntityIdentity,
     string EntityType,
@@ -231,7 +262,8 @@ internal sealed record HierarchySubtype(
     EquatableArray<HierarchyMember> DeclaredMembers,
     EquatableArray<HierarchyMember> Members,
     EquatableArray<string> DiscriminatorLiterals,
-    SubtypeMappingNames Mapping
+    SubtypeMappingNames Mapping,
+    EquatableArray<string> ChainIdentities
 )
 {
     /// <summary>
@@ -283,12 +315,14 @@ internal sealed record HierarchyMember(
 
 /// <summary>
 /// A type of a hierarchy that has rows: its type tag, its discriminator value as C# writes it, and
-/// every member it has, inherited ones included, in ordinal order.
+/// every member it has, inherited ones included, in ordinal order. <c>ChainIdentities</c> are the
+/// identities of the classes it is: the root, its ancestors and itself.
 /// </summary>
 internal sealed record HierarchyConcreteType(
     byte Tag,
     string EntityType,
     string EntityName,
     string DiscriminatorLiteral,
-    EquatableArray<HierarchyMember> Members
+    EquatableArray<HierarchyMember> Members,
+    EquatableArray<string> ChainIdentities
 );

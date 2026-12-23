@@ -110,6 +110,9 @@ var cards = session
 
 A query of the root cannot filter on a column that only a subclass has: query the subclass.
 
+A subclass has its own associations class too, `CardPaymentAssociations`, with the inherited
+references and collections and its own. Pass its descriptors to `Fetch` and `Initialize`.
+
 ### Logical operators
 
 `&`, `|` and `!` build what `Restrictions.And`, `Or` and `Not` build, with the same SQL and
@@ -263,11 +266,12 @@ public partial ValueTask<IList<Order>> InStatus(
 - The return types are those of a signature query. An `Association<Order>` parameter is a `Fetch`,
   and a `CancellationToken` is passed to the call.
 - A query follows SQL's null semantics, not C#'s. `o.CustomerId != customer` drops the orders with
-  no customer, and the build warns (TORP0230). Add `|| o.CustomerId == null` to keep them, or
-  `&& o.CustomerId != null` to say they are not wanted, in the same `where`: the warning reads
-  each clause on its own. When the comparison is under a `!`, write the test outside it:
-  `!(o.CustomerId == customer) || o.CustomerId == null`, in parentheses if more follows.
-- A null array given to `Contains` throws `ArgumentNullException` before a query is sent.
+  no customer, and the build warns (TORP0230). Write `(o.CustomerId != customer || o.CustomerId == null)`
+  to keep them, or `(o.CustomerId != customer && o.CustomerId != null)` to say they are not wanted,
+  in the same `where`: the warning reads each clause on its own. Under a `!` the two change places,
+  and the message says which to write.
+- A null array or collection given to `Contains`, or a default `ImmutableArray<T>`, throws
+  `ArgumentNullException` before a query is sent.
 - A `Page` parameter is the [page](#paging) of the list; the text says nothing about it.
 - What is not listed here (joins, projections, functions, arithmetic) is TORP0092, which says on
   the token what to write instead. Use criteria or `[Sql]` for it. Paging written in the text is a

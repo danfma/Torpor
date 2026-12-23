@@ -129,11 +129,11 @@ internal sealed record ContextSelection(
         );
     }
 
-    /// <summary>An aggregate with its entity as the mappings know it, and the collection that owns that entity.</summary>
     /// <summary>The <c>[Aggregate]</c> declaration of one of the context's entities.</summary>
     public AggregateDeclaration DeclarationOf(ContextEntity entity) =>
         Declaration.Aggregates.First(aggregate => aggregate.EntityIdentity == entity.Identity);
 
+    /// <summary>An aggregate with its entity as the mappings know it, and the collection that owns that entity.</summary>
     private static SelectedAggregate AggregateOf(
         AggregateDeclaration aggregate,
         Dictionary<string, KnownEntity> byIdentity,
@@ -146,8 +146,6 @@ internal sealed record ContextSelection(
         }
 
         var owner = known
-            .Select(candidate => candidate.Entity)
-            .OfType<ContextEntity>()
             .SelectMany(candidate =>
                 candidate
                     .Collections.Where(collection =>
@@ -155,7 +153,7 @@ internal sealed record ContextSelection(
                         && collection.ChildIdentity == aggregate.EntityIdentity
                     )
                     .Select(collection => new ChildOwner(
-                        candidate.Name,
+                        candidate.Name!,
                         collection.Name,
                         collection.Ownership
                     ))

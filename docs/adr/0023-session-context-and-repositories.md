@@ -616,7 +616,7 @@ Question b (paging) is **approved as recommended (owner, 2026-12-22) and not bui
 
 ### Points the implementation settled or found
 
-1. **`Contains` takes exactly the column's type.** The argument is a non-nullable array or collection of it, with no numeric widening, since `In` takes a `ReadOnlySpan<TValue>`. A `string` is not a collection. An array is passed as it is and anything else is spread.
+1. **`Contains` takes exactly the column's type.** The argument is a non-nullable array or collection of it, with no numeric widening, since `In` takes a `ReadOnlySpan<TValue>`. A `string` is not a collection. An array is passed as it is, another collection of a reference type is turned into an array through the interface that names its elements, and a struct is spread.
 2. **A nullable `Association<TEntity>`, and one on a `[Sql]` method, are TORP0077.** Several are each fetched, in order.
 3. **A second `orderby` clause is TORP0092:** it would replace the first in C#. One clause takes several keys.
 4. **A count or exists query drops its `orderby`.**
@@ -624,8 +624,8 @@ Question b (paging) is **approved as recommended (owner, 2026-12-22) and not bui
 6. **The range variable by itself** is refused by the binder, not the reader, so that a parameter it hides is reported first (question f).
 7. **Two language attributes are reported by a kind of its own**, registered before the others, and not by the registry's eligibility (Amendment 3, item 1). The languages are listed in `QueryLanguages`: a third one is added there as well as to the registry, and its message names it. One attribute written twice is one language, and only the compiler refuses it.
 8. **A null test on a required column is accepted** (`o.Priority == null`), on purpose: criteria accept it too. A warning can be added later without breaking anyone.
-9. **A null array given to `Contains` throws `ArgumentNullException`** before the query is built. `In` takes a span, and a null array is an empty one, so `!ids.Contains(o.Id)` would read every row. A null collection that is spread already throws.
-10. **TORP0230 under a `!`** says to write the null test outside the negation, and a test under it silences the warning only where it leaves no null row that C# keeps and SQL drops.
+9. **A null array or collection given to `Contains`, and a default `ImmutableArray<T>`, throw `ArgumentNullException`** before the query is built. `In` takes a span, and a null array or a default `ImmutableArray` is an empty one, so `!ids.Contains(o.Id)` would read every row.
+10. **TORP0230 judges the whole `where` clause**, one column at a time, and its advice joins the null test to the comparison it is reported on. This changes ADR-0038, Decision 4, where the reasons are.
 
 ### Known follow-ups
 
