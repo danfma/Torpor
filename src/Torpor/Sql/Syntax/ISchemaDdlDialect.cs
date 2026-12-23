@@ -29,8 +29,7 @@ public interface ISchemaDdlDialect
     string? DefaultTypeOf(Type providerType);
 
     /// <summary>
-    /// Whether every database has the named type, so a column may name it although the script does
-    /// not create it.
+    /// Whether the script may name the type in a column without creating it.
     /// </summary>
     /// <param name="type">The type a mapping names.</param>
     bool IsBuiltInType(DatabaseTypeName type);

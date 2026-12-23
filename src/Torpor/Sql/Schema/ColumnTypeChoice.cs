@@ -21,12 +21,12 @@ internal static class ColumnTypeChoice
             : null;
     }
 
-    /// <summary>The name of that type, by which columns are compared and messages show them.</summary>
-    public static string? NameOf(ISchemaDdlDialect dialect, ColumnDefinition definition) =>
+    /// <summary>The name of that type, or <see langword="null"/> when there is none.</summary>
+    public static ColumnTypeName? NameOf(ISchemaDdlDialect dialect, ColumnDefinition definition) =>
         For(dialect, definition) switch
         {
-            NamedColumnType named => named.Name.ToString(),
-            TextColumnType text => text.Text,
+            NamedColumnType named => new ColumnTypeName(named.Name.ToString(), IsNamed: true),
+            TextColumnType text => new ColumnTypeName(text.Text, IsNamed: false),
             _ => null,
         };
 }

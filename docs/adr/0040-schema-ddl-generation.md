@@ -234,7 +234,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
 | A foreign key over two column types, in any reference, collection or element table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
 | A foreign key over a column the script does not create | `Column '{column}' of table '{table}' is in foreign key '{name}', and the script does not create it.` |
-| A database type the script does not create | `Column '{column}' of table '{table}' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping of '{entity}' and the mappings that reference it, and write their tables by hand.` |
+| A database type the script does not create | `Column '{column}' of table '{table}' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping that declares '{entity}' and the mappings that reference it, and write their tables by hand.` |
 | An enum column, native or not, on a table no mapping uses | `The enum column '{column}' is on table '{table}', which no mapping uses.` |
 | An enum column, native or not, that the script does not create on a mapped table | `The enum column '{column}' of table '{table}' is a column that the script does not create.` |
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
@@ -252,8 +252,8 @@ The method throws one `InvalidOperationException`. Its message starts with
   a default `search_path` makes them one. The script does not know the `search_path` it runs with.
 - **Database types** (decided by the implementation in slice 2, **not yet confirmed by the owner**).
   The script names the native enum types that are registered with `CREATE TYPE`, and the types the
-  dialect says every database has (`ISchemaDdlDialect.IsBuiltInType`: `jsonb` in PostgreSQL), and no
-  other. An extension type or a domain, which only a hand-written persistence can name, is refused.
+  dialect accepts without creating (`ISchemaDdlDialect.IsBuiltInType`: `jsonb` in PostgreSQL), and
+  no other. An extension type or a domain, which only a hand-written persistence can name, is refused.
   One such column refuses the whole script; the way out is a factory without that mapping and the
   ones that reference it. Schema validation still accepts it. An opt-in for external types is a
   later, additive step.

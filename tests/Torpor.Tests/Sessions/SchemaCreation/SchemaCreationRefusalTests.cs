@@ -45,6 +45,8 @@ public sealed class SchemaCreationRefusalTests
     [Test]
     [Arguments("mood")]
     [Arguments("extensions.citext")]
+    // Both cases declare the columns of one entity type, which is static.
+    [NotInParallel]
     public async Task ADatabaseTypeTheScriptDoesNotCreate(string type)
     {
         Declare<Note>("notes", [Column<Guid>("id"), Column<string>("body", type: type)]);
@@ -52,7 +54,7 @@ public sealed class SchemaCreationRefusalTests
         await Assert
             .That(Refusal(Register<Note>))
             .IsEqualTo(
-                $"{One}Column 'body' of table 'notes' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping of '{Name<Note>()}' and the mappings that reference it, and write their tables by hand."
+                $"{One}Column 'body' of table 'notes' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping that declares '{Name<Note>()}' and the mappings that reference it, and write their tables by hand."
             );
     }
 
@@ -525,6 +527,41 @@ public sealed class SchemaCreationRefusalTests
     }
 
     [Test]
+    public async Task ANativeEnumNamedLikeABuiltInTypeIsAnotherType()
+    {
+        Declare<Era>("eras", [Column<string>("id", type: "date")]);
+
+        Declare<Relic>(
+            "relics",
+            [Column<Guid>("id"), Column<DateOnly>("era_id")],
+            associations: References<Era>("era_id")
+        );
+
+        var message = Refusal(Register<Era>, Register<Relic>, catalog =>
+            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "eras", "id", "date", "bronze"))
+        );
+
+        await Assert
+            .That(message)
+            .IsEqualTo(
+                $"{One}Column 'era_id' of table 'relics' is 'date' and column 'id' of table 'eras' is 'date', so foreign key 'relics_era_id_fkey' cannot reference it: the script requires one type on both sides."
+            );
+    }
+
+    [Test]
+    public async Task TwoProviderTypesWithoutADefaultAreTwoTypes()
+    {
+        Declare<Tally>("tallies", [Column<Guid>("id"), Column<uint>("n")]);
+        Declare<Total>("tallies", [Column<Guid>("id"), Column<ulong>("n")]);
+
+        await Assert
+            .That(Refusal(Register<Tally>, Register<Total>))
+            .Contains(
+                $"- Entities '{Name<Tally>()}' and '{Name<Total>()}' map table 'tallies' and disagree about column 'n'."
+            );
+    }
+
+    [Test]
     public async Task SeveralProblemsAreListedTogetherInOrdinalOrder()
     {
         Declare<First>("zz", [Column<Guid>("id"), Column<uint>("n")]);
@@ -646,4 +683,12 @@ public sealed class SchemaCreationRefusalTests
     private sealed class Postmark;
 
     private sealed class Memo;
+
+    private sealed class Era;
+
+    private sealed class Relic;
+
+    private sealed class Tally;
+
+    private sealed class Total;
 }
