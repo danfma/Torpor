@@ -98,7 +98,7 @@ internal sealed class SharedTableAgreement(ISchemaDdlDialect dialect, ICollectio
     }
 
     /// <summary>
-    /// A column a collection or an element table adds takes its definition from the owner, so it is
+    /// A column a collection, an element table or a join table adds takes its definition from the owner, so it is
     /// reported when it has another type than the column of that name: a foreign key over it would
     /// not be accepted. Its nullability is compared only for the key of a collection of a subtype,
     /// which the other rows of the hierarchy are inserted without.

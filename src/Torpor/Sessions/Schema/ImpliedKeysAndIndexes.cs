@@ -100,14 +100,14 @@ internal sealed class ImpliedKeysAndIndexes
     /// </summary>
     private void AddJoinTable(MappedJoinTable joinTable)
     {
-        var table = joinTable.Table.Table;
-        var tenant = joinTable.Table.JoinTenantColumn;
+        var table = joinTable.Join.Table;
+        var tenant = joinTable.Join.JoinTenantColumn;
         var expected = _tables[table];
 
         expected.ClaimPrimaryKey(expected.Entity, TenantFirst(tenant, joinTable.LinkColumns()));
-        AddForeignKey(table, tenant, joinTable.Table.OwnerKey, joinTable.Owner.Shape);
-        AddForeignKey(table, tenant, joinTable.Table.TargetKey, joinTable.Target.Shape);
-        expected.AddIndex(TenantFirst(tenant, joinTable.Table.TargetKey));
+        AddForeignKey(table, tenant, joinTable.Join.OwnerKey, joinTable.Owner.Shape);
+        AddForeignKey(table, tenant, joinTable.Join.TargetKey, joinTable.Target.Shape);
+        expected.AddIndex(TenantFirst(tenant, joinTable.Join.TargetKey));
     }
 
     /// <summary>

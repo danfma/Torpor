@@ -7,7 +7,7 @@ namespace Torpor.Sql.Schema;
 /// <summary>
 /// The columns a script creates for a table, in the order of ADR-0040, Decision 7: what the entities
 /// map, taken in ordinal order of their names, each in its mapping order; then what key-owning
-/// collections add, by owner; an element table keeps its own order. A column the database has by
+/// collections add, by owner; an element or join table keeps its own order. A column the database has by
 /// itself is left out. The order never depends on which entity type was used first.
 /// </summary>
 internal static class ScriptedColumns

@@ -13,12 +13,12 @@ namespace Torpor.Sessions.Schema;
 /// <param name="Owner">The entity that declares the owning side.</param>
 /// <param name="Target">The entity its members are, or the root of its class hierarchy.</param>
 /// <param name="Collection">The name of the collection field.</param>
-/// <param name="Table">The table as the statements of the collection use it.</param>
+/// <param name="Join">The table as the statements of the collection use it.</param>
 internal sealed record MappedJoinTable(
     EntityModel Owner,
     EntityModel Target,
     string Collection,
-    JoinTable Table
+    JoinTable Join
 )
 {
     /// <summary>
@@ -27,14 +27,11 @@ internal sealed record MappedJoinTable(
     /// </summary>
     public KeyColumns LinkColumns()
     {
-        var columns = new List<string>(Table.OwnerKey.Names.ToArray());
+        var columns = new List<string>(Join.OwnerKey.Count + Join.TargetKey.Count);
 
-        for (var position = 0; position < Table.TargetKey.Count; position++)
+        foreach (var (column, _, _) in Links())
         {
-            if (Table.SharedOwnerIndices[position] < 0)
-            {
-                columns.Add(Table.TargetKey[position]);
-            }
+            columns.Add(column);
         }
 
         return KeyColumns.Of([.. columns]);
@@ -46,27 +43,14 @@ internal sealed record MappedJoinTable(
     /// </summary>
     public ExpectedTable Describe()
     {
-        var expected = new ExpectedTable(Table.Table, $"{Owner.EntityName}.{Collection}");
+        var expected = new ExpectedTable(Join.Table, $"{Owner.EntityName}.{Collection}");
 
-        for (var position = 0; position < Table.OwnerKey.Count; position++)
+        foreach (var (column, source, ordinal) in Links())
         {
-            Add(expected, Table.OwnerKey[position], Owner, Owner.Shape.KeyOrdinals[position]);
+            Add(expected, column, source, ordinal);
         }
 
-        for (var position = 0; position < Table.TargetKey.Count; position++)
-        {
-            if (Table.SharedOwnerIndices[position] < 0)
-            {
-                Add(
-                    expected,
-                    Table.TargetKey[position],
-                    Target,
-                    Target.Shape.KeyOrdinals[position]
-                );
-            }
-        }
-
-        if (Table.JoinTenantColumn is { } tenant)
+        if (Join.JoinTenantColumn is { } tenant)
         {
             Add(expected, tenant, Owner, Owner.Shape.TenantOrdinal);
         }
@@ -74,11 +58,31 @@ internal sealed record MappedJoinTable(
         return expected;
     }
 
+    // The columns of one link, each with the entity column it takes its type from.
+    private IEnumerable<(string Column, EntityModel Source, int Ordinal)> Links()
+    {
+        for (var position = 0; position < Join.OwnerKey.Count; position++)
+        {
+            yield return (Join.OwnerKey[position], Owner, Owner.Shape.KeyOrdinals[position]);
+        }
+
+        for (var position = 0; position < Join.TargetKey.Count; position++)
+        {
+            if (Join.SharedOwnerIndices[position] < 0)
+            {
+                yield return (Join.TargetKey[position], Target, Target.Shape.KeyOrdinals[position]);
+            }
+        }
+    }
+
     /// <summary>Lists the join tables of the compiled entities.</summary>
     /// <param name="entities">The compiled entities.</param>
     /// <returns>One per owning many-to-many collection, in the order of the entities.</returns>
     public static List<MappedJoinTable> Of(ReadOnlySpan<CompiledEntity?> entities)
     {
+        // A class hierarchy shares one table and declares a collection on its root, so a subtype
+        // lists no table of its own and a subtype target stands for the root. The catalog refuses
+        // both until ADR-0035, Slice 3, lifts that limit.
         var models = new Dictionary<Type, EntityModel>();
 
         foreach (var entity in entities)

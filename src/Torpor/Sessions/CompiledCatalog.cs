@@ -120,7 +120,7 @@ internal sealed class CompiledCatalog
 
         foreach (var joinTable in MappedJoinTable.Of(_entities))
         {
-            if (joinTable.Table.Table.Schema is { } joinSchema)
+            if (joinTable.Join.Table.Schema is { } joinSchema)
             {
                 schemas.Add(joinSchema);
             }
