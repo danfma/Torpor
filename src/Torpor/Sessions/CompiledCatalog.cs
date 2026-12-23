@@ -512,6 +512,7 @@ internal sealed class CompiledCatalog
 
         VerifyAll(registrations);
         VerifyAssociationOwnership(registrations);
+        ManyToManyHierarchyLimit.Verify(registrations, subclasses);
 
         var ranks = FlushRanks.Of(registrations);
         var edges = CollectionEdges.Of(registrations);

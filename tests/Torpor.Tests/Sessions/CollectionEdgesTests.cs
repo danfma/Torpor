@@ -521,6 +521,9 @@ public sealed partial class CollectionEdgesTests
         public static ColumnDefinition[] Definitions { get; set; } = [];
 
         public static bool VersionGenerated { get; set; }
+
+        /// <summary>Set to make the entity the root of a table-per-hierarchy.</summary>
+        public static int? DiscriminatorOrdinal { get; set; }
     }
 
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
@@ -530,15 +533,28 @@ public sealed partial class CollectionEdgesTests
             Graph<TEntity>.Definitions;
 
         public static EntityShape Shape =>
-            EntityShape.Create(
-                TableName.From("entities"),
-                Graph<TEntity>.Columns,
-                Graph<TEntity>.Key,
-                Graph<TEntity>.Version,
-                Graph<TEntity>.Tenant,
-                Graph<TEntity>.Tenant is null ? null : typeof(Guid),
-                Graph<TEntity>.VersionGenerated
-            );
+            Graph<TEntity>.DiscriminatorOrdinal is { } discriminator
+                ? EntityShape.Create(
+                    TableName.From("entities"),
+                    Graph<TEntity>.Columns,
+                    Graph<TEntity>.Key,
+                    versionColumn: null,
+                    tenantColumn: null,
+                    tenantProviderType: null,
+                    versionGenerated: false,
+                    mutable: true,
+                    rootColumnCount: discriminator,
+                    discriminatorOrdinal: discriminator
+                )
+                : EntityShape.Create(
+                    TableName.From("entities"),
+                    Graph<TEntity>.Columns,
+                    Graph<TEntity>.Key,
+                    Graph<TEntity>.Version,
+                    Graph<TEntity>.Tenant,
+                    Graph<TEntity>.Tenant is null ? null : typeof(Guid),
+                    Graph<TEntity>.VersionGenerated
+                );
 
         public static void FillTenant(TEntity entity, Guid tenant) { }
 
