@@ -21,7 +21,7 @@ using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions;
 
-public sealed class ElementCollectionSessionTests
+public sealed partial class ElementCollectionSessionTests
 {
     [Test]
     public async Task RejectWritesPreservesDirtyStateAndRetrySucceeds()

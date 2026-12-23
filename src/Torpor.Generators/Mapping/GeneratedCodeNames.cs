@@ -26,17 +26,14 @@ internal static class GeneratedCodeNames
     /// <summary>Helper of <c>Verify()</c> that checks the constructor accessor.</summary>
     public const string ProbeConstructor = "ProbeConstructor";
 
-    /// <summary>Helper of hydration that calls a value converter.</summary>
-    public const string FromProvider = "FromProvider";
-
     /// <summary>
-    /// The same helper in the columns class, where a field could give a member the name
-    /// <see cref="FromProvider"/>. A backing-field name keeps its underscores, so this name is reserved too.
+    /// Helper of hydration and of the column readers that calls a value converter. The underscores
+    /// keep it clear of member names; a backing-field name keeps its own, so it is reserved too.
     /// </summary>
-    public const string ColumnReadHelper = "__FromProvider";
+    public const string FromProvider = "__FromProvider";
 
-    /// <summary>Helper of parameter binding that calls a value converter.</summary>
-    public const string ToProvider = "ToProvider";
+    /// <summary>Helper of parameter binding that calls a value converter, named as <see cref="FromProvider"/> is.</summary>
+    public const string ToProvider = "__ToProvider";
 
     /// <summary>The member of a generated columns class that gives the entity's table as a mapped name.</summary>
     public const string MappedTable = "Table";
@@ -142,7 +139,7 @@ internal static class GeneratedCodeNames
             StringComparer.Ordinal,
             CriteriaTypeOf(typeStem),
             ToProvider,
-            ColumnReadHelper,
+            FromProvider,
             MappedTable,
             MappedColumns
         );

@@ -192,6 +192,8 @@ public sealed class CheckedBatchExecutionTests
 
         private WriteKind Kind => checksRows ? WriteKind.Update : WriteKind.Insert;
 
+        public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows;
+
         public override PendingWrite NextWrite(WriteKind kind, int start) =>
             kind == Kind && start < count ? new PendingWrite(this, start, Kind, default) : default;
 

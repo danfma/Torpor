@@ -1622,7 +1622,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `'{0}' cannot be a repository query: {1}; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name), [Query] or [Sql]; write anything else by hand over Query()`
 
-**Cause.** A partial method cannot be a repository query: it is generic, returns by reference, has `ref`/`in`/`out` parameters, more than one `CancellationToken`, two query attributes, or redeclares a generated member. An `Association<TEntity>` parameter is refused on a count or exists query, when it is nullable or of another entity than the query reads, and on a `[Sql]` method. A `Page` parameter is refused on a count or exists query, on one that returns a single entity, when it is nullable or optional (it has a default value or `[Optional]`), when there are two, and on a `[Sql]` method. A `[Sql]` method is also refused when it sets `RefreshEntity` to a value `EntityRefresh` does not define, sets `RefreshEntity` or `ReadOnly = true` but returns no entity (a DTO, a scalar or a command tracks nothing, so it has nothing to refresh and no mode to set), or sets `RefreshEntity` to `Version` for an entity without a version. The reason in the message says which.
+**Cause.** A partial method cannot be a repository query: it is generic, returns by reference, has `ref`/`in`/`out` parameters, more than one `CancellationToken`, two query attributes, or redeclares a generated member. An `Association<TEntity>` parameter is refused on a count or exists query, on a `[Query]` with a `select` of a member or a `new`, when it is nullable or of another entity than the query reads, and on a `[Sql]` method. A `Page` parameter is refused on a count or exists query, on one that returns a single entity or a single selected value, when it is nullable or optional (it has a default value or `[Optional]`), when there are two, and on a `[Sql]` method. A `[Sql]` method is also refused when it sets `RefreshEntity` to a value `EntityRefresh` does not define, sets `RefreshEntity` or `ReadOnly = true` but returns no entity (a DTO, a scalar or a command tracks nothing, so it has nothing to refresh and no mode to set), or sets `RefreshEntity` to `Version` for an entity without a version. The reason in the message says which.
 
 **Fix.** Write a partial instance method with value parameters and at most one `CancellationToken`, with no attribute, `[Query]` or `[Sql]`. Write anything else by hand over `Query()`. Take a `Page` only in a signature or `[Query]` method that returns `ValueTask<IList<T>>`; in `[Sql]` write `LIMIT :take OFFSET :skip` and take two `int` parameters. Drop `RefreshEntity` or `ReadOnly` from a `[Sql]` method that returns no entity, and use `Full` for an entity without a version.
 
@@ -1634,7 +1634,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 **Cause.** The return type is not one the query kind produces (the message lists them), it is declared where nullable annotations are disabled, or a signature or `[Sql]` method returns rows of an abstract subclass with no concrete type below it ([`TORP0168`](#torp0168-abstract-subclass-with-no-concrete-type-below-it)), which no row can be of.
 
-**Fix.** Return `ValueTask<IList<T>>`, `ValueTask<T?>`, `ValueTask<T>`, `ValueTask<long>` or `ValueTask<bool>` for a signature query; `[Sql]` also takes scalars, DTOs and `ValueTask`. For rows of a subclass no row can be of, map a concrete type below it, or remove the method.
+**Fix.** Return `ValueTask<IList<T>>`, `ValueTask<T?>`, `ValueTask<T>`, `ValueTask<long>` or `ValueTask<bool>` for a signature query; `[Query]` with a `select` of a member or a `new` returns those values or DTOs, and `[Sql]` also takes scalars, DTOs and `ValueTask`. For rows of a subclass no row can be of, map a concrete type below it, or remove the method.
 
 ### TORP0079: The query returns another entity than the one it reads
 
@@ -1774,7 +1774,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member or a function with a parameter, an enum constant or a literal of its own type, '== null' and '!= null', &&, ||, ! and parentheses, values.Contains(o.Member), ToLower, ToUpper, StartsWith, EndsWith, Contains and ?? on a string member, and the functions lower, upper, trim, length, coalesce, starts_with, like and those [SqlFunction] declares; use [Sql] for anything else`
+> `Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' (the range variable, a member or 'new' of members), comparisons (==, !=, <, <=, >, >=) of a member or a function with a parameter, an enum constant or a literal of its own type, '== null' and '!= null', &&, ||, ! and parentheses, values.Contains(o.Member), ToLower, ToUpper, StartsWith, EndsWith, Contains and ?? on a string member, and the functions lower, upper, trim, length, coalesce, starts_with, like and those [SqlFunction] declares; use [Sql] for anything else`
 
 **Cause.** The text parses as C#, but holds what `[Query]` does not translate. The message names it, says what to write where one line can, and lists what is supported.
 
@@ -1888,6 +1888,36 @@ becomes `!(o.Member == x && o.Member != null)` to keep the null rows, or suppres
 
 A comparison written twice in one clause is read as two that do not depend on each other, so a
 clause can be warned for a combination that cannot happen.
+
+### TORP0290: The selected column may be null
+
+Error, `Torpor.Context`. See [ADR-0041](../adr/0041-projections-in-criteria.md).
+
+> `{0}`
+
+**Cause.** A `select` of a `[Query]` puts a column that may hold NULL into a return type or member that is not nullable. A `where` that tests for null does not silence it.
+
+**Fix.** Declare the return type or the member with `?`.
+
+### TORP0291: The type is not the selected column's
+
+Error, `Torpor.Context`. See [ADR-0041](../adr/0041-projections-in-criteria.md).
+
+> `{0}`
+
+**Cause.** A `select` puts a column into a return type or member of another type. No numeric conversion applies.
+
+**Fix.** Declare the column's type or its nullable form.
+
+### TORP0292: The 'new' of 'select' does not match the return type
+
+Error, `Torpor.Context`. See [ADR-0041](../adr/0041-projections-in-criteria.md).
+
+> `{0}`
+
+**Cause.** The `new` creates another class than the method returns, or its arguments do not match the constructor and members of the class: a missing or extra argument, or a property that cannot be set once.
+
+**Fix.** Match the constructor's parameters by position, or name settable properties in an initializer. The two are not mixed: when a member outside the constructor must be filled beside a parameter that no initializer can set, write criteria with a projection list, or `[Sql]`. Remove a value past the last parameter when the class has no member outside the constructor to take it.
 
 ## Runtime errors of read-only entities
 

@@ -89,7 +89,8 @@ internal static class CriteriaCommandBuilder
         ISqlDialect dialect,
         IParameterBinder binder,
         ITenantBinder tenantBinder,
-        CriteriaDefinition<TEntity> definition
+        CriteriaDefinition<TEntity> definition,
+        CriteriaCommandShape count
     )
         where TEntity : class
     {
@@ -97,7 +98,7 @@ internal static class CriteriaCommandBuilder
 
         return QueryRun.Run<long, MaterializedRows<long, CountRows>>(
             origin,
-            Prepare(origin, dialect, binder, tenantBinder, definition, definition.Count),
+            Prepare(origin, dialect, binder, tenantBinder, definition, count),
             new(new(), CommandBehavior.Default),
             StatementKind.Query
         );

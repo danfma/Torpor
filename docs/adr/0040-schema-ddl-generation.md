@@ -21,7 +21,9 @@
    migration history, no execution. Slices 1 and 2 can start now; slice 3 waits for ADR-0034 slice 5
    and ADR-0035 slice 4. *Cost:* four small PRs and one optional dialect interface.
 2. **The tenant column comes first in every key and index** of a `TenantId(...)` entity: primary key,
-   foreign keys, collection indexes, and a join table's key. *Cost:* wider indexes, and the script says
+   foreign keys, collection indexes, and a join table's key. A foreign key to a global target leaves it
+   out, and so does the index of that target in a join table (Decision 4, amended). *Cost:* wider
+   indexes, and the script says
    something the mapping does not. Changing a primary key later rebuilds it and every foreign key to it.
 3. **Every mapped foreign key is written, without `ON DELETE`,** with one index per collection key and
    one on a join table's target key. *Cost:* deleting a many-to-many target that still has join rows
@@ -185,11 +187,11 @@ ordinary key column, and nothing is added for it.
 |---|---|
 | Primary key of an entity table | `[tenant,] <identifier columns in key order>` |
 | Primary key of an element table | None: duplicates are legal in a bag |
-| Primary key of a join table (slice 3) | `[tenant,] <owner key>, <target key>`, a shared column once |
+| Primary key of a join table | `[tenant,] <owner key>, <target key>`, a shared column once |
 | Foreign key to a tenant-owned target | `(tenant, <key columns>)` references `(tenant, <target key>)` |
 | Foreign key to a global target | `(<key columns>)` references `(<target key>)`; no tenant |
 | Index of a collection key | `[tenant,] <key columns>` of the child or element table |
-| Second index of a join table (slice 3) | `[tenant,] <target key>`, for inverse loads and target deletes |
+| Second index of a join table | The columns of the foreign key to the target: `(tenant, <target key>)` to a tenant-owned target, `(<target key>)` to a global one (amended) |
 
 - **Foreign keys come from** each many-to-one edge (`KeyOnly()` included), each key-owning collection,
   each element table, and both sides of a join table. An inverse collection adds only its index: the
@@ -198,6 +200,14 @@ ordinary key column, and nothing is added for it.
 - **`MATCH SIMPLE`**, PostgreSQL's default, is kept and not written: a null reference beside a non-null
   tenant must pass. There is no `ON DELETE`, because Torpor orders its own deletes and a database
   cascade would remove rows the session still tracks.
+- **The second index of a join table serves inverse loads and target deletes** (amended; decided by
+  the owner on 2026-12-23, built). The delete of a global target looks up the join rows by the target
+  key alone, because that foreign key has no tenant. An index that starts with the tenant column
+  serves that lookup poorly: before PostgreSQL 18 only by reading the whole index, and from 18 by a
+  skip scan whose cost grows with the number of tenants. There is no inverse load to lose: a global target has no inverse side to
+  a tenant-owned owner, so this index serves only the delete. So a join table of a tenant-owned owner and a global target indexes
+  `(<target key>)`. Every other join table keeps `[tenant,] <target key>`. The name of Decision 5
+  follows the columns: `account_tags_tag_id_idx`, not `account_tags_tenant_id_tag_id_idx`.
 - **An index is skipped** when its columns are, in order, the start of the table's primary key.
 - An identical foreign key or index that two edges produce is written once.
 - A many-to-one without a collection gets no index.
@@ -240,7 +250,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Shared table, a required column that only a subtype collection's key is left to write | `Column '{column}' of table '{table}' is NOT NULL as '{entity}' maps it, and in the class hierarchy the '{subtype}' members of {owner}.{collection} write it but not every insert does, so an insert that leaves it out would fail. Make that member nullable.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
 | Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
-| A foreign key over two column types, in any reference, collection or element table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
+| A foreign key over two column types, in any reference, collection, element table or join table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
 | A foreign key over a column the script does not create | `Column '{column}' of table '{table}' is in foreign key '{name}', and the script does not create it.` |
 | A database type the script does not create | `Column '{column}' of table '{table}' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping that declares '{entity}' and the mappings that reference it, and write their tables by hand.` |
 | An enum column, native or not, on a table no mapping uses | `The enum column '{column}' is on table '{table}', which no mapping uses.` |
@@ -251,7 +261,6 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
 | One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
 | A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
-| A many-to-many collection, until join tables are created (#94) | `The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet.` |
 
 - A dialect without `ISchemaDdlDialect` is checked first and alone:
   `The dialect '{type}' cannot write a schema creation script.`
@@ -288,8 +297,9 @@ The method throws one `InvalidOperationException`. Its message starts with
 - A `NOT NULL` column that only one entity of a shared table maps is **not** a problem. It stays
   `NOT NULL`, as validation expects (`SchemaComparer.CompareColumn`). Two
   exceptions, both in the table of a class hierarchy, are refused: an entity that does not map the
-  discriminator, which is required and has no default (*decided by the implementation, not
-  confirmed*), and a mapped `NOT NULL` column that is also the key of a collection of a subtype,
+  discriminator, which is required and has no default, also when that entity is only read
+  (*confirmed by the owner on 2026-12-23*), and a mapped
+  `NOT NULL` column that is also the key of a collection of a subtype,
   which the other rows are inserted without. Validation reports the second one too, unless the
   column has a default.
 - Validation keeps accepting what the script refuses, with the one exception above: since #101 it
@@ -300,7 +310,9 @@ The method throws one `InvalidOperationException`. Its message starts with
 ### 7. Order, determinism and safety
 
 - **Order of statements:**
-  1. `CREATE SCHEMA IF NOT EXISTS`, for each schema a mapping names (`CompiledCatalog.cs:87`);
+  1. `CREATE SCHEMA IF NOT EXISTS`, for each schema a mapping names
+     (`CompiledCatalog.NamedSchemas()`) that
+     the dialect does not have built in (below);
   2. `CREATE TYPE ... AS ENUM`;
   3. `CREATE TABLE`, with its columns and then `CONSTRAINT ... PRIMARY KEY`;
   4. `ALTER TABLE ... ADD CONSTRAINT` for enum checks;
@@ -308,7 +320,8 @@ The method throws one `InvalidOperationException`. Its message starts with
   6. `CREATE INDEX`.
 - **Sort inside each group:** schema (none first), then table, then object name, all ordinal. Columns:
   the entity's mapping order, then the columns a key-owning collection adds, in key order. Element
-  table: owner key, tenant, element columns. In a shared table, the entities are taken in ordinal order
+  table: owner key, tenant, element columns. Join table (ADR-0035): owner key, target key, tenant, a
+  shared column once; its primary key has the tenant first. In a shared table, the entities are taken in ordinal order
   of their full names, and each adds the columns not yet there.
 - **Why not catalog order:** an entity's slot is a process-wide counter
   (`src/Torpor/Sessions/EntitySlot.cs:17`), so it depends on which type was used first. The text also
@@ -319,6 +332,14 @@ The method throws one `InvalidOperationException`. Its message starts with
 - **Quoting:** every identifier goes through `ISqlDialect.QuoteIdentifier`.
 - **Nothing destructive.** Tables use plain `CREATE TABLE`: on a database that has the table, the script
   must stop, not skip it. Only `CREATE SCHEMA` uses `IF NOT EXISTS`, because schemas are often shared.
+- **No `CREATE SCHEMA` for `public`** (amended; decided by the owner on 2026-12-23, built). PostgreSQL
+  asks for `CREATE` on the database even when the schema exists, so the statement failed for a role
+  without it, and PostgreSQL creates `public` in every new database. Tables and types mapped to
+  `public` keep the `"public".` prefix. In a database whose `public` schema was dropped, the first
+  statement that creates an object in it fails (`3F000`, `schema "public" does not exist`). The rule
+  is the dialect's, not the plan's: `ISchemaDdlDialect.IsBuiltInSchema(string name)`, true in
+  PostgreSQL for `public` alone, compared ordinally (`"Public"` is another schema). The new
+  public member was confirmed by the owner on 2026-12-23.
 - **Schema per tenant:** the names are unqualified, so the runner sets `search_path` first. Running it
   on a Torpor tenant route fails, as ADR-0013 warns (`docs/adr/0013-multi-tenancy.md:85-87`).
 
@@ -344,8 +365,10 @@ CREATE INDEX "order_lines_order_id_idx" ON "order_lines" ("order_id");
 - `Torpor.Sql.Syntax`: `CreateSchemaStatement`, `CreateTableStatement`, `AddForeignKeyStatement` and
   `CreateIndexStatement`, written by an optional `ISchemaDdlDialect`. It has one `Write` per node and
   `string? DefaultTypeOf(Type providerType)`, `bool IsBuiltInType(DatabaseTypeName type)`,
-  `bool IsCatalogTypeName(string name)`, `bool IsCatalogRelationName(string name)` and
-  `bool IsReservedSchemaName(string name)`. The interface has one implementation and is not settled:
+  `bool IsCatalogTypeName(string name)`, `bool IsCatalogRelationName(string name)`,
+  `bool IsReservedSchemaName(string name)` and `bool IsBuiltInSchema(string name)` (Decision 7).
+  Adding the last one breaks a dialect written outside Torpor against the alpha packages: it has to
+  implement it. The interface has one implementation and is not settled:
   a second dialect may split the judging of names from the writing. It is
   separate from `ISqlDialect` for the reason `IJsonSqlDialect` is
   (`src/Torpor/Sql/Syntax/IJsonSqlDialect.cs:27`): other dialects still compile. `PostgreSqlDialect`
@@ -443,10 +466,10 @@ if (args is ["schema"])
        of a key, and SQLite has no `ALTER TABLE ... ADD CONSTRAINT`.
    - Test 1's "all scenario mappings" left out the class hierarchies until slice 3. Under Native AOT
      the tests run in CI only.
-3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
+3. **Inheritance and join tables (built).** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
    reference, and a key-owning collection on a subtype, whose key column must be nullable.
 
-   *As built, hierarchies only (join tables wait for #94):*
+   *As built, hierarchies:*
    - A hierarchy is the one table of its root: the columns up to the discriminator keep their
      nullability, the discriminator is `NOT NULL`, those after it are nullable, and it holds the
      foreign keys, indexes and element tables of every type's associations.
@@ -458,14 +481,24 @@ if (args is ["schema"])
    - The table assembly moved from `CompiledCatalog` to `Torpor.Sessions.Schema.MappedTables`, and
      the refusals are split by what they judge.
    - A table of a hierarchy that another entity maps without the discriminator column is refused:
-     that entity could not insert a row. Decided by the implementation, not confirmed.
+     that entity could not insert a row. It is refused also when the entity is only read.
+     Confirmed by the owner on 2026-12-23.
    - A shared key column must have one database type as well as one provider type (TORP0114), so the
      generator refuses what the script refused: a native enum on one side and text on the other.
      Enum type names are compared as written. Decided by the implementation, not confirmed.
-   - A many-to-many collection stays refused (Decision 6). ADR-0035 slice 4 describes its join
-     table; the keys of Decision 4 must land with it, or the refusal stays.
    - Round trip: all mappings of `Torpor.Npgsql.Scenarios`, hierarchies included, script and
      validate. A scenario pins the columns and keys of a generated hierarchy, and saves and reads it.
+
+   *As built, join tables (with ADR-0035 slice 4):*
+   - Each owning many-to-many is one table, with the primary key, the two foreign keys and the second
+     index of Decision 4; the inverse side adds nothing. The refusal of Decision 6 for a
+     many-to-many, and its message, are gone.
+   - The foreign keys and the index take the names of Decision 5 from all their columns, the tenant
+     included when they have it (Decision 4).
+   - `GenerateSchemaCreationScript()` still refuses what the other rules refuse, in a join table as
+     in any other: a column over 63 bytes, a name two objects share, a type it does not create.
+   - A many-to-many with a type of a class hierarchy is still refused when the factory is built
+     (ADR-0035), so no script sees one yet.
 4. **Guide (built).** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column
    of the table in Context), the `23502` and `23503` cases, and recipes for Flyway, DbUp and Atlas.
    `docs/specification.md:409` and ADR-0029 are updated. *Exit:* each recipe we print was run once.
@@ -477,9 +510,10 @@ if (args is ["schema"])
    - The `23502` fix the guide gives is a column default. Dropping the `NOT NULL` makes validation
      report `ColumnAllowsNull`.
    - Without join tables, the `23503` case the guide gives is a delete of a row that another row
-     references. The join rows of Decision 4 wait for the join tables (#94).
-   - A many-to-many collection is refused (Decision 6), so the guide tells the reader to map the join
-     table as an entity.
+     references. The join rows of Decision 4 came later, with the join tables (#94).
+   - A many-to-many collection was refused (Decision 6) when the guide was written. Since join
+     tables are created, the guide says what the script writes for one, and that a linked row cannot
+     be deleted while its link is there.
    - The recipes were run on 2026-12-23 against PostgreSQL 18.7, from the text of the guide: Flyway
      Community 13.15.0, `dbup-postgresql` 7.0.1 on .NET SDK 11.0.100, and Atlas 1.4.8 without a
      login. None is a dependency of the repository, so CI does not run them.
@@ -491,8 +525,9 @@ if (args is ["schema"])
    - A table written by hand belongs in the Atlas desired state: on 2026-12-23, Atlas 1.4.8 drafted
      `DROP TABLE` for a table that only a migration created, and no change once a file of the desired
      state held it.
-   - The guide says that a named schema, `public` included, needs `CREATE` on the database (`42501`
-     without it, on PostgreSQL 18), and what to do without that privilege.
+   - The guide says that a named schema other than `public` needs `CREATE` on the database (`42501`
+     without it, on PostgreSQL 18), what to do without that privilege, and what happens in a database
+     without `public` (Decision 7).
 
 **Conflicts.** ADR-0035 slice 4 (#94) adds join tables to `CompiledCatalog.ExpectedTables()`, and
 ADR-0034 slice 5 (#93) changes the same class. Merge slice 1 before them, or rebase it after.

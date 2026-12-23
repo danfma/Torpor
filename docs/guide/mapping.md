@@ -433,16 +433,27 @@ one statement per link that changed:
   and the database refuses it through the foreign key if it has no row.
 
 **Replacing the list** of a loaded owner with another one deletes every link of the owner and
-inserts the current ones. Editing the list Torpor gave writes only what changed, and so keeps any
-value the database itself puts in a join row, such as a column with a default, which a replacement
-loses. Assigning the same list back is not a replacement, and the list of another entity is
-refused.
+inserts the current ones.
+
+> **Warning:** a replaced list loses the values the database keeps in extra columns of a join row,
+> such as a column with a default or one a trigger fills. Edit the list Torpor gave instead: that
+> writes only what changed.
+
+Assigning the same list back is not a replacement, and the list of another entity is refused.
 
 A read-only entity's collection is not written: a change to it fails the flush. An
 `IStatelessSession` write ignores the collection, as for any collection: an insert writes no join
 row, and a delete of an owner leaves the join rows to the database. Deleting an inverse side
 deletes its own row only, so give the join table foreign keys that say what happens to its links.
-`ValidateSchemaAsync` does not look at join tables yet.
+
+`ValidateSchemaAsync` compares the join table of the owning side: it must exist, and hold the owner
+key, the target key and the tenant column, a shared column once, each with the type of the column it
+holds and each `NOT NULL`. A key or tenant column that accepts `NULL` is reported, and so is any other
+column of the table that is `NOT NULL` without a default, so an application with
+`ValidateSchemaOnStart` does not start on such a table. It does not compare its primary key or foreign
+keys. The
+[create script](migrations.md#a-create-script-for-an-empty-schema) writes the table with both, and with an
+index on the columns of the foreign key to the target.
 
 ## Hierarchies: one table for a class and its subclasses
 

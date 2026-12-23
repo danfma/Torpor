@@ -95,14 +95,14 @@ public sealed class PendingWriteCursorTests
     [Test]
     public async Task TheStepAfterTheGuardsIsTheOneAfterTheGuardKindAndBeforeTheInserts()
     {
-        await Assert.That(new FlushOrder().KindAt(0)).IsEqualTo(WriteKind.VersionOnly);
+        await Assert.That(FlushOrder.KindAt(0)).IsEqualTo(WriteKind.VersionOnly);
 
         await Assert
-            .That(new FlushOrder().KindAt(FlushOrder.StepAfterGuards - 1))
+            .That(FlushOrder.KindAt(FlushOrder.StepAfterGuards - 1))
             .IsEqualTo(WriteKind.VersionOnly);
 
         await Assert
-            .That(new FlushOrder().KindAt(FlushOrder.StepAfterGuards))
+            .That(FlushOrder.KindAt(FlushOrder.StepAfterGuards))
             .IsEqualTo(WriteKind.Insert);
     }
 
@@ -236,6 +236,8 @@ public sealed class PendingWriteCursorTests
             : this(name, 0, kinds) { }
 
         public string Name => name;
+
+        public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows;
 
         public override PendingWrite NextWrite(WriteKind kind, int start)
         {

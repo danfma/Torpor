@@ -3,6 +3,8 @@
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <OutputType>Exe</OutputType>
     <RootNamespace>Torpor.Tests</RootNamespace>
+    <!-- Transformers.AliasToBean<T>() is intercepted here, as a package consumer's is. -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>
   </PropertyGroup>
 
   <ItemGroup>

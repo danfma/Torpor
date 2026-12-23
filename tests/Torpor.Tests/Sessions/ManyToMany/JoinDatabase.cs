@@ -37,6 +37,7 @@ internal sealed class JoinDatabase
             {
                 catalog.Add<ArticlePersistence, Article, int, ArticleSnapshot>();
                 catalog.Add<LabelPersistence, Label, int, LabelSnapshot>();
+                catalog.Add<DossierPersistence, Dossier, int, DossierSnapshot>();
             }
         );
     }

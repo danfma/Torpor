@@ -166,6 +166,8 @@ public sealed class BeforeSendSignalTests
     /// <summary>A tracker with <c>count</c> new entries, whose binding is a line of the scene's timeline.</summary>
     private sealed class InsertingTracker(int count, Scene scene) : EntityTracker(0)
     {
+        public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows;
+
         public override PendingWrite NextWrite(WriteKind kind, int start) =>
             kind == WriteKind.Insert && start < count
                 ? new PendingWrite(this, start, kind, default)

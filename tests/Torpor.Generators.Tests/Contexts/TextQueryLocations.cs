@@ -46,11 +46,12 @@ internal static class TextQueryLocations
     public static string Method(string argument, string declaration) =>
         $"[Query({argument})]\n{declaration}";
 
-    public static ImmutableArray<Diagnostic> Reported(string members) =>
-        ContextHarness.Reported(
+    public static ImmutableArray<Diagnostic> Reported(string members, params string[] sources) =>
+        ContextHarness.Reported([
             ContextSources.TradingSession,
-            ContextSources.OrderRepositoryPart(members)
-        );
+            ContextSources.OrderRepositoryPart(members),
+            .. sources,
+        ]);
 
     public static string TextAt(Diagnostic diagnostic, string members) =>
         ContextHarness.TextAt(

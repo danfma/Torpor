@@ -54,6 +54,8 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
 
     public override bool IsOwnedChild => _root.IsOwnedChild;
 
+    public override WriteKindSet PossibleWrites => _root.PossibleWrites;
+
     public override int TrackedCount => _root.TrackedCount;
 
     public override TrackerFootprint Footprint => _root.Footprint;

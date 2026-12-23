@@ -413,6 +413,8 @@ public sealed class VersionReadingTests
         public override bool ReturnsVersion(WriteKind kind) =>
             returnsVersions && kind != WriteKind.Delete;
 
+        public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows;
+
         public override PendingWrite NextWrite(WriteKind kind, int start)
         {
             for (var index = start; index < kinds.Length; index++)

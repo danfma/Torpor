@@ -30,7 +30,8 @@ internal static class SignatureQueryEmitter
                 plan.Page
             ),
             name,
-            modifiers
+            modifiers,
+            ResultProjection.None
         );
     }
 }

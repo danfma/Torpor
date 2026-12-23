@@ -79,6 +79,33 @@ internal static class ContextDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor SelectedColumnMayBeNull = new(
+        "TORP0290",
+        "The selected column may be null",
+        "{0}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor SelectedTypeDoesNotMatch = new(
+        "TORP0291",
+        "The type is not the selected column's",
+        "{0}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ConstructionDoesNotMatch = new(
+        "TORP0292",
+        "The 'new' of 'select' does not match the return type",
+        "{0}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor ParameterMatchesNoMember = new(
         "TORP0080",
         "The parameter matches no mapped member, or not exactly one",
@@ -190,7 +217,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor UnsupportedInQuery = new(
         "TORP0092",
         "The query uses a construct [Query] does not support",
-        "Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member or a function with a parameter, an enum constant or a literal of its own type, '== null' and '!= null', &&, ||, ! and parentheses, values.Contains(o.Member), ToLower, ToUpper, StartsWith, EndsWith, Contains and ?? on a string member, and the functions lower, upper, trim, length, coalesce, starts_with, like and those [SqlFunction] declares; use [Sql] for anything else",
+        "Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' (the range variable, a member or 'new' of members), comparisons (==, !=, <, <=, >, >=) of a member or a function with a parameter, an enum constant or a literal of its own type, '== null' and '!= null', &&, ||, ! and parentheses, values.Contains(o.Member), ToLower, ToUpper, StartsWith, EndsWith, Contains and ?? on a string member, and the functions lower, upper, trim, length, coalesce, starts_with, like and those [SqlFunction] declares; use [Sql] for anything else",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

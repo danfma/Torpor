@@ -48,7 +48,7 @@ internal sealed class GeneratedProjection
     public object EnumValue(string enumType, int value) =>
         Enum.ToObject(_application.GetType(enumType, throwOnError: true)!, value);
 
-    public void Validate() => Invoke("Validate", _conversions);
+    public void Validate() => Invoke("Validate", _conversions, ProjectionColumnReaders.None);
 
     /// <summary>Reads one row of the named columns, matched as a session matches them.</summary>
     /// <returns>The projected instance.</returns>
@@ -58,7 +58,7 @@ internal sealed class GeneratedProjection
         var columns = ProjectionColumnResolver.Resolve(Shape, header);
         var reader = new TableReader(header, [.. row.Select(column => column.Value)]);
 
-        return Invoke("Read", reader, columns, _conversions)!;
+        return Invoke("Read", reader, columns, ProjectionColumnReaders.None, _conversions)!;
     }
 
     /// <summary>

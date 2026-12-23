@@ -5,6 +5,7 @@ using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Conversion;
 using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
@@ -113,6 +114,8 @@ internal sealed class Session
     IUserTransactionSource IQueryOrigin.Transactions => this;
 
     bool IQueryOrigin.StagesEntities => !InUserTransaction;
+
+    ValueConversions IQueryOrigin.Conversions => _catalog.Conversions;
 
     IFlushTarget IFlushingQueryOrigin.Flushing => this;
 

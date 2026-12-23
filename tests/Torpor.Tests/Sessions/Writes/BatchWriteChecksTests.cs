@@ -112,6 +112,8 @@ public sealed class BatchWriteChecksTests
         public override void VerifyAffected(in PendingWrite write, int affected) =>
             Verified.Add((write.Index, affected));
 
+        public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows;
+
         public override PendingWrite NextWrite(WriteKind kind, int start) => default;
 
         public override bool HasWrite(WriteKind kind, int start) => false;

@@ -112,6 +112,11 @@ For every mapped entity, its table, and for every mapped column:
 | `MissingEnumConstraint` | The check constraint ADR-0021 names for a numeric, flags or text enum column is not on the table, or does not involve the column. |
 | `EnumConstraintValues` | The check constraint of a numeric or text enum column does not list exactly the mapping's values or labels. |
 
+Since [ADR-0035](0035-many-to-many-collections.md), slice 4, the join table of every owning
+many-to-many collection is mapped too: its owner key, target key and tenant columns, a shared column
+once, each compared by type and `NOT NULL`. Its primary key and foreign keys are not compared
+(Decision 9).
+
 Which columns are mapped: every column of the shape (identifier, members, component fields,
 many-to-one foreign keys, the version, the tenant column), and the owner-key column a key-owning
 collection (ADR-0019) adds to its child's table. The owner-key column is compared by type (the

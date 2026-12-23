@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Torpor.Sessions.Joins;
 using Torpor.Sessions.Writes;
@@ -37,18 +38,6 @@ internal sealed class FlushOrder
         WriteKind.VersionOnly,
         WriteKind.Insert,
         WriteKind.Update,
-        WriteKind.ElementDelete,
-        WriteKind.ElementInsert,
-        WriteKind.Delete,
-    ];
-
-    // Walked only by a session that has written a many-to-many: the flush of any other pays nothing
-    // for the join kinds.
-    private static readonly WriteKind[] KindsWithJoins =
-    [
-        WriteKind.VersionOnly,
-        WriteKind.Insert,
-        WriteKind.Update,
         WriteKind.JoinDeleteByOwner,
         WriteKind.JoinDelete,
         WriteKind.JoinInsert,
@@ -57,11 +46,22 @@ internal sealed class FlushOrder
         WriteKind.Delete,
     ];
 
+    // The walk of each set of possible writes, built once per process and indexed by the set's bits.
+    // Two threads that build the same one store equal arrays, so the race is harmless.
+    private static readonly WriteKind[]?[] Walks = new WriteKind[]?[1 << (Kinds.Length + 1)];
+
     private readonly List<EntityTracker> _trackers = [];
 
     private List<EntityTracker>? _collectionOwners;
     private List<EntityTracker>? _ownedChildren;
-    private WriteKind[] _kinds = Kinds;
+    private WriteKindSet _possibleWrites = WriteKindSet.EntityRows;
+    private bool _writesElementRows;
+
+    /// <summary>
+    /// Gets the write kinds a flush has to walk: those of the entity rows, and the others that a
+    /// placed tracker can write. <see cref="WalkOf"/> gives them in order.
+    /// </summary>
+    public WriteKindSet PossibleWrites => _possibleWrites;
 
     /// <summary>Gets the number of trackers.</summary>
     public int Count => _trackers.Count;
@@ -72,18 +72,27 @@ internal sealed class FlushOrder
     /// <summary>Gets the number of trackers whose entity type is the child of a key-owning collection (ADR-0019).</summary>
     public int OwnedChildCount => _ownedChildren?.Count ?? 0;
 
+    /// <summary>
+    /// Gets the number of trackers to visit to settle the rows of element tables (ADR-0036): the
+    /// <see cref="CollectionOwnerCount"/> when a tracked type can write such rows, and none
+    /// otherwise, so a session that cannot write them pays nothing for them. Join rows are not
+    /// settled by the trackers: <see cref="Joins"/> holds them.
+    /// </summary>
+    public int ElementWriteOwnerCount => _writesElementRows ? CollectionOwnerCount : 0;
+
     /// <summary>Gets whether any tracker has a database-generated version (ADR-0016), so a flush reads the versions its writes return.</summary>
     public bool HasGeneratedVersions { get; private set; }
 
     /// <summary>
     /// Gets the step a flush starts at when the cascade pass found no guard due, which skips the
     /// guard phase (ADR-0024): the guards are step 0 of <see cref="KindAt"/> and this is the step after
-    /// them, a constant a unit test keeps in step with the kinds.
+    /// them, a constant a unit test keeps in step with the kinds. It holds for every
+    /// <see cref="WalkOf"/> too, because each set has the guards.
     /// </summary>
     public const int StepAfterGuards = 1;
 
-    /// <summary>Gets the number of write kinds a flush walks.</summary>
-    public int KindCount => _kinds.Length;
+    /// <summary>Gets the number of write kinds there are to walk.</summary>
+    public static int KindCount => Kinds.Length;
 
     /// <summary>Places a tracker after every tracker of the same or a lower rank.</summary>
     /// <param name="tracker">The new tracker.</param>
@@ -98,6 +107,8 @@ internal sealed class FlushOrder
 
         _trackers.Insert(position, tracker);
         HasGeneratedVersions |= tracker.HasGeneratedVersion;
+        _possibleWrites |= tracker.PossibleWrites;
+        _writesElementRows |= tracker.PossibleWrites.Overlaps(WriteKindSet.ElementRows);
 
         if (tracker.HasCollections)
         {
@@ -140,18 +151,9 @@ internal sealed class FlushOrder
     /// </summary>
     public JoinWriteSource? Joins { get; private set; }
 
-    /// <summary>Gets the session's join writes, adding their kinds to the walk the first time.</summary>
+    /// <summary>Gets the session's join writes, creating them the first time.</summary>
     /// <returns>The join writes.</returns>
-    public JoinWriteSource EnsureJoins()
-    {
-        if (Joins is null)
-        {
-            Joins = new JoinWriteSource();
-            _kinds = KindsWithJoins;
-        }
-
-        return Joins;
-    }
+    public JoinWriteSource EnsureJoins() => Joins ??= new JoinWriteSource();
 
     /// <summary>Gets the write kind of a step of the flush.</summary>
     /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
@@ -159,5 +161,19 @@ internal sealed class FlushOrder
     /// The write kind: owner guards first (ADR-0024), then inserts, updates, the writes of join and
     /// element rows, and deletes.
     /// </returns>
-    public WriteKind KindAt(int step) => _kinds[step];
+    public static WriteKind KindAt(int step) => Kinds[step];
+
+    /// <summary>
+    /// Gets the kinds of a set in <see cref="KindAt"/> order, from an array built once and never
+    /// changed. A walk asks with the set it started with, so its steps do not shift when a tracker
+    /// is placed while it runs: the rows of a collection or join table are recorded by the cascade
+    /// pass, which runs before the walk starts.
+    /// </summary>
+    /// <param name="possible">The set.</param>
+    /// <returns>The kinds.</returns>
+    public static WriteKind[] WalkOf(WriteKindSet possible) =>
+        Walks[possible.Bits] ?? Build(possible);
+
+    private static WriteKind[] Build(WriteKindSet possible) =>
+        Walks[possible.Bits] = Array.FindAll(Kinds, possible.Contains);
 }

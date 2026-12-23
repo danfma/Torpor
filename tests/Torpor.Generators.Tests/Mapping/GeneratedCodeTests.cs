@@ -66,7 +66,7 @@ public sealed class GeneratedCodeTests
         await Assert
             .That(generated)
             .Contains(
-                "FromProvider<global::Shop.Persistence.GuidConverter, global::System.Guid, string>"
+                "__FromProvider<global::Shop.Persistence.GuidConverter, global::System.Guid, string>"
             );
     }
 

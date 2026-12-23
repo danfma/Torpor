@@ -24,6 +24,7 @@ namespace Torpor.Sessions.Tracking;
 internal struct PendingWriteCursor : IPendingWrites
 {
     private readonly FlushOrder _order;
+    private readonly WriteKindSet _kinds;
 
     private int _step;
     private int _position;
@@ -34,13 +35,11 @@ internal struct PendingWriteCursor : IPendingWrites
     public PendingWriteCursor(FlushOrder order)
     {
         _order = order;
+        _kinds = order.PossibleWrites;
     }
 
     private PendingWriteCursor(FlushOrder order, int step)
-    {
-        _order = order;
-        _step = step;
-    }
+        : this(order) => _step = step;
 
     /// <summary>
     /// Starts a walk that skips the guard phase: for a flush whose cascade pass made no guard due, so a
@@ -54,9 +53,11 @@ internal struct PendingWriteCursor : IPendingWrites
     /// <inheritdoc />
     public PendingWrite Next()
     {
-        for (; _step < _order.KindCount; _step++)
+        var walk = FlushOrder.WalkOf(_kinds);
+
+        for (; _step < walk.Length; _step++)
         {
-            var kind = _order.KindAt(_step);
+            var kind = walk[_step];
 
             // The join writes are flat lists of the session, not entries of its trackers.
             if (IsJoin(kind))
@@ -109,10 +110,11 @@ internal struct PendingWriteCursor : IPendingWrites
     {
         var start = _nextEntry;
         var position = _position;
+        var walk = FlushOrder.WalkOf(_kinds);
 
-        for (var step = _step; step < _order.KindCount; step++)
+        for (var step = _step; step < walk.Length; step++)
         {
-            var kind = _order.KindAt(step);
+            var kind = walk[step];
 
             if (IsJoin(kind))
             {

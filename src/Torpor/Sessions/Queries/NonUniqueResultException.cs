@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Queries;
 
@@ -23,4 +24,10 @@ public sealed class NonUniqueResultException : InvalidOperationException
     /// <param name="innerException">The cause.</param>
     public NonUniqueResultException(string? message, Exception? innerException)
         : base(message, innerException) { }
+
+    /// <summary>A second row of a <c>UniqueResult</c> that reads each row as a new value.</summary>
+    internal static NonUniqueResultException SecondRowOf<TRow>() =>
+        new(
+            $"UniqueResult() expected at most one {TypeNames.Of<TRow>()}, but the query returned more than one row."
+        );
 }

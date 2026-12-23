@@ -15,6 +15,7 @@
     -->
     <TieredCompilation>false</TieredCompilation>
     <TieredPGO>false</TieredPGO>
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>
   </PropertyGroup>
 
   <ItemGroup>

@@ -20,7 +20,7 @@ namespace Torpor.Generators.Tests.Projections;
 internal static class ProjectionHarness
 {
     /// <summary>What <c>build/Torpor.targets</c> appends to <c>InterceptorsNamespaces</c>.</summary>
-    private static readonly CSharpParseOptions ParseOptions = new CSharpParseOptions(
+    internal static readonly CSharpParseOptions ParseOptions = new CSharpParseOptions(
         LanguageVersion.Latest
     ).WithFeatures([
         new KeyValuePair<string, string>("InterceptorsNamespaces", "Torpor.Generated"),

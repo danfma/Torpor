@@ -1,3 +1,4 @@
+using Torpor.Conversion;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Transactions;
@@ -5,10 +6,11 @@ using Torpor.Sessions.Transactions;
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
-/// What a native query needs from the session that prepared it, its origin (ADR-0006, Decision 3;
-/// ADR-0033): the usability check, the connection its command runs on, the user's transaction its
-/// failure reaction reads, whether entity rows stage, and how each statement is flushed. Origins
-/// without pending writes answer <see cref="ExecuteOnly.Instance"/>; flushing origins also
+/// What a native query and a projected criteria need from the session that prepared them, its
+/// origin (ADR-0006, Decision 3; ADR-0033): the usability check, the connection its command runs
+/// on, the user's transaction its failure reaction reads, whether entity rows stage, how each
+/// statement is flushed, and the value conversions a projected criteria reads its result with.
+/// Origins without pending writes answer <see cref="ExecuteOnly.Instance"/>; flushing origins also
 /// implement <see cref="IFlushingQueryOrigin"/>. Tracking modes live on
 /// <see cref="IReadModeSource"/>.
 /// </summary>
@@ -26,6 +28,12 @@ internal interface IQueryOrigin
     /// <see langword="false"/> inside one or on a stateless session.
     /// </summary>
     bool StagesEntities { get; }
+
+    /// <summary>
+    /// Gets the factory's value conversions, which a projected result is read with. It is asked of
+    /// the session so that no criteria holds a reference of its own.
+    /// </summary>
+    ValueConversions Conversions { get; }
 
     /// <summary>
     /// Throws when the session can no longer run a statement: disposed

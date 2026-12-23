@@ -1,3 +1,4 @@
+using Torpor.Conversion;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Tracking;
@@ -23,6 +24,8 @@ internal sealed class UnflushedOrigin(ITrackedQueryOrigin session) : ITrackedQue
     public ReadMode ImplicitReadMode => session.ImplicitReadMode;
 
     public ReadMode ExplicitReadMode(bool? readOnly) => session.ExplicitReadMode(readOnly);
+
+    public ValueConversions Conversions => session.Conversions;
 
     public void ThrowIfUnusable() => session.ThrowIfUnusable();
 

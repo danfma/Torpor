@@ -30,6 +30,7 @@ public sealed class EntityAssociations
         _oneToMany = oneToMany;
         _elementCollections = elementCollections;
         _manyToMany = manyToMany;
+        OwnsJoinTables = Array.Exists(manyToMany, static edge => !edge.IsInverse);
     }
 
     /// <summary>
@@ -69,6 +70,9 @@ public sealed class EntityAssociations
 
     /// <summary>Gets whether the entity owns at least one element collection.</summary>
     internal bool HasElementCollections => _elementCollections.Length > 0;
+
+    /// <summary>Gets whether the entity owns a many-to-many, so a flush writes its join rows.</summary>
+    internal bool OwnsJoinTables { get; }
 
     /// <summary>Gets whether an entity of the type has rows of its own in a collection or join table.</summary>
     internal bool HasOwnRows => HasElementCollections || _manyToMany.Length > 0;

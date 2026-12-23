@@ -1,5 +1,4 @@
 using System.Data.Common;
-using Torpor.Conversion;
 
 namespace Torpor.Sessions.Queries;
 
@@ -28,9 +27,7 @@ internal struct UniqueProjection<TResult> : IMaterializer<TResult?>
     {
         if (_found)
         {
-            throw new NonUniqueResultException(
-                $"UniqueResult() expected at most one {TypeNames.Of<TResult>()}, but the query returned more than one row."
-            );
+            throw NonUniqueResultException.SecondRowOf<TResult>();
         }
 
         _found = true;

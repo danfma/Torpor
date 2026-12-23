@@ -240,9 +240,10 @@ public sealed class ConvertedVersionMappingTests
             .Contains("new global::Torpor.Sql.ColumnDefinition(\"xmin\", typeof(uint), false)");
 
         const string rowFromProvider =
-            "FromProvider<global::Shop.Persistence.RowVersionConverter, global::Shop.RowVersion, uint>";
+            "__FromProvider<global::Shop.Persistence.RowVersionConverter, global::Shop.RowVersion, uint>";
+
         const string rowToProvider =
-            "ToProvider<global::Shop.Persistence.RowVersionConverter, global::Shop.RowVersion, uint>";
+            "__ToProvider<global::Shop.Persistence.RowVersionConverter, global::Shop.RowVersion, uint>";
 
         var matches = Between(persistence, ".MatchesRowVersion<", ".Capture(");
 
@@ -320,9 +321,10 @@ public sealed class ConvertedVersionMappingTests
             "Version<Revision?>(\"_optionalRevision\").ConvertedBy<RevisionConverter, Revision, long>()";
 
         const string revFromProvider =
-            "FromProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+            "__FromProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+
         const string revToProvider =
-            "ToProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+            "__ToProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
 
         var (run, output) = Run(With(declaration));
         var persistence = Persistence(run);
@@ -416,9 +418,10 @@ public sealed class ConvertedVersionMappingTests
             "Version<Revision>(\"_revision\").ConvertedBy<RevisionConverter, long>()";
 
         const string revFromProvider =
-            "FromProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+            "__FromProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+
         const string revToProvider =
-            "ToProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+            "__ToProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
 
         var (run, output) = Run(With(declaration));
         var persistence = Persistence(run);

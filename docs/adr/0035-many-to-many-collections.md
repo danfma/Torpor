@@ -295,7 +295,8 @@ without a default are also caught during schema validation as `UnmappedRequiredC
 
 A column the database fills by itself (a default, a trigger) is not refused, and it survives only
 while its row does. Editing the list Torpor gave keeps the rows of the links that stay; replacing
-the list (Slice 3) deletes and inserts them, so their values are lost.
+the list deletes every link of the owner and inserts the current ones, so their values are lost.
+The owner confirmed this behaviour on 2026-12-23.
 
 ### Field and mapping rules
 
@@ -488,26 +489,30 @@ many-to-many bag:
 
 ### Flush phases (coexisting with element collections)
 
-`FlushOrder` (`src/Torpor/Sessions/Tracking/FlushOrder.cs:L34-L40`) expands to include join
-phases between `Update` and `Delete` (leaving room for ADR-0036's `ElementDelete` /
-`ElementInsert` phases right alongside them):
+`FlushOrder` (`src/Torpor/Sessions/Tracking/FlushOrder.cs`) orders the kinds of one flush:
 
 ```text
-1. VersionOnly        (ADR-0024 owner guards — sent first and alone, verified before step 2)
+1. VersionOnly        (ADR-0024 owner guards, sent first and alone)
 2. Insert             (all entity INSERTs, ascending FlushRank)
 3. Update             (all entity UPDATEs, ascending FlushRank)
-4. JoinDeleteByOwner  (unchecked bulk DELETE WHERE owner_fk = ... for deleted owners)
-5. JoinDelete         (checked pairwise DELETE WHERE owner_fk = ... AND target_fk = ...)
-6. JoinInsert         (unchecked pairwise INSERT INTO join (...))
-   [ElementDelete / ElementInsert from ADR-0036 slot cleanly here before Delete]
-7. Delete             (all entity DELETEs, descending FlushRank)
+4. JoinDeleteByOwner  (unchecked DELETE WHERE owner_fk = ... for deleted owners and replaced lists)
+5. JoinDelete         (checked DELETE WHERE owner_fk = ... AND target_fk = ...)
+6. JoinInsert         (unchecked INSERT of one link)
+7. ElementDelete      (ADR-0036)
+8. ElementInsert      (ADR-0036)
+9. Delete             (all entity DELETEs, descending FlushRank)
 ```
 
-`FlushOrder.StepAfterGuards` remains `1`. `WriteKind` (`src/Torpor/Sessions/Writes/WriteKind.cs`)
-adds (the numbers 5 and 6 first written here were already ADR-0036's element kinds):
-- `JoinDeleteByOwner = 7` (unchecked, `0..N` rows)
-- `JoinDelete = 8` (checked, expects `affected == 1`)
-- `JoinInsert = 9` (unchecked)
+`FlushOrder.StepAfterGuards` remains `1`. `WriteKind` adds `JoinDeleteByOwner = 7`,
+`JoinDelete = 8` and `JoinInsert = 9`; `5` and `6` are ADR-0036's element kinds.
+
+**Which flushes walk the join kinds.** The same rule as for element rows (ADR-0036, Section 4). Join
+rows have a set of their own, `WriteKindSet.JoinRows`, declared by
+`EntityTracker.PossibleWrites` of a type that owns a many-to-many
+(`EntityAssociations.OwnsJoinTables`). The tracker of a type with only `.Inverse` sides does not
+declare it. A type with element collections and an owning many-to-many declares both sets.
+`PossibleWrites` is abstract, so no tracker takes a default: the writes of a kind nobody declares
+would never be sent.
 
 **No `FlushRanks` edges are added.** Because join writes run after all entity `Insert`s and
 before all entity `Delete`s, mutual many-to-many associations (`Student` <-> `Course`) and
@@ -515,64 +520,28 @@ self-references (`User` <-> `User`) never trigger `TORP0031`.
 
 ### Dedicated `JoinWriteSource` and `PendingWriteCursor`
 
-In `72d3fbb`, `PendingWrite` holds only `(Source, Index, Kind, Changes)`, and
-`PendingWriteCursor.Next()` advances `_nextEntry = write.Index + 1` over `FlushOrder._trackers`.
-A single owner may produce **many** join inserts and deletes across **multiple** owning edges,
-so join writes must **not** be stuffed into `EntityTracker` or `EntryState`.
+A single owner may produce many join inserts and deletes, across several owning edges, so join
+writes are not entries of the `EntityTracker`s. Each session creates one `JoinWriteSource` when a
+cascade pass first visits an owning many-to-many:
 
-Instead, each session lazily creates one `JoinWriteSource : WriteSource` (only when a flush
-collects join writes):
+- The cascade pass appends to three lists of the source, one per join kind, before the write walk
+  starts. An entry holds the owner (`JoinOwner`), the bag's keys (`IJoinKeys`) and a position, so
+  there is no delegate per edge and no boxed key.
+- `PendingWrite.Index` is the position in the list of its kind. `PendingWriteCursor` reads the three
+  join kinds from the source and not from the trackers, in `Next`, `HasNext` and
+  `HasCheckedWrite`. The source only executes: whether a kind is walked is the trackers' answer.
+- The lists are cleared when a flush is settled (`EntityTrackers.AcceptElementWrites`,
+  `RejectElementWrites` and `ResetElementWrites`, which keep their names). This does not depend on
+  the walk or on a tracker's declaration. The bags advance their `JoinKeyState` when the pass
+  accepts them; a rejected flush leaves them as they were, so a retry computes the writes again.
 
-- During the cascade pass (after `VerifyThenMakeGuardsDue`), owning many-to-many collections
-  append flat typed write descriptors into `JoinWriteSource`'s three per-flush lists:
-  `_deletesByOwner`, `_pairDeletes`, and `_pairInserts` (zero boxing via closed generic
-  per-edge delegates `PrepareWrite` / `VerifyAffected` / `Accept`).
-- For each join `WriteKind`, `PendingWrite.Index` is simply the index into that kind's list
-  inside `JoinWriteSource`, with `Source = _joinWrites` and `Changes = default`.
-- `PendingWriteCursor` routes `JoinDeleteByOwner`, `JoinDelete`, and `JoinInsert` to
-  `_joinWrites` (leaving entity-tracker iteration untouched):
-  - `Next()`: advances `_nextEntry` over `_joinWrites.CountOf(kind)` before moving to the next
-    `WriteKind`.
-  - `HasNext()` / `HasCheckedWrite()`: inspect remaining counts on `_joinWrites` without
-    marking (note `HasCheckedWrite()` sees `JoinDelete` as checked and `JoinDeleteByOwner` /
-    `JoinInsert` as unchecked).
-- `AcceptWrites()`: after entity trackers accept writes (or alongside them), calls
-  `_joinWrites.Accept()`, advancing each owning bag's `JoinKeyState<TTargetId>` and clearing
-  `_joinWrites`'s per-flush lists.
-- `RejectWrites()`: calls `_joinWrites.Reject()`, discarding only the per-flush lists while
-  leaving `JoinKeyState<TTargetId>` and `_modified` untouched so retry recomputes cleanly.
+### Which writes are checked
 
-### Exhaustive allow-lists for `ChecksRows`, `ReturnsVersion`, and `MayNeed`
-
-To prevent silent misclassification of new `WriteKind` values:
-
-1. **`WriteKindExtensions.ChecksRows(WriteKind)`** (`src/Torpor/Sessions/Writes/
-   WriteKindExtensions.cs:L9`) changes from `kind != WriteKind.Insert` to an exhaustive switch:
-   ```csharp
-   public static bool ChecksRows(this WriteKind kind) => kind switch
-   {
-       WriteKind.Update
-       or WriteKind.Delete
-       or WriteKind.VersionOnly
-       or WriteKind.JoinDelete => true,
-       WriteKind.None
-       or WriteKind.Insert
-       or WriteKind.JoinDeleteByOwner
-       or WriteKind.JoinInsert => false,
-       _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown write kind."),
-   };
-   ```
-   Callers verified in `72d3fbb`: `Session.cs:L1194`, `PendingWriteCursor.cs:L105`,
-   `BatchWriteChecks.cs:L44`, `EntityWriter.cs:L167`, and `StatelessWriteSender.cs:L303`.
-2. **`EntityWriter.ReturnsVersion(WriteKind)`** (`EntityWriter.cs:L74-L75`) changes from
-   `IsVersionGenerated && kind != WriteKind.Delete` to an exhaustive switch returning
-   `IsVersionGenerated` only for `Insert | Update | VersionOnly` and `false` for
-   `None | Delete | JoinDelete | JoinDeleteByOwner | JoinInsert` (and
-   `JoinWriteSource.ReturnsVersion` unconditionally returns `false`).
-3. **`EntityTracker.MayNeed(WriteKind)`** (`EntityTracker.cs:L2009-L2016`) replaces `_ => true`
-   with explicit `WriteKind.Update => true` and `WriteKind.JoinDelete |
-   WriteKind.JoinDeleteByOwner | WriteKind.JoinInsert => false` (plus `None => false`), throwing
-   on unknown values.
+`WriteKindExtensions.ChecksRows` is an exhaustive switch: updates, deletes, owner guards, element
+inserts and `JoinDelete` are checked; entity inserts, `ElementDelete`, `JoinDeleteByOwner` and
+`JoinInsert` are not. `EntityWriter.ReturnsVersion` names the kinds that return a version (`Insert`,
+`Update`, `VersionOnly`), and `JoinWriteSource.ReturnsVersion` is always `false`.
+`EntityTracker.MayNeed` answers `false` for any kind it does not name, the join kinds included.
 
 ### `Session.Delete(owner)`, `.Inverse(...)`, and self-references
 
@@ -878,16 +847,10 @@ a many-to-many in the constructor of `ManyToManyEdge`.
 
 ## Implementation slices
 
-**Built: Slices 1 and 2.** Slices 3 to 5 are not built. The join SQL AST, the `ISqlDialect`
-overloads and the join metadata of Slice 2 had been merged ahead of it by `#161`.
+**Built: Slices 1 to 4.** Slice 5 is not built.
 
-Schema validation does not look at join tables until Slice 4: `ValidateSchemaAsync` reports nothing
-about a join table that is missing or has other columns, so its success says nothing about one. The
-derived schema model (ADR-0040 slice 1) does not describe join tables either: `ExpectedTables()`
-holds the entity and element tables only, with no table, key, foreign key or index for a
-many-to-many. It neither fails on a mapped one nor invents a table. A schema creation script derived
-from that model (ADR-0040 slice 2) has to add the join table (its slice 3) or refuse the mapping,
-or it leaves the table out without saying so. It refuses it (ADR-0040, Decision 6).
+Schema validation looks at join tables since Slice 4, and the derived schema model (ADR-0040
+slice 1) describes them for the creation script too.
 
 ### Table-per-hierarchy (ADR-0034)
 
@@ -901,6 +864,9 @@ resolving both sides through `HierarchyRoots`: `TORP0166`, `ManyToManyHierarchyR
 | Declared on a subtype | `SubclassMapping` has no `ManyToMany`, so it does not compile |
 | Target is a hierarchy root | Loads rows of every type |
 | Target is a subtype | The join select narrows by the discriminator: its values are bound after the owner key and before the tenant |
+
+The schema of such a join table references the root's table, on either side: a target subtype is
+stood in for by its root, and a subtype adds no table of its own as an owner.
 
 A flat entity whose collection field is declared on an abstract CLR base is not in a hierarchy and
 gets no diagnostic of its own: `ManyToMany` has no `DeclaredOn`, the field is not found on the
@@ -969,6 +935,12 @@ Where the built code differs from, or completes, the text above:
      stateless `Fetch` column alignment), `Torpor.Allocations.Tests` unchanged on existing
      stateless list pins.
 3. **Slice 3 — `JoinKeyState`, `JoinWriteSource`, `FlushOrder`, `QueuedRowRegistry`, ADR-0024 (built):**
+   - Noted by Slice 2 and not changed: the many-to-many loader derives from the one-to-many one,
+     whose constructors repeat their assignments, and a loader's slot is a plain `int` beside an
+     edge's position. `Delete` in a second session of an entity the first still tracks replaces its
+     bag, so the first session's flush then refuses the list.
+   - `JoinWriteSource` and `ElementCollectionWriteSource` share no contract of their own beyond
+     `WriteSource`, and are settled by separate code. Open.
    - `JoinKeyState<TTargetId>`, duplicate refusal (incl. re-added distinct instance),
      `WriteKind.JoinDeleteByOwner` / `JoinDelete` / `JoinInsert`, exhaustive allow-lists for
      `ChecksRows` / `ReturnsVersion` / `MayNeed`, `JoinWriteSource` + `PendingWriteCursor`
@@ -990,14 +962,12 @@ Where the built code differs from, or completes, the text above:
      members are inserted, in the same flush and under the owner guard, as ADR-0036 does for a
      replaced element collection. The same instance assigned back is not a replacement, another
      owner's list is refused, a replaced inverse list writes nothing, and a read-only owner is
-     refused. `null` stands for an empty list. *Decided with the coordinator, not confirmed by the
-     owner.*
+     refused. `null` stands for an empty list. Confirmed by the owner on 2026-12-23.
    - The list of an added entity is now a bag, as a one-to-many's: it can be read and changed.
    - The join state is a `ConditionalWeakTable` per owning loader, closed over the target's
      identifier by the target's tracker; `JoinWriteSource` keeps it through `IJoinKeys`, not
-     through per-edge delegates. `FlushOrder` holds the source, so the write cursor asks no tracker
-     about a join kind.
-   - `EntityTracker.MayNeed` was not made exhaustive: join kinds never reach a tracker.
+     through per-edge delegates. `FlushOrder` holds the source.
+   - `EntityTracker.MayNeed` was not made exhaustive (see Which writes are checked).
    - No refusal for `Adopt` of a loaded read-only or stateless-fetched bag: a session builds its
      own instances, so a loaded owner cannot hold the bag another reader gave the same instance.
      Assigned by hand, it is another owner's bag (refused) or a replacement (above), which needs no
@@ -1020,6 +990,14 @@ Where the built code differs from, or completes, the text above:
      ADR-0029 amendment.
    - Update `docs/guide/mapping.md`, `docs/guide/diagnostics-reference.md`, and
      `docs/specification.md` (with `DiagnosticsReferenceTests` green).
+   - **Built.** `Torpor.Sessions.Schema.MappedJoinTable` lists the join table of each owning side
+     from the statements that read it, so validation and the script agree with them on the columns,
+     the shared ones and the tenant column. The columns are expected in the order owner key, target
+     key, tenant column, a shared column once, each typed as the key or tenant column it holds and
+     `NOT NULL`. The same slice gives the table its primary key, foreign keys and index in the
+     creation script (ADR-0040, Decision 4), and removes the refusal. An inverse side adds nothing.
+     `docs/guide/diagnostics-reference.md` says nothing about join tables in the schema, so it did
+     not change.
 5. **Slice 5 (optional, benchmark-gated) — Coalesced `unnest` join writes:**
    - Benchmark `DbBatch` vs `INSERT ... SELECT FROM unnest` / `DELETE ... IN (SELECT ... FROM
      unnest)` on 10 / 100 / 1,000 join rows in `Torpor.Benchmarks`; ship only if measurably
@@ -1035,10 +1013,9 @@ Where the built code differs from, or completes, the text above:
 - Breaking internal/contract updates (parallel to ADR-0017/0019/0024):
   - `ISqlDialect` gains `Write` overloads for join/alias SQL AST nodes;
   - `IAssociationVisitor<TEntity, out TResult>` gains `ManyToMany`;
-  - `WriteKind` gains `JoinDeleteByOwner`, `JoinDelete`, `JoinInsert`; `FlushOrder` grows from
-    4 to 7 kinds (leaving slot room for ADR-0036's `Element*` phases before `Delete`);
-  - `WriteKindExtensions.ChecksRows`, `EntityWriter.ReturnsVersion`, and `EntityTracker.MayNeed`
-    become exhaustive allow-lists.
+  - `WriteKind` gains `JoinDeleteByOwner`, `JoinDelete`, `JoinInsert`; `FlushOrder` orders nine
+    kinds, ADR-0036's two included;
+  - `WriteKindExtensions.ChecksRows` becomes an exhaustive switch.
 
 **Explicitly not built in this ADR:**
 

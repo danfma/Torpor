@@ -81,14 +81,19 @@ if (args is ["schema"])
   default or query index. [Add those in your migrations](#what-to-add-by-hand).
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
-- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
-  many-to-many collection is refused for now, because its join table is not created yet: map the
-  join table as an entity instead, as [the mapping guide](mapping.md) describes.
+- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem.
+- A [many-to-many collection](mapping.md) gets its
+  join table from the owning side; the `.Inverse` side adds nothing. The primary key is the owner key
+  and the target key, a shared column once, with a foreign key to each side and a second index on the
+  columns of the foreign key to the target. When the owner has a `TenantId`, the tenant column comes
+  first in the primary key. A foreign key includes the tenant column when the entity it references has
+  a `TenantId`, and leaves it out when that entity is global; so does the second index, which serves
+  the delete of a target.
 - A class hierarchy gets one table. The discriminator is `NOT NULL`, the columns of subtypes are
   nullable, and the table holds the foreign keys and indexes of every type. A reference to a subtype
   is a foreign key to that table, so the database does not check the type of the row. An entity that
-  shares the table without mapping the discriminator is refused, because it could not insert a row.
-  So is a required column that another entity maps and that is the key of a collection of a subtype:
+  shares the table without mapping the discriminator is refused, also when the application only reads
+  it, because it could not insert a row. So is a required column that another entity maps and that is the key of a collection of a subtype:
   the other rows are inserted without it. Make that member nullable; a database default
   does not lift the refusal.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
@@ -103,11 +108,15 @@ if (args is ["schema"])
   extension type or a domain refuses the whole script. Generate it from a factory without that
   mapping and the mappings that reference it, and write their tables by hand.
 - With a schema per tenant the names are unqualified: set `search_path` before running it.
-- A mapping that names a schema, `public` included, adds `CREATE SCHEMA IF NOT EXISTS`, such as
-  `CREATE SCHEMA IF NOT EXISTS "public"`. PostgreSQL asks for the `CREATE` privilege on the database
+- A mapping that names a schema other than `public` adds `CREATE SCHEMA IF NOT EXISTS`, such as
+  `CREATE SCHEMA IF NOT EXISTS "billing"`. PostgreSQL asks for the `CREATE` privilege on the database
   for it, even when the schema exists, and otherwise fails with `42501`. Without that privilege,
   remove the line from the copy you run, if the schema exists, or have it granted:
   `GRANT CREATE ON DATABASE shop TO app_owner`.
+- The script never creates `public`, which every new PostgreSQL database has. Tables and types mapped
+  to it are still written as `"public"."orders"`, and the role needs `CREATE` on that schema. In a
+  database whose `public` schema was dropped, the first statement that creates an object in it, such
+  as a `CREATE TABLE`, fails with `3F000`: `schema "public" does not exist`. Create the schema first.
 - A table mapped without a schema and one of the same name mapped in `public` are taken as two
   tables, though a default `search_path` makes them one. Name the schema the same way everywhere.
 
@@ -197,6 +206,14 @@ row still references fails. In the sample, that is deleting a customer that stil
 those rows, or clear their reference, in the same session before the delete. You can instead add
 `ON DELETE` in your migration (with Atlas, in `desired/`, like the default above), but the session
 does not see what the database then changes or removes.
+
+The foreign keys of a join table have no `ON DELETE` either, so a row that a join row links cannot be
+deleted while the link is there, and Torpor
+[does not write join rows yet](mapping.md#many-to-many-collections-loaded-not-written-yet). Remove the
+links with native SQL (`CreateSQLQuery` and `ExecuteUpdate`) in the transaction that deletes the row,
+or add `ON DELETE CASCADE`, in a migration by hand (with Atlas, in `desired/`), to the join table's
+foreign key that references the deleted row's table. Either way, an `ISession` still refuses to delete
+the owning side of a many-to-many: delete that row with an `IStatelessSession` or native SQL.
 
 ## Enum types and check constraints
 
@@ -465,6 +482,8 @@ builder.Services.AddTorpor(
   such a database;
 - every element collection's table: its key, tenant and element columns, the key and tenant ones
   `NOT NULL`;
+- the join table of each owning many-to-many side: its owner key, target key and tenant columns, a
+  shared column once, all `NOT NULL`;
 - ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present, on
   the column, listing exactly the values or labels; a flags constraint by presence only);
 - columns no mapping writes that are `NOT NULL` without a default: every insert would fail.

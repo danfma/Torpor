@@ -1,22 +1,21 @@
 # ADR-0041: Projections in criteria and in `[Query]`
 
-- **Status:** Accepted (2026-12-22; owner accepted the recommended answers). Slices 1 and 2 are
+- **Status:** Accepted (2026-12-22; owner accepted the recommended answers). Slices 1 to 5 are
   built; see [As built](#as-built)
 - **Date:** 2026-12-22
 - **Issue:** #99
-- **Diagnostics:** TORP0290 to TORP0309 (reserved; TORP0290 to TORP0292 are assigned below, none is
-  in code)
+- **Diagnostics:** TORP0290 to TORP0309 (reserved; TORP0290 to TORP0292 are assigned below)
 - **Builds on:** [ADR-0006](0006-query-runtime-contract.md) (SQL AST, projections),
   [ADR-0011](0011-criteria-queries.md) (criteria), [ADR-0013](0013-multi-tenancy.md) (tenancy),
   [ADR-0015](0015-dto-projection-runtime-shape.md) (DTO reader),
   [ADR-0023](0023-session-context-and-repositories.md) (repositories, `[Query]`),
   [ADR-0034](0034-table-per-hierarchy-inheritance.md) (hierarchies),
   [ADR-0038](0038-compiled-linq-queries.md), Decision 6
-- **Amends:** ADR-0006, Decision 7, and ADR-0015, the projection contract; ADR-0011,
-  which leaves out DTO projections and `DISTINCT`; ADR-0023, Decisions 4 and 8,
+- **Amends:** ADR-0006, Decisions 1 (two syntax nodes and their two `ISqlDialect` members) and 7,
+  and ADR-0015, the projection contract; ADR-0011, which leaves out DTO projections and `DISTINCT`; ADR-0023, Decisions 4 and 8,
   so that `[Query]` may select and return a DTO or a column value
-- **Evidence:** code read at `b8d1388`; pull request #178 (`feat/99-query-text`, open) read at
-  `2d34bd3`; NHibernate 5.7.1 source; throwaway probes ([Probes](#probes))
+- **Evidence:** code read at `b8d1388`; pull request #178 (`feat/99-query-text`, then open, since
+  merged) read at `2d34bd3`; NHibernate 5.7.1 source; throwaway probes ([Probes](#probes))
 
 ## Decisions taken by the owner
 
@@ -132,9 +131,11 @@ public interface IProjectedCriteria<TRow>
 - The delegates travel in their own type, `ProjectionColumnReaders`, keyed by member. It has a valid
   `None`, which native SQL passes: there the map exists only after the result header arrives.
   `ProjectionColumnMap` stays ordinals only.
-- The type also answers `IsNone` (native SQL) and `Has(member)` (a column fills the member).
-  `Validate` uses them to refuse a member whose column has another type, and to skip a member without
-  a column. Generated code uses `IsNone` to choose the text of the NULL error (Decision 3).
+- The type also answers `IsNone` (native SQL). `Validate` calls `EnsureMember<TMember>(member)` to
+  refuse a member whose column has another type, and to skip a member without a column. Generated
+  code uses `IsNone` to choose the text of the NULL error (Decision 3).
+- **Amended** (the owner, 2026-12-23): `Has(member)`, whether a column fills the member, is
+  internal. Only the type itself asks it.
 - The contract becomes `Validate(ValueConversions, ProjectionColumnReaders)` and
   `Read(reader, columns, readers, conversions)`. Generated code asks
   `readers.TryGet<TMember>(member, out var read)` and reads by type only when `IsNone`.
@@ -230,8 +231,8 @@ public partial ValueTask<IList<OrderNumber>> NumbersIn(OrderStatus status);
 public partial ValueTask<IList<OrderSummary>> Summaries();
 ```
 
-- The text reader of #178 refuses any `select` but the range variable
-  (`Contexts/Queries/Text/UnsupportedConstructs.cs:47-51`). It would accept three more forms: a member
+- Before slice 5, the text reader of #178 refused any `select` but the range variable. This decision
+  made it accept three more forms (see [As built](#as-built), Slice 5): a member
   path, `new T(...)`, and `new T { Member = path }`. `T` is the return type's row, by name: the text
   has no semantic model. Anonymous types, nested `new` and calls stay refused.
 - Constructor arguments go by position to the constructor that ADR-0015 would choose. The generator
@@ -344,7 +345,7 @@ what `[Query]` takes.
 
 **Work in progress it meets**
 
-- **#178** (`[Query]`, open): slice 5 needs it merged.
+- **#178** (`[Query]`, merged): slice 5 builds on it.
 - **#93 (ADR-0034).** Slice 5 of that ADR is on `main` (#180). Its slice 7 changed `KnownEntity` and
   `ContextSelection` and lets repositories use hierarchy types. Slice 5 here touches the same
   files.
@@ -381,21 +382,26 @@ projection; the NHibernate component row; how NHibernate treats a fetch or a loc
 
 ## As built
 
-Slices 1 and 2 (2026-12-23). The points below are **decided by the implementation, not confirmed by
-the owner**; each takes the narrower public API.
+Slices 1 to 5 (2026-12-23). The points below are **decided by the implementation, not confirmed by
+the owner**, except those listed here; each takes the narrower public API.
+
+**Confirmed as public by the owner, 2026-12-23:** `NullableReferenceProjections`,
+`NullableValueProjections` (with `OrNull`), `ProjectionColumnReaders.EnsureMember<TMember>` and
+`ProjectionShape.NullInProjectedMember`. The owner also made
+`ProjectionColumnReaders.Has` internal (Decision 2, amended).
 
 **Slice 1**
 
 - `Column<TEntity, TValue>.MemberName` is public. The reader delegate is internal: only the runtime
   reads rows with it. `Generated` takes it, so it is visible there.
 - The reader is the non-NULL read of hydration. The caller decides NULL first.
-- A columns class calls a converter through its own `__FromProvider` helper, so that a field named
-  `_fromProvider` does not collide. A field that maps to the member name `__FromProvider`, as
-  `<__FromProvider>k__BackingField` does, is refused (TORP0040).
+- The persistence and columns classes call a converter through `__FromProvider` and `__ToProvider`,
+  so that fields named `_fromProvider` and `_toProvider` do not collide. A field that maps to one of
+  those member names, as `<__FromProvider>k__BackingField` does, is refused (TORP0040).
 - **Probed** under Native AOT (linux-arm64, .NET 10, PostgreSQL 18), before the code: static
   readers that call a converter's static abstract member through a generic helper, invoked from a
   generic virtual method over value and reference row types. No IL warning, and the values were
-  right. `SetResultTransformer` is still not probed (slice 4).
+  right.
 
 **Slice 2**
 
@@ -403,3 +409,92 @@ the owner**; each takes the narrower public API.
 - It refuses a select with an order or paging. A count has neither, as `CountStatement`, and
   wrapping a paged select would count the page.
 - Its alias is written `AS d`, unquoted.
+
+**Slice 3**
+
+- `Projections.Distinct` takes a projection, as NHibernate's does:
+  `Distinct(Property(column))`. It composes with `OrNull` in either order.
+- The two `OrNull` classes are `NullableReferenceProjections` and `NullableValueProjections`.
+- A lock, a `Fetch` and a column of another mapping throw `InvalidOperationException` in
+  `SetProjection`. A distinct criteria sorted by a column it does not select throws it from `List`
+  and `UniqueResult`, sync and async, before any command; `Count` ignores the order.
+- `Property` gives the same projection for a column on every call, kept in the column, and `OrNull`
+  keeps what it made on the projection it was called on. A generated `[Query]` that selects a value
+  therefore allocates no projection after its first run.
+- `UniqueResult` with no row follows Decision 1: `null`, or a throw for a non-nullable value type.
+- **Measured** (scripted driver, .NET 10 and 11, linux-arm64, pinned in
+  `ProjectionAllocationTests`): a row allocates what a hand-written reader of it allocates, and an
+  empty query, with its stateless session, about 2.5 KB more than reading the reader by hand.
+- An entity query allocates what it did before these slices (measured, stateless and tracked, on
+  .NET 10 and 11): the paged selects keep the shape once, and a projected criteria asks its session
+  for the value conversions, so no criteria holds a reference to them.
+
+**Slice 4**
+
+- **Probed** under Native AOT (linux-arm64, .NET 10) before the code: `SetResultTransformer<TResult>`
+  as a generic virtual method that calls a virtual method of the transformer, which alone calls the
+  projection's static members and builds the reader over column delegates for value and enum types.
+  No IL warning, right values. Decision 2's shape holds.
+- `ProjectionColumnReaders` is in `Torpor.Sql`, beside `ProjectionColumnMap`. Its public members are
+  `None`, `IsNone`, `TryGet<TMember>` and `EnsureMember<TMember>`, which `Validate` calls; `Has` is
+  internal (Decision 2, amended). Generated code calls `IsNone`, `TryGet` and `EnsureMember`; `None`
+  has no generated caller. `TryGet<TMember>` matches the column's type exactly, not a base type of
+  it.
+- Generated `Read` reads a member by its type whenever `TryGet` gives false, not only when
+  `IsNone`. `Validate`, which runs first, is what refuses a column of another type.
+- `OrNull` has no effect on a projection added to a list: the member says whether a NULL is allowed.
+- `ProjectionShape.NullInProjectedMember` is the NULL error of a criteria ("filter the NULLs with
+  IsNotNull()"); native SQL keeps `NullInMember`.
+- A member whose column has another type throws `InvalidOperationException`.
+- `Projections.Distinct` over a list returns a list. A distinct projection passed to `Add` throws
+  `ArgumentException`; `SetProjection` of an empty list throws `InvalidOperationException`.
+- The internal materializer `ProjectionList<TResult>` is now `ProjectionRows<TResult>`.
+- A list's rows allocate what a hand-written reader of them allocates. What an empty query of one
+  column allocates over a hand-written reader is pinned in `ProjectionAllocationTests`.
+
+**Slice 5**
+
+- The reading of `select` is `QuerySelection` in the query model; `SelectionBinder` checks it, and
+  the generated body is the criteria calls of Decision 1.
+- The written type of `new` is compared with the return type by name, simple or qualified, without
+  type arguments. The written name is put together from its tokens, so the spaces and line breaks
+  between them do not count.
+- The two forms of `new` are not mixed: `new T(...) { ... }` is refused (TORP0092), as are an empty
+  `new T()`, named arguments, a call, arithmetic and a nested `new`.
+- An initializer names settable or `init` properties only. A constructor parameter without a
+  default is filled by position, unless it is also a `required` property, which an initializer sets
+  by name.
+- `new` of a mapped entity is TORP0292: `select o` reads entities.
+- With more values by position than the constructor has parameters, TORP0292 names the way out: the
+  initializer, or that none can fill the class, when a member is outside the constructor, and
+  otherwise to pass only the parameters. The initializer it suggests names every member when the
+  values outnumber the members it would name, as in a class without constructor parameters, and
+  says to leave out what no member takes.
+- A list of nullable rows with a `new` is TORP0078: a `new` always creates its row.
+- A `ValueTask<T>` of one value selects without `OrNull`, so a NULL in a column mapped NOT NULL
+  throws there as it does in a list and in an entity read. It throws naming the method for no row.
+  For a value type the body adds `Take(2)`, reads the list and takes its only element, so it reads
+  two rows at most; a second throws `NonUniqueResultException`, and each call allocates the list.
+  Its SQL therefore ends in a `LIMIT`. A reference type keeps `UniqueResult`.
+- A `ValueTask<T?>` over a column mapped NOT NULL still reads a NULL as `null`, as no row does.
+- `select` of a component, a generated `xmin` or a `jsonb` document gets the message of a
+  comparison on it (TORP0082).
+
+**With paging and functions (ADR-0023, Amendment 5 and Decision 9)**
+
+- A `[Query]` with a `select` takes a `Page` when it returns a list. A page on one selected value,
+  `long` and `bool` included, is TORP0077.
+- A function in a `select` or in a `new` argument is TORP0092, and its message names the way out.
+
+**Limits**
+
+- A criteria projection, one or a list, takes columns and not functions:
+  `Projections.Property(Functions.Lower(column))` fails with CS0411, which names no way out. A
+  member that did would be public API that no ADR foresees; it waits for the owner.
+
+**Open notes, to be taken up with the aggregates** (not built)
+
+- One representation of a column in `Projection` and `ProjectionList`.
+- `RowsRead` and the result shape computed once in the binder (`QueryReturn.ShapeFor`).
+- One place that splits what `DtoReading` finds into refusals and warnings, for `[Sql]` and
+  `[Query]`.

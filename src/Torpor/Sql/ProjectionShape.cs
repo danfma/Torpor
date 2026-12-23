@@ -10,7 +10,7 @@ namespace Torpor.Sql;
 /// </summary>
 /// <remarks>
 /// <b>Binary contract with generated code.</b> Generated projection code compiled into user
-/// assemblies calls <see cref="Create"/> and <see cref="NullInMember"/>. Before 1.0 any release may
+/// assemblies calls <see cref="Create"/>, <see cref="NullInMember"/> and <see cref="NullInProjectedMember"/>. Before 1.0 any release may
 /// break them, recorded as <c>feat!:</c> or <c>refactor!:</c>, and user assemblies are rebuilt;
 /// from 1.0 they change only additively.
 /// </remarks>
@@ -44,16 +44,18 @@ public sealed class ProjectionShape
     /// <param name="column">The result column that held the NULL.</param>
     /// <returns>The exception to throw, naming the member, the projected type and the column.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The shape has no such member.</exception>
-    public InvalidOperationException NullInMember(int member, string column)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(member);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(member, _members.Length);
+    public InvalidOperationException NullInMember(int member, string column) =>
+        NullIn(member, column, "leave the NULLs out in SQL");
 
-        return new InvalidOperationException(
-            $"Column '{column}' is NULL but member '{_members[member].Name}' of '{ResultName}' is not nullable. "
-                + "Declare the member nullable, or leave the NULLs out in SQL."
-        );
-    }
+    /// <summary>
+    /// The same error for a column a criteria projects, which the application can filter.
+    /// </summary>
+    /// <param name="member">The member's position in the shape.</param>
+    /// <param name="column">The result column that held the NULL, by its database name.</param>
+    /// <returns>The exception to throw, naming the member, the projected type and the column.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The shape has no such member.</exception>
+    public InvalidOperationException NullInProjectedMember(int member, string column) =>
+        NullIn(member, column, "filter the NULLs with IsNotNull()");
 
     /// <summary>Creates the shape of a projected type.</summary>
     /// <param name="resultName">The projected type's name, for the messages.</param>
@@ -78,6 +80,17 @@ public sealed class ProjectionShape
         RejectSharedNames(resultName, owned);
 
         return new ProjectionShape(resultName, owned);
+    }
+
+    private InvalidOperationException NullIn(int member, string column, string remedy)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(member);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(member, _members.Length);
+
+        return new InvalidOperationException(
+            $"Column '{column}' is NULL but member '{_members[member].Name}' of '{ResultName}' is not nullable. "
+                + $"Declare the member nullable, or {remedy}."
+        );
     }
 
     private static void RejectSharedNames(string resultName, ProjectionMember[] members)

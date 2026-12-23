@@ -9,8 +9,8 @@ internal enum ColumnOrigin
     /// <summary>A key-owning collection of another entity adds it.</summary>
     OwnerKey,
 
-    /// <summary>It belongs to the table of an element collection.</summary>
-    Element,
+    /// <summary>It belongs to a table a collection has of its own: an element or a join table.</summary>
+    Collection,
 }
 
 /// <summary>One declaration of a column: several entities may declare one column of a shared table.</summary>

@@ -424,7 +424,8 @@ await factory.ValidateSchemaAsync(tenant);    // TenantIsolation.Database: one t
   column `xmin` for a generated version, both always `NOT NULL` even when the mapped member is
   nullable); the tenant column; the owner key a key-owning collection adds to its child's table (by
   type); every element collection's table (ADR-0036), whose key and tenant columns must be
-  `NOT NULL`; ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present,
+  `NOT NULL`; the join table of every owning many-to-many collection (ADR-0035), whose columns must
+  all be `NOT NULL`; ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present,
   on the column, listing exactly the values or labels; a flags constraint by presence); and the
   columns no mapping writes that are `NOT NULL` without a default, which every insert would miss.
 - **Types** are judged by the provider type: `int` needs `int4` exactly, a `string` takes `text`,
@@ -511,6 +512,9 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 | 2 | Descriptor-based dynamic | `session.Criteria<T>()` | Search screens with many runtime `if`s | Static generated descriptors (`OrderProps.Total`); no `Expression`, no reflection. |
 | 3 | Compiled HQL | `[Hql("...")]` on `partial` methods | Complex, named queries | Validated against the domain model at compile time; invalid properties or types are **build errors**. |
 | 4 | Native interpolated SQL | `session.CreateSQLQuery($"...")` | Hand-written SQL, DTO projection | NHibernate's API: `AddEntity<T>()` (tracked entities), `SetResultTransformer(Transformers.AliasToBean<SummaryDto>())` (generated, intercepted), `UniqueResult<T>()`/`List<T>()` (scalars), `ExecuteUpdate()`; replaces Dapper inside the same transaction. Safe composition (InterpolatedSql-style) is deferred (ADR-0006). |
+
+A criteria may also read columns instead of its entity (`SetProjection`), and `[Query]` may
+`select` a member or a `new` of members ([ADR-0041](adr/0041-projections-in-criteria.md)).
 
 ### 5.4 Safe value-object semantics in filters
 

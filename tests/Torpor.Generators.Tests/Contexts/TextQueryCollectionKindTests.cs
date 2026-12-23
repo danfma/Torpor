@@ -32,6 +32,7 @@ public sealed class TextQueryCollectionKindTests
         public abstract class Payment
         {
             private Guid _id;
+            private IList<string> _labels = [];
         }
 
         public class CardPayment : Payment
@@ -75,6 +76,7 @@ public sealed class TextQueryCollectionKindTests
                 Table("payments");
                 Id<Guid>("_id");
                 Discriminator<string>("kind");
+                Bag<string>("_labels").Table("labels").Key("payment_id").Element(e => e.Column("label"));
             }
         }
 
@@ -100,6 +102,7 @@ public sealed class TextQueryCollectionKindTests
     [Arguments("Item", "Items", "Notes")]
     [Arguments("Item", "Items", "Tags")]
     [Arguments("CreditCardPayment", "CreditCardPayments", "Reasons")]
+    [Arguments("CreditCardPayment", "CreditCardPayments", "Labels")]
     public async Task AQueryThatReadsACollectionSaysSo(string entity, string source, string member)
     {
         var (run, _) = ContextHarness.Run(
