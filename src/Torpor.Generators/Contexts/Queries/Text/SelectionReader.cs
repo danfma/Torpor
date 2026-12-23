@@ -146,10 +146,7 @@ internal sealed class SelectionReader(string variable)
     /// <summary>The path through the range variable an expression is, or null for anything else.</summary>
     private MemberOperand? MemberOf(ExpressionSyntax expression)
     {
-        while (expression is ParenthesizedExpressionSyntax parenthesized)
-        {
-            expression = parenthesized.Expression;
-        }
+        expression = Parentheses.Removed(expression);
 
         var names = MemberPath.NamesOf(expression);
 

@@ -171,6 +171,11 @@ internal static class UnsupportedConstructs
             return $"write 'trim({Suggested(access.Expression)})', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space, and which takes no column with a converter";
         }
 
+        if (IsStoppedByForgivingAlone(call, variable))
+        {
+            return $"write '{Suggested(call)}'";
+        }
+
         return Reads(call, variable)
             ? "a call that reads the row is not translated; write the test in [Sql]"
             : "compute the value before the call and pass it as a parameter";
@@ -187,15 +192,43 @@ internal static class UnsupportedConstructs
             .OfType<PostfixUnaryExpressionSyntax>()
             .Where(node => node.IsKind(SyntaxKind.SuppressNullableWarningExpression));
 
-        var plain = receiver.ReplaceNodes(forgiving, (_, rewritten) => rewritten.Operand);
-
-        while (plain is ParenthesizedExpressionSyntax parenthesized)
-        {
-            plain = parenthesized.Expression;
-        }
-
-        return plain;
+        return Parentheses.Removed(
+            receiver.ReplaceNodes(forgiving, (_, rewritten) => rewritten.Operand)
+        );
     }
+
+    /// <summary>
+    /// Whether the call of a member of a <c>string</c> would be read but for the <c>!</c> of C# in
+    /// it.
+    /// </summary>
+    private static bool IsStoppedByForgivingAlone(
+        InvocationExpressionSyntax call,
+        string variable
+    ) =>
+        call.Expression is MemberAccessExpressionSyntax access
+        && Reads(access.Expression, variable)
+        && FunctionTable.IsMember(
+            access.Name.Identifier.ValueText,
+            call.ArgumentList.Arguments.Count
+        )
+        // Without a '!' there is nothing to remove, and reading the same call again would not end.
+        && call.DescendantNodes()
+            .Any(node => node.IsKind(SyntaxKind.SuppressNullableWarningExpression))
+        && !MayCallCSharp(call, variable)
+        && new ConditionReader(variable).IsOperand(Suggested(call));
+
+    /// <summary>
+    /// Whether a call inside is written as <c>name.Method(...)</c> on something other than the row:
+    /// it is read, as a function of a schema, and only the binder can tell it from a call of C#.
+    /// </summary>
+    private static bool MayCallCSharp(InvocationExpressionSyntax call, string variable) =>
+        call.DescendantNodes()
+            .OfType<InvocationExpressionSyntax>()
+            .Any(inner =>
+                inner.Expression
+                    is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax head }
+                && head.Identifier.ValueText != variable
+            );
 
     public static bool Reads(SyntaxNode node, string variable) =>
         node.DescendantNodesAndSelf()

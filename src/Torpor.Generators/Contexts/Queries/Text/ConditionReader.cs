@@ -161,6 +161,9 @@ internal sealed class ConditionReader(string variable)
             );
     }
 
+    /// <summary>Whether the expression can be read as an operand.</summary>
+    public bool IsOperand(ExpressionSyntax expression) => Operand(expression) is not null;
+
     private QueryOperand? Operand(ExpressionSyntax expression)
     {
         var range = SyntaxRanges.RangeOf(expression);
@@ -321,18 +324,13 @@ internal sealed class ConditionReader(string variable)
     /// </summary>
     private static bool IsTranslatedReceiver(ExpressionSyntax receiver)
     {
-        var inner = Unparenthesized(receiver);
+        var inner = Parentheses.Removed(receiver);
 
         return inner
                 is InvocationExpressionSyntax
                     or BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression }
             || MemberPath.NamesOf(inner) is not null;
     }
-
-    private static ExpressionSyntax Unparenthesized(ExpressionSyntax expression) =>
-        expression is ParenthesizedExpressionSyntax parenthesized
-            ? Unparenthesized(parenthesized.Expression)
-            : expression;
 
     private bool StartsAtVariable(ExpressionSyntax expression) =>
         MemberPath.NamesOf(expression) is { } names && names[0].Text == variable;
