@@ -228,8 +228,8 @@ Every row is within 3% but `CleanFlushBenchmarks.TorporFlush`, which went from 7
 
 Without that row, 16 of the other 18 are slower on the head, by 0.19% to 2.59%; only `InsertMany` of
 10 and `UpdateMany` of 100 are not. Each of these differences is small enough to be noise, but this
-measurement cannot tell a general cost of 1% to 2% from noise. A longer comparison will follow the
-clean-flush fix.
+measurement cannot tell a general cost of 1% to 2% from noise. A longer comparison of the read half followed the
+clean-flush fix, [below](#the-read-half-again-with-a-noise-control).
 
 The clean flush was then run at single commits:
 
@@ -246,3 +246,31 @@ their intervals do not overlap, but each is from a single run. The cause inside 
 fixed afterwards ([#93](https://github.com/danfma/Torpor/issues/93),
 [benchmark 0024](0024-clean-flush-write-kinds.md)): types without collections are back to about 1 ns of
 before, and a type that owns a collection keeps about 8%.
+
+### The read half again, with a noise control
+
+Base `e783039d`, head `0ed9d8b1`, all on one 4 vCPU Arm cloud VM. The control is a second build of the
+base in its own worktree. The head was built with the base's benchmarks (the benchmark files added
+since were removed, and `NoLoaderSession` kept the head's signatures), so both sides register the same
+mapped types. There were 6 rounds of base and head in ABBA order, with the control in the first 4. No
+build or other benchmark was started during a run; idle tool processes stayed on the VM.
+
+A row is called slower or faster when the difference of the median P50s is larger than the control's
+and every round has the same sign.
+
+- **`CleanFlushBenchmarks.TorporFlush` is slower: 73.9 ns to 80.5 ns (+8.9%)**, +8.8% and +9.1% per
+  round, against +2.0% for the control. It had only 2 rounds, of the 4 planned, for lack of time.
+  [Benchmark 0024](0024-clean-flush-write-kinds.md) measured +8% for this flush after its fix, and
+  puts it on types that own a collection. This run did not look for a cause.
+- **None of the 12 rows of the read half is distinguishable.** Their differences of medians run from
+  -3.99% to +1.08%, and 11 of the 12 are below zero, as is the control in most of them. No row shows
+  the 1% to 2% cost of the earlier run. This does not show that the cost is zero: single rounds of
+  the control differed from the base by up to 7%.
+- **Allocations** differ by at most about 0.1 KB per operation. On `TorporFetch` and on
+  `StatelessList.Stateless` the head's figures are slightly above both base builds (up to about
+  0.1 KB of 727 KB). This was not investigated.
+- **The write half stays open:** `InsertMany`, `UpdateMany` and `LoadModifyFlush` were not measured
+  again.
+
+Every row, with its per-round figures and the control's, is in
+[the rounds of this comparison](0023-flat-long-rounds.md).

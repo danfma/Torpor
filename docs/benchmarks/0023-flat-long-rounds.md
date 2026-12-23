@@ -2,7 +2,10 @@
 
 Generated from the BenchmarkDotNet reports of each round. Base and control are two builds of
 `e783039d`, head is `0ed9d8b1`. A row is called slower or faster when the difference of the
-median P50s is larger than the control's and every round has the same sign.
+median P50s is larger than the control's and every round has the same sign. The head was built with
+the base's benchmarks. The control ran in read rounds 1 to 4, and its difference is against the base
+of those rounds. The summary of these tables is in
+[benchmark 0023](0023-table-per-hierarchy.md#the-read-half-again-with-a-noise-control).
 
 ## Read half
 
