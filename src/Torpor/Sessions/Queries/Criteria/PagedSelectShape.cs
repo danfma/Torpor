@@ -16,6 +16,9 @@ internal abstract class PagedSelectShape<TEntity>(
 ) : CriteriaCommandShape
     where TEntity : class
 {
+    /// <summary>Gets the entity's shape, kept here only: a second field would cost every query bytes.</summary>
+    protected EntityShape Shape => shape;
+
     protected sealed override SqlStatement Statement(SqlExpression? where, int parameter)
     {
         var syntaxOrders = new SqlOrder[orders.Length];

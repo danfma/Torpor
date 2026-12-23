@@ -23,7 +23,7 @@ internal sealed class ProjectionListCriteria<TEntity>(
             session,
             definition,
             statements,
-            transformer.CreateProjected(session.Conversions, columns)
+            transformer.CreateProjected(session.Origin.Conversions, columns)
         );
     }
 }

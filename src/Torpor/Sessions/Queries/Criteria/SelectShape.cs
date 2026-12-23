@@ -16,8 +16,6 @@ internal sealed class SelectShape<TEntity>(
 ) : PagedSelectShape<TEntity>(shape, orders, skip, take)
     where TEntity : class
 {
-    private readonly EntityShape _shape = shape;
-
     protected override SqlStatement Select(
         TableName table,
         SqlExpression? where,
@@ -27,11 +25,11 @@ internal sealed class SelectShape<TEntity>(
     )
     {
         // Not ShapeColumns.Of: the ordinal array it takes would cost every entity query bytes.
-        var columns = new ColumnReference[_shape.ColumnCount];
+        var columns = new ColumnReference[Shape.ColumnCount];
 
         for (var i = 0; i < columns.Length; i++)
         {
-            columns[i] = ColumnReference.Named(_shape.ColumnAt(i));
+            columns[i] = ColumnReference.Named(Shape.ColumnAt(i));
         }
 
         var select = SelectStatement.From(table, columns, where, orders, limit, offset);

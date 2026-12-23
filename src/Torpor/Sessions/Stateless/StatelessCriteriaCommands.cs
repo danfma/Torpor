@@ -3,7 +3,6 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Conversion;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
@@ -29,14 +28,13 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
     StatelessCollectionSource collections,
     StatelessElementCollectionSource elementCollections,
     StatelessReaders readers,
-    TenantIdentifier? tenant,
-    ValueConversions conversions
+    TenantIdentifier? tenant
 )
     where TEntity : class
 {
     public IQueryOrigin Origin => origin;
 
-    public ProjectingSession Projecting => new(origin, dialect, binder, reader, conversions);
+    public ProjectingSession Projecting => new(origin, dialect, binder, reader);
 
     public UntrackedEntities<TEntity> Reader => reader;
 

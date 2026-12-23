@@ -1,7 +1,6 @@
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Conversion;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
@@ -21,8 +20,7 @@ internal readonly struct CriteriaCommands<TEntity>(
     EntityTracker<TEntity> tracker,
     ISqlDialect dialect,
     IParameterBinder binder,
-    AssociationLoadScope scope,
-    ValueConversions conversions
+    AssociationLoadScope scope
 )
     where TEntity : class
 {
@@ -30,7 +28,7 @@ internal readonly struct CriteriaCommands<TEntity>(
     public IQueryOrigin Origin => origin;
 
     /// <summary>Gets what a projected criteria needs of the session; its rows are never tracked.</summary>
-    public ProjectingSession Projecting => new(origin, dialect, binder, tracker, conversions);
+    public ProjectingSession Projecting => new(origin, dialect, binder, tracker);
 
     /// <summary>Gets the session's tracker of the entity.</summary>
     public EntityTracker<TEntity> Tracker => tracker;

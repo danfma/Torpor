@@ -1,3 +1,4 @@
+using Torpor.Conversion;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Transactions;
@@ -26,6 +27,12 @@ internal interface IQueryOrigin
     /// <see langword="false"/> inside one or on a stateless session.
     /// </summary>
     bool StagesEntities { get; }
+
+    /// <summary>
+    /// Gets the factory's value conversions, which a projected result is read with. It is asked of
+    /// the session so that no criteria holds a reference of its own.
+    /// </summary>
+    ValueConversions Conversions { get; }
 
     /// <summary>
     /// Throws when the session can no longer run a statement: disposed
