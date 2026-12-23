@@ -646,12 +646,12 @@ Open question 3 is answered and built. This amendment records what was built whe
 
 ### Points the implementation settled
 
-These two were asked of the coordinator, who did not answer, so **the implementer decided them; the owner has not confirmed them**.
+These two were asked of the coordinator, who did not answer. Both are **decided by the implementation, not confirmed**.
 
 1. **The namespace is `Torpor.Sessions.Queries`**, next to the other values of a query, not `Torpor.Contexts`, which holds what declares a context and its queries.
 2. **`default(Page)` is not a page.** Criteria accept `Take(0)`, so `Page.Of(0, 0)` is the empty page; an unset `Page` would read no row without a word. It is distinct from `Page.Of(0, 0)`, and reading its bounds throws `InvalidOperationException`, before any statement. This follows the rule that the `default` of a value object is invalid.
 
-And these follow from the rules already here:
+And these follow from the rules already here, and are **decided by the implementation, not confirmed** where they are public behaviour:
 
 3. **`skip` and `take` are zero or more**, as the criteria's `Skip` and `Take` check them, with `ArgumentOutOfRangeException` naming the argument.
 4. **A nullable `Page` is refused**, as a nullable `Association<TEntity>` is: "no page" is a second method. It can be widened later without breaking anyone.
@@ -659,7 +659,7 @@ And these follow from the rules already here:
 
 ### Open
 
-**A page without `orderby` is not reported.** Criteria accept it, and so do both kinds of query here. A warning is a question for the owner.
+**A page without `orderby` is not reported.** Criteria accept it, and so do both kinds of query here. **Recommendation, not built:** warn for a `[Query]` that takes a `Page` and has no `orderby`, which its author can fix in the same text and cannot see at run time. Do not warn for a signature query: it has no way to order, so the warning would forbid paging it. Neither would tell that an `orderby` is total.
 
 ## Alternatives considered
 
