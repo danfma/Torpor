@@ -12,7 +12,8 @@ namespace Torpor.Generators.Mapping.Emission;
 /// </summary>
 internal sealed class AssociationMembersWriter(
     CodeWriter code,
-    EmittedEntity entity,
+    string entityType,
+    IReadOnlyList<MemberEmission> members,
     string contract,
     IReadOnlyList<ICollectionWriter> collections,
     IReadOnlyList<ElementCollectionMemberWriter> elementCollections
@@ -22,8 +23,8 @@ internal sealed class AssociationMembersWriter(
 
     /// <summary>The association writers of the members, in the order of the association's index.</summary>
     private IEnumerable<IAssociationWriter> AssociationWriters() =>
-        entity
-            .Members.Select(member => member.Writer)
+        members
+            .Select(member => member.Writer)
             .OfType<IAssociationWriter>()
             .OrderBy(writer => writer.Index);
 
@@ -91,7 +92,7 @@ internal sealed class AssociationMembersWriter(
     public void WriteAttachLoaders()
     {
         var parameters =
-            $"{entity.EntityType} entity, {TorporRuntime.AssociationLoaders} loaders, {TorporRuntime.EntityOrigin} origin";
+            $"{entityType} entity, {TorporRuntime.AssociationLoaders} loaders, {TorporRuntime.EntityOrigin} origin";
 
         code.Line(InheritDoc);
         code.Open($"static void {contract}.AttachLoaders({parameters})");
@@ -106,7 +107,7 @@ internal sealed class AssociationMembersWriter(
     /// </summary>
     public void WriteCascadeCollections()
     {
-        var parameters = $"{entity.EntityType} entity, {TorporRuntime.CollectionCascade} cascade";
+        var parameters = $"{entityType} entity, {TorporRuntime.CollectionCascade} cascade";
 
         code.Line(InheritDoc);
         code.Open($"static void {contract}.CascadeCollections({parameters})");

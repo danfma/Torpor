@@ -11,11 +11,15 @@ namespace Torpor.Generators.Mapping.Emission;
 internal sealed class MemberScope(
     string entityType,
     string table,
-    IReadOnlyList<ScopedMember> members
+    IReadOnlyList<ScopedMember> members,
+    string? hierarchyRootType = null
 )
 {
     /// <summary>The class, as generated code names it.</summary>
     public string EntityType { get; } = entityType;
+
+    /// <summary>The root of the hierarchy the class is in, or <see langword="null"/> for a flat mapping.</summary>
+    public string? HierarchyRootType { get; } = hierarchyRootType;
 
     /// <summary>The table, as the messages of generated code name it.</summary>
     public string Table { get; } = table;

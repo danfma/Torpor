@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Torpor.Generators.Mapping.Emission;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
 
@@ -24,6 +25,7 @@ internal static class HierarchySubtypeChecks
         IReadOnlyDictionary<string, int> positions
     )
     {
+        var laidOut = root with { Hierarchy = model };
         var names = new HierarchyNameConflicts(root, model);
         var valid = true;
 
@@ -33,7 +35,10 @@ internal static class HierarchySubtypeChecks
             var result = results[position];
 
             var found = subtype.HasRows
-                ? NameConflictsOf(names, subtype, result.DeclarationSpan).ToList()
+                ? NameConflictsOf(names, subtype, result.DeclarationSpan)
+                    .Concat(SharedBackReferencesOf(model, subtype))
+                    .Concat(TakenAssociationsNameOf(laidOut, subtype, result))
+                    .ToList()
                 : [NeverRegistered(result)];
 
             if (found.Count == 0)
@@ -52,6 +57,59 @@ internal static class HierarchySubtypeChecks
         }
 
         return valid;
+    }
+
+    /// <summary>Collections the subtype declares over a key an inherited collection already loads by.</summary>
+    private static IEnumerable<PipelineDiagnostic> SharedBackReferencesOf(
+        HierarchyModel model,
+        HierarchySubtype subtype
+    )
+    {
+        var inherited = model
+            .Collections.Where(collection =>
+                collection.DeclaringIdentity != subtype.EntityIdentity
+                && subtype.ChainIdentities.Contains(collection.DeclaringIdentity)
+            )
+            .Select(collection => collection.Declaration)
+            .ToList();
+
+        return from declared in model.Collections
+            where declared.DeclaringIdentity == subtype.EntityIdentity
+            from other in inherited
+            where SharedBackReferences.Between(other, declared.Declaration)
+            select SharedBackReferences.Report(
+                other,
+                declared.Declaration,
+                declared.Declaration.Call
+            );
+    }
+
+    /// <summary>TORP0012 for a subtype that gets an associations class whose name a type already has.</summary>
+    private static IEnumerable<PipelineDiagnostic> TakenAssociationsNameOf(
+        EntityMap root,
+        HierarchySubtype subtype,
+        MappingResult result
+    )
+    {
+        var subclass = result.Subclass!;
+
+        if (
+            subclass.TakenAssociationsNamespace is not { } taken
+            || AssociationsTarget.Of(root, subtype).IsEmpty
+        )
+        {
+            yield break;
+        }
+
+        yield return PipelineDiagnostic.OfSpan(
+            MappingDiagnostics.GeneratedTypeConflict,
+            result.DeclarationSpan,
+            EquatableArray.From([
+                taken,
+                GeneratedCodeNames.AssociationsTypeOf(subtype.Mapping.TypeStem),
+                subclass.MappingName,
+            ])
+        );
     }
 
     private static PipelineDiagnostic NeverRegistered(MappingResult result) =>
