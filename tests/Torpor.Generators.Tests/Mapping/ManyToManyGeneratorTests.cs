@@ -94,9 +94,11 @@ public sealed class ManyToManyGeneratorTests
         await Assert
             .That(course)
             .Contains("var join0 = loaders.ManyToMany<global::Sample.Tag>(0);");
+
         await Assert
             .That(course)
             .Contains("var join1 = loaders.ManyToMany<global::Sample.Tag>(1);");
+
         await Assert.That(course).Contains("entity, join0, \"_tags\", origin);");
         await Assert.That(course).Contains("entity, join1, \"_more\", origin);");
         await Assert.That(course).Contains("in cascade, entity, 0, \"_tags\", owning: true);");

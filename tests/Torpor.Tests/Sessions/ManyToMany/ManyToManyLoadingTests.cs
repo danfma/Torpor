@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
+using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
@@ -228,6 +229,28 @@ public sealed class ManyToManyLoadingTests
     }
 
     [Test]
+    public async Task InitializingTheListOfAnAddedEntityIsRefusedAndFetchingItSelectsNothing()
+    {
+        var database = new JoinDatabase();
+
+        using var session = database.Factory.OpenSession();
+
+        var article = new Article(9);
+
+        session.Add(article);
+
+        await Assert.That(() => session.Initialize(article.Labels)).Throws<NotSupportedException>();
+
+        await Assert
+            .That(async () => await session.InitializeAsync(article.Labels))
+            .Throws<NotSupportedException>();
+
+        session.Initialize(article, ArticleAssociations.Labels);
+
+        await Assert.That(database.Selects.Count).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task AskingForAnotherTargetTypeThrowsOnTheFirstAsk()
     {
         var database = new JoinDatabase();
@@ -318,7 +341,17 @@ public sealed class ManyToManyLoadingTests
             typeof(Article),
             EntityAssociations.Create(
                 [],
-                [],
+                // A one-to-many first, so the many-to-many's slot is 1 while its edge is 0.
+                [
+                    new OneToManyEdge(
+                        typeof(Label),
+                        KeyColumns.Of("article_id"),
+                        Cascade.None,
+                        "_labels",
+                        BatchSize.One,
+                        CollectionFieldReader.For<Article, Label>(static a => a.Labels)
+                    ),
+                ],
                 [],
                 [
                     ManyToManyEdge.Owning(

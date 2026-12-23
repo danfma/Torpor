@@ -316,7 +316,7 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
     private InvalidOperationException NoCollection(int slot) =>
         new(
             $"Entity '{_owner.FullName}' has no {CollectionAt(slot)}: "
-                + $"it declares {_collections.Length}, or these loaders belong to no session."
+                + $"it declares {_collections.Length} in all, or these loaders belong to no session."
         );
 
     private InvalidOperationException WrongCollectionType<TChild>(int slot, object existing) =>

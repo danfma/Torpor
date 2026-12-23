@@ -428,9 +428,9 @@ database, through its foreign keys. An `IStatelessSession` write ignores the col
 collection: an insert writes no join row, and a delete of an owner leaves the join rows to the
 database. `ValidateSchemaAsync` does not look at join tables yet.
 
-The list of an added entity cannot be read in the session that added it: every use throws, and `Fetch` or
-`Initialize(owner, association)` on such an entity loads nothing. Load the
-entity in another session to read it. Until Torpor writes join tables, map the join table as an
+The list of an added entity cannot be read in the session that added it: every use throws, as does
+`Get(id, association)` for it, while `Fetch` and `Initialize(owner, association)` load nothing. Load
+the entity in another session to read it. Until Torpor writes join tables, map the join table as an
 entity of its own when you have to write links.
 
 ## Hierarchies: one table for a class and its subclasses
