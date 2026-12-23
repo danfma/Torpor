@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Ordering.Domain.Orders;
 using Torpor.Contexts;
 
 namespace Torpor.Npgsql.Scenarios.SqlQueries;
@@ -44,6 +45,10 @@ internal sealed partial class WorkQueue
             "DELETE FROM {WorkItem} WHERE {WorkItem.Id} IN (SELECT {WorkItem.Id} FROM {WorkItem} WHERE {WorkItem.Queue} = :queue AND {WorkItem.State} = 'done' ORDER BY {WorkItem.Title} LIMIT :count) RETURNING {WorkItem.Id}"
         )]
         public partial ValueTask<IList<Guid?>> Drain(string queue, int count);
+
+        /// <summary>Counts orders among typed identifiers: an array of a value object is one hole.</summary>
+        [Sql("SELECT count(*) FROM orders WHERE id = ANY(:ids)")]
+        public partial ValueTask<long> CountOrdersAmong(OrderId[] ids);
 
         /// <summary>Counts the items of a queue whose row version is one of some: an <c>xid[]</c> hole.</summary>
         [Sql(

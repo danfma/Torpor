@@ -34,6 +34,8 @@
   `IProjection<T>` contract becomes `Validate(ValueConversions, ProjectionColumnReaders)` and
   `Read(reader, columns, readers, conversions)`, and gains `static virtual bool UsesColumnReaders`,
   which a hand-written projection declares to be accepted by a criteria.
+- **Amended (2026-12-23, typed id arrays, accepted by the owner):** Decision 5
+  gains entries for arrays and lists of a registered type ("Collections of a registered type").
 - **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md):
   - Decision 1: the dialect's statement methods become one `Write` method per public AST node
     (double dispatch), and any assembly may implement `ISqlDialect`;
@@ -581,6 +583,23 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
   - A miss binds `T` as is, and a type the driver cannot write fails at execution.
 - **Reads** go through the same entry, with the typed getter of ADR-0004 Decision 2 where one
   exists.
+- **Collections of a registered type (built 2026-12-23).** Each element registration also gives
+  `ValueConversions` an entry for `T[]` and `List<T>` (for a struct, `T?[]` and `List<T?>` too),
+  built from the converter when the registry is built, with no reflection and no
+  `MakeGenericType`.
+  - A hole converts element by element into one array of the provider type and binds it as one
+    parameter: one array per execution and no boxing. A NULL element stays NULL; a null
+    collection binds the NULL of the array; an empty one binds an empty array.
+  - `T[]` of an ambiguous `T` is ambiguous. A registration of the collection type itself wins over
+    the derived entry.
+  - An array or list of a native database enum throws `InvalidOperationException`: the binder
+    cannot yet name an array type.
+  - There is no entry for a `byte` or `sbyte` provider (the driver writes `byte[]` as `bytea`),
+    for JSON documents, or for NULL-able elements over a value provider type outside the driver's
+    core set. `IReadOnlyList<T>` and other interfaces are not covered, because the driver does not
+    accept them for a provider type either.
+  - `[Sql]` methods bind through the same hole. Criteria and `[Query]` `Contains` bind one
+    parameter per value through the column's converter and were not affected.
 - **Which calls pay the virtual call (amended in Phase 4, measured in benchmark 0002).** Every call
   pays the slot read. A miss (a provider type, an unregistered type) then reads or binds as is,
   with no virtual call. A hit calls its entry once: a value object; a `Nullable<X>` of the core's set

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
+using Torpor.Conversion.Arrays;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -36,4 +38,7 @@ internal sealed class NativeEnumConversion<TEnum, TConverter> : ValueConversion<
 
     public override void BindNull(ParameterSink sink) =>
         sink.AddNullWithDatabaseType(_databaseType);
+
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.Unsupported<TEnum>(Registration, _databaseType);
 }

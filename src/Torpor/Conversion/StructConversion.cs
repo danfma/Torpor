@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Data.Common;
+using Torpor.Conversion.Arrays;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Conversion;
@@ -19,4 +21,10 @@ internal sealed class StructConversion<TDomain, TProvider, TConverter> : ValueCo
         sink.Add(TConverter.ToProvider(value));
 
     public override void BindNull(ParameterSink sink) => sink.AddNull<TProvider>();
+
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.Of<TDomain, TProvider>(
+            new ConvertedElements<TDomain, TProvider, TConverter>(),
+            Registration
+        );
 }

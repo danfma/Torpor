@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Linq;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -28,7 +29,7 @@ internal sealed class RecordingBinder : IParameterBinder
         _calls.Add(
             FailsBinding
                 ? throw new InvalidOperationException("binding failed")
-                : $"Add<{typeof(T).Name}>({value})"
+                : $"Add<{typeof(T).Name}>({Text(value)})"
         );
 
     public void AddNull<T>(DbParameterCollection parameters)
@@ -45,4 +46,9 @@ internal sealed class RecordingBinder : IParameterBinder
 
     public void AddArray<T>(DbParameterCollection parameters, T[] values)
         where T : notnull => _calls.Add($"AddArray<{typeof(T).Name}>({string.Join(",", values)})");
+
+    private static string? Text<T>(T value) =>
+        value is Array array
+            ? string.Join(";", array.Cast<object?>().Select(element => element ?? "null"))
+            : value?.ToString();
 }

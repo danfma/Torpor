@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization.Metadata;
 using Torpor.Sql;
 
@@ -142,7 +143,8 @@ internal sealed class ValueConversionsBuilder
     /// <returns>The registry.</returns>
     public ValueConversions Build()
     {
-        var entries = new ValueConversion?[Math.Max(_claims.Length, CoreLength())];
+        var collections = CollectionEntries();
+        var entries = new ValueConversion?[Length(collections)];
 
         foreach (var entry in CoreNullableConversions.All)
         {
@@ -155,6 +157,12 @@ internal sealed class ValueConversionsBuilder
             {
                 entries[slot] = claims.Count == 1 ? claims[0] : claims[0].AmbiguousWith(claims);
             }
+        }
+
+        // A claim of the collection type itself wins over the one derived from its element type.
+        foreach (var collection in collections)
+        {
+            entries[collection.Slot] ??= collection;
         }
 
         return new ValueConversions(entries);
@@ -175,6 +183,48 @@ internal sealed class ValueConversionsBuilder
         {
             claims.Add(conversion);
         }
+    }
+
+    /// <summary>
+    /// The entries of the collections of every claimed type, ambiguous when their element type is.
+    /// </summary>
+    private List<ValueConversion> CollectionEntries()
+    {
+        var entries = new List<ValueConversion>();
+
+        foreach (var claims in _claims)
+        {
+            if (claims is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            // A component has no collection entries; the converter it competes with has them.
+            var collections = claims
+                .Select(claim => claim.Collections)
+                .FirstOrDefault(found => found.Count > 0)
+                ?? [];
+
+            entries.AddRange(
+                claims.Count == 1
+                    ? collections
+                    : collections.Select(collection => collection.AmbiguousWith(claims))
+            );
+        }
+
+        return entries;
+    }
+
+    private int Length(List<ValueConversion> collections)
+    {
+        var length = Math.Max(_claims.Length, CoreLength());
+
+        foreach (var collection in collections)
+        {
+            length = Math.Max(length, collection.Slot + 1);
+        }
+
+        return length;
     }
 
     private static int CoreLength()

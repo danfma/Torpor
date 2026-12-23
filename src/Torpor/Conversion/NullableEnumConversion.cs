@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
+using Torpor.Conversion.Arrays;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -42,4 +44,12 @@ internal sealed class NullableEnumConversion<TEnum, TProvider, TConverter> : Val
     }
 
     public override void BindNull(ParameterSink sink) => sink.AddNull<TProvider>();
+
+    public override IReadOnlyList<ValueConversion> Collections =>
+        NullableProviderArray.Supports<TProvider>()
+            ? CollectionConversions.Of<TEnum?, TProvider>(
+                new NullableStructElements<TEnum, TProvider, TConverter>(),
+                Registration
+            )
+            : [];
 }

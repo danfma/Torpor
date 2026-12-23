@@ -501,8 +501,9 @@ public partial ValueTask<long> CountAmong(Guid[] ids);
 public partial ValueTask<bool> TryLock(long key);
 ```
 
-An array parameter (`Guid[] ids`) is one hole, bound as a PostgreSQL array; the data source needs
-`EnableArrays()` for it ([getting started](getting-started.md#the-data-source)).
+An array parameter (`Guid[] ids`, or `OrderId[] ids`) is one hole, bound as a PostgreSQL array
+([native SQL](#native-sql)); the data source needs `EnableArrays()` for it
+([getting started](getting-started.md#the-data-source)).
 
 `RefreshEntity` says what a returned row does to an entity the session already tracks
 ([sessions](sessions.md#a-native-write-and-the-entities-the-session-tracks)).
@@ -521,6 +522,23 @@ var bound = await session
     )
     .UniqueResultAsync<long>(cancellationToken);
 ```
+
+A hole of an array or a `List<T>` is one parameter, bound as a PostgreSQL array, so write
+`= ANY({ids})`. It works for the driver's types (`Guid[]`) and for a type with a registered
+conversion (`OrderId[]`, or an enum stored as text or as a number), converted element by element. A
+NULL element stays NULL, and a null collection binds NULL. The data source needs `EnableArrays()`
+([getting started](getting-started.md#the-data-source)).
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/NativeSql/NativeSqlTypedArrayScenarios.cs
+var byArray = await session
+    .CreateSQLQuery($"SELECT count(*) FROM orders WHERE id = ANY({ids})")
+    .UniqueResultAsync<long>();
+```
+
+An array of a [native database enum](mapping.md#enums) is not supported yet and throws
+`InvalidOperationException`: write one hole per value. `IReadOnlyList<T>` and `IEnumerable<T>` are
+not bound; pass an array or a `List<T>`.
 
 | Call | Returns |
 |---|---|

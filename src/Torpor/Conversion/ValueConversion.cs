@@ -39,6 +39,12 @@ internal abstract class ValueConversion
             ? key.Equals(other.ClaimKey) && Type == other.Type
             : other.ClaimKey is null && GetType() == other.GetType();
 
+    /// <summary>
+    /// Gets the entries of the collections of this entry's type, which bind each element through this
+    /// registration; none unless the entry overrides it.
+    /// </summary>
+    public virtual IReadOnlyList<ValueConversion> Collections => [];
+
     /// <summary>Creates the entry of this entry's type that rejects every use, naming every registration.</summary>
     /// <param name="registrations">The distinct registrations of this type; at least two.</param>
     /// <returns>The ambiguous entry.</returns>

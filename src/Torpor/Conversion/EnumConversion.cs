@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
+using Torpor.Conversion.Arrays;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -31,4 +33,10 @@ internal sealed class EnumConversion<TEnum, TProvider, TConverter> : ValueConver
         sink.Add(TConverter.ToProvider(value));
 
     public override void BindNull(ParameterSink sink) => sink.AddNull<TProvider>();
+
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.Of<TEnum, TProvider>(
+            new ConvertedElements<TEnum, TProvider, TConverter>(),
+            Registration
+        );
 }
