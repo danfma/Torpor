@@ -1811,7 +1811,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `Query: {0}`
 
-**Cause.** A function is called with another number of arguments than it takes, or with an argument of another type. A text function takes `string` members only, not a value object or an enum stored as text.
+**Cause.** A function is called with another number of arguments than it takes, or with an argument of another type. A text function takes `string` members only, not a value object or an enum stored as text. A column with a converter is taken only as the first argument of `coalesce`, and beside it the second is a parameter or a literal.
 
 **Fix.** Give the arguments the message names, or compare the member without the function.
 

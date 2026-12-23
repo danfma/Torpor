@@ -17,6 +17,10 @@ namespace Torpor.Contexts;
 /// <c>Page</c>, which is the page of the list, are not values.
 /// </para>
 /// <para>
+/// A query calls the functions of <see cref="QueryFunctions"/>, the calls of C# that stand for them
+/// and those <see cref="SqlFunctionAttribute"/> declares on the context.
+/// </para>
+/// <para>
 /// A query follows SQL's three-valued logic, as criteria do: a test that C# would pass for a null
 /// is reported as TORP0230. Anything the grammar does not cover is a build error that says what
 /// to write instead.

@@ -136,6 +136,21 @@ public sealed class TextQueryFunctionDiagnosticTests
     }
 
     [Test]
+    public async Task ANullListOfArgumentTypesIsAnEmptyOne()
+    {
+        var diagnostic = Refusal(
+            "noargs(o.Notes) == p",
+            "string p",
+            """
+            [SqlFunction("noargs", typeof(string), null)]
+            public sealed partial class TradingSession;
+            """
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0094");
+    }
+
+    [Test]
     public async Task AnUnknownNameListsTheDeclaredOnesToo()
     {
         var diagnostic = Refusal(
@@ -219,6 +234,11 @@ public sealed class TextQueryFunctionDiagnosticTests
         """("f", typeof(Shop.OrderNumber))""",
         "f",
         "'Shop.OrderNumber' is not a type [Query] can check"
+    )]
+    [Arguments(
+        """("ext.Contains", typeof(bool), typeof(string))""",
+        "ext.Contains",
+        "a call of 'Contains' with one argument is read as a test of a collection's element"
     )]
     public async Task ADeclarationThatCannotBeUsed(string arguments, string name, string reason)
     {

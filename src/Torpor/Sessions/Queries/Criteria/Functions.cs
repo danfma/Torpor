@@ -11,6 +11,8 @@ namespace Torpor.Sessions.Queries.Criteria;
 /// <remarks>
 /// A value given to a function, and a value compared with the result of <see cref="Call"/>, is bound
 /// as it is: no converter of a mapping applies to it, so give the type the database reads.
+/// <c>Coalesce</c> is the exception: its fallback, and what its result is compared with, are bound
+/// as its first operand binds, so give those the values of the member.
 /// </remarks>
 public static class Functions
 {

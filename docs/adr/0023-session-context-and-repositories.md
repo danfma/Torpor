@@ -681,6 +681,7 @@ Built as Decision 9 and "Slice 4" say, with QueryFunctions (Open question 11's d
 - TORP0230 follows a built-in over exactly one nullable column, as a comparison of that column. `coalesce`, a declared function and a call over two nullable columns are not warned.
 - `orderby` takes members only.
 - A column with a converter is refused in a function (TORP0094), since the function would read the stored form and the arguments are bound as written. The first argument of `coalesce` is the exception, and beside it the second is a parameter or a literal. A `coalesce` of a converted `bool` is compared, never a condition by itself.
+- A qualified name ending in `Contains` with one argument cannot be declared (TORP0095): it is written as a test of a collection is.
 - A condition that reads no member (`starts_with(p, q)`, a declared `flag()`) is TORP0092, as a comparison of no member is.
 - A function's name takes any letter C# does, in the build and at run time; a mapped name (Decision 7) takes ASCII only.
 

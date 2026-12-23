@@ -74,13 +74,15 @@ internal static class SqlFunctionReader
             || arguments[0].Value is not string name
             || arguments[1] is not { Kind: TypedConstantKind.Type, Value: ITypeSymbol result }
             || arguments[2].Kind != TypedConstantKind.Array
-            || arguments[2].IsNull
         )
         {
             return null;
         }
 
-        var types = arguments[2].Values.Select(value => value.Value as ITypeSymbol).ToList();
+        // A null array declares no argument, as an empty one does.
+        var types = arguments[2].IsNull
+            ? []
+            : arguments[2].Values.Select(value => value.Value as ITypeSymbol).ToList();
 
         return
             types.All(type => type is { TypeKind: not TypeKind.Error })
@@ -106,6 +108,12 @@ internal static class SqlFunctionReader
         if (FunctionTable.IsBuiltInName(name))
         {
             return $"it hides the built-in '{name}'";
+        }
+
+        // schema.Contains(x) is how values.Contains(o.Member) is written, and is read as that.
+        if (parts.Length == 2 && parts[1] == "Contains" && arguments.Count == 1)
+        {
+            return "a call of 'Contains' with one argument is read as a test of a collection's element";
         }
 
         var unsupported = arguments

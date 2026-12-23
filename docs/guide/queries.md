@@ -336,7 +336,8 @@ private partial ValueTask<IList<Customer>> NamedInLowerCase(
 
 `[SqlFunction]` on the context declares a function of the database, with its result and argument
 types. The name is sent without quotes, so PostgreSQL reads it in lower case: a function created
-under a quoted name cannot be declared. A schema is written as a member access, and one named like a C# keyword takes `@`
+under a quoted name cannot be declared. A schema named like the range variable is read as the
+variable: rename the variable. A schema is written as a member access, and one named like a C# keyword takes `@`
 (`@public.similarity`). A function that returns `bool` is a condition by itself.
 
 ```csharp
@@ -356,7 +357,8 @@ var ada = session.Query<Customer>().Where(Functions.Lower(CustomerColumns.Name).
 
 A value given to a function is bound as it is, with no converter. A column with a converter holds
 something else than your values, so `[Query]` refuses it in a function (TORP0094), except as the
-first argument of `coalesce`. Criteria do not refuse it: give the function the stored form.
+first argument of `coalesce`. Criteria do not refuse it: give the function the stored form, except
+with `Coalesce`, whose fallback and comparisons go through the converter of its first operand.
 
 ## Paging
 
