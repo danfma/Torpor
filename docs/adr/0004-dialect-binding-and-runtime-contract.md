@@ -2,6 +2,8 @@
 
 - **Status:** Accepted for Phase 3 prototyping (2026-12-03). The owner chose: adapters named by driver; `IValueConverter` moves to `Torpor.Conversion` with `notnull` constraints; `TorporMappings` stays internal behind a one-line public wrapper. If prototypes 2, 3 or 8 contradict a decision, this ADR is amended before Phase 3 merges.
 - **Date:** 2026-12-03
+- **Amended (2026-12-23, owner's decision):** `IParameterBinder` and `ParameterSink` gain
+  `AddArrayWithDatabaseType` ("Amendment: arrays of a named database type").
 - **Amended by ADR-0006, Decision 1 (2026-12-04):** `ISqlDialect` moved to `Torpor.Sql.Syntax`
   and replaced `SelectById`, `Insert` and `Update` with one `Write` per SQL syntax node. The
   internal `EntityStatementSyntax` now builds the entity statements, owns their parameter order and
@@ -1022,3 +1024,32 @@ before.
 1. **Package naming: by driver.** `Torpor.Npgsql`, `Torpor.SqlClient`, `Torpor.Sqlite` (Microsoft.Data.Sqlite). Dialects live in the core.
 2. **`IValueConverter` moves to `Torpor.Conversion`**, with `where TDomain : notnull where TProvider : notnull`. It is a prerelease break, shipped as `refactor!:`.
 3. **Registration: `TorporMappings` stays internal.** The infrastructure exposes a one-line public wrapper, so the generator adds no public API to user assemblies.
+
+## Amendment: arrays of a named database type (2026-12-23, owner's decision)
+
+A hole holding an array or a list of a native database enum (ADR-0021) needs a parameter typed as
+the database's enum array, and `AddWithDatabaseType` takes one text. The owner accepted two public
+members on 2026-12-23, built the same day:
+
+```csharp
+// IParameterBinder
+void AddArrayWithDatabaseType(DbParameterCollection parameters, string?[] values, string databaseType);
+
+// ParameterSink
+public void AddArrayWithDatabaseType(string?[] values, string databaseType);
+```
+
+- `databaseType` names the type of an **element**, as in `AddWithDatabaseType`. The binder derives
+  the array type: the Npgsql binder appends `[]`.
+- A NULL element is a null entry. An empty array binds an empty array.
+- A null collection is bound through `AddNullWithDatabaseType` with the element's name followed by
+  `[]`. The Npgsql binder types that one as a `string[]` parameter, because Npgsql refuses a
+  `string` parameter typed as an array.
+
+**Breaking, for a binder of your own.** `IParameterBinder` has a new member, so the binder does not
+compile until it implements it:
+
+- add `AddArrayWithDatabaseType`: append one parameter holding the text array, typed as the array of
+  `databaseType` in the driver's way. A binder that wraps another forwards the call. A binder for a
+  database without array types throws `NotSupportedException`;
+- make `AddNullWithDatabaseType` accept a type name ending in `[]` as the NULL of that array.

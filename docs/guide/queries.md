@@ -501,8 +501,9 @@ public partial ValueTask<long> CountAmong(Guid[] ids);
 public partial ValueTask<bool> TryLock(long key);
 ```
 
-An array parameter (`Guid[] ids`) is one hole, bound as a PostgreSQL array; the data source needs
-`EnableArrays()` for it ([getting started](getting-started.md#the-data-source)).
+An array parameter (`Guid[] ids`, or `OrderId[] ids`) is one hole, bound as a PostgreSQL array
+([native SQL](#native-sql)); the data source needs `EnableArrays()` for it
+([getting started](getting-started.md#the-data-source)).
 
 `RefreshEntity` says what a returned row does to an entity the session already tracks
 ([sessions](sessions.md#a-native-write-and-the-entities-the-session-tracks)).
@@ -521,6 +522,34 @@ var bound = await session
     )
     .UniqueResultAsync<long>(cancellationToken);
 ```
+
+A hole of an array or a `List<T>` is one parameter, bound as a PostgreSQL array, so write
+`= ANY({ids})`. It works for the driver's types (`Guid[]`) and for a type with a registered conversion
+(`OrderId[]`, or an enum, stored as text, as a number or as a [native database
+enum](mapping.md#enums), which binds typed as the database's enum array), converted element by
+element. A NULL element stays NULL, and a null collection binds NULL. The data source needs
+`EnableArrays()` ([getting started](getting-started.md#the-data-source)).
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/NativeSql/NativeSqlTypedArrayScenarios.cs
+var byArray = await session
+    .CreateSQLQuery($"SELECT count(*) FROM orders WHERE id = ANY({ids})")
+    .UniqueResultAsync<long>();
+```
+
+Binding an array or list of these throws `InvalidOperationException`; write one hole per value:
+
+- a type converted to `byte` or `sbyte`;
+- elements that can be NULL (`T?[]`, or any array of a class value object) over a value provider
+  type outside Torpor's core set and `uint`. The ones that bind are `Guid`, `int`, `long`, `short`,
+  `bool`, `float`, `double`, `decimal`, `char`, `DateTime`, `DateTimeOffset`, `DateOnly`,
+  `TimeOnly`, `TimeSpan` and `uint`.
+
+An array of a [native database enum](mapping.md#enums) binds typed as the database's enum array.
+
+Arrays of JSON documents are not bound, and neither are `IReadOnlyList<T>` and `IEnumerable<T>`:
+pass an array or a `List<T>`. A null or empty array over `DateTime` is typed `timestamp[]`; cast
+the hole (`{stamps}::timestamptz[]`) where the statement needs `timestamptz[]`.
 
 | Call | Returns |
 |---|---|

@@ -523,6 +523,12 @@ internal sealed class StatelessWorld
             string databaseType
         ) => inner.AddNullWithDatabaseType(parameters, databaseType);
 
+        public void AddArrayWithDatabaseType(
+            DbParameterCollection parameters,
+            string?[] values,
+            string databaseType
+        ) => inner.AddArrayWithDatabaseType(parameters, values, databaseType);
+
         public void AddSlice<T>(DbParameterCollection parameters, ArraySegment<T> values)
             where T : notnull
         {
@@ -612,6 +618,16 @@ internal sealed class StatelessWorld
         {
             Fail();
             _inner.AddNullWithDatabaseType(parameters, databaseType);
+        }
+
+        public void AddArrayWithDatabaseType(
+            DbParameterCollection parameters,
+            string?[] values,
+            string databaseType
+        )
+        {
+            Fail();
+            _inner.AddArrayWithDatabaseType(parameters, values, databaseType);
         }
 
         public void AddArray<T>(DbParameterCollection parameters, T[] values)

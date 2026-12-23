@@ -81,6 +81,12 @@ public sealed class ParameterSinkTests
             string databaseType
         ) => Record($"AddNullWithDatabaseType:{databaseType}");
 
+        public void AddArrayWithDatabaseType(
+            DbParameterCollection parameters,
+            string?[] values,
+            string databaseType
+        ) => Record($"AddArrayWithDatabaseType:{values.Length}:{databaseType}");
+
         private void Record(string call) => _calls += (_calls.Length == 0 ? "" : ",") + call;
 
         private void Record(string call, Type type) =>

@@ -11,6 +11,8 @@
 - **Environment verified:** SDK 11.0.100 building `net10.0`, runtime Microsoft.NETCore.App 10.0.15,
   RID `osx-arm64` locally and `linux-x64` in CI. `net11.0` was **not** exercised; the AOT suites are
   single-TFM (`net10.0`) by convention.
+  *(Since 2026-12-23 the Npgsql AOT suite also publishes and runs on `net11.0`; the AOT spikes stay
+  on `net10.0`.)*
 
 ## Context
 

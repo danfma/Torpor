@@ -1,3 +1,4 @@
+using System;
 using System.Data.Common;
 
 namespace Torpor.Sql.Binding;
@@ -74,6 +75,32 @@ public interface IParameterBinder
     /// <param name="parameters">
     /// The parameters of the command receiving it, in placeholder order.
     /// </param>
-    /// <param name="databaseType">The database type of the column; never empty.</param>
+    /// <param name="databaseType">
+    /// The database type of the column; never empty. A name ending in <c>[]</c> is an array of the type
+    /// before it.
+    /// </param>
     void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType);
+
+    /// <summary>
+    /// Appends one parameter holding an array of text values that names the database type of an
+    /// element, for an array of a type the database does not infer from text: a native enum
+    /// (ADR-0021).
+    /// </summary>
+    /// <remarks>
+    /// The name is that of the element, as in <see cref="AddWithDatabaseType"/>; the binder says what
+    /// its array type is. A NULL array is bound through <see cref="AddNullWithDatabaseType"/>, whose
+    /// name is then the element's followed by <c>[]</c>. The binder owns <paramref name="values"/>
+    /// afterwards: the caller does not change it. A binder for a database without array types throws
+    /// <see cref="NotSupportedException"/>.
+    /// </remarks>
+    /// <param name="parameters">
+    /// The parameters of the command receiving it, in placeholder order.
+    /// </param>
+    /// <param name="values">The elements, null for a NULL one; possibly none.</param>
+    /// <param name="databaseType">The database type of an element; never empty.</param>
+    void AddArrayWithDatabaseType(
+        DbParameterCollection parameters,
+        string?[] values,
+        string databaseType
+    );
 }
