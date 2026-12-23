@@ -41,6 +41,7 @@ public sealed class SharedOwnerKeyCheckTests
         BindInsert(check, sink, child: Tenant, owner: Other);
 
         await Assert.That(check.Matches).IsFalse();
+
         await Assert
             .That(check.Refusal(Edge(0), "the link").Message)
             .Contains("'tenant_id'")

@@ -67,6 +67,7 @@ public sealed class ElementCollectionWriteTests
         await Assert
             .That(order.KindAt(Torpor.Sessions.Tracking.FlushOrder.StepAfterGuards))
             .IsEqualTo(WriteKind.Insert);
+
         await Assert.That(order.Count).IsEqualTo(0);
     }
 }

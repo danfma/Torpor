@@ -100,6 +100,7 @@ public sealed class PendingWriteCursorTests
         await Assert
             .That(new FlushOrder().KindAt(FlushOrder.StepAfterGuards - 1))
             .IsEqualTo(WriteKind.VersionOnly);
+
         await Assert
             .That(new FlushOrder().KindAt(FlushOrder.StepAfterGuards))
             .IsEqualTo(WriteKind.Insert);
