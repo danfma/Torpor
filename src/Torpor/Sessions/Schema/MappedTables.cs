@@ -147,7 +147,7 @@ internal sealed class MappedTables
         {
             var expected = joinTable.Describe();
 
-            _tables[expected.Table] = expected;
+            _tables.Add(expected.Table, expected);
             _ordered.Add(expected);
         }
     }

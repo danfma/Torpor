@@ -987,6 +987,9 @@ Where the built code differs from, or completes, the text above:
      entity is not fetched either: `Fetch` and `Initialize(owner, association)` skip it without a
      word. And `Delete` in a second session of an entity the first still tracks replaces its bag, so
      the first session's flush then refuses the list.
+   - Left by Slice 4: `MappedJoinTable.Of` already stands a subtype target in for its hierarchy's
+     root and skips a subtype as an owner. No test reaches it while the hierarchy refusal holds, so
+     lifting the refusal needs a schema test (creation script and validation) for that path.
    - `JoinKeyState<TTargetId>`, duplicate refusal (incl. re-added distinct instance),
      `WriteKind.JoinDeleteByOwner` / `JoinDelete` / `JoinInsert`, exhaustive allow-lists for
      `ChecksRows` / `ReturnsVersion` / `MayNeed`, `JoinWriteSource` + `PendingWriteCursor`

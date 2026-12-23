@@ -86,7 +86,8 @@ if (args is ["schema"])
   join table from the owning side; the `.Inverse` side adds nothing. The primary key is the owner key
   and the target key, a shared column once, with a foreign key to each side and a second index on the
   target key. When the owner has a `TenantId`, the tenant column comes first in the primary key and
-  the index.
+  the index. A foreign key includes the tenant column when the entity it references has a
+  `TenantId`, and leaves it out when that entity is global.
 - A class hierarchy gets one table. The discriminator is `NOT NULL`, the columns of subtypes are
   nullable, and the table holds the foreign keys and indexes of every type. A reference to a subtype
   is a foreign key to that table, so the database does not check the type of the row. An entity that
@@ -203,8 +204,15 @@ migration removes it.
 row still references fails. In the sample, that is deleting a customer that still has orders. Delete
 those rows, or clear their reference, in the same session before the delete. You can instead add
 `ON DELETE` in your migration (with Atlas, in `desired/`, like the default above), but the session
-does not see what the database then changes or removes. The foreign keys of a join table have no
-`ON DELETE` either, so a row that a join row links cannot be deleted while the link is there.
+does not see what the database then changes or removes.
+
+The foreign keys of a join table have no `ON DELETE` either, so a row that a join row links cannot be
+deleted while the link is there, and Torpor [does not write join rows yet](mapping.md). Remove the
+links with native SQL (`CreateSQLQuery` and `ExecuteUpdate`) in the transaction that deletes the row,
+or add `ON DELETE CASCADE` to that foreign key in a migration by hand (with Atlas, in `desired/`).
+Either way, an `ISession` still
+refuses to delete the owning side of a many-to-many: delete that row with an `IStatelessSession` or
+native SQL.
 
 ## Enum types and check constraints
 
@@ -473,6 +481,8 @@ builder.Services.AddTorpor(
   such a database;
 - every element collection's table: its key, tenant and element columns, the key and tenant ones
   `NOT NULL`;
+- the join table of each owning many-to-many side: its owner key, target key and tenant columns, a
+  shared column once, all `NOT NULL`;
 - ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present, on
   the column, listing exactly the values or labels; a flags constraint by presence only);
 - columns no mapping writes that are `NOT NULL` without a default: every insert would fail.

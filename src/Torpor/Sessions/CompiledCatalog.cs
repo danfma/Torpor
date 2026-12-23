@@ -116,13 +116,13 @@ internal sealed class CompiledCatalog
                     schemas.Add(elementSchema);
                 }
             }
-        }
 
-        foreach (var joinTable in MappedJoinTable.Of(_entities))
-        {
-            if (joinTable.Join.Table.Schema is { } joinSchema)
+            foreach (var joinTable in entity.Statements.JoinTables)
             {
-                schemas.Add(joinSchema);
+                if (joinTable.Table.Schema is { } joinSchema)
+                {
+                    schemas.Add(joinSchema);
+                }
             }
         }
 

@@ -430,7 +430,10 @@ database.
 
 `ValidateSchemaAsync` compares the join table of the owning side: it must exist, and hold the owner
 key, the target key and the tenant column, a shared column once, each with the type of the column it
-holds and each `NOT NULL`. It does not compare its primary key or foreign keys. The
+holds and each `NOT NULL`. A key or tenant column that accepts `NULL` is reported, and so is any other
+column of the table that is `NOT NULL` without a default, so an application with
+`ValidateSchemaOnStart` does not start on such a table. It does not compare its primary key or foreign
+keys. The
 [create script](migrations.md#a-create-script-for-an-empty-schema) writes the table with both, and with an
 index on the target key.
 

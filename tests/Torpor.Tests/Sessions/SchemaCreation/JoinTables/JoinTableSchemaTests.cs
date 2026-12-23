@@ -223,6 +223,45 @@ public sealed partial class JoinTableSchemaTests
             .And.Contains("ColumnAllowsNull jt_links.jt_article_labels.label_id");
     }
 
+    // Either mismatch stops an application that validates at start-up.
+    [Test]
+    public async Task ValidationReportsAnExtraRequiredColumnOfAJoinTable()
+    {
+        var database = Database();
+
+        database
+            .Table("jt_links.jt_article_labels")
+            .Column("article_id", "int4")
+            .Column("label_id", "int4")
+            .Column("linked_at", "timestamptz");
+
+        var reader = database.Reader();
+
+        var mismatch = Compile(Articles).CompareSchema(database.Build(), reader).Single();
+
+        await Assert.That(mismatch.Kind).IsEqualTo(SchemaMismatchKind.UnmappedRequiredColumn);
+        await Assert.That(mismatch.Column).IsEqualTo("linked_at");
+        await Assert.That(mismatch.ToString()).Contains("every INSERT into the table fails");
+    }
+
+    [Test]
+    public async Task ValidationReportsANullableKeyColumnOfAJoinTable()
+    {
+        var database = Database();
+
+        database
+            .Table("jt_links.jt_article_labels")
+            .Column("article_id", "int4")
+            .Column("label_id", "int4", nullable: true);
+
+        await Assert
+            .That(Mismatches(database))
+            .IsEquivalentTo(
+                ["ColumnAllowsNull jt_links.jt_article_labels.label_id"],
+                CollectionOrdering.Matching
+            );
+    }
+
     // Cut to 63 bytes, with the hash of the whole stem before the suffix (ADR-0040, Decision 5).
     [GeneratedRegex("^.{1,50}_[0-9a-f]{8}_(fkey|idx)$")]
     private static partial Regex Shortened();
