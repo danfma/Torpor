@@ -978,6 +978,17 @@ combining `ConvertedBy`).
 
 **Fix.** Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone on a supported enum.
 
+### TORP0166: Hierarchy feature not supported yet
+
+Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
+Temporary: it goes away when many-to-many collections support hierarchies.
+
+> `{0} is not supported yet by table-per-hierarchy inheritance`
+
+**Cause.** A `ManyToMany` is declared on the root of a hierarchy, or targets a type of one.
+
+**Fix.** Map the association through an entity of its own, with a `ManyToOne` to each side.
+
 ### TORP0167: Hierarchy columns that no concrete type stores
 
 Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).

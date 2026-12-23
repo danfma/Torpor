@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using Torpor.Generators.Mapping;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts;
@@ -18,42 +19,44 @@ internal static class HierarchyEntities
     /// registered nowhere, so a context cannot list it. One whose hierarchy was not laid out keeps
     /// no entity, as any rejected mapping does.
     /// </summary>
-    public static EquatableArray<KnownEntity> Complete(ImmutableArray<KnownEntity> known)
+    public static EquatableArray<KnownEntity> Complete(ImmutableArray<ReadEntity> read)
     {
-        var layouts = new Dictionary<string, KnownEntity>(StringComparer.Ordinal);
+        var layouts = new Dictionary<string, (EntityMap Root, HierarchySubtype Subtype)>(
+            StringComparer.Ordinal
+        );
 
-        foreach (var root in known.Where(entity => entity.Root is not null))
+        foreach (var root in read.Select(entity => entity.Root).OfType<EntityMap>())
         {
-            foreach (var subtype in root.Root!.Hierarchy!.Subtypes)
+            foreach (var subtype in root.Hierarchy!.Subtypes)
             {
-                layouts[subtype.EntityIdentity] = root;
+                layouts[subtype.EntityIdentity] = (root, subtype);
             }
         }
 
-        return EquatableArray.From(known.SelectMany(entity => Completed(entity, layouts)));
+        return EquatableArray.From(read.SelectMany(entity => Completed(entity, layouts)));
     }
 
     private static IEnumerable<KnownEntity> Completed(
-        KnownEntity known,
-        Dictionary<string, KnownEntity> layouts
+        ReadEntity read,
+        Dictionary<string, (EntityMap Root, HierarchySubtype Subtype)> layouts
     )
     {
         if (
-            known.Subclass is not { } subclass
-            || !layouts.TryGetValue(known.Identity, out var root)
+            read.Subclass is not { } subclass
+            || !layouts.TryGetValue(read.Identity, out var layout)
         )
         {
-            return [known with { Root = null }];
+            return [new KnownEntity(read.Identity, read.Entity)];
         }
 
-        var map = root.Root!;
-
-        var subtype = map.Hierarchy!.Subtypes.First(candidate =>
-            candidate.EntityIdentity == known.Identity
-        );
-
-        return subtype.HasRows
-            ? [new KnownEntity(known.Identity, ContextEntity.Of(map, subtype, subclass))]
+        return layout.Subtype.HasRows
+            ?
+            [
+                new KnownEntity(
+                    read.Identity,
+                    ContextEntity.Of(layout.Root, layout.Subtype, subclass)
+                ),
+            ]
             : [];
     }
 }

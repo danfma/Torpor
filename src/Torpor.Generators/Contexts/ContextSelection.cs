@@ -125,17 +125,21 @@ internal sealed record ContextSelection(
             return SelectedAggregate.Unmapped(aggregate);
         }
 
-        var owner = entity.Entity is { } child ? OwnerOf(child, known) : null;
+        var owner = OwnerOf(aggregate.EntityIdentity, entity.Entity, known);
 
         return new SelectedAggregate(aggregate, true, entity.Entity, owner);
     }
 
     /// <summary>
-    /// The collection that owns the most of <paramref name="child"/>: one whose child is the entity
-    /// or a class it derives from in its hierarchy, so a subtree's collection leaves its siblings
-    /// alone (ADR-0034, Slice 7).
+    /// The collection that owns the most of the entity of <paramref name="identity"/>: one whose
+    /// child is it or a class <paramref name="child"/> derives from in its hierarchy, so a
+    /// subtree's collection leaves its siblings alone (ADR-0034, Slice 7).
     /// </summary>
-    private static ChildOwner? OwnerOf(ContextEntity child, EquatableArray<KnownEntity> known) =>
+    private static ChildOwner? OwnerOf(
+        string identity,
+        ContextEntity? child,
+        EquatableArray<KnownEntity> known
+    ) =>
         known
             .Select(candidate => candidate.Entity)
             .OfType<ContextEntity>()
@@ -143,7 +147,10 @@ internal sealed record ContextSelection(
                 candidate
                     .Collections.Where(collection =>
                         collection.Ownership != ChildOwnership.None
-                        && child.IsOrDerivesFrom(collection.ChildIdentity)
+                        && (
+                            collection.ChildIdentity == identity
+                            || child?.DerivesFrom(collection.ChildIdentity) == true
+                        )
                     )
                     .Select(collection => new ChildOwner(
                         candidate.Name,

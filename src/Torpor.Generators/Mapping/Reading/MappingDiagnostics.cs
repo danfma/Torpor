@@ -853,6 +853,16 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    /// <summary>Temporary: a many-to-many over a hierarchy, until ADR-0035 Slice 2 or 3 supports it.</summary>
+    public static readonly DiagnosticDescriptor HierarchyFeatureNotSupported = new(
+        "TORP0166",
+        "Hierarchy feature not supported yet",
+        "{0} is not supported yet by table-per-hierarchy inheritance",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor HierarchyColumnsNeverStored = new(
         "TORP0167",
         "Hierarchy columns that no concrete type stores",

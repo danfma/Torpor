@@ -46,7 +46,7 @@ internal static class ContextPipeline
     )
     {
         var known = mappings
-            .Select(static (result, _) => KnownEntity.Of(result))
+            .Select(static (result, _) => ReadEntity.Of(result))
             .Collect()
             .Select(static (entities, _) => HierarchyEntities.Complete(entities));
 

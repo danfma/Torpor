@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Torpor.Generators.Tests.Mapping;
 
 namespace Torpor.Generators.Tests.Contexts;
@@ -12,11 +13,18 @@ internal static class HierarchyContextHarness
         GeneratorHarness.CompileReferenceAssembly(HierarchyContextSources.Domain)
     );
 
-    public static ContextRun Run(string wallet, string context, string moreMappings = "")
+    public static CSharpCompilation Compilation(string mappings, string context) =>
+        GeneratorHarness.CompilationAgainst(Domain.Value, mappings, context);
+
+    public static ContextRun Run(
+        string wallet,
+        string context,
+        string moreMappings = "",
+        string card = ""
+    )
     {
-        var compilation = GeneratorHarness.CompilationAgainst(
-            Domain.Value,
-            HierarchyContextSources.MappingsWith(wallet) + "\n" + moreMappings,
+        var compilation = Compilation(
+            HierarchyContextSources.MappingsWith(wallet, card) + "\n" + moreMappings,
             context
         );
 

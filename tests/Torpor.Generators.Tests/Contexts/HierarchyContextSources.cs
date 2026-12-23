@@ -11,6 +11,8 @@ internal static class HierarchyContextSources
 
         namespace Shop;
 
+        public readonly record struct Fee(int Cents);
+
         public abstract class Payment
         {
             private Guid _id;
@@ -32,6 +34,7 @@ internal static class HierarchyContextSources
         public sealed class WirePayment : Payment
         {
             private string _iban = "";
+            private Fee _fee;
         }
 
         public abstract class VoucherPayment : Payment { }
@@ -74,7 +77,7 @@ internal static class HierarchyContextSources
             {
                 DiscriminatorValue("card");
                 Field<string>("_lastFour").Column("last_four");
-                Bag<Refund>("_refunds").Table("refunds").Key("payment_id").Component(refund => { });
+                /*card*/
             }
         }
 
@@ -112,14 +115,10 @@ internal static class HierarchyContextSources
 
     /// <summary>
     /// The mappings of the hierarchy and of its wallet, whose one collection is given as the body of
-    /// the wallet's mapping.
+    /// the wallet's mapping, and what the card payment declares besides.
     /// </summary>
-    public static string MappingsWith(string wallet) =>
-        $$"""
-        {{Mappings.Replace(
-            "Bag<Refund>(\"_refunds\").Table(\"refunds\").Key(\"payment_id\").Component(refund => { });\n",
-            ""
-        )}}
+    public static string MappingsWith(string wallet, string card = "") => $$"""
+        {{Mappings.Replace("/*card*/", card)}}
 
         public sealed class RefundMapping : ClassMapping<Refund>
         {

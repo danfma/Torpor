@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Threading.Tasks;
+using Torpor.Generators.Contexts;
 
 namespace Torpor.Generators.Tests.Contexts;
 
@@ -228,6 +229,163 @@ public sealed class HierarchyContextTests
         );
 
         await Assert.That(HierarchyContextHarness.Ids(run)).Contains("TORP0073");
+    }
+
+    [Test]
+    public async Task ACollectionThatASubtypeDeclaresOwnsItsChildren()
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            """
+            using Torpor.Contexts;
+
+            namespace Shop.Persistence;
+
+            [Aggregate(typeof(Refund))]
+            public sealed partial class Ledger;
+            """,
+            card: "OneToMany<Refund>(\"_refunds\").Key(\"card_id\").Cascade(Cascade.All | Cascade.DeleteOrphans);"
+        );
+
+        await Assert.That(HierarchyContextHarness.Ids(run)).IsEqualTo("TORP0075");
+
+        await Assert.That(run.Run.Diagnostics.Single().ToString()).Contains("CardPayment.Refunds");
+
+        await Assert
+            .That(HierarchyContextHarness.RepositoryOf(run, "Ledger", "RefundRepository"))
+            .DoesNotContain("void Add(");
+    }
+
+    /// <summary>No persistence or columns class is generated for any of its types.</summary>
+    [Test]
+    public async Task AHierarchyThatLostASubtypeGivesNoRepositoryThatNamesWhatIsNotGenerated()
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            """
+            using System.Threading.Tasks;
+            using Torpor.Contexts;
+
+            namespace Shop.Persistence;
+
+            [Aggregate(typeof(Payment))]
+            public sealed partial class Ledger
+            {
+                public sealed partial class PaymentRepository
+                {
+                    public partial ValueTask<long> ByAmount(long amount);
+
+                    [Sql("SELECT count(*) FROM {Payment}")]
+                    public partial ValueTask<long> Count();
+                }
+            }
+            """,
+            """
+            public sealed class Voucher : SubclassMapping<VoucherPayment>
+            {
+                public Voucher() { }
+            }
+            """
+        );
+
+        await Assert.That(HierarchyContextHarness.Ids(run)).Contains("TORP0011");
+
+        var source = ContextHarness.ContextSourceOf(run.Run, "Ledger");
+
+        await Assert.That(source).DoesNotContain("PaymentColumns");
+        await Assert.That(source).DoesNotContain("PaymentPersistence");
+        await Assert.That(ContextHarness.ErrorsOf(run.Output)).DoesNotContain("CS0234");
+    }
+
+    /// <summary>What a sibling declares is no part of the repository of a subtype.</summary>
+    [Test]
+    [Arguments("Field<string>(\"_iban\");", "", "Unchanged")]
+    [Arguments(
+        "Field<string>(\"_iban\");",
+        "Field<string>(\"_iban\"); Component<Fee>(\"_fee\", fee => fee.Property(value => value.Cents));",
+        "Unchanged"
+    )]
+    [Arguments("Field<string>(\"_lastFour\").Column(\"last_four\");", "", "Modified")]
+    [Arguments("Field<long>(\"_amount\");", "", "Modified")]
+    public async Task OnlyAnEditOfWhatASubtypeHasChangesWhatItsContextSelects(
+        string before,
+        string after,
+        string reason
+    )
+    {
+        const string context = """
+            using Torpor.Contexts;
+
+            namespace Shop.Persistence;
+
+            [Aggregate(typeof(CardPayment))]
+            public sealed partial class Ledger;
+            """;
+
+        var mappings = HierarchyContextSources.MappingsWith(NoCollection);
+        var original = HierarchyContextHarness.Compilation(mappings, context);
+
+        var result = ContextHarness.RunAfterEdit(
+            original,
+            ContextHarness.WithFile(original, 0, mappings.Replace(before, after))
+        );
+
+        await Assert.That(mappings).Contains(before);
+
+        await Assert
+            .That(ContextHarness.ReasonsOf(result, ContextPipeline.SelectStep, "Ledger"))
+            .IsEqualTo(reason);
+    }
+
+    [Test]
+    public async Task ASimpleNameThatAFlatEntityAndASubtypeShareIsAmbiguousInASqlText()
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            """
+            namespace Other
+            {
+                using System;
+                using Torpor.Mapping;
+
+                public sealed class WirePayment
+                {
+                    private Guid _id;
+                }
+
+                public sealed class WirePaymentMapping : ClassMapping<WirePayment>
+                {
+                    public WirePaymentMapping()
+                    {
+                        Table("other_wires");
+                        Id<Guid>("_id");
+                    }
+                }
+            }
+
+            namespace Shop.Persistence
+            {
+                using System.Threading.Tasks;
+                using Torpor.Contexts;
+
+                [Aggregate(typeof(Payment))]
+                public sealed partial class Ledger
+                {
+                    public sealed partial class PaymentRepository
+                    {
+                        [Sql("SELECT count(*) FROM {WirePayment}")]
+                        public partial ValueTask<long> Count();
+                    }
+                }
+            }
+            """
+        );
+
+        await Assert.That(HierarchyContextHarness.Ids(run)).IsEqualTo("TORP0084");
+
+        await Assert
+            .That(run.Run.Diagnostics.Single().ToString())
+            .Contains("names more than one mapped entity");
     }
 
     private static string RepositoryOf(ContextRun run, string type) =>

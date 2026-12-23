@@ -166,9 +166,9 @@ wrong.
 The root and each subtype of a [table-per-hierarchy mapping](../adr/0034-table-per-hierarchy-inheritance.md)
 may be listed. Their repositories share one identity map, and a subtype's `Query()` and signature
 queries read its own rows only. A `[Sql]` query is not filtered by the discriminator: one that
-returns a subtype filters the rows itself, or a row of another type throws `WrongClassException`. A
-collection that owns the key of its children takes `Add` from the repository of its child type and
-of what derives from it.
+returns a subtype filters the rows itself, or a row of another type throws `WrongClassException`.
+When a collection owns the key of its children, the repositories of its child type and of what
+derives from it have no `Add`.
 
 A partial method declared without a body in the repository is a query the generator writes from
 its signature:

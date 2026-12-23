@@ -35,12 +35,8 @@ internal sealed record ContextEntity(
     /// <summary>Whether a public member can expose the entity and its identifier: both are public.</summary>
     public bool IsPublic => IsEntityPublic && IsIdPublic;
 
-    /// <summary>
-    /// Whether the entity is the class of <paramref name="identity"/>, or a subtype of it in its
-    /// table-per-hierarchy mapping.
-    /// </summary>
-    public bool IsOrDerivesFrom(string identity) =>
-        Identity == identity || BaseIdentities.Contains(identity);
+    /// <summary>Whether the entity is a subtype of the class of <paramref name="identity"/> in its hierarchy.</summary>
+    public bool DerivesFrom(string identity) => BaseIdentities.Contains(identity);
 
     /// <summary>
     /// The columns a parameter names: the one of exactly its name, or else every one of its name
@@ -86,23 +82,32 @@ internal sealed record ContextEntity(
     /// </summary>
     public static ContextEntity Of(EntityMap root, HierarchySubtype subtype, SubclassMap subclass)
     {
-        var columnsType = subclass.CriteriaType;
-        var scope = subtype.Mapping.Namespace is { } name ? $"{name}." : "";
-
         return Of(root) with
         {
             Identity = subtype.EntityIdentity,
             Type = subtype.EntityType,
             Name = subclass.EntityName,
-            ColumnsType = $"global::{scope}{columnsType}",
+            ColumnsType = subclass.QualifiedCriteriaType,
             IsEntityPublic = subclass.EntityIsPublic,
-            Columns = ColumnsOf(subtype.CriteriaColumns, columnsType),
+            Columns = ColumnsOf(subtype.CriteriaColumns, subclass.CriteriaType),
+            Components = ComponentsOf(subtype),
             Collections = EquatableArray.From(subclass.Collections.Select(ChildCollection.Of)),
             BaseIdentities = EquatableArray.From(
                 subtype.ChainIdentities.Where(identity => identity != subtype.EntityIdentity)
             ),
         };
     }
+
+    /// <summary>The types the members of the chain map as components, not those of a sibling.</summary>
+    private static EquatableArray<string> ComponentsOf(HierarchySubtype subtype) =>
+        EquatableArray.From(
+            subtype
+                .Members.Select(member => member.Declaration)
+                .Where(member => member.IsComponent && !member.IsProviderType)
+                .Select(member => member.FieldType)
+                .Distinct()
+                .OrderBy(type => type, StringComparer.Ordinal)
+        );
 
     private static EquatableArray<ContextColumn> ColumnsOf(
         IEnumerable<CriteriaColumn> columns,
