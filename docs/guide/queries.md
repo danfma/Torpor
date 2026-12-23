@@ -297,7 +297,8 @@ public partial ValueTask<IList<Order>> InStatus(
   to keep them, or `(o.CustomerId != customer && o.CustomerId != null)` to say they are not wanted,
   in the same `where`: the warning reads each clause on its own. Under a `!` the two change places,
   and the message says which to write. A built-in function that reads two nullable columns, as
-  `!starts_with(o.Member, o.Other)` does, gets no warning: say what you want of their null rows.
+  `!starts_with(o.Member, o.Other)` does, gets no warning, and neither does `coalesce` or a function
+  `[SqlFunction]` declares: say what you want of their null rows.
 - A null array or collection given to `Contains`, or a default `ImmutableArray<T>`, throws
   `ArgumentNullException` before a query is sent.
 - A `Page` parameter is the [page](#paging) of the list; the text says nothing about it.
@@ -333,12 +334,15 @@ private partial ValueTask<IList<Customer>> NamedInLowerCase(
   another call. Lower a parameter before the call, as the sample's `Named` does.
 - Text functions take `string` members. A value object or an enum stored as text is TORP0094.
 - A string literal is written with double quotes, as in C#.
+- The only literals a function takes are strings and whole numbers, except in `coalesce`, whose
+  fallback is a constant of the member's type. Pass a `bool` or a `decimal` as a parameter.
 - `using static Torpor.Contexts.QueryFunctions;` makes a text with SQL-style names compile as C#.
 
 `[SqlFunction]` on the context declares a function of the database, with its result and argument
 types. The name is sent without quotes, so PostgreSQL reads it in lower case: a function created
 under a quoted name cannot be declared. A schema named like the range variable is read as the
-variable: rename the variable. A schema is written as a member access, and one named like a C# keyword takes `@`
+variable: rename the variable. The build does not check for reserved words: a call of a function
+named by one fails when the query runs. A schema is written as a member access, and one named like a C# keyword takes `@`
 (`@public.similarity`). A function that returns `bool` is a condition by itself.
 
 ```csharp

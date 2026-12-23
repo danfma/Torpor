@@ -17,12 +17,10 @@ internal static class SqlFunctionReader
 {
     public static (
         IReadOnlyList<DeclaredFunction> Functions,
-        IReadOnlyList<PipelineDiagnostic> Refusals,
         IReadOnlyList<RefusedFunction> Refused
     ) Read(INamedTypeSymbol context, CancellationToken cancellation)
     {
         var functions = new List<DeclaredFunction>();
-        var refusals = new List<PipelineDiagnostic>();
         var refused = new List<RefusedFunction>();
 
         foreach (var attribute in context.GetAttributes())
@@ -37,37 +35,45 @@ internal static class SqlFunctionReader
                 continue;
             }
 
-            if (ProblemOf(name, result, arguments, functions) is { } problem)
+            var types = arguments.OfType<ITypeSymbol>().ToList();
+
+            var problem =
+                name is null || result is null || types.Count < arguments.Count
+                    ? "the name, the result type and each argument type must not be null"
+                    : ProblemOf(name, result, types, functions);
+
+            if (problem is not null)
             {
-                refusals.Add(
-                    PipelineDiagnostic.Of(
-                        ContextDiagnostics.UnusableSqlFunction,
-                        SourceAnchor.Of(syntax),
-                        name,
-                        context.Name,
-                        problem
-                    )
+                var refusal = PipelineDiagnostic.Of(
+                    ContextDiagnostics.UnusableSqlFunction,
+                    SourceAnchor.Of(syntax),
+                    name ?? "",
+                    context.Name,
+                    problem
                 );
 
-                refused.Add(new RefusedFunction(name, arguments.Count));
+                refused.Add(new RefusedFunction(name ?? "", arguments.Count, refusal));
 
                 continue;
             }
 
             functions.Add(
                 new DeclaredFunction(
-                    name,
-                    TypeDisplay.Qualified(result),
-                    EquatableArray.From(arguments.Select(TypeDisplay.Qualified))
+                    name!,
+                    TypeDisplay.Qualified(result!),
+                    EquatableArray.From(types.Select(TypeDisplay.Qualified))
                 )
             );
         }
 
-        return (functions, refusals, refused);
+        return (functions, refused);
     }
 
-    /// <summary>The attribute's three arguments, or nothing where the source is half typed: the compiler reports that.</summary>
-    private static (string, ITypeSymbol, IReadOnlyList<ITypeSymbol>)? Declared(
+    /// <summary>
+    /// The attribute's three arguments, a null one as <see langword="null"/>, or nothing where the
+    /// source is half typed: the compiler reports that.
+    /// </summary>
+    private static (string?, ITypeSymbol?, IReadOnlyList<ITypeSymbol?>)? Declared(
         AttributeData attribute
     )
     {
@@ -75,30 +81,28 @@ internal static class SqlFunctionReader
 
         if (
             arguments.Length != 3
-            || arguments[0].Value is not string name
-            || arguments[1] is not { Kind: TypedConstantKind.Type, Value: ITypeSymbol result }
-            || arguments[2].Kind != TypedConstantKind.Array
+            || arguments.Any(argument => argument.Kind == TypedConstantKind.Error)
         )
         {
             return null;
         }
+
+        var result = arguments[1].Value as ITypeSymbol;
 
         // A null array declares no argument, as an empty one does.
         var types = arguments[2].IsNull
             ? []
             : arguments[2].Values.Select(value => value.Value as ITypeSymbol).ToList();
 
-        return
-            types.All(type => type is { TypeKind: not TypeKind.Error })
-            && result.TypeKind != TypeKind.Error
-            ? (name, result, types!)
-            : null;
+        return types.Append(result).Any(type => type?.TypeKind == TypeKind.Error)
+            ? null
+            : (arguments[0].Value as string, result, types);
     }
 
     private static string? ProblemOf(
         string name,
         ITypeSymbol result,
-        IReadOnlyList<ITypeSymbol> arguments,
+        List<ITypeSymbol> arguments,
         IReadOnlyList<DeclaredFunction> declared
     )
     {

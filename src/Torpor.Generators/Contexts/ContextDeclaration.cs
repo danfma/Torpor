@@ -24,7 +24,6 @@ internal sealed record ContextDeclaration(
     EquatableArray<AggregateDeclaration> Aggregates,
     EquatableArray<RepositoryPart> Parts,
     EquatableArray<DeclaredFunction> Functions,
-    EquatableArray<PipelineDiagnostic> FunctionRefusals,
     EquatableArray<RefusedFunction> RefusedFunctions
 )
 {

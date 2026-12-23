@@ -19,8 +19,39 @@ namespace Torpor.Npgsql.Scenarios.Stateless;
 /// over <see cref="NpgsqlSlimDataSourceBuilder"/> with <c>EnableArrays()</c>, plus automatic
 /// fallback to <c>NpgsqlBatch</c> without <c>EnableArrays()</c> and for <c>byte</c>/<c>sbyte</c>.
 /// </summary>
-public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
+public abstract partial class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
 {
+    private const string MatrixDdl = """
+        CREATE TABLE unnest_matrix_rows (
+            id integer PRIMARY KEY,
+            c_bool boolean NULL,
+            c_short smallint NULL,
+            c_int integer NULL,
+            c_long bigint NULL,
+            c_float real NULL,
+            c_double double precision NULL,
+            c_decimal numeric NULL,
+            c_char character(1) NULL,
+            c_text text NULL,
+            c_guid uuid NULL,
+            c_tstz timestamp with time zone NULL,
+            c_ts timestamp without time zone NULL,
+            c_dto timestamp with time zone NULL,
+            c_date date NULL,
+            c_time time without time zone NULL,
+            c_interval interval NULL,
+            c_bytea bytea NULL,
+            c_tag text NULL,
+            c_int_enum integer NULL,
+            c_flags_enum integer NULL,
+            c_text_enum text NULL,
+            c_mood unnest_mood NULL,
+            c_qualified_enum unnest_enum_schema."OrderStatus" NULL,
+            c_jsonb jsonb NULL,
+            version integer NOT NULL
+        );
+        """;
+
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
@@ -302,39 +333,7 @@ public abstract class StatelessUnnestUpdateScenarios(ScenarioDatabase database)
     {
         await EnsureQualifiedEnumAsync(database);
 
-        await using var schema = await UnnestSchema.CreateAsync(
-            database,
-            """
-            CREATE TABLE unnest_matrix_rows (
-                id integer PRIMARY KEY,
-                c_bool boolean NULL,
-                c_short smallint NULL,
-                c_int integer NULL,
-                c_long bigint NULL,
-                c_float real NULL,
-                c_double double precision NULL,
-                c_decimal numeric NULL,
-                c_char character(1) NULL,
-                c_text text NULL,
-                c_guid uuid NULL,
-                c_tstz timestamp with time zone NULL,
-                c_ts timestamp without time zone NULL,
-                c_dto timestamp with time zone NULL,
-                c_date date NULL,
-                c_time time without time zone NULL,
-                c_interval interval NULL,
-                c_bytea bytea NULL,
-                c_tag text NULL,
-                c_int_enum integer NULL,
-                c_flags_enum integer NULL,
-                c_text_enum text NULL,
-                c_mood unnest_mood NULL,
-                c_qualified_enum unnest_enum_schema."OrderStatus" NULL,
-                c_jsonb jsonb NULL,
-                version integer NOT NULL
-            );
-            """
-        );
+        await using var schema = await UnnestSchema.CreateAsync(database, MatrixDdl);
         await using var dataSource = schema.OpenSlimWithArrays();
         var factory = MatrixFactory(dataSource);
 

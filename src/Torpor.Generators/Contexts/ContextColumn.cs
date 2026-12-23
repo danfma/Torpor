@@ -12,9 +12,8 @@ namespace Torpor.Generators.Contexts;
 /// <c>Amount</c>), which is how a query writes its path. <see cref="IsNullable"/> says a row may
 /// hold NULL in it, which <see cref="ValueType"/> does not keep for a reference type, and
 /// <see cref="EnumMembers"/> holds the constants of the enum its values are, however they are
-/// stored; null for any other type. <see cref="IsConverted"/> says it is stored through a
-/// conversion, and <see cref="IsStoredByEnumMapping"/> that the conversion is the enum mapping's own,
-/// not a converter of the user's.
+/// stored; null for any other type. <see cref="Storage"/> says whether the column holds its values
+/// as they are.
 /// </summary>
 internal sealed record ContextColumn(
     string Name,
@@ -26,8 +25,7 @@ internal sealed record ContextColumn(
     string? NonComparabilityReason,
     bool IsNullable,
     EquatableArray<EnumConstant>? EnumMembers,
-    bool IsConverted = false,
-    bool IsStoredByEnumMapping = false
+    ColumnStorage Storage = ColumnStorage.AsIs
 )
 {
     private const string GlobalPrefix = "global::";
@@ -55,6 +53,9 @@ internal sealed record ContextColumn(
 
     /// <summary>The compared type as messages name it: <c>Shop.OrderStatus</c>, <c>decimal</c>.</summary>
     public string ComparedTypeDisplay => ComparedType.Replace(GlobalPrefix, "");
+
+    /// <summary>Whether it is stored through a conversion, of the enum mapping or of a converter.</summary>
+    public bool IsConverted => Storage != ColumnStorage.AsIs;
 
     /// <summary>Whether its values are an enum's.</summary>
     public bool IsEnum => EnumMembers is not null;

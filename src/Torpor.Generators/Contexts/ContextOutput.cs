@@ -24,7 +24,11 @@ internal sealed record ContextOutput(
         return new ContextOutput(
             selection.Declaration.HintName,
             binding.Context is null ? null : ContextEmitter.Emit(binding.Context),
-            EquatableArray.From(selection.Declaration.FunctionRefusals.Concat(binding.Diagnostics))
+            EquatableArray.From(
+                selection
+                    .Declaration.RefusedFunctions.Select(function => function.Refusal)
+                    .Concat(binding.Diagnostics)
+            )
         );
     }
 }

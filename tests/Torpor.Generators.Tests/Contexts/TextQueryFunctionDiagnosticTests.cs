@@ -289,6 +289,78 @@ public sealed class TextQueryFunctionDiagnosticTests
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0095");
     }
 
+    /// <summary>A call the accepted signature cannot take may be meant for the refused one.</summary>
+    [Test]
+    [Arguments(
+        """[SqlFunction("f", typeof(string), typeof(int))]""",
+        """[SqlFunction("f", typeof(string), typeof(string))]""",
+        "f(o.Notes) == p"
+    )]
+    [Arguments(
+        """[SqlFunction("f", typeof(string), typeof(int))]""",
+        """[SqlFunction("f", typeof(string), typeof(object))]""",
+        "f(p) == p"
+    )]
+    [Arguments(
+        """[SqlFunction("f", typeof(string), typeof(int), typeof(int))]""",
+        """[SqlFunction("f", typeof(string), typeof(int), typeof(object))]""",
+        "f(o.Priority, p) == p"
+    )]
+    [Arguments(
+        """[SqlFunction("length", typeof(int), typeof(int))]""",
+        "",
+        "length(o.Priority) == 1 && o.Notes == p"
+    )]
+    public async Task ACallThatMayMeanARefusedTwinReportsTheDeclarationOnly(
+        string first,
+        string second,
+        string condition
+    )
+    {
+        var diagnostic = Single(
+            ContextSources.OrderRepositoryPart(
+                $"[Query(\"from o in Orders where {condition} select o\")] public partial ValueTask<IList<Order>> Find(string p);"
+            ),
+            ContextSources.PersistenceFile(
+                $"""
+                {first}
+                {second}
+                public sealed partial class TradingSession;
+                """
+            )
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0095");
+    }
+
+    /// <summary>A null compiles, so it is refused here rather than dropped.</summary>
+    [Test]
+    [Arguments("""(null!, typeof(string))""", "")]
+    [Arguments("""("f", null!)""", "f")]
+    [Arguments("""("f", typeof(string), new System.Type[] { null! })""", "f")]
+    public async Task ADeclarationWithANullIsRefused(string arguments, string name)
+    {
+        var diagnostic = Single(
+            ContextSources.OrderRepositoryPart(
+                """[Query("from o in Orders where o.Notes == p select o")] public partial ValueTask<IList<Order>> Find(string p);"""
+            ),
+            ContextSources.PersistenceFile(
+                $"""
+                [SqlFunction{arguments}]
+                public sealed partial class TradingSession;
+                """
+            )
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0095");
+
+        await Assert
+            .That(diagnostic.Message)
+            .IsEqualTo(
+                $"[SqlFunction(\"{name}\")] on 'TradingSession' cannot be used: the name, the result type and each argument type must not be null"
+            );
+    }
+
     /// <summary>Only the refused arity is silent: the accepted one is still checked.</summary>
     [Test]
     public async Task ACallOfTheAcceptedArityOfARefusedNameIsStillChecked()

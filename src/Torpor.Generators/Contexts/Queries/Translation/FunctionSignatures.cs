@@ -25,7 +25,12 @@ internal sealed class FunctionSignatures(
 
         if (signature is not null)
         {
-            return signature;
+            return IsRefusedDeclaration(call, hasNoOther: false)
+                ? signature with
+                {
+                    HasRefusedTwin = true,
+                }
+                : signature;
         }
 
         if (IsRefusedDeclaration(call, hasNoOther: candidates.Count == 0))

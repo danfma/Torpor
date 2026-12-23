@@ -138,7 +138,7 @@ internal sealed class SqlTemplateBinder
         // say of its name.
         if (
             _method.Parameters.Any(control =>
-                (control.IsPage || control.Fetched is not null) && control.Name == parameter.Name
+                control.IsRefusedBySql && control.Name == parameter.Name
             )
         )
         {

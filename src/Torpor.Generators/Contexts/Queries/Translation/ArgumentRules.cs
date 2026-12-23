@@ -61,7 +61,7 @@ internal sealed class ArgumentRules(
             return _calls.Value(position.Type, literal.Code);
         }
 
-        binding.Stop(position.Mismatch(literal, literal.Type));
+        position.RefuseType(binding, literal, literal.Type);
 
         return null;
     }

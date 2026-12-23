@@ -86,7 +86,7 @@ internal sealed class ValueResolver(
         }
         else
         {
-            binding.Stop(position.Mismatch(value, parameter.TypeDisplay));
+            position.RefuseType(binding, value, parameter.TypeDisplay);
         }
 
         return null;

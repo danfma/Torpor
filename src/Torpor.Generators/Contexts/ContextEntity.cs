@@ -133,8 +133,15 @@ internal sealed record ContextEntity(
                 column.NonComparabilityReason(columnsType),
                 column.Column.NullHandling == NullHandling.ReadAsNull,
                 column.Column.EnumMembers,
-                column.Column.Conversion is not null,
-                column.Column.Conversion is EnumConversion
+                StorageOf(column.Column.Conversion)
             ))
         );
+
+    private static ColumnStorage StorageOf(ColumnConversion? conversion) =>
+        conversion switch
+        {
+            null => ColumnStorage.AsIs,
+            EnumConversion => ColumnStorage.EnumMapping,
+            _ => ColumnStorage.Converter,
+        };
 }

@@ -27,12 +27,24 @@ internal sealed record ArgumentPosition(
     /// </summary>
     public bool TakesConverted => Index == 0 && Signature.Result == FunctionTable.Same;
 
-    public QueryFinding Mismatch(QueryOperand argument, string actual) =>
-        QueryFinding.Of(
-            ContextDiagnostics.WrongFunctionArguments,
-            argument.Range,
-            $"argument {Index + 1} of '{Signature.Name}' is '{actual}', but it takes '{Display(Type)}'"
+    /// <summary>Stops for an argument of another type, silently where it may mean a refused twin.</summary>
+    public void RefuseType(QueryBinding binding, QueryOperand argument, string actual)
+    {
+        if (Signature.HasRefusedTwin)
+        {
+            binding.StopForARefusedDeclaration();
+
+            return;
+        }
+
+        binding.Stop(
+            QueryFinding.Of(
+                ContextDiagnostics.WrongFunctionArguments,
+                argument.Range,
+                $"argument {Index + 1} of '{Signature.Name}' is '{actual}', but it takes '{Display(Type)}'"
+            )
         );
+    }
 
     public QueryFinding Converted(QueryOperand argument) =>
         QueryFinding.Of(
@@ -44,7 +56,7 @@ internal sealed record ArgumentPosition(
     private string WhyNot() =>
         Same?.Column switch
         {
-            { IsStoredByEnumMapping: true } =>
+            { Storage: ColumnStorage.EnumMapping } =>
                 "but the first is an enum, stored by name or by number as its mapping says, and the build does not check that two columns store it alike; give it a parameter or a constant, which are bound as the first is",
             { IsConverted: true } =>
                 "but the first is stored through a converter; give it a parameter or a literal, which are bound as the first is",

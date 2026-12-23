@@ -51,11 +51,11 @@ internal sealed class QueryBinder(
             : BoundQuery.Planned(method, plan, binding.Warnings);
     }
 
-    /// <summary>A binding stopped with no finding of its own stopped for a refused declaration.</summary>
+    /// <summary>A query with no finding of its own has to say why it has none.</summary>
     private static BoundQuery Refused(QueryMethod method, QueryBinding binding) =>
-        binding.Refusals.Count > 0
-            ? BoundQuery.Refused(method, binding.Refusals)
-            : BoundQuery.RefusedByTheContext(method);
+        binding.Refusals.Count == 0 && binding.IsStoppedByARefusedDeclaration
+            ? BoundQuery.RefusedByTheContext(method)
+            : BoundQuery.Refused(method, binding.Refusals);
 
     private CriteriaQuery? Plan(QueryMethod method, QueryModel model, QueryBinding binding)
     {

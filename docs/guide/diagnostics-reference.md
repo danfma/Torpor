@@ -1821,7 +1821,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `[SqlFunction("{0}")] on '{1}' cannot be used: {2}`
 
-**Cause.** The name is not an identifier or `schema.identifier`, it is declared twice with the same number of arguments, it hides a built-in, a type is not one `[Query]` checks: the types one column holds without a converter, not nullable, or it is a `schema.Contains` with one argument, which is read as `values.Contains(o.Member)`.
+**Cause.** The name, the result type or an argument type is null, the name is not an identifier or `schema.identifier`, it is declared twice with the same number of arguments, it hides a built-in, a type is not one `[Query]` checks: the types one column holds without a converter, not nullable, or it is a `schema.Contains` with one argument, which is read as `values.Contains(o.Member)`.
 
 **Fix.** Correct the declaration the message names. A query that calls a refused declaration reports
 nothing of its own for that call: its method throws until the declaration is fixed.
@@ -1888,7 +1888,8 @@ time, so `o.Member != x && o.Member == y` is not warned (`== y` drops the null r
 `o.Member != x || !(o.Member == null)` is. There is one warning per column and clause, on a
 comparison that causes it. A built-in function that reads two nullable columns, as
 `!starts_with(o.Member, o.Other)` does, is not warned, although SQL drops the rows where either is
-null: test the columns yourself.
+null: test the columns yourself. `coalesce` and the functions `[SqlFunction]` declares are never
+warned: the build does not know what they answer for a null.
 
 `{1}` is the advice, which depends on whether the comparison is under an odd number of `!`:
 
