@@ -1,6 +1,6 @@
 # ADR-0041: Projections in criteria and in `[Query]`
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-22; owner accepted the recommended answers). Not built
 - **Date:** 2026-12-22
 - **Issue:** #99
 - **Diagnostics:** TORP0290 to TORP0309 (reserved; TORP0290 to TORP0292 are assigned below, none is
@@ -11,20 +11,23 @@
   [ADR-0023](0023-session-context-and-repositories.md) (repositories, `[Query]`),
   [ADR-0034](0034-table-per-hierarchy-inheritance.md) (hierarchies),
   [ADR-0038](0038-compiled-linq-queries.md), Decision 6
-- **Amends** (when accepted): ADR-0006, Decision 7, and ADR-0015, the projection contract; ADR-0011,
+- **Amends:** ADR-0006, Decision 7, and ADR-0015, the projection contract; ADR-0011,
   which leaves out DTO projections and `DISTINCT`; ADR-0023, Decision 4, so that `[Query]` may return
   a DTO or a column value
 - **Evidence:** code read at `b8d1388`; pull request #178 (`feat/99-query-text`, open) read at
   `2d34bd3`; NHibernate 5.7.1 source; throwaway probes ([Probes](#probes))
 
-## Decisions for the owner
+## Decisions taken by the owner
+
+The owner accepted the seven recommendations on 2026-12-22 ("aceito as recomendações do ADR-0041").
+The options stay in the table, so that a later change starts from what was weighed.
 
 **What it is worth today.** A user can already read a DTO with `[Sql]` (ADR-0023 slice 2) or
 `CreateSQLQuery`. Or they can load read-only entities (ADR-0032), which reads every column. A
 projection in criteria adds three things: names checked by the compiler, the tenant predicate added
 by Torpor (`[Sql]` adds none), and conditions that compose. It adds nothing for grouping or joins.
 
-| # | Question | Options | Recommendation and cost |
+| # | Question | Options | Accepted answer and cost |
 |---|---|---|---|
 | 1 | Build it now? | (a) Slices 1 to 5. (b) Criteria only, slices 1 to 4. (c) **Not now**: keep `[Sql]` | **(a)**, after #178 merges. Cost: five PRs, three breaking changes (generated columns, dialect interface, projection contract). (c) is honest: it costs a user with column tenancy a hand-written tenant predicate. Triggers to leave (c): such a user asks for a narrow read; a measured hot path pays for columns it does not use; the join ADR starts |
 | 2 | How is a projected value converted? | (a) By the column's own conversion. (b) By CLR type, as `AliasToBean` does today. (c) (b), and refuse the columns where it is wrong | **(a)** (Decision 2). (b) silently returns the stored value for some columns. Cost of (a): one reader delegate per generated column, and a breaking change to `IProjection<T>`. (c) is smaller and leaves those columns unprojectable |
