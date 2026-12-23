@@ -78,7 +78,6 @@ internal abstract class ValueConversion<T> : ValueConversion
     /// <param name="memberName">The projection member that reads it, or null for a scalar.</param>
     public virtual void EnsureUsable(string? memberName) { }
 
-    public sealed override ValueConversion AmbiguousWith(
-        IReadOnlyList<ValueConversion> registrations
-    ) => new AmbiguousConversion<T>(registrations);
+    public override ValueConversion AmbiguousWith(IReadOnlyList<ValueConversion> registrations) =>
+        new AmbiguousConversion<T>(registrations);
 }

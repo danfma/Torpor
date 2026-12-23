@@ -590,8 +590,10 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
   - A hole converts element by element into one array of the provider type and binds it as one
     parameter: no per-element boxing; one array per execution, plus a small holder when elements can be
     NULL. A NULL element stays NULL; a null
-    collection binds the NULL of the array; an empty one binds an empty array.
-  - `T[]` of an ambiguous `T` is ambiguous. A registration of the collection type itself wins over
+    collection binds the NULL of the array; an empty one binds an empty array. As for a plain
+    `DateTime[]`, a null collection over a `DateTime` provider is typed `timestamp[]`, whatever
+    the kind of the values it would have held.
+  - Binding `T[]` of an ambiguous `T` throws; reading it stays with the driver. A registration of the collection type itself wins over
     the derived entry.
   - Binding an array or list of a native database enum (the binder cannot yet name an array
     type), of a type with a `byte` or `sbyte` provider (the driver writes `byte[]` as one binary

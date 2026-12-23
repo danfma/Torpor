@@ -142,9 +142,11 @@ public sealed class ArrayBindingTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ACollectionOfANativeEnumIsRefusedByName(bool asList)
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(2)]
+    [Arguments(3)]
+    public async Task ACollectionOfANativeEnumIsRefusedByName(int form)
     {
         var conversions = Enums(catalog =>
             catalog.AddNativeEnumConversion<Mood, MoodAsText>("native", "billing.mood")
@@ -152,18 +154,64 @@ public sealed class ArrayBindingTests
 
         var binder = new RecordingBinder();
 
-        var bind = asList
-            ? (Action)(() => conversions.Bind(binder.Sink(), new List<Mood> { Mood.Sad }))
-            : () => conversions.Bind(binder.Sink(), new Mood?[] { Mood.Sad });
+        Action[] binds =
+        [
+            () => conversions.Bind(binder.Sink(), new[] { Mood.Sad }),
+            () => conversions.Bind(binder.Sink(), new Mood?[] { Mood.Sad }),
+            () => conversions.Bind(binder.Sink(), new List<Mood> { Mood.Sad }),
+            () => conversions.Bind(binder.Sink(), new List<Mood?> { Mood.Sad }),
+        ];
 
         await Assert
-            .That(bind)
+            .That(binds[form])
             .Throws<InvalidOperationException>()
             .WithMessageContaining(nameof(Mood))
             .And.WithMessageContaining("billing.mood")
             .And.WithMessageContaining("not supported yet");
 
         await Assert.That(binder.Calls).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnArrayOfAnAmbiguousTypeStillReadsThroughTheDriver()
+    {
+        var conversions = Enums(catalog =>
+        {
+            catalog.AddStructConversion<ParcelId, Guid, ParcelIdConverter>();
+            catalog.AddStructConversion<ParcelId, string, ParcelIdAsTextConverter>();
+        });
+
+        var ids = new[] { ParcelId.From(First) };
+
+        var read = conversions.Read<ParcelId[]>(new ColumnReader(ids), 0);
+
+        await Assert.That(read).IsSameReferenceAs(ids);
+    }
+
+    [Test]
+    public async Task ElementsThatCanBeNullOverAnUnknownValueProviderAreRefused()
+    {
+        var conversions = Enums(catalog =>
+        {
+            catalog.AddStructConversion<ParcelId, ushort, ParcelIdAsPort>();
+            catalog.AddClassConversion<TrackingCode, ushort, TrackingCodeAsPort>();
+        });
+
+        var binder = new RecordingBinder();
+
+        await Assert
+            .That(() => conversions.Bind(binder.Sink(), new ParcelId?[] { null }))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("NULL elements");
+
+        await Assert
+            .That(() => conversions.Bind(binder.Sink(), new[] { TrackingCode.From("PX-9") }))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("NULL elements");
+
+        conversions.Bind(binder.Sink(), new[] { ParcelId.From(First) });
+
+        await Assert.That(string.Join("|", binder.Calls)).IsEqualTo("Add<UInt16[]>(1)");
     }
 
     [Test]
@@ -294,6 +342,20 @@ public sealed class ArrayBindingTests
     {
         Happy,
         Sad,
+    }
+
+    private sealed class ParcelIdAsPort : IValueConverter<ParcelId, ushort>
+    {
+        public static ushort ToProvider(ParcelId value) => 1;
+
+        public static ParcelId FromProvider(ushort value) => ParcelId.From(First);
+    }
+
+    private sealed class TrackingCodeAsPort : IValueConverter<TrackingCode, ushort>
+    {
+        public static ushort ToProvider(TrackingCode value) => 1;
+
+        public static TrackingCode FromProvider(ushort value) => TrackingCode.From("PX");
     }
 
     private sealed class MoodAsText : IValueConverter<Mood, string>
