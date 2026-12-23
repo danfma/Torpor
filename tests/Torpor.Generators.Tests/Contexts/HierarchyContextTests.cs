@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -407,6 +408,63 @@ public sealed class HierarchyContextTests
             .Contains("global::Other.Mappings.GiftPaymentColumns.Value.Eq(@value)");
     }
 
+    /// <summary>A context of one subtype still knows the components its siblings map.</summary>
+    [Test]
+    public async Task AComponentOfASiblingCannotBeBoundInASqlQueryOfASubtype()
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            """
+            using System.Threading.Tasks;
+            using Torpor.Contexts;
+
+            namespace Shop.Persistence;
+
+            [Aggregate(typeof(CardPayment))]
+            public sealed partial class Ledger
+            {
+                public sealed partial class CardPaymentRepository
+                {
+                    [Sql("SELECT count(*) FROM {CardPayment} WHERE 1 = :fee")]
+                    public partial ValueTask<long> Of(Fee fee);
+                }
+            }
+            """,
+            wire: "Component<Fee>(\"_fee\", fee => fee.Property(value => value.Cents));"
+        );
+
+        await Assert.That(HierarchyContextHarness.Ids(run)).Contains("TORP0088");
+    }
+
+    /// <summary>The version is the root's, so a subtype has one to refresh by.</summary>
+    [Test]
+    public async Task ASqlQueryOfASubtypeMayRefreshByVersion()
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            """
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            using Torpor.Contexts;
+
+            namespace Shop.Persistence;
+
+            [Aggregate(typeof(WirePayment))]
+            public sealed partial class Ledger
+            {
+                public sealed partial class WirePaymentRepository
+                {
+                    [Sql("SELECT {w.*} FROM {WirePayment w}", RefreshEntity = Torpor.Sessions.EntityRefresh.Version)]
+                    public partial ValueTask<IList<WirePayment>> Reload();
+                }
+            }
+            """
+        );
+
+        await Assert.That(HierarchyContextHarness.Ids(run)).IsEqualTo("");
+        await Assert.That(ContextHarness.ErrorsOf(run.Output)).IsEqualTo("");
+    }
+
     [Test]
     public async Task APublicRepositoryPartOfAnInternalSubtypeIsRefused()
     {
@@ -514,7 +572,13 @@ public sealed class HierarchyContextTests
 
         await Assert.That(source).DoesNotContain($"{type}Columns");
         await Assert.That(source).DoesNotContain("PaymentPersistence");
-        await Assert.That(ContextHarness.ErrorsOf(run.Output)).DoesNotContain("CS0234");
+        // Nothing is generated to implement the two methods, and nothing else fails to compile.
+        var errors = ContextHarness
+            .ErrorsOf(run.Output)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+        await Assert.That(errors.Length).IsEqualTo(2);
+        await Assert.That(errors.All(error => error.Contains("error CS8795"))).IsTrue();
     }
 
     /// <summary>What a sibling declares is no part of the repository of a subtype.</summary>

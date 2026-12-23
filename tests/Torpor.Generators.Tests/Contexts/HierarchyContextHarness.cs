@@ -20,11 +20,12 @@ internal static class HierarchyContextHarness
         string wallet,
         string context,
         string moreMappings = "",
-        string card = ""
+        string card = "",
+        string wire = ""
     )
     {
         var compilation = Compilation(
-            HierarchyContextSources.MappingsWith(wallet, card) + "\n" + moreMappings,
+            HierarchyContextSources.MappingsWith(wallet, card, wire) + "\n" + moreMappings,
             context
         );
 

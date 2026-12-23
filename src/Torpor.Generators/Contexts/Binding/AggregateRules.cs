@@ -66,7 +66,7 @@ internal static class AggregateRules
         ContextDeclaration context,
         SelectedAggregate aggregate
     ) =>
-        aggregate.IsMapped
+        aggregate is { IsMapped: true, HasNoRows: false }
             ? null
             : PipelineDiagnostic.Of(
                 ContextDiagnostics.UnmappedAggregate,

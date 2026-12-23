@@ -73,7 +73,7 @@ TORP0069 | Torpor.Mapping | Error | The reference type does not have the shape T
 TORP0070 | Torpor.Mapping | Error | The reference type cannot be closed over the target and its key
 TORP0071 | Torpor.Mapping | Warning | The union's constructors take states that are not nullable
 TORP0072 | Torpor.Context | Error | The class cannot be a session context
-TORP0073 | Torpor.Context | Error | The aggregate has no mapping in this assembly
+TORP0073 | Torpor.Context | Error | The aggregate cannot have a repository
 TORP0074 | Torpor.Context | Error | Two aggregates produce the same member or are the same entity
 TORP0075 | Torpor.Context | Warning | The aggregate is a child of a cascading collection
 TORP0076 | Torpor.Context | Error | The repository is of an entity that is not an aggregate

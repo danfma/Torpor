@@ -502,7 +502,9 @@ public sealed class WirePaymentMapping : SubclassMapping<WirePayment>
   `CardPaymentColumns` and `CardPaymentAssociations`
   ([queries](queries.md#fetch-strategies)).
 - **A session context takes the root and each subclass as an `[Aggregate]`**, with a repository of
-  its own over one identity map ([queries](queries.md#repositories-and-signature-queries)).
+  its own over one identity map ([queries](queries.md#repositories-and-signature-queries)). An
+  abstract subclass with no concrete type below it is the exception (`TORP0073`, beside
+  [`TORP0168`](diagnostics-reference.md#torp0168-abstract-subclass-with-no-concrete-type-below-it)).
 
 ## Composite keys
 

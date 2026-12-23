@@ -26,8 +26,5 @@ internal sealed record SelectedAggregate(
 
     /// <summary>An aggregate whose entity no row can be of.</summary>
     public static SelectedAggregate WithoutRows(AggregateDeclaration declaration) =>
-        Unmapped(declaration) with
-        {
-            HasNoRows = true,
-        };
+        new(declaration, true, null, null) { HasNoRows = true };
 }

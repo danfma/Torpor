@@ -1446,7 +1446,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 **Fix.** Declare it `public sealed partial class Name;` and let the generator add the base class and the constructor.
 
-### TORP0073: The aggregate has no mapping in this assembly
+### TORP0073: The aggregate cannot have a repository
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 

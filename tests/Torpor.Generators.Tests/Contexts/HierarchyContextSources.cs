@@ -96,6 +96,7 @@ internal static class HierarchyContextSources
             {
                 DiscriminatorValue("wire");
                 Field<string>("_iban");
+                /*wire*/
             }
         }
         """;
@@ -115,10 +116,10 @@ internal static class HierarchyContextSources
 
     /// <summary>
     /// The mappings of the hierarchy and of its wallet, whose one collection is given as the body of
-    /// the wallet's mapping, and what the card payment declares besides.
+    /// the wallet's mapping, and what the card and wire payments declare besides.
     /// </summary>
-    public static string MappingsWith(string wallet, string card = "") => $$"""
-        {{Mappings.Replace("/*card*/", card)}}
+    public static string MappingsWith(string wallet, string card = "", string wire = "") => $$"""
+        {{Mappings.Replace("/*card*/", card).Replace("/*wire*/", wire)}}
 
         public sealed class RefundMapping : ClassMapping<Refund>
         {
