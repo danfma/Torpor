@@ -6,8 +6,8 @@ using TUnit.Assertions.Enums;
 namespace Torpor.Generators.Tests.Contexts;
 
 /// <summary>
-/// A context refuses the types of a hierarchy, but not the flat child of one, whose repository
-/// follows what the collection owns (ADR-0023, Decision 2).
+/// The repository of the flat child of a hierarchy's collection follows what the collection owns
+/// (ADR-0023, Decision 2).
 /// </summary>
 public sealed class HierarchyChildAggregateTests
 {
@@ -115,5 +115,44 @@ public sealed class HierarchyChildAggregateTests
         await Assert.That(run.Diagnostics.Single().ToString()).Contains(collection);
         await Assert.That(generated).Contains("class LineRepository");
         await Assert.That(generated).DoesNotContain("public void Add(");
+    }
+
+    [Test]
+    public async Task ACollectionOfAClassNoRowCanBeOfTakesNoAddFromItsChild()
+    {
+        const string domain = """
+
+            public abstract class VoucherPayment : Payment
+            {
+                private IList<Line> _vouchers = [];
+            }
+            """;
+
+        const string mapping = """
+
+            public sealed class VoucherPaymentMapping : SubclassMapping<VoucherPayment>
+            {
+                public VoucherPaymentMapping()
+                {
+                    OneToMany<Line>("_vouchers").Key("owner_id").Cascade(Cascade.All | Cascade.DeleteOrphans);
+                }
+            }
+            """;
+
+        var compilation = GeneratorHarness.CompilationAgainst(
+            GeneratorHarness.CompileReferenceAssembly(Domain + domain),
+            Mappings + mapping,
+            Context
+        );
+
+        var run = GeneratorHarness.Driver().RunGenerators(compilation).GetRunResult();
+
+        await Assert
+            .That(run.Diagnostics.Select(found => found.Id))
+            .IsEquivalentTo(["TORP0168"], CollectionOrdering.Any);
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(run, "Ledger"))
+            .Contains("public void Add(");
     }
 }

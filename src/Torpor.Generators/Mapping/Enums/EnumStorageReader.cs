@@ -472,10 +472,8 @@ internal sealed class EnumStorageReader
 
     private static List<(string Name, long Value)> Members(INamedTypeSymbol enumType) =>
         [
-            .. enumType
-                .GetMembers()
-                .OfType<IFieldSymbol>()
-                .Where(field => field.IsConst && field.HasConstantValue)
+            .. EnumConstant
+                .FieldsOf(enumType)
                 .Select(field => (field.Name, ValueOf(field.ConstantValue!))),
         ];
 

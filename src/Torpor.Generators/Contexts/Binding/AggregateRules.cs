@@ -58,18 +58,24 @@ internal static class AggregateRules
             )
             : null;
 
-    /// <summary>TORP0073: the entity has no mapping in the compilation.</summary>
+    /// <summary>
+    /// TORP0073: the entity has no mapping in the compilation, or is a subtype no row can be of,
+    /// which has no repository to give.
+    /// </summary>
     private static PipelineDiagnostic? Unmapped(
         ContextDeclaration context,
         SelectedAggregate aggregate
     ) =>
-        aggregate.IsMapped
+        aggregate is { IsMapped: true, HasNoRows: false }
             ? null
             : PipelineDiagnostic.Of(
                 ContextDiagnostics.UnmappedAggregate,
                 aggregate.Declaration.Attribute,
                 aggregate.Declaration.EntityDisplay,
-                context.Name
+                context.Name,
+                aggregate.HasNoRows
+                    ? "is an abstract subclass with no concrete type below it (TORP0168); map a concrete type below it, or remove the [Aggregate]"
+                    : "has no ClassMapping in this assembly; the context must live in the assembly of its mappings"
             );
 
     /// <summary>TORP0074: an aggregate accepted before produces a member of the same name.</summary>

@@ -4,8 +4,7 @@
 - **Date:** 2026-12-21
 - **Issue:** [#93](https://github.com/danfma/torpor/issues/93) (milestone `Mapping breadth`)
 - **Diagnostics:** `TORP0150` to `TORP0169` (reserved and all assigned in this ADR, `TORP0166`
-  temporary while slices remain; none existed in the
-  repository at `72d3fbb`)
+  temporary: reported for a many-to-many in a hierarchy (#94) only; none existed in the repository at `72d3fbb`)
 - **Builds on:**
   [ADR-0001](0001-aot-member-access.md) (Native AOT member access),
   [ADR-0002](0002-mapping-dsl.md) (static mapping DSL),
@@ -772,7 +771,8 @@ Built by the generator half of Slice 5:
   the owner derives from within its hierarchy.
 - `TORP0037` also covers two inverse collections of one owner whose member types include one
   another. `TORP0159` covers key-owning collections. An element collection of a subclass is checked
-  against the root's key, tenant and version (`TORP0112`, `TORP0199`, `TORP0200`).
+  against the root's key, tenant and version (`TORP0026`, `TORP0112`, `TORP0195`, `TORP0198`,
+  `TORP0199`, `TORP0200`).
 - A subclass reserves the name `<SubStem>Associations` only when it gets that class, which is when
   it can have rows and declares or inherits an association a descriptor names. `TORP0012` for it is
   reported once the hierarchy is resolved; `<SubStem>Columns` is still checked as the mapping is read.
@@ -780,9 +780,9 @@ Built by the generator half of Slice 5:
   `TORP0028` and a collection of it `TORP0033`, at the association. A class above a subclass that
   was rejected for a diagnostic of its own is not judged so: the lost one may be what gives it
   rows, and the mappings that use it are rejected quietly.
-- A session context takes no type of a hierarchy yet, but reads what their collections own: the
-  flat child of a collection of one gets `TORP0075` as an aggregate, and no `Add` when the
-  collection owns its key (ADR-0023, Decision 2).
+- A session context reads what the collections of a hierarchy own: the child of one gets
+  `TORP0075` as an aggregate, and no `Add` when the collection owns its key (ADR-0023, Decision 2).
+  A subclass no row can be of has no edge at run time, so its collections take nothing away.
 - A composite reference declared on a subclass shares no column with the root: its key cannot
   overlap the root's columns (`TORP0158`, as any column of a subclass). Declare it on the root to
   share one.
@@ -900,7 +900,7 @@ is spare.
 | `TORP0163` | Error | Hierarchy exceeds 255 concrete mapped types (`byte` `TypeTag` limit) | Split the model or raise the `TypeTag` width in a future ADR |
 | `TORP0164` | Error | Root `ClassMapping<TRoot>` declares `Discriminator` or `DiscriminatorValue` more than once, or `SubclassMapping<TSub>` declares `DiscriminatorValue` more than once | Keep one `Discriminator` on the root and one `DiscriminatorValue` per concrete type |
 | `TORP0165` | Error | Discriminator column uses enum storage that conflicts with ADR-0021 rules or combines `ConvertedBy` | Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone |
-| `TORP0166` | Error | **Temporary**: a session context uses a type of a hierarchy (removed by Slice 7), or a many-to-many has one on either side (removed with ADR-0035 Slice 3) | Use `ISession` for its types; map the join table as an entity of its own |
+| `TORP0166` | Error | **Temporary**: a many-to-many in a hierarchy (#94), declared on a hierarchy root or targeting a hierarchy; removed with ADR-0035 Slice 3. Session contexts no longer report it (Slice 7) | Map the join table as an entity of its own |
 | `TORP0167` | Error | An abstract subclass with no concrete type below it maps columns, and no concrete type of the hierarchy has a column below the root: the runtime refuses such a shape | Map a concrete subclass below the abstract one, or remove its columns |
 | `TORP0168` | Warning | An abstract subclass has no concrete type below it: it is not registered by `TorporMappings.AddTo`, has no `<SubStem>Columns` and cannot be queried. A warning, because NHibernate accepts the mapping | Map a concrete subclass below it, or remove the mapping |
 | `TORP0169` | Error | A `DiscriminatorValue` of an enum discriminator that the converter of its storage refuses: an undeclared value, or for a `[Flags]` enum bits it does not declare (the converter would throw in the static initialiser of the persistence) | Use a member of the enum, or for a `[Flags]` enum a combination of its members |
@@ -981,6 +981,37 @@ is spare.
   descendants only — never stripping `Add` from sibling `WirePayment` or leaving `Add` on
   `CardPayment`). Expose `[Aggregate]` and `[Sql]` for `TRoot` and `TSub` over the single root
   identity map. Gate: context generator tests and end-to-end repository tests green.
+
+  **Built.** Where the text above is silent, or where this says it differs, this is what it does:
+
+  - Unlike the text above, a subtype's context entity lists no `Components`: they are read to
+    refuse a query parameter of a component's type, the root, which is always searched with its
+    subtypes, lists those of every one of them, and a copy would make a subtype's entity change
+    when a sibling mapping is edited. Its collections are kept with the type that owns them
+    (`CollectionOwner`), not copied into the entity.
+
+  - A subtype's repository, abstract or concrete, offers what a flat entity's does: `Get`,
+    `GetAsync` (each also with one association), `Add`, `Delete` and `Query()`, plus its signature
+    and `[Sql]` queries. No public API was added.
+  - `ReadEntity.Of` reads a subclass mapping and the layout of its root apart, and
+    `HierarchyEntities` joins them. A context entity of a subtype has the root's shape, identifier
+    and version, the columns of its chain under `<SubStem>Columns`. An inherited collection stays with the type
+    that declares it, which is the one `TORP0075` names.
+  - A collection owns the rows of its child and of what derives from it, so `TORP0075` and the
+    omission of `Add` apply to that subtree. With a key-owning `OneToMany<TRoot>`, no
+    repository of the hierarchy has `Add`.
+  - A hierarchy that was not laid out, for an error in one of its mappings, gives no repository,
+    as a rejected flat mapping gives none.
+  - A simple name that a flat entity and a type of a hierarchy share is ambiguous in a `[Sql]`
+    text, as for two flat entities: write the namespace-qualified name.
+  - An abstract subtype with no concrete type below it is registered nowhere, so listing it is
+    `TORP0073` with a reason of its own, beside its `TORP0168`. A `[Sql]` or signature query that
+    returns rows of it is `TORP0078` (the signature half decided by the implementation, not
+    confirmed).
+  - A `[Sql]` query gets no discriminator predicate, as `ISession.CreateSQLQuery` gets none (§5):
+    one that returns `TSub` filters the rows itself, and a row of another type throws
+    `WrongClassException`. `{TSub.*}` is every column of the root's shape, and a member of another
+    type of the hierarchy is `TORP0085`.
 
 ## Consequences and not built
 

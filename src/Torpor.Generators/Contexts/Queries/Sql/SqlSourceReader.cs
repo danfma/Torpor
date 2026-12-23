@@ -40,23 +40,11 @@ internal static class SqlSourceReader
         return new SqlSource(
             text,
             EquatableArray.From(SqlTemplateScanner.Scan(text)),
-            MapOf(attributeSyntax as AttributeSyntax, syntax),
+            SourceTextMapReader.OfFirstArgument(attributeSyntax as AttributeSyntax, syntax),
             RefreshOf(attribute),
             ReadOnlyOf(attribute),
             DtoOf(method, syntax, compilation)
         );
-    }
-
-    /// <summary>The map of the first positional argument; the method's own name when the attribute has none to find.</summary>
-    private static SourceTextMap MapOf(AttributeSyntax? attribute, MethodDeclarationSyntax method)
-    {
-        var argument = attribute?.ArgumentList?.Arguments.FirstOrDefault(argument =>
-            argument.NameEquals is null
-        );
-
-        return argument is null
-            ? new SourceTextMap(SourceAnchor.Of(attribute ?? (SyntaxNode)method), default)
-            : SourceTextMapReader.Of(argument.Expression);
     }
 
     /// <summary>The refresh the attribute names; none when it names none, undefined when its number is no member.</summary>

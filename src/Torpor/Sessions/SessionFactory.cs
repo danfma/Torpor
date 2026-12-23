@@ -68,10 +68,27 @@ public sealed class SessionFactory
     /// <c>CREATE TYPE</c>, then every check constraint that keeps an enum column to the values its
     /// mapping accepts (ADR-0021, Decision 9). Torpor runs none of it; the application's migrations do.
     /// </summary>
-    /// <returns>The statements, types first, in a stable order.</returns>
+    /// <returns>
+    /// The statements in a stable order: the types first, those without a schema before the others,
+    /// then by schema and name; then the constraints, by table in the same way.
+    /// </returns>
     /// <exception cref="InvalidOperationException">Two columns declare one native type or constraint differently.</exception>
     public IReadOnlyList<EnumDdlStatement> EnumDdl() =>
         EnumDdlScript.For(_catalog.EnumColumns, Provider.Dialect);
+
+    /// <summary>
+    /// The script that creates, in an empty schema, the schemas, types, tables, constraints and
+    /// indexes the factory's mappings need (ADR-0040). Text only: no connection is opened and
+    /// nothing runs. What the mappings do not say (lengths, unique constraints, defaults, query
+    /// indexes) is for the application to add.
+    /// </summary>
+    /// <returns>The script; its <see cref="object.ToString"/> is the text to review and keep.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The dialect cannot write one, or the mappings hold what a script cannot say; the message
+    /// lists every problem.
+    /// </exception>
+    public SchemaCreationScript GenerateSchemaCreationScript() =>
+        _catalog.CreationScript(Provider.Dialect);
 
     /// <summary>
     /// Compares the factory's mappings with its database (ADR-0029): every mapped table and

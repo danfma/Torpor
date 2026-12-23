@@ -73,7 +73,7 @@ TORP0069 | Torpor.Mapping | Error | The reference type does not have the shape T
 TORP0070 | Torpor.Mapping | Error | The reference type cannot be closed over the target and its key
 TORP0071 | Torpor.Mapping | Warning | The union's constructors take states that are not nullable
 TORP0072 | Torpor.Context | Error | The class cannot be a session context
-TORP0073 | Torpor.Context | Error | The aggregate has no mapping in this assembly
+TORP0073 | Torpor.Context | Error | The aggregate cannot have a repository
 TORP0074 | Torpor.Context | Error | Two aggregates produce the same member or are the same entity
 TORP0075 | Torpor.Context | Warning | The aggregate is a child of a cascading collection
 TORP0076 | Torpor.Context | Error | The repository is of an entity that is not an aggregate
@@ -89,8 +89,12 @@ TORP0085 | Torpor.Context | Error | The entity has no such mapped member
 TORP0086 | Torpor.Context | Error | The SQL names a parameter the method does not have
 TORP0087 | Torpor.Context | Error | The parameter is not used by the query
 TORP0088 | Torpor.Context | Error | The parameter is a type SQL cannot bind
+TORP0089 | Torpor.Context | Error | The query has a syntax error
+TORP0090 | Torpor.Context | Error | The query reads no repository of the context
+TORP0091 | Torpor.Context | Error | The query names neither its range variable nor a parameter
+TORP0092 | Torpor.Context | Error | The query uses a construct [Query] does not support
 TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used
-TORP0097 | Torpor.Context | Info | The partial method is not read as a signature query
+TORP0097 | Torpor.Context | Info | The partial method is not written as a repository query
 TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes
 TORP0099 | Torpor.Context | Error | The repository part cannot be generated
 TORP0100 | Torpor.Context | Error | The member cannot replace a public instance generated member
@@ -131,7 +135,7 @@ TORP0162 | Torpor.Mapping | Error | TPH hierarchy has no concrete mapped type
 TORP0163 | Torpor.Mapping | Error | TPH hierarchy exceeds 255 concrete types
 TORP0164 | Torpor.Mapping | Error | Repeated discriminator setting
 TORP0165 | Torpor.Mapping | Error | Invalid discriminator enum storage
-TORP0166 | Torpor.Mapping | Error | Session context or many-to-many over a hierarchy not supported yet
+TORP0166 | Torpor.Mapping | Error | Many-to-many over a hierarchy not supported yet
 TORP0167 | Torpor.Mapping | Error | Hierarchy columns that no concrete type stores
 TORP0168 | Torpor.Mapping | Warning | Abstract subclass with no concrete type below it
 TORP0169 | Torpor.Mapping | Error | Discriminator value the column cannot store
@@ -172,3 +176,4 @@ TORP0216 | Torpor.Mapping | Info | String enum cannot be queried statically
 TORP0217 | Torpor.Mapping | Info | JSON type has polymorphic or extension members
 TORP0218 | Torpor.Mapping | Info | JSON leaf type has no typed comparison descriptor
 TORP0219 | Torpor.Mapping | Info | Default value omitted from JSON
+TORP0230 | Torpor.Context | Warning | SQL drops the null rows that C# would keep

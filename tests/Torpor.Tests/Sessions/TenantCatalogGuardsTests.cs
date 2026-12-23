@@ -317,7 +317,7 @@ public sealed class TenantCatalogGuardsTests
             EntityAssociations.Create([
                 ManyToOneEdge.Reference(
                     typeof(Widget),
-                    "name",
+                    KeyColumns.Of("name", "line"),
                     ReferenceField.For<TenantWidget, Widget, string>(
                         static (TenantWidget _, [MaybeNullWhen(false)] out string key) =>
                         {

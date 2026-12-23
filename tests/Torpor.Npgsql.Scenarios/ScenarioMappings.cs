@@ -3,6 +3,7 @@ using Ordering.Domain.Orders;
 using Ordering.Persistence;
 using Torpor.Npgsql.Scenarios.Albums;
 using Torpor.Npgsql.Scenarios.Parcels;
+using Torpor.Npgsql.Scenarios.QueryTexts;
 using Torpor.Npgsql.Scenarios.ReadOnly;
 using Torpor.Npgsql.Scenarios.SqlQueries;
 using Torpor.Npgsql.Scenarios.Topics;
@@ -24,6 +25,7 @@ public static class ScenarioMappings
         catalog.Add<ParcelPersistence, Parcel, Guid, ParcelSnapshot>();
         catalog.Add<TopicPersistence, Topic, string, TopicSnapshot>();
         catalog.Add<WorkItemPersistence, WorkItem, Guid, WorkItemSnapshot>();
+        catalog.Add<ErrandPersistence, Errand, Guid, ErrandSnapshot>();
         catalog.Add<AlbumPersistence, Album, Guid, AlbumSnapshot>();
         catalog.Add<TrackPersistence, Track, Guid, TrackSnapshot>();
         catalog.Add<CreditPersistence, Credit, Guid, CreditSnapshot>();
