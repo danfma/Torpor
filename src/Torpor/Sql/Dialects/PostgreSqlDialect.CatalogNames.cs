@@ -65,4 +65,17 @@ public sealed partial class PostgreSqlDialect
         return name.StartsWith(ReservedPrefix, StringComparison.Ordinal)
             || string.Equals(name, "information_schema", StringComparison.Ordinal);
     }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Only <c>public</c>: <c>CREATE SCHEMA IF NOT EXISTS</c> needs <c>CREATE</c> on the database
+    /// even when the schema exists, and PostgreSQL creates <c>public</c> in every new database.
+    /// </remarks>
+    public bool IsBuiltInSchema(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        // Ordinal: the script quotes names, so "Public" is another schema.
+        return string.Equals(name, "public", StringComparison.Ordinal);
+    }
 }
