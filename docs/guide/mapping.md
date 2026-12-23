@@ -439,7 +439,9 @@ inserts the current ones.
 > such as a column with a default or one a trigger fills. Edit the list Torpor gave instead: that
 > writes only what changed.
 
-Assigning the same list back is not a replacement, and the list of another entity is refused.
+Assigning the same list back before a flush is not a replacement, and the list of another entity is
+refused. A list that a flush has replaced replaces again when you assign it back, if you had read
+it. If you had not, it shows the links the database holds now, and nothing is written.
 
 A read-only entity's collection is not written: a change to it fails the flush. An
 `IStatelessSession` write ignores the collection, as for any collection: an insert writes no join

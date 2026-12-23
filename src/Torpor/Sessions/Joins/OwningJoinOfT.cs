@@ -43,15 +43,21 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         state.Snapshot = loaded;
         state.PendingInsertIds = null;
         state.UnwrittenIds?.ExceptWith(loaded);
-        _latest.TryAdd(bag.Owner, bag);
-
-        // A list read after a flush replaced it: a read writes nothing, and if it is assigned back
-        // it replaces again.
-        if (_latest.TryGetValue(bag.Owner, out var latest) && !ReferenceEquals(latest, bag))
+        // A list its owner no longer holds, read after a flush replaced it: the read writes nothing,
+        // and if the list is assigned back it replaces again.
+        if (
+            _latest.TryGetValue(bag.Owner, out var latest)
+            && !ReferenceEquals(latest, bag)
+            && !bag.Loader.OwnerHolds(bag.Owner, bag)
+        )
         {
             state.Snapshot = null;
             bag.MarkSuperseded();
+
+            return;
         }
+
+        Supersede(bag);
     }
 
     // A replaced list given back later must count as a replacement again: what it knew of the rows

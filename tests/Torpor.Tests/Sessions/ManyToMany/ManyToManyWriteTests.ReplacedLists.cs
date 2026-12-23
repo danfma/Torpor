@@ -67,6 +67,37 @@ public sealed partial class ManyToManyWriteTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task ReadingAnUnreadListThatWasGivenBackWritesNothing(bool flushedInBetween)
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var original = article.Labels;
+
+        article.Replace([session.Get<Label, int>(4)!]);
+        session.Flush();
+        database.Statements.Clear();
+        article.Replace(original);
+
+        if (flushedInBetween)
+        {
+            session.Flush();
+        }
+
+        _ = original.Count;
+
+        await Assert.That(session.IsDirty()).IsFalse();
+
+        session.Flush();
+
+        await Assert.That(database.Statements).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task DeletingAnOwnerThatHoldsTheListOfAnotherIsRefused(bool detached)
     {
         var database = new JoinDatabase((1, 2));

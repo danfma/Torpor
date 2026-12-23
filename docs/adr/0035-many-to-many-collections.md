@@ -1070,5 +1070,6 @@ Open notes of the Slice 3 review:
 - A many-to-many that targets a subclass cannot have an inverse side: the inverse must name the
   target's own type, and a subclass declares none (`TORP0177`).
 - A list that a flush replaced counts as a replacement again when it is assigned back. Reading
-  such a list afterwards writes nothing. A lazy list that was never read and is assigned back
-  unread is not tracked for this: it then reads the links the database holds.
+  such a list, before or after it is assigned back, writes nothing by itself. A lazy list that was
+  not read before it is assigned back is not a replacement: it reads the links the database holds,
+  not the ones it stood for before.

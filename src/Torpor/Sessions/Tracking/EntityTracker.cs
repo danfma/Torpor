@@ -123,6 +123,12 @@ internal abstract class EntityTracker : WriteSource, ICollectionOwnership
     /// </summary>
     public abstract WriteKindSet PossibleWrites { get; }
 
+    /// <summary>
+    /// Tells whether a many-to-many field of the owner holds the list; <see langword="false"/> for an
+    /// owner of another type.
+    /// </summary>
+    public virtual bool HoldsManyToMany(object owner, object list) => false;
+
     /// <summary>Starts a fresh ownership scan for this flush, including cascade rounds.</summary>
     public virtual void BeginFlush() { }
 
@@ -1641,6 +1647,23 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             EntryState.Loaded => !ReadOnlyAt(index),
             _ => false,
         } && !HasValidMembership(_entries.EntityAt(index));
+
+    public override bool HoldsManyToMany(object owner, object list)
+    {
+        if (owner is not TEntity entity)
+        {
+            return false;
+        }
+
+        var search = new ManyToManyFieldSearch(list);
+
+        TPersistence.CascadeCollections(
+            entity,
+            new CollectionCascade(search, entity, CascadeMode.Loaded, _loaders)
+        );
+
+        return search.Found;
+    }
 
     public override void CascadeCollections(ICollectionVisitor visitor)
     {

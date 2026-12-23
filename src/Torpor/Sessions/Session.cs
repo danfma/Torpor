@@ -1395,6 +1395,9 @@ internal sealed class Session
     EntityStanding ICollectionSource.StandingOf<TChild>(TChild child) =>
         _trackers.ExistingFor<TChild>()?.StandingOf(child) ?? EntityStanding.Untracked;
 
+    bool ICollectionSource.OwnerHolds(object owner, object list) =>
+        _trackers.OwnerHolds(owner, list);
+
     OwningJoin<TChild> ICollectionSource.CreateJoin<TChild>() =>
         _trackers.For<TChild>().CreateJoin();
 

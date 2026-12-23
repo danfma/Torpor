@@ -155,6 +155,23 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
 
+    /// <summary>Tells whether a many-to-many field of an owner holds a list.</summary>
+    /// <param name="owner">The owner.</param>
+    /// <param name="list">The list.</param>
+    /// <returns><see langword="true"/> if one of the owner's fields is the list.</returns>
+    public bool OwnerHolds(object owner, object list)
+    {
+        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        {
+            if (_flushOrder.CollectionOwnerAt(position).HoldsManyToMany(owner, list))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     IJoinWriteRecorder ICascadeTrackers.EnsureJoins() => _flushOrder.EnsureJoins();
 
     /// <summary>
