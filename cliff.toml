@@ -1,6 +1,7 @@
 # Release notes, grouped from the squash commit subjects (the PR titles). scripts/release-notes.sh
 # runs git-cliff with this file, then links the PR numbers and copies the migration text of each
 # breaking change from its PR body. The script picks the range, so no tag splits it.
+# It reads "## " headings, "- " entries, "@breaking" and "@total <count>", and fails on other lines.
 [changelog]
 header = ""
 body = """

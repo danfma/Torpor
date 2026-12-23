@@ -141,6 +141,11 @@ commit "feat!: comment (#18)"
 commit "feat!: mention (#19)"
 commit "feat!: long (#20)"
 commit "feat!: colon (#21)"
+commit "feat!: backtick around a tag (#23)"
+commit "feat!: heading in a list (#24)"
+commit "feat!: two sections (#25)"
+commit "fix: bind \`id = @id\` in SQL (#26)"
+commit "fix: stray \` before <details> for @hubot (#27)"
 commit "revert: drop the footer (#34)"
 commit "feat!: Reference<T> for @octocat and \`Query<T>()\` (#22)"
 commit "chore: footer only
@@ -169,6 +174,9 @@ printf '## Breaking\nAsk @octocat.\n' | body 19
 { echo "## Breaking"; head -c 1600 /dev/zero | tr '\0' 'a'; echo; } | body 20
 printf '**Breaking:** do this:\n\n- step\n' | body 21
 printf '## Breaking\nPlain.\n' | body 22
+printf '## Breaking\nUse \\`<details>\\` now.\n' | body 23
+printf '## Breaking\n- ## Big\n' | body 24
+printf '## Breaking API\nOne.\n## Breaking behaviour\nTwo.\n' | body 25
 
 notes 0.2.0-alpha.1
 line "a section, at any case of Breaking Change" '  Call `New<T>()` instead of `Old()`, mail a@b.com.'
@@ -200,6 +208,11 @@ refused "an HTML comment is not copied" 18
 refused "a mention is not copied" 19
 refused "a long section is not copied" 20
 refused "a paragraph that ends in a colon is not copied" 21
+refused "a backtick outside a code span is not copied" 23
+refused "a heading in a list is not copied" 24
+refused "a second section is not copied" 25
+has "a mention inside code in a title is left alone" 'Bind `id = @id` in SQL'
+has "a stray backtick hides nothing in a title" 'Stray  before &lt;details> for `@hubot`'
 warns "missing text" "#14 has no breaking section"
 warns "missing PR number" "No pull request"
 warns "number that is not a PR" "#404 could not be read"

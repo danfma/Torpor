@@ -26,18 +26,9 @@ warn() {
 }
 
 case $# in
-  1)
-    version="$1"
-    to=HEAD
-    ;;
-  3)
-    from="$1"
-    to="$2"
-    version="$3"
-    ;;
-  *)
-    fail "$usage"
-    ;;
+  1) version="$1" to=HEAD ;;
+  3) from="$1" to="$2" version="$3" ;;
+  *) fail "$usage" ;;
 esac
 
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "'$version' is not a version"
@@ -85,12 +76,14 @@ else
   "${cliff[@]}" --repository "$work/clone" > "$work/grouped"
 fi
 
-# Escapes "<" outside code spans and puts "@name" in backticks, in a commit subject.
+# Escapes "<" and puts "@name" in backticks outside code spans, in a commit subject. An unpaired
+# backtick opens no span: they are all removed.
 # shellcheck disable=SC2016 # the backticks in the sed program are literal
 escape() {
   printf '%s\n' "$1" \
-    | awk 'BEGIN { FS = OFS = "`" } { for (i = 1; i <= NF; i += 2) gsub(/</, "\\&lt;", $i) } 1' \
-    | sed -E 's/(^|[[:space:](])(@[A-Za-z0-9][A-Za-z0-9\/-]*)/\1`\2`/g'
+    | awk 'BEGIN { FS = OFS = "`" } NF && NF % 2 == 0 { gsub(/`/, "") }
+        { for (i = 1; i <= NF; i += 2) gsub(/</, "\\&lt;", $i) } 1' \
+    | sed -E ':a; s/^((([^`]|`[^`]*`)*[[:space:](])?)(@[A-Za-z0-9][A-Za-z0-9\/-]*)/\1`\4`/; ta'
 }
 
 # Writes the migration text of a breaking change, indented under its entry.
@@ -109,7 +102,7 @@ migration() {
     return
   fi
 
-  text="$(awk -f "$root/scripts/lib/release-notes.awk" "$work/body")" || status=$?
+  text="$(awk -f "$root/scripts/lib/breaking-text.awk" "$work/body")" || status=$?
 
   case "$status" in
     0) ;;
@@ -161,6 +154,7 @@ render() {
       "@total "*)
         total="${line//[^0-9]/}"
         ;;
+      ?*) fail "unexpected line from cliff.toml: $line" ;;
     esac
   done < "$work/grouped"
 

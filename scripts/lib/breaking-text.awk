@@ -1,7 +1,5 @@
-# Prints how a PR body says to migrate: the section under a heading that starts with "Breaking",
-# or without one the paragraph that starts with "**Breaking:**". The body is untrusted and nothing
-# is repaired: text that could restyle or hide what follows it is not copied, and the exit is 3.
-
+# Prints the section of a PR body under a heading that starts with "Breaking", or else its
+# "**Breaking:**" paragraph. Nothing is repaired: text that could restyle or hide the notes exits 3.
 {
   sub(/\r$/, "")
   level = 0
@@ -18,13 +16,15 @@
   if (in_section) {
     section = section $0 "\n"
 
-    # A heading, also one that an underline makes of the line before.
-    if (level || $0 ~ /^ ? ? ?(=+|-+)[ \t]*$/) {
+    # A heading, also in a list or a quote, or made by an underline.
+    if (level || $0 ~ /^[ \t>*+0-9.-]*#+[ \t]|^ ? ? ?(=+|-+)[ \t]*$/) {
       heading = 1
     }
-  } else if (level && !section_level && tolower($0) ~ /^ *#+[ \t]*breaking/) {
-    in_section = 1
-    section_level = level
+  } else if (level && tolower($0) ~ /^ *#+[ \t]*breaking/) {
+    # Only one section is copied, so a second one refuses both.
+    heading = heading || section_level
+    in_section = !section_level
+    section_level = section_level ? section_level : level
   }
 
   if (level || $0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/) {
@@ -45,12 +45,12 @@ END {
   sub(/^([ \t]*\n)+/, "", text)
   sub(/[ \t\n]+$/, "", text)
 
-  # Tags and mentions are harmless inside a code span.
+  # Code spans are harmless; a backtick left over, escaped or doubled could fake one.
   prose = text
   gsub(/`[^`\n]*`/, "", prose)
 
   # After "...:" comes a list or a code block, which the paragraph leaves out.
-  if (heading || length(text) > 1500 || text ~ /```|~~~/ || prose ~ /<[A-Za-z\/!?]|-->/ ||
+  if (heading || length(text) > 1500 || text ~ /``|~~~|\\`/ || prose ~ /`|<[A-Za-z\/!?]|-->/ ||
       prose ~ /(^|[^A-Za-z0-9_])@[A-Za-z0-9]/ || (!section_level && text ~ /:$/)) {
     exit 3
   }

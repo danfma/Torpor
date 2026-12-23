@@ -124,9 +124,11 @@ titles.
 - **Migration:** under each breaking change comes what its PR body says under a heading that starts
   with `Breaking` (`## Breaking`, `## Breaking Change`), up to the next heading of the same or a
   higher level, or, without one, the paragraph that starts with `**Breaking:**`. The text is copied
-  as it is. It is not copied when it has a heading, a code fence, an HTML tag or comment or an
-  `@mention` (tags and mentions inside a code span are fine), is longer than 1,500 characters, or is
-  a paragraph that ends in a colon: the notes then say to see the pull request. Either that or a
+  as it is, and only that paragraph, not a list or code that follows it. A `BREAKING CHANGE:` line
+  in the body is not read. It is not copied when it has a heading, a second `Breaking` section, a
+  code fence, an HTML tag or comment or an `@mention` (tags and mentions inside a code span are
+  fine), a backtick that is escaped, doubled or not paired on its line, is longer than 1,500
+  characters, or is a paragraph that ends in a colon: the notes then say to see the pull request. Either that or a
   breaking PR with no text raises a warning in the run summary.
 - **Range:** a pre-release starts at the last `v*` tag, a stable release at the last stable tag (the
   whole history if there is none). Promoting a commit that already has a tag (`beta` right after
