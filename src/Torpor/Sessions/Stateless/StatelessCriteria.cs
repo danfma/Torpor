@@ -59,6 +59,9 @@ internal sealed class StatelessCriteria<TEntity>(
 
     public ICriteria<TEntity> SetReadOnly(bool readOnly) => this;
 
+    public IProjectedCriteria<TRow> SetProjection<TRow>(Projection<TEntity, TRow> projection) =>
+        commands.Project(definition, projection);
+
     public IList<TEntity> List()
     {
         EnsureExecutable();

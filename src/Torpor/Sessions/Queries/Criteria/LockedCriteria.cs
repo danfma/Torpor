@@ -56,6 +56,9 @@ internal sealed class LockedCriteria<TEntity>(
 
     public ICriteria<TEntity> SetReadOnly(bool readOnly) => Bind(definition.SetReadOnly(readOnly));
 
+    public IProjectedCriteria<TRow> SetProjection<TRow>(Projection<TEntity, TRow> projection) =>
+        commands.Project(definition, projection);
+
     public IList<TEntity> List()
     {
         EnsureLockable();

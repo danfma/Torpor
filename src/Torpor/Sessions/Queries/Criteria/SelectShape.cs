@@ -1,12 +1,11 @@
 using Torpor.Sql;
-using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions.Queries.Criteria;
 
 /// <summary>
-/// Builds SELECT and keeps paging syntax and bindings in limit-then-offset order; with a lock node
-/// (ADR-0020) the select is wrapped in the statement that locks its rows, which binds nothing more.
+/// Selects every column of the entity; with a lock node (ADR-0020) the select is wrapped in the
+/// statement that locks its rows, which binds nothing more.
 /// </summary>
 internal sealed class SelectShape<TEntity>(
     EntityShape shape,
@@ -14,42 +13,28 @@ internal sealed class SelectShape<TEntity>(
     int skip,
     int? take,
     SqlRowLock? rowLock
-) : CriteriaCommandShape
+) : PagedSelectShape<TEntity>(shape, orders, skip, take)
     where TEntity : class
 {
-    protected override SqlStatement Statement(SqlExpression? where, int parameter)
+    private readonly EntityShape _shape = shape;
+
+    protected override SqlStatement Select(
+        TableName table,
+        SqlExpression? where,
+        SqlOrder[] orders,
+        ParameterReference? limit,
+        ParameterReference? offset
+    )
     {
-        var columns = new ColumnReference[shape.ColumnCount];
-        var syntaxOrders = new SqlOrder[orders.Length];
+        var columns = new ColumnReference[_shape.ColumnCount];
 
         for (var i = 0; i < columns.Length; i++)
         {
-            columns[i] = ColumnReference.Named(shape.ColumnAt(i));
+            columns[i] = ColumnReference.Named(_shape.ColumnAt(i));
         }
 
-        for (var i = 0; i < syntaxOrders.Length; i++)
-        {
-            syntaxOrders[i] = orders[i].Syntax();
-        }
-
-        var limit = take.HasValue ? ParameterReference.At(parameter++) : null;
-        var offset = skip > 0 ? ParameterReference.At(parameter) : null;
-
-        var select = SelectStatement.From(shape.Table, columns, where, syntaxOrders, limit, offset);
+        var select = SelectStatement.From(table, columns, where, orders, limit, offset);
 
         return rowLock is null ? select : LockingSelectStatement.Of(select, rowLock);
-    }
-
-    internal override void Bind(ParameterSink sink)
-    {
-        if (take is { } limit)
-        {
-            sink.Add(limit);
-        }
-
-        if (skip > 0)
-        {
-            sink.Add(skip);
-        }
     }
 }

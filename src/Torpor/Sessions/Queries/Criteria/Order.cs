@@ -66,6 +66,15 @@ public sealed class Order<TEntity>
         bool descending
     ) => new(shape, ordinal, ownedPath, scalarType, descending, copy: false);
 
+    /// <summary>Gets the sort key as a refusal names it.</summary>
+    internal string Description =>
+        _jsonPath is null
+            ? $"column '{_shape.ColumnAt(_ordinal)}'"
+            : $"a path inside column '{_shape.ColumnAt(_ordinal)}'";
+
+    /// <summary>Gets whether the key is the column at <paramref name="ordinal"/> itself.</summary>
+    internal bool SortsBy(int ordinal) => _jsonPath is null && _ordinal == ordinal;
+
     internal void Validate(EntityShape shape) => Criterion<TEntity>.ValidateShape(_shape, shape);
 
     internal SqlOrder Syntax()

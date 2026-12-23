@@ -1,0 +1,42 @@
+using System;
+using System.Data.Common;
+using Torpor.Sql;
+
+namespace Torpor.Sessions.Queries.Criteria;
+
+/// <summary>
+/// What a criteria reads of each row instead of its entity (ADR-0041, Decision 1); made by
+/// <see cref="Projections"/>. It is immutable and may be shared.
+/// </summary>
+/// <typeparam name="TEntity">The mapped entity.</typeparam>
+/// <typeparam name="TValue">The value of one row.</typeparam>
+public sealed class Projection<TEntity, TValue>
+    where TEntity : class
+{
+    internal Projection(
+        EntityShape shape,
+        int ordinal,
+        Func<DbDataReader, int, TValue> read,
+        bool allowsNull,
+        bool isDistinct
+    )
+    {
+        Shape = shape;
+        Ordinal = ordinal;
+        Read = read;
+        AllowsNull = allowsNull;
+        IsDistinct = isDistinct;
+    }
+
+    internal EntityShape Shape { get; }
+
+    internal int Ordinal { get; }
+
+    /// <summary>Gets the read of a value that is not NULL, converted as entity hydration converts it.</summary>
+    internal Func<DbDataReader, int, TValue> Read { get; }
+
+    /// <summary>Gets whether a NULL reads as <see langword="null"/> instead of failing.</summary>
+    internal bool AllowsNull { get; }
+
+    internal bool IsDistinct { get; }
+}

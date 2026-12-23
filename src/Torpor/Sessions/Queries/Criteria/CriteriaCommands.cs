@@ -78,6 +78,24 @@ internal readonly struct CriteriaCommands<TEntity>(
         return fetches;
     }
 
+    /// <summary>The projected criteria of a definition, which tracks nothing.</summary>
+    /// <param name="definition">The definition.</param>
+    /// <param name="projection">What it reads of each row.</param>
+    /// <returns>The criteria.</returns>
+    public IProjectedCriteria<TRow> Project<TRow>(
+        CriteriaDefinition<TEntity> definition,
+        Projection<TEntity, TRow> projection
+    ) =>
+        new ProjectedCriteria<TEntity, TRow>(
+            origin,
+            dialect,
+            binder,
+            tracker,
+            definition,
+            definition.Project(projection),
+            new ColumnRowSource<TEntity, TRow>(projection)
+        );
+
     /// <summary>Prepares the command of one shape of a definition, CPU only; a failure to prepare disposes it.</summary>
     /// <param name="definition">The definition.</param>
     /// <param name="shape">Its select or its count.</param>
