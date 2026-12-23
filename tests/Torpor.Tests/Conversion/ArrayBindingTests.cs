@@ -189,6 +189,37 @@ public sealed class ArrayBindingTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AnArrayOfATypeThatIsAlsoAComponentIsRefusedInEitherOrder(bool componentFirst)
+    {
+        var conversions = Enums(catalog =>
+        {
+            if (componentFirst)
+            {
+                catalog.AddComponent<ParcelId>();
+            }
+
+            catalog.AddStructConversion<ParcelId, Guid, ParcelIdConverter>();
+            catalog.AddComponent<ParcelId>();
+        });
+
+        var binder = new RecordingBinder();
+
+        await Assert
+            .That(() => conversions.Bind(binder.Sink(), new[] { ParcelId.From(First) }))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("ambiguous");
+
+        await Assert
+            .That(() => conversions.Bind<ParcelId[]?>(binder.Sink(), null))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("ambiguous");
+
+        await Assert.That(binder.Calls).IsEmpty();
+    }
+
+    [Test]
     public async Task ElementsThatCanBeNullOverAnUnknownValueProviderAreRefused()
     {
         var conversions = Enums(catalog =>

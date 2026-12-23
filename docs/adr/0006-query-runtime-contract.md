@@ -591,8 +591,8 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
     parameter: no per-element boxing; one array per execution, plus a small holder when elements can be
     NULL. A NULL element stays NULL; a null
     collection binds the NULL of the array; an empty one binds an empty array. As for a plain
-    `DateTime[]`, a null collection over a `DateTime` provider is typed `timestamp[]`, whatever
-    the kind of the values it would have held.
+    `DateTime[]`, a null or empty collection over a `DateTime` provider is typed `timestamp[]`,
+    whatever the kind of the values it would hold; the statement casts it where that matters.
   - Binding `T[]` of an ambiguous `T` throws; reading it stays with the driver. A registration of the collection type itself wins over
     the derived entry.
   - Binding an array or list of a native database enum (the binder cannot yet name an array

@@ -536,11 +536,16 @@ var byArray = await session
     .UniqueResultAsync<long>();
 ```
 
-Binding an array of a [native database enum](mapping.md#enums), or of a type converted to `byte` or
-`sbyte`, or whose elements can be NULL (`T?[]`, or any array of a class
-value object) over a value type the driver does not know, is not supported yet and throws `InvalidOperationException`: write one hole per value. This
-holds for a native enum even when the data source maps it with `MapEnum`. Arrays of JSON documents are not bound, and neither are `IReadOnlyList<T>` and `IEnumerable<T>`: pass
-an array or a `List<T>`.
+Binding an array or list of these throws `InvalidOperationException`; write one hole per value:
+
+- a [native database enum](mapping.md#enums), also when the data source maps it with `MapEnum`;
+- a type converted to `byte` or `sbyte`;
+- elements that can be NULL (`T?[]`, or any array of a class value object) over a value type the
+  driver does not know.
+
+Arrays of JSON documents are not bound, and neither are `IReadOnlyList<T>` and `IEnumerable<T>`:
+pass an array or a `List<T>`. A null or empty array over `DateTime` is typed `timestamp[]`; cast
+the hole (`{stamps}::timestamptz[]`) where the statement needs `timestamptz[]`.
 
 | Call | Returns |
 |---|---|
