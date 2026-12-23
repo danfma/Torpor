@@ -55,18 +55,6 @@ internal static class ContextBinder
             // Refusing implementations does not free the aggregate's entity or member names.
             accepted.Add(aggregate.Declaration);
 
-            if (HierarchyRules.RefusalOf(selection, aggregate.Declaration) is { } hierarchy)
-            {
-                findings.Add(hierarchy.Diagnostic);
-
-                if (BindRefusedRepository(part, hierarchy.Reason) is { } refusedPart)
-                {
-                    refusedRepositories.Add(refusedPart);
-                }
-
-                continue;
-            }
-
             if (RepositoryRules.UnsupportedShape(declaration, aggregate) is { } shapeRefusal)
             {
                 findings.Add(shapeRefusal);
@@ -153,8 +141,7 @@ internal static class ContextBinder
             surface,
             [
                 .. methods.Select(method =>
-                    HierarchyRules.RefusalOf(selection, method)
-                    ?? kinds.Of(method.Kind).Bind(method, selection, entity, forwarders)
+                    kinds.Of(method.Kind).Bind(method, selection, entity, forwarders)
                 ),
             ]
         );

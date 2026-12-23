@@ -102,6 +102,15 @@ internal sealed class SignatureQueryBinder
             );
         }
 
+        if (
+            returnsRows
+            && result.RowIdentity is { } subtype
+            && _selection.RowlessRows.Contains(subtype)
+        )
+        {
+            return RowlessResult.RefusalOf(method, "a repository query");
+        }
+
         var returnsAnotherEntity =
             returnsRows && result.RowIdentity is { } row && _selection.MappedRows.Contains(row);
 
