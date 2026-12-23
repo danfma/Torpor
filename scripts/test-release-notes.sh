@@ -72,6 +72,18 @@ notes() {
   fi
 }
 
+# The script exits non-zero and says why.
+stops() {
+  local description="$1" message="$2"
+  shift 2
+
+  if ! "$root/scripts/release-notes.sh" "$@" > /dev/null 2> "$work/errors" && grep -qF -- "$message" "$work/errors"; then
+    pass "$description"
+  else
+    fail "$description"
+  fi
+}
+
 commit() { git commit -q --allow-empty -m "$1"; }
 
 body() { cat > "$BODIES/$1"; }
@@ -129,6 +141,12 @@ commit "feat!: item with paragraphs (#18)"
 commit "feat!: inline triple backticks (#19)"
 commit "feat!: backtick tricks (#23)"
 commit "fix!: hide <!-- everything"
+commit "feat!: fence on a list marker (#25)"
+commit "feat!: conventional footer in the body (#26)"
+commit "feat!: comment marker after a stray backtick (#27)"
+commit "feat!: heading inside a list item (#28)"
+commit "feat!: fences that are not ours (#29)"
+commit "feat!: \`\`\` a title that would open a fence (#30)"
 commit "feat!: paragraph after a colon (#24)"
 commit "chore: footer only
 
@@ -213,7 +231,67 @@ BODY
 
 printf '**Breaking:** do this:\n\nCall the new one\nbefore the old one.\n\nNot migration.\n' | body 24
 
+body 25 <<'BODY'
+## Breaking
+- ```cs
+  List<int> x;
+  ```
+- next <b> for @octocat, mail a@b.com, `@types/node`
+
+- ```sh
+  unclosed
+- after the unclosed fence <i>
+
+## Verification
+secret section
+BODY
+printf 'Intro.\n\nBREAKING CHANGE: the footer in the body.\n' | body 26
+body 27 <<'BODY'
+## Breaking
+open `one
+two` and `<!--` marker
+
+Still here.
+BODY
+body 28 <<'BODY'
+## Breaking
+- a
+
+  ## Sub
+  text under sub
+BODY
+body 29 <<'BODY'
+**Breaking:** ```
+<u>one</u>
+
+## Breaking
+<!-- x --> ```
+<u>two</u>
+> ~~~
+<u>three</u>
+BODY
+
 notes 0.2.0-alpha.1
+line "a fence on a list marker keeps its code verbatim" '  List<int> x;'
+has "text after such a fence is escaped" "next &lt;b>"
+has "an unclosed fence ends with its list item" "after the unclosed fence &lt;i>"
+lacks "such a section still ends at the next heading" "secret section"
+has "mentions are defused" "@&#8203;octocat"
+has "mail addresses are left alone" "a@b.com"
+has "code is left alone" '`@types/node`'
+line "BREAKING CHANGE footer in a PR body" "  the footer in the body."
+has "a comment marker after a stray backtick drops nothing" "Still here."
+line "a heading inside a list item does not end the section" "    text under sub"
+
+if grep -q '<u>' <<< "$(sed -n '/pull\/29)/,/^- /p' "$work/notes")"; then
+  fail "only fences written by the extractor open code"
+else
+  pass "only fences written by the extractor open code"
+fi
+
+line "a fence after a comment is defused" '   \```'
+line "a quoted fence is defused" '  > \~~~'
+has "a title opens no fence" '- \``` a title that would open a fence'
 line "a paragraph after a colon is kept whole" "  before the old one."
 lacks "a paragraph after a colon ends at the blank line" "Not migration."
 line "loose list keeps every item" "  - second step"
@@ -284,11 +362,7 @@ git tag v0.2.0-alpha.1
 # A failed request is not the same as a PR without text.
 touch "$BODIES/10.error"
 
-if "$root/scripts/release-notes.sh" v0.1.0-alpha.1 v0.2.0-alpha.1 0.2.0-alpha.1 > /dev/null 2>&1; then
-  fail "a failed request stops the script"
-else
-  pass "a failed request stops the script"
-fi
+stops "a failed request stops the script" "cannot read PR #10" v0.1.0-alpha.1 v0.2.0-alpha.1 0.2.0-alpha.1
 
 rm "$BODIES/10.error"
 
@@ -357,11 +431,7 @@ long="$(head -c 61000 /dev/zero | tr '\0' 'b')"
 commit "feat: $long (#50)"
 commit "feat: $long (#51)"
 
-if "$root/scripts/release-notes.sh" 0.3.0-alpha.2 > /dev/null 2>&1; then
-  fail "notes that cannot fit stop the script"
-else
-  pass "notes that cannot fit stop the script"
-fi
+stops "notes that cannot fit stop the script" "too long for a GitHub release" 0.3.0-alpha.2
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures release notes test(s) failed"

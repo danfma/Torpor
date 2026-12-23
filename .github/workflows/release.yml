@@ -63,8 +63,9 @@ jobs:
             exit 1
           fi
 
-      # The notes are written and uploaded before anything is restored for or run by the build, and
-      # before the release environment is approved: publish releases the text shown in the summary.
+      # The notes are written and uploaded before the solution is restored or built (the .NET tools
+      # above have already run), and before the release environment is approved: publish releases
+      # the text shown in the summary.
       - name: Install git-cliff
         run: |
           scripts/install-git-cliff.sh "$RUNNER_TEMP/git-cliff"

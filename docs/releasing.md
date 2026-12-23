@@ -118,7 +118,7 @@ titles.
   unconventional subjects are only counted, unless they are breaking.
 - **Migration:** under each breaking change comes the breaking section of its PR body: a
   `## Breaking` or `## Breaking Change` section, or a paragraph or list item that starts with
-  `**Breaking:**`. A breaking PR without one is listed with a warning in the run summary.
+  `**Breaking:**` or `BREAKING CHANGE:`. A breaking PR without one is listed with a warning in the run summary.
 - **Range:** a pre-release starts at the last `v*` tag, a stable release at the last stable tag (the
   whole history if there is none). Promoting a commit that already has a tag (`beta` right after
   `alpha`, with nothing new) therefore lists no changes.

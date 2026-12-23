@@ -2,10 +2,12 @@
 #
 #   -v mode=extract   prints the breaking section of a PR body: a "## Breaking" or
 #                     "## Breaking Change" section, or a paragraph or list item that starts with
-#                     "**Breaking:**". Headings in it become bold text.
+#                     "**Breaking:**" or "BREAKING CHANGE:". Headings in it become bold text.
 #   -v mode=escape    prints each line with HTML escaped outside code spans.
 #
-# HTML comments are dropped and every "<" outside code is escaped, so that nothing in the text can
+# Code fences are rewritten by this file, at the left margin and always closed, and any other line
+# that would open one is defused: what is treated as code here is code in the output. Everywhere
+# else HTML comments are dropped, "<" is escaped and "@name" mentions nobody, so that nothing can
 # hide or restyle what follows it. A backtick without a partner on its line may open a code span
 # that ends on a later one, so the rest of that paragraph is escaped whole.
 
@@ -43,9 +45,12 @@ function safe(text,    out, ticks, rest, end, at) {
       }
 
       text = rest
-    } else if (index(text, "<!--") == 1) {
+    } else if (index(text, "<!--") == 1 && !unpaired) {
       comment = 1
       text = substr(text, 5)
+    } else if (text ~ /^@[A-Za-z0-9]/ && out !~ /[A-Za-z0-9]$/) {
+      out = out "@&#8203;"
+      text = substr(text, 2)
     } else {
       out = out (substr(text, 1, 1) == "<" ? "&lt;" : substr(text, 1, 1))
       text = substr(text, 2)
@@ -53,6 +58,28 @@ function safe(text,    out, ticks, rest, end, at) {
   }
 
   return out
+}
+
+# Escapes the start of a line that Markdown would read as a code fence, also inside a quote or a list.
+function defused(text,    start, run, rest_of_run) {
+  if (!match(text, /^[ \t]*(([-*+>]|[0-9]+[.)])[ \t]*)*(```|~~~)/)) {
+    return text
+  }
+
+  start = RLENGTH - 2
+  run = substr(text, start)
+
+  # Backticks with another backtick later on the line are inline code.
+  if (run ~ /^`/) {
+    rest_of_run = run
+    sub(/^`+/, "", rest_of_run)
+
+    if (index(rest_of_run, "`")) {
+      return text
+    }
+  }
+
+  return substr(text, 1, start - 1) "\\" run
 }
 
 # Where a run of exactly as many backticks as `ticks` starts, or 0.
@@ -106,7 +133,7 @@ function is_item(text) {
 
 mode == "escape" {
   unpaired = 0
-  print safe($0)
+  print defused(safe($0))
   next
 }
 
@@ -115,32 +142,53 @@ mode == "escape" {
   is_fence = 0
   opens_fence = 0
 
+  # A fence opened in a list item ends with the item, closed or not.
+  if (fence != "" && fence_indent >= 2 && $0 !~ /^[ \t]*$/ && indent_of($0) < fence_indent) {
+    if (state != "") {
+      emit(fence)
+    }
+
+    fence = ""
+  }
+
   if (fence == "") {
     # A backtick fence with another backtick on its line is inline code, not a fence.
-    if (!comment && match($0, /^[ \t]*(```+|~~~+)/) &&
-        ($0 ~ /^[ \t]*~/ || index(substr($0, RLENGTH + 1), "`") == 0)) {
-      fence = substr($0, 1, RLENGTH)
-      sub(/^[ \t]*/, "", fence)
-      is_fence = 1
-      opens_fence = 1
+    if (!comment && match($0, /^[ \t]*(([-*+]|[0-9]+[.)])[ \t]+)?(```+|~~~+)/)) {
+      line = substr($0, 1, RLENGTH)
+      info = substr($0, RLENGTH + 1)
+      match(line, /(`+|~+)$/)
+
+      if (substr(line, RSTART, 1) == "~" || index(info, "`") == 0) {
+        fence = substr(line, RSTART)
+        fence_indent = RSTART - 1
+        line = fence info
+        is_fence = 1
+        opens_fence = 1
+      }
     }
   } else {
-    stripped = $0
-    sub(/^[ \t]*/, "", stripped)
-    sub(/[ \t]*$/, "", stripped)
-
-    if (index(stripped, fence) == 1 && stripped ~ /^(`+|~+)$/) {
-      fence = ""
-    }
-
     is_fence = 1
+    line = dedent($0, fence_indent)
+
+    if (indent_of(line) <= 3) {
+      stripped = line
+      sub(/^[ \t]*/, "", stripped)
+      sub(/[ \t]*$/, "", stripped)
+
+      if (index(stripped, fence) == 1 && stripped ~ /^(`+|~+)$/) {
+        fence = ""
+      }
+    }
   }
 
   if (is_fence || $0 ~ /^[ \t]*$/) {
     unpaired = 0
   }
 
-  line = is_fence ? $0 : safe($0)
+  if (!is_fence) {
+    line = defused(safe($0))
+  }
+
   level = 0
 
   if (!is_fence && match(line, /^ ? ? ?#+([ \t]|$)/)) {
@@ -152,7 +200,7 @@ mode == "escape" {
 
   lower = tolower(level ? title : line)
 
-  if (level && lower ~ /^[^a-z]*breaking([ \t-]+changes?)?([ \t]*[:(].*)?$/) {
+  if (level && indent_of($0) < 2 && lower ~ /^[^a-z]*breaking([ \t-]+changes?)?([ \t]*[:(].*)?$/) {
     state = "section"
     section_level = level
     blank = printed
@@ -160,7 +208,8 @@ mode == "escape" {
   }
 
   if (state == "section") {
-    if (level && level <= section_level) {
+    # An indented heading belongs to a list item and ends nothing.
+    if (level && level <= section_level && indent_of($0) < 2) {
       state = ""
     } else if (level) {
       emit("**" title "**")
@@ -176,7 +225,7 @@ mode == "escape" {
     # A fence that is already open belongs to the paragraph, whatever its lines look like.
     inside = is_fence && !opens_fence
     blank_line = !is_fence && line ~ /^[ \t]*$/
-    ends = !is_fence && level
+    ends = !is_fence && level && indent_of($0) < 2
 
     if (blank_line) {
       # A list item may hold more paragraphs; after "...:" comes a list or a code block.
@@ -193,18 +242,18 @@ mode == "escape" {
 
       ends = 1
     } else if (!inside && !ends) {
-      if (item && is_item(line) && indent_of(line) <= item_indent) {
+      if (item && is_item($0) && indent_of($0) <= item_indent) {
         ends = 1
-      } else if (after_blank && item && indent_of(line) <= item_indent) {
+      } else if (after_blank && item && indent_of($0) <= item_indent) {
         ends = 1
-      } else if (after_blank && !item && started && !is_item(line) && !indent_of(line) && !opens_fence) {
+      } else if (after_blank && !item && started && !is_item($0) && !indent_of($0) && !opens_fence) {
         # Past its first block, only lists, code and indented text continue the paragraph.
         ends = 1
       }
     }
 
     if (!ends) {
-      if (!item && (is_item(line) || (is_fence && block))) {
+      if (!item && (is_item($0) || (is_fence && block))) {
         block = 1
         started = 1
       } else if (after_blank) {
@@ -212,7 +261,7 @@ mode == "escape" {
       }
 
       # A continuation line of a list item loses the indentation that the item gave it.
-      if (item && indent_of(line) > item_indent) {
+      if (!is_fence && item && indent_of(line) > item_indent) {
         line = dedent(line, item_indent + 2)
       }
 
@@ -225,8 +274,14 @@ mode == "escape" {
     state = ""
   }
 
-  if (!is_fence && match(lower, /^[ \t]*([-*+][ \t]+)?\*\*breaking([ -]changes?)?(:\*\*|\*\*[ \t]*:)[ \t]*/)) {
-    rest = substr(line, RLENGTH + 1)
+  footer = !is_fence && line ~ /^BREAKING[ -]CHANGE:/
+
+  if (footer || (!is_fence && match(lower, /^[ \t]*([-*+][ \t]+)?\*\*breaking([ -]changes?)?(:\*\*|\*\*[ \t]*:)[ \t]*/))) {
+    if (footer) {
+      match(line, /^BREAKING[ -]CHANGE:[ \t]*/)
+    }
+
+    rest = defused(substr(line, RLENGTH + 1))
     item = is_item(line)
     item_indent = indent_of(line)
     state = "paragraph"
@@ -240,7 +295,7 @@ mode == "escape" {
 }
 
 END {
-  if (mode == "extract" && printed && fence != "") {
+  if (mode == "extract" && state != "" && printed && fence != "") {
     print fence
   }
 }
