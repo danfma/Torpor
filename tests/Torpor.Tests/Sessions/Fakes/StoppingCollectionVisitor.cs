@@ -10,6 +10,8 @@ namespace Torpor.Tests.Sessions.Fakes;
 
 internal sealed class StoppingCollectionVisitor(bool stopsAfterFirst = true) : ICollectionVisitor
 {
+    public bool DecidesWrites => false;
+
     public int Owners { get; private set; }
 
     public bool IsComplete => stopsAfterFirst && Owners != 0;

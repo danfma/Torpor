@@ -1,4 +1,5 @@
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
 
@@ -36,6 +37,11 @@ internal sealed class StatelessAssociationFetch<TEntity>(
         association
             .FieldOf(reader.Loaders.Associations)
             .Accept(new StatelessReferenceFetches(targets, readers, tenant));
+
+    public FetchedAssociation ManyToMany<TTarget>(
+        ManyToManyAssociation<TEntity, TTarget> association
+    )
+        where TTarget : class => throw ManyToManyNotSupported.Of(typeof(TEntity), association.Name);
 
     public FetchedAssociation ElementCollection<TElement>(
         ElementCollectionAssociation<TEntity, TElement> association

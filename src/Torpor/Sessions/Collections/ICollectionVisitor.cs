@@ -9,6 +9,12 @@ internal interface ICollectionVisitor
     /// <summary>Stops the walk when no further owners or trackers are needed.</summary>
     bool IsComplete => false;
 
+    /// <summary>
+    /// Whether the visit decides what gets written, as the flush and its dry run do. No default:
+    /// a guard on a field relies on every visitor answering.
+    /// </summary>
+    bool DecidesWrites { get; }
+
     void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
         int index,
