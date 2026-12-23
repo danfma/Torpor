@@ -6,8 +6,8 @@ namespace Torpor.Sessions.Collections;
 
 /// <summary>
 /// Wires the many-to-many fields of an entity as it reaches the session, and checks them at the
-/// flush (ADR-0035). Until Torpor loads and writes join tables, a session refuses whatever would
-/// need either. Generated persistence calls it; the domain never does.
+/// flush (ADR-0035). Until Torpor writes join tables, a session refuses whatever would need one
+/// written. Generated persistence calls it; the domain never does.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class ManyToManyAttachment

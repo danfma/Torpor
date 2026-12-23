@@ -406,12 +406,31 @@ document, and reading the owner with its values about 1.4 times. An unchanged ba
 almost nothing, while a document is serialized to be compared
 ([benchmark 0022](../benchmarks/0022-element-collections.md)).
 
-## Many-to-many collections: not loaded or written yet
+## Many-to-many collections: loaded, not written yet
 
-`ManyToMany<TTarget>` is accepted and checked at build time
-([ADR-0035](../adr/0035-many-to-many-collections.md)), but Torpor does not yet load or write its
-join table. Reading or changing the collection, adding an entity with members and deleting the
-owning side throw `NotSupportedException`. Until then, map the join table as an entity of its own.
+`ManyToMany<TTarget>` maps a private `IList<TTarget>` field held through a join table that has no
+columns of its own ([ADR-0035](../adr/0035-many-to-many-collections.md)). Torpor loads it as it
+loads a `OneToMany`: on first use, in batches with `BatchSize`, with `Initialize`, with
+`Get(id, association)` and with `Query().Fetch`, also in a stateless session. Owners that link the
+same target hold the same instance in a session, and one instance each in a stateless session. A
+tenant's owner reads only the join rows of its tenant.
+
+Torpor does not write join rows yet, so it refuses, with `NotSupportedException`, what would need
+one written by an `ISession`:
+
+- a loaded list is read-only: `Add`, `Insert`, `Remove`, `Clear` and assigning a member throw,
+  also before the list was loaded;
+- adding an entity whose list has members throws at `Add`;
+- a flush throws when the list of an entity was replaced, or when an owning side is deleted.
+
+Deleting an inverse side deletes its own row only: what happens to its join rows is up to the
+database, through its foreign keys. An `IStatelessSession` write ignores the collection, as for any
+collection: an insert writes no join row, and a delete of an owner leaves the join rows to the
+database. `ValidateSchemaAsync` does not look at join tables yet.
+
+The list of an added entity cannot be read in the session that added it: every use throws. Load the
+entity in another session to read it. Until Torpor writes join tables, map the join table as an
+entity of its own when you have to write links.
 
 ## Hierarchies: one table for a class and its subclasses
 

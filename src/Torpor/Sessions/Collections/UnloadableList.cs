@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>
-/// What a session puts in a many-to-many field until it can load one (ADR-0035): every read and
+/// What a session puts in the many-to-many field of an added entity (ADR-0035): every read and
 /// write of its members throws, so an unloaded collection is never mistaken for an empty one and a
 /// change is never dropped. It is never loaded, never settles and belongs to no session, but it
 /// remembers its entity, so a list moved to another one is a replaced list.
