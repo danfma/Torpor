@@ -974,7 +974,13 @@ is spare.
   BenchmarkDotNet comparison vs flat entities in `docs/benchmarks/` covering `Get`, `Query`,
   `Flush`, and `UpdateMultiple` (recording zero regression on flat entities).
   **Runtime built (see §3.4). The benchmarks are built (`benchmarks/Torpor.Benchmarks/Hierarchy`,
-  also `InsertMultiple`); they are not measured yet, so `docs/benchmarks/` has no comparison.**
+  also `InsertMultiple`) and measured once, on a 4 vCPU cloud VM
+  ([benchmark 0023](../benchmarks/0023-table-per-hierarchy.md)). Against a flat entity, no
+  difference in time was seen for `Get`, `Query`, inserts and dirty flushes. A mixed
+  `UpdateMultiple` took 1.22× as long, as §3.4 implies: two `UPDATE` statements against one. A clean
+  flush of 100 entities took 1.08×–1.11× as long, 0 B on both sides; its cause was not investigated.
+  The run does not compare flat entities before and after this ADR, so it does not show the gate's
+  zero regression on flat entities.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`

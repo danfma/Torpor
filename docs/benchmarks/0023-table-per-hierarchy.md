@@ -1,0 +1,153 @@
+# Benchmark 0023: table-per-hierarchy against flat entities (#93)
+
+[ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md) maps a class hierarchy to one table. This
+note compares it with a flat entity over a table of the same shape and with the same rows.
+
+Written on 2026-12-23. **Development notes, not a public claim.**
+
+**Read this first.** The figures are from one run on a 4 vCPU cloud VM. A difference is called "no
+difference seen" when BenchmarkDotNet's `Ratio` is within one `RatioSD` of 1.00.
+
+- **Reads, inserts and dirty flushes:** no difference in time seen.
+- **A stateless `UpdateMultiple` of cards and wires took 1.22× as long as the flat rows** (P50
+  1.334 ms against 1.089 ms) and allocated 14.76 KB against 11.97 KB. It sends one `UPDATE` per
+  concrete type, two here, where the flat call sends one.
+- **A clean flush of 100 entities took longer:** 1.08× with cards only and 1.11× with cards and
+  wires, about 0.1 μs per flush, 0 B on both sides.
+- **The hierarchy allocated less** for inserts (0.82×–0.84×), queries (0.91×–0.94×) and a stateless
+  update of cards only (0.91×). The flat class is a wider object than a subtype, and its writes bind
+  the columns of both subtypes.
+
+This run does not compare flat entities before and after table-per-hierarchy was added.
+
+## Machine and method
+
+| Item | Value |
+|---|---|
+| Machine | Cloud VM, 4 vCPU (Arm Neoverse-V2), 8 GB, Debian GNU/Linux 13 (trixie) in the Docker Hardened Images build, Docker 29.10.2 |
+| PostgreSQL | `postgres:17-alpine` (17.12), Docker limits 2 CPUs / 2 GiB, on the same machine as the benchmark |
+| .NET | SDK 11.0.100, runtime 10.0.16 (Arm64 RyuJIT, JIT only); BenchmarkDotNet 0.15.8 `MemoryDiagnoser`, 3 launches |
+| Commit | `2416c13` (`bench/93-tph-benchmarks`) |
+| Dataset | Two tables of the same shape, each with 100 card rows and 100 wire rows inserted alternately, autovacuum off |
+
+Command:
+
+```bash
+scripts/run-benchmarks.sh --filter '*Hierarchy*' --launchCount 3
+```
+
+It was run once: 34 benchmarks. The code is in `benchmarks/Torpor.Benchmarks/Hierarchy/`.
+BenchmarkDotNet warned that the insert iterations (down to about 18 ms) and the stateless update
+iterations (about 29–38 ms) are shorter than the 100 ms it recommends.
+
+`Ratio` and `Alloc ratio` are BenchmarkDotNet's own, against the flat row above. `Ratio` is a ratio
+of means, so it can differ slightly from the quotient of the two P50s.
+
+## Clean flush
+
+A session holds 100 loaded, unchanged entities and flushes. `CleanSubtype` tracks cards, next to the
+flat card rows; `CleanMixed` tracks 50 cards and 50 wires through the root, next to the same flat
+rows.
+
+| Benchmark | P50 | Allocated | Ratio ± SD | Verdict |
+|---|---:|---:|---:|---|
+| CleanFlatCards | 1.072 μs | 0 B | 1.00 | baseline |
+| CleanSubtype | 1.165 μs | 0 B | 1.08 ± 0.02 | slower |
+| CleanFlatMixed | 1.060 μs | 0 B | 1.00 | baseline |
+| CleanMixed | 1.175 μs | 0 B | 1.11 ± 0.01 | slower |
+
+The cause of this difference was not investigated.
+
+## Dirty flush
+
+The same sessions, with the amount of every entity changed before each flush.
+
+| Benchmark | P50 | Allocated | Ratio ± SD | Alloc ratio | Verdict |
+|---|---:|---:|---:|---:|---|
+| DirtyFlatCards | 3.585 ms | 111.03 KB | 1.00 | 1.00 | baseline |
+| DirtySubtype | 3.537 ms | 111.05 KB | 0.99 ± 0.02 | 1.00 | no difference seen |
+| DirtyFlatMixed | 4.143 ms | 111.05 KB | 1.00 | 1.00 | baseline |
+| DirtyMixed | 4.009 ms | 111.01 KB | 0.99 ± 0.08 | 1.00 | no difference seen |
+
+## Get by identifier
+
+One card row by identifier, a new session each time. The flat entity, the hierarchy read by its
+root (`Root`) and by its subtype (`Subtype`).
+
+| Benchmark | P50 | Allocated | Ratio ± SD | Alloc ratio | Verdict |
+|---|---:|---:|---:|---:|---|
+| Flat | 181.1 μs | 4.52 KB | 1.00 | 1.00 | baseline |
+| Root | 182.4 μs | 4.46 KB | 1.01 ± 0.04 | 0.99 | no difference seen |
+| Subtype | 182.1 μs | 4.51 KB | 1.01 ± 0.04 | 1.00 | no difference seen |
+| StatelessFlat | 171.5 μs | 3.63 KB | 1.00 | 1.00 | baseline |
+| StatelessRoot | 171.1 μs | 3.61 KB | 1.00 ± 0.04 | 1.00 | no difference seen |
+| StatelessSubtype | 177.3 μs | 3.66 KB | 1.03 ± 0.04 | 1.01 | no difference seen |
+
+## Query
+
+100 rows from one criteria query. `Root` and `FlatMixed` read without a predicate and get cards and
+wires. `Subtype` and `FlatCards` send the same filter on the discriminator column, so their ratio
+leaves the cost of the predicate out.
+
+| Benchmark | P50 | Allocated | Ratio ± SD | Alloc ratio | Verdict |
+|---|---:|---:|---:|---:|---|
+| FlatMixed | 230.1 μs | 64.79 KB | 1.00 | 1.00 | baseline |
+| Root | 230.8 μs | 60.72 KB | 1.01 ± 0.03 | 0.94 | no difference seen |
+| FlatCards | 243.6 μs | 61.56 KB | 1.00 | 1.00 | baseline |
+| Subtype | 247.4 μs | 57.23 KB | 1.02 ± 0.03 | 0.93 | no difference seen |
+| StatelessFlatMixed | 226.4 μs | 33.46 KB | 1.00 | 1.00 | baseline |
+| StatelessRoot | 225.7 μs | 31.13 KB | 1.00 ± 0.06 | 0.93 | no difference seen |
+| StatelessFlatCards | 255.4 μs | 30.27 KB | 1.00 | 1.00 | baseline |
+| StatelessSubtype | 251.3 μs | 27.63 KB | 0.98 ± 0.04 | 0.91 | no difference seen |
+
+## Insert
+
+1,000 new rows: `Add` of each and one flush, or a stateless `InsertMultiple`. The `Cards` pairs
+insert cards only and the `Mixed` pairs cards and wires alternately, each next to flat rows with the
+same values. The flat entity binds two columns that a subtype leaves out.
+
+| Benchmark | P50 | Allocated | Ratio ± SD | Alloc ratio | Verdict (time) |
+|---|---:|---:|---:|---:|---|
+| FlatCards | 19.25 ms | 2.47 MB | 1.00 | 1.00 | baseline |
+| Subtype | 18.25 ms | 2.08 MB | 0.96 ± 0.08 | 0.84 | no difference seen |
+| FlatMixed | 19.34 ms | 2.47 MB | 1.00 | 1.00 | baseline |
+| Mixed | 18.34 ms | 2.08 MB | 0.98 ± 0.13 | 0.84 | no difference seen |
+| StatelessFlatCards | 18.89 ms | 2.14 MB | 1.00 | 1.00 | baseline |
+| StatelessSubtype | 17.91 ms | 1.75 MB | 0.94 ± 0.07 | 0.82 | no difference seen |
+| StatelessFlatMixed | 19.04 ms | 2.13 MB | 1.00 | 1.00 | baseline |
+| StatelessMixed | 18.15 ms | 1.75 MB | 1.03 ± 0.13 | 0.82 | no difference seen |
+
+## Stateless update
+
+A stateless `UpdateMultiple` of 100 detached rows with a new amount. `StatelessSubtype` writes cards
+only and `StatelessMixed` 50 cards and 50 wires, each next to the flat rows of the same kinds. The
+flat entity updates every column of its table but the key, and a subtype only its own and the root's.
+
+| Benchmark | P50 | Allocated | Ratio ± SD | Alloc ratio | Verdict |
+|---|---:|---:|---:|---:|---|
+| StatelessFlatCards | 1.119 ms | 12.03 KB | 1.00 | 1.00 | baseline |
+| StatelessSubtype | 1.017 ms | 10.92 KB | 0.92 ± 0.08 | 0.91 | no difference seen |
+| StatelessFlatMixed | 1.089 ms | 11.97 KB | 1.00 | 1.00 | baseline |
+| StatelessMixed | 1.334 ms | 14.76 KB | 1.22 ± 0.10 | 1.23 | slower |
+
+### Why the mixed update costs more
+
+`HierarchyStatelessWrites` groups a call that holds several concrete types by type, and
+`TypeBucketedUpdateExecution` executes one column-array `UPDATE` for each group, all inside one
+transaction. The statements differ: each sets the root's columns and those of one subtype, so one
+statement cannot write both without overwriting the other subtype's columns.
+
+The statements were counted in the PostgreSQL log (`log_statement=all`, a `--job Dry` run of the two
+mixed benchmarks at `f7f7eb0`), over 66 operations of each:
+
+| Benchmark | Sent per operation |
+|---|---|
+| StatelessFlatMixed | `BEGIN`, one `UPDATE` of 100 rows, `COMMIT` |
+| StatelessMixed | `BEGIN`, one `UPDATE` of the cards, one `UPDATE` of the wires, `COMMIT` |
+
+The second `UPDATE` is executed and its result read after the first, so it is one more round trip,
+with its own command, parameters and reader. The run does not separate how much of the 0.245 ms and
+the 2.79 KB each of these accounts for.
+
+[ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md) expects this: §3.4 runs one column-array
+`UPDATE` per type that has two or more rows, inside one transaction (open question 5).
