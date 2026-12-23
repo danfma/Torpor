@@ -142,8 +142,6 @@ internal sealed record ContextSelection(
         }
 
         var owner = known
-            .Select(candidate => candidate.Entity)
-            .OfType<ContextEntity>()
             .SelectMany(candidate =>
                 candidate
                     .Collections.Where(collection =>
@@ -151,7 +149,7 @@ internal sealed record ContextSelection(
                         && collection.ChildIdentity == aggregate.EntityIdentity
                     )
                     .Select(collection => new ChildOwner(
-                        candidate.Name,
+                        candidate.Name!,
                         collection.Name,
                         collection.Ownership
                     ))

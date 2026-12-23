@@ -10,7 +10,11 @@ namespace Torpor.Generators.Mapping.Emission;
 /// its <c>ElementCollectionEdge&lt;TOwner, TElement&gt;</c>, typed row reader and parameter binder,
 /// loader lookup/check/attachment, cascade visit, startup probes, and <c>[UnsafeAccessor]</c>s.
 /// </summary>
-internal sealed class ElementCollectionMemberWriter(ElementBagMap bag, EntityMap owner)
+internal sealed class ElementCollectionMemberWriter(
+    ElementBagMap bag,
+    string ownerType,
+    MemberMap identity
+)
 {
     private const string ListType = CollectionFieldType.Qualified;
 
@@ -51,7 +55,7 @@ internal sealed class ElementCollectionMemberWriter(ElementBagMap bag, EntityMap
             ? $", tenantColumn: {GeneratedSyntax.Literal(tenantColumn)}"
             : "";
 
-        return $"new {TorporRuntime.ElementCollectionEdge}<{owner.EntityType}, {Element}>("
+        return $"new {TorporRuntime.ElementCollectionEdge}<{ownerType}, {Element}>("
             + $"{table}, "
             + $"{foreignKey}, "
             + $"new {TorporRuntime.ColumnDefinition}[] {{ {definitions} }}, "
@@ -79,7 +83,7 @@ internal sealed class ElementCollectionMemberWriter(ElementBagMap bag, EntityMap
 
     public void WriteCascade(CodeWriter code) =>
         code.Line(
-            $"cascade.VisitElement({Index}, ref {Accessor()}(entity), {AccessorsClass}.{owner.Identity.AccessorName}(entity));"
+            $"cascade.VisitElement({Index}, ref {Accessor()}(entity), {AccessorsClass}.{identity.AccessorName}(entity));"
         );
 
     public void WriteHelpers(CodeWriter code)
@@ -116,7 +120,7 @@ internal sealed class ElementCollectionMemberWriter(ElementBagMap bag, EntityMap
     {
         code.Line();
         code.Line(GeneratedSyntax.FieldAccessorAttribute(bag.FieldName));
-        code.Line($"public static extern ref {FieldType} {Name}({owner.EntityType} entity);");
+        code.Line($"public static extern ref {FieldType} {Name}({ownerType} entity);");
 
         if (!bag.IsComponent)
         {
