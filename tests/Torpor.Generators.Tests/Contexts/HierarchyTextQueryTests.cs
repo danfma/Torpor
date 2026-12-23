@@ -60,6 +60,9 @@ public sealed class HierarchyTextQueryTests
     private const string Labels =
         "Bag<string>(\"_labels\").Table(\"card_labels\").Key(\"payment_id\").Element(e => e.Column(\"label\"));";
 
+    private const string Marks =
+        "Bag<string>(\"_marks\").Table(\"payment_marks\").Key(\"payment_id\").Element(e => e.Column(\"mark\"));";
+
     private const string Refunds =
         "OneToMany<Refund>(\"_refunds\").Key(\"card_id\").Cascade(Cascade.All | Cascade.DeleteOrphans);";
 
@@ -68,6 +71,7 @@ public sealed class HierarchyTextQueryTests
     [Arguments("CardPayment", "Labels")]
     [Arguments("CreditCardPayment", "Refunds")]
     [Arguments("CreditCardPayment", "Labels")]
+    [Arguments("CreditCardPayment", "Marks")]
     public async Task ACollectionOfASubtypeOrOfItsAncestorIsNamedAsACollection(
         string type,
         string collection
@@ -80,7 +84,8 @@ public sealed class HierarchyTextQueryTests
                 $"[Torpor.Contexts.Query(\"from p in {type}s where p.{collection} == null select p\")]",
                 $"ValueTask<IList<{type}>> By()"
             ),
-            card: Refunds + Labels
+            card: Refunds + Labels,
+            root: Marks
         );
 
         await Assert

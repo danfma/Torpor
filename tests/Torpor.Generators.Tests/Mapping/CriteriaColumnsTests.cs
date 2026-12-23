@@ -262,6 +262,30 @@ public sealed class CriteriaColumnsTests
         await Assert.That(driver.GetRunResult().Diagnostics.Any(d => d.Id == "TORP0040")).IsTrue();
     }
 
+    /// <summary>A field mapped by the backing-field name of a property keeps its underscores.</summary>
+    [Test]
+    public async Task AMemberWhoseNameIsTheReadHelperIsTorp0040()
+    {
+        var source = Source
+            .Replace(
+                "private string? _name;",
+                "public string? __FromProvider { get; set; }",
+                StringComparison.Ordinal
+            )
+            .Replace(
+                "Field<string?>(\"_name\")",
+                "Field<string?>(\"<__FromProvider>k__BackingField\")",
+                StringComparison.Ordinal
+            );
+
+        var driver = GeneratorHarness
+            .Driver()
+            .RunGenerators(GeneratorHarness.CompilationWithDomainSources(source));
+
+        await Assert.That(driver.GetRunResult().Diagnostics.Any(d => d.Id == "TORP0040")).IsTrue();
+        await Assert.That(driver.GetRunResult().Diagnostics.Any(d => d.Id == "TORP0040")).IsTrue();
+    }
+
     [Test]
     public async Task CrossAssemblyConsumerAcceptsTypedQueriesAndRejectsNullWrongEntityAndNonTextLike()
     {

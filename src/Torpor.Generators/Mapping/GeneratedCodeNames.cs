@@ -30,8 +30,8 @@ internal static class GeneratedCodeNames
     public const string FromProvider = "FromProvider";
 
     /// <summary>
-    /// The same helper in the columns class, where a mapped member could be named
-    /// <see cref="FromProvider"/>: no member name starts with an underscore.
+    /// The same helper in the columns class, where a field could give a member the name
+    /// <see cref="FromProvider"/>. A backing-field name keeps its underscores, so this name is reserved too.
     /// </summary>
     public const string ColumnReadHelper = "__FromProvider";
 
@@ -142,6 +142,7 @@ internal static class GeneratedCodeNames
             StringComparer.Ordinal,
             CriteriaTypeOf(typeStem),
             ToProvider,
+            ColumnReadHelper,
             MappedTable,
             MappedColumns
         );

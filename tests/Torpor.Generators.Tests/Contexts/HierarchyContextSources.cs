@@ -18,6 +18,7 @@ internal static class HierarchyContextSources
             private Guid _id;
             private int _version;
             private long _amount;
+            private IList<string> _marks = [];
         }
 
         public class CardPayment : Payment
@@ -71,6 +72,7 @@ internal static class HierarchyContextSources
                 Version<int>("_version");
                 Discriminator<string>("kind");
                 Field<long>("_amount");
+                /*root*/
             }
         }
 
@@ -121,8 +123,13 @@ internal static class HierarchyContextSources
     /// The mappings of the hierarchy and of its wallet, whose one collection is given as the body of
     /// the wallet's mapping, and what the card and wire payments declare besides.
     /// </summary>
-    public static string MappingsWith(string wallet, string card = "", string wire = "") => $$"""
-        {{Mappings.Replace("/*card*/", card).Replace("/*wire*/", wire)}}
+    public static string MappingsWith(
+        string wallet,
+        string card = "",
+        string wire = "",
+        string root = ""
+    ) => $$"""
+        {{Mappings.Replace("/*card*/", card).Replace("/*wire*/", wire).Replace("/*root*/", root)}}
 
         public sealed class RefundMapping : ClassMapping<Refund>
         {
