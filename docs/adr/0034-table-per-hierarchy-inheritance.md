@@ -974,7 +974,24 @@ is spare.
   attribution), and mixed `InsertMultiple`. Gate: stale-row attribution tests and
   BenchmarkDotNet comparison vs flat entities in `docs/benchmarks/` covering `Get`, `Query`,
   `Flush`, and `UpdateMultiple` (recording zero regression on flat entities).
-  **Runtime built (see §3.4); the BenchmarkDotNet comparison is not.**
+  **Runtime built (see §3.4). The benchmarks are built (`benchmarks/Torpor.Benchmarks/Hierarchy`,
+  also `InsertMultiple`) and measured once at `2416c13`, before later changes on `main`, on a 4
+  vCPU cloud VM ([benchmark 0023](../benchmarks/0023-table-per-hierarchy.md)). Against a flat
+  entity, a mixed `UpdateMultiple` took 1.22× as long, as §3.4 implies: two `UPDATE` statements
+  against one. A clean flush of 100 entities took 1.08×–1.11× as long (cause not investigated),
+  allocating 0 B on both sides, and a stateless `Get` of a subtype 1.03×. Card-only inserts and
+  stateless updates took 0.92×–0.96×. No difference in time was seen for `Query`, the other `Get`s,
+  dirty flushes and mixed inserts.**
+  **Flat entities were also compared before and after the hierarchy work, from `e783039d` to
+  `dfb27dc9`
+  ([benchmark 0023](../benchmarks/0023-table-per-hierarchy.md#flat-tables-before-and-after-the-hierarchy-work)).
+  The gate of zero regression on flat entities stays open. It was measured, and no regression was
+  traced to this ADR's code, but a clean flush of flat entities is 24% slower because of #159 of
+  [ADR-0036](0036-element-collections.md): 74.9 ns at #158, the commit before it, and 91.3 ns at
+  #159, with the cause inside it not proven yet. Every other row was within 3%; 16 of those 18 were
+  slower, by 0.19% to 2.59%, which this measurement cannot tell from noise, so these differences are
+  not settled. A fix of the clean flush follows
+  ([#93](https://github.com/danfma/Torpor/issues/93)), and then a longer comparison.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`
