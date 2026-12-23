@@ -82,8 +82,12 @@ if (args is ["schema"])
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
 - What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
-  class hierarchy is refused for now, and so is a many-to-many collection, whose join table is not
-  created yet.
+  many-to-many collection is refused for now, because its join table is not created yet: map the
+  join table as an entity instead, as [the mapping guide](mapping.md) describes.
+- A class hierarchy gets one table. The discriminator is `NOT NULL`, the columns of subtypes are
+  nullable, and the table holds the foreign keys and indexes of every type. A reference to a subtype
+  is a foreign key to that table, so the database does not check the type of the row. An entity that
+  shares the table without mapping the discriminator is refused, because it could not insert a row.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
   like a built-in type (`date`, `circle`, `money`, and `serial`, which would become an integer column), or a type or table whose name starts with `pg_`.
   Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_`, or is

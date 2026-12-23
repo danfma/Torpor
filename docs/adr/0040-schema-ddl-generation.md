@@ -233,6 +233,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | No column definitions (a hand-written persistence, ADR-0029 Decision 3) | `Entity '{entity}' has no column definitions, so the column types of table '{table}' are unknown.` |
 | Shared table, a column with another type or nullability | `Entities '{a}' and '{b}' map table '{table}' and disagree about column '{column}'.` |
 | Shared table, another key | `Entities '{a}' and '{b}' map table '{table}' and disagree about its primary key.` |
+| Shared table, a hierarchy's discriminator not mapped | `Entity '{entity}' maps table '{table}' of a class hierarchy and not its discriminator column '{column}', so it cannot insert a row.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
 | Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
 | A foreign key over two column types, in any reference, collection or element table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
@@ -247,7 +248,6 @@ The method throws one `InvalidOperationException`. Its message starts with
 | One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
 | A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
 | A many-to-many collection, until slice 3 creates join tables | `The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet.` |
-| Class hierarchy, until slice 3 | `Entity '{root}' is the root of a class hierarchy, which the script does not support yet.` |
 
 - A dialect without `ISchemaDdlDialect` is checked first and alone:
   `The dialect '{type}' cannot write a schema creation script.`
@@ -397,16 +397,15 @@ if (args is ["schema"])
      is declared on one (ADR-0034, Slice 5), gets no foreign key and no index until slice 3 resolves
      it to the root's table.
 2. **The script (built).** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7
-   below. A class hierarchy is refused.
+   below. A class hierarchy was refused until slice 3.
 
    *As built:*
    - `EnumDdl()` now lists the types without a schema first, then by schema and name, where it
      ordered them by their printed name. A user's snapshot of it can change.
-   - `ExpectedTable` records as data every declaration of every column, every declared primary key, a
-     key-owning collection it cannot hold a foreign key for, and a hierarchy it stores. Validation
+   - `ExpectedTable` records as data every declaration of every column, every declared primary key, and a
+     key-owning collection it cannot hold a foreign key for. Validation
      still takes the first declaration. `Torpor.Sql.Schema` reads that data: `SchemaRefusals` writes
      the messages and `SchemaCreationPlan` orders the statements.
-   - A hierarchy is recognized by the root's discriminator, not by missing keys: the root has them.
    - `CompiledCatalog.Compile` now refuses a many-to-one that names another number of columns than
      its target's key, as it does for collections and element tables. The generator refuses it at
      build time; this guards a hand-built catalog.
@@ -431,10 +430,31 @@ if (args is ["schema"])
      - `ISchemaDdlDialect` was validated with PostgreSQL only. A second dialect needs the 63-byte
        rule moved out of `ScriptedNames`, `DefaultTypeOf` may need to know whether a column is part
        of a key, and SQLite has no `ALTER TABLE ... ADD CONSTRAINT`.
-   - Test 1's "all scenario mappings" leaves out the class hierarchies, and one more scenario shows
-     that the whole registry is refused for them alone. Under Native AOT the tests run in CI only.
+   - Test 1's "all scenario mappings" left out the class hierarchies until slice 3. Under Native AOT
+     the tests run in CI only.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
    reference, and a key-owning collection on a subtype, whose key column must be nullable.
+
+   *As built, hierarchies only (join tables wait for #94):*
+   - A hierarchy is the one table of its root: the columns up to the discriminator keep their
+     nullability, the discriminator is `NOT NULL`, those after it are nullable, and it holds the
+     foreign keys, indexes and element tables of every type's associations.
+   - A reference to a subtype is a foreign key to the hierarchy's primary key. PostgreSQL does not
+     check the discriminator of the referenced row.
+   - The column a key-owning collection adds for a child that is a subtype is nullable. A collection
+     that a subtype declares adds a `NOT NULL` column to a flat child, as any owner does.
+   - No `CHECK` ties the discriminator to the columns of its type (ADR-0034, §4).
+   - The table assembly moved from `CompiledCatalog` to `Torpor.Sessions.Schema.MappedTables`, and
+     the refusals are split by what they judge.
+   - A table of a hierarchy that another entity maps without the discriminator column is refused:
+     that entity could not insert a row. Decided by the implementation, not confirmed.
+   - A shared key column must have one database type as well as one provider type (TORP0114), so the
+     generator refuses what the script refused: a native enum on one side and text on the other.
+     Enum type names are compared as written. Decided by the implementation, not confirmed.
+   - A many-to-many collection stays refused (Decision 6). ADR-0035 slice 4 describes its join
+     table; the keys of Decision 4 must land with it, or the refusal stays.
+   - Round trip: all mappings of `Torpor.Npgsql.Scenarios`, hierarchies included, script and
+     validate. A scenario pins the columns and keys of a generated hierarchy, and saves and reads it.
 4. **Guide.** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column
    of the table in Context), the `23502` and `23503` cases, and recipes for Flyway, DbUp and Atlas.
    `docs/specification.md:409` and ADR-0029 are updated. *Exit:* each recipe we print was run once.
