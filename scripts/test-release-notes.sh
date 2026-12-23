@@ -134,26 +134,15 @@ commit "feat!: read projections (#13)"
 commit "fix!: nothing to say (#14)"
 commit "fix!: no pull request"
 commit "fix!: an issue only (#404)"
-commit "feat!: hostile body (#15)"
-commit "feat!: Reference<T, TId> and \`Query<T>()\` (#16)"
-commit "feat!: loose list (#17)"
-commit "feat!: item with paragraphs (#18)"
-commit "feat!: inline triple backticks (#19)"
-commit "feat!: backtick tricks (#23)"
-commit "fix!: hide <!-- everything"
-commit "feat!: fence on a list marker (#25)"
-commit "feat!: conventional footer in the body (#26)"
-commit "feat!: comment marker after a stray backtick (#27)"
-commit "feat!: heading inside a list item (#28)"
-commit "feat!: fences that are not ours (#29)"
-commit "feat!: \`\`\` a title that would open a fence (#30)"
-commit "feat!: footer as a list item (#31)"
-commit "feat!: indented fence (#32)"
-commit "feat!: example after the paragraph (#33)"
+commit "feat!: subheading (#15)"
+commit "feat!: fence (#16)"
+commit "feat!: tag (#17)"
+commit "feat!: comment (#18)"
+commit "feat!: mention (#19)"
+commit "feat!: long (#20)"
+commit "feat!: colon (#21)"
 commit "revert: drop the footer (#34)"
-commit "feat!: comments in the section (#35)"
-commit "feat!: tabs (#36)"
-commit "feat!: paragraph after a colon (#24)"
+commit "feat!: Reference<T> for @octocat and \`Query<T>()\` (#22)"
 commit "chore: footer only
 
 BREAKING CHANGE: the footer counts"
@@ -163,209 +152,63 @@ body 10 <<'BODY'
 Not for the notes.
 
 ## Breaking Change
-Call `New()` instead of `Old()`.
-
-### For handwritten code
-Pass a filter.
+Call `New<T>()` instead of `Old()`, mail a@b.com.
 
 ## Verification
 Not for the notes either.
 BODY
-printf '## Breaking\r\n\r\nRename `IOld` to `INew`.\r\n' | body 11
-body 12 <<'BODY'
-## What it does
-Things.
-
-**Breaking:** the decision
-changed.
-
-Trailing paragraph.
-BODY
-body 13 <<'BODY'
-- A feature.
-- **Breaking:** the members of `IProjection<T>` changed.
-  Update handwritten projections.
-- Another feature.
-BODY
-body 14 <<'BODY'
-## Summary
-Breaking news: none.
-BODY
-body 15 <<'BODY'
-<!-- template hint: ## Breaking -->
-## Breaking
-### Huge heading
-text
-===
-<details><summary>x</summary>
-$(touch pwned) `$(touch pwned)` ${{ github.token }}
-::error::not a command
-```sh
-# a comment, not a heading
-## Verification
-BODY
-body 16 <<'BODY'
-**Breaking:** do this:
-
-- step one
-- step two
-
-Not part of it.
-<!-- never closed
-BODY
-
-printf '**Breaking:** migrate like this:\n\n- first step\n\n- second step\n\n```cs\nNew();\n\nMore();\n```\n\nAfter the list.\n' | body 17
-printf -- '- **Breaking:** first paragraph.\n\n  Second paragraph.\n\n  - nested\n- Sibling item.\n' | body 18
-body 19 <<'BODY'
-```a``` is inline code.
-
-## Breaking
-```x``` stays inline.
-## Other
-not for release
-BODY
-body 23 <<'BODY'
-## Breaking
-\` <details-escaped> `
-
-open `one
-two` <details-across> `three`
-
-``` `x
-<details-false-fence>
-BODY
-
-printf '**Breaking:** do this:\n\nCall the new one\nbefore the old one.\n\nNot migration.\n' | body 24
-
-body 25 <<'BODY'
-## Breaking
-- ```cs
-  List<int> x;
-  ```
-- next <b> for @octocat, mail a@b.com, `@types/node`
-
-- ```sh
-  unclosed
-- after the unclosed fence <i>
-
-## Verification
-secret section
-BODY
-printf 'Intro.\n\nBREAKING CHANGE: the footer in the body.\n' | body 26
-body 27 <<'BODY'
-## Breaking
-open `one
-two` and `<!--` marker
-
-Still here.
-BODY
-body 28 <<'BODY'
-## Breaking
-- a
-
-  ## Sub
-  text under sub
-BODY
-body 29 <<'BODY'
-**Breaking:** ```
-<u>one</u>
-
-## Breaking
-<!-- x --> ```
-<u>two</u>
-> ~~~
-<u>three</u>
-BODY
-
-printf -- '- BREAKING CHANGE: use New in the list.\n' | body 31
-body 32 <<'BODY'
-## Breaking
-  ```cs
-List<int> indented;
-
-
-Two blank lines above.
-  ```
-Get\<T\> and https://npmjs.com/package/@types/node
-BODY
-printf '**Breaking:** use New.\n---\n\n```cs\nExample();\n```\n\nNot the example.\n' | body 33
-
-body 35 <<'BODY'
-## Breaking
-Before <!-- inline hidden --> after.
-<!--
-several hidden lines
--->
-The parser now rejects <!-- in text.
-
-Call Migrate() first, see <https://example.com/a>.
-BODY
-printf '## Breaking\n-\t```cs\n\tvar x;\n\t```\n- next <b>\n\n## Verification\ntab secret\n' | body 36
+printf '### BREAKING\r\n\r\nRename `IOld` to `INew`.\r\n## Next\r\nnot copied\r\n' | body 11
+printf 'Intro.\n\n**Breaking:** the decision\nchanged.\n\nTrailing paragraph.\n' | body 12
+printf -- '- A feature.\n- **Breaking:** the members changed.\n  Update handwritten ones.\n- Another feature.\n' | body 13
+printf '## Summary\nBreaking news: none.\n' | body 14
+printf '## Breaking\ntext\n### Sub\nmore\n' | body 15
+printf '## Breaking\n- ```cs\n  New();\n  ```\n' | body 16
+printf '## Breaking\nA <details> tag.\n' | body 17
+printf '## Breaking\ntext <!-- hidden\n' | body 18
+printf '## Breaking\nAsk @octocat.\n' | body 19
+{ echo "## Breaking"; head -c 1600 /dev/zero | tr '\0' 'a'; echo; } | body 20
+printf '**Breaking:** do this:\n\n- step\n' | body 21
+printf '## Breaking\nPlain.\n' | body 22
 
 notes 0.2.0-alpha.1
-line "a comment inside a line is dropped" "  Before  after."
-lacks "a comment over several lines is dropped" "several hidden lines"
-has "an unclosed comment is text" "rejects &lt;!-- in text."
-has "nothing after it is lost" "Call Migrate() first"
-has "an autolink keeps its form" "see https://example.com/a."
-has "text after a tab fence is escaped" "next &lt;b>"
-lacks "a tab fence leaks no later section" "tab secret"
-line "a fence on a list marker keeps its code verbatim" '  List<int> x;'
-has "text after such a fence is escaped" "next &lt;b>"
-has "an unclosed fence ends with its list item" "after the unclosed fence &lt;i>"
-lacks "such a section still ends at the next heading" "secret section"
-has "mentions are defused" "@&#8203;octocat"
-has "mail addresses are left alone" "a@b.com"
-has "code is left alone" '`@types/node`'
-line "BREAKING CHANGE footer in a PR body" "  the footer in the body."
-has "a comment marker after a stray backtick drops nothing" "Still here."
-line "a heading inside a list item does not end the section" "    text under sub"
+line "a section, at any case of Breaking Change" '  Call `New<T>()` instead of `Old()`, mail a@b.com.'
+lacks "other sections are left out" "Not for the notes"
+line "a section of another level, with CRLF" '  Rename `IOld` to `INew`.'
+lacks "it ends at a higher heading" "not copied"
+line "a Breaking paragraph" "  the decision"
+line "the paragraph goes on" "  changed."
+lacks "it ends at the blank line" "Trailing paragraph"
+line "a Breaking list item" "    Update handwritten ones."
+lacks "it ends at the next item" "Another feature"
 
-if grep -q '<u>' <<< "$(sed -n '/pull\/29)/,/^- /p' "$work/notes")"; then
-  fail "only fences written by the extractor open code"
-else
-  pass "only fences written by the extractor open code"
-fi
+refused() {
+  local entry="([#$2](https://github.com/acme/widget/pull/$2))"
 
-line "a fence after a comment is defused" '   \```'
-line "a quoted fence is defused" '  > \~~~'
-has "a title opens no fence" '- \``` a title that would open a fence'
-line "BREAKING CHANGE as a list item" "  use New in the list."
-line "an indented fence outside a list keeps its code" "  List<int> indented;"
+  if [ "$(grep -F -A2 -- "$entry" "$work/notes" | tail -n 1)" = "  See the pull request for the migration." ]; then
+    pass "$1"
+  else
+    fail "$1"
+  fi
 
-if [[ "$(cat "$work/notes")" == *$'indented;\n\n\n  Two blank'* ]]; then
-  pass "blank lines in code are kept"
-else
-  fail "blank lines in code are kept"
-fi
+  warns "$1 is warned" "pull/$2"
+}
 
-has "an escaped bracket is not escaped twice" 'Get&lt;T\>'
-has "a URL keeps its at sign" "https://npmjs.com/package/@types/node"
-line "a code block right after the paragraph belongs to it" "  Example();"
-lacks "text after that block does not" "Not the example."
-lacks "no setext heading from a paragraph" "  ---"
+refused "a section with a heading is not copied" 15
+refused "a code fence is not copied" 16
+refused "an HTML tag is not copied" 17
+refused "an HTML comment is not copied" 18
+refused "a mention is not copied" 19
+refused "a long section is not copied" 20
+refused "a paragraph that ends in a colon is not copied" 21
+warns "missing text" "#14 has no breaking section"
+warns "missing PR number" "No pull request"
+warns "number that is not a PR" "#404 could not be read"
 warns "a revert in the range" "drop the footer"
-line "a paragraph after a colon is kept whole" "  before the old one."
-lacks "a paragraph after a colon ends at the blank line" "Not migration."
-line "loose list keeps every item" "  - second step"
-line "code block after a list" "  More();"
-lacks "loose list ends at unindented text" "After the list."
-line "second paragraph of a list item" "  Second paragraph."
-line "nested list of a list item" "  - nested"
-lacks "item ends at its sibling" "Sibling item"
-line "triple backticks inline are not a fence" '  ```x``` stays inline.'
-lacks "the section still ends at the next heading" "not for release"
-has "escaped backtick opens no code span" "&lt;details-escaped>"
-has "code span across lines hides no HTML" "&lt;details-across>"
-has "backtick fence with a backtick in its first line is not one" "&lt;details-false-fence>"
-
-if grep -qF '<!--' "$RELEASE_NOTES_WARNINGS"; then
-  fail "warnings escape the subject"
-else
-  pass "warnings escape the subject"
-fi
-
-line "breaking first" "## ⚠️ Breaking changes"
+has "a title is escaped and mentions nobody, except in code" 'Reference&lt;T> for `@octocat` and `Query<T>()`'
+line "breaking docs(adr) is listed" \
+  "- **adr:** Change a decision ([#12](https://github.com/acme/widget/pull/12))"
+line "breaking refactor is listed" "- Rename the interface ([#11](https://github.com/acme/widget/pull/11))"
+has "a BREAKING CHANGE footer marks the commit as breaking" "Footer only"
 
 if [ "$(grep -m1 '^## ' "$work/notes")" = "## ⚠️ Breaking changes" ]; then
   pass "breaking is the first group"
@@ -373,43 +216,6 @@ else
   fail "breaking is the first group"
 fi
 
-line "'## Breaking Change' section" '  Call `New()` instead of `Old()`.'
-line "subheading of the section is kept as bold" "  **For handwritten code**"
-line "text under the subheading" "  Pass a filter."
-lacks "other sections are left out" "Not for the notes"
-line "'## Breaking' section with CRLF" '  Rename `IOld` to `INew`.'
-line "'**Breaking:**' paragraph" "  the decision"
-line "paragraph continues" "  changed."
-lacks "paragraph ends at the blank line" "Trailing paragraph"
-line "breaking list item" '  the members of `IProjection<T>` changed.'
-line "list item continuation" "  Update handwritten projections."
-lacks "list item ends at the next item" "Another feature"
-line "list after a colon" "  - step two"
-lacks "list after a colon ends" "Not part of it"
-line "breaking docs(adr) is listed" \
-  "- **adr:** Change a decision ([#12](https://github.com/acme/widget/pull/12))"
-line "breaking refactor is listed" "- Rename the interface ([#11](https://github.com/acme/widget/pull/11))"
-has "a BREAKING CHANGE footer counts" "Footer only"
-warns "missing text" "#14 has no breaking section"
-warns "missing PR number" "No pull request"
-warns "number that is not a PR" "#404 could not be read"
-line "body heading is demoted" "  **Huge heading**"
-lacks "setext underline is dropped" "==="
-line "raw HTML is escaped" "  &lt;details>&lt;summary>x&lt;/summary>"
-lacks "HTML comments are dropped" "template hint"
-line "code in a fence is verbatim" "  ## Verification"
-line "shell text is literal" '  $(touch pwned) `$(touch pwned)` ${{ github.token }}'
-
-if [ -e pwned ]; then fail "body was executed"; else pass "body is not executed"; fi
-
-if [ "$(sed -n '/pull\/15)/,/pull\/16)/p' "$work/notes" | grep -c '^  ```')" = 2 ]; then
-  pass "open fence is closed"
-else
-  fail "open fence is closed"
-fi
-
-line "title HTML is escaped outside code" \
-  '- Reference&lt;T, TId> and `Query<T>()` ([#16](https://github.com/acme/widget/pull/16))'
 git tag v0.2.0-alpha.1
 
 # A failed request is not the same as a PR without text.
@@ -474,23 +280,11 @@ notes v0.2.2-alpha.1 v0.2.2-alpha.1 0.2.2-alpha.1
 line "empty range" "No user-visible changes."
 
 # --- size -------------------------------------------------------------------------------------
-commit "feat!: huge (#40)"
-{
-  echo "## Breaking"
-  head -c 130000 /dev/zero | tr '\0' 'a'
-} > "$BODIES/40"
-notes 0.3.0-alpha.1
-lacks "oversized notes drop the migration text" "aaaaaaaaaa"
-warns "oversized notes" "too long"
-
-
-# A list too long even without migration texts fails here, not after the nuget.org push.
-git tag v0.3.0-alpha.1
+# Notes too long for a GitHub release fail here, not after the nuget.org push.
 long="$(head -c 61000 /dev/zero | tr '\0' 'b')"
 commit "feat: $long (#50)"
 commit "feat: $long (#51)"
-
-stops "notes that cannot fit stop the script" "too long for a GitHub release" 0.3.0-alpha.2
+stops "notes that cannot fit stop the script" "too long for a GitHub release" 0.3.0-alpha.1
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures release notes test(s) failed"

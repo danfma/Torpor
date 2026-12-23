@@ -12,10 +12,6 @@ set -euo pipefail
 usage="usage: release-notes.sh <version> | <from-tag> <to-ref> <version>"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
-# A GitHub release body holds 125,000 characters. Longer notes would only fail when the release is
-# created, after the nuget.org push.
-limit=120000
-
 fail() {
   echo "::error::$1" >&2
   exit 1
@@ -89,35 +85,40 @@ else
   "${cliff[@]}" --repository "$work/clone" > "$work/grouped"
 fi
 
+# Escapes "<" outside code spans and puts "@name" in backticks, in a commit subject.
+# shellcheck disable=SC2016 # the backticks in the sed program are literal
 escape() {
-  printf '%s\n' "$1" | awk -v mode=escape -f "$root/scripts/lib/release-notes.awk"
+  printf '%s\n' "$1" \
+    | awk 'BEGIN { FS = OFS = "`" } { for (i = 1; i <= NF; i += 2) gsub(/</, "\\&lt;", $i) } 1' \
+    | sed -E 's/(^|[[:space:](])(@[A-Za-z0-9][A-Za-z0-9\/-]*)/\1`\2`/g'
 }
 
 # Writes the migration text of a breaking change, indented under its entry.
 migration() {
-  local number="$1" subject="$2" text
+  local number="$1" subject="$2" text status=0
 
   if [ -z "$number" ]; then
     warn "Breaking change without a PR number: $(escape "$subject")"
     return
   fi
 
-  if [ ! -e "$work/body-$number" ]; then
-    if ! gh api "repos/$repository/pulls/$number" --jq '.body // ""' \
-      > "$work/body-$number" 2> "$work/gh-error"; then
-      grep -q 'HTTP 404' "$work/gh-error" || fail "cannot read PR #$number: $(cat "$work/gh-error")"
-      rm "$work/body-$number"
-      warn "PR #$number could not be read (not found): the notes do not say how to migrate"
-      return
-    fi
+  if ! gh api "repos/$repository/pulls/$number" --jq '.body // ""' \
+    > "$work/body" 2> "$work/gh-error"; then
+    grep -q 'HTTP 404' "$work/gh-error" || fail "cannot read PR #$number: $(cat "$work/gh-error")"
+    warn "PR #$number could not be read (not found): the notes do not say how to migrate"
+    return
   fi
 
-  text="$(awk -v mode=extract -f "$root/scripts/lib/release-notes.awk" \
-    "$work/body-$number" "$work/body-$number" 2> "$work/signals")"
+  text="$(awk -f "$root/scripts/lib/release-notes.awk" "$work/body")" || status=$?
 
-  if grep -qx truncated "$work/signals"; then
-    warn "PR #$number: only the start of its **Breaking:** text was copied; use a ## Breaking section"
-  fi
+  case "$status" in
+    0) ;;
+    3)
+      text="See the pull request for the migration."
+      warn "The breaking text of $url/pull/$number is not plain and short, so it was not copied"
+      ;;
+    *) fail "cannot extract the breaking text of PR #$number" ;;
+  esac
 
   if [ -z "$text" ]; then
     warn "PR #$number has no breaking section (## Breaking): the notes do not say how to migrate"
@@ -129,7 +130,7 @@ migration() {
 }
 
 render() {
-  local with_migration="$1" line subject number breaking=false listed=0 total=0 omitted
+  local line subject number breaking=false listed=0 total=0 omitted
 
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
@@ -153,7 +154,7 @@ render() {
           echo "- $(escape "$subject")"
         fi
 
-        if [ "$breaking" = true ] && [ "$with_migration" = true ]; then
+        if [ "$breaking" = true ]; then
           migration "$number" "$subject"
         fi
         ;;
@@ -187,14 +188,10 @@ while IFS= read -r subject; do
   warn "The range has a revert, check that the notes do not announce what it undid: $(escape "$subject")"
 done < <(git log --format=%s "${from:+$from..}$to_sha" | grep -E '^([Rr]evert[(!: ])' || true)
 
-render true > "$work/notes"
+render > "$work/notes"
 
-if [ "$(wc -c < "$work/notes")" -gt "$limit" ]; then
-  warn "The notes were too long for a GitHub release: the migration texts were left out"
-  render false > "$work/notes"
-fi
-
-[ "$(wc -c < "$work/notes")" -le "$limit" ] || fail "the notes are too long for a GitHub release"
+# A release body holds 125,000 characters; longer notes would only fail after the nuget.org push.
+[ "$(wc -c < "$work/notes")" -le 120000 ] || fail "the notes are too long for a GitHub release"
 
 # The first line of the notes is not blank.
 sed '1{/^$/d}' "$work/notes"

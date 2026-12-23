@@ -121,25 +121,20 @@ titles.
   `perf(benchmarks)`, `build`, `ci`, `chore`, `test`, `refactor`, `style`, `revert` and
   unconventional subjects are only counted, unless they are breaking. A revert raises a warning in
   the run summary, because what it undid may still be listed.
-- **Migration:** under each breaking change comes the breaking section of its PR body: a
-  `## Breaking` or `## Breaking Change` section, or a paragraph or list item that starts with
-  `**Breaking:**` or `BREAKING CHANGE:`. A breaking PR without one is listed with a warning in the
-  run summary.
-  - Prefer the section. It takes everything up to the next `#` heading; underlined headings do not
-    end it.
-  - A paragraph takes only itself and the code block or, after a final `:`, the list that follows.
-    The summary warns when more text came after it.
-  - Only fenced code (not indented, not quoted with `>`) is kept as code. A fence inside a list
-    item moves to the left margin, which splits a numbered list and can turn indented text after it
-    into code.
+- **Migration:** under each breaking change comes what its PR body says under a heading that starts
+  with `Breaking` (`## Breaking`, `## Breaking Change`), up to the next heading of the same or a
+  higher level, or, without one, the paragraph that starts with `**Breaking:**`. The text is copied
+  as it is. It is not copied when it has a heading, a code fence, an HTML tag or comment or an
+  `@mention` (tags and mentions inside a code span are fine), is longer than 1,500 characters, or is
+  a paragraph that ends in a colon: the notes then say to see the pull request. Either that or a
+  breaking PR with no text raises a warning in the run summary.
 - **Range:** a pre-release starts at the last `v*` tag, a stable release at the last stable tag (the
   whole history if there is none). Promoting a commit that already has a tag (`beta` right after
   `alpha`, with nothing new) therefore lists no changes.
 - **Fixing the text:** edit the PR body and run the workflow again. A subject cannot be edited after
   the merge, so edit the published release instead. After a failure in **publish**, "Re-run failed
   jobs" keeps the notes that were approved; re-running **pack** writes them again.
-- **Length:** above 120,000 bytes the migration texts are left out, with a warning, because a GitHub
-  release holds 125,000 characters. If they are still too long, **pack** fails.
+- **Length:** a GitHub release holds 125,000 characters. **pack** fails above 120,000 bytes.
 
 To preview, with `gh` signed in and git-cliff on the `PATH`:
 
