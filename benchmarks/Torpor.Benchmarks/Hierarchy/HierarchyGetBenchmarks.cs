@@ -93,6 +93,17 @@ public class HierarchyGetBenchmarks : HierarchyBenchmarks
             await rootSession.GetAsync<Payment, Guid>(id) is CardPayment,
             "the card row by the root"
         );
+
+        await using var stateless = Storage.Sessions.OpenStatelessSession();
+
+        Ensure(
+            await stateless.GetAsync<FlatPayment, Guid>(id) is not null,
+            "the flat row, stateless"
+        );
+
+        Ensure(await stateless.GetAsync<Payment, Guid>(id) is CardPayment, "the root, stateless");
+
+        Ensure(await stateless.GetAsync<CardPayment, Guid>(id) is not null, "the card, stateless");
     }
 
     private Guid NextId() => Storage.CardIds[++_operation % PaymentStorage.RowsPerKind];

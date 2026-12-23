@@ -77,8 +77,8 @@ public class HierarchyInsertBenchmarks : HierarchyBenchmarks
     /// </summary>
     protected override async Task PrepareArgumentsAsync()
     {
-        Func<Task>[] inserts =
-        [
+        var inserts = new Func<Task>[]
+        {
             FlatCards,
             Subtype,
             FlatMixed,
@@ -87,7 +87,7 @@ public class HierarchyInsertBenchmarks : HierarchyBenchmarks
             StatelessSubtype,
             StatelessFlatMixed,
             StatelessMixed,
-        ];
+        };
 
         foreach (var insert in inserts)
         {

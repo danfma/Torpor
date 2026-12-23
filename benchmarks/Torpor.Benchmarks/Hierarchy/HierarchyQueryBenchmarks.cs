@@ -112,6 +112,15 @@ public class HierarchyQueryBenchmarks : HierarchyBenchmarks
         var flatCards = await FlatCards();
         var cards = await Subtype();
 
+        var rootStateful = await Root();
+        var statelessFlat = await StatelessFlatMixed();
+        var statelessFlatCards = await StatelessFlatCards();
+        var statelessCards = await StatelessSubtype();
+
+        EnsureCount(rootStateful.Count, PaymentStorage.RowsPerKind);
+        EnsureCount(statelessFlat.Count, PaymentStorage.RowsPerKind);
+        EnsureCount(statelessFlatCards.Count, PaymentStorage.RowsPerKind);
+        EnsureCount(statelessCards.Count, PaymentStorage.RowsPerKind);
         EnsureCount(flat.Count, PaymentStorage.RowsPerKind);
         EnsureCount(root.Count, PaymentStorage.RowsPerKind);
         EnsureCount(flatCards.Count, PaymentStorage.RowsPerKind);

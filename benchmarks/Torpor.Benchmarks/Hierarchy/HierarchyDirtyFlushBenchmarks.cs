@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 
@@ -90,26 +91,63 @@ public class HierarchyDirtyFlushBenchmarks : HierarchyFlushBenchmarks
     {
         await base.PrepareArgumentsAsync();
 
-        await EnsureStoredAsync<FlatPayment>(DirtyFlatCards, () => FlatCardRows[0].Id);
-        await EnsureStoredAsync<Payment>(DirtySubtype, () => CardRows[0].Id);
-        await EnsureStoredAsync<FlatPayment>(DirtyFlatMixed, () => FlatMixedRows[0].Id);
-        await EnsureStoredAsync<Payment>(DirtyMixed, () => MixedRows[0].Id);
+        await EnsureStoredAsync<FlatPayment>(
+            DirtyFlatCards,
+            () => [FlatCardRows[0].Id],
+            static payment => payment.Amount
+        );
+
+        await EnsureStoredAsync<Payment>(
+            DirtySubtype,
+            () => [CardRows[0].Id],
+            static payment => payment.Amount
+        );
+
+        await EnsureStoredAsync<FlatPayment>(
+            DirtyFlatMixed,
+            () =>
+                [
+                    FlatMixedRows.First(static payment => payment.Kind == PaymentKinds.Card).Id,
+                    FlatMixedRows.First(static payment => payment.Kind == PaymentKinds.Wire).Id,
+                ],
+            static payment => payment.Amount
+        );
+
+        await EnsureStoredAsync<Payment>(
+            DirtyMixed,
+            () =>
+                [
+                    MixedRows.OfType<CardPayment>().First().Id,
+                    MixedRows.OfType<WirePayment>().First().Id,
+                ],
+            static payment => payment.Amount
+        );
 
         Storage.Vacuum();
     }
 
-    private async Task EnsureStoredAsync<TPayment>(Func<Task> flush, Func<Guid> firstId)
+    private async Task EnsureStoredAsync<TPayment>(
+        Func<Task> flush,
+        Func<Guid[]> changedIds,
+        Func<TPayment, decimal> amountOf
+    )
         where TPayment : class
     {
-        var id = firstId();
+        var ids = changedIds();
 
         await flush();
 
         await using (var session = Storage.Sessions.OpenStatelessSession())
         {
-            var stored = await session.GetAsync<TPayment, Guid>(id);
+            foreach (var id in ids)
+            {
+                var stored = await session.GetAsync<TPayment, Guid>(id);
 
-            Ensure(AmountOf(stored) == _operation, "the change of a flush to be stored");
+                Ensure(
+                    stored is not null && amountOf(stored) == _operation,
+                    "the change of a flush to be stored"
+                );
+            }
         }
 
         Release();
@@ -117,12 +155,4 @@ public class HierarchyDirtyFlushBenchmarks : HierarchyFlushBenchmarks
     }
 
     private decimal NextAmount() => ++_operation;
-
-    private static decimal? AmountOf(object? payment) =>
-        payment switch
-        {
-            FlatPayment flat => flat.Amount,
-            Payment mapped => mapped.Amount,
-            _ => null,
-        };
 }

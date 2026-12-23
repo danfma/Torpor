@@ -82,8 +82,21 @@ public class HierarchyUpdateBenchmarks : HierarchyBenchmarks
         EnsureCount(_cards.Count, PaymentStorage.RowsPerKind);
         EnsureCount(_mixed.Count, PaymentStorage.RowsPerKind);
 
-        // An update that stored nothing would still be measured, so a card and a wire of each side
-        // are read back.
+        // An update that stored nothing would still be measured, so rows are read back: a card of
+        // each batch of cards, then a card and a wire of each mixed batch.
+        await UpdateFlatAsync(_flatCards);
+        await UpdateAsync(_cards);
+
+        var flatCard = await session.GetAsync<FlatPayment, Guid>(_flatCards[0].Id);
+        var card = await session.GetAsync<Payment, Guid>(_cards[0].Id);
+
+        Ensure(
+            flatCard?.Amount == _flatCards[0].Amount,
+            "the update of the flat cards to be stored"
+        );
+
+        Ensure(card?.Amount == _cards[0].Amount, "the update of the cards to be stored");
+
         await UpdateFlatAsync(_flatMixed);
         await UpdateAsync(_mixed);
 
