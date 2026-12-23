@@ -572,7 +572,7 @@ These follow from what shipped since, or from two places of this ADR that disagr
 
 ### Work in progress it meets
 
-- **#93 (ADR-0034).** `feat/93-tph-generator` changes `ContextBinder`, `ContextSelection` and `KnownEntity`, and refuses the types of a hierarchy in a context (TORP0166) until ADR-0034 slice 7. Slice 3 should start after that branch merges, and needs nothing else from it. When slice 7 lands, `from p in CardPayments` reads that subtype through its own repository. A test of the subtype inside the text (`p is CardPayment`) stays refused: ADR-0034 defers it to a later ADR. A member of a subtype on its root's source is TORP0085.
+- **#93 (ADR-0034).** `feat/93-tph-generator` changes `ContextBinder`, `ContextSelection` and `KnownEntity`, and refused the types of a hierarchy in a context (TORP0166, since retired) until ADR-0034 slice 7, which is built. Slice 3 should start after that branch merges, and needs nothing else from it. When slice 7 lands, `from p in CardPayments` reads that subtype through its own repository. A test of the subtype inside the text (`p is CardPayment`) stays refused: ADR-0034 defers it to a later ADR. A member of a subtype on its root's source is TORP0085.
 - **#94 (ADR-0035).** A many-to-many collection is fetched through its `Association<TEntity>`, like any other. A test on its members inside `where` is refused (TORP0092).
 
 ### Still open
