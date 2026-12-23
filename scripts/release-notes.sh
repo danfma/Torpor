@@ -96,7 +96,7 @@ migration() {
   local number="$1" subject="$2" text
 
   if [ -z "$number" ]; then
-    warn "Breaking change without a PR number: $subject"
+    warn "Breaking change without a PR number: $(escape "$subject")"
     return
   fi
 
@@ -126,12 +126,10 @@ render() {
     case "$line" in
       "## "*)
         breaking=false
-
-        if [[ "$line" == *"Breaking changes" ]]; then
-          breaking=true
-        fi
-
         printf '\n%s\n\n' "$line"
+        ;;
+      "@breaking")
+        breaking=true
         ;;
       "- "*)
         listed=$((listed + 1))
@@ -182,5 +180,7 @@ if [ "$(wc -c < "$work/notes")" -gt "$limit" ]; then
   warn "The notes were too long for a GitHub release: the migration texts were left out"
   render false > "$work/notes"
 fi
+
+[ "$(wc -c < "$work/notes")" -le "$limit" ] || fail "the notes are too long for a GitHub release"
 
 sed '1{/^$/d}' "$work/notes"

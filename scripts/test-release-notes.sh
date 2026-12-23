@@ -122,9 +122,14 @@ commit "feat!: read projections (#13)"
 commit "fix!: nothing to say (#14)"
 commit "fix!: no pull request"
 commit "fix!: an issue only (#404)"
-commit "feat: hostile body (#15)!"
 commit "feat!: hostile body (#15)"
 commit "feat!: Reference<T, TId> and \`Query<T>()\` (#16)"
+commit "feat!: loose list (#17)"
+commit "feat!: item with paragraphs (#18)"
+commit "feat!: inline triple backticks (#19)"
+commit "feat!: backtick tricks (#23)"
+commit "fix!: hide <!-- everything"
+commit "feat!: paragraph after a colon (#24)"
 commit "chore: footer only
 
 BREAKING CHANGE: the footer counts"
@@ -185,7 +190,50 @@ Not part of it.
 <!-- never closed
 BODY
 
+printf '**Breaking:** migrate like this:\n\n- first step\n\n- second step\n\n```cs\nNew();\n\nMore();\n```\n\nAfter the list.\n' | body 17
+printf -- '- **Breaking:** first paragraph.\n\n  Second paragraph.\n\n  - nested\n- Sibling item.\n' | body 18
+body 19 <<'BODY'
+```a``` is inline code.
+
+## Breaking
+```x``` stays inline.
+## Other
+not for release
+BODY
+body 23 <<'BODY'
+## Breaking
+\` <details-escaped> `
+
+open `one
+two` <details-across> `three`
+
+``` `x
+<details-false-fence>
+BODY
+
+printf '**Breaking:** do this:\n\nCall the new one\nbefore the old one.\n\nNot migration.\n' | body 24
+
 notes 0.2.0-alpha.1
+line "a paragraph after a colon is kept whole" "  before the old one."
+lacks "a paragraph after a colon ends at the blank line" "Not migration."
+line "loose list keeps every item" "  - second step"
+line "code block after a list" "  More();"
+lacks "loose list ends at unindented text" "After the list."
+line "second paragraph of a list item" "  Second paragraph."
+line "nested list of a list item" "  - nested"
+lacks "item ends at its sibling" "Sibling item"
+line "triple backticks inline are not a fence" '  ```x``` stays inline.'
+lacks "the section still ends at the next heading" "not for release"
+has "escaped backtick opens no code span" "&lt;details-escaped>"
+has "code span across lines hides no HTML" "&lt;details-across>"
+has "backtick fence with a backtick in its first line is not one" "&lt;details-false-fence>"
+
+if grep -qF '<!--' "$RELEASE_NOTES_WARNINGS"; then
+  fail "warnings escape the subject"
+else
+  pass "warnings escape the subject"
+fi
+
 line "breaking first" "## ⚠️ Breaking changes"
 
 if [ "$(grep -m1 '^## ' "$work/notes")" = "## ⚠️ Breaking changes" ]; then
@@ -223,7 +271,7 @@ line "shell text is literal" '  $(touch pwned) `$(touch pwned)` ${{ github.token
 
 if [ -e pwned ]; then fail "body was executed"; else pass "body is not executed"; fi
 
-if [ "$(grep -c '^  ```' "$work/notes")" = 2 ]; then
+if [ "$(sed -n '/pull\/15)/,/pull\/16)/p' "$work/notes" | grep -c '^  ```')" = 2 ]; then
   pass "open fence is closed"
 else
   fail "open fence is closed"
@@ -301,6 +349,19 @@ commit "feat!: huge (#40)"
 notes 0.3.0-alpha.1
 lacks "oversized notes drop the migration text" "aaaaaaaaaa"
 warns "oversized notes" "too long"
+
+
+# A list too long even without migration texts fails here, not after the nuget.org push.
+git tag v0.3.0-alpha.1
+long="$(head -c 61000 /dev/zero | tr '\0' 'b')"
+commit "feat: $long (#50)"
+commit "feat: $long (#51)"
+
+if "$root/scripts/release-notes.sh" 0.3.0-alpha.2 > /dev/null 2>&1; then
+  fail "notes that cannot fit stop the script"
+else
+  pass "notes that cannot fit stop the script"
+fi
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures release notes test(s) failed"

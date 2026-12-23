@@ -120,12 +120,13 @@ titles.
   `## Breaking` or `## Breaking Change` section, or a paragraph or list item that starts with
   `**Breaking:**`. A breaking PR without one is listed with a warning in the run summary.
 - **Range:** a pre-release starts at the last `v*` tag, a stable release at the last stable tag (the
-  whole history if there is none).
+  whole history if there is none). Promoting a commit that already has a tag (`beta` right after
+  `alpha`, with nothing new) therefore lists no changes.
 - **Fixing the text:** edit the PR body and run the workflow again. A subject cannot be edited after
   the merge, so edit the published release instead. "Re-run failed jobs" keeps the notes that the
   first attempt wrote.
 - **Length:** above 120,000 bytes the migration texts are left out, with a warning, because a GitHub
-  release holds 125,000 characters.
+  release holds 125,000 characters. If they are still too long, **pack** fails.
 
 To preview, with `gh` signed in and git-cliff on the `PATH`:
 

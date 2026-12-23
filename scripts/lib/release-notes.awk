@@ -6,7 +6,8 @@
 #   -v mode=escape    prints each line with HTML escaped outside code spans.
 #
 # HTML comments are dropped and every "<" outside code is escaped, so that nothing in the text can
-# hide or restyle what follows it.
+# hide or restyle what follows it. A backtick without a partner on its line may open a code span
+# that ends on a later one, so the rest of that paragraph is escaped whole.
 
 # The line without HTML comments and with "<" escaped, both outside code spans.
 function safe(text,    out, ticks, rest, end, at) {
@@ -22,11 +23,19 @@ function safe(text,    out, ticks, rest, end, at) {
 
       text = substr(text, at + 3)
       comment = 0
+    } else if (text ~ /^\\[`\\]/) {
+      # An escaped backtick opens no code span.
+      out = out substr(text, 1, 2)
+      text = substr(text, 3)
     } else if (match(text, /^`+/)) {
       ticks = substr(text, 1, RLENGTH)
       rest = substr(text, RLENGTH + 1)
-      end = closing(rest, ticks)
+      end = unpaired ? 0 : closing(rest, ticks)
       out = out ticks
+
+      if (!end) {
+        unpaired = 1
+      }
 
       if (end) {
         out = out substr(rest, 1, end + length(ticks) - 1)
@@ -77,6 +86,15 @@ function emit(text) {
   printed = 1
 }
 
+# Removes up to `width` leading spaces.
+function dedent(text, width) {
+  while (width-- > 0) {
+    sub(/^ /, "", text)
+  }
+
+  return text
+}
+
 function indent_of(text) {
   match(text, /^[ \t]*/)
   return RLENGTH
@@ -87,6 +105,7 @@ function is_item(text) {
 }
 
 mode == "escape" {
+  unpaired = 0
   print safe($0)
   next
 }
@@ -94,12 +113,16 @@ mode == "escape" {
 {
   sub(/\r$/, "")
   is_fence = 0
+  opens_fence = 0
 
   if (fence == "") {
-    if (!comment && match($0, /^[ \t]*(```+|~~~+)/)) {
+    # A backtick fence with another backtick on its line is inline code, not a fence.
+    if (!comment && match($0, /^[ \t]*(```+|~~~+)/) &&
+        ($0 ~ /^[ \t]*~/ || index(substr($0, RLENGTH + 1), "`") == 0)) {
       fence = substr($0, 1, RLENGTH)
       sub(/^[ \t]*/, "", fence)
       is_fence = 1
+      opens_fence = 1
     }
   } else {
     stripped = $0
@@ -111,6 +134,10 @@ mode == "escape" {
     }
 
     is_fence = 1
+  }
+
+  if (is_fence || $0 ~ /^[ \t]*$/) {
+    unpaired = 0
   }
 
   line = is_fence ? $0 : safe($0)
@@ -146,37 +173,52 @@ mode == "escape" {
   }
 
   if (state == "paragraph") {
-    ends = 0
+    # A fence that is already open belongs to the paragraph, whatever its lines look like.
+    inside = is_fence && !opens_fence
+    blank_line = !is_fence && line ~ /^[ \t]*$/
+    ends = !is_fence && level
 
-    if (!is_fence) {
-      if (level) {
-        ends = 1
-      } else if (line ~ /^[ \t]*$/) {
-        # After "...:" the list or code block that follows belongs to the paragraph.
-        if (expects_block) {
-          emit("")
-          next
-        }
+    if (blank_line) {
+      # A list item may hold more paragraphs; after "...:" comes a list or a code block.
+      if (!after_blank && last ~ /:[ \t]*$/) {
+        block = 1
+      }
 
+      after_blank = 1
+
+      if (item || block) {
+        emit("")
+        next
+      }
+
+      ends = 1
+    } else if (!inside && !ends) {
+      if (item && is_item(line) && indent_of(line) <= item_indent) {
         ends = 1
-      } else if (item && is_item(line) && indent_of(line) <= item_indent) {
+      } else if (after_blank && item && indent_of(line) <= item_indent) {
+        ends = 1
+      } else if (after_blank && !item && started && !is_item(line) && !indent_of(line) && !opens_fence) {
+        # Past its first block, only lists, code and indented text continue the paragraph.
         ends = 1
       }
     }
 
     if (!ends) {
-      expects_block = 0
+      if (!item && (is_item(line) || (is_fence && block))) {
+        block = 1
+        started = 1
+      } else if (after_blank) {
+        started = 1
+      }
 
       # A continuation line of a list item loses the indentation that the item gave it.
-      if (item && !is_item(line)) {
-        strip = item_indent + 2
-
-        while (strip-- > 0) {
-          sub(/^ /, "", line)
-        }
+      if (item && indent_of(line) > item_indent) {
+        line = dedent(line, item_indent + 2)
       }
 
       emit(line)
+      last = line
+      after_blank = 0
       next
     }
 
@@ -188,7 +230,10 @@ mode == "escape" {
     item = is_item(line)
     item_indent = indent_of(line)
     state = "paragraph"
-    expects_block = (rest == "" || rest ~ /:$/)
+    block = (rest == "")
+    started = 0
+    after_blank = 0
+    last = rest
     blank = printed
     emit(rest)
   }

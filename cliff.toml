@@ -8,6 +8,7 @@ body = """
 {% set others = commits | filter(attribute="breaking", value=false) %}\
 {% if breaking | length > 0 %}
 ## ⚠️ Breaking changes
+@breaking
 {% for c in breaking %}
 - {% if c.scope %}**{{ c.scope }}:** {% endif %}{{ c.message | split(pat="\n") | first | upper_first }}\
 {% endfor %}
@@ -27,7 +28,6 @@ conventional_commits = true
 # Unconventional and omitted commits are kept, so that the notes can say how many there were.
 filter_unconventional = false
 protect_breaking_commits = true
-tag_pattern = "v[0-9].*"
 sort_commits = "oldest"
 commit_parsers = [
   { message = "^feat[(!:]", group = "<!-- 1 -->✨ Features" },
