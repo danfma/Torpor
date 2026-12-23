@@ -74,6 +74,7 @@ public sealed class ManyToManyHierarchyGeneratorTests
             run,
             $"A many-to-many collection of 'Sample.{target}', a type of a hierarchy,"
         );
+
         await Assert.That(Emitted(run, "InvoiceMapping.g.cs")).IsFalse();
         await Assert.That(Emitted(run, "PaymentMapping.g.cs")).IsTrue();
     }

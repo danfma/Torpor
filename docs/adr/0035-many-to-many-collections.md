@@ -877,7 +877,32 @@ runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
 join SQL AST, the `ISqlDialect` overloads and the join metadata).
 
 Schema validation does not look at join tables until Slice 4: `ValidateSchemaAsync` reports nothing
-about a join table that is missing or has other columns.
+about a join table that is missing or has other columns, so its success says nothing about one. The
+derived schema model (ADR-0040 slice 1) does not describe join tables either: `ExpectedTables()`
+holds the entity and element tables only, with no table, key, foreign key or index for a
+many-to-many. It neither fails on a mapped one nor invents a table. A schema creation script derived
+from that model (ADR-0040 slice 2) has to add the join table (its slice 3) or refuse the mapping,
+or it leaves the table out without saying so.
+
+### Limits of Slice 1 with table-per-hierarchy (ADR-0034)
+
+A many-to-many with a type of a hierarchy on either side is refused. The generator reports
+`TORP0166` and a hand-built catalog fails to compile with `InvalidOperationException`
+(`ManyToManyHierarchyLimit`):
+
+| Shape | Behaviour |
+|---|---|
+| Declared on a hierarchy root, its field on the root or on a CLR base of it | `TORP0166` |
+| Declared on a `SubclassMapping` | Does not compile: it has no `ManyToMany`, and a hand-registered subclass has no associations |
+| Target is a hierarchy root or one of its subtypes, owning or `.Inverse` | `TORP0166` (not `TORP0177` for the inverse) |
+
+**ADR-0034 Slice 5** (associations in hierarchies) lifts these limits, on top of this ADR's Slices 2
+and 3 for loading and writing. Its text does not name many-to-many yet.
+
+A flat entity whose collection field is declared on an abstract CLR base is not in a hierarchy and
+gets no diagnostic of its own: `ManyToMany` has no `DeclaredOn`, the field is not found on the
+mapped type, and startup verification refuses the mapping (`MappingMismatchException`), as for any
+field named without `DeclaredOn`.
 
 Until Slices 2 and 3 land, a mapped many-to-many collection is checked and described, and a session
 refuses whatever would have to load or write its join table with `NotSupportedException`:
