@@ -82,8 +82,10 @@ if (args is ["schema"])
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
 - What it cannot say it refuses, with one `InvalidOperationException` that lists every problem.
-- Class hierarchies are refused for now. Join tables are not in the script, because Torpor does not
-  map a many-to-many collection yet.
+- Class hierarchies are refused for now.
+- The join table of a many-to-many collection is not in the script yet, and nothing reports it: write
+  that table in your migration. Torpor does not load or write it yet either
+  ([ADR-0035](../adr/0035-many-to-many-collections.md)).
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
   like a built-in type (`date`, `circle`, `money`), or a type or table whose name starts with `pg_`.
   Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_`, or is

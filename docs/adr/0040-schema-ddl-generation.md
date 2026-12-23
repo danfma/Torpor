@@ -445,6 +445,9 @@ if (args is ["schema"])
      report `ColumnAllowsNull`.
    - Without join tables, the `23503` case the guide gives is a delete of a row that another row
      references. Decision 3's join rows are slice 3.
+   - Since #179 a mapping can declare a many-to-many collection. Its join table is in neither the
+     expected tables nor the script, and the script does not refuse it: the guide says so. ADR-0035
+     slice 4 adds it. *Decided by the implementation, not confirmed.*
    - The recipes were run on 2026-12-23 against PostgreSQL 18.7, from the text of the guide: Flyway
      Community 13.15.0, `dbup-postgresql` 7.0.1 on .NET SDK 11.0.100, and Atlas 1.4.8 without a
      login. None is a dependency of the repository, so CI does not run them.
