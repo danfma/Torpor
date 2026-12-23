@@ -156,6 +156,38 @@ public sealed class ChoreQueryTests
         await Assert.That(existing).IsEqualTo(written);
     }
 
+    [Test]
+    public async Task ASequenceThatCanBeReadOnceFillsEveryTestThatTakesIt()
+    {
+        var generated = await ChoreScenario.Sent(board =>
+            board.Chores.OutsideTwice(OnlyOnce(First, Second))
+        );
+
+        var written = await ChoreScenario.Sent(board =>
+            board
+                .Session.Query<Chore>()
+                .Where(
+                    Restrictions.And(
+                        Restrictions.Not(ChoreColumns.Code.In(First, Second)),
+                        Restrictions.Not(ChoreColumns.Code.In(First, Second))
+                    )
+                )
+                .ListAsync()
+        );
+
+        await Assert.That(generated).IsEqualTo(written);
+    }
+
+    private static IEnumerable<ChoreCode> OnlyOnce(params ChoreCode[] codes)
+    {
+        var pending = new Queue<ChoreCode>(codes);
+
+        return Enumerable
+            .Range(0, codes.Length)
+            .TakeWhile(_ => pending.Count > 0)
+            .Select(_ => pending.Dequeue());
+    }
+
     /// <summary><c>In</c> reads a null array as an empty one, so the method refuses it first.</summary>
     [Test]
     public async Task ANullArrayOrCollectionIsRefusedAndNothingIsSent()
@@ -174,6 +206,11 @@ public sealed class ChoreQueryTests
 
         await Assert
             .That(async () => await chores.AmongList(null!))
+            .Throws<ArgumentNullException>()
+            .WithParameterName("codes");
+
+        await Assert
+            .That(async () => await chores.OutsideImmutable(default))
             .Throws<ArgumentNullException>()
             .WithParameterName("codes");
 

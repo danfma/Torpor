@@ -94,7 +94,7 @@ TORP0090 | Torpor.Context | Error | The query reads no repository of the context
 TORP0091 | Torpor.Context | Error | The query names neither its range variable nor a parameter
 TORP0092 | Torpor.Context | Error | The query uses a construct [Query] does not support
 TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used
-TORP0097 | Torpor.Context | Info | The partial method is not read as a signature query
+TORP0097 | Torpor.Context | Info | The partial method is not written as a repository query
 TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes
 TORP0099 | Torpor.Context | Error | The repository part cannot be generated
 TORP0100 | Torpor.Context | Error | The member cannot replace a public instance generated member

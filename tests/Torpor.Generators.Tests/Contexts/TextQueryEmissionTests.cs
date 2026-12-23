@@ -9,7 +9,7 @@ public sealed class TextQueryEmissionTests
     private const string Restrictions = "global::Torpor.Sessions.Queries.Criteria.Restrictions";
 
     private const string ToArray =
-        "Id.In(global::System.Linq.Enumerable.ToArray<global::System.Guid>(@ids))";
+        "global::System.Linq.Enumerable.ToArray<global::System.Guid>(@ids)";
 
     [Test]
     [Arguments("o.Priority == priority", "Priority.Eq(@priority)")]
@@ -73,15 +73,29 @@ public sealed class TextQueryEmissionTests
     }
 
     [Test]
-    [Arguments("System.Guid[] ids", "Id.In(@ids)")]
+    public async Task ContainsIsInAndAnArrayIsPassedAsItIs()
+    {
+        await Assert
+            .That(WhereOf("ids.Contains(o.Id)", "System.Guid[] ids"))
+            .IsEqualTo($".Where({Orders}.Id.In(@ids))");
+    }
+
+    /// <summary>A collection is read once, however many tests take it: it may give its elements only once.</summary>
+    [Test]
     [Arguments("List<System.Guid> ids", ToArray)]
     [Arguments("IReadOnlyCollection<System.Guid> ids", ToArray)]
     [Arguments("IEnumerable<System.Guid> ids", ToArray)]
-    public async Task ContainsIsInOfTheCollectionsElementsAsAnArray(string parameter, string call)
+    [Arguments("System.ArraySegment<System.Guid> ids", "[.. @ids]")]
+    public async Task ACollectionThatIsNoArrayIsReadOnceIntoALocal(string parameter, string read)
     {
-        await Assert
-            .That(WhereOf("ids.Contains(o.Id)", parameter))
-            .IsEqualTo($".Where({Orders}.{call})");
+        var implementation = Implementation(
+            "from o in Orders where ids.Contains(o.Id) || !ids.Contains(o.Id) select o",
+            $"public partial ValueTask<IList<Order>> Find({parameter});"
+        );
+
+        await Assert.That(implementation).Contains($"global::System.Guid[] __ids = {read};");
+        await Assert.That(implementation.Split(read).Length).IsEqualTo(2);
+        await Assert.That(implementation.Split("Id.In(__ids)").Length).IsEqualTo(3);
     }
 
     /// <summary>A null array is an empty span to <c>In</c>, so <c>!Contains</c> would read every row.</summary>
@@ -133,7 +147,7 @@ public sealed class TextQueryEmissionTests
             "public partial ValueTask<IList<Order>> Find(System.ArraySegment<System.Guid> ids);"
         );
 
-        await Assert.That(implementation).Contains("Id.In([.. @ids])");
+        await Assert.That(implementation).Contains("__ids = [.. @ids];");
         await Assert.That(implementation).DoesNotContain("ThrowIfNull");
     }
 

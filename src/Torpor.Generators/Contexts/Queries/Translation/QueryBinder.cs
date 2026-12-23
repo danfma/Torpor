@@ -83,7 +83,7 @@ internal sealed class QueryBinder(
 
         return new CriteriaQuery(
             method.Return.Shape,
-            new CriteriaClauses(filters, orderings, FetchRules.Of(method), binding.Guarded)
+            new CriteriaClauses(filters, orderings, FetchRules.Of(method), binding.Contained)
         );
     }
 
