@@ -50,7 +50,7 @@ public sealed class ProjectionAllocationTests
     {
         var bytes = Query(0) - HandWritten(0);
 
-        await Assert.That(bytes).IsEqualTo(2_612L).Within(64L);
+        await Assert.That(bytes).IsEqualTo(2_480L).Within(64L);
     }
 
     [Test]
@@ -61,6 +61,22 @@ public sealed class ProjectionAllocationTests
 
         await Assert.That(written).IsGreaterThan(0);
         await Assert.That(torpor - written).IsLessThan(1.0);
+    }
+
+    /// <summary>What a generated <c>[Query]</c> with a <c>select</c> calls on every execution.</summary>
+    [Test]
+    public async Task AColumnProjectedAgainAllocatesNothing()
+    {
+        var value = Smallest(static () =>
+            _sink += Projections.Property(OrderColumns.TotalAmount).OrNull() is null ? 0 : 1
+        );
+
+        var reference = Smallest(static () =>
+            _sink += Projections.Property(OrderColumns.Number).OrNull() is null ? 0 : 1
+        );
+
+        await Assert.That(value).IsEqualTo(0L);
+        await Assert.That(reference).IsEqualTo(0L);
     }
 
     private static DataTable Rows(int count)

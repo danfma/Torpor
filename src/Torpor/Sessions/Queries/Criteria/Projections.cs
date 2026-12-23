@@ -21,15 +21,7 @@ public static class Projections
     {
         ArgumentNullException.ThrowIfNull(column);
 
-        return new(
-            column.Shape,
-            column.Ordinal,
-            column.MemberName,
-            column.Read,
-            allowsNull: false,
-            isDistinct: false,
-            underlying: null
-        );
+        return column.Projected;
     }
 
     /// <summary>

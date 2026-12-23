@@ -18,6 +18,16 @@ public static class NullableValueProjections
     {
         ArgumentNullException.ThrowIfNull(projection);
 
+        return (Projection<TEntity, TValue?>)(projection.NullableForm ??= NullableOf(projection));
+    }
+
+    // Apart from OrNull, whose every call would otherwise allocate what the lambda captures.
+    private static Projection<TEntity, TValue?> NullableOf<TEntity, TValue>(
+        Projection<TEntity, TValue> projection
+    )
+        where TEntity : class
+        where TValue : struct
+    {
         var read = projection.Read;
 
         return new(

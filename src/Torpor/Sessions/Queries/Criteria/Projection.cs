@@ -53,6 +53,12 @@ public sealed class Projection<TEntity, TValue>
 
     internal bool IsDistinct { get; }
 
+    /// <summary>
+    /// Gets or sets what <c>OrNull</c> made of this projection, kept so that asking again allocates
+    /// nothing. It is a <see cref="Projection{TEntity, TValue}"/> of the nullable value.
+    /// </summary>
+    internal object? NullableForm { get; set; }
+
     internal Projection<TEntity, TValue> AsDistinct() =>
         new(Shape, Ordinal, MemberName, Read, AllowsNull, isDistinct: true, Underlying);
 }

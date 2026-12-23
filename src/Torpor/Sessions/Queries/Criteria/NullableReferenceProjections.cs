@@ -18,14 +18,16 @@ public static class NullableReferenceProjections
     {
         ArgumentNullException.ThrowIfNull(projection);
 
-        return new(
-            projection.Shape,
-            projection.Ordinal,
-            projection.MemberName,
-            projection.Read,
-            allowsNull: true,
-            projection.IsDistinct,
-            projection.Underlying
+        return (Projection<TEntity, TValue?>)(
+            projection.NullableForm ??= new Projection<TEntity, TValue?>(
+                projection.Shape,
+                projection.Ordinal,
+                projection.MemberName,
+                projection.Read,
+                allowsNull: true,
+                projection.IsDistinct,
+                projection.Underlying
+            )
         );
     }
 }
