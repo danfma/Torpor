@@ -13,8 +13,8 @@ namespace Torpor.Sql;
 /// <b>Binary contract with generated code.</b> Generated projection code compiled into user
 /// assemblies calls <see cref="IsNone"/>, <see cref="TryGet{TMember}"/> and
 /// <see cref="EnsureMember{TMember}"/>; <see cref="None"/> has no generated caller. Before 1.0 any
-/// release may break them, recorded as <c>feat!:</c> or <c>refactor!:</c>, and user assemblies are rebuilt; from 1.0 they change only
-/// additively.
+/// release may break them, recorded as <c>feat!:</c> or <c>refactor!:</c>, and user assemblies are
+/// rebuilt; from 1.0 they change only additively.
 /// </remarks>
 public readonly struct ProjectionColumnReaders
 {

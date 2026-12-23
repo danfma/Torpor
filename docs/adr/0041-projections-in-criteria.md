@@ -134,8 +134,8 @@ public interface IProjectedCriteria<TRow>
 - The type also answers `IsNone` (native SQL). `Validate` calls `EnsureMember<TMember>(member)` to
   refuse a member whose column has another type, and to skip a member without a column. Generated
   code uses `IsNone` to choose the text of the NULL error (Decision 3).
-- **Amended** (the owner, 2026-12-23): `Has(member)`, whether a column fills the member, is internal.
-  Only the runtime asks it.
+- **Amended** (the owner, 2026-12-23): `Has(member)`, whether a column fills the member, is
+  internal. Only the runtime asks it.
 - The contract becomes `Validate(ValueConversions, ProjectionColumnReaders)` and
   `Read(reader, columns, readers, conversions)`. Generated code asks
   `readers.TryGet<TMember>(member, out var read)` and reads by type only when `IsNone`.
@@ -387,7 +387,8 @@ the owner**, except those listed here; each takes the narrower public API.
 
 **Confirmed as public by the owner, 2026-12-23:** `NullableReferenceProjections`,
 `NullableValueProjections` (with `OrNull`), `ProjectionColumnReaders.EnsureMember<TMember>` and
-`ProjectionShape.NullInProjectedMember`.
+`ProjectionShape.NullInProjectedMember`. The owner also made
+`ProjectionColumnReaders.Has` internal (Decision 2, amended).
 
 **Slice 1**
 
