@@ -5,10 +5,8 @@ namespace Torpor.Sql.Enums;
 /// Decision 9). Torpor runs none of them: the application's migrations do. The set of statements
 /// belongs to Torpor: the constructor is internal.
 /// </summary>
-public abstract record EnumDdlStatement
+public abstract record EnumDdlStatement : DdlStatement
 {
-    internal EnumDdlStatement(string sql) => Sql = sql;
-
-    /// <summary>Gets the statement, written by the dialect.</summary>
-    public string Sql { get; }
+    internal EnumDdlStatement(string sql)
+        : base(sql) { }
 }

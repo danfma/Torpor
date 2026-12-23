@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Sql.Dialects;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Enums;
@@ -11,12 +12,39 @@ namespace Torpor.Sql.Enums;
 /// </summary>
 internal sealed class EnumDdlPlan(ISqlDialect dialect)
 {
+    private readonly SqlRenderer _renderer = new(dialect, PlaceholderStyle.Positional);
     private readonly Dictionary<DatabaseTypeName, CreateEnumTypeDdl> _types = [];
     private readonly Dictionary<(TableName, string), AddEnumConstraintDdl> _constraints = [];
+    private readonly List<string> _conflicts = [];
+
+    /// <summary>Gets the native types two mappings declare differently and the constraints likewise, one message each.</summary>
+    public IReadOnlyList<string> Conflicts => _conflicts;
+
+    /// <summary>
+    /// Gets the native types, by schema (none first) and name, both ordinal. Of a type declared in
+    /// two ways this is the first: read <see cref="Conflicts"/> before writing it.
+    /// </summary>
+    public IEnumerable<CreateEnumTypeDdl> Types =>
+        _types
+            .Values.OrderBy(type => type.Type.Schema ?? "", StringComparer.Ordinal)
+            .ThenBy(type => type.Type.Name, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Gets the check constraints, by table schema, table and name, all ordinal. As for
+    /// <see cref="Types"/>, read <see cref="Conflicts"/> before writing them.
+    /// </summary>
+    public IEnumerable<AddEnumConstraintDdl> Constraints =>
+        _constraints
+            .Values.OrderBy(constraint => constraint.Table.Schema ?? "", StringComparer.Ordinal)
+            .ThenBy(constraint => constraint.Table.Name, StringComparer.Ordinal)
+            .ThenBy(constraint => constraint.ConstraintName, StringComparer.Ordinal);
 
     public void AddType(DatabaseTypeName type, IReadOnlyList<string> labels)
     {
-        var ddl = new CreateEnumTypeDdl(type, Render(CreateEnumTypeStatement.Of(type, labels)));
+        var ddl = new CreateEnumTypeDdl(
+            type,
+            _renderer.Render(CreateEnumTypeStatement.Of(type, labels))
+        );
 
         AddOnce(_types, type, ddl, $"native enum type '{type}'");
     }
@@ -26,35 +54,16 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
         var ddl = new AddEnumConstraintDdl(
             table,
             name,
-            Render(AddEnumCheckConstraintStatement.Of(table, name, check))
+            _renderer.Render(AddEnumCheckConstraintStatement.Of(table, name, check))
         );
 
         AddOnce(_constraints, (table, name), ddl, $"constraint '{name}' of table '{table}'");
     }
 
     /// <summary>The statements: the native types first, then the constraints, each in a stable order.</summary>
-    public IReadOnlyList<EnumDdlStatement> Statements() =>
-        [
-            .. _types
-                .Values.OrderBy(type => type.Type.ToString(), StringComparer.Ordinal)
-                .Cast<EnumDdlStatement>(),
-            .. _constraints
-                .Values.OrderBy(constraint => constraint.Table.Schema ?? "", StringComparer.Ordinal)
-                .ThenBy(constraint => constraint.Table.Name, StringComparer.Ordinal)
-                .ThenBy(constraint => constraint.ConstraintName, StringComparer.Ordinal)
-                .Cast<EnumDdlStatement>(),
-        ];
+    public IReadOnlyList<EnumDdlStatement> Statements() => [.. Types, .. Constraints];
 
-    private string Render(SqlStatement statement)
-    {
-        var writer = new SqlTextWriter(dialect, PlaceholderStyle.Positional);
-
-        statement.Accept(writer);
-
-        return writer.ToString();
-    }
-
-    private static void AddOnce<TKey, TStatement>(
+    private void AddOnce<TKey, TStatement>(
         Dictionary<TKey, TStatement> statements,
         TKey key,
         TStatement statement,
@@ -65,7 +74,7 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
     {
         if (!statements.TryAdd(key, statement) && statements[key].Sql != statement.Sql)
         {
-            throw new InvalidOperationException(
+            _conflicts.Add(
                 $"Two mappings declare the {description} differently: '{statements[key].Sql}' and '{statement.Sql}'."
             );
         }

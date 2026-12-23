@@ -2,8 +2,8 @@
 
 **Torpor runs no DDL.** It creates no table, column, index, enum type or constraint, and never
 alters one. The schema belongs to the application and its migration tool. Torpor gives you the
-text of what it can derive (the enum types and constraints) and a check that the database matches
-the mappings.
+text of what it can derive (a [create script](#a-create-script-for-an-empty-schema), and the enum
+types and constraints on their own) and a check that the database matches the mappings.
 
 ## What a mapping expects of a table
 
@@ -60,12 +60,51 @@ same statements in your migrations.
 Foreign keys are optional to Torpor: the flush orders its writes by the mappings' references, with
 or without them.
 
+## A create script for an empty schema
+
+`factory.GenerateSchemaCreationScript()`, NHibernate's name, returns the script that creates what
+the mappings need in an empty schema
+([ADR-0040](../adr/0040-schema-ddl-generation.md)): schemas, native enum types, tables with their
+primary keys, enum check constraints, foreign keys and the indexes of collection keys. It opens no
+connection, and Torpor runs none of it. `ToString()` is the whole text, the same on every run and
+machine; `Statements` lists it statement by statement.
+
+```csharp
+if (args is ["schema"])
+{
+    Console.Write(factory.GenerateSchemaCreationScript());
+    return;
+}
+```
+
+- It says only what the mappings say: `text` and `numeric` without a limit, no unique constraint,
+  default or query index. Add those to your copy.
+- It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
+  change an existing schema.
+- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
+  class hierarchy is refused for now, and so is a many-to-many collection, whose join table is not
+  created yet.
+- A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
+  like a built-in type (`date`, `circle`, `money`, and `serial`, which would become an integer column), or a type or table whose name starts with `pg_`.
+  Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_`, or is
+  `information_schema`, is refused too.
+- Two entities that share a table and do not map the same columns still get one table. A required
+  column that only one of them maps is `NOT NULL`, so an insert through the other fails with `23502`
+  until you give the column a default. Validation does not report it.
+- It creates the native enum types that the mappings register, and no other type. One column of an
+  extension type or a domain refuses the whole script. Generate it from a factory without that
+  mapping and the mappings that reference it, and write their tables by hand.
+- With a schema per tenant the names are unqualified: set `search_path` before running it.
+- A table mapped without a schema and one of the same name mapped in `public` are taken as two
+  tables, though a default `search_path` makes them one. Name the schema the same way everywhere.
+
 ## Enum types and check constraints
 
 For every enum column the mappings know the accepted values, so Torpor can write the DDL that keeps
 the column to them ([ADR-0021](../adr/0021-enum-mappings.md), Decision 9). It never runs it.
 
-- `factory.EnumDdl()` returns the statements for the factory's dialect.
+- `factory.EnumDdl()` returns the statements for the factory's dialect. The types come first, those
+  without a schema before the others, then by schema and name; the check constraints follow.
 - `EnumDdlScript.For(catalog.EnumColumns, dialect)` returns the same without a factory, and without
   a database: register the mappings into a `MappingCatalog` and pass its `EnumColumns`.
 
