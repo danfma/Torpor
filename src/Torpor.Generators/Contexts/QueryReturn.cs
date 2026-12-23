@@ -33,6 +33,13 @@ internal sealed record QueryReturn(
             ? ReturnShape.Unsupported
             : Shape;
 
+    /// <summary>
+    /// The shape after a <c>select</c>, where <c>long</c> and <c>bool</c> are one value and neither
+    /// a count nor an exists test.
+    /// </summary>
+    public ReturnShape SelectedShape =>
+        Shape is ReturnShape.Count or ReturnShape.Exists ? ReturnShape.Single : Shape;
+
     /// <summary>Whether the return type is rows of one type (a list, zero or one, or exactly one).</summary>
     public bool IsRows =>
         Shape

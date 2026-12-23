@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Conversion;
 using Torpor.Sessions;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
@@ -813,6 +814,8 @@ public sealed class StatelessReadTenancyAndFailureTests
         public IUserTransactionSource Transactions => transactions;
 
         public bool StagesEntities => false;
+
+        public ValueConversions Conversions => throw new NotSupportedException();
 
         public void ThrowIfUnusable() { }
 

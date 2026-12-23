@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Conversion;

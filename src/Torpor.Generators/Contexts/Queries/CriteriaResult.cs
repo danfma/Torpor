@@ -31,7 +31,8 @@ internal static class CriteriaResult
         QueryTarget target,
         CriteriaClauses clauses,
         string name,
-        string modifiers
+        string modifiers,
+        ResultProjection projection
     )
     {
         var criteria =
@@ -39,7 +40,10 @@ internal static class CriteriaResult
             + string.Concat(clauses.Filters.Select(filter => $".Where({filter})"))
             + string.Concat(clauses.Orderings.Select(ordering => $".OrderBy({ordering})"))
             + string.Concat(clauses.Fetches.Select(fetch => $".Fetch(@{fetch})"))
-            + (clauses.Page is { } page ? $".Skip(@{page}.Skip).Take(@{page}.Take)" : "");
+            + (clauses.Page is { } page ? $".Skip(@{page}.Skip).Take(@{page}.Take)" : "")
+            // A second row is all it takes to refuse one value, so no more are read.
+            + (projection.ReadsOneFromAList ? ".Take(2)" : "")
+            + projection.Calls;
 
         var isAwaited = shape is ReturnShape.Single or ReturnShape.Exists;
 
@@ -50,7 +54,12 @@ internal static class CriteriaResult
             ?? "";
 
         var header = $"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature}";
-        var result = BodyOf(shape, criteria, token, name).ToList();
+
+        var result = (
+            projection.ReadsOneFromAList
+                ? TheOnlyRowOf(criteria, token, name, method.Parameters)
+                : BodyOf(shape, criteria, token, name)
+        ).ToList();
 
         if (clauses.Contained.Count == 0)
         {
@@ -127,8 +136,41 @@ internal static class CriteriaResult
             ? $"global::System.Linq.Enumerable.ToArray<{element.Type}>(@{parameter.Name})"
             : $"[.. @{parameter.Name}]";
 
-        code.Line($"{element.Type}[] {CollectionLocals.Of(parameter, parameters)} = {values};");
+        code.Line($"{element.Type}[] {QueryLocals.Of(parameter.Name, parameters)} = {values};");
     }
+
+    /// <summary>
+    /// The one row of a list of two at most, which fails as <c>UniqueResult</c> does on a second one; a NULL the
+    /// column cannot hold fails while the list is read.
+    /// </summary>
+    private static IEnumerable<string> TheOnlyRowOf(
+        string criteria,
+        string token,
+        string name,
+        IEnumerable<QueryParameter> parameters
+    )
+    {
+        var row = QueryLocals.OfTheRow([.. parameters]);
+
+        var noRow = GeneratedSyntax.Literal(NoRow(name));
+
+        var severalRows = GeneratedSyntax.Literal(
+            $"{name} found more than one row, and its return type promises exactly one."
+        );
+
+        return
+        [
+            $"(await {criteria}.ListAsync({token}).ConfigureAwait(false)) switch",
+            "{",
+            $"    [var {row}] => {row},",
+            $"    [] => throw new {GeneratedSyntax.InvalidOperationException}({noRow}),",
+            $"    _ => throw new global::Torpor.Sessions.Queries.NonUniqueResultException({severalRows}),",
+            "};",
+        ];
+    }
+
+    private static string NoRow(string name) =>
+        $"{name} found no row, and its return type promises exactly one.";
 
     private static IEnumerable<string> BodyOf(
         ReturnShape shape,
@@ -137,9 +179,7 @@ internal static class CriteriaResult
         string name
     )
     {
-        var noRow = GeneratedSyntax.Literal(
-            $"{name} found no row, and its return type promises exactly one."
-        );
+        var noRow = GeneratedSyntax.Literal(NoRow(name));
 
         return shape switch
         {

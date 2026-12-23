@@ -60,6 +60,8 @@ public sealed class ColumnReaderTests
             .IsEqualTo(new Unloaded<int>(carrier.Read(reader, carrier.Ordinal)));
 
         await Assert.That(consignment.Note).IsEqualTo("hello");
+        await Assert.That(consignment.Code).IsEqualTo(new ConsignmentCode("S-1"));
+        await Assert.That(consignment.Urgency).IsEqualTo(Urgency.High);
     }
 
     [Test]

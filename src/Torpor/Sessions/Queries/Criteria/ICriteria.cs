@@ -107,6 +107,35 @@ public interface ICriteria<TEntity>
     ICriteria<TEntity> SetReadOnly(bool readOnly);
 
     /// <summary>
+    /// Reads <paramref name="projection"/> of each matching row instead of the entity (ADR-0041),
+    /// NHibernate's <c>SetProjection</c>. It comes last: the result has only terminals, with this
+    /// criteria's filter, order and paging, and the discriminator and tenant predicates of an entity
+    /// query. Nothing is tracked, and <see cref="SetReadOnly"/> has no effect.
+    /// </summary>
+    /// <typeparam name="TRow">What one row is read as.</typeparam>
+    /// <param name="projection">A projection of a column of this entity, from <see cref="Projections"/>.</param>
+    /// <returns>A criteria of the projection.</returns>
+    /// <exception cref="System.InvalidOperationException">
+    /// The criteria has a lock mode or a <see cref="Fetch"/>, or the projection's column is not of
+    /// this entity as the session compiled it.
+    /// </exception>
+    IProjectedCriteria<TRow> SetProjection<TRow>(Projection<TEntity, TRow> projection);
+
+    /// <summary>
+    /// Reads the columns of <paramref name="projections"/> of each matching row, for
+    /// <see cref="IProjectionListCriteria.SetResultTransformer{TResult}"/> to read into a result;
+    /// see <see cref="SetProjection{TRow}(Projection{TEntity, TRow})"/> for what it keeps of the
+    /// criteria.
+    /// </summary>
+    /// <param name="projections">The columns, from <see cref="Projections.ProjectionList{TEntity}"/>.</param>
+    /// <returns>A criteria of the columns, without terminals.</returns>
+    /// <exception cref="System.InvalidOperationException">
+    /// The list is empty, the criteria has a lock mode or a <see cref="Fetch"/>, or a column is not
+    /// of this entity as the session compiled it.
+    /// </exception>
+    IProjectionListCriteria SetProjection(ProjectionList<TEntity> projections);
+
+    /// <summary>
     /// Returns matching entities in database row order: tracked by an <see cref="ISession"/>, or
     /// fresh untracked instances on an <see cref="IStatelessSession"/>.
     /// </summary>

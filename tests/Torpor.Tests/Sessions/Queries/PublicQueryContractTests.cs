@@ -95,18 +95,22 @@ public sealed class PublicQueryContractTests
         await Assert
             .That(SurfaceOf(typeof(IProjection<>)))
             .IsEqualTo(
-                "IProjection`1.static ProjectionShape Shape { get; } | "
-                    + "IProjection`1.static TResult Read(DbDataReader, ProjectionColumnMap, ValueConversions) | "
-                    + "IProjection`1.static Void Validate(ValueConversions)"
+                "IProjection`1.static Boolean UsesColumnReaders { get; } | "
+                    + "IProjection`1.static ProjectionShape Shape { get; } | "
+                    + "IProjection`1.static TResult Read(DbDataReader, ProjectionColumnMap, ProjectionColumnReaders, ValueConversions) | "
+                    + "IProjection`1.static Void Validate(ValueConversions, ProjectionColumnReaders)"
             );
+
         await Assert
             .That(SurfaceOf(typeof(ProjectionShape)))
             .IsEqualTo(
                 "ProjectionShape.Int32 MemberCount { get; } | "
                     + "ProjectionShape.InvalidOperationException NullInMember(Int32, String) | "
+                    + "ProjectionShape.InvalidOperationException NullInProjectedMember(Int32, String) | "
                     + "ProjectionShape.String ResultName { get; } | "
                     + "ProjectionShape.static ProjectionShape Create(String, ProjectionMember[])"
             );
+
         await Assert
             .That(SurfaceOf(typeof(ProjectionMember)))
             .IsEqualTo(
@@ -115,15 +119,27 @@ public sealed class PublicQueryContractTests
                     + "ProjectionMember.static ProjectionMember Needed(String, String[]) | "
                     + "ProjectionMember.static ProjectionMember Optional(String, String[])"
             );
+
         await Assert
             .That(SurfaceOf(typeof(ProjectionColumnMap)))
             .IsEqualTo(
                 "ProjectionColumnMap.Boolean Has(Int32) | "
                     + "ProjectionColumnMap.Int32 Item { get; }"
             );
+
+        await Assert
+            .That(SurfaceOf(typeof(ProjectionColumnReaders)))
+            .IsEqualTo(
+                "ProjectionColumnReaders.Boolean IsNone { get; } | "
+                    + "ProjectionColumnReaders.Boolean TryGet(Int32, Func`3&?) | "
+                    + "ProjectionColumnReaders.Void EnsureMember(Int32) | "
+                    + "ProjectionColumnReaders.static ProjectionColumnReaders None { get; }"
+            );
+
         await Assert
             .That(SurfaceOf(typeof(ResultTransformer<>)))
             .IsEqualTo("ResultTransformer`1.static ResultTransformer<TResult> Generated()");
+
         await Assert
             .That(SurfaceOf(typeof(Transformers)))
             .IsEqualTo("Transformers.static ResultTransformer<TResult> AliasToBean()");

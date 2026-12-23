@@ -12,6 +12,23 @@ internal sealed partial class ErrandBoard
 {
     internal sealed partial class ErrandRepository
     {
+        [Query("from e in Errands where ids.Contains(e.Id) orderby e.Code select e.Code")]
+        public partial ValueTask<IList<ErrandCode>> CodesOf(Guid[] ids);
+
+        [Query("from e in Errands where ids.Contains(e.Id) orderby e.Code select e.Runner")]
+        public partial ValueTask<IList<Guid?>> RunnersOf(Guid[] ids);
+
+        [Query("from e in Errands where e.Code == code select e.Id")]
+        public partial ValueTask<Guid> IdOf(ErrandCode code);
+
+        [Query("from e in Errands where e.Code == code select e.Runner")]
+        public partial ValueTask<Guid?> RunnerOf(ErrandCode code);
+
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) orderby e.Code select new ErrandCard(e.Code, e.Runner)"
+        )]
+        public partial ValueTask<IList<ErrandCard>> CardsOf(Guid[] ids);
+
         /// <summary>A signature query with a page: no order, so only a page of every row is stable.</summary>
         public partial ValueTask<IList<Errand>> RunBy(Guid runner, Page page);
 
@@ -20,6 +37,17 @@ internal sealed partial class ErrandBoard
             IReadOnlyList<ErrandCode> codes,
             Page page
         );
+
+        [Query("from e in Errands where codes.Contains(e.Code) orderby e.Code select e.Code")]
+        public partial ValueTask<IList<ErrandCode>> PageOfCodes(
+            IReadOnlyList<ErrandCode> codes,
+            Page page
+        );
+
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && coalesce(e.Runner, nobody) == nobody orderby e.Code select e.Code"
+        )]
+        public partial ValueTask<IList<ErrandCode>> CodesNotRun(Guid[] ids, Guid nobody);
 
         [Query("from e in Errands where e.Code == code select e")]
         public partial ValueTask<Errand?> Coded(ErrandCode code);

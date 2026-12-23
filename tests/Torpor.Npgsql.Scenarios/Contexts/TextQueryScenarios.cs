@@ -112,6 +112,54 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
     }
 
     [Test]
+    public async Task ASelectReadsTheColumnsItsCriteriaProjectionReads()
+    {
+        await using var scenario = NpgsqlScenario.Open(database);
+        var runner = Guid.NewGuid();
+        var run = ErrandCoded("a-run", runner);
+        var unassigned = ErrandCoded("b-unassigned");
+
+        await SaveErrandsAsync(scenario, run, unassigned);
+
+        await using var session = scenario.Factory.OpenSession();
+        var errands = new ErrandBoard(session).Errands;
+        var ids = new[] { run.Id, unassigned.Id };
+
+        var (codes, codesSql) = await SentAsync(scenario, () => errands.CodesOf(ids));
+
+        var (_, writtenSql) = await SentAsync(scenario, () =>
+            session
+                .Query<Errand>()
+                .Where(ErrandColumns.Id.In(ids))
+                .OrderBy(ErrandColumns.Code)
+                .SetProjection(Projections.Property(ErrandColumns.Code))
+                .ListAsync()
+        );
+
+        await Assert.That(codesSql).IsEqualTo(writtenSql);
+        await Assert.That(codes.SequenceEqual([run.Code, unassigned.Code])).IsTrue();
+
+        var runners = await errands.RunnersOf(ids);
+
+        await Assert.That(runners.SequenceEqual([runner, null])).IsTrue();
+        await Assert.That(await errands.IdOf(run.Code)).IsEqualTo(run.Id);
+        await Assert.That(await errands.RunnerOf(unassigned.Code)).IsNull();
+
+        await Assert
+            .That(async () => await errands.IdOf(ErrandCode.From("nobody")))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("IdOf found no row");
+
+        var (cards, cardsSql) = await SentAsync(scenario, () => errands.CardsOf(ids));
+
+        await Assert.That(cardsSql).Contains("SELECT \"code\", \"runner\" FROM \"errands\"");
+
+        await Assert
+            .That(cards.SequenceEqual([new(run.Code, runner), new(unassigned.Code, null)]))
+            .IsTrue();
+    }
+
+    [Test]
     public async Task AContainsQueryReadsThePageItsCriteriaRead()
     {
         await using var scenario = NpgsqlScenario.Open(database);
@@ -169,6 +217,28 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
         await Assert.That(allSql).IsEqualTo(writtenSql);
         await Assert.That(Listed(all)).IsEqualTo(Listed(run));
         await Assert.That((await board.RunBy(runner, Page.Of(1, 5))).Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ASelectIsPagedAndFilteredThroughAFunction()
+    {
+        await using var scenario = NpgsqlScenario.Open(database);
+        var assigned = ErrandCoded("select-a", Guid.NewGuid());
+        var first = ErrandCoded("select-b");
+        var second = ErrandCoded("select-c");
+
+        await SaveErrandsAsync(scenario, assigned, first, second);
+
+        await using var session = scenario.Factory.OpenSession();
+        var errands = new ErrandBoard(session).Errands;
+        var codes = new[] { assigned.Code, first.Code, second.Code };
+        var ids = new[] { assigned.Id, first.Id, second.Id };
+
+        var page = await errands.PageOfCodes(codes, Page.Of(1, 1));
+        var notRun = await errands.CodesNotRun(ids, Guid.NewGuid());
+
+        await Assert.That(page.SequenceEqual([first.Code])).IsTrue();
+        await Assert.That(notRun.SequenceEqual([first.Code, second.Code])).IsTrue();
     }
 
     [Test]

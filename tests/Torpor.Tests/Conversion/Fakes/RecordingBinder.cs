@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using Torpor.Sql;
@@ -17,10 +18,18 @@ internal sealed class RecordingBinder : IParameterBinder
 
     public IReadOnlyList<string> Calls => _calls;
 
+    /// <summary>Gets or sets whether binding a value throws.</summary>
+    public bool FailsBinding { get; set; }
+
     public ParameterSink Sink() => new(new InertParameters(), this);
 
     public void Add<T>(DbParameterCollection parameters, T value)
-        where T : notnull => _calls.Add($"Add<{typeof(T).Name}>({value})");
+        where T : notnull =>
+        _calls.Add(
+            FailsBinding
+                ? throw new InvalidOperationException("binding failed")
+                : $"Add<{typeof(T).Name}>({value})"
+        );
 
     public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull => _calls.Add($"AddNull<{typeof(T).Name}>");

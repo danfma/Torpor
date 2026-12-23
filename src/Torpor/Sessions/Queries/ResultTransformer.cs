@@ -1,12 +1,16 @@
 using System.ComponentModel;
+using Torpor.Conversion;
 
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
-/// How the rows of a native query become <typeparamref name="TResult"/>, NHibernate's
+/// How the rows of a native query, or of a criteria that reads columns, become
+/// <typeparamref name="TResult"/>, NHibernate's
 /// <c>IResultTransformer</c> (ADR-0006, Decision 7): what
 /// <see cref="Transformers.AliasToBean{TResult}"/> returns and
-/// <see cref="ISQLQuery.SetResultTransformer{TResult}"/> takes. Only Torpor derives from it.
+/// <see cref="ISQLQuery.SetResultTransformer{TResult}"/> and
+/// <see cref="Criteria.IProjectionListCriteria.SetResultTransformer{TResult}"/> take. Only Torpor
+/// derives from it.
 /// </summary>
 /// <remarks>
 /// A transformer is stateless and thread-safe: it holds no factory, column map or reader. Keep one
@@ -45,4 +49,17 @@ public abstract class ResultTransformer<TResult>
     /// <param name="commandText">The command's text, the key of its column map.</param>
     /// <returns>A new reader, for that execution only.</returns>
     internal abstract RowReader<TResult> CreateReader(CompiledCatalog catalog, string commandText);
+
+    /// <summary>
+    /// Creates the rows of a criteria's list of columns, checking their names and types against the
+    /// result, before any I/O (ADR-0041, Decision 2).
+    /// </summary>
+    /// <param name="conversions">The value conversions of the session's factory.</param>
+    /// <param name="columns">The selected columns, in select order.</param>
+    /// <returns>The reader of each row.</returns>
+    /// <exception cref="System.InvalidOperationException">The columns do not fit the result.</exception>
+    internal abstract IRowSource<TResult> CreateProjected(
+        ValueConversions conversions,
+        ProjectedColumn[] columns
+    );
 }

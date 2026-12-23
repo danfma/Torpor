@@ -11,11 +11,12 @@ internal readonly struct ShapelessProjection : IProjection<NumberOnly>
 {
     public static ProjectionShape Shape => throw new NotSupportedException("No shape.");
 
-    public static void Validate(ValueConversions conversions) { }
+    public static void Validate(ValueConversions conversions, ProjectionColumnReaders readers) { }
 
     public static NumberOnly Read(
         DbDataReader reader,
         ProjectionColumnMap columns,
+        ProjectionColumnReaders readers,
         ValueConversions conversions
     ) => throw new NotSupportedException("No shape.");
 }

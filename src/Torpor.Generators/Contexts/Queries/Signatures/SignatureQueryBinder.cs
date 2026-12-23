@@ -38,8 +38,8 @@ internal sealed class SignatureQueryBinder
             .Prepend(EntityResultRules.RefusalOf(method, _selection, _entity))
             .Prepend(_declaration.RefusalOf(method))
             .OfType<PipelineDiagnostic>()
-            .Concat(FetchRules.RefusalsOf(method, _entity))
-            .Concat(PageRules.RefusalsOf(method, _entity))
+            .Concat(FetchRules.RefusalsOf(method, _entity, RowsRead.Entities))
+            .Concat(PageRules.RefusalsOf(method, _entity, RowsRead.Entities))
             .ToList();
 
         if (refusals.Count > 0)

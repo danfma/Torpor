@@ -8,7 +8,7 @@ namespace Torpor.Generators.Tests.Contexts;
 public sealed class TextQueryRefusalTests
 {
     private const string Supported =
-        "; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member or a function with a parameter, an enum constant or a literal of its own type, '== null' and '!= null', &&, ||, ! and parentheses, values.Contains(o.Member), ToLower, ToUpper, StartsWith, EndsWith, Contains and ?? on a string member, and the functions lower, upper, trim, length, coalesce, starts_with, like and those [SqlFunction] declares; use [Sql] for anything else";
+        "; [Query] supports 'from', 'where', 'orderby' and 'select' (the range variable, a member or 'new' of members), comparisons (==, !=, <, <=, >, >=) of a member or a function with a parameter, an enum constant or a literal of its own type, '== null' and '!= null', &&, ||, ! and parentheses, values.Contains(o.Member), ToLower, ToUpper, StartsWith, EndsWith, Contains and ?? on a string member, and the functions lower, upper, trim, length, coalesce, starts_with, like and those [SqlFunction] declares; use [Sql] for anything else";
 
     private const string Rows = "public partial ValueTask<IList<Order>> Find";
 
@@ -44,9 +44,9 @@ public sealed class TextQueryRefusalTests
         "'into' is not supported yet; end the query at 'select o'"
     )]
     [Arguments(
-        "from o in Orders select o.Priority",
-        "o.Priority",
-        "the projection 'o.Priority' is not supported yet; write 'select o'"
+        "from o in Orders select o.Priority + 1",
+        "o.Priority + 1",
+        "the projection 'o.Priority + 1' is not supported yet; write 'select o', 'select o.Member' or 'select new T(...)' of members"
     )]
     [Arguments(
         "from Order o in Orders select o",

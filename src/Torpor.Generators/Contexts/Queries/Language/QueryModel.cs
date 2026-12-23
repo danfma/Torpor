@@ -10,11 +10,13 @@ namespace Torpor.Generators.Contexts.Queries.Language;
 /// <param name="Source">What the variable ranges over, as written.</param>
 /// <param name="Filters">The condition of each <c>where</c> clause, in order.</param>
 /// <param name="Orderings">The keys of the <c>orderby</c> clause, in order.</param>
+/// <param name="Selection">What <c>select</c> takes; null for the range variable.</param>
 internal sealed record QueryModel(
     QueryName Variable,
     QueryName Source,
     EquatableArray<QueryCondition> Filters,
-    EquatableArray<QueryOrdering> Orderings
+    EquatableArray<QueryOrdering> Orderings,
+    QuerySelection? Selection
 );
 
 /// <summary>A run of the query's text, which its positions are counted in.</summary>

@@ -4,6 +4,7 @@ using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Conversion;
 using Torpor.Diagnostics;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
@@ -79,6 +80,8 @@ internal sealed class StatelessSession
     IUserTransactionSource IQueryOrigin.Transactions => this;
 
     bool IQueryOrigin.StagesEntities => false;
+
+    ValueConversions IQueryOrigin.Conversions => _catalog.Conversions;
 
     private StatelessReaders Readers =>
         _readers ??= new StatelessReaders(_catalog, TenantIdentifier);

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted and implemented (2026-12-08).
 - **Date:** 2026-12-08
+- **Amended by [ADR-0041](0041-projections-in-criteria.md) (2026-12-23):** the projection contract takes the column readers of a criteria projection.
 - **Scope:** native SQL DTO projections (`SetResultTransformer(Transformers.AliasToBean<T>())`),
   Phase 6 of `plans/query-apis-sql-and-ast.md`.
 - **Builds on:** [ADR-0006](0006-query-runtime-contract.md), Decision 7 (projections), Decision 8

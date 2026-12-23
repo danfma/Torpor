@@ -96,6 +96,20 @@ public sealed class DistinctSyntaxTests
             .Throws<ArgumentException>();
     }
 
+    [Test]
+    public async Task ADistinctSelectRefusesANullColumnOrANullSortKey()
+    {
+        var columns = new[] { ColumnReference.Named("a") };
+
+        await Assert
+            .That(() => DistinctSelectStatement.From(Orders, [null!], null))
+            .Throws<ArgumentException>();
+
+        await Assert
+            .That(() => DistinctSelectStatement.From(Orders, columns, null, [null!], null, null))
+            .Throws<ArgumentNullException>();
+    }
+
     private static DistinctCountStatement Counted(
         ColumnReference[] columns,
         SqlOrder[] order,

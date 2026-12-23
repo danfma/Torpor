@@ -12,11 +12,15 @@ namespace Torpor.Generators.Contexts.Queries;
 internal static class FetchRules
 {
     /// <summary>TORP0077 for each association parameter that cannot be fetched.</summary>
-    public static IEnumerable<PipelineDiagnostic> RefusalsOf(QueryMethod method, ContextEntity read)
+    public static IEnumerable<PipelineDiagnostic> RefusalsOf(
+        QueryMethod method,
+        ContextEntity read,
+        RowsRead rows
+    )
     {
         foreach (var parameter in method.Parameters)
         {
-            if (ReasonOf(method, parameter, read) is { } reason)
+            if (ReasonOf(method, parameter, read, rows) is { } reason)
             {
                 yield return DeclarationRules.NotAQuery(method, reason);
             }
@@ -44,7 +48,8 @@ internal static class FetchRules
     private static string? ReasonOf(
         QueryMethod method,
         QueryParameter parameter,
-        ContextEntity read
+        ContextEntity read,
+        RowsRead rows
     )
     {
         if (parameter.Fetched is not { } fetched)
@@ -52,7 +57,15 @@ internal static class FetchRules
             return null;
         }
 
-        if (method.Return.Shape is ReturnShape.Count or ReturnShape.Exists)
+        if (rows == RowsRead.Values)
+        {
+            return $"parameter '{parameter.Name}' fetches an association, but a query with a 'select' reads no entity to fill; remove it";
+        }
+
+        if (
+            rows == RowsRead.Entities
+            && method.Return.Shape is ReturnShape.Count or ReturnShape.Exists
+        )
         {
             return $"parameter '{parameter.Name}' fetches an association, which a count or exists query does not load; remove it";
         }

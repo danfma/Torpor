@@ -241,11 +241,12 @@ internal readonly struct CrateSummaryProjection : IProjection<CrateSummary>
 
     public static ProjectionShape Shape => Members;
 
-    public static void Validate(ValueConversions conversions) { }
+    public static void Validate(ValueConversions conversions, ProjectionColumnReaders readers) { }
 
     public static CrateSummary Read(
         DbDataReader reader,
         ProjectionColumnMap columns,
+        ProjectionColumnReaders readers,
         ValueConversions conversions
     ) => new(reader.GetInt32(columns[Id]), reader.GetString(columns[Title]));
 }

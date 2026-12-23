@@ -19,6 +19,9 @@ public readonly record struct ErrandCode
     public static implicit operator string(ErrandCode self) => self.Value;
 }
 
+/// <summary>What a <c>select new</c> reads of an errand.</summary>
+public sealed record ErrandCard(ErrandCode Code, Guid? Runner);
+
 /// <summary>A row with a nullable key, so the <c>[Query]</c> scenarios show what SQL does with a null.</summary>
 public sealed class Errand
 {
