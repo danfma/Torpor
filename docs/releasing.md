@@ -101,6 +101,10 @@ push uses `--skip-duplicate`. If new commits landed on `main` meanwhile, the run
 the tag points to another commit — finish it with "Re-run failed jobs" on the original run, or
 delete the dangling tag if the package was never pushed.
 
+If such a tag is left without a release and a later version is released instead, the later notes
+start at that tag. Before approving, write them from the last published release with
+`scripts/release-notes.sh <from-tag> <to-ref> <version>`, and edit the release afterwards.
+
 **Concurrency.** Runs share the `release` group: one runs, one waits; a third dispatch replaces the
 waiting one.
 
@@ -125,8 +129,9 @@ titles.
     end it.
   - A paragraph takes only itself and the code block or, after a final `:`, the list that follows.
     The summary warns when more text came after it.
-  - Only fenced code (not indented) is kept as code. A fence inside a list item moves to the left
-    margin, which splits a numbered list.
+  - Only fenced code (not indented, not quoted with `>`) is kept as code. A fence inside a list
+    item moves to the left margin, which splits a numbered list and can turn indented text after it
+    into code.
 - **Range:** a pre-release starts at the last `v*` tag, a stable release at the last stable tag (the
   whole history if there is none). Promoting a commit that already has a tag (`beta` right after
   `alpha`, with nothing new) therefore lists no changes.

@@ -356,7 +356,8 @@ mode == "escape" {
 
     # Text after a blank line that is not a heading or another label was probably meant too.
     if (ends && after_blank && !level && !(item && is_item($0)) &&
-        $0 !~ /^[ \t]*\*\*[^*]*(:\*\*|\*\*:)/) {
+        ($0 !~ /^[ \t]*\*\*[^*]*(:\*\*|\*\*:)/ ||
+         tolower($0) ~ /^[ \t]*\*\*[^*]*(migrat|upgrad)/)) {
       print "truncated" > "/dev/stderr"
     }
 

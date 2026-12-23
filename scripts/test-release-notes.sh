@@ -452,6 +452,12 @@ has "resumed stable ignores its own tag" "After stable"
 # --- published range --------------------------------------------------------------------------
 notes v0.2.0-alpha.1 v0.2.0-alpha.2 0.2.0-alpha.2
 has "published range" "Second alpha work"
+
+mkdir sub
+cd sub
+notes v0.2.0-alpha.1 v0.2.0-alpha.2 0.2.0-alpha.2
+has "run from a subdirectory" "Second alpha work"
+cd ..
 lacks "published range ends at the ref" "After stable"
 
 notes "" v0.1.0-alpha.1 0.1.0-alpha.1

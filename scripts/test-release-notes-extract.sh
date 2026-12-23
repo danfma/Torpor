@@ -143,6 +143,9 @@ is "a stray comment opener does not pair with another list item" \
 printf '## Breaking\n- use ` alone\n- now `List<T>` is\n' | extract
 is "an unpaired backtick does not reach the next list item" $'- use ` alone\n- now `List<T>` is'
 
+printf '**Breaking:** Foo is gone.\n\n**Migration:** call Bar.\n' | extract
+cut "a migration label after the paragraph is reported" yes
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures extraction test(s) failed"
   exit 1
