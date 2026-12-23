@@ -325,6 +325,54 @@ public sealed class TextQuerySelectionTests
         await Assert.That(ContextHarness.ErrorsOf(output)).Contains("CS0411");
     }
 
+    /// <summary>The row the generated body reads never takes the name of a parameter.</summary>
+    [Test]
+    public async Task OneValueCompilesBesideParametersNamedAsItsRow()
+    {
+        var found = Implementation(
+            "from o in Orders where o.Priority == __row && o.Priority != __row1 select o.Priority",
+            "public partial ValueTask<int> Find(int __row, int __row1);"
+        );
+
+        await Assert.That(found).Contains("[var ___row] => ___row,");
+    }
+
+    [Test]
+    public async Task ACompoundAssignmentInAnInitializerIsRefused()
+    {
+        var finding = Refusal(
+            "[Query(\"from o in Orders select new Sheet { Quantity = o.Quantity, Priority += o.Priority }\")] public partial ValueTask<IList<Sheet>> Find();"
+        );
+
+        await Assert.That(finding.Id).IsEqualTo("TORP0092");
+    }
+
+    /// <summary>Type arguments are not compared, every name is: a sibling class is another class.</summary>
+    [Test]
+    public async Task ANewOfAnotherClassNestedInAGenericOneIsRefused()
+    {
+        var finding = TextQueryLocations
+            .Reported(
+                "[Query(\"from o in Orders select new Outer<int>.Other(o.Priority)\")] public partial ValueTask<IList<Outer<int>.Inner>> Find();",
+                "#nullable enable\nnamespace Shop;\npublic static class Outer<T>\n{\n    public sealed record Inner(int Priority);\n\n    public sealed record Other(int Priority);\n}"
+            )
+            .Single();
+
+        await Assert.That(finding.Id).IsEqualTo("TORP0292");
+    }
+
+    /// <summary>A text that was not read may have selected a value, so no rule judges its page.</summary>
+    [Test]
+    public async Task ARefusedTextWithAPageSaysNothingOfThePage()
+    {
+        var reported = TextQueryLocations.Reported(
+            "[Query(\"from o in Orders select o.Priority + 1\")] public partial ValueTask<int> Find(Torpor.Sessions.Queries.Page page);",
+            Dtos
+        );
+
+        await Assert.That(reported.Single().Id).IsEqualTo("TORP0092");
+    }
+
     private static string Implementation(string query, string declaration)
     {
         var (source, output) = ContextHarness.RunOrderRepository(

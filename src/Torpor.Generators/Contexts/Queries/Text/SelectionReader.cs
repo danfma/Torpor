@@ -67,12 +67,9 @@ internal sealed class SelectionReader(string variable)
             return null;
         }
 
-        var written = creation.Type.ToString();
-        var generic = written.IndexOf('<');
-
         return new ConstructionSelection(
             new QueryName(
-                generic < 0 ? written : written.Substring(0, generic),
+                TypeNameText.WithoutTypeArguments(creation.Type.ToString()),
                 SyntaxRanges.RangeOf(creation.Type)
             ),
             EquatableArray.From(arguments),
@@ -115,6 +112,7 @@ internal sealed class SelectionReader(string variable)
                 expression
                     is not AssignmentExpressionSyntax
                     {
+                        RawKind: (int)SyntaxKind.SimpleAssignmentExpression,
                         Left: IdentifierNameSyntax member,
                         Right: var right,
                     }
@@ -135,7 +133,7 @@ internal sealed class SelectionReader(string variable)
     /// <summary>The path through the range variable an expression is, or null for anything else.</summary>
     private MemberOperand? MemberOf(ExpressionSyntax expression)
     {
-        var names = ConditionReader.NamesOf(expression);
+        var names = MemberPath.NamesOf(expression);
 
         return names is { Count: > 1 } && names[0].Text == variable
             ? new MemberOperand(

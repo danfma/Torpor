@@ -22,7 +22,7 @@ internal sealed class SelectionBinder(
     public ProjectedSelect? Bind(QuerySelection selection)
     {
         var rows = method.Return;
-        var shape = ShapeOf(rows.Shape);
+        var shape = rows.SelectedShape;
 
         if (
             shape is not (ReturnShape.List or ReturnShape.Optional or ReturnShape.Single)
@@ -52,7 +52,9 @@ internal sealed class SelectionBinder(
         {
             ValueSelection value => BoundValue(value, rows, shape),
             ConstructionSelection construction => BoundConstruction(construction, rows),
-            _ => null,
+            _ => throw new System.InvalidOperationException(
+                $"No binding for the selection {selection.GetType().Name}."
+            ),
         };
     }
 
@@ -224,10 +226,6 @@ internal sealed class SelectionBinder(
             QueryFinding.Of(ContextDiagnostics.ConstructionDoesNotMatch, range, message)
         );
 
-    /// <summary>What <c>long</c> and <c>bool</c> mean after a <c>select</c>: one value, not a count.</summary>
-    public static ReturnShape ShapeOf(ReturnShape shape) =>
-        shape is ReturnShape.Count or ReturnShape.Exists ? ReturnShape.Single : shape;
-
     /// <summary>Whether the written name is the type's, simple or qualified.</summary>
     private static bool Names(string written, string? rowType)
     {
@@ -236,9 +234,7 @@ internal sealed class SelectionBinder(
             return false;
         }
 
-        var generic = rowType.IndexOf('<');
-        var full = Display(generic < 0 ? rowType : rowType.Substring(0, generic));
-
+        var full = Display(TypeNameText.WithoutTypeArguments(rowType));
         var name = Display(written);
 
         return full == name || full.EndsWith("." + name, System.StringComparison.Ordinal);

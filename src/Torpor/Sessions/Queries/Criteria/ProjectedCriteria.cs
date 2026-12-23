@@ -85,17 +85,15 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
         );
     }
 
-    public long Count()
-    {
-        CriteriaCommandBuilder.EnsureRunnable(session.Origin);
-
-        return QueryRun.Run<long, MaterializedRows<long, CountRows>>(
+    public long Count() =>
+        CriteriaCommandBuilder.Count(
             session.Origin,
-            Prepare(statements.Count),
-            new(new(), CommandBehavior.Default),
-            StatementKind.Query
+            session.Dialect,
+            session.Binder,
+            session.Tenant,
+            definition,
+            statements.Count
         );
-    }
 
     public ValueTask<long> CountAsync(CancellationToken cancellationToken = default)
     {

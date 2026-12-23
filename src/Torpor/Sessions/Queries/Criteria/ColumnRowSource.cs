@@ -18,10 +18,10 @@ internal sealed class ColumnRowSource<TEntity, TValue>(Projection<TEntity, TValu
             return projection.Read(reader, 0);
         }
 
-        return projection.AllowsNull ? default! : throw Null();
+        return projection.AllowsNull ? default! : throw UnreadableNull();
     }
 
-    private InvalidOperationException Null()
+    private InvalidOperationException UnreadableNull()
     {
         var shape = projection.Shape;
 

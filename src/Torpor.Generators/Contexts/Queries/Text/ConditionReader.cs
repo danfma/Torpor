@@ -194,7 +194,7 @@ internal sealed class ConditionReader(string variable)
             return Coalescing(coalesce);
         }
 
-        if (NamesOf(expression) is not { } names)
+        if (MemberPath.NamesOf(expression) is not { } names)
         {
             return Refuse<QueryOperand>(UnsupportedConstructs.Of(expression, variable));
         }
@@ -326,7 +326,7 @@ internal sealed class ConditionReader(string variable)
         return inner
                 is InvocationExpressionSyntax
                     or BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression }
-            || NamesOf(inner) is not null;
+            || MemberPath.NamesOf(inner) is not null;
     }
 
     private static ExpressionSyntax Unparenthesized(ExpressionSyntax expression) =>
@@ -334,33 +334,8 @@ internal sealed class ConditionReader(string variable)
             ? Unparenthesized(parenthesized.Expression)
             : expression;
 
-    /// <summary>The names of <c>a.b.c</c>; <see langword="null"/> for anything else.</summary>
-    internal static List<QueryName>? NamesOf(ExpressionSyntax expression)
-    {
-        var names = new List<QueryName>();
-
-        while (
-            expression is MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } access
-            && access.IsKind(SyntaxKind.SimpleMemberAccessExpression)
-        )
-        {
-            names.Add(SyntaxRanges.NameOf(name.Identifier));
-            expression = access.Expression;
-        }
-
-        if (expression is not IdentifierNameSyntax head)
-        {
-            return null;
-        }
-
-        names.Add(SyntaxRanges.NameOf(head.Identifier));
-        names.Reverse();
-
-        return names;
-    }
-
     private bool StartsAtVariable(ExpressionSyntax expression) =>
-        NamesOf(expression) is { } names && names[0].Text == variable;
+        MemberPath.NamesOf(expression) is { } names && names[0].Text == variable;
 
     private T? Refuse<T>(QueryFinding finding)
         where T : class

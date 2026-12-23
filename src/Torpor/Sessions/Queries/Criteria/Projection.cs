@@ -20,7 +20,7 @@ public sealed class Projection<TEntity, TValue>
         Func<DbDataReader, int, TValue> read,
         bool allowsNull,
         bool isDistinct,
-        ProjectedColumn? underlying = null
+        ProjectedColumn? underlying
     )
     {
         Underlying = underlying;
@@ -52,4 +52,7 @@ public sealed class Projection<TEntity, TValue>
     internal bool AllowsNull { get; }
 
     internal bool IsDistinct { get; }
+
+    internal Projection<TEntity, TValue> AsDistinct() =>
+        new(Shape, Ordinal, MemberName, Read, AllowsNull, isDistinct: true, Underlying);
 }

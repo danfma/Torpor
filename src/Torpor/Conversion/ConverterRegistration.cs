@@ -1,3 +1,5 @@
+using Torpor.Sql;
+
 namespace Torpor.Conversion;
 
 /// <summary>How a converter registration is named in messages.</summary>

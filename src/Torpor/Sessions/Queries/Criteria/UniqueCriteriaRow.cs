@@ -1,6 +1,7 @@
 using System;
 using System.Data.Common;
 using Torpor.Conversion;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Queries.Criteria;
 
@@ -23,9 +24,7 @@ internal struct UniqueCriteriaRow<TRow>(IRowSource<TRow> source) : IMaterializer
     {
         if (_found)
         {
-            throw new NonUniqueResultException(
-                $"UniqueResult() expected at most one {TypeNames.Of<TRow>()}, but the query returned more than one row."
-            );
+            throw NonUniqueResultException.SecondRowOf<TRow>();
         }
 
         _found = true;

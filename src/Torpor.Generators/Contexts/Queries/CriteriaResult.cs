@@ -32,8 +32,7 @@ internal static class CriteriaResult
         CriteriaClauses clauses,
         string name,
         string modifiers,
-        string projection,
-        bool readsOneFromAList
+        ResultProjection projection
     )
     {
         var criteria =
@@ -42,7 +41,7 @@ internal static class CriteriaResult
             + string.Concat(clauses.Orderings.Select(ordering => $".OrderBy({ordering})"))
             + string.Concat(clauses.Fetches.Select(fetch => $".Fetch(@{fetch})"))
             + (clauses.Page is { } page ? $".Skip(@{page}.Skip).Take(@{page}.Take)" : "")
-            + projection;
+            + projection.Calls;
 
         var isAwaited = shape is ReturnShape.Single or ReturnShape.Exists;
 
@@ -55,8 +54,8 @@ internal static class CriteriaResult
         var header = $"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature}";
 
         var result = (
-            readsOneFromAList
-                ? TheOnlyRowOf(criteria, token, name)
+            projection.ReadsOneFromAList
+                ? TheOnlyRowOf(criteria, token, name, method.Parameters)
                 : BodyOf(shape, criteria, token, name)
         ).ToList();
 
@@ -135,15 +134,22 @@ internal static class CriteriaResult
             ? $"global::System.Linq.Enumerable.ToArray<{element.Type}>(@{parameter.Name})"
             : $"[.. @{parameter.Name}]";
 
-        code.Line($"{element.Type}[] {CollectionLocals.Of(parameter, parameters)} = {values};");
+        code.Line($"{element.Type}[] {QueryLocals.Of(parameter.Name, parameters)} = {values};");
     }
 
     /// <summary>
     /// The one row of a list, which fails as <c>UniqueResult</c> does on a second one; a NULL the
     /// column cannot hold fails while the list is read.
     /// </summary>
-    private static IEnumerable<string> TheOnlyRowOf(string criteria, string token, string name)
+    private static IEnumerable<string> TheOnlyRowOf(
+        string criteria,
+        string token,
+        string name,
+        IEnumerable<QueryParameter> parameters
+    )
     {
+        var row = QueryLocals.Of("row", parameters);
+
         var noRow = GeneratedSyntax.Literal(NoRow(name));
 
         var severalRows = GeneratedSyntax.Literal(
@@ -154,7 +160,7 @@ internal static class CriteriaResult
         [
             $"(await {criteria}.ListAsync({token}).ConfigureAwait(false)) switch",
             "{",
-            "    [var __row] => __row,",
+            $"    [var {row}] => {row},",
             $"    [] => throw new {GeneratedSyntax.InvalidOperationException}({noRow}),",
             $"    _ => throw new global::Torpor.Sessions.Queries.NonUniqueResultException({severalRows}),",
             "};",

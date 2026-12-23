@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Conversion;

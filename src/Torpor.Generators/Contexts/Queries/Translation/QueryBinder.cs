@@ -30,9 +30,10 @@ internal sealed class QueryBinder(
 
         var projects = reading is ReadQuery { Model.Selection: not null };
 
+        // A refused text may have had a 'select', so no rule of the result's shape judges its page.
         var controls = FetchRules
             .RefusalsOf(method, entity, projects)
-            .Concat(PageRules.RefusalsOf(method, entity, projects));
+            .Concat(reading is RefusedQuery ? [] : PageRules.RefusalsOf(method, entity, projects));
 
         foreach (var refusal in controls)
         {
@@ -127,9 +128,7 @@ internal sealed class QueryBinder(
         );
 
         return new CriteriaQuery(
-            model.Selection is null
-                ? method.Return.Shape
-                : SelectionBinder.ShapeOf(method.Return.Shape),
+            model.Selection is null ? method.Return.Shape : method.Return.SelectedShape,
             clauses,
             selected
         );

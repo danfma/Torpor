@@ -30,6 +30,10 @@
 - **Amended by [ADR-0041](0041-projections-in-criteria.md), Decision 4 (2026-12-23):** Decision 1
   gains two statements, `DistinctSelectStatement` and `DistinctCountStatement`, and two required
   `ISqlDialect` overloads.
+- **Amended by [ADR-0041](0041-projections-in-criteria.md), Decision 2 (2026-12-23):** Decision 7's
+  `IProjection<T>` contract becomes `Validate(ValueConversions, ProjectionColumnReaders)` and
+  `Read(reader, columns, readers, conversions)`, and gains `static virtual bool UsesColumnReaders`,
+  which a hand-written projection declares to be accepted by a criteria.
 - **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md):
   - Decision 1: the dialect's statement methods become one `Write` method per public AST node
     (double dispatch), and any assembly may implement `ISqlDialect`;

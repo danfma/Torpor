@@ -29,6 +29,9 @@ internal readonly struct CriteriaCommands<TEntity>(
     /// <summary>Gets the session that runs the criteria.</summary>
     public IQueryOrigin Origin => origin;
 
+    /// <summary>Gets what a projected criteria needs of the session; its rows are never tracked.</summary>
+    public ProjectingSession Projecting => new(origin, dialect, binder, tracker, conversions);
+
     /// <summary>Gets the session's tracker of the entity.</summary>
     public EntityTracker<TEntity> Tracker => tracker;
 
@@ -80,9 +83,6 @@ internal readonly struct CriteriaCommands<TEntity>(
         return fetches;
     }
 
-    /// <summary>Gets what a projected criteria needs of the session; its rows are never tracked.</summary>
-    public ProjectingSession Projecting => new(origin, dialect, binder, tracker, conversions);
-
     /// <summary>Prepares the command of one shape of a definition, CPU only; a failure to prepare disposes it.</summary>
     /// <param name="definition">The definition.</param>
     /// <param name="shape">Its select or its count.</param>
@@ -94,7 +94,14 @@ internal readonly struct CriteriaCommands<TEntity>(
     /// <param name="definition">The definition.</param>
     /// <returns>The number of rows.</returns>
     public long Count(CriteriaDefinition<TEntity> definition) =>
-        CriteriaCommandBuilder.Count(origin, dialect, binder, tracker, definition);
+        CriteriaCommandBuilder.Count(
+            origin,
+            dialect,
+            binder,
+            tracker,
+            definition,
+            definition.Count
+        );
 
     /// <summary>Counts the rows of a definition asynchronously; see <see cref="Count"/>.</summary>
     /// <param name="definition">The definition.</param>

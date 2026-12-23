@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using Torpor.Generators.Contexts.Queries.Translation;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Queries;
@@ -64,7 +63,7 @@ internal static class PageRules
         var page = pages[0];
 
         // After a 'select', 'long' and 'bool' are one value, not a count.
-        var shape = projects ? SelectionBinder.ShapeOf(method.Return.Shape) : method.Return.Shape;
+        var shape = projects ? method.Return.SelectedShape : method.Return.Shape;
 
         return shape switch
         {

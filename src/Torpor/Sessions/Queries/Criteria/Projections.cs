@@ -27,7 +27,8 @@ public static class Projections
             column.MemberName,
             column.Read,
             allowsNull: false,
-            isDistinct: false
+            isDistinct: false,
+            underlying: null
         );
     }
 
@@ -70,14 +71,6 @@ public static class Projections
     {
         ArgumentNullException.ThrowIfNull(projection);
 
-        return new(
-            projection.Shape,
-            projection.Ordinal,
-            projection.MemberName,
-            projection.Read,
-            projection.AllowsNull,
-            isDistinct: true,
-            projection.Underlying
-        );
+        return projection.AsDistinct();
     }
 }

@@ -15,18 +15,18 @@ internal abstract record ProjectedSelect
     /// <summary>The class whose rows the select is read into, when there is one.</summary>
     public virtual ProjectedType? Projected => null;
 
+    /// <summary>
+    /// Whether exactly one value is read from the list of rows: a value type that is not nullable
+    /// has nothing to stand for no row, and <c>UniqueResult</c> would not name the method.
+    /// </summary>
+    public virtual bool ReadsOneFromAList => false;
+
     /// <summary>The calls that follow the filters and orderings.</summary>
     /// <param name="entity">The entity the query reads.</param>
     public abstract string Calls(ContextEntity entity);
 
     protected static string Property(ContextEntity entity, ContextColumn column) =>
         $"{Projections}.Property({new CriteriaCalls(entity).Column(column)})";
-
-    /// <summary>
-    /// Whether exactly one value is read from the list of rows: a value type that is not nullable
-    /// has nothing to stand for no row, and <c>UniqueResult</c> would not name the method.
-    /// </summary>
-    public virtual bool ReadsOneFromAList => false;
 
     /// <summary>One column; <c>OrNull</c> where the method may give a <see langword="null"/>.</summary>
     /// <param name="Column">The column read.</param>
