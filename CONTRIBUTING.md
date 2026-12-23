@@ -18,6 +18,8 @@
 - PostgreSQL scenarios run in parallel against one shared database: filter queries by the
   scenario's own identifiers or keys, and when an assertion compares whole-table queries, read
   them in a single `REPEATABLE READ` snapshot.
+- `scripts/test-release-notes.sh` needs git-cliff on the `PATH`
+  (`scripts/install-git-cliff.sh <directory>`, Linux only).
 - A project that references `Torpor` through a `ProjectReference` (not the package) does not get
   `build/Torpor.targets`. It must add `Torpor.Generated` to `InterceptorsNamespaces` itself, as
   `samples/Ordering/Ordering.App/Ordering.App.csproj` does:
@@ -32,6 +34,13 @@
   do nothing when `trail` is not installed, and otherwise add about 3 seconds per refresh. They do
   not run on `reset`, `cherry-pick` or `stash pop`: run `trail build --no-gitignore --no-ignore`
   after those. `HUSKY=0` skips the hooks.
+
+## Pull request titles and breaking changes
+
+The PR title is public release-note text, so it says what a user gains. A breaking PR (`!` in the
+title) has a `## Breaking` section (not only a `**Breaking:**` line) in its body that says how a
+user migrates, in short plain text: the release notes copy it only without subheadings, code blocks,
+HTML or mentions (see [Release notes](docs/releasing.md#release-notes)).
 
 ## Run the sample
 
