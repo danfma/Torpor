@@ -713,6 +713,16 @@ internal sealed record MappedColumn(
     public string ProviderType => Conversion?.Provider ?? ReadType;
 
     /// <summary>
+    /// What two columns that hold one key value must agree on: the provider type, with the database
+    /// type the conversion names, as a native enum does. PostgreSQL accepts no foreign key between a
+    /// native enum and the text of its labels.
+    /// </summary>
+    public string StoredType =>
+        Conversion?.DatabaseTypeExpression is { } database
+            ? $"{ProviderType.TrimEnd('?')} ({database})"
+            : ProviderType.TrimEnd('?');
+
+    /// <summary>
     /// What schema validation compares (ADR-0029): a <c>ColumnDefinition</c> with the provider
     /// type (its nullable annotations dropped, which <c>typeof</c> refuses), whether the field holds
     /// null and the database type the binder names.

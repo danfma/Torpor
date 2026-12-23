@@ -508,7 +508,7 @@ internal static class ReferenceResolver
 
             if (isShared && mapped.FirstOrDefault(column => column.ColumnName == name) is { } other)
             {
-                if (other.ProviderType != leaf.ProviderType)
+                if (other.StoredType != leaf.StoredType)
                 {
                     Report(
                         diagnostics,
@@ -516,8 +516,8 @@ internal static class ReferenceResolver
                         reference,
                         name,
                         member.FieldName,
-                        other.ProviderType,
-                        leaf.ProviderType
+                        other.StoredType,
+                        leaf.StoredType
                     );
 
                     return null;
@@ -841,14 +841,14 @@ internal static class ReferenceResolver
 
             var leaf = map.IdentityColumns[position];
 
-            if (lent.ProviderType != leaf.ProviderType)
+            if (lent.StoredType != leaf.StoredType)
             {
                 return Refusal(
                     MappingDiagnostics.SharedColumnTypeMismatch,
                     key,
                     collection.FieldName,
-                    lent.ProviderType,
-                    leaf.ProviderType
+                    lent.StoredType,
+                    leaf.StoredType
                 );
             }
 
