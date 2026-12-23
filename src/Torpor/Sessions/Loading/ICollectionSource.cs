@@ -32,9 +32,6 @@ internal interface ICollectionSource : ICollectionFetchSource
     IOwnerLinks<TChild> OwnerLinksOf<TChild>()
         where TChild : class;
 
-    /// <summary>Tells whether a many-to-many field of a tracked owner holds a list.</summary>
-    bool OwnerHolds(object owner, object list);
-
     /// <summary>Creates the join rows of an owning many-to-many edge that targets <typeparamref name="TChild"/>.</summary>
     OwningJoin<TChild> CreateJoin<TChild>()
         where TChild : class;

@@ -74,8 +74,6 @@ internal sealed class NoLoaderSession : ILoaderSession
     )
         where TChild : class => throw new NotSupportedException(Refusal);
 
-    public bool OwnerHolds(object owner, object list) => throw new NotSupportedException();
-
     public OwningJoin<TChild> CreateJoin<TChild>()
         where TChild : class => throw new NotSupportedException();
 }

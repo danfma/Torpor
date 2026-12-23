@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Joins;
@@ -33,9 +32,6 @@ internal sealed class SessionJoinCollectionLoader<TTarget>(
     internal override OwningJoin<TTarget>? CreatedJoin => _join;
 
     internal override bool WritesJoin { get; } = !edge.IsInverse;
-
-    internal override bool OwnerHolds(object owner, IList<TTarget> bag) =>
-        _session.OwnerHolds(owner, bag);
 
     // Created on first use: the target's tracker may be this loader's own, for a self-reference.
     internal override OwningJoin<TTarget>? Join =>

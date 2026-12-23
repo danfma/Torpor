@@ -58,15 +58,11 @@ public sealed partial class ManyToManyWriteTests
         await Assert.That(session.IsDirty()).IsFalse();
         await Assert.That(database.Statements).IsEmpty();
 
+        // The rows were read after the flush, so they are the ones the database holds.
         article.Replace(original);
         session.Flush();
 
-        await Assert
-            .That(database.Statements)
-            .IsEquivalentTo(
-                [$"{DeleteLinks} [1]", $"{InsertLink} [1,2]"],
-                CollectionOrdering.Matching
-            );
+        await Assert.That(database.Statements).IsEmpty();
     }
 
     [Test]
@@ -121,6 +117,32 @@ public sealed partial class ManyToManyWriteTests
         session.Flush();
 
         await Assert.That(database.Statements[0]).IsEqualTo($"{DeleteLinks} [1]");
+    }
+
+    [Test]
+    public async Task ALinkStillToWriteSurvivesAnotherListBeingWritten()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var original = article.Labels;
+
+        original.Add(session.Get<Label, int>(3)!);
+        session.Flush();
+
+        var evicted = session.Get<Label, int>(4)!;
+
+        original.Add(evicted);
+        session.Evict(evicted);
+        article.Replace([]);
+        session.Flush();
+        database.Statements.Clear();
+        article.Replace(original);
+        session.Flush();
+
+        await Assert.That(database.Statements).Contains($"{InsertLink} [1,4]");
     }
 
     [Test]

@@ -77,9 +77,6 @@ public abstract class CollectionLoader<TChild>
     /// </summary>
     internal virtual OwningJoin<TChild>? Join => null;
 
-    /// <summary>Tells whether a many-to-many field of the owner still holds the bag.</summary>
-    internal virtual bool OwnerHolds(object owner, IList<TChild> bag) => false;
-
     /// <summary>Gets <see cref="Join"/> if anything has needed it yet, without creating it.</summary>
     internal virtual OwningJoin<TChild>? CreatedJoin => null;
 

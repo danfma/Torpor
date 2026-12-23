@@ -8,8 +8,8 @@ namespace Torpor.Sessions.Joins;
 
 /// <summary>
 /// The join rows of one owning edge, closed over the target's identifier by the target's tracker,
-/// so nothing boxes a key. The state of each bag is held weakly, so a bag that is no longer
-/// referenced takes it along.
+/// so nothing boxes a key. The state of each bag is held weakly, but an owner keeps the bags that
+/// read or wrote its rows until a flush writes one of them, so those live as long as the owner.
 /// </summary>
 /// <typeparam name="TTarget">The member entity.</typeparam>
 /// <typeparam name="TTargetId">The identifier of the target.</typeparam>
@@ -46,16 +46,6 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         state.UnwrittenIds?.ExceptWith(loaded);
         var known = KnownOf(bag.Owner);
 
-        // A list its owner no longer holds, read after another one was known: the read writes
-        // nothing, and if the list is assigned back it replaces again.
-        if (known.Count > 0 && !known.Contains(bag) && !bag.Loader.OwnerHolds(bag.Owner, bag))
-        {
-            state.Snapshot = null;
-            bag.MarkSuperseded();
-
-            return;
-        }
-
         if (!known.Contains(bag))
         {
             known.Add(bag);
@@ -63,24 +53,21 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
     }
 
     // What the other lists knew of the rows is no longer what the database holds, so one of them
-    // given back replaces again. An unloaded one is left unmarked: it loads the rows when read.
+    // given back replaces again. An unloaded one is left as it is, with the links it still has to
+    // write: it knows no rows, and loads them when read.
     private void Supersede(PersistentBag<TTarget> written)
     {
         var known = KnownOf(written.Owner);
 
         foreach (var other in known)
         {
-            if (ReferenceEquals(other, written))
+            if (ReferenceEquals(other, written) || !other.IsInitialized)
             {
                 continue;
             }
 
             _states.Remove(other);
-
-            if (other.IsInitialized)
-            {
-                other.MarkSuperseded();
-            }
+            other.MarkSuperseded();
         }
 
         known.Clear();
