@@ -128,7 +128,7 @@ public abstract partial class TphAssociationScenarios
             )
             .Throws<InvalidOperationException>()
             .WithMessageContaining("showroom_id")
-            .And.WithMessageContaining("TORP0166");
+            .And.WithMessageContaining("ManyToOneEdge.KeyOnly");
     }
 
     [Test]
