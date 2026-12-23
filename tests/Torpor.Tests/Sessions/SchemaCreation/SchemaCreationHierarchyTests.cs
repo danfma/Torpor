@@ -82,6 +82,25 @@ public class SchemaCreationHierarchyTests
             );
     }
 
+    [Test]
+    public async Task AnEntityThatSharesTheTableAndMapsTheDiscriminatorIsScripted()
+    {
+        Declare<Lamp>(
+            "lamps",
+            [Column<Guid>("id"), Column<string>("kind")],
+            discriminator: "kind"
+        );
+
+        Declare<LampLabel>("lamps", [Column<Guid>("id"), Column<string>("kind")]);
+
+        var statements = Statements(Register<Lamp>, Dimmed, Register<LampLabel>);
+
+        await Assert.That(statements.Count).IsEqualTo(1);
+    }
+
+    private static void Dimmed(MappingCatalog catalog) =>
+        catalog.AddSubclass<Lamp, Dimmer>(DiscriminatorFilter.Of("dimmer"));
+
     private static void Plugged(MappingCatalog catalog) =>
         catalog.AddSubclass<Appliance, Kettle>(DiscriminatorFilter.Of("kettle"));
 
@@ -106,4 +125,10 @@ public class SchemaCreationHierarchyTests
     private sealed class Kettle : Appliance;
 
     private sealed class ApplianceLabel;
+
+    private class Lamp;
+
+    private sealed class Dimmer : Lamp;
+
+    private sealed class LampLabel;
 }

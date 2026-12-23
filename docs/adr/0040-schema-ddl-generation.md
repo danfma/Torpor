@@ -233,6 +233,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | No column definitions (a hand-written persistence, ADR-0029 Decision 3) | `Entity '{entity}' has no column definitions, so the column types of table '{table}' are unknown.` |
 | Shared table, a column with another type or nullability | `Entities '{a}' and '{b}' map table '{table}' and disagree about column '{column}'.` |
 | Shared table, another key | `Entities '{a}' and '{b}' map table '{table}' and disagree about its primary key.` |
+| Shared table, a hierarchy's discriminator not mapped | `Entity '{entity}' maps table '{table}' of a class hierarchy and not its discriminator column '{column}', so it cannot insert a row.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
 | Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
 | A foreign key over two column types, in any reference, collection or element table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
