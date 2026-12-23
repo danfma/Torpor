@@ -94,6 +94,23 @@ internal sealed class JtRole
     public Guid Tenant { get; private set; }
 }
 
+internal sealed class JtDepot
+{
+    private readonly JtShelfKey _id;
+    private IList<JtBook> _stocked = null!;
+    private IList<JtBook> _archived = null!;
+
+    private JtDepot() { }
+
+    public JtShelfKey Id => _id;
+
+    public Guid Tenant { get; private set; }
+
+    public IList<JtBook> Stocked => _stocked;
+
+    public IList<JtBook> Archived => _archived;
+}
+
 #pragma warning restore CS0649, IDE0044
 
 internal sealed class JtArticleMapping : ClassMapping<JtArticle>
@@ -196,5 +213,31 @@ internal sealed class JtRoleMapping : ClassMapping<JtRole>
         Table("jt_roles");
         Id<Guid>("_id").Column("id");
         TenantId(role => role.Tenant).Column("role_tenant");
+    }
+}
+
+internal sealed class JtDepotMapping : ClassMapping<JtDepot>
+{
+    public JtDepotMapping()
+    {
+        Table("jt_depots");
+
+        ComponentAsId<JtShelfKey>("_id", key =>
+        {
+            key.Property(k => k.Branch).Column("branch");
+            key.Property(k => k.Number).Column("number");
+        });
+
+        TenantId(depot => depot.Tenant).Column("depot_tenant");
+
+        ManyToMany<JtBook>("_stocked")
+            .Table("jt_depot_stock")
+            .Key("branch", "number")
+            .ManyToMany("branch", "isbn");
+
+        ManyToMany<JtBook>("_archived")
+            .Table("jt_depot_archive")
+            .Key("depot_branch", "depot_number")
+            .ManyToMany("branch", "isbn");
     }
 }

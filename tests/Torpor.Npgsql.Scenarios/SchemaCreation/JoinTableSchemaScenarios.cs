@@ -201,6 +201,45 @@ public abstract class JoinTableSchemaScenarios(ScenarioDatabase database)
             );
     }
 
+    // The delete of a global target looks the join rows up by the target key alone.
+    [Test]
+    public async Task TheSecondIndexOfATenantJoinTableToAGlobalTargetIsOnTheTargetKey()
+    {
+        await using var empty = await EmptyDatabase.CreateAsync(database);
+
+        var factory = await CreatedAsync(empty, Tenants, TenantIsolation.Column);
+
+        await factory.ValidateSchemaAsync();
+
+        await Assert
+            .That(
+                await empty.RowsAsync(
+                    """
+                    SELECT indexdef FROM pg_indexes
+                    WHERE tablename = 'm2m_account_tags'
+                    ORDER BY indexname COLLATE "C"
+                    """
+                )
+            )
+            .IsEqualTo(
+                Lines(
+                    "CREATE UNIQUE INDEX m2m_account_tags_pkey ON public.m2m_account_tags USING btree (tenant_id, account_id, tag_id)",
+                    "CREATE INDEX m2m_account_tags_tag_id_idx ON public.m2m_account_tags USING btree (tag_id)"
+                )
+            );
+
+        // Shows only that the lookup can use the index: the table is empty and sequential scans are off.
+        // The pooled connection resets the setting when the command gives it back.
+        var plan = await empty.RowsAsync(
+            $"""
+            SET enable_seqscan = off;
+            EXPLAIN SELECT 1 FROM m2m_account_tags WHERE tag_id = '{Guid.NewGuid()}' FOR KEY SHARE;
+            """
+        );
+
+        await Assert.That(plan).Contains("m2m_account_tags_tag_id_idx");
+    }
+
     // Two factories, one database: each script makes its own join table of one name.
     [Test]
     public async Task TwoContextsWithOneJoinTableNameInTwoSchemasValidateAndLoad()

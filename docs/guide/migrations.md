@@ -85,9 +85,10 @@ if (args is ["schema"])
 - A [many-to-many collection](mapping.md) gets its
   join table from the owning side; the `.Inverse` side adds nothing. The primary key is the owner key
   and the target key, a shared column once, with a foreign key to each side and a second index on the
-  target key. When the owner has a `TenantId`, the tenant column comes first in the primary key and
-  the index. A foreign key includes the tenant column when the entity it references has a
-  `TenantId`, and leaves it out when that entity is global.
+  columns of the foreign key to the target. When the owner has a `TenantId`, the tenant column comes
+  first in the primary key. A foreign key includes the tenant column when the entity it references has
+  a `TenantId`, and leaves it out when that entity is global; so does the second index, which serves
+  the delete of a target.
 - A class hierarchy gets one table. The discriminator is `NOT NULL`, the columns of subtypes are
   nullable, and the table holds the foreign keys and indexes of every type. A reference to a subtype
   is a foreign key to that table, so the database does not check the type of the row. An entity that
