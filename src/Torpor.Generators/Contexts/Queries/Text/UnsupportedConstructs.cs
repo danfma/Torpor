@@ -177,7 +177,7 @@ internal static class UnsupportedConstructs
 
         if (method == "Trim" && arguments.Count == 0 && Reads(access!.Expression, variable))
         {
-            return $"write 'trim({WithoutForgiveness(access.Expression)})', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space, and which takes no column with a converter";
+            return $"write 'trim({Suggested(access.Expression)})', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space, and which takes no column with a converter";
         }
 
         return Reads(call, variable)
@@ -185,19 +185,26 @@ internal static class UnsupportedConstructs
             : "compute the value before the call and pass it as a parameter";
     }
 
-    /// <summary>The expression without C#'s <c>!</c> and its parentheses, which no query takes.</summary>
-    private static ExpressionSyntax WithoutForgiveness(ExpressionSyntax expression) =>
-        expression switch
+    /// <summary>
+    /// The receiver as a query takes it: without any <c>!</c> of C#, and without the parentheses
+    /// around the whole.
+    /// </summary>
+    private static ExpressionSyntax Suggested(ExpressionSyntax receiver)
+    {
+        var forgiving = receiver
+            .DescendantNodesAndSelf()
+            .OfType<PostfixUnaryExpressionSyntax>()
+            .Where(node => node.IsKind(SyntaxKind.SuppressNullableWarningExpression));
+
+        var plain = receiver.ReplaceNodes(forgiving, (_, rewritten) => rewritten.Operand);
+
+        while (plain is ParenthesizedExpressionSyntax parenthesized)
         {
-            ParenthesizedExpressionSyntax parenthesized => WithoutForgiveness(
-                parenthesized.Expression
-            ),
-            PostfixUnaryExpressionSyntax
-            {
-                RawKind: (int)SyntaxKind.SuppressNullableWarningExpression
-            } forgiving => WithoutForgiveness(forgiving.Operand),
-            _ => expression,
-        };
+            plain = parenthesized.Expression;
+        }
+
+        return plain;
+    }
 
     public static bool Reads(SyntaxNode node, string variable) =>
         node.DescendantNodesAndSelf()

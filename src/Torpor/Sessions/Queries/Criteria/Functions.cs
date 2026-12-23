@@ -35,7 +35,7 @@ public static class Functions
     {
         ArgumentNullException.ThrowIfNull(value);
 
-        return Unconverted<TEntity, int>(new(FunctionCall.Length, isBuiltIn: true, value));
+        return Computed<TEntity, int>.Unconverted(new(FunctionCall.Length, isBuiltIn: true, value));
     }
 
     /// <summary>Gives <paramref name="value"/>, or <paramref name="fallback"/> where it is null.</summary>
@@ -101,7 +101,7 @@ public static class Functions
             ArgumentNullException.ThrowIfNull(argument, nameof(arguments));
         }
 
-        return Unconverted<TEntity, TResult>(new(name, isBuiltIn: false, arguments));
+        return Computed<TEntity, TResult>.Unconverted(new(name, isBuiltIn: false, arguments));
     }
 
     private static Computed<TEntity, string> Text<TEntity>(
@@ -112,13 +112,6 @@ public static class Functions
     {
         ArgumentNullException.ThrowIfNull(value);
 
-        return Unconverted<TEntity, string>(new(function, isBuiltIn: true, value));
+        return Computed<TEntity, string>.Unconverted(new(function, isBuiltIn: true, value));
     }
-
-    /// <summary>A result that no mapping converts: what is compared with it is bound as it is.</summary>
-    internal static Computed<TEntity, TResult> Unconverted<TEntity, TResult>(
-        FunctionOperands<TEntity> operands
-    )
-        where TEntity : class
-        where TResult : notnull => new(operands, static (bound, sink) => sink.Add(bound));
 }

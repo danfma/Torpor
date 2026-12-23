@@ -485,7 +485,6 @@ public sealed class TextQueryFunctionDiagnosticTests
         await Assert.That(diagnostic.Message).EndsWith("it is declared twice with 1 argument(s)");
     }
 
-    /// <summary>The markers are there to be read by C# and by an editor, so they match the table.</summary>
     [Test]
     public async Task TheUnsupportedMessageNamesEveryFunctionOfTheTable()
     {
@@ -494,14 +493,19 @@ public sealed class TextQueryFunctionDiagnosticTests
                 System.Globalization.CultureInfo.InvariantCulture
             );
 
+        // values.Contains is a test of a collection, not the member of a string.
+        var listed = message.Replace("values.Contains(o.Member)", "");
+
         var missing = FunctionTable
             .SqlStyle.Concat(FunctionTable.Members)
+            .Append(FunctionTable.Coalescing)
             .Select(function => function.Name)
-            .Where(name => !Regex.IsMatch(message, $@"\b{name}\b"));
+            .Where(name => !Regex.IsMatch(listed, $@"(?<!\w){Regex.Escape(name)}(?!\w)"));
 
         await Assert.That(string.Join(" ", missing)).IsEmpty();
     }
 
+    /// <summary>The markers are there to be read by C# and by an editor, so they match the table.</summary>
     [Test]
     public async Task TheMarkerMethodsHaveTheSignaturesOfTheTable()
     {

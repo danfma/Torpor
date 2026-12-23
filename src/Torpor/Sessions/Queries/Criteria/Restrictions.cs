@@ -144,7 +144,7 @@ public static class Restrictions
     )
         where TEntity : class =>
         new FunctionCriterion<TEntity>(
-            Functions.Unconverted<TEntity, bool>(new(function, isBuiltIn: true, value, argument))
+            Computed<TEntity, bool>.Unconverted(new(function, isBuiltIn: true, value, argument))
         );
 }
 

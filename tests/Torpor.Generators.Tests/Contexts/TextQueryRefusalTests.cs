@@ -69,6 +69,11 @@ public sealed class TextQueryRefusalTests
         "'(o.Notes!).Trim()' is not supported yet; write 'trim(o.Notes)', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space, and which takes no column with a converter"
     )]
     [Arguments(
+        "from o in Orders where o.Notes!.ToLower().Trim() == null select o",
+        "Trim",
+        "'o.Notes!.ToLower().Trim()' is not supported yet; write 'trim(o.Notes.ToLower())', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space, and which takes no column with a converter"
+    )]
+    [Arguments(
         "from o in Orders where o.Notes.Contains(prefix, comparison) select o",
         "Contains",
         "'o.Notes.Contains(prefix, comparison)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
