@@ -1,6 +1,6 @@
 # ADR-0041: Projections in criteria and in `[Query]`
 
-- **Status:** Accepted (2026-12-22; owner accepted the recommended answers). Slices 1 and 2 are
+- **Status:** Accepted (2026-12-22; owner accepted the recommended answers). Slices 1 to 3 are
   built; see [As built](#as-built)
 - **Date:** 2026-12-22
 - **Issue:** #99
@@ -381,7 +381,7 @@ projection; the NHibernate component row; how NHibernate treats a fetch or a loc
 
 ## As built
 
-Slices 1 and 2 (2026-12-23). The points below are **decided by the implementation, not confirmed by
+Slices 1 to 3 (2026-12-23). The points below are **decided by the implementation, not confirmed by
 the owner**; each takes the narrower public API.
 
 **Slice 1**
@@ -403,3 +403,16 @@ the owner**; each takes the narrower public API.
 - It refuses a select with an order or paging. A count has neither, as `CountStatement`, and
   wrapping a paged select would count the page.
 - Its alias is written `AS d`, unquoted.
+
+**Slice 3**
+
+- `Projections.Distinct` takes a projection, as NHibernate's does:
+  `Distinct(Property(column))`. It composes with `OrNull` in either order.
+- The two `OrNull` classes are `NullableReferenceProjections` and `NullableValueProjections`.
+- A lock, a `Fetch` and a column of another mapping throw `InvalidOperationException` in
+  `SetProjection`. A distinct criteria sorted by a column it does not select throws it from `List`
+  and `UniqueResult`, sync and async, before any command; `Count` ignores the order.
+- `UniqueResult` with no row follows Decision 1: `null`, or a throw for a non-nullable value type.
+- **Measured** (scripted driver, .NET 10 and 11, linux-arm64, pinned in
+  `ProjectionAllocationTests`): a row allocates what a hand-written reader of it allocates, and an
+  empty query, with its stateless session, about 2.5 KB more than reading the reader by hand.
