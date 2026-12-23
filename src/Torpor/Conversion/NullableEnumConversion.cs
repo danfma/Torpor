@@ -26,6 +26,12 @@ internal sealed class NullableEnumConversion<TEnum, TProvider, TConverter> : Val
     public override string Registration =>
         $"generated enum storage '{_storageKey}' ({TypeNames.Of<TEnum>()} to {TypeNames.Of<TProvider>()})";
 
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.OfNullable<TEnum?, TProvider>(
+            new NullableStructElements<TEnum, TProvider, TConverter>(),
+            Registration
+        );
+
     public override TEnum? Read(DbDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal)
             ? default(TEnum?)
@@ -44,12 +50,4 @@ internal sealed class NullableEnumConversion<TEnum, TProvider, TConverter> : Val
     }
 
     public override void BindNull(ParameterSink sink) => sink.AddNull<TProvider>();
-
-    public override IReadOnlyList<ValueConversion> Collections =>
-        NullableProviderArray.Supports<TProvider>()
-            ? CollectionConversions.Of<TEnum?, TProvider>(
-                new NullableStructElements<TEnum, TProvider, TConverter>(),
-                Registration
-            )
-            : [];
 }

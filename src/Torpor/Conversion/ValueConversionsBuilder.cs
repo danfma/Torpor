@@ -21,6 +21,10 @@ namespace Torpor.Conversion;
 /// entry array, grow to the highest slot index claimed, not to the number of claims: a factory that
 /// registers few types in a process that touched many keeps unused, null entries.
 /// </para>
+/// <para>
+/// Building also adds the entries of the array and the list of each claimed type, in the slots no
+/// registration claimed.
+/// </para>
 /// </remarks>
 internal sealed class ValueConversionsBuilder
 {

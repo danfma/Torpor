@@ -14,6 +14,12 @@ internal sealed class StructConversion<TDomain, TProvider, TConverter> : ValueCo
     public override string Registration =>
         ConverterRegistration.Of<TDomain, TProvider, TConverter>();
 
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.Of<TDomain, TProvider>(
+            new ConvertedElements<TDomain, TProvider, TConverter>(),
+            Registration
+        );
+
     public override TDomain Read(DbDataReader reader, int ordinal) =>
         TConverter.FromProvider(ProviderColumns.Read<TProvider>(reader, ordinal));
 
@@ -21,10 +27,4 @@ internal sealed class StructConversion<TDomain, TProvider, TConverter> : ValueCo
         sink.Add(TConverter.ToProvider(value));
 
     public override void BindNull(ParameterSink sink) => sink.AddNull<TProvider>();
-
-    public override IReadOnlyList<ValueConversion> Collections =>
-        CollectionConversions.Of<TDomain, TProvider>(
-            new ConvertedElements<TDomain, TProvider, TConverter>(),
-            Registration
-        );
 }

@@ -19,6 +19,12 @@ internal sealed class NullableStructConversion<TDomain, TProvider, TConverter>
     public override string Registration =>
         ConverterRegistration.Of<TDomain, TProvider, TConverter>();
 
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.OfNullable<TDomain?, TProvider>(
+            new NullableStructElements<TDomain, TProvider, TConverter>(),
+            Registration
+        );
+
     public override TDomain? Read(DbDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal)
             ? default(TDomain?)
@@ -37,12 +43,4 @@ internal sealed class NullableStructConversion<TDomain, TProvider, TConverter>
     }
 
     public override void BindNull(ParameterSink sink) => sink.AddNull<TProvider>();
-
-    public override IReadOnlyList<ValueConversion> Collections =>
-        NullableProviderArray.Supports<TProvider>()
-            ? CollectionConversions.Of<TDomain?, TProvider>(
-                new NullableStructElements<TDomain, TProvider, TConverter>(),
-                Registration
-            )
-            : [];
 }

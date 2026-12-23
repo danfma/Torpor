@@ -133,7 +133,8 @@ public ref struct SqlQueryHandler
     /// <typeparam name="T">The type of the value.</typeparam>
     /// <param name="value">The value.</param>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T"/> is a mapped entity, a component, or claimed by two registrations.
+    /// <typeparamref name="T"/> is a mapped entity, a component, claimed by two registrations, or an
+    /// array or list of a registered type that cannot be bound, such as a native database enum.
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// <typeparamref name="T"/> is a <see cref="Nullable{T}"/> outside the core's set that no value

@@ -536,9 +536,10 @@ var byArray = await session
     .UniqueResultAsync<long>();
 ```
 
-An array of a [native database enum](mapping.md#enums) is not supported yet and throws
-`InvalidOperationException`: write one hole per value. `IReadOnlyList<T>` and `IEnumerable<T>` are
-not bound; pass an array or a `List<T>`.
+Binding an array of a [native database enum](mapping.md#enums), or of a type converted to `byte` or
+`sbyte`, or with NULL elements over a value type the driver does not know, is not supported yet and throws `InvalidOperationException`: write one hole per value. This
+holds for a native enum even when the data source maps it with `MapEnum`. Arrays of JSON documents are not bound, and neither are `IReadOnlyList<T>` and `IEnumerable<T>`: pass
+an array or a `List<T>`.
 
 | Call | Returns |
 |---|---|

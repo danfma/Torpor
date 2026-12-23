@@ -18,6 +18,12 @@ internal sealed class ClassConversion<TDomain, TProvider, TConverter> : ValueCon
     public override string Registration =>
         ConverterRegistration.Of<TDomain, TProvider, TConverter>();
 
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.OfNullable<TDomain, TProvider>(
+            new ClassElements<TDomain, TProvider, TConverter>(),
+            Registration
+        );
+
     public override TDomain Read(DbDataReader reader, int ordinal) =>
         TConverter.FromProvider(ProviderColumns.Read<TProvider>(reader, ordinal));
 
@@ -34,12 +40,4 @@ internal sealed class ClassConversion<TDomain, TProvider, TConverter> : ValueCon
     }
 
     public override void BindNull(ParameterSink sink) => sink.AddNull<TProvider>();
-
-    public override IReadOnlyList<ValueConversion> Collections =>
-        NullableProviderArray.Supports<TProvider>()
-            ? CollectionConversions.Of<TDomain, TProvider>(
-                new ClassElements<TDomain, TProvider, TConverter>(),
-                Registration
-            )
-            : [];
 }

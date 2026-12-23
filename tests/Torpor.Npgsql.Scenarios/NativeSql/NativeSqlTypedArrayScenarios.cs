@@ -46,6 +46,7 @@ public abstract class NativeSqlTypedArrayScenarios
             OrderId.From(second),
             OrderId.From(Guid.NewGuid()),
         };
+
         var list = new List<OrderId> { OrderId.From(second) };
 
         var byArray = await session

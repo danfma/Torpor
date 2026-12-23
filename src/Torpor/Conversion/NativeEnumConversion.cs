@@ -30,6 +30,9 @@ internal sealed class NativeEnumConversion<TEnum, TConverter> : ValueConversion<
     public override string Registration =>
         $"generated enum storage '{_storageKey}' ({TypeNames.Of<TEnum>()} to native enum {_databaseType})";
 
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.NativeEnum<TEnum>(Registration, _databaseType);
+
     public override TEnum Read(DbDataReader reader, int ordinal) =>
         TConverter.FromProvider(reader.GetString(ordinal));
 
@@ -38,7 +41,4 @@ internal sealed class NativeEnumConversion<TEnum, TConverter> : ValueConversion<
 
     public override void BindNull(ParameterSink sink) =>
         sink.AddNullWithDatabaseType(_databaseType);
-
-    public override IReadOnlyList<ValueConversion> Collections =>
-        CollectionConversions.Unsupported<TEnum>(Registration, _databaseType);
 }

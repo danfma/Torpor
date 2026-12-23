@@ -24,6 +24,11 @@ namespace Torpor.Conversion;
 /// break needs a major release. Only Torpor creates an instance.
 /// </para>
 /// <para>
+/// <b>Collections.</b> A registered type also gives an entry to its array and its list, which bind
+/// as one array of the provider type. Binding one Torpor cannot write (a native database enum, a
+/// <see cref="byte"/> provider) throws <see cref="System.InvalidOperationException"/>; reading is the driver's.
+/// </para>
+/// <para>
 /// <b>Lookup.</b> One entry per type, at the type's process-wide slot: finding it costs one array
 /// read and no hashing or reflection. A value object costs one virtual call more (its converter);
 /// a provider type or an unregistered type has no entry and is read or bound as is, with no
@@ -200,14 +205,16 @@ public sealed class ValueConversions
     /// Binds <paramref name="value"/> as one parameter, for a hole whose type is unconstrained
     /// (<c>AppendFormatted&lt;T&gt;(T value)</c>). A registered value object binds its provider
     /// value, or the NULL of its provider type; a <see cref="Nullable{T}"/> of the core's set binds
-    /// its value or <c>AddNull&lt;X&gt;</c>; any other type binds as is, and a null reference binds
+    /// its value or <c>AddNull&lt;X&gt;</c>; an array or list of a registered type binds one array of
+    /// its provider type; any other type binds as is, and a null reference binds
     /// <c>AddNull&lt;T&gt;</c>. The binder never receives a <see cref="Nullable{T}"/>.
     /// </summary>
     /// <typeparam name="T">The type of the hole.</typeparam>
     /// <param name="sink">The parameters of the command and the driver's binder.</param>
     /// <param name="value">The value.</param>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T"/> is a component, or two registrations claim it; nothing is bound.
+    /// <typeparamref name="T"/> is a component, two registrations claim it, or it is a collection that
+    /// cannot be bound; nothing is bound.
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// <typeparamref name="T"/> is a <see cref="Nullable{T}"/> outside the core's set that no value

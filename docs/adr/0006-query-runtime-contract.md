@@ -588,16 +588,19 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
   built from the converter when the registry is built, with no reflection and no
   `MakeGenericType`.
   - A hole converts element by element into one array of the provider type and binds it as one
-    parameter: one array per execution and no boxing. A NULL element stays NULL; a null
+    parameter: no per-element boxing; one array per execution, plus a small holder when elements can be
+    NULL. A NULL element stays NULL; a null
     collection binds the NULL of the array; an empty one binds an empty array.
   - `T[]` of an ambiguous `T` is ambiguous. A registration of the collection type itself wins over
     the derived entry.
-  - An array or list of a native database enum throws `InvalidOperationException`: the binder
-    cannot yet name an array type.
-  - There is no entry for a `byte` or `sbyte` provider (the driver writes `byte[]` as `bytea`),
-    for JSON documents, or for NULL-able elements over a value provider type outside the driver's
-    core set. `IReadOnlyList<T>` and other interfaces are not covered, because the driver does not
-    accept them for a provider type either.
+  - Binding an array or list of a native database enum (the binder cannot yet name an array
+    type), of a type with a `byte` or `sbyte` provider (the driver writes `byte[]` as one binary
+    value), or of NULL-able elements over a value provider type outside the core set throws
+    `InvalidOperationException`. Reading such a collection is left to the driver.
+    This changes behaviour for a data source that maps a native enum itself (`MapEnum`): an
+    array hole of it reached the driver and worked, and is now refused.
+  - There is no entry for JSON documents. `IReadOnlyList<T>` and other interfaces are not covered,
+    because the driver does not accept them for a provider type either.
   - `[Sql]` methods bind through the same hole. Criteria and `[Query]` `Contains` bind one
     parameter per value through the column's converter and were not affected.
 - **Which calls pay the virtual call (amended in Phase 4, measured in benchmark 0002).** Every call

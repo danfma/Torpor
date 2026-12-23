@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Conversion;
 using Torpor.Sessions;
 using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Conversion.Parcels;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Conversion;
 
@@ -79,6 +81,40 @@ public sealed class ArrayBindingTests
         var calls = Bound(sink => Conversions.Bind(sink, codes));
 
         await Assert.That(calls).IsEqualTo("Add<String[]>(PX-9;null)");
+    }
+
+    [Test]
+    public async Task ANullElementStaysNullInAListOfNullableStructs()
+    {
+        var ids = new List<ParcelId?> { null, ParcelId.From(First) };
+
+        var calls = Bound(sink => Conversions.Bind(sink, ids));
+
+        await Assert.That(calls).IsEqualTo($"Add<Nullable`1[]>(null;{First})");
+    }
+
+    [Test]
+    public async Task ElementsOverAnUnsignedProviderBindItsArray()
+    {
+        var conversions = Enums(catalog =>
+            catalog.AddEnumConversion<Mood, uint, MoodAsUnsigned>("uint")
+        );
+
+        var calls = Bound(sink => conversions.Bind(sink, new Mood?[] { Mood.Sad, null }));
+
+        await Assert.That(calls).IsEqualTo("Add<Nullable`1[]>(1;null)");
+    }
+
+    [Test]
+    public async Task AnArrayOfARegisteredTypeStillReadsThroughTheDriver()
+    {
+        var ids = new[] { ParcelId.From(First) };
+        var reader = new ColumnReader(ids);
+
+        var read = Conversions.Read<ParcelId[]>(reader, 0);
+
+        await Assert.That(read).IsSameReferenceAs(ids);
+        await Assert.That(string.Join(",", reader.Calls)).IsEqualTo("GetFieldValue<ParcelId[]>(0)");
     }
 
     [Test]
@@ -166,7 +202,7 @@ public sealed class ArrayBindingTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task AByteBackedTypeHasNoArrayBinding(bool isSigned)
+    public async Task ACollectionOfAByteBackedTypeIsRefused(bool isSigned)
     {
         var conversions = Enums(catalog =>
         {
@@ -180,9 +216,45 @@ public sealed class ArrayBindingTests
             }
         });
 
-        var calls = Bound(sink => conversions.Bind(sink, new[] { Mood.Sad }));
+        var binder = new RecordingBinder();
 
-        await Assert.That(calls).IsEqualTo($"Add<Mood[]>({Mood.Sad})");
+        await Assert
+            .That(() => conversions.Bind(binder.Sink(), new[] { Mood.Sad }))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("binary value");
+
+        await Assert.That(binder.Calls).IsEmpty();
+    }
+
+    [Test]
+    public async Task ACollectionOfANativeEnumStillReadsThroughTheDriver()
+    {
+        var conversions = Enums(catalog =>
+            catalog.AddNativeEnumConversion<Mood, MoodAsText>("native", "billing.mood")
+        );
+
+        var reader = new ColumnReader(new[] { Mood.Sad });
+
+        var read = conversions.Read<Mood[]>(reader, 0);
+
+        await Assert.That(read).IsEquivalentTo(new[] { Mood.Sad }, CollectionOrdering.Matching);
+        await Assert.That(string.Join(",", reader.Calls)).IsEqualTo("GetFieldValue<Mood[]>(0)");
+    }
+
+    // A provider type missing from the list would silently lose its NULL-able arrays.
+    [Test]
+    public async Task EveryValueProviderTypeButTheBytesHasAnArrayWithNullElements()
+    {
+        var supports = typeof(ValueConversions)
+            .Assembly.GetType("Torpor.Conversion.Arrays.NullableProviderArray", throwOnError: true)!
+            .GetMethod("Supports")!;
+
+        var missing = ProviderTypes
+            .All.Where(type => type.IsValueType && type != typeof(byte) && type != typeof(sbyte))
+            .Where(type => !(bool)supports.MakeGenericMethod(type).Invoke(null, null)!)
+            .ToArray();
+
+        await Assert.That(missing).IsEmpty();
     }
 
     private static string Bound(Action<Torpor.Sql.Binding.ParameterSink> bind)
@@ -236,6 +308,13 @@ public sealed class ArrayBindingTests
         public static int ToProvider(Mood value) => (int)value;
 
         public static Mood FromProvider(int value) => (Mood)value;
+    }
+
+    private sealed class MoodAsUnsigned : IValueConverter<Mood, uint>
+    {
+        public static uint ToProvider(Mood value) => (uint)value;
+
+        public static Mood FromProvider(uint value) => (Mood)value;
     }
 
     private sealed class MoodAsByte : IValueConverter<Mood, byte>

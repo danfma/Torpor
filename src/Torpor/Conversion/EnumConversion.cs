@@ -26,6 +26,12 @@ internal sealed class EnumConversion<TEnum, TProvider, TConverter> : ValueConver
     public override string Registration =>
         $"generated enum storage '{_storageKey}' ({TypeNames.Of<TEnum>()} to {TypeNames.Of<TProvider>()})";
 
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.Of<TEnum, TProvider>(
+            new ConvertedElements<TEnum, TProvider, TConverter>(),
+            Registration
+        );
+
     public override TEnum Read(DbDataReader reader, int ordinal) =>
         TConverter.FromProvider(ProviderColumns.Read<TProvider>(reader, ordinal));
 
@@ -33,10 +39,4 @@ internal sealed class EnumConversion<TEnum, TProvider, TConverter> : ValueConver
         sink.Add(TConverter.ToProvider(value));
 
     public override void BindNull(ParameterSink sink) => sink.AddNull<TProvider>();
-
-    public override IReadOnlyList<ValueConversion> Collections =>
-        CollectionConversions.Of<TEnum, TProvider>(
-            new ConvertedElements<TEnum, TProvider, TConverter>(),
-            Registration
-        );
 }

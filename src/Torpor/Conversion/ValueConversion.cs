@@ -30,6 +30,12 @@ internal abstract class ValueConversion
     public virtual object? ClaimKey => null;
 
     /// <summary>
+    /// Gets the entries of the collections of this entry's type, which bind each element through this
+    /// registration; none unless the entry overrides it.
+    /// </summary>
+    public virtual IReadOnlyList<ValueConversion> Collections => [];
+
+    /// <summary>
     /// Whether <paramref name="other"/> is the same registration: the same <see cref="ClaimKey"/>, or
     /// with none, the same entry kind and type arguments, so the same (type, provider, converter), or
     /// the same component.
@@ -38,12 +44,6 @@ internal abstract class ValueConversion
         ClaimKey is { } key
             ? key.Equals(other.ClaimKey) && Type == other.Type
             : other.ClaimKey is null && GetType() == other.GetType();
-
-    /// <summary>
-    /// Gets the entries of the collections of this entry's type, which bind each element through this
-    /// registration; none unless the entry overrides it.
-    /// </summary>
-    public virtual IReadOnlyList<ValueConversion> Collections => [];
 
     /// <summary>Creates the entry of this entry's type that rejects every use, naming every registration.</summary>
     /// <param name="registrations">The distinct registrations of this type; at least two.</param>
