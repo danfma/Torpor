@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Testing.ManyToMany;
 
 namespace Torpor.Npgsql.Scenarios.ManyToMany;
 

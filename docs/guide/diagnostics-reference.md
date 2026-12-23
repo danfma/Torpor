@@ -710,9 +710,9 @@ Error, `Torpor.Mapping`. See [ADR-0026](../adr/0026-composite-keys.md).
 
 > `The column '{0}' of '{1}' is shared with another member of the entity, but that member reads '{2}' and the key's leaf is '{3}'`
 
-**Cause.** A column shared with the entity's own key has another provider type than the leaf of the referenced key.
+**Cause.** A column shared with the entity's own key has another provider type than the leaf of the referenced key, or another database type: one is a native enum and the other is text, or the two name different enum types. Names are compared as written, so `wing` and `public.wing` differ.
 
-**Fix.** Make the two leaves the same type, or use a column of its own.
+**Fix.** Make the two leaves the same type, stored the same way, or use a column of its own.
 
 ### TORP0115: Every key column is shared
 

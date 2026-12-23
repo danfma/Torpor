@@ -3,7 +3,7 @@ using System.Threading.Tasks;
 using Torpor.Contexts;
 using Torpor.Sessions.Associations;
 
-namespace Torpor.Npgsql.Scenarios.ManyToMany;
+namespace Torpor.Testing.ManyToMany;
 
 /// <summary>A context whose query fetches a many-to-many through its association (TORP0092's advice).</summary>
 [Aggregate(typeof(M2mCourse), Property = "Courses", Repository = "CourseRepository")]

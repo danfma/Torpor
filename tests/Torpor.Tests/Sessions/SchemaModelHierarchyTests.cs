@@ -7,13 +7,13 @@ using static Torpor.Tests.Sessions.SchemaModelFixtures.DeclaredSchema;
 namespace Torpor.Tests.Sessions;
 
 /// <summary>
-/// The keys and indexes of associations over a class hierarchy. An edge to a subtype, or declared on
-/// one, is described by no key and no index yet (ADR-0040, slice 3).
+/// The keys and indexes of associations over a class hierarchy: the one table of the root holds
+/// those of every type, and a reference to a subtype is a reference to that table (ADR-0040).
 /// </summary>
 public class SchemaModelHierarchyTests
 {
     [Test]
-    public async Task EdgesToASubtypeOrDeclaredOnOneGetNoForeignKeyAndNoIndex()
+    public async Task EdgesToASubtypeOrDeclaredOnOneAreKeysOfTheHierarchyTable()
     {
         Declare<Port>(
             "ports",
@@ -27,7 +27,7 @@ public class SchemaModelHierarchyTests
 
         Declare<Ship>(
             "ships",
-            ["id", "home_port_id", "kind"],
+            ["id", "home_port_id", "kind", "refit_port_id"],
             discriminator: "kind",
             associations: EntityAssociations.Create(
                 [
@@ -68,12 +68,35 @@ public class SchemaModelHierarchyTests
             catalog,
             "ships",
             "pk ships_pkey (id)",
-            "fk ships_home_port_id_fkey (home_port_id) -> ports (id)"
+            "fk ships_yard_id_fkey (yard_id) -> yards (id)",
+            "fk ships_home_port_id_fkey (home_port_id) -> ports (id)",
+            "fk ships_refit_port_id_fkey (refit_port_id) -> ports (id)",
+            "ix ships_home_port_id_idx (home_port_id)",
+            "ix ships_yard_id_idx (yard_id)"
         );
 
-        await Matches(catalog, "voyages", "pk voyages_pkey (id)");
-        await Matches(catalog, "barrels", "pk barrels_pkey (id)");
-        await Matches(catalog, "tanker_grades");
+        await Matches(
+            catalog,
+            "voyages",
+            "pk voyages_pkey (id)",
+            "fk voyages_tanker_id_fkey (tanker_id) -> ships (id)",
+            "ix voyages_tanker_id_idx (tanker_id)"
+        );
+
+        await Matches(
+            catalog,
+            "barrels",
+            "pk barrels_pkey (id)",
+            "fk barrels_tanker_id_fkey (tanker_id) -> ships (id)",
+            "ix barrels_tanker_id_idx (tanker_id)"
+        );
+
+        await Matches(
+            catalog,
+            "tanker_grades",
+            "fk tanker_grades_tanker_id_fkey (tanker_id) -> ships (id)",
+            "ix tanker_grades_tanker_id_idx (tanker_id)"
+        );
     }
 
     private sealed class Port;

@@ -9,6 +9,7 @@ using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Npgsql.Scenarios.Diagnostics;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Testing.ManyToMany;
 using Torpor.Testing.Sessions;
 
 namespace Torpor.Npgsql.Scenarios.ManyToMany;

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using Torpor.Mapping;
 
-namespace Torpor.Npgsql.Scenarios.ManyToMany;
+namespace Torpor.Testing.ManyToMany;
 
 public sealed class M2mCourse
 {

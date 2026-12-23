@@ -49,7 +49,7 @@ public sealed class CriteriaColumnsTests
         await Assert
             .That(text.Split('\n').Select(line => line.Trim()).ToArray())
             .Contains(
-                "global::Torpor.Sessions.Queries.Criteria.TextColumn<global::Probe.Widget, string>.Generated(WidgetPersistence.CriteriaShape, 1, static (value, sink) => sink.Add<string>(value));"
+                "global::Torpor.Sessions.Queries.Criteria.TextColumn<global::Probe.Widget, string>.Generated(WidgetPersistence.CriteriaShape, 1, \"Name\", static (value, sink) => sink.Add<string>(value), static (reader, ordinal) => reader.GetString(ordinal));"
             );
 
         await Assert
@@ -191,7 +191,7 @@ public sealed class CriteriaColumnsTests
             using Torpor.Sessions.Queries.Criteria;
             public class Forged : Column<object, string>
             {
-                public Forged(EntityShape shape) : base(shape, 0, static (value, sink) => sink.Add(value)) { }
+                public Forged(EntityShape shape) : base(shape, 0, "Name", static (value, sink) => sink.Add(value), static (reader, ordinal) => reader.GetString(ordinal)) { }
             }
             """
         );
@@ -225,6 +225,27 @@ public sealed class CriteriaColumnsTests
         await Assert.That(driver.GetRunResult().Diagnostics.Any(d => d.Id == "TORP0012")).IsTrue();
     }
 
+    /// <summary>The helper the readers call takes no name that a mapped member can have.</summary>
+    [Test]
+    public async Task AMemberNamedAfterTheReadHelperStillCompiles()
+    {
+        var source = Source.Replace("_name", "_fromProvider", StringComparison.Ordinal);
+
+        GeneratorHarness
+            .Driver()
+            .RunGeneratorsAndUpdateCompilation(
+                GeneratorHarness.CompilationWithDomainSources(source),
+                out var output,
+                out _
+            );
+
+        var errors = output
+            .GetDiagnostics()
+            .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+
+        await Assert.That(string.Join("; ", errors)).IsEqualTo("");
+    }
+
     [Test]
     [Arguments("_widgetColumns")]
     [Arguments("_toProvider")]
@@ -238,6 +259,30 @@ public sealed class CriteriaColumnsTests
             .Driver()
             .RunGenerators(GeneratorHarness.CompilationWithDomainSources(source));
 
+        await Assert.That(driver.GetRunResult().Diagnostics.Any(d => d.Id == "TORP0040")).IsTrue();
+    }
+
+    /// <summary>A field mapped by the backing-field name of a property keeps its underscores.</summary>
+    [Test]
+    public async Task AMemberWhoseNameIsTheReadHelperIsTorp0040()
+    {
+        var source = Source
+            .Replace(
+                "private string? _name;",
+                "public string? __FromProvider { get; set; }",
+                StringComparison.Ordinal
+            )
+            .Replace(
+                "Field<string?>(\"_name\")",
+                "Field<string?>(\"<__FromProvider>k__BackingField\")",
+                StringComparison.Ordinal
+            );
+
+        var driver = GeneratorHarness
+            .Driver()
+            .RunGenerators(GeneratorHarness.CompilationWithDomainSources(source));
+
+        await Assert.That(driver.GetRunResult().Diagnostics.Any(d => d.Id == "TORP0040")).IsTrue();
         await Assert.That(driver.GetRunResult().Diagnostics.Any(d => d.Id == "TORP0040")).IsTrue();
     }
 

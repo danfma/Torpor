@@ -53,6 +53,10 @@ internal sealed class SeaFreight : CarriedFreight
     private readonly string _vessel = "";
     private readonly int? _berth;
 
+    public string Vessel => _vessel;
+
+    public int? Berth => _berth;
+
     private SeaFreight() { }
 
     public SeaFreight(
