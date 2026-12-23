@@ -37,6 +37,18 @@ internal sealed class FlushOrder
         WriteKind.VersionOnly,
         WriteKind.Insert,
         WriteKind.Update,
+        WriteKind.ElementDelete,
+        WriteKind.ElementInsert,
+        WriteKind.Delete,
+    ];
+
+    // Walked only by a session that has written a many-to-many: the flush of any other pays nothing
+    // for the join kinds.
+    private static readonly WriteKind[] KindsWithJoins =
+    [
+        WriteKind.VersionOnly,
+        WriteKind.Insert,
+        WriteKind.Update,
         WriteKind.JoinDeleteByOwner,
         WriteKind.JoinDelete,
         WriteKind.JoinInsert,
@@ -49,6 +61,7 @@ internal sealed class FlushOrder
 
     private List<EntityTracker>? _collectionOwners;
     private List<EntityTracker>? _ownedChildren;
+    private WriteKind[] _kinds = Kinds;
 
     /// <summary>Gets the number of trackers.</summary>
     public int Count => _trackers.Count;
@@ -70,7 +83,7 @@ internal sealed class FlushOrder
     public const int StepAfterGuards = 1;
 
     /// <summary>Gets the number of write kinds a flush walks.</summary>
-    public static int KindCount => Kinds.Length;
+    public int KindCount => _kinds.Length;
 
     /// <summary>Places a tracker after every tracker of the same or a lower rank.</summary>
     /// <param name="tracker">The new tracker.</param>
@@ -122,13 +135,26 @@ internal sealed class FlushOrder
     public List<EntityTracker>.Enumerator GetEnumerator() => _trackers.GetEnumerator();
 
     /// <summary>
-    /// Gets or sets the session's join writes (ADR-0035): flat lists written between the entity
-    /// writes, <see langword="null"/> until a flush changes an owning many-to-many collection.
+    /// Gets the session's join writes (ADR-0035): flat lists written between the entity writes,
+    /// <see langword="null"/> until a flush changes an owning many-to-many collection.
     /// </summary>
-    public JoinWriteSource? Joins { get; set; }
+    public JoinWriteSource? Joins { get; private set; }
+
+    /// <summary>Gets the session's join writes, adding their kinds to the walk the first time.</summary>
+    /// <returns>The join writes.</returns>
+    public JoinWriteSource EnsureJoins()
+    {
+        if (Joins is null)
+        {
+            Joins = new JoinWriteSource();
+            _kinds = KindsWithJoins;
+        }
+
+        return Joins;
+    }
 
     /// <summary>Gets the write kind of a step of the flush.</summary>
     /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
     /// <returns>The write kind: owner guards first (ADR-0024), then inserts, updates and deletes.</returns>
-    public static WriteKind KindAt(int step) => Kinds[step];
+    public WriteKind KindAt(int step) => _kinds[step];
 }

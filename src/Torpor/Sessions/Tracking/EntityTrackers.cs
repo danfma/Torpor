@@ -149,7 +149,7 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
 
-    JoinWriteSource ICascadeTrackers.Joins => _flushOrder.Joins ??= new JoinWriteSource();
+    JoinWriteSource ICascadeTrackers.Joins => _flushOrder.EnsureJoins();
 
     /// <summary>
     /// Starts walking the pending writes of a flush whose cascade pass has run. It must run after the

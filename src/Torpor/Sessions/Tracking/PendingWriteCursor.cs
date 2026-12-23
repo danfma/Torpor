@@ -53,9 +53,9 @@ internal struct PendingWriteCursor : IPendingWrites
     /// <inheritdoc />
     public PendingWrite Next()
     {
-        for (; _step < FlushOrder.KindCount; _step++)
+        for (; _step < _order.KindCount; _step++)
         {
-            var kind = FlushOrder.KindAt(_step);
+            var kind = _order.KindAt(_step);
 
             // The join writes are flat lists of the session, not entries of its trackers.
             if (IsJoin(kind))
@@ -109,9 +109,9 @@ internal struct PendingWriteCursor : IPendingWrites
         var start = _nextEntry;
         var position = _position;
 
-        for (var step = _step; step < FlushOrder.KindCount; step++)
+        for (var step = _step; step < _order.KindCount; step++)
         {
-            var kind = FlushOrder.KindAt(step);
+            var kind = _order.KindAt(step);
 
             if (IsJoin(kind))
             {

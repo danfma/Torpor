@@ -63,6 +63,7 @@ public sealed class ManyToManyHierarchyGeneratorTests
         var (run, output) = Compile(Mappings(root: $"ManyToMany<Tag>(\"{field}\"){Table};"));
 
         await Assert.That(Errors(run, output)).IsEmpty();
+
         await Assert
             .That(Source(run, "PaymentMapping.g.cs"))
             .Contains("ManyToManyEdge.Owning(typeof(");

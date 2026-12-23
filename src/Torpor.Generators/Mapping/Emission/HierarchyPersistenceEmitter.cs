@@ -168,6 +168,7 @@ internal sealed class HierarchyPersistenceEmitter
             .. _layout.Collections.Select(collection => collection.Writer),
             .. _layout.ManyToMany,
         ];
+
         var elements = _layout.ElementCollections.Select(element => element.Writer).ToList();
 
         associations.WriteLoaderAttachment();

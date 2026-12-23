@@ -387,11 +387,13 @@ public abstract partial class ManyToManyScenarios
 
         await using var source = OpenSource();
         var factory = CreateWriteFactory(source.DataSource);
+
         var (laptop, plain, kit) = (
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
             Guid.CreateVersion7()
         );
+
         var tag = Guid.CreateVersion7();
 
         await ExecuteAsync($"INSERT INTO m2m_tags VALUES ('{tag}', 'fragile', 0)");

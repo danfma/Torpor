@@ -1698,6 +1698,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             };
 
             VerifyOwnershipThrough(index + 1);
+
             TPersistence.CascadeCollections(
                 entity,
                 new CollectionCascade(
