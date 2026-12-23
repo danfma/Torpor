@@ -50,19 +50,13 @@ internal sealed class FlushOrder
 
     private List<EntityTracker>? _collectionOwners;
     private List<EntityTracker>? _ownedChildren;
-    private List<EntityTracker>? _collectionRowWriters;
     private WriteKindSet _possibleWrites = WriteKindSet.EntityRows;
 
-    /// <summary>Creates the order of a session that has no tracker yet.</summary>
-    public FlushOrder() => Walk = WalkOf(_possibleWrites);
-
     /// <summary>
-    /// Gets the write kinds a flush walks now, in <see cref="KindAt"/> order: those of the entity
-    /// rows, and the others that a placed tracker can write. The array is replaced, never changed,
-    /// so a walk keeps the one it started with: the rows of a collection table are recorded by the
-    /// cascade pass, which runs before the walk starts.
+    /// Gets the write kinds a flush has to walk: those of the entity rows, and the others that a
+    /// placed tracker can write. <see cref="WalkOf"/> gives them in order.
     /// </summary>
-    public WriteKind[] Walk { get; private set; }
+    public WriteKindSet PossibleWrites => _possibleWrites;
 
     /// <summary>Gets the number of trackers.</summary>
     public int Count => _trackers.Count;
@@ -74,10 +68,12 @@ internal sealed class FlushOrder
     public int OwnedChildCount => _ownedChildren?.Count ?? 0;
 
     /// <summary>
-    /// Gets the number of trackers that can write the rows of a collection table (ADR-0036): none
-    /// in a session whose types map no such collection, which then pays nothing for them.
+    /// Gets the number of trackers to visit to settle the rows of collection tables (ADR-0036): the
+    /// <see cref="CollectionOwnerCount"/> when a tracked type can write such rows, and none
+    /// otherwise, so a session that cannot write them pays nothing for them.
     /// </summary>
-    public int CollectionRowWriterCount => _collectionRowWriters?.Count ?? 0;
+    public int ElementWriteOwnerCount =>
+        _possibleWrites.Overlaps(WriteKindSet.CollectionRows) ? CollectionOwnerCount : 0;
 
     /// <summary>Gets whether any tracker has a database-generated version (ADR-0016), so a flush reads the versions its writes return.</summary>
     public bool HasGeneratedVersions { get; private set; }
@@ -106,12 +102,6 @@ internal sealed class FlushOrder
         _trackers.Insert(position, tracker);
         HasGeneratedVersions |= tracker.HasGeneratedVersion;
         _possibleWrites |= tracker.PossibleWrites;
-        Walk = WalkOf(_possibleWrites);
-
-        if (tracker.PossibleWrites.Overlaps(WriteKindSet.CollectionRows))
-        {
-            (_collectionRowWriters ??= []).Add(tracker);
-        }
 
         if (tracker.HasCollections)
         {
@@ -128,11 +118,6 @@ internal sealed class FlushOrder
     /// <param name="position">The position, below <see cref="OwnedChildCount"/>.</param>
     /// <returns>The tracker.</returns>
     public EntityTracker OwnedChildAt(int position) => _ownedChildren![position];
-
-    /// <summary>Gets a tracker that can write the rows of a collection table.</summary>
-    /// <param name="position">The position, below <see cref="CollectionRowWriterCount"/>.</param>
-    /// <returns>The tracker.</returns>
-    public EntityTracker CollectionRowWriterAt(int position) => _collectionRowWriters![position];
 
     /// <summary>
     /// Gets a tracker whose entity type owns collections. The cascade pass walks these by position,
@@ -158,6 +143,14 @@ internal sealed class FlushOrder
     /// <returns>The write kind: owner guards first (ADR-0024), then inserts, updates and deletes.</returns>
     public static WriteKind KindAt(int step) => Kinds[step];
 
-    private static WriteKind[] WalkOf(WriteKindSet possible) =>
+    /// <summary>
+    /// Gets the kinds of a set in <see cref="KindAt"/> order, from an array built once and never
+    /// changed. A walk asks with the set it started with, so its steps do not shift when a tracker
+    /// is placed while it runs: the rows of a collection table are recorded by the cascade pass,
+    /// which runs before the walk starts.
+    /// </summary>
+    /// <param name="possible">The set.</param>
+    /// <returns>The kinds.</returns>
+    public static WriteKind[] WalkOf(WriteKindSet possible) =>
         Walks[possible.Bits] ??= Array.FindAll(Kinds, possible.Contains);
 }

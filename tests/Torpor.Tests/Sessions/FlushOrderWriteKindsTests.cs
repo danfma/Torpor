@@ -45,7 +45,7 @@ public sealed class FlushOrderWriteKindsTests
                     + "ElementDelete plain, ElementDelete owner, "
                     + "ElementInsert plain, ElementInsert owner, Delete owner, Delete plain"
             );
-        await Assert.That(order.CollectionRowWriterCount).IsEqualTo(1);
+        await Assert.That(order.ElementWriteOwnerCount).IsEqualTo(1);
     }
 
     [Test]
@@ -56,14 +56,25 @@ public sealed class FlushOrderWriteKindsTests
 
         _ = PendingWriteCursor.WithoutGuards(order).Next();
 
-        await Assert.That(order.CollectionRowWriterCount).IsEqualTo(0);
-        await Assert.That(order.Walk).DoesNotContain(WriteKind.ElementInsert);
+        await Assert.That(order.ElementWriteOwnerCount).IsEqualTo(0);
+        await Assert
+            .That(FlushOrder.WalkOf(order.PossibleWrites))
+            .DoesNotContain(WriteKind.ElementInsert);
 
         order.Place(new CountingTracker("owner", asked, WriteKindSet.CollectionRows));
         asked.Clear();
         _ = PendingWriteCursor.WithoutGuards(order).Next();
 
         await Assert.That(asked).Contains("ElementInsert owner");
+    }
+
+    [Test]
+    public async Task ACollectionOwnerThatWritesNoCollectionRowsIsNotVisitedToSettleThem()
+    {
+        var order = Order(new CountingTracker("owner", [], ownsCollections: true));
+
+        await Assert.That(order.CollectionOwnerCount).IsEqualTo(1);
+        await Assert.That(order.ElementWriteOwnerCount).IsEqualTo(0);
     }
 
     [Test]
@@ -95,9 +106,13 @@ public sealed class FlushOrderWriteKindsTests
     private sealed class CountingTracker(
         string name,
         List<string> asked,
-        WriteKindSet extraWrites = default
+        WriteKindSet extraWrites = default,
+        bool ownsCollections = false
     ) : EntityTracker(0)
     {
+        public override bool HasCollections =>
+            ownsCollections || extraWrites.Overlaps(WriteKindSet.CollectionRows);
+
         public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows | extraWrites;
 
         public override PendingWrite NextWrite(WriteKind kind, int start)
