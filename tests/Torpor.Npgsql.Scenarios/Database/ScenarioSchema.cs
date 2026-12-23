@@ -112,6 +112,8 @@ internal static class ScenarioSchema
                 + ReadOnly.ImmutableEntityScenarios.Ddl
                 + "\n"
                 + SchemaValidation.SchemaValidationScenarios.RegistryDdl
+                + "\n"
+                + ProjectedReads.CriteriaProjectionScenarios.Ddl
         );
 
         await command.ExecuteNonQueryAsync();
