@@ -68,6 +68,7 @@ public abstract class FunctionQueryScenarios(ScenarioDatabase database)
         await Assert.That(Read(await shelf.Trimmed(ids, "Beta"), ids)).IsEqualTo("b");
         await Assert.That(Read(await shelf.LongerThan(ids, 6), ids)).IsEqualTo("bcd");
         await Assert.That(Read(await shelf.HoldingByPosition(ids, "off"), ids)).IsEqualTo("cd");
+
         await Assert
             .That(Read(await shelf.MatchingExpression(ids, "^5[0-9]+ "), ids))
             .IsEqualTo("d");
@@ -86,6 +87,7 @@ public abstract class FunctionQueryScenarios(ScenarioDatabase database)
     )> SeedAsync()
     {
         var scenario = NpgsqlScenario.Open(database);
+
         var captions = Rows.Select(row => new Caption(Guid.NewGuid(), row.Title, row.Note))
             .ToArray();
 

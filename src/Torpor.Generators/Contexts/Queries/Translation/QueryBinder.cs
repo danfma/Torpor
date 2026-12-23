@@ -107,6 +107,7 @@ internal sealed class QueryBinder(
         var variable = model.Variable.Text;
         var constants = new ConstantResolver(binding);
         var values = new ValueResolver(method, entity, members, constants, variable, binding);
+
         var functions = new FunctionBinder(
             entity,
             selection.Declaration.Functions.ToList(),
@@ -115,6 +116,7 @@ internal sealed class QueryBinder(
             constants,
             binding
         );
+
         var filters = new List<string>();
 
         foreach (var filter in model.Filters.TakeWhile(_ => !binding.IsStopped))

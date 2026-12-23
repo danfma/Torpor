@@ -35,6 +35,7 @@ internal sealed class FunctionBinder(
         {
             var expected =
                 signature.Parameters[i] != FunctionTable.Same ? null : arguments.FirstOrDefault();
+
             var type = expected?.Column.ComparedType ?? signature.Parameters[i];
             var position = new ArgumentPosition(call, signature, i, type, expected);
 
@@ -77,6 +78,7 @@ internal sealed class FunctionBinder(
     private (string Code, Subject? Read)? Argument(ArgumentPosition position)
     {
         var argument = position.Call.Arguments[position.Index];
+
         var isFirstOfSame =
             position.Index == 0 && position.Signature.Parameters[0] == FunctionTable.Same;
 
