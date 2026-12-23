@@ -3,14 +3,14 @@ using Torpor.Generators.Emission;
 namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>
-/// What a one-to-many collection writes into the generated persistence (ADR-0009): its edge in the
+/// What a one-to-many (ADR-0009) or many-to-many (ADR-0035) collection writes into the generated persistence: its edge in the
 /// entity's associations, the statement that gives the field a persistent bag, the call that hands the
 /// field to the cascade pass, its startup probes and its accessors. A collection has no column, so it
 /// is not an <see cref="IMemberWriter"/>.
 /// </summary>
 internal interface ICollectionWriter
 {
-    /// <summary>The position among the entity's collections, in declaration order: its edge's place and its loader's index.</summary>
+    /// <summary>The position among the entity's collections of its kind, in declaration order: its edge's place and, if it has one, its loader's index.</summary>
     int Index { get; }
 
     /// <summary>The expression of the collection's edge, as <c>EntityAssociations.Create</c> takes it.</summary>

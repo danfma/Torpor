@@ -1,6 +1,7 @@
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
 
 namespace Torpor.Sessions.Loading;
 
@@ -28,6 +29,9 @@ internal sealed class AssociationInitialization<TEntity>(
         return true;
     }
 
+    public bool ManyToMany<TTarget>(ManyToManyAssociation<TEntity, TTarget> association)
+        where TTarget : class => throw ManyToManyNotSupported.Of(typeof(TEntity), association.Name);
+
     public bool ElementCollection<TElement>(
         ElementCollectionAssociation<TEntity, TElement> association
     )
@@ -53,6 +57,10 @@ internal sealed class AsyncAssociationInitialization<TEntity>(
 
     public ValueTask ManyToOne<TTarget>(ManyToOneAssociation<TEntity, TTarget> association)
         where TTarget : class => session.InitializeAsync(entity, association, cancellationToken);
+
+    public ValueTask ManyToMany<TTarget>(ManyToManyAssociation<TEntity, TTarget> association)
+        where TTarget : class =>
+        ValueTask.FromException(ManyToManyNotSupported.Of(typeof(TEntity), association.Name));
 
     public ValueTask ElementCollection<TElement>(
         ElementCollectionAssociation<TEntity, TElement> association
