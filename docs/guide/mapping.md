@@ -406,6 +406,13 @@ document, and reading the owner with its values about 1.4 times. An unchanged ba
 almost nothing, while a document is serialized to be compared
 ([benchmark 0022](../benchmarks/0022-element-collections.md)).
 
+## Many-to-many collections: not loaded or written yet
+
+`ManyToMany<TTarget>` is accepted and checked at build time
+([ADR-0035](../adr/0035-many-to-many-collections.md)), but Torpor does not yet load or write its
+join table. Reading or changing the collection, adding an entity with members and deleting the
+owning side throw `NotSupportedException`. Until then, map the join table as an entity of its own.
+
 ## Hierarchies: one table for a class and its subclasses
 
 A class and the classes derived from it share one table, and a discriminator column says which
@@ -505,6 +512,8 @@ public sealed class WirePaymentMapping : SubclassMapping<WirePayment>
   its own over one identity map ([queries](queries.md#repositories-and-signature-queries)). An
   abstract subclass with no concrete type below it is the exception (`TORP0073`, beside
   [`TORP0168`](diagnostics-reference.md#torp0168-abstract-subclass-with-no-concrete-type-below-it)).
+- **Many-to-many does not take a hierarchy yet.** A `ManyToMany` on a root, or of one of its
+  classes, is TORP0166: map the join table as an entity of its own.
 
 ## Composite keys
 

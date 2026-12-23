@@ -17,11 +17,15 @@ internal sealed record AssociationsTarget(
     string Persistence,
     IReadOnlyList<MemberMap> References,
     IReadOnlyList<CollectionMap> Collections,
-    IReadOnlyList<ElementBagMap> ElementCollections
+    IReadOnlyList<ElementBagMap> ElementCollections,
+    IReadOnlyList<ManyToManyMap> ManyToMany
 )
 {
     public bool IsEmpty =>
-        References.Count == 0 && Collections.Count == 0 && ElementCollections.Count == 0;
+        References.Count == 0
+        && Collections.Count == 0
+        && ElementCollections.Count == 0
+        && ManyToMany.Count == 0;
 
     public static AssociationsTarget Of(EntityMap map) =>
         new(
@@ -33,7 +37,8 @@ internal sealed record AssociationsTarget(
             map.PersistenceType,
             map.LoadableReferences.ToList(),
             map.Collections.ToList(),
-            map.ElementCollections.ToList()
+            map.ElementCollections.ToList(),
+            map.ManyToMany.ToList()
         );
 
     /// <summary>The root's associations, then those the subclass inherits and declares.</summary>
@@ -71,7 +76,9 @@ internal sealed record AssociationsTarget(
             root.QualifiedPersistenceType,
             references,
             collections,
-            elementCollections
+            elementCollections,
+            // A many-to-many in a hierarchy is refused (ADR-0035), so a subclass has none.
+            []
         );
     }
 }

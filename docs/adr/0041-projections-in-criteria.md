@@ -344,9 +344,9 @@ what `[Query]` takes.
 **Work in progress it meets**
 
 - **#178** (`[Query]`, open): slice 5 needs it merged.
-- **#93 (ADR-0034).** Slice 5 of that ADR is on `main` (#180). Its slice 7 changes `KnownEntity` and
-  `ContextSelection` and lets repositories use hierarchy types (TORP0166 until then). Slice 5 here
-  touches the same files. Neither blocks the other.
+- **#93 (ADR-0034).** Slice 5 of that ADR is on `main` (#180). Its slice 7 changed `KnownEntity` and
+  `ContextSelection` and lets repositories use hierarchy types. Slice 5 here touches the same
+  files.
 - **#94 (ADR-0035).** #179 changes `ISession`, `SessionFactory` and the associations. Slices here do
   not need it. Only joins do.
 - **#101** (#177, open) edits `PostgreSqlDialect`; slice 2 rebases on it.

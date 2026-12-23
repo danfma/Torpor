@@ -175,6 +175,9 @@ counts every payment, and a `DELETE` over it removes the rows of the siblings to
 discriminator column under its physical name, which no placeholder stands for, such as
 `WHERE kind = 'wire'`.
 
+A placeholder names a class by its simple name. When a flat entity and a type of a hierarchy share
+one, it is ambiguous (`TORP0084`), as for two flat entities: write the namespace-qualified name.
+
 When a collection owns the key of its children, the repositories of its child type and of what
 derives from it have no `Add`. The `Add` of the root repository, and of any other repository above
 such a type, still accepts an instance of it: the session refuses it at the flush with

@@ -900,7 +900,7 @@ is spare.
 | `TORP0163` | Error | Hierarchy exceeds 255 concrete mapped types (`byte` `TypeTag` limit) | Split the model or raise the `TypeTag` width in a future ADR |
 | `TORP0164` | Error | Root `ClassMapping<TRoot>` declares `Discriminator` or `DiscriminatorValue` more than once, or `SubclassMapping<TSub>` declares `DiscriminatorValue` more than once | Keep one `Discriminator` on the root and one `DiscriminatorValue` per concrete type |
 | `TORP0165` | Error | Discriminator column uses enum storage that conflicts with ADR-0021 rules or combines `ConvertedBy` | Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone |
-| `TORP0166` | Error | **Reserved** for a many-to-many in a hierarchy (#94): declared on a hierarchy root, or targeting a hierarchy. Not reported yet; removed by ADR-0035 Slice 2 or 3 | Map the association through an entity of its own |
+| `TORP0166` | Error | **Temporary**: a many-to-many in a hierarchy (#94), declared on a hierarchy root or targeting a hierarchy; removed by ADR-0035 Slice 2 or 3. Session contexts no longer report it (Slice 7) | Map the join table as an entity of its own |
 | `TORP0167` | Error | An abstract subclass with no concrete type below it maps columns, and no concrete type of the hierarchy has a column below the root: the runtime refuses such a shape | Map a concrete subclass below the abstract one, or remove its columns |
 | `TORP0168` | Warning | An abstract subclass has no concrete type below it: it is not registered by `TorporMappings.AddTo`, has no `<SubStem>Columns` and cannot be queried. A warning, because NHibernate accepts the mapping | Map a concrete subclass below it, or remove the mapping |
 | `TORP0169` | Error | A `DiscriminatorValue` of an enum discriminator that the converter of its storage refuses: an undeclared value, or for a `[Flags]` enum bits it does not declare (the converter would throw in the static initialiser of the persistence) | Use a member of the enum, or for a `[Flags]` enum a combination of its members |
@@ -951,7 +951,8 @@ is spare.
 - **Slice 5 (associations, guards, tenancy):** Emit `AttachLoaders` (`WriteAttachLoaders`,
   `WriteCollectionChecks`, `WriteCollectionAttachments`), `EnsureTenant`, and
   `CascadeCollections` switching on the type tag, and allow `Bag` element collections
-  (ADR-0036) in a hierarchy. Apply all `RootSlot` redirections across
+  (ADR-0036) in a hierarchy. Many-to-many is still refused with `TORP0166` and is not part of
+  what this slice built (ADR-0035, limits of Slice 1). Apply all `RootSlot` redirections across
   `FlushRanks`, `CollectionEdges`, `CompiledCatalog`, `EntityModel`, `CollectionFetch.TryAddOwner`,
   and `Association.Validate`. Append `OwnerKeyColumns` only inside `edge.Child`'s subtree, and
   narrow the stateless `RefuseInsert` to that subtree. Gate:
@@ -983,8 +984,9 @@ is spare.
 
   **Built.** Where the text above is silent, or where this says it differs, this is what it does:
 
-  - Unlike the text above, a subtype's context entity lists no `Components`: they are read only to
-    check the `[Aggregate]` of the root, and a copy of them would make a subtype's entity change
+  - Unlike the text above, a subtype's context entity lists no `Components`: they are read to
+    refuse a query parameter of a component's type, the root, which is always searched with its
+    subtypes, lists those of every one of them, and a copy would make a subtype's entity change
     when a sibling mapping is edited. Its collections are kept with the type that owns them
     (`CollectionOwner`), not copied into the entity.
 
