@@ -351,7 +351,9 @@ Why subtype columns must be DB-nullable even when the C# field is non-nullable: 
   non-nullable `CardPayment` member, hydration throws `InvalidOperationException` immediately
   (same runtime contract as any corrupt `NULL` in a non-nullable column today).
 - `UnmappedRequiredColumn` (`SchemaComparer.cs:L231-L241`) works automatically because the single
-  `ExpectedTable` holds the union of root, discriminator, and subtype columns.
+  `ExpectedTable` holds the union of root, discriminator, and subtype columns. The exception is the
+  owner key of a key-owning `OneToMany<TSub>`: it is a mapped column that only some rows write, so
+  it is reported when it is `NOT NULL` without a default (§4.2).
 - Enum discriminators reuse `MappingCatalog.EnumColumns` and ADR-0021's `MissingEnumType`,
   `EnumTypeLabels`, `MissingEnumConstraint` and `EnumConstraintValues` checks unchanged,
   attached to the root table.
@@ -693,6 +695,9 @@ it differs from the text above as follows:
   nullable or have a default, and schema validation reports one that is not
   (`UnmappedRequiredColumn`). The keys and indexes (ADR-0040) skip an edge to a subtype or declared
   on one, until that ADR's slice 3.
+  The rule is deliberately conservative: it applies to every edge whose child is a subtype, even
+  when all concrete types are under that subtype and so no insert omits the column. The catalog
+  cannot tell, because it does not know which concrete type a type tag stands for.
 - A hierarchy has one flush rank, its root's. A many-to-one reference or a key-owning collection
   between two of its types (a subtype and a sibling, or a subtype and the root) is therefore a
   cycle, which the factory refuses, naming the declaring type and the target of the edge. Such a
@@ -703,16 +708,30 @@ it differs from the text above as follows:
   a subtype and its own subtype). Sibling subtype collections may share it: their discriminator
   values are disjoint. Sibling subtypes that each declare a collection may share it too, since no
   owner is both.
+- The same refusal holds for entities mapped apart, not as a hierarchy, on one table, when one CLR
+  type derives the other (`Document` and `SignedDocument : Document`): the collections are compared
+  by the child's table, not by its entity type. Both would load the same rows, and with an owned key
+  and `DeleteOrphans` removing a member from one would delete the row the other still holds. A
+  factory with such a mapping was accepted before and is now refused. Mapped on tables of their own,
+  the two share nothing and are accepted.
 - That disjointness is checked: the session factory refuses two subclasses of one root,
   neither a subtype of the other, that share a value, and a subclass that misses a value of
   one of its own subclasses (`SubtypeDiscriminators`, run by `HierarchyRoots.Of`). Filters of one
   hierarchy that bind different provider or database types are refused too: there is one column.
 - `ManyToOneEdge.KeyOnly` takes an optional declaring type (an overload beside the two-argument
   form). Only rows of that type write the column, so an inverse collection of a sibling is refused
-  and a sibling's key-only reference does not stop a key-owning collection. Without it the member is
-  one every row of the entity has, so the factory refuses it over a column after the discriminator,
-  which only a subtype's rows hold. The generator passes it for every reference declared on a
+  and a sibling's key-only reference does not stop a key-owning collection. Without it, or with the
+  entity itself as the declaring type, the member is one every row of the entity has, so the factory
+  refuses it, and a full reference of the entity alike, over a column after the discriminator, which
+  only a subtype's rows hold. The generator passes it for every reference declared on a
   subtype.
+- Known limit of hand-written catalogs: a subtype named as the declaring type of a column that only
+  a sibling writes (`Truck` for a column of `Car`) is accepted. Generated code always passes the
+  true declaring type.
+- An option that would lift this limit and the conservative owner-key rule above, open for the
+  owner and not built: a public `static virtual Type ConcreteTypeOf(byte typeTag)` on
+  `IEntityPersistence`, which would tell the catalog which columns each subtype inserts and whether
+  any concrete type lies outside a collection's child. It is new public API.
 - The select of a `OneToMany<TSub>` binds the owner key, the discriminator values, then the tenant.
 - Members outside `edge.Child`'s subtree are inserted by a statement without the owner key columns;
   nothing is bound as `NULL`, so the columns must be nullable or have a default.

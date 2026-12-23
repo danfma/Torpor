@@ -120,21 +120,60 @@ public abstract partial class TphAssociationScenarios
     {
         await FactoryAsync();
 
-        await Assert
+        var failure = await Assert
             .That(() =>
                 Compile(static catalog =>
                     RegisterFleet<UndeclaredKeyMap, GarageMap>(catalog, Filters.Default)
                 )
             )
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("showroom_id");
+        await Assert.That(failure.Message).Contains("Pass the declaring type");
+        await Assert.That(failure.Message).DoesNotContain("TORP0166");
+    }
+
+    [Test]
+    public async Task AKeyOnlyReferenceTheRootDeclaresOverASubtypeColumnIsRefused()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog =>
+                    RegisterFleet<RootDeclaredKeyMap, GarageMap>(catalog, Filters.Default)
+                )
+            )
             .Throws<InvalidOperationException>()
             .WithMessageContaining("showroom_id")
-            .And.WithMessageContaining("ManyToOneEdge.KeyOnly");
+            .And.WithMessageContaining("every row");
+    }
+
+    [Test]
+    public async Task AReferenceTheRootDeclaresOverASubtypeColumnIsRefused()
+    {
+        await FactoryAsync();
+
+        await Assert
+            .That(() =>
+                Compile(static catalog =>
+                    RegisterFleet<RootDeclaredReferenceMap, GarageMap>(catalog, Filters.Default)
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("showroom_id")
+            .And.WithMessageContaining("every row");
     }
 
     [Test]
     public async Task ValidateSchemaRefusesAnOwnerKeyColumnThatASiblingCannotOmit()
     {
         await FactoryAsync();
+
+        // The table outlives the test, so a repeat starts from the default this one adds below.
+        await ExecuteAsync(
+            "ALTER TABLE tph_fleet.strict_vehicles ALTER COLUMN depot_id DROP DEFAULT"
+        );
 
         var factory = Compile(static catalog =>
             RegisterFleet<StrictVehicleMap, GarageMap>(catalog, Filters.Default)
@@ -149,6 +188,8 @@ public abstract partial class TphAssociationScenarios
         await Assert.That(mismatch.Kind).IsEqualTo(SchemaMismatchKind.UnmappedRequiredColumn);
         await Assert.That(mismatch.Column).IsEqualTo("depot_id");
         await Assert.That(mismatch.Message).Contains("Depot.Trailers");
+        await Assert.That(mismatch.Message).Contains("must be nullable or have a default");
+        await Assert.That(mismatch.Message).DoesNotContain("another subtype");
 
         // A default is what a sibling's insert needs, as a nullable column is.
         await ExecuteAsync(

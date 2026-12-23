@@ -199,7 +199,9 @@ public sealed class FlushRanksTests
         );
 
         Graph<Document>.Associations = EntityAssociations.None;
+        Graph<Document>.Table = "documents";
         Graph<SignedDocument>.Associations = EntityAssociations.None;
+        Graph<SignedDocument>.Table = "signed_documents";
 
         var catalog = new MappingCatalog();
 
@@ -208,6 +210,29 @@ public sealed class FlushRanksTests
         catalog.Add<Persistence<SignedDocument>, SignedDocument, int, Snapshot>();
 
         await Assert.That(() => Compile(catalog)).ThrowsNothing();
+    }
+
+    [Test]
+    public async Task EntitiesMappedApartOnOneTableAreNotLoadedByTheSameColumnWhenOneDerivesTheOther()
+    {
+        Graph<Binder>.Associations = EntityAssociations.Create(
+            [],
+            [Collection<Binder, Memo>(ownsKey: true), Collection<Binder, SealedMemo>(ownsKey: true)]
+        );
+
+        Graph<Memo>.Associations = EntityAssociations.None;
+        Graph<SealedMemo>.Associations = EntityAssociations.None;
+
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<Binder>, Binder, int, Snapshot>();
+        catalog.Add<Persistence<Memo>, Memo, int, Snapshot>();
+        catalog.Add<Persistence<SealedMemo>, SealedMemo, int, Snapshot>();
+
+        await Assert
+            .That(() => Compile(catalog))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("both would hold the same rows");
     }
 
     private static EntityAssociations Associations(params Type[] targets) =>
@@ -277,12 +302,20 @@ public sealed class FlushRanksTests
 
     private sealed class SignedDocument : Document;
 
+    private sealed class Binder;
+
+    private class Memo;
+
+    private sealed class SealedMemo : Memo;
+
     private readonly record struct Snapshot;
 
     /// <summary>Each test names its own entity types, so these statics are never shared between tests.</summary>
     private static class Graph<TEntity>
     {
         public static EntityAssociations Associations { get; set; } = EntityAssociations.None;
+
+        public static string Table { get; set; } = "entities";
     }
 
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
@@ -298,7 +331,7 @@ public sealed class FlushRanksTests
         ) { }
 
         public static EntityShape Shape { get; } =
-            EntityShape.Create(TableName.From("entities"), ["id"], ["id"]);
+            EntityShape.Create(TableName.From(Graph<TEntity>.Table), ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;

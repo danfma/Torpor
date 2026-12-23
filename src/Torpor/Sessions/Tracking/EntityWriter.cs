@@ -144,7 +144,7 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
 
         TPersistence.BindInsertFor(typeTag, entity, sink);
 
-        return _statements.InsertFor(typeTag, withOwnerKey: false);
+        return _statements.UnownedInsertFor(typeTag);
     }
 
     /// <summary>Binds an update of a set of columns, then the tenant.</summary>
