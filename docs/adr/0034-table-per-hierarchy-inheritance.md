@@ -998,8 +998,9 @@ is spare.
   - A simple name that a flat entity and a type of a hierarchy share is ambiguous in a `[Sql]`
     text, as for two flat entities: write the namespace-qualified name.
   - An abstract subtype with no concrete type below it is registered nowhere, so listing it is
-    `TORP0073` with a reason of its own, beside its `TORP0168`. A `[Sql]` query that returns rows
-    of it is `TORP0078`.
+    `TORP0073` with a reason of its own, beside its `TORP0168`. A `[Sql]` or signature query that
+    returns rows of it is `TORP0078` (the signature half decided by the implementation, not
+    confirmed).
   - A `[Sql]` query gets no discriminator predicate, as `ISession.CreateSQLQuery` gets none (§5):
     one that returns `TSub` filters the rows itself, and a row of another type throws
     `WrongClassException`. `{TSub.*}` is every column of the root's shape, and a member of another

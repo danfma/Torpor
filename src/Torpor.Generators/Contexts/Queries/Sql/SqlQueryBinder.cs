@@ -192,9 +192,9 @@ internal sealed class SqlQueryBinder
             );
         }
 
-        if (RowlessRefusalOf(method) is { } rowless)
+        if (rows.RowIdentity is { } row && _selection.RowlessRows.Contains(row))
         {
-            refusals.Add(rowless);
+            refusals.Add(RowlessResult.RefusalOf(method, "a [Sql] query"));
 
             return null;
         }
@@ -242,18 +242,6 @@ internal sealed class SqlQueryBinder
             kind == SqlResultKind.Dto ? source.Dto.Type : null
         );
     }
-
-    /// <summary>
-    /// TORP0078: the rows are of a subtype no row can be of. It is mapped, so the query would
-    /// compile as one of entities and throw every time it ran.
-    /// </summary>
-    private PipelineDiagnostic? RowlessRefusalOf(QueryMethod method) =>
-        method.Return.RowIdentity is { } identity && _selection.RowlessRows.Contains(identity)
-            ? Unsupported(
-                method,
-                $", which a [Sql] query cannot produce: no row can be of '{method.Return.RowName}', an abstract subclass with no concrete type below it (TORP0168); map a concrete type below it, or remove the method"
-            )
-            : null;
 
     private SqlResultKind KindOf(QueryReturn rows) =>
         rows.RowIdentity is { } identity && _selection.MappedRows.Contains(identity)

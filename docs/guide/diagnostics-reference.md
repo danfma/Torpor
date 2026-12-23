@@ -986,7 +986,8 @@ many-to-many collections support hierarchies.
 
 > `{0} is not supported yet by table-per-hierarchy inheritance`
 
-**Cause.** A `ManyToMany` is declared on the root of a hierarchy, or targets a type of one.
+**Cause.** None yet. It will be reported for a `ManyToMany` declared on the root of a hierarchy, or
+targeting a type of one.
 
 **Fix.** Map the association through an entity of its own, with a `ManyToOne` to each side.
 
@@ -1505,7 +1506,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `'{0}' returns '{1}'{2}`
 
-**Cause.** The return type is not one the query kind produces (the message lists them), it is declared where nullable annotations are disabled, or a `[Sql]` method returns rows of an abstract subclass with no concrete type below it ([`TORP0168`](#torp0168-abstract-subclass-with-no-concrete-type-below-it)), which no row can be of.
+**Cause.** The return type is not one the query kind produces (the message lists them), it is declared where nullable annotations are disabled, or a signature or `[Sql]` method returns rows of an abstract subclass with no concrete type below it ([`TORP0168`](#torp0168-abstract-subclass-with-no-concrete-type-below-it)), which no row can be of.
 
 **Fix.** Return `ValueTask<IList<T>>`, `ValueTask<T?>`, `ValueTask<T>`, `ValueTask<long>` or `ValueTask<bool>` for a signature query; `[Sql]` also takes scalars, DTOs and `ValueTask`.
 

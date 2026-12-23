@@ -285,6 +285,168 @@ public sealed class HierarchyContextTests
         await Assert.That(errors.Single().ToString()).Contains("no row can be of 'VoucherPayment'");
     }
 
+    /// <summary>The advice of TORP0079, to use that type's repository, could not be followed.</summary>
+    [Test]
+    public async Task ASignatureQueryThatReturnsATypeNoRowCanBeOfIsRefusedForThat()
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            """
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            using Torpor.Contexts;
+
+            namespace Shop.Persistence;
+
+            [Aggregate(typeof(Payment))]
+            public sealed partial class Ledger
+            {
+                public sealed partial class PaymentRepository
+                {
+                    public partial ValueTask<IList<VoucherPayment>> ByAmount(long amount);
+                }
+            }
+            """,
+            """
+            public sealed class VoucherPaymentMapping : SubclassMapping<VoucherPayment>
+            {
+                public VoucherPaymentMapping() { }
+            }
+            """
+        );
+
+        await Assert.That(HierarchyContextHarness.Ids(run)).Contains("TORP0078");
+        await Assert.That(HierarchyContextHarness.Ids(run)).DoesNotContain("TORP0079");
+    }
+
+    /// <summary>It has no entity, so a text cannot name it, though it has a mapping.</summary>
+    [Test]
+    public async Task ASqlTextCannotNameATypeNoRowCanBeOf()
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            """
+            using System.Threading.Tasks;
+            using Torpor.Contexts;
+
+            namespace Shop.Persistence;
+
+            [Aggregate(typeof(Payment))]
+            public sealed partial class Ledger
+            {
+                public sealed partial class PaymentRepository
+                {
+                    [Sql("SELECT count(*) FROM {VoucherPayment}")]
+                    public partial ValueTask<long> Count();
+                }
+            }
+            """,
+            """
+            public sealed class VoucherPaymentMapping : SubclassMapping<VoucherPayment>
+            {
+                public VoucherPaymentMapping() { }
+            }
+            """
+        );
+
+        await Assert.That(HierarchyContextHarness.Ids(run)).Contains("TORP0084");
+    }
+
+    /// <summary>The namespace of the columns and the visibility are the subtype's, not the root's.</summary>
+    [Test]
+    public async Task ASubtypeMappedElsewhereNamesItsOwnColumnsClass()
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            """
+            namespace Shop
+            {
+                public sealed class GiftPayment : Payment
+                {
+                    private long _value;
+                }
+            }
+
+            namespace Other.Mappings
+            {
+                using Shop;
+                using Torpor.Mapping;
+
+                public sealed class GiftPaymentMapping : SubclassMapping<GiftPayment>
+                {
+                    public GiftPaymentMapping()
+                    {
+                        DiscriminatorValue("gift");
+                        Field<long>("_value");
+                    }
+                }
+            }
+
+            namespace Shop.Persistence
+            {
+                using System.Collections.Generic;
+                using System.Threading.Tasks;
+                using Torpor.Contexts;
+
+                [Aggregate(typeof(GiftPayment))]
+                public sealed partial class Ledger
+                {
+                    public sealed partial class GiftPaymentRepository
+                    {
+                        public partial ValueTask<IList<GiftPayment>> By(long value);
+                    }
+                }
+            }
+            """
+        );
+
+        await Assert.That(ContextHarness.ErrorsOf(run.Output)).IsEqualTo("");
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(run.Run, "Ledger"))
+            .Contains("global::Other.Mappings.GiftPaymentColumns.Value.Eq(@value)");
+    }
+
+    [Test]
+    public async Task APublicRepositoryPartOfAnInternalSubtypeIsRefused()
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            """
+            namespace Shop
+            {
+                internal sealed class GiftPayment : Payment { }
+            }
+
+            namespace Shop.Persistence
+            {
+                using System.Threading.Tasks;
+                using Torpor.Contexts;
+                using Torpor.Mapping;
+
+                internal sealed class GiftPaymentMapping : SubclassMapping<GiftPayment>
+                {
+                    public GiftPaymentMapping()
+                    {
+                        DiscriminatorValue("gift");
+                    }
+                }
+
+                [Aggregate(typeof(GiftPayment))]
+                public sealed partial class Ledger
+                {
+                    public sealed partial class GiftPaymentRepository
+                    {
+                        public partial ValueTask<long> ByAmount(long amount);
+                    }
+                }
+            }
+            """
+        );
+
+        await Assert.That(HierarchyContextHarness.Ids(run)).Contains("TORP0098");
+    }
+
     [Test]
     public async Task ACollectionThatASubtypeDeclaresOwnsItsChildren()
     {
@@ -312,24 +474,28 @@ public sealed class HierarchyContextTests
 
     /// <summary>No persistence or columns class is generated for any of its types.</summary>
     [Test]
-    public async Task AHierarchyThatLostASubtypeGivesNoRepositoryThatNamesWhatIsNotGenerated()
+    [Arguments("Payment")]
+    [Arguments("CardPayment")]
+    public async Task AHierarchyThatLostASubtypeGivesNoRepositoryThatNamesWhatIsNotGenerated(
+        string type
+    )
     {
         var run = HierarchyContextHarness.Run(
             NoCollection,
-            """
+            $$"""
             using System.Threading.Tasks;
             using Torpor.Contexts;
 
             namespace Shop.Persistence;
 
-            [Aggregate(typeof(Payment))]
+            [Aggregate(typeof({{type}}))]
             public sealed partial class Ledger
             {
-                public sealed partial class PaymentRepository
+                public sealed partial class {{type}}Repository
                 {
                     public partial ValueTask<long> ByAmount(long amount);
 
-                    [Sql("SELECT count(*) FROM {Payment}")]
+                    [Sql("SELECT count(*) FROM {{{type}}}")]
                     public partial ValueTask<long> Count();
                 }
             }
@@ -346,7 +512,7 @@ public sealed class HierarchyContextTests
 
         var source = ContextHarness.ContextSourceOf(run.Run, "Ledger");
 
-        await Assert.That(source).DoesNotContain("PaymentColumns");
+        await Assert.That(source).DoesNotContain($"{type}Columns");
         await Assert.That(source).DoesNotContain("PaymentPersistence");
         await Assert.That(ContextHarness.ErrorsOf(run.Output)).DoesNotContain("CS0234");
     }

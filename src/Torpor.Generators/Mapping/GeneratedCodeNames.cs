@@ -14,6 +14,10 @@ namespace Torpor.Generators.Mapping;
 /// </summary>
 internal static class GeneratedCodeNames
 {
+    /// <summary>A generated type with its namespace, as other generated code names it.</summary>
+    public static string Qualified(string? @namespace, string type) =>
+        @namespace is null ? $"global::{type}" : $"global::{@namespace}.{type}";
+
     /// <summary>Nested class of the persistence type that holds the <c>[UnsafeAccessor]</c> declarations.</summary>
     public const string AccessorsClass = "Accessors";
 

@@ -75,7 +75,9 @@ internal sealed record ContextEntity(
 
     /// <summary>
     /// A subtype of a hierarchy: the shape, the identifier and the version of its root, the columns
-    /// of the root, of its ancestors and of itself under its own columns class.
+    /// of the root, of its ancestors and of itself under its own columns class. It lists no
+    /// components: the root lists those of every subtype and is searched with it, and a copy here
+    /// would change what a context selects on an edit of a sibling.
     /// </summary>
     public static ContextEntity Of(EntityMap root, HierarchySubtype subtype, SubclassMap subclass)
     {
@@ -87,24 +89,12 @@ internal sealed record ContextEntity(
             ColumnsType = subclass.QualifiedCriteriaType,
             IsEntityPublic = subclass.EntityIsPublic,
             Columns = ColumnsOf(subtype.CriteriaColumns, subclass.CriteriaType),
-            Components = ComponentsOf(subtype),
+            Components = default,
             BaseIdentities = EquatableArray.From(
                 subtype.ChainIdentities.Where(identity => identity != subtype.EntityIdentity)
             ),
         };
     }
-
-    /// <summary>
-    /// The types the members of the chain map as components, not those of a sibling. The element of
-    /// a bag stays with the root, which every context searches too.
-    /// </summary>
-    private static EquatableArray<string> ComponentsOf(HierarchySubtype subtype) =>
-        EquatableArray.From(
-            ComponentMembers
-                .ComponentTypesOf(subtype.Members.Select(member => member.Declaration))
-                .Distinct()
-                .OrderBy(type => type, StringComparer.Ordinal)
-        );
 
     private static EquatableArray<ContextColumn> ColumnsOf(
         IEnumerable<CriteriaColumn> columns,
