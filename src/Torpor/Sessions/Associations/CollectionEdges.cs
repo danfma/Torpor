@@ -166,8 +166,8 @@ internal static class CollectionEdges
 
     // Two collections hold the same rows only when their members are rows of one entity, one member
     // type includes the other and one owner can be of both declaring types. Types mapped apart are
-    // entities of their own, whatever their CLR inheritance. Within a hierarchy, sibling subtypes of a table-per-hierarchy are told apart by
-    // their discriminator, as members and as owners (ADR-0034, §4.2).
+    // entities of their own, whatever their CLR inheritance. Within a table-per-hierarchy, sibling
+    // subtypes are told apart by their discriminator, as members and as owners (ADR-0034, §4.2).
     private static void RequireNewBackReference(
         List<BackReferenceClaim> backReferences,
         EntityModel owner,
