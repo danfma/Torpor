@@ -15,7 +15,7 @@ namespace Torpor.Generators.Contexts;
 internal static class HierarchyEntities
 {
     /// <summary>
-    /// The entities with every subtype completed. A subtype no row can be of is left out: it is
+    /// The entities with every subtype completed. A subtype no row can be of has no entity: it is
     /// registered nowhere, so a context cannot list it. One whose hierarchy was not laid out keeps
     /// no entity, as any rejected mapping does.
     /// </summary>
@@ -49,14 +49,14 @@ internal static class HierarchyEntities
             return [new KnownEntity(read.Identity, read.Entity)];
         }
 
-        return layout.Subtype.HasRows
-            ?
-            [
-                new KnownEntity(
+        return
+        [
+            layout.Subtype.HasRows
+                ? new KnownEntity(
                     read.Identity,
                     ContextEntity.Of(layout.Root, layout.Subtype, subclass)
-                ),
-            ]
-            : [];
+                )
+                : new KnownEntity(read.Identity, null, HasNoRows: true),
+        ];
     }
 }

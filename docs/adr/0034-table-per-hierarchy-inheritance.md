@@ -982,7 +982,7 @@ is spare.
   - A subtype's repository, abstract or concrete, offers what a flat entity's does: `Get`,
     `GetAsync` (each also with one association), `Add`, `Delete` and `Query()`, plus its signature
     and `[Sql]` queries. No public API was added.
-  - `KnownEntity.Of` reads a subclass mapping and the layout of its root apart, and
+  - `ReadEntity.Of` reads a subclass mapping and the layout of its root apart, and
     `HierarchyEntities` joins them. A context entity of a subtype has the root's shape, identifier
     and version, the columns of its chain under `<SubStem>Columns`, and the collections it
     declares itself. An inherited collection stays with the type that declares it, which is the one

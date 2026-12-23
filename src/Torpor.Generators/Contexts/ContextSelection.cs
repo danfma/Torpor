@@ -120,7 +120,7 @@ internal sealed record ContextSelection(
         EquatableArray<KnownEntity> known
     )
     {
-        if (!byIdentity.TryGetValue(aggregate.EntityIdentity, out var entity))
+        if (!byIdentity.TryGetValue(aggregate.EntityIdentity, out var entity) || entity.HasNoRows)
         {
             return SelectedAggregate.Unmapped(aggregate);
         }

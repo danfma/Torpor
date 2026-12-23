@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
 using Torpor.Generators.Contexts;
 
 namespace Torpor.Generators.Tests.Contexts;
@@ -386,6 +387,75 @@ public sealed class HierarchyContextTests
         await Assert
             .That(run.Run.Diagnostics.Single().ToString())
             .Contains("names more than one mapped entity");
+    }
+
+    [Test]
+    [Arguments("public partial ValueTask<IList<CardPayment>> Cards();", "")]
+    [Arguments("public partial ValueTask<long> Of(CardPayment payment);", "TORP0088")]
+    [Arguments("public partial ValueTask<long> Of(VoucherPayment payment);", "TORP0088")]
+    public async Task ASqlQueryOfAnotherRepositoryTreatsAHierarchyTypeAsAnyEntity(
+        string method,
+        string expected
+    )
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            $$"""
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            using Torpor.Contexts;
+
+            namespace Shop.Persistence;
+
+            [Aggregate(typeof(Wallet))]
+            public sealed partial class Ledger
+            {
+                public sealed partial class WalletRepository
+                {
+                    [Sql("SELECT 1")]
+                    {{method}}
+                }
+            }
+            """,
+            """
+            public sealed class VoucherPaymentMapping : SubclassMapping<VoucherPayment>
+            {
+                public VoucherPaymentMapping() { }
+            }
+            """
+        );
+
+        var errors = run
+            .Run.Diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Select(diagnostic => diagnostic.Id);
+
+        await Assert.That(string.Join(",", errors)).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task ASignatureQueryThatReturnsAnotherTypeOfTheHierarchyIsRefused()
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            """
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            using Torpor.Contexts;
+
+            namespace Shop.Persistence;
+
+            [Aggregate(typeof(Payment))]
+            public sealed partial class Ledger
+            {
+                public sealed partial class PaymentRepository
+                {
+                    public partial ValueTask<IList<CardPayment>> ByAmount(long amount);
+                }
+            }
+            """
+        );
+
+        await Assert.That(HierarchyContextHarness.Ids(run)).IsEqualTo("TORP0079");
     }
 
     private static string RepositoryOf(ContextRun run, string type) =>

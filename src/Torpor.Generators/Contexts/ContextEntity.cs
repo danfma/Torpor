@@ -98,7 +98,10 @@ internal sealed record ContextEntity(
         };
     }
 
-    /// <summary>The types the members of the chain map as components, not those of a sibling.</summary>
+    /// <summary>
+    /// The types the members of the chain map as components, not those of a sibling. The element of
+    /// a bag stays with the root, which every context searches too.
+    /// </summary>
     private static EquatableArray<string> ComponentsOf(HierarchySubtype subtype) =>
         EquatableArray.From(
             subtype
