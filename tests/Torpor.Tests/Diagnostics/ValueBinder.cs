@@ -28,4 +28,10 @@ internal sealed class ValueBinder(PlaceholderStyle placeholders = PlaceholderSty
 
     public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) =>
         parameters.Add(new ValueParameter(DBNull.Value));
+
+    public void AddArrayWithDatabaseType(
+        DbParameterCollection parameters,
+        string?[] values,
+        string databaseType
+    ) => parameters.Add(new ValueParameter(values));
 }

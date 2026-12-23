@@ -95,6 +95,34 @@ public abstract class ParameterBinderContract
     }
 
     [Test]
+    public async Task AddArrayWithDatabaseTypeBindsOneParameterForTheWholeArray()
+    {
+        var parameters = NewParameters();
+
+        Binder.AddArrayWithDatabaseType(parameters, ["Draft", null], "order_status");
+        Binder.AddArrayWithDatabaseType(parameters, [], "order_status");
+        Binder.AddNullWithDatabaseType(parameters, "order_status[]");
+
+        await Assert.That(parameters.Count).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task AddArrayWithDatabaseTypeRejectsANullArrayAnUnnamedTypeAndNullParameters()
+    {
+        await Assert
+            .That(() => Binder.AddArrayWithDatabaseType(NewParameters(), null!, "order_status"))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => Binder.AddArrayWithDatabaseType(NewParameters(), [], " "))
+            .Throws<ArgumentException>();
+
+        await Assert
+            .That(() => Binder.AddArrayWithDatabaseType(null!, [], "order_status"))
+            .Throws<ArgumentNullException>();
+    }
+
+    [Test]
     public async Task AddWithDatabaseTypeRejectsANullValueAnUnnamedTypeAndNullParameters()
     {
         await Assert

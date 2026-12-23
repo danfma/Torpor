@@ -25,4 +25,10 @@ internal sealed class NoopBinder : IParameterBinder
     ) { }
 
     public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) { }
+
+    public void AddArrayWithDatabaseType(
+        DbParameterCollection parameters,
+        string?[] values,
+        string databaseType
+    ) { }
 }

@@ -34,6 +34,8 @@
   `IProjection<T>` contract becomes `Validate(ValueConversions, ProjectionColumnReaders)` and
   `Read(reader, columns, readers, conversions)`, and gains `static virtual bool UsesColumnReaders`,
   which a hand-written projection declares to be accepted by a criteria.
+- **Amended (2026-12-23, typed id arrays, accepted by the owner):** Decision 5
+  gains entries for arrays and lists of a registered type ("Collections of a registered type").
 - **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md):
   - Decision 1: the dialect's statement methods become one `Write` method per public AST node
     (double dispatch), and any assembly may implement `ISqlDialect`;
@@ -581,6 +583,28 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
   - A miss binds `T` as is, and a type the driver cannot write fails at execution.
 - **Reads** go through the same entry, with the typed getter of ADR-0004 Decision 2 where one
   exists.
+- **Collections of a registered type (built 2026-12-23).** Each element registration also gives
+  `ValueConversions` an entry for `T[]` and `List<T>` (for a struct, `T?[]` and `List<T?>` too),
+  built from the converter when the registry is built, with no reflection and no
+  `MakeGenericType`.
+  - A hole converts element by element into one array of the provider type and binds it as one
+    parameter: no per-element boxing; one array per execution, plus a small holder when elements can be
+    NULL. A NULL element stays NULL; a null
+    collection binds the NULL of the array; an empty one binds an empty array. As for a plain
+    `DateTime[]`, a null or empty collection over a `DateTime` provider is typed `timestamp[]`,
+    whatever the kind of the values it would hold; the statement casts it where that matters.
+  - Binding `T[]` of an ambiguous `T` throws; reading it stays with the driver. A registration of the collection type itself wins over
+    the derived entry.
+  - Binding an array or list of a type with a `byte` or `sbyte` provider (the driver writes `byte[]` as one binary
+    value), or of NULL-able elements over a value provider type outside the core set and `uint` throws
+    `InvalidOperationException`. Reading such a collection is left to the driver.
+  - An array or list of a native database enum binds its labels through
+    `AddArrayWithDatabaseType`, naming the element's type (ADR-0004, "Amendment: arrays of a
+    named database type").
+  - There is no entry for JSON documents. `IReadOnlyList<T>` and other interfaces are not covered,
+    because the driver does not accept them for a provider type either.
+  - `[Sql]` methods bind through the same hole. Criteria and `[Query]` `Contains` bind one
+    parameter per value through the column's converter and were not affected.
 - **Which calls pay the virtual call (amended in Phase 4, measured in benchmark 0002).** Every call
   pays the slot read. A miss (a provider type, an unregistered type) then reads or binds as is,
   with no virtual call. A hit calls its entry once: a value object; a `Nullable<X>` of the core's set
