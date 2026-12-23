@@ -82,4 +82,18 @@ public sealed class Shortcut
     public Guid Id => _id;
 }
 
+/// <summary>A native enum named like a type of the catalog, with a schema.</summary>
+public sealed class Dial
+{
+    public Guid Id { get; private set; }
+
+    public DialShape Shape { get; private set; }
+}
+
+public enum DialShape
+{
+    Round,
+    Square,
+}
+
 #pragma warning restore CS0169, CS0649, IDE0044, IDE0051

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Torpor.Mapping;
 using Torpor.Sessions;
 
@@ -92,11 +93,34 @@ public sealed class ShortcutMapping : ClassMapping<Shortcut>
     }
 }
 
+public sealed class DialMapping : ClassMapping<Dial>
+{
+    public DialMapping()
+    {
+        Table("dials");
+        Id<Guid>("<Id>k__BackingField");
+        Property(dial => dial.Shape).AsNativeEnum("public.circle");
+    }
+}
+
 /// <summary>The mappings of the creation script scenarios.</summary>
 public static class ScriptedMappings
 {
     public static void Types(MappingCatalog catalog) =>
         catalog.Add<SpecimenPersistence, Specimen, Guid, SpecimenSnapshot>();
+
+    public static void CatalogNamedEnum(MappingCatalog catalog)
+    {
+        var registry = new MappingCatalog();
+
+        TorporMappings.AddTo(registry);
+        catalog.Add<DialPersistence, Dial, Guid, DialSnapshot>();
+
+        foreach (var column in registry.EnumColumns.Where(column => column.Table.Name == "dials"))
+        {
+            catalog.AddEnumColumn(column);
+        }
+    }
 
     public static void Tenants(MappingCatalog catalog)
     {

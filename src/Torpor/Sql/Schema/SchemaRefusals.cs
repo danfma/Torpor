@@ -60,6 +60,12 @@ internal sealed class SchemaRefusals
         {
             _names.Mapped(schema, $"schema '{schema}'");
         }
+        else if (_dialect.IsCatalogRelationName(name.Name))
+        {
+            _problems.Add(
+                $"Table '{name}' has no schema and has the name of a relation of the database's catalog, which a statement finds first: give the table a schema."
+            );
+        }
 
         if (table.PrimaryKey is { } key)
         {
@@ -330,6 +336,12 @@ internal sealed class SchemaRefusals
             if (type.Type.Schema is { } schema)
             {
                 _names.Mapped(schema, $"schema '{schema}'");
+            }
+            else if (_dialect.IsCatalogTypeName(type.Type.Name))
+            {
+                _problems.Add(
+                    $"The {description} has no schema and has the name of a type of the database's catalog, which its columns would get: name it with its schema, as in 'public.{type.Type.Name}'."
+                );
             }
         }
 

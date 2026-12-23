@@ -4,7 +4,8 @@ namespace Torpor.Sql.Schema;
 
 /// <summary>
 /// The name of the type a script writes for a column, by which columns are compared. A type the
-/// mapping names is quoted in the script, so it is not the dialect's type of the same spelling.
+/// mapping names is not taken to be the dialect's type of the same spelling: a script that would
+/// create one that the database reads as its own is refused.
 /// </summary>
 internal readonly record struct ColumnTypeName
 {

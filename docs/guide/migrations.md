@@ -83,6 +83,9 @@ if (args is ["schema"])
   change an existing schema.
 - What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
   class hierarchy is refused for now.
+- A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
+  like a built-in type (`date`, `circle`, `money`), or a type or table whose name starts with `pg_`.
+  Give it a schema, as in `AsNativeEnum("public.circle")`.
 - It creates the native enum types that the mappings register, and no other type. One column of an
   extension type or a domain refuses the whole script. Generate it from a factory without that
   mapping and the mappings that reference it, and write their tables by hand.
@@ -95,7 +98,8 @@ if (args is ["schema"])
 For every enum column the mappings know the accepted values, so Torpor can write the DDL that keeps
 the column to them ([ADR-0021](../adr/0021-enum-mappings.md), Decision 9). It never runs it.
 
-- `factory.EnumDdl()` returns the statements for the factory's dialect.
+- `factory.EnumDdl()` returns the statements for the factory's dialect. The types come first, those
+  without a schema before the others, then by schema and name; the check constraints follow.
 - `EnumDdlScript.For(catalog.EnumColumns, dialect)` returns the same without a factory, and without
   a database: register the mappings into a `MappingCatalog` and pass its `EnumColumns`.
 

@@ -214,6 +214,52 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     }
 
     [Test]
+    public async Task ANativeEnumNamedLikeACatalogTypeWorksWithItsSchema()
+    {
+        await using var created = await CreatedAsync(ScriptedMappings.CatalogNamedEnum);
+
+        await created.Database.ExecuteAsync(
+            """INSERT INTO "dials" VALUES (gen_random_uuid(), 'Square');"""
+        );
+
+        await created.Factory.ValidateSchemaAsync();
+
+        await Assert
+            .That(
+                await created.Database.RowsAsync(
+                    """SELECT n.nspname::text, t.typtype::text FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid JOIN pg_namespace n ON n.oid = t.typnamespace WHERE a.attrelid = 'dials'::regclass AND a.attname = 'shape'"""
+                )
+            )
+            .IsEqualTo("public|e");
+    }
+
+    [Test]
+    public async Task TheFlatMappingsLeaveNoEntityOutButTheHierarchies()
+    {
+        var registry = new MappingCatalog();
+        var flat = new MappingCatalog();
+
+        TorporMappings.AddTo(registry);
+        FlatScenarioMappings.AddTo(flat);
+
+        var refusal = await Assert
+            .That(() => Factory(TorporMappings.AddTo).GenerateSchemaCreationScript())
+            .Throws<InvalidOperationException>();
+
+        var scriptScenarios = $"{typeof(Specimen).Namespace}.";
+
+        var missing = EntityNames(registry)
+            .Except(EntityNames(flat))
+            .Where(name => !name.StartsWith(scriptScenarios, StringComparison.Ordinal))
+            .Where(name =>
+                !refusal!.Message.Contains($"'{name}' is the root", StringComparison.Ordinal)
+            )
+            .Order(StringComparer.Ordinal);
+
+        await Assert.That(Lines(missing)).IsEqualTo("");
+    }
+
+    [Test]
     public async Task EveryMappingOfTheScenariosButTheHierarchiesValidates()
     {
         var registry = new MappingCatalog();
@@ -320,6 +366,21 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
 
             throw;
         }
+    }
+
+    private static List<string> EntityNames(MappingCatalog catalog)
+    {
+        var names = new List<string>();
+
+        foreach (var model in catalog.Models)
+        {
+            if (model is not null)
+            {
+                names.Add(model.EntityName);
+            }
+        }
+
+        return names;
     }
 
     private static string Lines(params IEnumerable<string> lines) => string.Join('\n', lines);

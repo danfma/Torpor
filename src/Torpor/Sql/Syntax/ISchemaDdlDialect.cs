@@ -33,4 +33,20 @@ public interface ISchemaDdlDialect
     /// </summary>
     /// <param name="type">The type a mapping names.</param>
     bool IsBuiltInType(DatabaseTypeName type);
+
+    /// <summary>
+    /// Whether a type of this name without a schema is read as one of the database's own catalog,
+    /// ahead of a type of that name that a script creates.
+    /// </summary>
+    /// <param name="name">The type name, without a schema.</param>
+    /// <returns><see langword="true"/> when the catalog's type is the one found.</returns>
+    bool IsCatalogTypeName(string name);
+
+    /// <summary>
+    /// Whether a table of this name without a schema is read as a relation of the database's own
+    /// catalog, ahead of a table of that name that a script creates.
+    /// </summary>
+    /// <param name="name">The table name, without a schema.</param>
+    /// <returns><see langword="true"/> when the catalog's relation is the one found.</returns>
+    bool IsCatalogRelationName(string name);
 }
