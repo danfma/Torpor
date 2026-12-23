@@ -287,6 +287,7 @@ public sealed class SchemaCreationRefusalTests
                 PostgreSqlDialect.Instance,
                 [table],
                 new EnumDdlPlan(PostgreSqlDialect.Instance),
+                [],
                 []
             )
         );
@@ -330,6 +331,7 @@ public sealed class SchemaCreationRefusalTests
                 PostgreSqlDialect.Instance,
                 [table],
                 new EnumDdlPlan(PostgreSqlDialect.Instance),
+                [],
                 []
             )
         );
@@ -660,6 +662,7 @@ public sealed class SchemaCreationRefusalTests
                 PostgreSqlDialect.Instance,
                 tables,
                 new EnumDdlPlan(PostgreSqlDialect.Instance),
+                [],
                 []
             );
         }

@@ -366,13 +366,24 @@ internal sealed class SchemaRefusals
         }
     }
 
+    private void CheckJoinTables(IEnumerable<(string Collection, TableName Table)> joinTables)
+    {
+        foreach (var (collection, table) in joinTables)
+        {
+            _problems.Add(
+                $"The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet."
+            );
+        }
+    }
+
     /// <summary>Refuses the mappings, listing every problem in ordinal order.</summary>
     /// <exception cref="InvalidOperationException">There is a problem.</exception>
     public static void ThrowIfAny(
         ISchemaDdlDialect dialect,
         IReadOnlyList<ExpectedTable> tables,
         EnumDdlPlan enums,
-        IReadOnlyList<EnumColumnDefinition> enumColumns
+        IReadOnlyList<EnumColumnDefinition> enumColumns,
+        IEnumerable<(string Collection, TableName Table)> joinTables
     )
     {
         var refusals = new SchemaRefusals(dialect, enums);
@@ -387,6 +398,7 @@ internal sealed class SchemaRefusals
         refusals.CheckForeignKeys(tables, scripted);
         refusals.CheckEnumColumns(enumColumns, scripted);
         refusals.CheckEnums(enums);
+        refusals.CheckJoinTables(joinTables);
         refusals._problems.UnionWith(refusals._names.Problems());
 
         var count = refusals._problems.Count;

@@ -246,6 +246,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
 | One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
 | A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
+| A many-to-many collection, until slice 3 creates join tables | `The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet.` |
 | Class hierarchy, until slice 3 | `Entity '{root}' is the root of a class hierarchy, which the script does not support yet.` |
 
 - A dialect without `ISchemaDdlDialect` is checked first and alone:

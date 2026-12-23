@@ -82,7 +82,8 @@ if (args is ["schema"])
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
 - What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
-  class hierarchy is refused for now.
+  class hierarchy is refused for now, and so is a many-to-many collection, whose join table is not
+  created yet.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
   like a built-in type (`date`, `circle`, `money`), or a type or table whose name starts with `pg_`.
   Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_`, or is

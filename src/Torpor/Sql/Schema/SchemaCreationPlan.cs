@@ -82,13 +82,15 @@ internal sealed class SchemaCreationPlan
     /// <param name="tables">The tables, each once.</param>
     /// <param name="enumColumns">The enum columns (ADR-0021).</param>
     /// <param name="schemas">The schemas the mappings name, sorted.</param>
+    /// <param name="joinTables">The join tables of the many-to-many collections, each refused.</param>
     /// <returns>The script.</returns>
     /// <exception cref="InvalidOperationException">The script cannot be written (Decision 6).</exception>
     public static SchemaCreationScript Write(
         ISqlDialect dialect,
         IReadOnlyList<ExpectedTable> tables,
         IEnumerable<EnumColumnDefinition> enumColumns,
-        IEnumerable<string> schemas
+        IEnumerable<string> schemas,
+        IEnumerable<(string Collection, TableName Table)> joinTables
     )
     {
         var schema = Require(dialect);
@@ -101,7 +103,7 @@ internal sealed class SchemaCreationPlan
             column.AddTo(enums);
         }
 
-        SchemaRefusals.ThrowIfAny(schema, tables, enums, columns);
+        SchemaRefusals.ThrowIfAny(schema, tables, enums, columns, joinTables);
 
         var plan = new SchemaCreationPlan(dialect, schema);
 
