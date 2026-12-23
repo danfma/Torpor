@@ -595,12 +595,12 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
     whatever the kind of the values it would hold; the statement casts it where that matters.
   - Binding `T[]` of an ambiguous `T` throws; reading it stays with the driver. A registration of the collection type itself wins over
     the derived entry.
-  - Binding an array or list of a native database enum (the binder cannot yet name an array
-    type), of a type with a `byte` or `sbyte` provider (the driver writes `byte[]` as one binary
+  - Binding an array or list of a type with a `byte` or `sbyte` provider (the driver writes `byte[]` as one binary
     value), or of NULL-able elements over a value provider type outside the core set throws
     `InvalidOperationException`. Reading such a collection is left to the driver.
-    This changes behaviour for a data source that maps a native enum itself (`MapEnum`): an
-    array hole of it reached the driver and worked, and is now refused.
+  - An array or list of a native database enum binds its labels through
+    `AddArrayWithDatabaseType`, naming the element's type (ADR-0004, "Amendment: arrays of a
+    named database type").
   - There is no entry for JSON documents. `IReadOnlyList<T>` and other interfaces are not covered,
     because the driver does not accept them for a provider type either.
   - `[Sql]` methods bind through the same hole. Criteria and `[Query]` `Contains` bind one

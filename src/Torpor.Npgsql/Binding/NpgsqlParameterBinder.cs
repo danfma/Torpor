@@ -173,8 +173,48 @@ public sealed class NpgsqlParameterBinder : IParameterBinder, IColumnArrayBinder
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
 
+        // Npgsql refuses to write a string parameter typed as an array, even a NULL one.
+        NpgsqlParameter parameter = databaseType.EndsWith("[]", StringComparison.Ordinal)
+            ? new NpgsqlParameter<string?[]> { DataTypeName = databaseType }
+            : new NpgsqlParameter<string> { DataTypeName = databaseType };
+
+        NpgsqlParametersOf(parameters).Add(parameter);
+    }
+
+    /// <summary>
+    /// Appends an unnamed <see cref="NpgsqlParameter{T}"/> of <see cref="string"/> array whose
+    /// <see cref="NpgsqlParameter.DataTypeName"/> is <paramref name="databaseType"/> followed by
+    /// <c>[]</c>, so PostgreSQL reads each text as a value of that type.
+    /// </summary>
+    /// <remarks>
+    /// The name is written as for <see cref="AddWithDatabaseType"/>. The data source needs arrays
+    /// enabled, as for <see cref="AddArray{T}"/>.
+    /// </remarks>
+    /// <param name="parameters">The parameters of an <see cref="NpgsqlCommand"/> or an <see cref="NpgsqlBatchCommand"/>.</param>
+    /// <param name="values">The labels, null for a NULL element.</param>
+    /// <param name="databaseType">The PostgreSQL type name of an element.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="parameters"/> or <paramref name="values"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="databaseType"/> is empty or white space, or <paramref name="parameters"/> is
+    /// not an <see cref="NpgsqlParameterCollection"/>.
+    /// </exception>
+    public void AddArrayWithDatabaseType(
+        DbParameterCollection parameters,
+        string?[] values,
+        string databaseType
+    )
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
+
         NpgsqlParametersOf(parameters)
-            .Add(new NpgsqlParameter<string> { DataTypeName = databaseType });
+            .Add(
+                new NpgsqlParameter<string?[]>
+                {
+                    TypedValue = values,
+                    DataTypeName = $"{databaseType}[]",
+                }
+            );
     }
 
     /// <inheritdoc />

@@ -142,25 +142,6 @@ public abstract class NativeSqlTypedArrayScenarios
         await Assert.That(length).IsEqualTo(0);
     }
 
-    [Test]
-    public async Task AnArrayOfANativeEnumIsRefusedBeforeAnythingIsSent()
-    {
-        await using var source = ArraySource();
-
-        var factory = Factory(source, catalog =>
-            catalog.AddNativeEnumConversion<Shade, ShadeAsText>("native", "shade")
-        );
-
-        await using var session = factory.OpenSession();
-        var shades = new Shade[] { Shade.Dark };
-
-        await Assert
-            .That(() => session.CreateSQLQuery($"SELECT {shades}"))
-            .Throws<InvalidOperationException>()
-            .WithMessageContaining(nameof(Shade))
-            .And.WithMessageContaining("not supported yet");
-    }
-
     private NpgsqlDataSource ArraySource() =>
         new NpgsqlSlimDataSourceBuilder(_database.ConnectionString).EnableArrays().Build();
 

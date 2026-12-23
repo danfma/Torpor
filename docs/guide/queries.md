@@ -538,10 +538,11 @@ var byArray = await session
 
 Binding an array or list of these throws `InvalidOperationException`; write one hole per value:
 
-- a [native database enum](mapping.md#enums), also when the data source maps it with `MapEnum`;
 - a type converted to `byte` or `sbyte`;
 - elements that can be NULL (`T?[]`, or any array of a class value object) over a value type the
   driver does not know.
+
+An array of a [native database enum](mapping.md#enums) binds typed as the database's enum array.
 
 Arrays of JSON documents are not bound, and neither are `IReadOnlyList<T>` and `IEnumerable<T>`:
 pass an array or a `List<T>`. A null or empty array over `DateTime` is typed `timestamp[]`; cast

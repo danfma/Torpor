@@ -44,6 +44,15 @@ internal sealed class RecordingBinder : IParameterBinder
     public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) =>
         _calls.Add($"AddNullWithDatabaseType({databaseType})");
 
+    public void AddArrayWithDatabaseType(
+        DbParameterCollection parameters,
+        string?[] values,
+        string databaseType
+    ) =>
+        _calls.Add(
+            $"AddArrayWithDatabaseType({string.Join(";", values.Select(value => value ?? "null"))},{databaseType})"
+        );
+
     public void AddArray<T>(DbParameterCollection parameters, T[] values)
         where T : notnull => _calls.Add($"AddArray<{typeof(T).Name}>({string.Join(",", values)})");
 

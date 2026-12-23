@@ -116,6 +116,13 @@ internal sealed class KeyCollector : IParameterBinder
         throw new InvalidOperationException("A key collector does not bind arrays.");
 
     /// <inheritdoc />
+    public void AddArrayWithDatabaseType(
+        DbParameterCollection parameters,
+        string?[] values,
+        string databaseType
+    ) => throw new InvalidOperationException("A key collector does not bind arrays.");
+
+    /// <inheritdoc />
     public void AddWithDatabaseType(
         DbParameterCollection parameters,
         string value,

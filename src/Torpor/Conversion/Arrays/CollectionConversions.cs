@@ -45,16 +45,6 @@ internal static class CollectionConversions
                 $"it converts to {TypeNames.Of<TProvider>()}, of which Torpor has no array with NULL elements"
             );
 
-    /// <summary>The entries that refuse a collection of a native database enum.</summary>
-    public static IReadOnlyList<ValueConversion> NativeEnum<TElement>(
-        string registration,
-        string databaseType
-    ) =>
-        Refused<TElement>(
-            registration,
-            $"it is stored as the native database enum {databaseType}, whose array type cannot be named yet"
-        );
-
     private static IReadOnlyList<ValueConversion> Refused<TElement>(
         string registration,
         string cause

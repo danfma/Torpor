@@ -142,34 +142,30 @@ public sealed class ArrayBindingTests
     }
 
     [Test]
-    [Arguments(0)]
-    [Arguments(1)]
-    [Arguments(2)]
-    [Arguments(3)]
-    public async Task ACollectionOfANativeEnumIsRefusedByName(int form)
+    public async Task ACollectionOfANativeEnumBindsItsLabelsWithTheDatabaseType()
     {
         var conversions = Enums(catalog =>
             catalog.AddNativeEnumConversion<Mood, MoodAsText>("native", "billing.mood")
         );
 
-        var binder = new RecordingBinder();
-
-        var binds = new Action[]
+        var calls = Bound(sink =>
         {
-            () => conversions.Bind(binder.Sink(), new[] { Mood.Sad }),
-            () => conversions.Bind(binder.Sink(), new Mood?[] { Mood.Sad }),
-            () => conversions.Bind(binder.Sink(), new List<Mood> { Mood.Sad }),
-            () => conversions.Bind(binder.Sink(), new List<Mood?> { Mood.Sad }),
-        };
+            conversions.Bind(sink, new[] { Mood.Sad });
+            conversions.Bind(sink, new Mood?[] { null, Mood.Happy });
+            conversions.Bind(sink, new List<Mood> { Mood.Happy });
+            conversions.Bind(sink, new List<Mood?>());
+            conversions.Bind<Mood[]?>(sink, null);
+        });
 
         await Assert
-            .That(binds[form])
-            .Throws<InvalidOperationException>()
-            .WithMessageContaining(nameof(Mood))
-            .And.WithMessageContaining("billing.mood")
-            .And.WithMessageContaining("not supported yet");
-
-        await Assert.That(binder.Calls).IsEmpty();
+            .That(calls)
+            .IsEqualTo(
+                "AddArrayWithDatabaseType(Sad,billing.mood)|"
+                    + "AddArrayWithDatabaseType(null;Happy,billing.mood)|"
+                    + "AddArrayWithDatabaseType(Happy,billing.mood)|"
+                    + "AddArrayWithDatabaseType(,billing.mood)|"
+                    + "AddNullWithDatabaseType(billing.mood[])"
+            );
     }
 
     [Test]
