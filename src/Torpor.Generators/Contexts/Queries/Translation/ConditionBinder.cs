@@ -142,6 +142,17 @@ internal sealed class ConditionBinder(
             );
         }
 
+        if (isOrderTest && column.ComparedType == "bool")
+        {
+            Used(value);
+
+            return Stop(
+                comparison.Range,
+                $"ordering the bool '{members.Written(column)}'",
+                "write '==' or '!='"
+            );
+        }
+
         var argument = value is LiteralOperand literal
             ? constants.Literal(literal, column)
             : values.Compared((NameOperand)value, column);

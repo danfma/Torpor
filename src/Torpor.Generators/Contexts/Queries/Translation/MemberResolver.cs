@@ -70,7 +70,7 @@ internal sealed class MemberResolver(ContextEntity entity, string variable, Quer
         entity.Collections.Any(collection => collection.Name == head)
             ? Unsupported(
                 member,
-                $"'{member.Text}', which reads a collection",
+                $"'{member.Text}', which reads a collection,",
                 "fetch it through an Association parameter, or test its rows in [Sql]"
             )
             : null;
@@ -85,7 +85,7 @@ internal sealed class MemberResolver(ContextEntity entity, string variable, Quer
             ? null
             : Unsupported(
                 member,
-                $"'{member.Text}', which reads inside '{Written(within)}'",
+                $"'{member.Text}', which reads inside '{Written(within)}',",
                 "compare the member itself, or read inside it in [Sql]"
             );
     }

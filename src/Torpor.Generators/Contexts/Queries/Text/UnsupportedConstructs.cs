@@ -69,6 +69,12 @@ internal static class UnsupportedConstructs
     public static QueryFinding Of(ExpressionSyntax expression, string variable) =>
         expression switch
         {
+            MemberAccessExpressionSyntax
+                when expression.DescendantNodes().OfType<AliasQualifiedNameSyntax>().Any() => Of(
+                expression,
+                $"'{expression}'",
+                "write the name without 'global::'"
+            ),
             BinaryExpressionSyntax binary => At(
                 binary.OperatorToken,
                 $"'{binary.OperatorToken.Text}'",

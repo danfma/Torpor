@@ -119,7 +119,7 @@ internal sealed class ValueResolver(
                 QueryFinding.Of(
                     ContextDiagnostics.UnsupportedInQuery,
                     value.Range,
-                    $"'{value.Text}', a member of a parameter",
+                    $"'{value.Text}', a member of a parameter,",
                     "; pass the value itself as a parameter of the method"
                 )
             );

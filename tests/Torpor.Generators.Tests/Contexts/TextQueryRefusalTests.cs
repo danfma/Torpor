@@ -221,12 +221,12 @@ public sealed class TextQueryRefusalTests
     [Arguments(
         "from o in Orders where o.Lines == null select o",
         "o.Lines",
-        "'o.Lines', which reads a collection is not supported yet; fetch it through an Association parameter, or test its rows in [Sql]"
+        "'o.Lines', which reads a collection, is not supported yet; fetch it through an Association parameter, or test its rows in [Sql]"
     )]
     [Arguments(
         "from o in Orders where o.Notes.Length == null select o",
         "o.Notes.Length",
-        "'o.Notes.Length', which reads inside 'o.Notes' is not supported yet; compare the member itself, or read inside it in [Sql]"
+        "'o.Notes.Length', which reads inside 'o.Notes', is not supported yet; compare the member itself, or read inside it in [Sql]"
     )]
     public async Task AnUnsupportedConstructIsTorp0092OnItsTokenAndSaysWhatToWrite(
         string query,
