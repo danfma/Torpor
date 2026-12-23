@@ -1650,7 +1650,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 **Cause.** The return type is not one the query kind produces (the message lists them), it is declared where nullable annotations are disabled, or a signature or `[Sql]` method returns rows of an abstract subclass with no concrete type below it ([`TORP0168`](#torp0168-abstract-subclass-with-no-concrete-type-below-it)), which no row can be of.
 
-**Fix.** Return `ValueTask<IList<T>>`, `ValueTask<T?>`, `ValueTask<T>`, `ValueTask<long>` or `ValueTask<bool>` for a signature query; `[Sql]` also takes scalars, DTOs and `ValueTask`.
+**Fix.** Return `ValueTask<IList<T>>`, `ValueTask<T?>`, `ValueTask<T>`, `ValueTask<long>` or `ValueTask<bool>` for a signature query; `[Sql]` also takes scalars, DTOs and `ValueTask`. For rows of a subclass no row can be of, map a concrete type below it, or remove the method.
 
 ### TORP0079: The query returns another entity than the one it reads
 
