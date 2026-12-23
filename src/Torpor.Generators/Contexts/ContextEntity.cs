@@ -28,11 +28,19 @@ internal sealed record ContextEntity(
     EquatableArray<ContextColumn> Columns,
     EquatableArray<ChildCollection> Collections,
     EquatableArray<string> Components,
-    bool IsVersioned
+    bool IsVersioned,
+    EquatableArray<string> BaseIdentities = default
 )
 {
     /// <summary>Whether a public member can expose the entity and its identifier: both are public.</summary>
     public bool IsPublic => IsEntityPublic && IsIdPublic;
+
+    /// <summary>
+    /// Whether the entity is the class of <paramref name="identity"/>, or a subtype of it in its
+    /// table-per-hierarchy mapping.
+    /// </summary>
+    public bool IsOrDerivesFrom(string identity) =>
+        Identity == identity || BaseIdentities.Contains(identity);
 
     /// <summary>
     /// The columns a parameter names: the one of exactly its name, or else every one of its name
@@ -64,20 +72,51 @@ internal sealed record ContextEntity(
             $"{map.QualifiedPersistenceType}.CriteriaShape",
             map.EntityIsPublic,
             map.IdentifierIsPublic,
-            EquatableArray.From(
-                map.CriteriaColumns.Select(column => new ContextColumn(
-                    column.Name,
-                    column.ValueType,
-                    column.Descriptor is CriteriaDescriptor.Column or CriteriaDescriptor.TextColumn,
-                    column.Ordinal,
-                    column.Member.IsComponent ? column.Member.Name : null,
-                    column.Member.IsComponent ? column.Column.Name : null,
-                    column.NonComparabilityReason(map.CriteriaType)
-                ))
-            ),
+            ColumnsOf(map.CriteriaColumns, map.CriteriaType),
             EquatableArray.From(map.Collections.Select(ChildCollection.Of)),
             EquatableArray.From(map.ComponentTypes),
             map.Version is not null
         );
     }
+
+    /// <summary>
+    /// A subtype of a hierarchy: the shape, the identifier and the version of its root, the columns
+    /// of the root, of its ancestors and of itself under its own columns class, and the collections
+    /// it declares. What it inherits stays with the type that declares it, which names it.
+    /// </summary>
+    public static ContextEntity Of(EntityMap root, HierarchySubtype subtype, SubclassMap subclass)
+    {
+        var columnsType = subclass.CriteriaType;
+        var scope = subtype.Mapping.Namespace is { } name ? $"{name}." : "";
+
+        return Of(root) with
+        {
+            Identity = subtype.EntityIdentity,
+            Type = subtype.EntityType,
+            Name = subclass.EntityName,
+            ColumnsType = $"global::{scope}{columnsType}",
+            IsEntityPublic = subclass.EntityIsPublic,
+            Columns = ColumnsOf(subtype.CriteriaColumns, columnsType),
+            Collections = EquatableArray.From(subclass.Collections.Select(ChildCollection.Of)),
+            BaseIdentities = EquatableArray.From(
+                subtype.ChainIdentities.Where(identity => identity != subtype.EntityIdentity)
+            ),
+        };
+    }
+
+    private static EquatableArray<ContextColumn> ColumnsOf(
+        IEnumerable<CriteriaColumn> columns,
+        string columnsType
+    ) =>
+        EquatableArray.From(
+            columns.Select(column => new ContextColumn(
+                column.Name,
+                column.ValueType,
+                column.Descriptor is CriteriaDescriptor.Column or CriteriaDescriptor.TextColumn,
+                column.Ordinal,
+                column.Member.IsComponent ? column.Member.Name : null,
+                column.Member.IsComponent ? column.Column.Name : null,
+                column.NonComparabilityReason(columnsType)
+            ))
+        );
 }

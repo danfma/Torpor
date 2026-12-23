@@ -12,8 +12,7 @@ namespace Torpor.Generators.Contexts;
 /// are components (<see cref="Components"/>), and which of the entities they return rows of have no
 /// version (<see cref="UnversionedRows"/>); and, when a query names entities in its text, those
 /// entities (<see cref="Referenced"/>) and the names of every mapped entity, for the message that
-/// lists them (<see cref="MappedEntities"/>); and the types of hierarchies it uses, which it is
-/// refused (<see cref="HierarchyTypes"/>). An edit of an entity the context does not use leaves
+/// lists them (<see cref="MappedEntities"/>). An edit of an entity the context does not use leaves
 /// this value equal, so nothing of the context is emitted again (ADR-0023, Decision 14).
 /// </summary>
 internal sealed record ContextSelection(
@@ -24,8 +23,7 @@ internal sealed record ContextSelection(
     EquatableArray<MappedEntityName> MappedEntities,
     EquatableArray<string> StoredTypes,
     EquatableArray<string> Components,
-    EquatableArray<string> UnversionedRows,
-    EquatableArray<MappedEntityName> HierarchyTypes
+    EquatableArray<string> UnversionedRows
 )
 {
     public static ContextSelection Of(
@@ -103,19 +101,6 @@ internal sealed record ContextSelection(
             .Distinct()
             .OrderBy(identity => identity, StringComparer.Ordinal);
 
-        var used = declaration
-            .Aggregates.Select(aggregate => aggregate.EntityIdentity)
-            .Concat(mappedRows)
-            .Concat(names);
-
-        var usedSet = new HashSet<string>(used, StringComparer.Ordinal);
-
-        var hierarchyTypes = known
-            .Select(entity => entity.Hierarchy)
-            .OfType<MappedEntityName>()
-            .Where(type => usedSet.Contains(type.Identity) || usedSet.Contains(type.Name))
-            .OrderBy(type => type.Identity, StringComparer.Ordinal);
-
         return new ContextSelection(
             declaration,
             EquatableArray.From(aggregates),
@@ -124,8 +109,7 @@ internal sealed record ContextSelection(
             EquatableArray.From(mappedEntities),
             EquatableArray.From(storedTypes),
             EquatableArray.From(components),
-            EquatableArray.From(unversioned),
-            EquatableArray.From(hierarchyTypes)
+            EquatableArray.From(unversioned)
         );
     }
 
@@ -141,14 +125,25 @@ internal sealed record ContextSelection(
             return SelectedAggregate.Unmapped(aggregate);
         }
 
-        var owner = known
+        var owner = entity.Entity is { } child ? OwnerOf(child, known) : null;
+
+        return new SelectedAggregate(aggregate, true, entity.Entity, owner);
+    }
+
+    /// <summary>
+    /// The collection that owns the most of <paramref name="child"/>: one whose child is the entity
+    /// or a class it derives from in its hierarchy, so a subtree's collection leaves its siblings
+    /// alone (ADR-0034, Slice 7).
+    /// </summary>
+    private static ChildOwner? OwnerOf(ContextEntity child, EquatableArray<KnownEntity> known) =>
+        known
             .Select(candidate => candidate.Entity)
             .OfType<ContextEntity>()
             .SelectMany(candidate =>
                 candidate
                     .Collections.Where(collection =>
                         collection.Ownership != ChildOwnership.None
-                        && collection.ChildIdentity == aggregate.EntityIdentity
+                        && child.IsOrDerivesFrom(collection.ChildIdentity)
                     )
                     .Select(collection => new ChildOwner(
                         candidate.Name,
@@ -160,7 +155,4 @@ internal sealed record ContextSelection(
             .ThenBy(owner => owner.OwnerEntity, StringComparer.Ordinal)
             .ThenBy(owner => owner.Collection, StringComparer.Ordinal)
             .FirstOrDefault();
-
-        return new SelectedAggregate(aggregate, true, entity.Entity, owner);
-    }
 }

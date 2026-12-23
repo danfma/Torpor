@@ -978,18 +978,6 @@ combining `ConvertedBy`).
 
 **Fix.** Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone on a supported enum.
 
-### TORP0166: Hierarchy feature not supported yet
-
-Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
-Temporary: it goes away when session contexts support hierarchies.
-
-> `{0} is not supported yet by table-per-hierarchy inheritance`
-
-**Cause.** A session context lists a type of a hierarchy as an `[Aggregate]`, or a query method
-returns, takes or names one.
-
-**Fix.** Use `ISession` or `IStatelessSession` directly for the types of the hierarchy.
-
 ### TORP0167: Hierarchy columns that no concrete type stores
 
 Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).

@@ -48,7 +48,7 @@ internal static class ContextPipeline
         var known = mappings
             .Select(static (result, _) => KnownEntity.Of(result))
             .Collect()
-            .Select(static (entities, _) => EquatableArray.From(entities));
+            .Select(static (entities, _) => HierarchyEntities.Complete(entities));
 
         var declarations = context
             .SyntaxProvider.ForAttributeWithMetadataName(
