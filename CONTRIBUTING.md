@@ -38,7 +38,7 @@
 ## Pull request titles and breaking changes
 
 The PR title is public release-note text, so it says what a user gains. A breaking PR (`!` in the
-title) has a `## Breaking` section in its body that says how a user migrates; the release notes copy
+title) has a `## Breaking` section (not only a `**Breaking:**` line) in its body that says how a user migrates; the release notes copy
 it (see [Release notes](docs/releasing.md#release-notes)).
 
 ## Run the sample

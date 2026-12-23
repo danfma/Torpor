@@ -8,13 +8,18 @@
 # Code fences are rewritten by this file, at the left margin and always closed, and any other line
 # that would open one is defused: what is treated as code here is code in the output. Everywhere
 # else HTML comments are dropped, "<" is escaped and "@name" mentions nobody, so that nothing can
-# hide or restyle what follows it. In mode=extract the body is named twice: the first reading finds
-# where the last comment can close, so that a "<!--" with no "-->" after it is only text. A backtick without a partner on its line may open a code span
+# hide or restyle what follows it.
+#
+# In mode=extract the body is named twice: the first reading keeps the lines, because a "<!--"
+# opens a comment only if it can close. One that starts a line may close anywhere later; one inside
+# a line only in the same paragraph. When a "**Breaking:**" paragraph stops before more text,
+# "truncated" goes to stderr. A backtick without a partner on its line may open a code span
 # that ends on a later one, so the rest of that paragraph is escaped whole.
 
 # The line without HTML comments and with "<" escaped, both outside code spans.
-function safe(text,    out, ticks, rest, end, at) {
+function safe(text,    out, ticks, rest, end, at, whole) {
   out = ""
+  whole = text
 
   while (text != "") {
     if (comment) {
@@ -57,7 +62,7 @@ function safe(text,    out, ticks, rest, end, at) {
       }
 
       text = rest
-    } else if (index(text, "<!--") == 1 && !unpaired && (FNR < last_close || index(text, "-->"))) {
+    } else if (index(text, "<!--") == 1 && !unpaired && can_close(text, whole)) {
       comment = 1
       text = substr(text, 5)
     } else if (text ~ /^@[A-Za-z0-9]/ && out !~ /[A-Za-z0-9]$/) {
@@ -74,6 +79,11 @@ function safe(text,    out, ticks, rest, end, at) {
 
 # Escapes the start of a line that Markdown would read as a code fence, also inside a quote or a list.
 function defused(text,    start, run, rest_of_run) {
+  # Indented code, which shows the backticks as they are.
+  if (!in_list && text ~ /^    /) {
+    return text
+  }
+
   if (!match(text, /^[ \t]*(([-*+>]|[0-9]+[.)])[ \t]*)*(```|~~~)/)) {
     return text
   }
@@ -92,6 +102,43 @@ function defused(text,    start, run, rest_of_run) {
   }
 
   return substr(text, 1, start - 1) "\\" run
+}
+
+# Whether the comment that starts `text`, the end of the line `whole`, is closed later.
+function can_close(text, whole,    starts_line, at) {
+  if (index(text, "-->")) {
+    return 1
+  }
+
+  starts_line = substr(whole, 1, length(whole) - length(text)) ~ /^[ \t]*$/
+
+  if (starts_line) {
+    return FNR < last_close
+  }
+
+  for (at = FNR + 1; at <= total; at++) {
+    if (body[at] ~ /^[ \t\r]*$/ || body[at] ~ /^ ? ? ?#+([ \t]|$)/) {
+      return 0
+    }
+
+    if (index(body[at], "-->")) {
+      return 1
+    }
+  }
+
+  return 0
+}
+
+# Removes up to `width` columns of leading blanks and keeps the other tabs.
+function dedent_raw(text, width,    column) {
+  column = 0
+
+  while (column < width && text ~ /^[ \t]/) {
+    column += substr(text, 1, 1) == "\t" ? 4 - column % 4 : 1
+    text = substr(text, 2)
+  }
+
+  return text
 }
 
 # Tabs as the spaces up to the next column of four, so that indentation can be measured.
@@ -164,6 +211,9 @@ function is_item(text) {
 }
 
 mode == "extract" && NR == FNR {
+  body[FNR] = $0
+  total = FNR
+
   if (index($0, "-->")) {
     last_close = FNR
   }
@@ -179,6 +229,7 @@ mode == "escape" {
 
 {
   sub(/\r$/, "")
+  raw = $0
   $0 = untabbed($0)
   is_fence = 0
   opens_fence = 0
@@ -199,7 +250,9 @@ mode == "escape" {
       info = substr($0, RLENGTH + 1)
       match(line, /(`+|~+)$/)
 
-      if (substr(line, RSTART, 1) == "~" || index(info, "`") == 0) {
+      # Four columns in, outside a list, is indented code and no fence.
+      if ((substr(line, RSTART, 1) == "~" || index(info, "`") == 0) &&
+          (RSTART <= 4 || in_list || is_item($0))) {
         fence = substr(line, RSTART)
         fence_indent = RSTART - 1
         fence_in_item = is_item($0) || (fence_indent >= 2 && in_list)
@@ -221,6 +274,9 @@ mode == "escape" {
         fence = ""
       }
     }
+
+    # Tabs were only expanded to measure: code keeps them.
+    line = dedent_raw(raw, fence_indent)
   }
 
   if (is_fence || $0 ~ /^[ \t]*$/) {
@@ -295,6 +351,11 @@ mode == "escape" {
         # Past its first block, only lists, code and indented text continue the paragraph.
         ends = 1
       }
+    }
+
+    # Text after a blank line that is not a heading or another label was probably meant too.
+    if (ends && after_blank && !level && $0 !~ /^[ \t]*\*\*/ && !is_item($0)) {
+      print "truncated" > "/dev/stderr"
     }
 
     if (!ends) {

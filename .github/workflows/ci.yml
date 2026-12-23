@@ -52,7 +52,9 @@ jobs:
           echo "$RUNNER_TEMP/git-cliff" >> "$GITHUB_PATH"
 
       - name: Test release notes
-        run: scripts/test-release-notes.sh
+        run: |
+          scripts/test-release-notes-extract.sh
+          scripts/test-release-notes.sh
 
       # Runs GitVersion in build-server mode on the real checkout, as release.yml does.
       - name: Next version (preview)
