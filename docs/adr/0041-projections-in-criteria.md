@@ -12,11 +12,11 @@
   [ADR-0023](0023-session-context-and-repositories.md) (repositories, `[Query]`),
   [ADR-0034](0034-table-per-hierarchy-inheritance.md) (hierarchies),
   [ADR-0038](0038-compiled-linq-queries.md), Decision 6
-- **Amends:** ADR-0006, Decision 7, and ADR-0015, the projection contract; ADR-0011,
-  which leaves out DTO projections and `DISTINCT`; ADR-0023, Decisions 4 and 8,
+- **Amends:** ADR-0006, Decisions 1 (two syntax nodes and their two `ISqlDialect` members) and 7,
+  and ADR-0015, the projection contract; ADR-0011, which leaves out DTO projections and `DISTINCT`; ADR-0023, Decisions 4 and 8,
   so that `[Query]` may select and return a DTO or a column value
-- **Evidence:** code read at `b8d1388`; pull request #178 (`feat/99-query-text`, open) read at
-  `2d34bd3`; NHibernate 5.7.1 source; throwaway probes ([Probes](#probes))
+- **Evidence:** code read at `b8d1388`; pull request #178 (`feat/99-query-text`, then open, since
+  merged) read at `2d34bd3`; NHibernate 5.7.1 source; throwaway probes ([Probes](#probes))
 
 ## Decisions taken by the owner
 
@@ -230,7 +230,7 @@ public partial ValueTask<IList<OrderNumber>> NumbersIn(OrderStatus status);
 public partial ValueTask<IList<OrderSummary>> Summaries();
 ```
 
-- The text reader of #178 refuses any `select` but the range variable
+- The text reader of #178 (merged) refuses any `select` but the range variable
   (`Contexts/Queries/Text/UnsupportedConstructs.cs:47-51`). It would accept three more forms: a member
   path, `new T(...)`, and `new T { Member = path }`. `T` is the return type's row, by name: the text
   has no semantic model. Anonymous types, nested `new` and calls stay refused.
@@ -344,7 +344,7 @@ what `[Query]` takes.
 
 **Work in progress it meets**
 
-- **#178** (`[Query]`, open): slice 5 needs it merged.
+- **#178** (`[Query]`, merged): slice 5 builds on it.
 - **#93 (ADR-0034).** Slice 5 of that ADR is on `main` (#180). Its slice 7 changed `KnownEntity` and
   `ContextSelection` and lets repositories use hierarchy types. Slice 5 here touches the same
   files.
@@ -389,9 +389,9 @@ the owner**; each takes the narrower public API.
 - `Column<TEntity, TValue>.MemberName` is public. The reader delegate is internal: only the runtime
   reads rows with it. `Generated` takes it, so it is visible there.
 - The reader is the non-NULL read of hydration. The caller decides NULL first.
-- A columns class calls a converter through its own `__FromProvider` helper, so that a field named
-  `_fromProvider` does not collide. A field that maps to the member name `__FromProvider`, as
-  `<__FromProvider>k__BackingField` does, is refused (TORP0040).
+- The persistence and columns classes call a converter through `__FromProvider` and `__ToProvider`,
+  so that fields named `_fromProvider` and `_toProvider` do not collide. A field that maps to one of
+  those member names, as `<__FromProvider>k__BackingField` does, is refused (TORP0040).
 - **Probed** under Native AOT (linux-arm64, .NET 10, PostgreSQL 18), before the code: static
   readers that call a converter's static abstract member through a generic helper, invoked from a
   generic virtual method over value and reference row types. No IL warning, and the values were
