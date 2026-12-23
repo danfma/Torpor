@@ -58,6 +58,7 @@ internal static class ContextReader
             .ToList();
 
         var containers = ContextClassRules.ContainersOf(symbol).ToList();
+
         var (functions, functionRefusals, refusedFunctions) = SqlFunctionReader.Read(
             symbol,
             cancellation
