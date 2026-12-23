@@ -8,6 +8,9 @@
   `ReadOnlyAllocationTests.ReadOnlyFetchSavesTheSnapshotOfEachChild` and the statement-log pins)
   fail in Debug. Run it with `dotnet test --project tests/Torpor.Allocations.Tests -c Release`.
   CI runs `dotnet test --solution Torpor.slnx -c Release`, which is the command to use to match it.
+  The Npgsql AOT test project targets two frameworks and its scenarios use fixed schema names, so
+  with `TORPOR_TEST_PG` set, add `--max-parallel-test-modules 1` to keep the two from sharing the
+  database at once.
 - CI's `npgsql-aot` job (required on `main`) and `aot-spikes` job cover Native AOT compilation
   routinely. `npgsql-aot` reports the outcome of one job per framework, `net10.0` and `net11.0`,
   which run in parallel. `scripts/test-npgsql-aot.sh [framework]` (default `net10.0`) remains
