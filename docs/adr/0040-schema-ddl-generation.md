@@ -68,7 +68,7 @@ the user to add to the script. In the mapping it would change no statement that 
 | Missing | The script writes | The user adds by hand |
 |---|---|---|
 | Length, precision, scale | `text`, `numeric` | A limit, if wanted; validation accepts any |
-| Unique constraints, other checks, defaults | Nothing | All of them. Torpor needs no default: it writes every column |
+| Unique constraints, other checks, defaults | Nothing | All of them. Torpor needs no default, except in a table that two entities share |
 | Query indexes, GIN indexes on `jsonb` | Collection keys only | All of them |
 | A key mapped as a plain field, such as `parent_id` of a tree | A column | Its foreign key |
 | A tenant mapped as a plain field, with row-level security | A column | The tenant in keys, and the policies |
@@ -448,7 +448,9 @@ if (args is ["schema"])
      login. None is a dependency of the repository, so CI does not run them.
    - The Atlas recipe gives it a schema directory (the script, then what is added by hand) as the
      desired state, so Atlas drafts each `ALTER` and a person reviews it. A rename came out as a drop
-     and an add.
+     and an add; the guide replaces it with `RENAME COLUMN` and `atlas migrate hash`.
+   - The Atlas variant for mappings that name schemas, without `search_path` in either URL, was run
+     once on a script with `CREATE SCHEMA` and an enum type in that schema.
 
 **Conflicts.** ADR-0035 slice 4 (#94) adds join tables to `CompiledCatalog.ExpectedTables()`, and
 ADR-0034 slice 5 (#93) changes the same class. Merge slice 1 before them, or rebase it after.

@@ -78,7 +78,7 @@ if (args is ["schema"])
 ```
 
 - It says only what the mappings say: `text` and `numeric` without a limit, no unique constraint,
-  default or query index. Add those to your copy.
+  default or query index. [Add those in your migrations](#what-to-add-by-hand).
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
 - What it cannot say it refuses, with one `InvalidOperationException` that lists every problem.
@@ -126,7 +126,7 @@ var committed = await File.ReadAllTextAsync(
 await Assert
     .That(script)
     .IsEqualTo(committed)
-    .Because($"the new script is in {received}: copy it over schema.sql");
+    .Because($"the new script is in {received}: copy it over samples/Ordering/Ordering.Persistence/Schema/schema.sql");
 ```
 
 The test project copies the committed file next to the test binary:
@@ -151,7 +151,7 @@ The test project copies the committed file next to the test binary:
 | The script writes | You add, if you want it |
 |---|---|
 | `text` and `numeric` without a limit | Lengths, precision and scale |
-| No unique constraints, defaults or checks (other than for enums) | All of them. Torpor needs no default: it writes every column |
+| No unique constraints, defaults or checks (other than for enums) | All of them. Torpor needs no default, except in [a shared table](#two-errors-to-expect) |
 | Indexes for collection keys only | Query indexes, and GIN indexes on `jsonb` |
 | A column for a key mapped as a plain field, such as `parent_id` of a tree | Its foreign key |
 | A column for a tenant mapped as a plain field | The tenant in keys, and row-level security policies |
@@ -171,13 +171,14 @@ ALTER TABLE "documents" ALTER COLUMN "total" SET DEFAULT 0;
 ```
 
 Do not drop the `NOT NULL` instead: [schema validation](#schema-validation) then reports the column
-for the entity that maps it.
+for the entity that maps it. With Atlas, put this default in `desired/2_by_hand.sql`, or its next
+migration removes it.
 
 **`23503`, a foreign key violation.** No foreign key has `ON DELETE`, so deleting a row that another
 row still references fails. In the sample, that is deleting a customer that still has orders. Delete
 those rows, or clear their reference, in the same session before the delete. You can instead add
-`ON DELETE` in your migration, but the session does not see what the database then changes or
-removes.
+`ON DELETE` in your migration (with Atlas, in `desired/`, like the default above), but the session
+does not see what the database then changes or removes.
 
 ## Enum types and check constraints
 
@@ -282,7 +283,7 @@ a library, so the migrations are a small console application of yours:
 ```sh
 dotnet new console -n Migrations
 cd Migrations
-dotnet add package dbup-postgresql
+dotnet add package dbup-postgresql --version 7.0.1
 mkdir Scripts
 cp ../schema.sql Scripts/0001_create_schema.sql
 ```
@@ -344,7 +345,21 @@ atlas migrate apply --dir "file://migrations" \
 
 After a mapping change, copy the new `schema.sql` over `desired/1_mappings.sql` and run the same two
 commands with a new name. Read the migration before you apply it: Atlas compares two schemas, so it
-cannot know that a column was renamed, and may write a drop and an add, which loses the data.
+cannot know that a column was renamed, and writes a drop and an add, which loses the data. In that
+case, replace the statement in the new migration file with a rename, such as this one for a column
+`notes` that the mappings now call `remarks`:
+
+```sql
+ALTER TABLE "orders" RENAME COLUMN "notes" TO "remarks";
+```
+
+Then record the edit, or Atlas refuses the folder, and apply:
+
+```sh
+atlas migrate hash --dir "file://migrations"
+atlas migrate apply --dir "file://migrations" \
+  --url "postgres://shop:shop@localhost:5432/shop?search_path=public&sslmode=disable"
+```
 
 `search_path=public` limits Atlas to the `public` schema. If your mappings name schemas, leave
 `search_path` out of both URLs.

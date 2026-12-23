@@ -37,6 +37,8 @@ public sealed class OrderingSchemaSnapshotTests
         await Assert
             .That(script)
             .IsEqualTo(committed)
-            .Because($"the new script is in {received}: copy it over schema.sql");
+            .Because(
+                $"the new script is in {received}: copy it over samples/Ordering/Ordering.Persistence/Schema/schema.sql"
+            );
     }
 }

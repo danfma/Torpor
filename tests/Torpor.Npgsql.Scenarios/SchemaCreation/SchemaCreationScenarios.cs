@@ -41,8 +41,10 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
         ORDER BY c.relname COLLATE "C"
         """;
 
+    // The snapshot test of the sample pins the same file; this one also runs under Native AOT, over a
+    // data source that reaches no server.
     [Test]
-    public async Task TheSampleScriptIsThisTextAndBuildingItOpensNoConnection()
+    public async Task TheSampleScriptIsTheCommittedOneAndBuildingItOpensNoConnection()
     {
         await using var unreachable = NpgsqlDataSource.Create(
             "Host=127.0.0.1;Port=1;Username=nobody;Database=nothing"
@@ -187,13 +189,10 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     [Test]
     public async Task ADefaultLetsTheEntityThatLeavesARequiredColumnOutInsert()
     {
-        const string insertWithoutName =
-            """INSERT INTO "folders" ("id") VALUES (gen_random_uuid());""";
-
         await using var created = await CreatedAsync(ScriptedMappings.SharedTable);
 
         var refused = await Assert
-            .That(() => created.Database.ExecuteAsync(insertWithoutName))
+            .That(async () => await InsertAsync(created.Factory, new Folder()))
             .Throws<PostgresException>();
 
         await Assert.That(refused!.SqlState).IsEqualTo(PostgresErrorCodes.NotNullViolation);
@@ -202,7 +201,7 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
             """ALTER TABLE "folders" ALTER COLUMN "name" SET DEFAULT '';"""
         );
 
-        await created.Database.ExecuteAsync(insertWithoutName);
+        await InsertAsync(created.Factory, new Folder());
         await created.Factory.ValidateSchemaAsync();
     }
 
@@ -371,6 +370,14 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
 
             throw;
         }
+    }
+
+    private static async Task InsertAsync(SessionFactory factory, Folder folder)
+    {
+        await using var session = factory.OpenSession();
+
+        session.Add(folder);
+        await session.FlushAsync();
     }
 
     private static string Lines(params IEnumerable<string> lines) => string.Join('\n', lines);
