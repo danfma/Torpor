@@ -40,10 +40,10 @@ internal abstract class OwningJoin<TTarget>
     public abstract void Forget(PersistentBag<TTarget> bag);
 
     /// <summary>
-    /// Detaches every list that knew the rows of a deleted owner, held by it or not: its links are
-    /// gone.
+    /// Detaches every list that knew the rows of an owner the session deleted or forgot, held by it
+    /// or not: what it knew of them no longer says what to write.
     /// </summary>
-    public abstract void OwnerDeleted(object owner);
+    public abstract void OwnerGone(object owner);
 
     /// <summary>Keeps the link of a queued member whose instance the session evicted.</summary>
     public abstract void Keep(PersistentBag<TTarget> bag, TTarget member);

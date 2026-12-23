@@ -31,7 +31,7 @@ internal sealed class DeletedBagDetacher : ICollectionVisitor
     )
         where TTarget : class
     {
-        visit.Loaders.ManyToMany<TTarget>(index).CreatedJoin?.OwnerDeleted(visit.Owner);
+        visit.Loaders.ManyToMany<TTarget>(index).CreatedJoin?.OwnerGone(visit.Owner);
 
         // The delete refuses another owner's list before this runs; the owner test keeps the
         // detach to the entity's own list all the same.

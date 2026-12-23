@@ -113,7 +113,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
 
     public override void Forget(PersistentBag<TTarget> bag) => _states.Remove(bag);
 
-    public override void OwnerDeleted(object owner)
+    public override void OwnerGone(object owner)
     {
         if (!_known.TryGetValue(owner, out var known))
         {
