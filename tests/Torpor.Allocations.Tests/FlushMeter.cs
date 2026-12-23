@@ -93,6 +93,26 @@ internal static class FlushMeter
         return GC.GetAllocatedBytesForCurrentThread() - before;
     }
 
+    /// <summary>The fewest bytes a step allocates once warmed up.</summary>
+    /// <param name="step">The step.</param>
+    /// <returns>The bytes.</returns>
+    public static long SmallestBytesAllocatedBy(Action step)
+    {
+        for (var warmup = 0; warmup < Warmups; warmup++)
+        {
+            BytesAllocatedBy(step);
+        }
+
+        var smallest = BytesAllocatedBy(step);
+
+        for (var repeat = 1; repeat < Repeats; repeat++)
+        {
+            smallest = Math.Min(smallest, BytesAllocatedBy(step));
+        }
+
+        return smallest;
+    }
+
     /// <summary>Runs one step and returns both the bytes the calling thread allocated and its result.</summary>
     /// <typeparam name="TResult">The result of <paramref name="step"/>.</typeparam>
     /// <param name="step">The step.</param>

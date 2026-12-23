@@ -59,11 +59,20 @@ internal sealed class ConstructionTargets(
     /// <summary>The initializer to write instead, with what it must set, or else what it may.</summary>
     private string TakesNoArgument()
     {
+        var constructor = $"the constructor of '{type.SimpleName}' takes no argument";
+
+        return type.Members.Count == 0
+            ? $"{constructor}, and it has no member a column can fill"
+            : $"{constructor}, so write {Initializer()}";
+    }
+
+    private string Initializer()
+    {
         var needed = type.Members.Where(member => member.IsNeeded).ToList();
         var members = needed.Count > 0 ? needed : type.Members.ToList();
         var assignments = string.Join(", ", members.Select(member => $"{member.Name} = ..."));
 
-        return $"the constructor of '{type.SimpleName}' takes no argument, so write 'new {type.SimpleName} {{ {assignments} }}'";
+        return $"'new {type.SimpleName} {{ {assignments} }}'";
     }
 
     /// <summary>The settable members an initializer names.</summary>
@@ -104,8 +113,10 @@ internal sealed class ConstructionTargets(
             return targets;
         }
 
-        // What the constructor takes, no initializer sets: say so before the other form is tried.
-        var remedy = missing.Any(member => member.Role.IsParameter)
+        // What only the constructor takes, no initializer sets: say so before that form is tried.
+        var remedy = missing.Any(member =>
+            member.Role.IsParameter && member.Role.InitializedProperty is null
+        )
             ? "; "
                 + (
                     OutsideTheConstructor()
@@ -124,9 +135,9 @@ internal sealed class ConstructionTargets(
     }
 
     /// <summary>
-    /// Why neither form of <c>new</c> creates the class as asked, or null when one may: a member
-    /// outside the constructor that is needed, or that the initializer names, has no position,
-    /// and the forms are not mixed.
+    /// What to say of a member outside the constructor that is needed, or that the initializer
+    /// names, or null without one: it has no position, and the forms are not mixed. The initializer
+    /// fills the class when it can set each parameter in use; otherwise neither form does.
     /// </summary>
     private string? OutsideTheConstructor()
     {
@@ -137,8 +148,19 @@ internal sealed class ConstructionTargets(
             .Select(member => member.Name)
             .ToList();
 
-        return unfilled.Count == 0 || type.Members.All(member => !member.Role.IsParameter)
-            ? null
+        var parameters = type.Members.Where(member => member.Role.IsParameter).ToList();
+
+        if (unfilled.Count == 0 || parameters.Count == 0)
+        {
+            return null;
+        }
+
+        var isInitializable = parameters
+            .Where(member => member.IsNeeded || IsInitialized(member.Name))
+            .All(member => member.Role.InitializedProperty is not null);
+
+        return isInitializable
+            ? $"write {Initializer()}"
             : $"'select new' cannot fill {string.Join(", ", unfilled)} besides the constructor, so write criteria with a projection list, or [Sql]";
     }
 

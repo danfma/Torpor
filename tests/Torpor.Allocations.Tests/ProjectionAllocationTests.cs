@@ -25,8 +25,6 @@ public sealed class ProjectionAllocationTests
 {
     private const int Few = 100;
     private const int Many = 1_000;
-    private const int Warmups = 4;
-    private const int Repeats = 3;
 
     private static long _sink;
 
@@ -79,11 +77,11 @@ public sealed class ProjectionAllocationTests
     [Test]
     public async Task AColumnProjectedAgainAllocatesNothing()
     {
-        var value = Smallest(static () =>
+        var value = FlushMeter.SmallestBytesAllocatedBy(static () =>
             _sink += Projections.Property(OrderColumns.TotalAmount).OrNull() is null ? 0 : 1
         );
 
-        var reference = Smallest(static () =>
+        var reference = FlushMeter.SmallestBytesAllocatedBy(static () =>
             _sink += Projections.Property(OrderColumns.Number).OrNull() is null ? 0 : 1
         );
 
@@ -121,7 +119,7 @@ public sealed class ProjectionAllocationTests
     {
         var factory = FactoryOver(Rows(rows));
 
-        return Smallest(() =>
+        return FlushMeter.SmallestBytesAllocatedBy(() =>
         {
             using var session = factory.OpenStatelessSession();
 
@@ -143,7 +141,7 @@ public sealed class ProjectionAllocationTests
     {
         var table = Rows(rows);
 
-        return Smallest(() =>
+        return FlushMeter.SmallestBytesAllocatedBy(() =>
         {
             using var reader = table.CreateDataReader();
             var results = new List<TotalRow>();
@@ -162,7 +160,7 @@ public sealed class ProjectionAllocationTests
     {
         var factory = FactoryOver(Rows(rows));
 
-        return Smallest(() =>
+        return FlushMeter.SmallestBytesAllocatedBy(() =>
         {
             using var session = factory.OpenStatelessSession();
 
@@ -179,7 +177,7 @@ public sealed class ProjectionAllocationTests
     {
         var table = Rows(rows);
 
-        return Smallest(() =>
+        return FlushMeter.SmallestBytesAllocatedBy(() =>
         {
             using var reader = table.CreateDataReader();
             var values = new List<decimal>();
@@ -191,23 +189,6 @@ public sealed class ProjectionAllocationTests
 
             _sink += values.Count;
         });
-    }
-
-    private static long Smallest(Action step)
-    {
-        for (var warmup = 0; warmup < Warmups; warmup++)
-        {
-            FlushMeter.BytesAllocatedBy(step);
-        }
-
-        var smallest = FlushMeter.BytesAllocatedBy(step);
-
-        for (var repeat = 1; repeat < Repeats; repeat++)
-        {
-            smallest = Math.Min(smallest, FlushMeter.BytesAllocatedBy(step));
-        }
-
-        return smallest;
     }
 }
 

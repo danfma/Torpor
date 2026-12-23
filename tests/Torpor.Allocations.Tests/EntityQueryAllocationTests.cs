@@ -18,9 +18,6 @@ namespace Torpor.Allocations.Tests;
 [NotInParallel]
 public sealed class EntityQueryAllocationTests
 {
-    private const int Warmups = 4;
-    private const int Repeats = 3;
-
     // Measured equal on .NET 10 and 11.
     private const long Stateless = 2_360L;
     private const long Tracked = 2_408L;
@@ -32,7 +29,9 @@ public sealed class EntityQueryAllocationTests
     {
         using var session = Factory().OpenStatelessSession();
 
-        var bytes = Smallest(() => _sink += session.Query<Order>().List().Count);
+        var bytes = FlushMeter.SmallestBytesAllocatedBy(() =>
+            _sink += session.Query<Order>().List().Count
+        );
 
         await Assert.That(bytes).IsEqualTo(Stateless);
     }
@@ -42,7 +41,9 @@ public sealed class EntityQueryAllocationTests
     {
         using var session = Factory().OpenSession();
 
-        var bytes = Smallest(() => _sink += session.Query<Order>().List().Count);
+        var bytes = FlushMeter.SmallestBytesAllocatedBy(() =>
+            _sink += session.Query<Order>().List().Count
+        );
 
         await Assert.That(bytes).IsEqualTo(Tracked);
     }
@@ -57,21 +58,4 @@ public sealed class EntityQueryAllocationTests
             ),
             OrderingMappings.AddTo
         );
-
-    private static long Smallest(Action step)
-    {
-        for (var warmup = 0; warmup < Warmups; warmup++)
-        {
-            FlushMeter.BytesAllocatedBy(step);
-        }
-
-        var smallest = FlushMeter.BytesAllocatedBy(step);
-
-        for (var repeat = 1; repeat < Repeats; repeat++)
-        {
-            smallest = Math.Min(smallest, FlushMeter.BytesAllocatedBy(step));
-        }
-
-        return smallest;
-    }
 }

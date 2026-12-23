@@ -10,6 +10,14 @@ namespace Torpor.Generators.Tests.Contexts;
 /// </summary>
 public sealed class TextQueryDtoSelectionTests
 {
+    private const string CannotFillNote =
+        "'select new' cannot fill Note besides the constructor, so write criteria with a projection list, or [Sql]";
+
+    private const string SetPriority =
+        "the constructor of 'Counted' takes no argument, so write 'new Counted { Priority = ... }'";
+
+    private const string SetBoth = "write 'new Required { Priority = ..., Note = ... }'";
+
     private const string Dtos = """
         #nullable enable
         namespace Shop;
@@ -39,6 +47,40 @@ public sealed class TextQueryDtoSelectionTests
         {
             public required string? Note { get; init; }
         }
+
+        public sealed class Both
+        {
+            public Both(int priority) => Priority = priority;
+
+            public required int Priority { get; init; }
+
+            public string? Note { get; set; }
+        }
+
+        public sealed class Required
+        {
+            public Required(int priority) => Priority = priority;
+
+            public required int Priority { get; init; }
+
+            public required string? Note { get; init; }
+        }
+
+        public sealed class Pair
+        {
+            public Pair(int priority, long quantity) => Priority = priority;
+
+            public required int Priority { get; init; }
+        }
+
+        public sealed class Optional
+        {
+            public int Priority { get; set; }
+
+            public string? Note { get; set; }
+        }
+
+        public sealed class Empty;
 
         #nullable disable
         public sealed class Loose
@@ -85,18 +127,28 @@ public sealed class TextQueryDtoSelectionTests
         await Assert.That(source).Contains("SetProjection");
     }
 
-    private const string CannotFillNote =
-        "'select new' cannot fill Note besides the constructor, so write criteria with a projection list, or [Sql]";
-
-    private const string SetPriority =
-        "the constructor of 'Counted' takes no argument, so write 'new Counted { Priority = ... }'";
-
     [Test]
     [Arguments("new Counted(o.Priority)", "Counted", SetPriority)]
     [Arguments("new Tagged { Note = o.Notes }", "Tagged", CannotFillNote)]
     [Arguments("new Tagged { Priority = o.Priority, Note = o.Notes }", "Tagged", CannotFillNote)]
     [Arguments("new Mixed { Priority = o.Priority, Note = o.Notes }", "Mixed", CannotFillNote)]
     [Arguments("new Mixed { Note = o.Notes }", "Mixed", CannotFillNote)]
+    [Arguments("new Required(o.Priority)", "Required", SetBoth)]
+    [Arguments(
+        "new Ranked { Priority = o.Priority }",
+        "Ranked",
+        "pass it by position in 'new Ranked(...)'"
+    )]
+    [Arguments(
+        "new Pair { Priority = o.Priority }",
+        "Pair",
+        "pass what the constructor takes by position in 'new Pair(...)'"
+    )]
+    [Arguments(
+        "new Optional(o.Priority)",
+        "Optional",
+        "write 'new Optional { Priority = ..., Note = ... }'"
+    )]
     public async Task ARefusedFormOfNewNamesTheFormThatWorks(
         string select,
         string row,
@@ -114,14 +166,43 @@ public sealed class TextQueryDtoSelectionTests
     }
 
     [Test]
-    public async Task TheInitializerNamedForAParameterlessClassCompiles()
+    [Arguments("new Counted { Priority = o.Priority }", "Counted")]
+    [Arguments("new Optional { Priority = o.Priority, Note = o.Notes }", "Optional")]
+    [Arguments("new Required { Priority = o.Priority, Note = o.Notes }", "Required")]
+    [Arguments("new Both { Note = o.Notes, Priority = o.Priority }", "Both")]
+    [Arguments("new Ranked(o.Priority)", "Ranked")]
+    [Arguments("new Pair(o.Priority, o.Quantity)", "Pair")]
+    public async Task TheRecommendedFormOfNewCompiles(string select, string row)
     {
-        var (run, output) = ContextHarness.Run(
-            Sources("new Counted { Priority = o.Priority }", "Counted")
-        );
+        var (run, output) = ContextHarness.Run(Sources(select, row));
 
         await Assert.That(run.Diagnostics).IsEmpty();
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEmpty();
+    }
+
+    /// <summary>The initializer can fill what is missing, so no other query language is named.</summary>
+    [Test]
+    public async Task AMissingMemberTheInitializerCanSetIsNotSentElsewhere()
+    {
+        var (run, _) = ContextHarness.Run(Sources("new Both { Note = o.Notes }", "Both"));
+
+        var message = run
+            .Diagnostics.Single()
+            .GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+
+        await Assert.That(message).IsEqualTo("'new Both { ... }' does not set Priority");
+    }
+
+    [Test]
+    public async Task AClassWithoutMembersIsNotToldToWriteAnInitializer()
+    {
+        var (run, _) = ContextHarness.Run(Sources("new Empty(o.Priority)", "Empty"));
+
+        var messages = run.Diagnostics.Select(finding =>
+            finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture)
+        );
+
+        await Assert.That(string.Join("\n", messages)).DoesNotContain("{  }");
     }
 
     [Test]
@@ -146,7 +227,7 @@ public sealed class TextQueryDtoSelectionTests
     [Arguments("Mixed")]
     public async Task AProjectionListNamedForAMemberBesideTheConstructorCompiles(string row)
     {
-        var (ids, errors) = RecommendedCriteria.Compile(
+        var (ids, errors, generated) = RecommendedCriteria.Compile(
             Dtos,
             $$"""
             using Shop;
@@ -174,6 +255,9 @@ public sealed class TextQueryDtoSelectionTests
 
         await Assert.That(ids).IsEmpty();
         await Assert.That(errors).IsEmpty();
+
+        // Without the interceptor AliasToBean compiles too, and throws when the query runs.
+        await Assert.That(generated).Contains("InterceptsLocation");
     }
 
     private static string[] Sources(string select, string row) =>

@@ -1,9 +1,9 @@
-using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Torpor.Generators.Mapping;
 using Torpor.Generators.Projections;
+using Torpor.Generators.Tests.Projections;
 
 namespace Torpor.Generators.Tests.Contexts;
 
@@ -13,23 +13,19 @@ namespace Torpor.Generators.Tests.Contexts;
 /// </summary>
 internal static class RecommendedCriteria
 {
-    private static readonly CSharpParseOptions ParseOptions = new CSharpParseOptions(
-        LanguageVersion.Latest
-    ).WithFeatures([
-        new KeyValuePair<string, string>("InterceptorsNamespaces", "Torpor.Generated"),
-    ]);
-
-    /// <summary>The ids the generators report and the errors of the compilation with their code.</summary>
-    public static (string Ids, string Errors) Compile(params string[] sources)
+    /// <summary>The ids the generators report, the errors of the compilation and the generated code.</summary>
+    public static (string Ids, string Errors, string Generated) Compile(params string[] sources)
     {
         var parsed = ContextHarness.Compilation(sources);
+
+        var options = ProjectionHarness.ParseOptions;
 
         // Every tree of a compilation has the same features as the generated ones.
         var compilation = parsed
             .RemoveAllSyntaxTrees()
             .AddSyntaxTrees(
                 parsed.SyntaxTrees.Select(tree =>
-                    CSharpSyntaxTree.ParseText(tree.GetText(), ParseOptions, tree.FilePath)
+                    CSharpSyntaxTree.ParseText(tree.GetText(), options, tree.FilePath)
                 )
             );
 
@@ -39,13 +35,16 @@ internal static class RecommendedCriteria
                     new MappingGenerator().AsSourceGenerator(),
                     new ProjectionGenerator().AsSourceGenerator(),
                 ],
-                parseOptions: ParseOptions
+                parseOptions: options
             )
             .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
 
+        var run = driver.GetRunResult();
+
         return (
-            string.Join(",", driver.GetRunResult().Diagnostics.Select(diagnostic => diagnostic.Id)),
-            ContextHarness.ErrorsOf(output)
+            string.Join(",", run.Diagnostics.Select(diagnostic => diagnostic.Id)),
+            ContextHarness.ErrorsOf(output),
+            ProjectionHarness.GeneratedText(run)
         );
     }
 }
