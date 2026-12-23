@@ -40,8 +40,13 @@ public abstract class NativeSqlTypedArrayScenarios
         await scenario.Orders.InsertAsync(first, "placed", "first");
         await scenario.Orders.InsertAsync(second, "placed", "second");
 
-        OrderId[] ids = [OrderId.From(first), OrderId.From(second), OrderId.From(Guid.NewGuid())];
-        List<OrderId> list = [OrderId.From(second)];
+        var ids = new OrderId[]
+        {
+            OrderId.From(first),
+            OrderId.From(second),
+            OrderId.From(Guid.NewGuid()),
+        };
+        var list = new List<OrderId> { OrderId.From(second) };
 
         var byArray = await session
             .CreateSQLQuery($"SELECT count(*) FROM orders WHERE id = ANY({ids})")
@@ -64,9 +69,9 @@ public abstract class NativeSqlTypedArrayScenarios
         await using var source = ArraySource();
         var factory = ShelfFactory(source);
         await using var session = factory.OpenSession();
-        SeatNumber[] seats = [new(3), new(5)];
-        LedgerEntry?[] entries = [new LedgerEntry(7), null];
-        Sku?[] skus = [new Sku("A-1"), null];
+        var seats = new SeatNumber[] { new(3), new(5) };
+        var entries = new LedgerEntry?[] { new LedgerEntry(7), null };
+        var skus = new Sku?[] { new Sku("A-1"), null };
 
         var seatText = await session
             .CreateSQLQuery($"SELECT array_to_string({seats}, ',')")
@@ -100,8 +105,8 @@ public abstract class NativeSqlTypedArrayScenarios
 
         await using var textSession = texts.OpenSession();
         await using var numberSession = numbers.OpenSession();
-        Shade[] shades = [Shade.Dark, Shade.Light];
-        Shade?[] gaps = [Shade.Dark, null];
+        var shades = new Shade[] { Shade.Dark, Shade.Light };
+        var gaps = new Shade?[] { Shade.Dark, null };
 
         var labels = await textSession
             .CreateSQLQuery($"SELECT array_to_string({shades}, ',')")
@@ -121,8 +126,8 @@ public abstract class NativeSqlTypedArrayScenarios
         await using var source = ArraySource();
         var factory = ShelfFactory(source);
         await using var session = factory.OpenSession();
-        SeatNumber[]? missing = null;
-        SeatNumber[] none = [];
+        var missing = default(SeatNumber[]);
+        var none = Array.Empty<SeatNumber>();
 
         var isNull = await session
             .CreateSQLQuery($"SELECT {missing} IS NULL")
@@ -146,7 +151,7 @@ public abstract class NativeSqlTypedArrayScenarios
         );
 
         await using var session = factory.OpenSession();
-        Shade[] shades = [Shade.Dark];
+        var shades = new Shade[] { Shade.Dark };
 
         await Assert
             .That(() => session.CreateSQLQuery($"SELECT {shades}"))

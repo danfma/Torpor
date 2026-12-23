@@ -23,7 +23,7 @@ public sealed class ArrayBindingTests
     [Test]
     public async Task AnArrayOfAStructValueObjectBindsItsProviderArray()
     {
-        ParcelId[] ids = [ParcelId.From(First), ParcelId.From(Second)];
+        var ids = new ParcelId[] { ParcelId.From(First), ParcelId.From(Second) };
 
         var calls = Bound(sink => Conversions.Bind(sink, ids));
 
@@ -33,7 +33,7 @@ public sealed class ArrayBindingTests
     [Test]
     public async Task AListOfAStructValueObjectBindsItsProviderArray()
     {
-        List<ParcelId> ids = [ParcelId.From(First)];
+        var ids = new List<ParcelId> { ParcelId.From(First) };
 
         var calls = Bound(sink => Conversions.Bind(sink, ids));
 
@@ -64,7 +64,7 @@ public sealed class ArrayBindingTests
     [Test]
     public async Task ANullElementStaysNullInAnArrayOfNullableStructs()
     {
-        ParcelId?[] ids = [ParcelId.From(First), null];
+        var ids = new ParcelId?[] { ParcelId.From(First), null };
 
         var calls = Bound(sink => Conversions.Bind(sink, ids));
 
@@ -74,7 +74,7 @@ public sealed class ArrayBindingTests
     [Test]
     public async Task ANullElementStaysNullInAnArrayOfAClassValueObject()
     {
-        TrackingCode?[] codes = [TrackingCode.From("PX-9"), null];
+        var codes = new TrackingCode?[] { TrackingCode.From("PX-9"), null };
 
         var calls = Bound(sink => Conversions.Bind(sink, codes));
 
@@ -116,8 +116,8 @@ public sealed class ArrayBindingTests
 
         var binder = new RecordingBinder();
 
-        Action bind = asList
-            ? () => conversions.Bind(binder.Sink(), new List<Mood> { Mood.Sad })
+        var bind = asList
+            ? (Action)(() => conversions.Bind(binder.Sink(), new List<Mood> { Mood.Sad }))
             : () => conversions.Bind(binder.Sink(), new Mood?[] { Mood.Sad });
 
         await Assert
