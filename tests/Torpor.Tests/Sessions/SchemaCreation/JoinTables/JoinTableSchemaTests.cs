@@ -223,7 +223,6 @@ public sealed partial class JoinTableSchemaTests
             .And.Contains("ColumnAllowsNull jt_links.jt_article_labels.label_id");
     }
 
-    // Either mismatch stops an application that validates at start-up.
     [Test]
     public async Task ValidationReportsAnExtraRequiredColumnOfAJoinTable()
     {

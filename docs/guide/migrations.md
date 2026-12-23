@@ -207,12 +207,12 @@ those rows, or clear their reference, in the same session before the delete. You
 does not see what the database then changes or removes.
 
 The foreign keys of a join table have no `ON DELETE` either, so a row that a join row links cannot be
-deleted while the link is there, and Torpor [does not write join rows yet](mapping.md). Remove the
+deleted while the link is there, and Torpor
+[does not write join rows yet](mapping.md#many-to-many-collections-loaded-not-written-yet). Remove the
 links with native SQL (`CreateSQLQuery` and `ExecuteUpdate`) in the transaction that deletes the row,
-or add `ON DELETE CASCADE` to that foreign key in a migration by hand (with Atlas, in `desired/`).
-Either way, an `ISession` still
-refuses to delete the owning side of a many-to-many: delete that row with an `IStatelessSession` or
-native SQL.
+or add `ON DELETE CASCADE`, in a migration by hand (with Atlas, in `desired/`), to the join table's
+foreign key that references the deleted row's table. Either way, an `ISession` still refuses to delete
+the owning side of a many-to-many: delete that row with an `IStatelessSession` or native SQL.
 
 ## Enum types and check constraints
 
