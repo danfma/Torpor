@@ -69,7 +69,7 @@ internal sealed class SelectionReader(string variable)
 
         return new ConstructionSelection(
             new QueryName(
-                TypeNameText.WithoutTypeArguments(creation.Type.ToString()),
+                TypeNameText.WithoutTypeArguments(NameOf(creation.Type)),
                 SyntaxRanges.RangeOf(creation.Type)
             ),
             EquatableArray.From(arguments),
@@ -161,6 +161,10 @@ internal sealed class SelectionReader(string variable)
             )
             : null;
     }
+
+    /// <summary>The type as its tokens write it: the spaces and line breaks between them are not its name.</summary>
+    private static string NameOf(TypeSyntax type) =>
+        string.Concat(type.DescendantTokens().Select(token => token.Text));
 
     /// <summary>Whether a function or method is applied somewhere in the expression.</summary>
     private static bool Calls(ExpressionSyntax expression) =>
