@@ -17,7 +17,7 @@
     section = section $0 "\n"
 
     # A heading, also in a list or a quote, or made by an underline.
-    if (level || $0 ~ /^[ \t>*+0-9.-]*#+[ \t]|^[ \t>]*(=+|-+)[ \t]*$/) {
+    if (level || $0 ~ /^[ \t>*+0-9.)-]*#+[ \t]|^[ \t>]*(=+|-+)[ \t]*$/) {
       heading = 1
     }
   } else if (level && tolower($0) ~ /^ *#+[ \t]*breaking/) {
@@ -48,7 +48,7 @@ END {
 
   # Code spans are harmless; a backtick left over, escaped or doubled could fake one.
   prose = text
-  gsub(/`[^`\n]*`/, "", prose)
+  gsub(/`[^`\n]*`/, " ", prose)
 
   # After "...:" comes a list or a code block, which the paragraph leaves out.
   if (heading || length(text) > 1500 || text ~ /``|~~~|\\`/ || prose ~ /`|<[A-Za-z\/!?]|-->/ ||

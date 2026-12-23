@@ -150,7 +150,13 @@ commit "feat!: two paragraphs (#28)"
 commit "feat!: underline in a list (#29)"
 commit "feat!: mention after an underscore (#30)"
 commit "fix: support *@baz* (#31)"
+commit "feat!: numbered heading (#37)"
+commit "feat!: tilde fence (#32)"
+commit "feat!: doubled backtick (#33)"
+commit "feat!: comment end (#35)"
+commit "feat!: mention against code (#36)"
 commit "revert: drop the footer (#34)"
+commit 'Revert \"feat: old work (#37)\"'
 commit "feat!: Reference<T> for @octocat and \`Query<T>()\` (#22)"
 commit "chore: footer only
 
@@ -183,7 +189,12 @@ printf '## Breaking\n- ## Big\n' | body 24
 printf '## Breaking API\nOne.\n## Breaking behaviour\nTwo.\n' | body 25
 printf '**Breaking:** one.\n\n**Breaking:** two.\n' | body 28
 printf '## Breaking\n1.  Big\n    ===\n' | body 29
+printf '## Breaking\n1) ## Big\n' | body 37
 printf '## Breaking\nAsk _@octocat_ now.\n' | body 30
+printf '## Breaking\n~~~\nNew();\n~~~\n' | body 32
+printf '## Breaking\nUse ``a`` now.\n' | body 33
+printf '## Breaking\nhidden -->\n' | body 35
+printf '## Breaking\nby`x`@octocat\n' | body 36
 
 notes 0.2.0-alpha.1
 line "a section, at any case of Breaking Change" '  Call `New<T>()` instead of `Old()`, mail a@b.com.'
@@ -221,6 +232,12 @@ refused "a second section is not copied" 25
 refused "a second paragraph label is not copied" 28
 refused "an underlined heading in a list is not copied" 29
 refused "a mention after an underscore is not copied" 30
+refused "a tilde fence is not copied" 32
+refused "a doubled backtick is not copied" 33
+refused "the end of a comment is not copied" 35
+refused "a mention against a code span is not copied" 36
+refused "a heading in a numbered list is not copied" 37
+warns "a revert as GitHub writes it" "old work"
 has "a mention after punctuation in a title is quoted" 'Support *`@baz`*'
 has "a mention inside code in a title is left alone" 'Bind `id = @id` in SQL'
 has "a stray backtick hides nothing in a title" 'Stray  before &lt;details> for `@hubot`'
@@ -264,6 +281,13 @@ has "resumed pre-release ignores its own tag" "Second alpha work"
 notes 0.2.0
 has "stable without an earlier stable lists the whole history" "Explain sessions"
 has "stable includes the last alpha" "Second alpha work"
+
+# Pre-release tags do not split a stable release.
+if [ "$(grep -c '^## ✨ Features' "$work/notes")" = 1 ]; then
+  pass "a stable release has each group once"
+else
+  fail "a stable release has each group once"
+fi
 line "stable full history link" "**Full changelog:** https://github.com/acme/widget/commits/v0.2.0"
 
 git tag v0.2.0
