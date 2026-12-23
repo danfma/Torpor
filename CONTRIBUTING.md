@@ -9,7 +9,9 @@
   fail in Debug. Run it with `dotnet test --project tests/Torpor.Allocations.Tests -c Release`.
   CI runs `dotnet test --solution Torpor.slnx -c Release`, which is the command to use to match it.
 - CI's `npgsql-aot` job (required on `main`) and `aot-spikes` job cover Native AOT compilation
-  routinely. `scripts/test-npgsql-aot.sh` remains available for optional runs: it publishes the
+  routinely. `npgsql-aot` reports the outcome of one job per framework, `net10.0` and `net11.0`,
+  which run in parallel. `scripts/test-npgsql-aot.sh [framework]` (default `net10.0`) remains
+  available for optional runs: it publishes the
   PostgreSQL scenarios and `samples/Ordering/Ordering.App` as Native AOT, fails on any IL
   diagnostic and runs both against `TORPOR_TEST_PG`, or against a throwaway container using the
   digest-pinned `postgres:18-alpine` image defined in that script (kept in step with
@@ -52,11 +54,12 @@ docker run --rm -d --name torpor-sample --publish 127.0.0.1::5432 -e POSTGRES_US
 until docker exec torpor-sample pg_isready --host 127.0.0.1 --username torpor; do sleep 1; done
 port="$(docker port torpor-sample 5432/tcp | sed -n '1s/.*://p')"
 TORPOR_ORDERING_PG="Host=127.0.0.1;Port=$port;Username=torpor;Password=torpor;Database=torpor" \
-  dotnet run --project samples/Ordering/Ordering.App -c Release
+  dotnet run --project samples/Ordering/Ordering.App -c Release -f net10.0
 docker rm -f torpor-sample
 ```
 
-`scripts/test-npgsql-aot.sh` publishes and runs it as a native binary, as CI does.
+`scripts/test-npgsql-aot.sh` publishes and runs it as a native binary; CI does so for `net10.0` and
+`net11.0`.
 
 ## Run the tests in a cloud sandbox
 

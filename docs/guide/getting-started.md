@@ -274,7 +274,7 @@ The options are the third argument of `AddTorpor` (`TorporOptions`):
 ## Publish as Native AOT
 
 ```sh
-dotnet publish samples/Ordering/Ordering.App -c Release
+dotnet publish samples/Ordering/Ordering.App -c Release -f net10.0
 ```
 
 The publish must end with no IL trimming or AOT warning. `scripts/test-npgsql-aot.sh` publishes the
