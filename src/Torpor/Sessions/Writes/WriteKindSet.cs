@@ -26,6 +26,9 @@ internal readonly record struct WriteKindSet
     public static WriteKindSet CollectionRows { get; } =
         new(Bit(WriteKind.ElementDelete) | Bit(WriteKind.ElementInsert));
 
+    /// <summary>Gets the set as one bit per kind, at the position of the kind's value.</summary>
+    public int Bits => _bits;
+
     /// <summary>Tells whether the set has a kind.</summary>
     /// <param name="kind">The kind.</param>
     /// <returns><see langword="true"/> if the set has it.</returns>

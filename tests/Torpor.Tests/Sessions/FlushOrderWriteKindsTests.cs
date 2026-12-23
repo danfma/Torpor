@@ -57,7 +57,7 @@ public sealed class FlushOrderWriteKindsTests
         _ = PendingWriteCursor.WithoutGuards(order).Next();
 
         await Assert.That(order.CollectionRowWriterCount).IsEqualTo(0);
-        await Assert.That(order.CanWrite(WriteKind.ElementInsert)).IsFalse();
+        await Assert.That(order.Walk).DoesNotContain(WriteKind.ElementInsert);
 
         order.Place(new CountingTracker("owner", asked, WriteKindSet.CollectionRows));
         asked.Clear();

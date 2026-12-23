@@ -23,6 +23,7 @@ namespace Torpor.Sessions.Tracking;
 internal struct PendingWriteCursor : IPendingWrites
 {
     private readonly FlushOrder _order;
+    private readonly WriteKind[] _walk;
 
     private int _step;
     private int _position;
@@ -33,11 +34,13 @@ internal struct PendingWriteCursor : IPendingWrites
     public PendingWriteCursor(FlushOrder order)
     {
         _order = order;
+        _walk = order.Walk;
     }
 
     private PendingWriteCursor(FlushOrder order, int step)
     {
         _order = order;
+        _walk = order.Walk;
         _step = step;
     }
 
@@ -53,14 +56,9 @@ internal struct PendingWriteCursor : IPendingWrites
     /// <inheritdoc />
     public PendingWrite Next()
     {
-        for (; _step < FlushOrder.KindCount; _step++)
+        for (; _step < _walk.Length; _step++)
         {
-            var kind = FlushOrder.KindAt(_step);
-
-            if (!_order.CanWrite(kind))
-            {
-                continue;
-            }
+            var kind = _walk[_step];
 
             for (; _position < _order.Count; _position++)
             {
@@ -99,14 +97,9 @@ internal struct PendingWriteCursor : IPendingWrites
         var start = _nextEntry;
         var position = _position;
 
-        for (var step = _step; step < FlushOrder.KindCount; step++)
+        for (var step = _step; step < _walk.Length; step++)
         {
-            var kind = FlushOrder.KindAt(step);
-
-            if (!_order.CanWrite(kind))
-            {
-                continue;
-            }
+            var kind = _walk[step];
 
             for (; position < _order.Count; position++)
             {

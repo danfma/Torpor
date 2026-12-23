@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Torpor.Sessions.Writes;
 
@@ -41,12 +42,27 @@ internal sealed class FlushOrder
         WriteKind.Delete,
     ];
 
+    // The walk of each set of possible writes, built once per process and indexed by the set's bits.
+    // Two threads that build the same one store equal arrays, so the race is harmless.
+    private static readonly WriteKind[]?[] Walks = new WriteKind[]?[1 << (Kinds.Length + 1)];
+
     private readonly List<EntityTracker> _trackers = [];
 
     private List<EntityTracker>? _collectionOwners;
     private List<EntityTracker>? _ownedChildren;
     private List<EntityTracker>? _collectionRowWriters;
-    private WriteKindSet _possibleWrites;
+    private WriteKindSet _possibleWrites = WriteKindSet.EntityRows;
+
+    /// <summary>Creates the order of a session that has no tracker yet.</summary>
+    public FlushOrder() => Walk = WalkOf(_possibleWrites);
+
+    /// <summary>
+    /// Gets the write kinds a flush walks now, in <see cref="KindAt"/> order: those of the entity
+    /// rows, and the others that a placed tracker can write. The array is replaced, never changed,
+    /// so a walk keeps the one it started with: the rows of a collection table are recorded by the
+    /// cascade pass, which runs before the walk starts.
+    /// </summary>
+    public WriteKind[] Walk { get; private set; }
 
     /// <summary>Gets the number of trackers.</summary>
     public int Count => _trackers.Count;
@@ -73,7 +89,7 @@ internal sealed class FlushOrder
     /// </summary>
     public const int StepAfterGuards = 1;
 
-    /// <summary>Gets the number of write kinds a flush walks.</summary>
+    /// <summary>Gets the number of write kinds there are to walk.</summary>
     public static int KindCount => Kinds.Length;
 
     /// <summary>Places a tracker after every tracker of the same or a lower rank.</summary>
@@ -90,6 +106,7 @@ internal sealed class FlushOrder
         _trackers.Insert(position, tracker);
         HasGeneratedVersions |= tracker.HasGeneratedVersion;
         _possibleWrites |= tracker.PossibleWrites;
+        Walk = WalkOf(_possibleWrites);
 
         if (tracker.PossibleWrites.Overlaps(WriteKindSet.CollectionRows))
         {
@@ -111,14 +128,6 @@ internal sealed class FlushOrder
     /// <param name="position">The position, below <see cref="OwnedChildCount"/>.</param>
     /// <returns>The tracker.</returns>
     public EntityTracker OwnedChildAt(int position) => _ownedChildren![position];
-
-    /// <summary>
-    /// Tells whether a tracker placed so far can write a kind, so the walk of the flush skips the
-    /// others. Read at each step: a tracker placed during the walk counts from then on.
-    /// </summary>
-    /// <param name="kind">The write kind.</param>
-    /// <returns><see langword="true"/> if the walk must visit the trackers for it.</returns>
-    public bool CanWrite(WriteKind kind) => _possibleWrites.Contains(kind);
 
     /// <summary>Gets a tracker that can write the rows of a collection table.</summary>
     /// <param name="position">The position, below <see cref="CollectionRowWriterCount"/>.</param>
@@ -148,4 +157,7 @@ internal sealed class FlushOrder
     /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
     /// <returns>The write kind: owner guards first (ADR-0024), then inserts, updates and deletes.</returns>
     public static WriteKind KindAt(int step) => Kinds[step];
+
+    private static WriteKind[] WalkOf(WriteKindSet possible) =>
+        Walks[possible.Bits] ??= Array.FindAll(Kinds, possible.Contains);
 }

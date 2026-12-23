@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
@@ -383,9 +384,10 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     }
 
     /// <summary>
-    /// The rounds of <see cref="Run"/>. A method of its own, not inside the <c>try</c> of its
-    /// caller: there the clean flush was about 3 ns slower (benchmark note 0024).
+    /// The rounds of <see cref="Run"/>. Kept out of the <c>try</c> of its caller, also after JIT
+    /// inlining: there the clean flush of one order was about 12 ns slower (benchmark note 0024).
     /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private void RunRounds()
     {
         Begin();
