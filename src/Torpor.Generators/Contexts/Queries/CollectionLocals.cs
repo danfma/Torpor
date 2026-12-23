@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -7,25 +8,20 @@ namespace Torpor.Generators.Contexts.Queries;
 internal static class CollectionLocals
 {
     /// <summary>
-    /// The local that holds the elements of a collection that is no array: a name that no
-    /// parameter has, nor the local of another.
+    /// The local that holds the elements of a collection that is no array: its name after as many
+    /// underscores as no parameter of the method starts with.
     /// </summary>
-    public static string Of(QueryParameter values, IReadOnlyList<QueryParameter> parameters)
+    public static string Of(QueryParameter values, IEnumerable<QueryParameter> parameters)
     {
-        var name = "__" + values.Name;
-        var local = name;
+        var prefix = "__";
 
-        for (
-            var suffix = 1;
-            parameters.Any(other =>
-                other.Name == local || other != values && "__" + other.Name == local
-            );
-            suffix++
+        while (
+            parameters.Any(parameter => parameter.Name.StartsWith(prefix, StringComparison.Ordinal))
         )
         {
-            local = $"{name}_{suffix}";
+            prefix += "_";
         }
 
-        return local;
+        return prefix + values.Name;
     }
 }

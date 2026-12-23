@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -44,7 +45,11 @@ public sealed class TextQueryConvertedColumnTests
 
         var errors = run.Diagnostics.Where(found => found.Severity == DiagnosticSeverity.Error);
 
-        await Assert.That(errors.Count()).IsEqualTo(1);
+        await Assert.That(string.Join(" ", errors.Select(found => found.Id))).IsEqualTo("TORP0094");
+
+        await Assert
+            .That(errors.Single().GetMessage(CultureInfo.InvariantCulture))
+            .Contains("stored through a converter");
     }
 
     /// <summary>coalesce binds what meets its result as the column binds its values.</summary>

@@ -156,6 +156,17 @@ public sealed class FunctionCriteriaTests
             .Throws<ArgumentNullException>();
     }
 
+    /// <summary>What meets a coalesce of a converted column is bound as the column binds.</summary>
+    [Test]
+    public async Task ACoalesceOfAConvertedColumnBindsThroughItsConverter()
+    {
+        var (_, parameters) = await Sent(
+            Functions.Coalesce(OrderColumns.Status, OrderStatus.Placed).Eq(OrderStatus.Draft)
+        );
+
+        await Assert.That(parameters).IsEqualTo("String:placed | String:draft");
+    }
+
     [Test]
     public async Task ANullArgumentIsNamedAsTheCallerNamesIt()
     {

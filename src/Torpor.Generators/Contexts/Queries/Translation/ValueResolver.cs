@@ -128,8 +128,7 @@ internal sealed class ValueResolver(
     }
 
     /// <summary>The local a collection is read into, which takes no parameter's name.</summary>
-    public string LocalOf(QueryParameter values) =>
-        CollectionLocals.Of(values, method.Parameters.ToList());
+    public string LocalOf(QueryParameter values) => CollectionLocals.Of(values, method.Parameters);
 
     /// <summary>Counts the parameter a name stands for as used, where the comparison is refused before it is read.</summary>
     public void MarkUsed(QueryOperand value)

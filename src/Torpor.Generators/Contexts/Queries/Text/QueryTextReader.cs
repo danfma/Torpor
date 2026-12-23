@@ -105,7 +105,12 @@ internal static class QueryTextReader
             return Refused(ending);
         }
 
-        var source = new QueryName(from.Expression.ToString(), RangeOf(from.Expression));
+        // The name as C# reads it, which '@' is no part of.
+        var written = from.Expression is IdentifierNameSyntax name
+            ? name.Identifier.ValueText
+            : from.Expression.ToString();
+
+        var source = new QueryName(written, RangeOf(from.Expression));
 
         return new ReadQuery(
             new QueryModel(

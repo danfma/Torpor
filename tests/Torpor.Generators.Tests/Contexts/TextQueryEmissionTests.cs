@@ -204,6 +204,54 @@ public sealed class TextQueryEmissionTests
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
+    /// <summary>A struct whose own enumerator gives no element is read through its interface.</summary>
+    [Test]
+    public async Task AStructWithAnEnumeratorOfItsOwnIsReadThroughTheInterface()
+    {
+        const string members = """
+            public readonly struct Ids : IEnumerable<System.Guid>
+            {
+                IEnumerator<System.Guid> IEnumerable<System.Guid>.GetEnumerator() => null!;
+
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => null!;
+
+                public System.Collections.IEnumerator GetEnumerator() => null!;
+            }
+
+            [Query("from o in Orders where ids.Contains(o.Id) select o")]
+            public partial ValueTask<IList<Order>> Find(Ids ids);
+            """;
+
+        var (_, output) = ContextHarness.RunOrderRepository(members);
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task TheLocalOfACollectionTakesNoNameOfAParameter()
+    {
+        const string members = """
+            [Query("from o in Orders where ids.Contains(o.Id) && o.Priority == __ids select o")]
+            public partial ValueTask<IList<Order>> Find(List<System.Guid> ids, int __ids);
+            """;
+
+        var (_, output) = ContextHarness.RunOrderRepository(members);
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    /// <summary>The source is a name as C# reads it: <c>@</c> is not part of it.</summary>
+    [Test]
+    public async Task ARepositoryNamedWithAnAtSignIsTheSameRepository()
+    {
+        var implementation = Implementation(
+            "from o in @Orders select o",
+            "public partial ValueTask<IList<Order>> Find();"
+        );
+
+        await Assert.That(implementation).Contains("Query<global::Shop.Order>()");
+    }
+
     [Test]
     public async Task EachWhereClauseIsItsOwnWhereAndOrderingsFollowInOrder()
     {
