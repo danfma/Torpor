@@ -188,8 +188,8 @@ internal static class JoinColumnRules
         MappedColumn targetLeaf
     )
     {
-        var ownerType = TypeOf(ownerLeaf);
-        var targetType = TypeOf(targetLeaf);
+        var ownerType = ownerLeaf.StoredType;
+        var targetType = targetLeaf.StoredType;
 
         if (ownerType == targetType)
         {
@@ -288,16 +288,6 @@ internal static class JoinColumnRules
             {
                 TenantColumn = column,
             };
-    }
-
-    /// <summary>The provider type, with the database type a native enum names.</summary>
-    private static string TypeOf(MappedColumn column)
-    {
-        var provider = column.ProviderType.TrimEnd('?');
-
-        return column.Conversion?.DatabaseTypeExpression is { } database
-            ? $"{provider} ({database})"
-            : provider;
     }
 
     private static string? FirstRepeated(IEnumerable<string> columns) =>

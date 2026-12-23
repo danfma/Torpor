@@ -123,7 +123,7 @@ one rule, without a flag. The same rule serves a key-owning collection's composi
   accessor compares each shared leaf with the lending key leaf's value, as provider values, and
   throws `InvalidOperationException` (kept: the coordinator's recommendation, pending the owner) while the INSERT or
   the UPDATE of the reference's columns is bound, before the statement is executed.
-- The shared column's provider type must equal the target leaf's (TORP0114).
+- The shared column's provider type and database type must equal the target leaf's (TORP0114).
 - A reference whose columns are all shared would never write its key; it is refused
   (TORP0115). Leave one column of its own.
 - Two references that name one column, with no key leaf mapping it, are a duplicate column
@@ -146,7 +146,7 @@ Key-owning collections accept several columns: `.Key("tenant_id", "class_group_i
 the owner's key leaf order; the count must equal the owner's key leaf count (TORP0112).
 Inverse collections use the resolved reference's columns. Decision 3's rule decides which key
 columns are shared: a key column that is a leaf of the child's key is shared, with the provider
-type of the owner's key leaf (TORP0114); a column of a plain field or version of the child is
+type and database type of the owner's key leaf (TORP0114); a column of a plain field or version of the child is
 TORP0117, and a column of the child's tenant or of a child reference is a duplicate (TORP0006).
 The session's own check of the edges (`CollectionEdges`) applies the same rule: it shares only a
 key ordinal of the child. The child's INSERT writes only the owner-key columns the child does not map;
@@ -248,7 +248,7 @@ TORP0107; ADR-0021's enum mappings took those ids on main first, so the merge re
 | TORP0111 | Component identifier has a nullable leaf |
 | TORP0112 | FK or owner key column count differs from the key's leaf count |
 | TORP0113 | A composite column list is unreadable (not constants) or repeats a column |
-| TORP0114 | A shared column, of a reference or of a collection key, has another provider type than the key's leaf |
+| TORP0114 | A shared column, of a reference or of a collection key, has another provider or database type than the key's leaf |
 | TORP0115 | Every column of a reference or of a collection key is shared, so it would write nothing |
 | TORP0116 | A reference names its columns with both `Column` and `Columns` |
 | TORP0117 | A composite reference or collection key names a column of a member that is not a key leaf (a plain field, a component, a jsonb member or a version), which does not lend it |
