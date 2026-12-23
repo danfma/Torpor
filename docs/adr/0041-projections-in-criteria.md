@@ -432,6 +432,8 @@ the owner**; each takes the narrower public API.
   `None`, `IsNone`, `Has`, `TryGet<TMember>` and `EnsureMember<TMember>`, which `Validate` calls.
   Generated code calls them all but `Has`. `TryGet<TMember>` matches the column's type exactly, not
   a base type of it.
+- Generated `Read` reads a member by its type whenever `TryGet` gives false, not only when
+  `IsNone`. `Validate`, which runs first, is what refuses a column of another type.
 - `OrNull` has no effect on a projection added to a list: the member says whether a NULL is allowed.
 - `ProjectionShape.NullInProjectedMember` is the NULL error of a criteria ("filter the NULLs with
   IsNotNull()"); native SQL keeps `NullInMember`.
@@ -439,8 +441,8 @@ the owner**; each takes the narrower public API.
 - `Projections.Distinct` over a list returns a list. A distinct projection passed to `Add` throws
   `ArgumentException`; `SetProjection` of an empty list throws `InvalidOperationException`.
 - The internal materializer `ProjectionList<TResult>` is now `ProjectionRows<TResult>`.
-- A list's rows allocate what a hand-written reader of them allocates. An empty query of one column
-  allocates about 120 B more than in slice 3 (the column arrays and the catalog references).
+- A list's rows allocate what a hand-written reader of them allocates. What an empty query of one
+  column allocates over a hand-written reader is pinned in `ProjectionAllocationTests`.
 
 **Slice 5**
 

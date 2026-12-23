@@ -4,10 +4,11 @@ using Torpor.Conversion;
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
-/// How the rows of a native query become <typeparamref name="TResult"/>, NHibernate's
+/// How the rows of a native query, or of a criteria that reads columns, become <typeparamref name="TResult"/>, NHibernate's
 /// <c>IResultTransformer</c> (ADR-0006, Decision 7): what
 /// <see cref="Transformers.AliasToBean{TResult}"/> returns and
-/// <see cref="ISQLQuery.SetResultTransformer{TResult}"/> takes. Only Torpor derives from it.
+/// <see cref="ISQLQuery.SetResultTransformer{TResult}"/> and
+/// <see cref="Criteria.IProjectionListCriteria.SetResultTransformer{TResult}"/> take. Only Torpor derives from it.
 /// </summary>
 /// <remarks>
 /// A transformer is stateless and thread-safe: it holds no factory, column map or reader. Keep one

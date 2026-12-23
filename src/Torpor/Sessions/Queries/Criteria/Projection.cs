@@ -6,7 +6,8 @@ namespace Torpor.Sessions.Queries.Criteria;
 
 /// <summary>
 /// What a criteria reads of each row instead of its entity (ADR-0041, Decision 1); made by
-/// <see cref="Projections"/>. It is immutable and may be shared.
+/// <see cref="Projections"/>. It may be shared: nothing a caller sees of it changes. What
+/// <c>OrNull</c> made of it is cached on it, and two threads may each make one; either serves.
 /// </summary>
 /// <typeparam name="TEntity">The mapped entity.</typeparam>
 /// <typeparam name="TValue">The value of one row.</typeparam>

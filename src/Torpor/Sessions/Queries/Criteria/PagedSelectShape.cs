@@ -5,7 +5,7 @@ using Torpor.Sql.Syntax;
 namespace Torpor.Sessions.Queries.Criteria;
 
 /// <summary>
-/// The part every select of a criteria shares: the columns and sort keys as syntax, and paging
+/// The part every select of a criteria shares: the sort keys as syntax, and paging
 /// parameters and bindings in limit-then-offset order.
 /// </summary>
 internal abstract class PagedSelectShape<TEntity>(
