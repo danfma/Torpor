@@ -36,6 +36,9 @@ internal sealed class QuotingDialect(Func<string, string> quote) : ISqlDialect
     public void Write(GreaterThanOrEqual expression, SqlTextWriter writer) =>
         throw new NotSupportedException();
 
+    public void Write(FunctionCall expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
     public void Write(Like expression, SqlTextWriter writer) => throw new NotSupportedException();
 
     public void Write(IsNull expression, SqlTextWriter writer) => throw new NotSupportedException();

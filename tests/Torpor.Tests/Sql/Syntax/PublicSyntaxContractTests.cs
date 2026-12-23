@@ -166,7 +166,7 @@ public sealed class PublicSyntaxContractTests
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
                 "AddEnumCheckConstraintStatement, AliasedColumn, AscendingJsonOrder, AscendingOrder, Assignment, ColumnArrayUpdateColumn, ColumnArrayUpdateStatement, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
-                    + "DeleteStatement, DescendingJsonOrder, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
+                    + "DeleteStatement, DescendingJsonOrder, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, FunctionCall, GreaterThan, GreaterThanOrEqual, "
                     + "IColumnArrayUpdateDialect, IJsonSqlDialect, ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InnerJoinClause, InsertStatement, IsNotNull, IsNull, "
                     + "JoinSelectStatement, JsonContains, JsonHasAllKeys, JsonHasAnyKey, JsonHasKey, JsonPathExtract, JsonScalarType, LessThan, "
                     + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, QualifiedColumnReference, "
@@ -349,6 +349,12 @@ public sealed class PublicSyntaxContractTests
         yield return "Disjunction.ReadOnlySpan<SqlExpression> Terms { get; }";
         yield return "Disjunction.static Disjunction Of(ReadOnlySpan<SqlExpression>)";
         yield return "FalsePredicate.static FalsePredicate Create()";
+
+        foreach (var member in FunctionMembers())
+        {
+            yield return member;
+        }
+
         yield return "InArrayPredicate.SqlExpression Operand { get; }";
         yield return "InArrayPredicate.ParameterReference Values { get; }";
         yield return "InArrayPredicate.static InArrayPredicate Of(SqlExpression, ParameterReference)";
@@ -381,6 +387,26 @@ public sealed class PublicSyntaxContractTests
         yield return "LockingSelectStatement.override Void Accept(SqlTextWriter)";
         yield return "LockingSelectStatement.static LockingSelectStatement Of(SelectStatement, SqlRowLock)";
         yield return "SqlRowLock.abstract Void Accept(SqlTextWriter)";
+    }
+
+    private static System.Collections.Generic.IEnumerable<string> FunctionMembers()
+    {
+        yield return "FunctionCall.Boolean IsBuiltIn { get; }";
+        yield return "FunctionCall.field String Coalesce";
+        yield return "FunctionCall.field String Contains";
+        yield return "FunctionCall.field String EndsWith";
+        yield return "FunctionCall.field String Length";
+        yield return "FunctionCall.field String Lower";
+        yield return "FunctionCall.field String StartsWith";
+        yield return "FunctionCall.field String Trim";
+        yield return "FunctionCall.field String Upper";
+        yield return "FunctionCall.ReadOnlySpan<SqlExpression> Arguments { get; }";
+        yield return "FunctionCall.String Name { get; }";
+        yield return "FunctionCall.override Void Accept(SqlTextWriter)";
+        yield return "FunctionCall.static FunctionCall BuiltIn(String, ReadOnlySpan<SqlExpression>)";
+        yield return "FunctionCall.static FunctionCall Declared(String, ReadOnlySpan<SqlExpression>)";
+        yield return "ISqlDialect.abstract Void Write(FunctionCall, SqlTextWriter)";
+        yield return "PostgreSqlDialect.Void Write(FunctionCall, SqlTextWriter)";
     }
 
     private static System.Collections.Generic.IEnumerable<string> JsonMembers()
