@@ -45,6 +45,7 @@ public sealed class FlushOrderWriteKindsTests
                     + "ElementDelete plain, ElementDelete owner, "
                     + "ElementInsert plain, ElementInsert owner, Delete owner, Delete plain"
             );
+
         await Assert.That(order.ElementWriteOwnerCount).IsEqualTo(1);
     }
 
@@ -57,6 +58,7 @@ public sealed class FlushOrderWriteKindsTests
         _ = PendingWriteCursor.WithoutGuards(order).Next();
 
         await Assert.That(order.ElementWriteOwnerCount).IsEqualTo(0);
+
         await Assert
             .That(FlushOrder.WalkOf(order.PossibleWrites))
             .DoesNotContain(WriteKind.ElementInsert);

@@ -20,8 +20,11 @@ public sealed partial class ElementCollectionSessionTests
     [Test]
     public async Task OnlyTheTrackerOfATypeWithElementCollectionsWritesCollectionRows()
     {
+        var mappings = new MappingCatalog();
+        AddMixedMappings(mappings);
+
         var catalog = CompiledCatalog.Compile(
-            MixedCatalog(),
+            mappings,
             new DatabaseProvider(PostgreSqlDialect.Instance, new NoopBinder(), new NoopDataSource())
         );
 
@@ -30,6 +33,7 @@ public sealed partial class ElementCollectionSessionTests
         var elements = trackers.For<Ticket>().PossibleWrites;
 
         await Assert.That(plain).IsEqualTo(WriteKindSet.EntityRows);
+
         await Assert
             .That(elements)
             .IsEqualTo(WriteKindSet.EntityRows | WriteKindSet.CollectionRows);
@@ -111,14 +115,10 @@ public sealed partial class ElementCollectionSessionTests
         await Assert.That(session.IsDirty()).IsFalse();
     }
 
-    private static MappingCatalog MixedCatalog()
+    private static void AddMixedMappings(MappingCatalog catalog)
     {
-        var catalog = new MappingCatalog();
-
         catalog.Add<WidgetPersistence, Widget, string, WidgetSnapshot>();
         catalog.Add<TicketPersistence, Ticket, int, TicketSnapshot>();
-
-        return catalog;
     }
 
     private static SessionFactory CreateMixedFactory(ScriptedDriver driver)
@@ -132,10 +132,6 @@ public sealed partial class ElementCollectionSessionTests
             WriteBatching = WriteBatching.Atomic,
         };
 
-        return SessionFactory.Create(provider, static catalog =>
-        {
-            catalog.Add<WidgetPersistence, Widget, string, WidgetSnapshot>();
-            catalog.Add<TicketPersistence, Ticket, int, TicketSnapshot>();
-        });
+        return SessionFactory.Create(provider, AddMixedMappings);
     }
 }
