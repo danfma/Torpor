@@ -82,6 +82,7 @@ public class HierarchyGetBenchmarks : HierarchyBenchmarks
             await session.GetAsync<FlatPayment, Guid>(id) is not null,
             "the flat row"
         );
+
         PaymentStorage.Ensure(
             await session.GetAsync<CardPayment, Guid>(id) is not null,
             "the card row"
