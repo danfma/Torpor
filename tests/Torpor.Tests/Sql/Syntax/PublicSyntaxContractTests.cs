@@ -532,11 +532,13 @@ public sealed class PublicSyntaxContractTests
         yield return "TextColumnType.String Text { get; }";
         yield return "TextColumnType.static TextColumnType Of(String)";
         yield return "ISchemaDdlDialect.abstract String? DefaultTypeOf(Type)";
+        yield return "ISchemaDdlDialect.abstract Boolean IsBuiltInSchema(String)";
         yield return "ISchemaDdlDialect.abstract Boolean IsBuiltInType(DatabaseTypeName)";
         yield return "ISchemaDdlDialect.abstract Boolean IsCatalogRelationName(String)";
         yield return "ISchemaDdlDialect.abstract Boolean IsCatalogTypeName(String)";
         yield return "ISchemaDdlDialect.abstract Boolean IsReservedSchemaName(String)";
         yield return "PostgreSqlDialect.String? DefaultTypeOf(Type)";
+        yield return "PostgreSqlDialect.Boolean IsBuiltInSchema(String)";
         yield return "PostgreSqlDialect.Boolean IsBuiltInType(DatabaseTypeName)";
         yield return "PostgreSqlDialect.Boolean IsCatalogRelationName(String)";
         yield return "PostgreSqlDialect.Boolean IsCatalogTypeName(String)";

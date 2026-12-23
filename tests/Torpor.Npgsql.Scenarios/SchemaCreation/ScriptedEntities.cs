@@ -96,4 +96,12 @@ public enum DialShape
     Square,
 }
 
+/// <summary>A row of a table that names the schema public.</summary>
+public sealed class Almanac
+{
+    private Guid _id;
+
+    public Guid Id => _id;
+}
+
 #pragma warning restore CS0169, CS0649, IDE0044, IDE0051
