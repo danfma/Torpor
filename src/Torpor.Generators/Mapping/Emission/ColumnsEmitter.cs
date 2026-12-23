@@ -53,8 +53,11 @@ internal static class ColumnsEmitter
             code.Line($"/// <summary>The {column.ColumnName} column.</summary>");
             code.Line($"public static readonly {descriptor} {criteria.Name} =");
 
+            var read = ColumnReadExpression.ValueOf(column, "ordinal", target.Table);
+            var member = GeneratedSyntax.Literal(criteria.Name.TrimStart('@'));
+
             code.Line(
-                $"    {descriptor}.Generated({target.Persistence}.CriteriaShape, {criteria.Ordinal}, static (value, sink) => {bind});"
+                $"    {descriptor}.Generated({target.Persistence}.CriteriaShape, {criteria.Ordinal}, {member}, static (value, sink) => {bind}, static ({GeneratedCodeNames.ReaderParameter}, ordinal) => {read});"
             );
         }
 
@@ -66,16 +69,7 @@ internal static class ColumnsEmitter
             emitClass(code);
         }
 
-        code.Line(
-            $"private static TProvider {GeneratedCodeNames.ToProvider}<TConverter, TDomain, TProvider>(TDomain value)"
-        );
-
-        code.Line("    where TDomain : notnull");
-        code.Line("    where TProvider : notnull");
-
-        code.Line(
-            $"    where TConverter : {TorporRuntime.ValueConverter}<TDomain, TProvider> => TConverter.ToProvider(value);"
-        );
+        ConversionHelperWriter.Write(code);
 
         code.Close();
         return code.ToString();

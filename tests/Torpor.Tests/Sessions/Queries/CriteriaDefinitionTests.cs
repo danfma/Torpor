@@ -18,13 +18,17 @@ public sealed class CriteriaDefinitionTests
     private static readonly Column<object, int> Id = Column<object, int>.Generated(
         Shape,
         0,
-        static (value, sink) => sink.Add(value)
+        "C0",
+        static (value, sink) => sink.Add(value),
+        static (reader, ordinal) => reader.GetInt32(ordinal)
     );
 
     private static readonly TextColumn<object, string> Name = TextColumn<object, string>.Generated(
         Shape,
         1,
-        static (value, sink) => sink.Add(value)
+        "C1",
+        static (value, sink) => sink.Add(value),
+        static (reader, ordinal) => reader.GetString(ordinal)
     );
 
     [Test]
@@ -78,11 +82,17 @@ public sealed class CriteriaDefinitionTests
         var value = new byte[] { 1, 2 };
         var seen = "";
 
-        var column = Column<object, byte[]>.Generated(Shape, 0, (bytes, _) =>
-        {
-            seen += string.Join(",", bytes) + ";";
-            bytes[0] = 99;
-        });
+        var column = Column<object, byte[]>.Generated(
+            Shape,
+            0,
+            "C0",
+            (bytes, _) =>
+            {
+                seen += string.Join(",", bytes) + ";";
+                bytes[0] = 99;
+            },
+            static (reader, ordinal) => reader.GetFieldValue<byte[]>(ordinal)
+        );
 
         var query = new CriteriaDefinition<object>(new CriteriaSource(Shape)).Where(
             column.Eq(value)

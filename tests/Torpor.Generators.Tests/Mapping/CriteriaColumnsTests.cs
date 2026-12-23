@@ -49,7 +49,7 @@ public sealed class CriteriaColumnsTests
         await Assert
             .That(text.Split('\n').Select(line => line.Trim()).ToArray())
             .Contains(
-                "global::Torpor.Sessions.Queries.Criteria.TextColumn<global::Probe.Widget, string>.Generated(WidgetPersistence.CriteriaShape, 1, static (value, sink) => sink.Add<string>(value));"
+                "global::Torpor.Sessions.Queries.Criteria.TextColumn<global::Probe.Widget, string>.Generated(WidgetPersistence.CriteriaShape, 1, \"Name\", static (value, sink) => sink.Add<string>(value), static (reader, ordinal) => reader.GetString(ordinal));"
             );
 
         await Assert
@@ -191,7 +191,7 @@ public sealed class CriteriaColumnsTests
             using Torpor.Sessions.Queries.Criteria;
             public class Forged : Column<object, string>
             {
-                public Forged(EntityShape shape) : base(shape, 0, static (value, sink) => sink.Add(value)) { }
+                public Forged(EntityShape shape) : base(shape, 0, "Name", static (value, sink) => sink.Add(value), static (reader, ordinal) => reader.GetString(ordinal)) { }
             }
             """
         );
