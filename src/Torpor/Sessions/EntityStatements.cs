@@ -196,6 +196,18 @@ internal sealed class EntityStatements
         return SlotAt(typeTag).Insert;
     }
 
+    /// <summary>
+    /// Gets <see cref="InsertFor(byte)"/> without the owner key columns, for a sibling of a
+    /// key-owning collection's member.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No key-owning collection holds rows of this table's hierarchy.</exception>
+    public string UnownedInsertFor(byte typeTag) =>
+        _typeTagSlots is not null && SlotAt(typeTag).UnownedInsert is { } statement
+            ? statement
+            : throw new InvalidOperationException(
+                $"Invariant: type tag {typeTag} has no insert without owner key columns, because no key-owning collection holds rows of a hierarchy here."
+            );
+
     /// <summary>Gets the updatable columns for <paramref name="typeTag"/> (ADR-0034, §3.3).</summary>
     public ColumnSet UpdatableColumnsFor(byte typeTag)
     {
@@ -426,8 +438,12 @@ internal sealed class EntityStatements
                 );
             }
 
+            var filter = collections[index].Filter;
+
             selects[index] = _renderer.Render(
-                array ? child.SelectByColumnsIn(key, _keyValueTypes) : child.SelectByColumns(key)
+                array
+                    ? child.SelectByColumnsIn(key, _keyValueTypes, filter)
+                    : child.SelectByColumns(key, filter)
             );
         }
 
@@ -580,7 +596,10 @@ internal sealed class EntityStatements
 
             slots[tag] = new TypeTagStatements(
                 updatable,
-                _renderer.Render(_syntax.InsertFor(insertable))
+                _renderer.Render(_syntax.InsertFor(insertable)),
+                OwnerKey is null
+                    ? null
+                    : _renderer.Render(_syntax.InsertFor(insertable, withOwnerKey: false))
             );
         }
 
@@ -651,7 +670,11 @@ internal sealed class EntityStatements
     private static InvalidOperationException RequiresTypeTag(string methodName) =>
         new($"TPH entities have no {methodName} for the whole hierarchy: pass a type tag.");
 
-    private sealed class TypeTagStatements(ColumnSet updatableColumns, string insert)
+    private sealed class TypeTagStatements(
+        ColumnSet updatableColumns,
+        string insert,
+        string? unownedInsert
+    )
     {
         public string? FullUpdate;
         public string? ColumnArrayFullUpdate;
@@ -659,6 +682,8 @@ internal sealed class EntityStatements
         public ColumnSet UpdatableColumns { get; } = updatableColumns;
 
         public string Insert { get; } = insert;
+
+        public string? UnownedInsert { get; } = unownedInsert;
     }
 
     private sealed class FallbackState

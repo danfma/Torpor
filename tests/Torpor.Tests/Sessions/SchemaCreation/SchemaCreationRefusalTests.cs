@@ -527,25 +527,86 @@ public sealed class SchemaCreationRefusalTests
     }
 
     [Test]
-    public async Task ANativeEnumNamedLikeABuiltInTypeIsAnotherType()
+    [NotInParallel]
+    [Arguments("circle")]
+    [Arguments("date")]
+    [Arguments("jsonb")]
+    [Arguments("_int4")]
+    [Arguments("pg_lsn")]
+    public async Task ANativeEnumWithoutASchemaCannotHaveTheNameOfACatalogType(string name)
     {
-        Declare<Era>("eras", [Column<string>("id", type: "date")]);
+        Declare<Era>("eras", [Column<string>("id", type: name)]);
 
-        Declare<Relic>(
-            "relics",
-            [Column<Guid>("id"), Column<DateOnly>("era_id")],
-            associations: References<Era>("era_id")
-        );
-
-        var message = Refusal(Register<Era>, Register<Relic>, catalog =>
-            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "eras", "id", "date", "bronze"))
+        var message = Refusal(Register<Era>, catalog =>
+            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "eras", "id", name, "bronze"))
         );
 
         await Assert
             .That(message)
             .IsEqualTo(
-                $"{One}Column 'era_id' of table 'relics' is 'date' and column 'id' of table 'eras' is 'date', so foreign key 'relics_era_id_fkey' cannot reference it: the script requires one type on both sides."
+                $"{One}The enum type '{name}' has no schema and has the name of a type of the database's catalog, which its columns would get: name it with its schema, as in 'public.{name}'."
             );
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments("public.circle")]
+    [Arguments("Date")]
+    [Arguments("_mood")]
+    public async Task ANativeEnumThatNoCatalogTypeHidesIsScripted(string type)
+    {
+        Declare<Relic>("relics", [Column<string>("id", type: type)]);
+
+        var message = Refusal(Register<Relic>, catalog =>
+            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "relics", "id", type, "bronze"))
+        );
+
+        await Assert.That(message).IsEqualTo("no refusal");
+    }
+
+    [Test]
+    public async Task ATableWithoutASchemaCannotHaveTheNameOfACatalogRelation()
+    {
+        Declare<Catalogued>("pg_class", [Column<Guid>("id")]);
+
+        await Assert
+            .That(Refusal(Register<Catalogued>))
+            .IsEqualTo(
+                $"{One}Table 'pg_class' has no schema and has the name of a relation of the database's catalog, which a statement finds first: give the table a schema."
+            );
+    }
+
+    [Test]
+    public async Task ASchemaCannotHaveANameTheDatabaseKeepsForItself()
+    {
+        Declare<Reserved>(
+            "reserved",
+            [Column<string>("id", type: "pg_catalog.mood")],
+            schema: "pg_app"
+        );
+
+        var message = Refusal(Register<Reserved>, catalog =>
+            catalog.AddEnumColumn(
+                NativeEnumColumn.Of("pg_app", "reserved", "id", "pg_catalog.mood", "calm")
+            )
+        );
+
+        await Assert
+            .That(message)
+            .IsEqualTo(
+                "The schema creation script cannot be written (2 problems):\n"
+                    + "- Schema 'pg_app' has a name that the database keeps for itself: name another.\n"
+                    + "- Schema 'pg_catalog' has a name that the database keeps for itself: name another."
+            );
+    }
+
+    [Test]
+    public async Task ATableThatNamesItsSchemaOrHasTheNameOfACatalogTypeIsScripted()
+    {
+        Declare<Qualified>("pg_class", [Column<Guid>("id")], schema: "public");
+        Declare<Typed>("date", [Column<Guid>("id")]);
+
+        await Assert.That(Refusal(Register<Qualified>, Register<Typed>)).IsEqualTo("no refusal");
     }
 
     [Test]
@@ -687,6 +748,14 @@ public sealed class SchemaCreationRefusalTests
     private sealed class Era;
 
     private sealed class Relic;
+
+    private sealed class Catalogued;
+
+    private sealed class Reserved;
+
+    private sealed class Qualified;
+
+    private sealed class Typed;
 
     private sealed class Tally;
 

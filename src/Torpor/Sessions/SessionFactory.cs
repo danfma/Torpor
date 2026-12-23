@@ -68,7 +68,10 @@ public sealed class SessionFactory
     /// <c>CREATE TYPE</c>, then every check constraint that keeps an enum column to the values its
     /// mapping accepts (ADR-0021, Decision 9). Torpor runs none of it; the application's migrations do.
     /// </summary>
-    /// <returns>The statements, types first, in a stable order.</returns>
+    /// <returns>
+    /// The statements in a stable order: the types first, those without a schema before the others,
+    /// then by schema and name; then the constraints, by table in the same way.
+    /// </returns>
     /// <exception cref="InvalidOperationException">Two columns declare one native type or constraint differently.</exception>
     public IReadOnlyList<EnumDdlStatement> EnumDdl() =>
         EnumDdlScript.For(_catalog.EnumColumns, Provider.Dialect);

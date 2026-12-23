@@ -101,15 +101,33 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
         }
     }
 
-    /// <summary>Removes an evicted or flush-deleted entity from every live registered unloaded bag of its type.</summary>
+    /// <summary>
+    /// Removes an evicted or flush-deleted entity from every live registered unloaded bag that may
+    /// hold it: those of its type, and in a table-per-hierarchy those of each of its base types,
+    /// whichever tracker reports it (ADR-0034, §4.1).
+    /// </summary>
     public void RemoveEvicted<TEntity>(TEntity entity)
         where TEntity : class
     {
-        if (!_byChildType.TryGetValue(typeof(TEntity), out var bucket) || bucket.Count == 0)
+        for (
+            var childType = entity.GetType();
+            childType is not null;
+            childType = childType.BaseType
+        )
         {
-            return;
+            if (_byChildType.TryGetValue(childType, out var bucket))
+            {
+                RemoveFromBags(childType, bucket, entity);
+            }
         }
+    }
 
+    private void RemoveFromBags(
+        Type childType,
+        HashSet<WeakReference<IQueuedRowBag>> bucket,
+        object entity
+    )
+    {
         var count = bucket.Count;
         var snapshot = ArrayPool<WeakReference<IQueuedRowBag>>.Shared.Rent(count);
 
@@ -131,7 +149,7 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
                     continue;
                 }
 
-                ((IQueuedRowBag<TEntity>)bag).RemoveEvictedWithRow(entity);
+                bag.RemoveEvictedWithRow(entity);
             }
         }
         finally
@@ -142,11 +160,11 @@ internal sealed class QueuedRowRegistry : IQueuedRowRegistry
 
         if (
             bucket.Count == 0
-            && _byChildType.TryGetValue(typeof(TEntity), out var current)
+            && _byChildType.TryGetValue(childType, out var current)
             && ReferenceEquals(current, bucket)
         )
         {
-            _byChildType.Remove(typeof(TEntity));
+            _byChildType.Remove(childType);
         }
     }
 

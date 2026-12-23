@@ -104,7 +104,7 @@ For every mapped entity, its table, and for every mapped column:
 | `ColumnType` | The column's type cannot hold the mapping's provider type (Decision 5). |
 | `ColumnAllowsNull` | The column accepts NULL, but the member cannot hold null: loading a row with NULL would fail. |
 | `ColumnRejectsNull` | The column is `NOT NULL`, but the member can hold null: writing null would fail. |
-| `UnmappedRequiredColumn` | The table has a column no mapping writes that is `NOT NULL`, has no default, is not an identity or generated column: every `INSERT` would fail. |
+| `UnmappedRequiredColumn` | A column that an `INSERT` does not write is `NOT NULL`, has no default, is not an identity or generated column, so that insert would fail: a column no mapping writes, or the owner key of a key-owning collection of one subtype of a hierarchy, which only that subtype's rows write (ADR-0034, §4.2). |
 | `MissingEnumType` | A native enum type (ADR-0021) is not found. |
 | `EnumTypeLabels` | A native enum type's labels are not exactly the mapping's labels (a missing label fails a write, an extra one fails a read). |
 | `MissingEnumConstraint` | The check constraint ADR-0021 names for a numeric, flags or text enum column is not on the table, or does not involve the column. |

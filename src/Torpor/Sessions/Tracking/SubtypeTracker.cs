@@ -23,8 +23,9 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
 {
     private readonly EntityTracker<TRoot, TId> _root;
     private readonly IRootSubtypeTracker<TRoot, TId> _rootSubtype;
+    private readonly DiscriminatorFilter _filter;
 
-    public SubtypeTracker(EntityTracker<TRoot, TId> root)
+    public SubtypeTracker(EntityTracker<TRoot, TId> root, DiscriminatorFilter filter)
         : base(root.FlushRank)
     {
         ArgumentNullException.ThrowIfNull(root);
@@ -39,6 +40,7 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
 
         _root = root;
         _rootSubtype = rootSubtype;
+        _filter = filter;
     }
 
     public override IEntityStaging StagingTarget => _root;
@@ -79,6 +81,8 @@ internal sealed class SubtypeTracker<TRoot, TSub, TId> : EntityTracker<TSub, TId
     public override void Add(TSub entity) => _root.Add(entity);
 
     public override void BindTenant(ParameterSink sink) => _root.BindTenant(sink);
+
+    public override void BindScope(ParameterSink sink) => _filter.BindScope(sink, this);
 
     public override EntityStanding EntryOf(TSub entity, out int index) =>
         _root.EntryOf(entity, out index);

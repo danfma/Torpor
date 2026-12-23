@@ -37,6 +37,8 @@ public sealed class ElementCollectionAssociation<TEntity, TElement> : Associatio
         {
             throw NotOf($"its element collection holds '{edge.ElementType}'");
         }
+
+        RequireDeclaredBy(edge.OwnerType);
     }
 
     internal override TResult Accept<TResult>(IAssociationVisitor<TEntity, TResult> visitor) =>

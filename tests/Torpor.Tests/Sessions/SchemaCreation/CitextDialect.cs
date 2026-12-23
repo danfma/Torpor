@@ -11,6 +11,12 @@ internal sealed class CitextDialect : DelegatingDialect, ISchemaDdlDialect
 {
     private static readonly PostgreSqlDialect Schema = PostgreSqlDialect.Instance;
 
+    public bool IsCatalogTypeName(string name) => Schema.IsCatalogTypeName(name);
+
+    public bool IsCatalogRelationName(string name) => Schema.IsCatalogRelationName(name);
+
+    public bool IsReservedSchemaName(string name) => Schema.IsReservedSchemaName(name);
+
     public bool IsBuiltInType(DatabaseTypeName type) =>
         type == DatabaseTypeName.From("citext") || Schema.IsBuiltInType(type);
 

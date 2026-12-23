@@ -238,6 +238,9 @@ The method throws one `InvalidOperationException`. Its message starts with
 | A database type the script does not create | `Column '{column}' of table '{table}' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping that declares '{entity}' and the mappings that reference it, and write their tables by hand.` |
 | An enum column, native or not, on a table no mapping uses | `The enum column '{column}' is on table '{table}', which no mapping uses.` |
 | An enum column, native or not, that the script does not create on a mapped table | `The enum column '{column}' of table '{table}' is a column that the script does not create.` |
+| A table without a schema, named like a relation of the catalog | `Table '{table}' has no schema and has the name of a relation of the database's catalog, which a statement finds first: give the table a schema.` |
+| A native enum without a schema, named like a type of the catalog | `The enum type '{type}' has no schema and has the name of a type of the database's catalog, which its columns would get: name it with its schema, as in 'public.{type}'.` |
+| A schema with a name the database keeps for itself (`pg_` in PostgreSQL) | `Schema '{schema}' has a name that the database keeps for itself: name another.` |
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
 | One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
 | A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
@@ -245,6 +248,15 @@ The method throws one `InvalidOperationException`. Its message starts with
 
 - A dialect without `ISchemaDdlDialect` is checked first and alone:
   `The dialect '{type}' cannot write a schema creation script.`
+- **Names of the catalog** (found in review of slice 2). PostgreSQL searches `pg_catalog` first, so
+  a name without a schema reaches the catalog's object, quoted or not. `CREATE TYPE "circle"` puts
+  the type in `public`, and a column of `"circle"` is then the geometric type, with no error. A table
+  `"pg_class"` is created in `public`, and a read of it answers from the catalog. Both are refused.
+  The dialect answers: `ISchemaDdlDialect.IsCatalogTypeName` and `IsCatalogRelationName`.
+  `IsBuiltInType` cannot: it says which types a script may use without creating them (`jsonb`), and
+  `circle` is a type of the catalog that it may not. In PostgreSQL the types are those of
+  `pg_catalog` in version 18, their array types, and every name that starts with `pg_`. The relations
+  are the names that start with `pg_`. A table may have the name of a catalog type, such as `date`.
 - **What shares names.** In one schema, tables, indexes and primary keys share names. Tables and enum
   types share names too (PostgreSQL gives every table a type of its own name), but an enum type may
   have the name of an index or of a primary key. In one table: foreign keys, checks and the primary
@@ -314,7 +326,10 @@ CREATE INDEX "order_lines_order_id_idx" ON "order_lines" ("order_id");
   `SchemaCreationScript` are here too; the naming rule is in `src/Shared` (Decision 5).
 - `Torpor.Sql.Syntax`: `CreateSchemaStatement`, `CreateTableStatement`, `AddForeignKeyStatement` and
   `CreateIndexStatement`, written by an optional `ISchemaDdlDialect`. It has one `Write` per node and
-  `string? DefaultTypeOf(Type providerType)`, and `bool IsBuiltInType(DatabaseTypeName type)`. It is
+  `string? DefaultTypeOf(Type providerType)`, `bool IsBuiltInType(DatabaseTypeName type)`,
+  `bool IsCatalogTypeName(string name)`, `bool IsCatalogRelationName(string name)` and
+  `bool IsReservedSchemaName(string name)`. The interface has one implementation and is not settled:
+  a second dialect may split the judging of names from the writing. It is
   separate from `ISqlDialect` for the reason `IJsonSqlDialect` is
   (`src/Torpor/Sql/Syntax/IJsonSqlDialect.cs:27`): other dialects still compile. `PostgreSqlDialect`
   implements it.
@@ -372,9 +387,9 @@ if (args is ["schema"])
    - A key-owning collection of a global child of a tenant-owned owner gets its index and no foreign
      key. Slice 2 refuses it.
    - The root of a class hierarchy gets its primary key, foreign keys and indexes; only the subclass
-     models are skipped. Today `CompiledCatalog.Compile` refuses a reference or a collection that
-     names a subtype. When that is allowed (#93), the edge gets no foreign key and no index until
-     slice 3 resolves it to the root's table.
+     models are skipped. A reference, a collection or an element collection that names a subtype, or
+     is declared on one (ADR-0034, Slice 5), gets no foreign key and no index until slice 3 resolves
+     it to the root's table.
 2. **The script (built).** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7
    below. A class hierarchy is refused.
 

@@ -7,9 +7,11 @@ using Npgsql;
 using Ordering.Persistence;
 using Torpor.Npgsql.MultiTenancy;
 using Torpor.Npgsql.Scenarios.Database;
+using Torpor.Npgsql.Scenarios.Inheritance.Associations;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql;
+using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
 using Torpor.Sql.Schema;
 
@@ -205,6 +207,50 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     }
 
     [Test]
+    public async Task ANativeEnumNamedLikeACatalogTypeWorksWithItsSchema()
+    {
+        await using var created = await CreatedAsync(ScriptedMappings.CatalogNamedEnum);
+
+        await created.Database.ExecuteAsync(
+            """INSERT INTO "dials" VALUES (gen_random_uuid(), 'Square');"""
+        );
+
+        await created.Factory.ValidateSchemaAsync();
+
+        await Assert
+            .That(
+                await created.Database.RowsAsync(
+                    """SELECT n.nspname::text, t.typtype::text FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid JOIN pg_namespace n ON n.oid = t.typnamespace WHERE a.attrelid = 'dials'::regclass AND a.attname = 'shape'"""
+                )
+            )
+            .IsEqualTo("public|e");
+    }
+
+    [Test]
+    public async Task TheDialectKnowsEveryNameOfTheCatalog()
+    {
+        await using var empty = await EmptyDatabase.CreateAsync(database);
+
+        var types = await empty.RowsAsync(
+            "SELECT typname::text FROM pg_type WHERE typnamespace = 'pg_catalog'::regnamespace"
+        );
+
+        var relations = await empty.RowsAsync(
+            "SELECT relname::text FROM pg_class WHERE relnamespace = 'pg_catalog'::regnamespace AND relkind IN ('r', 'v', 'm')"
+        );
+
+        var dialect = PostgreSqlDialect.Instance;
+        var unknownTypes = types.Split('\n').Where(name => !dialect.IsCatalogTypeName(name));
+
+        var unknownRelations = relations
+            .Split('\n')
+            .Where(name => !dialect.IsCatalogRelationName(name));
+
+        await Assert.That(Lines(unknownTypes)).IsEqualTo("");
+        await Assert.That(Lines(unknownRelations)).IsEqualTo("");
+    }
+
+    [Test]
     public async Task EveryMappingOfTheScenariosButTheHierarchiesValidates()
     {
         var registry = new MappingCatalog();
@@ -262,6 +308,20 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
                     )
             )
             .IsTrue();
+    }
+
+    [Test]
+    public async Task AHierarchyWithAssociationsIsRefusedAndNothingIsScripted()
+    {
+        var refusal = await Assert
+            .That(() => Factory(FleetSchema.Register).GenerateSchemaCreationScript())
+            .Throws<InvalidOperationException>();
+
+        await Assert
+            .That(refusal!.Message)
+            .Contains(
+                $"- Entity '{typeof(Vehicle).FullName}' is the root of a class hierarchy, which the script does not support yet."
+            );
     }
 
     [Test]

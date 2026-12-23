@@ -84,6 +84,14 @@ if (args is ["schema"])
 - What it cannot say it refuses, with one `InvalidOperationException` that lists every problem.
 - Class hierarchies are refused for now. So are join tables: Torpor does not map a many-to-many
   collection yet.
+- A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
+  like a built-in type (`date`, `circle`, `money`), or a type or table whose name starts with `pg_`.
+  Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_` is
+  refused too.
+- Two entities that share a table and do not map the same columns still get one table. A required
+  column that only one of them maps is `NOT NULL`, so an insert through the other fails with `23502`
+  until you give the column a default. Validation does not report it
+  ([two errors to expect](#two-errors-to-expect)).
 - It creates the native enum types that the mappings register, and no other type. One column of an
   extension type or a domain refuses the whole script. Generate it from a factory without that
   mapping and the mappings that reference it, and write their tables by hand.
@@ -176,7 +184,8 @@ removes.
 For every enum column the mappings know the accepted values, so Torpor can write the DDL that keeps
 the column to them ([ADR-0021](../adr/0021-enum-mappings.md), Decision 9). It never runs it.
 
-- `factory.EnumDdl()` returns the statements for the factory's dialect.
+- `factory.EnumDdl()` returns the statements for the factory's dialect. The types come first, those
+  without a schema before the others, then by schema and name; the check constraints follow.
 - `EnumDdlScript.For(catalog.EnumColumns, dialect)` returns the same without a factory, and without
   a database: register the mappings into a `MappingCatalog` and pass its `EnumColumns`.
 
@@ -412,7 +421,10 @@ builder.Services.AddTorpor(
   connection's search path, as Torpor's statements find it;
 - every mapped column: its type and its nullability, both ways;
 - the version column (`int4` or `int8` for a counter, the `xid` system column for `xmin`), the
-  tenant column, and the key column a key-owning collection adds to its child's table (by type);
+  tenant column, and the key column a key-owning collection adds to its child's table (by type).
+  When the collection's members are a subtype of a hierarchy, only the rows of that subtype write
+  the column, so it has to be nullable or have a default. This is deliberately so even if every
+  concrete type of the hierarchy is under that subtype;
 - every element collection's table: its key, tenant and element columns, the key and tenant ones
   `NOT NULL`;
 - ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present, on

@@ -38,6 +38,8 @@ public sealed class OneToManyAssociation<TEntity, TChild> : Association<TEntity>
         {
             throw NotOf($"its collection holds '{associations.OneToMany[Index].Child}'");
         }
+
+        RequireDeclaredBy(associations.OneToMany[Index].Field.EntityType);
     }
 
     internal override TResult Accept<TResult>(IAssociationVisitor<TEntity, TResult> visitor) =>

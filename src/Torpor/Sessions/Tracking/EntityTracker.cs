@@ -196,7 +196,8 @@ internal abstract partial class EntityTracker<TEntity>
         IEntityStaging,
         ICascadeMembers<TEntity>,
         IOwnerLinks<TEntity>,
-        ITenantBinder
+        ITenantBinder,
+        ICollectionScopeBinder
     where TEntity : class
 {
     protected EntityTracker(int flushRank)
@@ -218,6 +219,9 @@ internal abstract partial class EntityTracker<TEntity>
 
     /// <summary>Binds this session's mandatory ownership parameter, if mapped.</summary>
     public abstract void BindTenant(ParameterSink sink);
+
+    /// <summary>Binds the parameters after the key in a collection select of this type.</summary>
+    public virtual void BindScope(ParameterSink sink) => BindTenant(sink);
 
     /// <summary>
     /// Finds the entry of an instance as a lock sees it (ADR-0020, Decision 4): by its identifier,
@@ -939,7 +943,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         out bool added
     )
     {
-        var id = Reader.ReadVerifiedId(reader, columns);
+        var id = ReadRowId(reader, columns);
 
         if (_entries.TryFindIndex(id, out var index))
         {
@@ -961,7 +965,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         out int? stale
     )
     {
-        var id = Reader.ReadVerifiedId(reader, columns);
+        var id = ReadRowId(reader, columns);
 
         if (!_entries.TryFindIndex(id, out var index))
         {
@@ -1005,7 +1009,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             ? open
             : throw new InvalidOperationException("No staging set is open for this query.");
 
-        var id = Reader.ReadVerifiedId(reader, columns);
+        var id = ReadRowId(reader, columns);
 
         if (_entries.TryFindIndex(id, out var index))
         {
@@ -1411,7 +1415,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         for (var index = 0; index < _entries.Count; index++)
         {
-            if (_entries.StateAt(index) is EntryState.New && _links.OwnerOf(index) is null)
+            if (
+                _entries.StateAt(index) is EntryState.New
+                && _links.OwnerOf(index) is null
+                && edge.Owns(_entries.EntityAt(index))
+            )
             {
                 throw UnownedChild(index, edge);
             }
@@ -1420,7 +1428,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     private InvalidOperationException UnownedChild(int index, OwnerKeyEdge edge) =>
         new(
-            $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}' is a child of the collection {edge.Owner}.{edge.Collection}, which owns its NOT NULL key {edge.Columns}, but it is in no {edge.Owner}'s collection: add it to its owner's collection."
+            $"'{_entries.EntityAt(index).GetType().Name}' with identifier '{_entries.IdAt(index)}' is a child of the collection {edge.Owner}.{edge.Collection}, which owns its key {edge.Columns}, but it is in no {edge.Owner}'s collection: add it to its owner's collection."
         );
 
     private bool TryFindTracked(TEntity entity, out int index) =>
@@ -1449,7 +1457,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         out int index
     )
     {
-        id = Reader.ReadVerifiedId(reader, columns);
+        id = ReadRowId(reader, columns);
         index = default;
 
         return !EqualityComparer<TId>.Default.Equals(id, requestedId)
@@ -1482,12 +1490,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (refresh == EntityRefresh.Version)
         {
-            TPersistence.RefreshVersion(entity, reader, columns);
+            RefreshRowVersion(entity, reader, columns);
 
             return;
         }
 
-        TPersistence.Refresh(entity, reader, columns);
+        RefreshRow(entity, reader, columns);
 
         // A read-only entry takes the members and keeps no snapshot (ADR-0032, Decision 5).
         if (!ReadOnlyAt(index))
@@ -1542,7 +1550,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     private bool IsStaleRow<TColumns>(int index, DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap =>
         StandingAt(index) == EntityStanding.Loaded
-        && !TPersistence.MatchesRowVersion(_entries.EntityAt(index), reader, columns);
+        && !MatchesRowVersion(_entries.EntityAt(index), reader, columns);
 
     public override void BeginFlush() => _verifiedEntries = 0;
 
@@ -1861,6 +1869,11 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             return writer.Insert(entity, new ParameterSink(parameters, binder));
         }
 
+        if (!edge.Owns(entity))
+        {
+            return writer.InsertUnowned(entity, new ParameterSink(parameters, binder));
+        }
+
         if (edge.SharedOrdinals is null)
         {
             var sink = new ParameterSink(parameters, binder);
@@ -1882,7 +1895,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         if (!check.Matches)
         {
             throw check.Refusal(
-                $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}'"
+                $"'{entity.GetType().Name}' with identifier '{_entries.IdAt(index)}'"
             );
         }
 
@@ -2137,7 +2150,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     private TEntity Hydrated<TColumns>(DbDataReader reader, TColumns columns, TId id)
         where TColumns : struct, IColumnMap
     {
-        var entity = TPersistence.Hydrate(reader, columns, id);
+        var entity = HydrateRow(reader, columns, id);
 
         TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Loaded);
 

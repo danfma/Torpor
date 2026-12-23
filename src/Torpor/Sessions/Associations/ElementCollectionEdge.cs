@@ -156,7 +156,9 @@ public sealed class ElementCollectionEdge<TOwner, TElement>
         _bindElement = bindElement;
     }
 
-    internal override object? ReadField(object owner) => _readField((TOwner)owner);
+    // A sibling of the declaring type in a table-per-hierarchy has no such field (ADR-0034).
+    internal override object? ReadField(object owner) =>
+        owner is TOwner declaring ? _readField(declaring) : null;
 
     TElement IElementRowReader<TElement>.ReadElement(DbDataReader reader, int[] ordinals) =>
         _readElement(reader, ordinals);
