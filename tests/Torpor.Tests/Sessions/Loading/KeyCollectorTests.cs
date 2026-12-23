@@ -52,6 +52,10 @@ public sealed class KeyCollectorTests
             .That(() => sink.AddNullWithDatabaseType("order_status"))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("only accepted for composite-key leaves");
+        await Assert
+            .That(() => sink.AddArrayWithDatabaseType(["Draft"], "order_status"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("does not bind arrays");
     }
 
     [Test]

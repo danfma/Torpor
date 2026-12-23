@@ -523,8 +523,8 @@ var bound = await session
     .UniqueResultAsync<long>(cancellationToken);
 ```
 
-A hole of an array or a `List<T>` is one parameter, bound as a PostgreSQL array, so write `=
-ANY({ids})`. It works for the driver's types (`Guid[]`) and for a type with a registered conversion
+A hole of an array or a `List<T>` is one parameter, bound as a PostgreSQL array, so write
+`= ANY({ids})`. It works for the driver's types (`Guid[]`) and for a type with a registered conversion
 (`OrderId[]`, or an enum, stored as text, as a number or as a [native database
 enum](mapping.md#enums), which binds typed as the database's enum array), converted element by
 element. A NULL element stays NULL, and a null collection binds NULL. The data source needs
@@ -540,8 +540,10 @@ var byArray = await session
 Binding an array or list of these throws `InvalidOperationException`; write one hole per value:
 
 - a type converted to `byte` or `sbyte`;
-- elements that can be NULL (`T?[]`, or any array of a class value object) over a value type the
-  driver does not know.
+- elements that can be NULL (`T?[]`, or any array of a class value object) over a value provider
+  type outside Torpor's core set and `uint`. The ones that bind are `Guid`, `int`, `long`, `short`,
+  `bool`, `float`, `double`, `decimal`, `char`, `DateTime`, `DateTimeOffset`, `DateOnly`,
+  `TimeOnly`, `TimeSpan` and `uint`.
 
 An array of a [native database enum](mapping.md#enums) binds typed as the database's enum array.
 

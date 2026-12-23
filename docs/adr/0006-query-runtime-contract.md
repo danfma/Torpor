@@ -596,7 +596,7 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
   - Binding `T[]` of an ambiguous `T` throws; reading it stays with the driver. A registration of the collection type itself wins over
     the derived entry.
   - Binding an array or list of a type with a `byte` or `sbyte` provider (the driver writes `byte[]` as one binary
-    value), or of NULL-able elements over a value provider type outside the core set throws
+    value), or of NULL-able elements over a value provider type outside the core set and `uint` throws
     `InvalidOperationException`. Reading such a collection is left to the driver.
   - An array or list of a native database enum binds its labels through
     `AddArrayWithDatabaseType`, naming the element's type (ADR-0004, "Amendment: arrays of a

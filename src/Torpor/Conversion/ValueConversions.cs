@@ -25,8 +25,9 @@ namespace Torpor.Conversion;
 /// </para>
 /// <para>
 /// <b>Collections.</b> A registered type also gives an entry to its array and its list, which bind
-/// as one array of the provider type. Binding one Torpor cannot write (a native database enum, a
-/// <see cref="byte"/> provider) throws <see cref="System.InvalidOperationException"/>; reading is the driver's.
+/// as one array of the provider type. Binding one Torpor cannot write (such as a type with a
+/// <see cref="byte"/> or <see cref="sbyte"/> provider) throws
+/// <see cref="System.InvalidOperationException"/>; reading is the driver's.
 /// </para>
 /// <para>
 /// <b>Lookup.</b> One entry per type, at the type's process-wide slot: finding it costs one array
