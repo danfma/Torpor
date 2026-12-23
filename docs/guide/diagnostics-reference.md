@@ -147,7 +147,7 @@ Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
 
 > `Namespace '{0}' already declares '{1}', which mapping '{2}' generates`
 
-**Cause.** The mapping's namespace already declares a type the generator emits (`<Entity>Persistence`, `<Entity>Snapshot`, `<Entity>Columns`, and `<Entity>Associations` for an entity with an association).
+**Cause.** The mapping's namespace already declares a type the generator emits (`<Entity>Persistence`, `<Entity>Snapshot`, `<Entity>Columns`, and `<Entity>Associations` for an entity with an association). A subclass of a hierarchy emits `<Entity>Columns`, and `<Entity>Associations` when it declares or inherits an association.
 
 **Fix.** Rename or move your type, or move the mapping to another namespace.
 

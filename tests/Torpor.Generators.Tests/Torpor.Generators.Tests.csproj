@@ -36,9 +36,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Read by Docs/DiagnosticsReferenceTests: the guide's diagnostics reference must list every rule. -->
+    <!-- Read by the Docs tests: the diagnostics reference must list every rule, and the snippets of
+         the mapping guide must compile. -->
     <None
-      Include="..\..\docs\guide\diagnostics-reference.md;..\..\src\Torpor.Generators\AnalyzerReleases.Shipped.md;..\..\src\Torpor.Generators\AnalyzerReleases.Unshipped.md"
+      Include="..\..\docs\guide\diagnostics-reference.md;..\..\docs\guide\mapping.md;..\..\src\Torpor.Generators\AnalyzerReleases.Shipped.md;..\..\src\Torpor.Generators\AnalyzerReleases.Unshipped.md"
       LinkBase="Docs"
       CopyToOutputDirectory="PreserveNewest"
     />

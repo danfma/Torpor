@@ -773,9 +773,13 @@ Built by the generator half of Slice 5:
 - `TORP0037` also covers two inverse collections of one owner whose member types include one
   another. `TORP0159` covers key-owning collections. An element collection of a subclass is checked
   against the root's key, tenant and version (`TORP0112`, `TORP0199`, `TORP0200`).
-- Every subclass reserves the name `<SubStem>Associations`, whether or not it has associations.
+- A subclass reserves the name `<SubStem>Associations` only when it gets that class, which is when
+  it can have rows and declares or inherits an association a descriptor names. `TORP0012` for it is
+  reported once the hierarchy is resolved; `<SubStem>Columns` is still checked as the mapping is read.
 - A subclass no row can be of (`TORP0168`) is registered nowhere, so a reference to it is
-  `TORP0028` and a collection of it `TORP0033`, at the association.
+  `TORP0028` and a collection of it `TORP0033`, at the association. A class above a subclass that
+  was rejected for a diagnostic of its own is not judged so: the lost one may be what gives it
+  rows, and the mappings that use it are rejected quietly.
 - `TORP0063` looks at the references a row of the collection's member can hold (inherited, its own
   and those of types below it). A sibling's reference does not refuse a key-owning collection.
 
