@@ -11,8 +11,9 @@
   [ADR-0023](0023-session-context-and-repositories.md) (repositories, `[Query]`),
   [ADR-0034](0034-table-per-hierarchy-inheritance.md) (hierarchies),
   [ADR-0038](0038-compiled-linq-queries.md), Decision 6
-- **Amends** (when accepted): ADR-0011, which leaves out DTO projections and `DISTINCT`; ADR-0023,
-  Decision 4, so that `[Query]` may return a DTO or a column value
+- **Amends** (when accepted): ADR-0006, Decision 7, and ADR-0015, the projection contract; ADR-0011,
+  which leaves out DTO projections and `DISTINCT`; ADR-0023, Decision 4, so that `[Query]` may return
+  a DTO or a column value
 - **Evidence:** code read at `b8d1388`; pull request #178 (`feat/99-query-text`, open) read at
   `2d34bd3`; NHibernate 5.7.1 source; throwaway probes ([Probes](#probes))
 
@@ -25,8 +26,8 @@ by Torpor (`[Sql]` adds none), and conditions that compose. It adds nothing for 
 
 | # | Question | Options | Recommendation and cost |
 |---|---|---|---|
-| 1 | Build it now? | (a) Slices 1 to 5. (b) Criteria only, slices 1 to 4. (c) **Not now**: keep `[Sql]` | **(a)**, after #178 merges. Cost: five PRs, two breaking changes (generated columns, dialect interface). (c) is honest: it costs a user with column tenancy a hand-written tenant predicate. Triggers to leave (c): such a user asks for a narrow read; a measured hot path pays for columns it does not use; the join ADR starts |
-| 2 | How is a projected value converted? | (a) By the column's own conversion. (b) By CLR type, as `AliasToBean` does today. (c) (b), and refuse the columns where it is wrong | **(a)** (Decision 2). (b) silently returns the stored value for some columns. Cost of (a): one reader delegate per generated column, and a change to the DTO reader. (c) is smaller and leaves those columns unprojectable |
+| 1 | Build it now? | (a) Slices 1 to 5. (b) Criteria only, slices 1 to 4. (c) **Not now**: keep `[Sql]` | **(a)**, after #178 merges. Cost: five PRs, three breaking changes (generated columns, dialect interface, projection contract). (c) is honest: it costs a user with column tenancy a hand-written tenant predicate. Triggers to leave (c): such a user asks for a narrow read; a measured hot path pays for columns it does not use; the join ADR starts |
+| 2 | How is a projected value converted? | (a) By the column's own conversion. (b) By CLR type, as `AliasToBean` does today. (c) (b), and refuse the columns where it is wrong | **(a)** (Decision 2). (b) silently returns the stored value for some columns. Cost of (a): one reader delegate per generated column, and a breaking change to `IProjection<T>`. (c) is smaller and leaves those columns unprojectable |
 | 3 | A single nullable column | (a) `.OrNull()`. (b) Generate a nullable column type. (c) Only through a DTO | **(a)**. Cost: the caller must remember it, and a NULL throws at run time if they do not. (b) changes the type of every column and filter. (c) makes `IList<string?>` need a record |
 | 4 | `SetLockMode` with a projection | (a) Refuse. (b) Lock the rows and check no version | **(a)**. Cost: a locked read of two columns needs the entity or `[Sql]`. (b) reads a row that the session holds at another version without a word |
 | 5 | Signature queries that return a DTO or a value | (a) No. (b) Match DTO members to columns by name | **(a)**. Cost: one `[Query]` line per such method. (b) is a second matching rule, and a component (`TotalAmount`, `Total.Amount`) makes it guess |
@@ -50,6 +51,7 @@ by Torpor (`[Sql]` adds none), and conditions that compose. It adds nothing for 
   **Probed:** with such a converter, `Get` returned `abc`, and both an `AliasToBean` DTO and
   `List<string>()` returned the stored `cba`, with no error. This is how native SQL works today, and
   native SQL cannot know which column it reads. A criteria projection can.
+- The guide does not say this (`docs/guide/queries.md:451`). It should, whatever is decided here.
 
 ## Decision 1: NHibernate's names, with the result in the type
 
@@ -91,37 +93,47 @@ public interface IProjectedCriteria<TRow>
 
 - `Projections.Property(column)` is a `Projection<TEntity, TValue>` of one column.
   `Projections.Distinct(...)` takes one column or a list. `ProjectionList.Add(projection, alias)`
-  names the member, as in NHibernate.
-- **The default alias is the generated column's name** (`Number`, `TotalAmount`, `CustomerId`). So
-  generated columns must carry that name. A DTO member `Total` needs
-  `.Add(Projections.Property(OrderColumns.TotalAmount), nameof(Row.Total))`. A repeated alias, or one
-  over 63 bytes (PostgreSQL cuts it), is refused at `Add`.
+  names the member, as in NHibernate. An internal `ProjectionList<TResult>` already exists
+  (`src/Torpor/Sessions/Queries/ProjectionList.cs:11`) and is renamed.
+- **The default alias is the generated column's member name** (`Number`, `TotalAmount`,
+  `CustomerId`). `Column.Name` is the database name (`Column.cs:41`), so columns gain a second
+  property, `MemberName`. A DTO member `Total` needs
+  `.Add(Projections.Property(OrderColumns.TotalAmount), nameof(Row.Total))`. `Add` refuses a repeated
+  alias, ignoring case. The alias never reaches the SQL (Decision 4).
 - **`SetProjection` comes last.** Filters, order and paging are set before it. The projected object
   has only terminals. This keeps one builder chain, not two.
 - A list without a transformer has no terminals: there is no `object[]` row.
 - A criteria is immutable, so `ProjectionList.Add` returns a new list.
-- `UniqueResult` follows `ISQLQuery.UniqueResult<T>` (`UniqueScalar.cs`): no row gives `null`, or
-  throws when `TRow` is a non-nullable value type. A second row throws `NonUniqueResultException`.
+- With no row, `UniqueResult` follows `ISQLQuery.UniqueResult<T>` (`UniqueScalar.cs`): `null`, or a
+  throw when `TRow` is a non-nullable value type. A NULL follows Decision 3. A second row throws
+  `NonUniqueResultException`.
 - **Components** are read one column at a time. A whole component (`o.Total` as `Money`) is not a
   column and cannot be projected here.
 
 ## Decision 2: the DTO reader is reused, and columns convert themselves
 
 **Reused:** the generated reader of `AliasToBean<T>()`, its rules for constructors and members
-(ADR-0015), its column-map cache, its NULL errors and TORP0048 to TORP0055. The SQL names each column
-with its alias, so the reader matches names exactly as it does for native SQL.
+(ADR-0015), its name matching, its NULL errors and TORP0048 to TORP0055.
 
 **Changed:**
 
 - Each generated column gets a second delegate beside its binder: `read(reader, ordinal)`. It is the
   non-NULL expression that entity hydration uses (`ColumnReadExpression.ValueOf`,
-  `src/Torpor.Generators/Mapping/Emission/ColumnReadExpression.cs:77`).
-- A criteria projection hands the reader those delegates, indexed by select position. A member with a
-  delegate uses it. A member without one (native SQL) reads by type, as today.
-- The delegates are **not** put in the column-map cache. Its key is the command text, and two
-  mappings of one table could render the same text with other converters.
-- A member's type must be the column's type, or its nullable form. An `int` column does not fill a
-  `long` member. Names and types are checked before any I/O.
+  `src/Torpor.Generators/Mapping/Emission/ColumnReadExpression.cs:77`), so `<Stem>Columns` also needs
+  the `FromProvider` helper that persistence classes have. `Column.Generated` and
+  `TextColumn.Generated` take the member name and the delegate.
+- `SetResultTransformer` builds the `ProjectionColumnMap` once, from the alias list, with today's
+  resolver. It does not use the column-map cache. That cache is keyed by command text, stops at 64
+  entries (`ColumnMapCache.cs:40`), and criteria make many texts. So names fail before any I/O.
+- The map also carries the column delegates, by select position. `Read` keeps its signature. A
+  generated member read asks the map for a delegate of its own type, and reads by type only without
+  one (native SQL).
+- `Validate` gains the map: `Validate(ValueConversions, ProjectionColumnMap)`. A member with a
+  delegate is checked against it: the column's type, or its nullable form. An `int` column does not
+  fill a `long` member. Only members without a delegate are checked against the registry.
+- **A hand-written `IProjection<T>`** may ignore the delegates, and would then return stored values.
+  So criteria refuse it unless it declares `static virtual bool UsesColumnReaders` as `true` (default
+  `false`; the generator writes `true`). Native SQL accepts it as today.
 
 So a column projects as it hydrates: its converter, its enum storage and its `jsonb` metadata. An enum
 stored two ways in one factory, which `AliasToBean` over SQL refuses, works here.
@@ -131,7 +143,7 @@ class (`IProjection.cs:28`), so it has its own small materializer. Record struct
 unsupported.
 
 Not projectable, because there is no `Column<TEntity, TValue>` for them: a generated `xmin` version, a
-`jsonb` document, and a column that criteria do not allow.
+`jsonb` document (`JsonColumn` is another type), and a column that criteria do not allow.
 
 ## Decision 3: NULL is never put where the type says it cannot be
 
@@ -154,20 +166,17 @@ it must say "filter them with `IsNotNull()`".
 ## Decision 4: the SQL
 
 ```sql
-SELECT t0."number" AS "Number", t0."total_amount" AS "TotalAmount"
-FROM "orders" AS t0
+SELECT "number", "total_amount"
+FROM "orders"
 WHERE "status" = $1 AND "tenant_id" = $2
-ORDER BY t0."number" LIMIT $3
+ORDER BY "number" LIMIT $3
 ```
 
-- A new `ProjectionSelectStatement` holds aliased columns, `distinct`, `where`, order, limit and
-  offset. `SelectStatement` holds only column references (`SelectStatement.cs:32`), and
-  `JoinSelectStatement` requires a join and has no order. `AliasedColumn` exists.
-- **`ORDER BY` must be qualified.** PostgreSQL reads a bare name in `ORDER BY` as an output column
-  first. **Probed:** `SELECT "status" AS "number" ... ORDER BY "number"` sorts by `status`. With
-  `t0."number"` it sorts by `number`.
-- With `Distinct`, PostgreSQL requires each `ORDER BY` expression in the select list. Torpor checks it
-  at the terminal, before any I/O.
+- **No SQL aliases.** Torpor built the select list, so it knows each column's position. The statement
+  is today's `SelectStatement` with fewer columns.
+- `Distinct` wraps it in a new node, `DistinctSelectStatement`, as `LockingSelectStatement` wraps a
+  select today. PostgreSQL then requires each `ORDER BY` expression in the select list (**probed**).
+  Torpor checks it at the terminal, before any I/O.
 - `Count` ignores order and paging, as today. Without `Distinct` it runs today's `COUNT(*)`. With it,
   a second new node: `SELECT COUNT(*) FROM (SELECT DISTINCT ...) AS d`. `COUNT(DISTINCT c)` would be
   wrong: **probed**, it gave 3 where the list has 4 rows, one of them NULL.
@@ -189,8 +198,10 @@ ORDER BY t0."number" LIMIT $3
   A terminal flushes first exactly as an entity query does (ADR-0011, Decision 4). So with
   `FlushMode.Commit` or `Manual`, unflushed changes are not seen. `SetReadOnly` has no effect.
 - **`Fetch`** before `SetProjection` throws: there is no entity to fill.
-- **Stateless sessions** have the same members and the same SQL. There is nothing extra to build but
-  the second implementation of `ICriteria<TEntity>` (`StatelessCriteria.cs:20`).
+- **Implementations.** `ICriteria<TEntity>` has three. `LockedCriteria.SetProjection` throws.
+  `SessionCriteria` and `StatelessCriteria` (which throws too when it holds a lock) hand over to
+  **one** projected implementation over `CriteriaCommandBuilder`, which already takes an
+  `IQueryOrigin`.
 
 ## Decision 6: `select` in `[Query]`
 
@@ -207,7 +218,7 @@ public partial ValueTask<IList<OrderSummary>> Summaries();
   path, `new T(...)`, and `new T { Member = path }`. `T` is the return type's row, by name: the text
   has no semantic model. Anonymous types, nested `new` and calls stay refused.
 - Constructor arguments go by position to the constructor that ADR-0015 would choose. The generator
-  aliases each column with the member's name and writes its own reader, as for `[Sql]`.
+  gives each column the member's name as its alias and writes its own reader, as for `[Sql]`.
 - The generated body is the criteria calls of Decision 1. No new runtime path.
 - **The `select` clause decides first.** With `select o`, `long` and `bool` still mean count and
   exists. With `select o.Sequence`, a `long` return is that value.
@@ -236,9 +247,9 @@ Joins need, beyond this ADR:
    (`JoinSelectStatement.cs:35`).
 5. Columns of an outer-joined row typed as nullable.
 
-This ADR helps with (2) by qualifying the select list and `ORDER BY`. A join ADR can add joins to
-`ProjectionSelectStatement`. **It waits for #94**, whose slices still change association descriptors
-and loading (pull request #179), so that a many-to-many edge is joined like any other.
+This ADR adds no alias to the SQL, so it solves none of these. **The join ADR waits for #94**, whose
+slices still change association descriptors and loading (pull request #179), so that a many-to-many
+edge is joined like any other.
 
 ## Decision 8: aggregates, later
 
@@ -248,8 +259,9 @@ and loading (pull request #179), so that a many-to-many edge is joined like any 
 - Grouping needs rules for which columns may be selected, and `HAVING`.
 - `[Query]` reserves `group` (ADR-0023, Decision 11), and `[Sql]` covers it.
 
-`Count` is already a terminal, and `Distinct` with `Count` covers NHibernate's `CountDistinct` of one
-column. `Projections.Property` and `ProjectionList` leave room for `Projections.Sum` without a change.
+`Count` is already a terminal. `Distinct` with `Count` replaces NHibernate's `CountDistinct` of one
+column, but counts NULL as one value: add `IsNotNull()` to get NHibernate's number.
+`Projections.Property` and `ProjectionList` leave room for `Projections.Sum`.
 
 ## Decision 9: allocation targets
 
@@ -267,8 +279,8 @@ The difference is about 1 KB per query, with its session, and nearly nothing per
 Targets, pinned in `Torpor.Allocations.Tests` in Release:
 
 - **Per row:** as the hand-written reader, the result object and its values. No boxing, no array.
-- **Per query:** no more than the same `[Sql]` DTO query plus the criteria objects. Their size is
-  **not measured**; slice 3 records it and pins it.
+- **Per query:** the same `[Sql]` DTO query plus the criteria objects and the column map. Their size
+  is **not measured**; slices 3 and 4 record it and pin it.
 - Entity queries allocate what they allocate today.
 
 ## Deviations from NHibernate
@@ -283,6 +295,7 @@ Targets, pinned in `Torpor.Allocations.Tests` in Release:
 | NULL of a single column | `null` in the list | Needs `.OrNull()` | Nullable reference types |
 | Component | Whole component projectable (from general knowledge) | One column at a time | Flat reader |
 | Row count | `Projections.RowCount()` | `Count()` | ADR-0011 |
+| Distinct count | `CountDistinct`, skips NULL | `Distinct` then `Count()`, counts it | It equals the length of the list |
 
 EF Core also tracks nothing when a result holds no entity
 ([docs](https://learn.microsoft.com/en-us/ef/core/querying/tracking)). Its idea of `select new` is
@@ -296,17 +309,18 @@ what `[Query]` takes.
 - **A generic `SetProjection` with a tuple**, `ProjectionList<(OrderNumber, string?)>`. No build step,
   but tuples reach public signatures, and it needs one overload per arity.
 - **Expression lambdas** (`o => new { o.Number }`). Excluded by ADR-0038.
-- **Columns without aliases, matched by position.** It saves a few bytes of SQL and needs a second
-  reader.
+- **SQL aliases, matched by the header as in native SQL.** A bare name in `ORDER BY` means the output
+  column first (**probed**: an alias hid a table column and changed the order). It would need qualified
+  order nodes, a PostgreSQL limit on alias length, and the text-keyed cache.
 
 ## Slices
 
 | # | Work | Exit test |
 |---|---|---|
-| 1 | `feat(mapping)!`: generated columns carry their name and reader | For a value object, an enum stored as text, a `string` to `string` converter, a `DateTimeOffset?` and a subtype column, the reader returns what hydration returns |
-| 2 | `feat(sql)!`: the two nodes and their dialect members | SQL text for alias, `distinct`, qualified order and paging; a PostgreSQL row order where an alias hides a column |
+| 1 | `feat(mapping)!`: generated columns carry their member name and reader | For a value object, an enum stored as text, a `string` to `string` converter, a `DateTimeOffset?` and a subtype column, the reader returns what hydration returns |
+| 2 | `feat(sql)!`: the two nodes and their dialect members | SQL text for `distinct` with order and paging, and for the distinct count, run on PostgreSQL |
 | 3 | `feat(queries)`: `Property`, `OrNull`, `Distinct`, terminals, both session kinds | PostgreSQL scenarios for tenant, subtype filter, paging, distinct count, NULL, locks refused; a Native AOT scenario with a value object and an enum; allocation pins |
-| 4 | `feat(queries)!`: `ProjectionList`, `SetResultTransformer`, the reader change | The `string` converter projects the converted value; a wrong name or type fails before I/O; `[Sql]` DTO tests unchanged; allocation pins |
+| 4 | `feat(queries)!`: `ProjectionList`, `SetResultTransformer`, the `IProjection` change | The `string` converter projects the converted value; an enum stored two ways projects; a wrong name or type, and a hand-written projection, fail before I/O; `[Sql]` DTO tests unchanged; Native AOT scenario; allocation pins |
 | 5 | `feat(contexts)`: `select` in `[Query]` | Each form renders the SQL of its hand-written criteria; TORP0290 to TORP0292; incremental caching unchanged |
 
 **Work in progress it meets**
@@ -324,11 +338,12 @@ what `[Query]` takes.
 - Every row of the tables in Decisions 3 and 6 has a test.
 - Both session kinds, sync and async, `List`, `UniqueResult` (none, one, two) and `Count`.
 - **Mutations.** Drop the tenant predicate from the projected select: the isolation test fails. Read a
-  DTO member by type again: the converter test fails. Unqualify `ORDER BY`: the alias order test
-  fails. Count with `COUNT(DISTINCT c)`: the NULL count test fails.
+  DTO member by type again: the converter test fails. Accept a hand-written projection: its refusal
+  test fails. Count with `COUNT(DISTINCT c)`: the NULL count test fails.
 - Native AOT: publish and run slices 3 and 4. A generic method reached through a generic virtual call
   has crashed there before when it called a static abstract member (learning of 2026-12-22).
-  `SetProjection<TRow>` is such a method, so its body must not do that.
+  `SetProjection<TRow>` and `SetResultTransformer<TResult>` are such methods: their bodies must not do
+  that, and slice 4 probes its shape first.
 
 ## Probes
 
@@ -338,9 +353,9 @@ The code was throwaway and is not in the repository.
 |---|---|
 | Entity read, `AliasToBean` DTO and scalar list over a `string` to `string` converter | `abc`, `cba`, `cba` |
 | Allocation, Decision 9 | As the table |
-| PostgreSQL 18: alias in `ORDER BY`, `DISTINCT` with order and `FOR UPDATE`, counts over NULL | As Decisions 4 and 5 |
+| PostgreSQL 18: alias in `ORDER BY`, `DISTINCT` with order and `FOR UPDATE`, counts over NULL | As Decisions 4 and 5 and the alternatives say |
 | Stand-ins for `Projections.Property`, `OrNull` and `SetProjection<TRow>`, published with Native AOT (linux-arm64) | Ran, no warning |
 
 **Not verified:** the whole design end to end; the column reader delegates and
-`SetResultTransformer` under Native AOT; the allocation of a criteria projection; the NHibernate
-component row; how NHibernate treats a fetch or a lock with a projection.
+`SetResultTransformer` under Native AOT; a map built from aliases; the allocation of a criteria
+projection; the NHibernate component row; how NHibernate treats a fetch or a lock with a projection.
