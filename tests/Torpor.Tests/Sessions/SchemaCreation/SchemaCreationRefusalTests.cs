@@ -256,49 +256,6 @@ public sealed class SchemaCreationRefusalTests
     }
 
     [Test]
-    public async Task AClassHierarchy()
-    {
-        var message = Refusal(catalog =>
-        {
-            catalog.Add<PaymentPersistence, Payment, Guid, PaymentSnapshot>();
-
-            catalog.AddSubclass<Payment, CardPayment>(
-                DiscriminatorFilter.Of("card", "credit_card")
-            );
-        });
-
-        await Assert
-            .That(message)
-            .Contains(
-                $"- Entity '{Name<Payment>()}' is the root of a class hierarchy, which the script does not support yet."
-            );
-    }
-
-    [Test]
-    public async Task TwoHierarchiesInOneTableAreBothListedWhateverTheirOrder()
-    {
-        var table = new ExpectedTable(TableName.From("events"), "Second");
-
-        table.StoreHierarchy("Second");
-        table.StoreHierarchy("First");
-
-        var message = Assert.Throws<InvalidOperationException>(() =>
-            SchemaRefusals.ThrowIfAny(
-                PostgreSqlDialect.Instance,
-                [table],
-                new EnumDdlPlan(PostgreSqlDialect.Instance),
-                []
-            )
-        );
-
-        await Assert
-            .That(message!.Message)
-            .Contains(
-                "(2 problems):\n- Entity 'First' is the root of a class hierarchy, which the script does not support yet.\n- Entity 'Second' is"
-            );
-    }
-
-    [Test]
     public async Task AnOwnerKeyColumnThatAnotherEntityOfTheTableMapsWithAnotherType()
     {
         Declare<Shelf>(

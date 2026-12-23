@@ -428,10 +428,23 @@ if (args is ["schema"])
      - `ISchemaDdlDialect` was validated with PostgreSQL only. A second dialect needs the 63-byte
        rule moved out of `ScriptedNames`, `DefaultTypeOf` may need to know whether a column is part
        of a key, and SQLite has no `ALTER TABLE ... ADD CONSTRAINT`.
-   - Test 1's "all scenario mappings" leaves out the class hierarchies, and one more scenario shows
-     that the whole registry is refused for them alone. Under Native AOT the tests run in CI only.
+   - Test 1's "all scenario mappings" left out the class hierarchies until slice 3. Under Native AOT
+     the tests run in CI only.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
    reference, and a key-owning collection on a subtype, whose key column must be nullable.
+   *As built, hierarchies only (join tables wait for #94):*
+   - A hierarchy is the one table of its root: the columns up to the discriminator keep their
+     nullability, the discriminator is `NOT NULL`, those after it are nullable, and it holds the
+     foreign keys, indexes and element tables of every type's associations.
+   - A reference to a subtype is a foreign key to the hierarchy's primary key. PostgreSQL does not
+     check the discriminator of the referenced row.
+   - The column a key-owning collection adds for a child that is a subtype is nullable. A collection
+     that a subtype declares adds a `NOT NULL` column to a flat child, as any owner does.
+   - No `CHECK` ties the discriminator to the columns of its type (ADR-0034, §4).
+   - The table assembly moved from `CompiledCatalog` to `Torpor.Sessions.Schema.MappedTables`, and
+     the refusals are split by what they judge.
+   - Round trip: all mappings of `Torpor.Npgsql.Scenarios`, hierarchies included, script and
+     validate. A scenario pins the columns and keys of a generated hierarchy, and saves and reads it.
 4. **Guide.** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column
    of the table in Context), the `23502` and `23503` cases, and recipes for Flyway, DbUp and Atlas.
    `docs/specification.md:409` and ADR-0029 are updated. *Exit:* each recipe we print was run once.

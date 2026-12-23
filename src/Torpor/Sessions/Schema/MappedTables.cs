@@ -39,12 +39,6 @@ internal sealed class MappedTables
     private void AddColumns(EntityModel model)
     {
         var table = TableOf(model);
-
-        if (model.Shape.DiscriminatorOrdinal >= 0)
-        {
-            table.StoreHierarchy(model.EntityName);
-        }
-
         var definitions = model.ColumnDefinitions;
 
         for (var ordinal = 0; ordinal < model.Shape.ColumnCount; ordinal++)
@@ -77,7 +71,8 @@ internal sealed class MappedTables
     /// <summary>
     /// The owner key holds the owner's key: its columns pair with the owner's key columns by
     /// position (ADR-0026). A column the child maps itself (a shared key leaf) is expected already,
-    /// with the child's own definition, so <see cref="ExpectedTable.Add"/> keeps it.
+    /// with the child's own definition, so <see cref="ExpectedTable.Add"/> keeps it. Of a child that
+    /// is a subtype, the column is nullable: the other rows of its table leave it out.
     /// </summary>
     private void AddOwnerKey(EntityModel owner, EntityModel child, OneToManyEdge edge)
     {
@@ -111,7 +106,7 @@ internal sealed class MappedTables
                     owner.EntityName,
                     new ExpectedColumn(
                         column,
-                        key?.For(column, isNullable: false),
+                        key?.For(column, isNullable: child is SubclassModel),
                         ComparesNullability: false,
                         OnlyWriter: onlyWriter
                     ),

@@ -28,13 +28,6 @@ internal sealed class SchemaRefusals
 
     private void CheckTable(ExpectedTable table)
     {
-        foreach (var root in table.HierarchyRoots)
-        {
-            _problems.Add(
-                $"Entity '{root}' is the root of a class hierarchy, which the script does not support yet."
-            );
-        }
-
         CheckNames(table);
         CheckColumns(table);
         _agreement.Check(table);
