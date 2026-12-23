@@ -11,10 +11,12 @@ namespace Torpor.Generators.Mapping.Emission;
 internal sealed class AssociationBodyWriter(
     CodeWriter code,
     IReadOnlyList<ICollectionWriter> collections,
-    IReadOnlyList<ElementCollectionMemberWriter> elementCollections
+    IReadOnlyList<ElementCollectionMemberWriter> elementCollections,
+    IReadOnlyList<ICollectionWriter> manyToMany
 )
 {
-    private bool HasCollections => collections.Count > 0 || elementCollections.Count > 0;
+    private bool HasCollections =>
+        collections.Count > 0 || elementCollections.Count > 0 || manyToMany.Count > 0;
 
     public void WriteLoaderAttachment()
     {
@@ -32,6 +34,11 @@ internal sealed class AssociationBodyWriter(
         foreach (var element in elementCollections)
         {
             element.WriteCascade(code);
+        }
+
+        foreach (var join in manyToMany)
+        {
+            join.WriteCascade(code);
         }
     }
 
@@ -52,6 +59,11 @@ internal sealed class AssociationBodyWriter(
             element.WriteLoaderLookup(code);
         }
 
+        foreach (var join in manyToMany)
+        {
+            join.WriteLoaderLookup(code);
+        }
+
         foreach (var collection in collections)
         {
             collection.WriteAdoptionCheck(code);
@@ -60,6 +72,11 @@ internal sealed class AssociationBodyWriter(
         foreach (var element in elementCollections)
         {
             element.WriteAdoptionCheck(code);
+        }
+
+        foreach (var join in manyToMany)
+        {
+            join.WriteAdoptionCheck(code);
         }
 
         if (HasCollections)
@@ -83,6 +100,11 @@ internal sealed class AssociationBodyWriter(
         foreach (var element in elementCollections)
         {
             element.WriteLoaderAttachment(code);
+        }
+
+        foreach (var join in manyToMany)
+        {
+            join.WriteLoaderAttachment(code);
         }
     }
 }

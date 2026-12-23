@@ -57,6 +57,97 @@ public sealed class MappedFieldSuppressorTests
     }
 
     [Test]
+    public async Task AManyToManyFieldIsAMappedField()
+    {
+        const string domain = """
+            public sealed class Ledger
+            {
+                private int _id;
+                private System.Collections.Generic.IList<Entry> _entries;
+                private int _unmapped;
+                public int Id => _id;
+                public int Count => _entries.Count;
+                public int Unmapped => _unmapped;
+            }
+            public sealed class Entry
+            {
+                private int _id;
+                public int Id => _id;
+            }
+            """;
+
+        const string mapping = """
+            public sealed class LedgerMapping : Torpor.Mapping.ClassMapping<Ledger>
+            {
+                public LedgerMapping()
+                {
+                    Table("ledgers");
+                    Id<int>("_id");
+                    ManyToMany<Entry>("_entries").Table("links").Key("ledger_id").ManyToMany("entry_id");
+                }
+            }
+            public sealed class EntryMapping : Torpor.Mapping.ClassMapping<Entry>
+            {
+                public EntryMapping()
+                {
+                    Table("entries");
+                    Id<int>("_id");
+                }
+            }
+            """;
+
+        var diagnostics = await Analyze(domain, mapping);
+
+        await Assert.That(On(diagnostics, "CS0649", "_entries").IsSuppressed).IsTrue();
+        await Assert.That(On(diagnostics, "CS0649", "_unmapped").IsSuppressed).IsFalse();
+    }
+
+    [Test]
+    public async Task AMappingRefusedForItsHierarchyHasNoMappedFields()
+    {
+        const string domain = """
+            public class Payment
+            {
+                private int _id;
+                private System.Collections.Generic.IList<Tag> _tags;
+                public int Id => _id;
+                public int Count => _tags.Count;
+            }
+            public sealed class Tag
+            {
+                private int _id;
+                public int Id => _id;
+            }
+            """;
+
+        const string mapping = """
+            public sealed class PaymentMapping : Torpor.Mapping.ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<int>("_id");
+                    Discriminator<string>("kind");
+                    DiscriminatorValue("payment");
+                    ManyToMany<Tag>("_tags").Table("links").Key("payment_id").ManyToMany("tag_id");
+                }
+            }
+            public sealed class TagMapping : Torpor.Mapping.ClassMapping<Tag>
+            {
+                public TagMapping()
+                {
+                    Table("tags");
+                    Id<int>("_id");
+                }
+            }
+            """;
+
+        var diagnostics = await Analyze(domain, mapping);
+
+        await Assert.That(On(diagnostics, "CS0649", "_tags").IsSuppressed).IsFalse();
+    }
+
+    [Test]
     public async Task UnusedMappedFieldIsSuppressed()
     {
         var diagnostics = await Analyze(
