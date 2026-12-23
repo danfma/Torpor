@@ -7,7 +7,8 @@ namespace Torpor.Generators.Contexts;
 /// compared with a column's value type; <see cref="TypeIdentity"/> is the CLR type, which is what
 /// two members of one name are told apart by; <see cref="TypeDisplay"/> is how messages name it.
 /// <see cref="Element"/> is what an array or a collection holds, and <see cref="Fetched"/> the
-/// entity of an <c>Association&lt;TEntity&gt;</c>, which a query fetches.
+/// entity of an <c>Association&lt;TEntity&gt;</c>, which a query fetches. <see cref="IsPage"/> says
+/// it is a <c>Page</c>, nullable or not, which a query applies.
 /// </summary>
 internal sealed record QueryParameter(
     string Name,
@@ -19,9 +20,10 @@ internal sealed record QueryParameter(
     bool IsNullable,
     SourceAnchor Span,
     QueryElement? Element = null,
-    MappedEntityName? Fetched = null
+    MappedEntityName? Fetched = null,
+    bool IsPage = false
 )
 {
     /// <summary>Whether the parameter controls the query and is not a value it compares.</summary>
-    public bool IsControl => IsCancellationToken || Fetched is not null;
+    public bool IsControl => IsCancellationToken || Fetched is not null || IsPage;
 }

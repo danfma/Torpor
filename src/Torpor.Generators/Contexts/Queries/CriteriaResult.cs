@@ -6,14 +6,15 @@ namespace Torpor.Generators.Contexts.Queries;
 
 /// <summary>
 /// What composes a query over criteria: the criterion of each <c>Where</c>, the key of each
-/// <c>OrderBy</c>, the association parameters to fetch and the parameters refused as null before
-/// any of it is built.
+/// <c>OrderBy</c>, the association parameters to fetch, the parameters refused as null before
+/// any of it is built and the <c>Page</c> parameter, if there is one.
 /// </summary>
 internal sealed record CriteriaClauses(
     IEnumerable<string> Filters,
     IEnumerable<string> Orderings,
     IEnumerable<string> Fetches,
-    IReadOnlyList<string> Guarded
+    IReadOnlyList<string> Guarded,
+    string? Page
 );
 
 /// <summary>
@@ -36,7 +37,8 @@ internal static class CriteriaResult
             $"this.{target.SessionField}.Query<{target.Entity.Type}>()"
             + string.Concat(clauses.Filters.Select(filter => $".Where({filter})"))
             + string.Concat(clauses.Orderings.Select(ordering => $".OrderBy({ordering})"))
-            + string.Concat(clauses.Fetches.Select(fetch => $".Fetch(@{fetch})"));
+            + string.Concat(clauses.Fetches.Select(fetch => $".Fetch(@{fetch})"))
+            + (clauses.Page is { } page ? $".Skip(@{page}.Skip).Take(@{page}.Take)" : "");
 
         var isAwaited = shape is ReturnShape.Single or ReturnShape.Exists;
 

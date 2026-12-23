@@ -23,7 +23,11 @@ internal sealed class QueryBinder(
         var binding = new QueryBinding(map);
         binding.Refuse(_declaration.RefusalOf(method));
 
-        foreach (var refusal in FetchRules.RefusalsOf(method, entity))
+        var controls = FetchRules
+            .RefusalsOf(method, entity)
+            .Concat(PageRules.RefusalsOf(method, entity));
+
+        foreach (var refusal in controls)
         {
             binding.Refuse(refusal);
         }
@@ -83,7 +87,13 @@ internal sealed class QueryBinder(
 
         return new CriteriaQuery(
             method.Return.Shape,
-            new CriteriaClauses(filters, orderings, FetchRules.Of(method), binding.Guarded)
+            new CriteriaClauses(
+                filters,
+                orderings,
+                FetchRules.Of(method),
+                binding.Guarded,
+                PageRules.Of(method)
+            )
         );
     }
 

@@ -63,6 +63,8 @@ internal sealed class SqlQueryBinder
                 )
         );
 
+        refusals.AddRange(PageRules.SqlRefusalsOf(method));
+
         var result = ResultOf(method, source, refusals, warnings);
 
         if (result is not null && RefreshRefusalOf(method, source.Refresh, result) is { } refresh)

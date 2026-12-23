@@ -75,7 +75,9 @@ internal static class QueryMethodReader
             parameter.Type.NullableAnnotation == NullableAnnotation.Annotated,
             SourceAnchor.Of(syntax),
             ElementOf(parameter.Type),
-            FetchedBy(parameter.Type)
+            FetchedBy(parameter.Type),
+            TypeDisplay.Qualified(Unwrapped(parameter.Type).Row.WithNullableAnnotation(default))
+                == ContextNames.Page
         );
     }
 
