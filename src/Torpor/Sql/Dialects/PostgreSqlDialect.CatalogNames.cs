@@ -52,6 +52,9 @@ public sealed partial class PostgreSqlDialect
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
-        return name.StartsWith(ReservedPrefix, StringComparison.Ordinal);
+        // information_schema exists in every database, so CREATE SCHEMA IF NOT EXISTS would pass
+        // and the tables would land among the standard's views.
+        return name.StartsWith(ReservedPrefix, StringComparison.Ordinal)
+            || string.Equals(name, "information_schema", StringComparison.Ordinal);
     }
 }

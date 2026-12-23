@@ -146,7 +146,7 @@ internal sealed class SchemaRefusals
         // Mapped declarations come first, so a column an entity maps is the one the others meet.
         var first = new Dictionary<string, DeclaredColumn>(StringComparer.Ordinal);
 
-        foreach (var declared in ScriptedColumns.InOrder(table))
+        foreach (var declared in ScriptedColumns.Created(table))
         {
             if (declared.Origin == ColumnOrigin.Mapped)
             {

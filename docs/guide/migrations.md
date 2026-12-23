@@ -86,8 +86,8 @@ if (args is ["schema"])
   collection yet.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
   like a built-in type (`date`, `circle`, `money`), or a type or table whose name starts with `pg_`.
-  Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_` is
-  refused too.
+  Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_`, or is
+  `information_schema`, is refused too.
 - Two entities that share a table and do not map the same columns still get one table. A required
   column that only one of them maps is `NOT NULL`, so an insert through the other fails with `23502`
   until you give the column a default. Validation does not report it

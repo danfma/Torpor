@@ -601,6 +601,18 @@ public sealed class SchemaCreationRefusalTests
     }
 
     [Test]
+    public async Task TheSchemaOfTheStandardViewsIsReservedToo()
+    {
+        Declare<Viewed>("views", [Column<Guid>("id")], schema: "information_schema");
+
+        await Assert
+            .That(Refusal(Register<Viewed>))
+            .IsEqualTo(
+                $"{One}Schema 'information_schema' has a name that the database keeps for itself: name another."
+            );
+    }
+
+    [Test]
     public async Task ATableThatNamesItsSchemaOrHasTheNameOfACatalogTypeIsScripted()
     {
         Declare<Qualified>("pg_class", [Column<Guid>("id")], schema: "public");
@@ -752,6 +764,8 @@ public sealed class SchemaCreationRefusalTests
     private sealed class Catalogued;
 
     private sealed class Reserved;
+
+    private sealed class Viewed;
 
     private sealed class Qualified;
 

@@ -108,6 +108,21 @@ public sealed class SchemaCreationScriptTests
     }
 
     [Test]
+    public async Task AGeneratedVersionOfASharedTableIsNotComparedBetweenItsEntities()
+    {
+        Declare<Seal>("seals", [Column<Guid>("id"), Column<uint>("xmin")]);
+        Declared<Seal>.Version = "xmin";
+        Declared<Seal>.VersionGenerated = true;
+        Declare<Wax>("seals", [Column<Guid>("id"), Column<uint>("xmin", nullable: true)]);
+        Declared<Wax>.Version = "xmin";
+        Declared<Wax>.VersionGenerated = true;
+
+        var script = Script(Register<Seal>, Register<Wax>).ToString();
+
+        await Assert.That(script).DoesNotContain("xmin");
+    }
+
+    [Test]
     public async Task EveryStatementEndsWithASemicolonAndALineFeed()
     {
         Declare<Pen>("pens", [Column<Guid>("id")], schema: "desk");
@@ -315,6 +330,10 @@ public sealed class SchemaCreationScriptTests
     }
 
     private sealed class Ledger;
+
+    private sealed class Seal;
+
+    private sealed class Wax;
 
     private sealed class Stamp;
 

@@ -410,8 +410,8 @@ Torpor runs no DDL; it writes a create script for an empty schema as text
 no `ALTER` of an existing table: the application's migration tool runs the script and the later
 changes a person writes ([guide](guide/migrations.md#using-a-migration-tool)). A mapping that
 disagrees with the database would otherwise fail only at the first statement that touches the
-difference. `factory.ValidateSchemaAsync()` compares the whole catalog with the database at once, NHibernate's `hbm2ddl validate`
-([ADR-0029](adr/0029-schema-validation.md)):
+difference. `factory.ValidateSchemaAsync()` compares the whole catalog with the database at once,
+NHibernate's `hbm2ddl validate` ([ADR-0029](adr/0029-schema-validation.md)):
 
 ```csharp
 await factory.ValidateSchemaAsync();          // throws SchemaValidationException listing every mismatch

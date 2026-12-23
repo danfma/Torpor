@@ -37,15 +37,26 @@ public sealed class FlatScenarioMappingsTests
             )
             .Throws<InvalidOperationException>();
 
-        // Neither is in the list: the script scenarios have mappings of their own, and the flat
-        // entities of the generated hierarchy fixtures belong to hierarchies the script refuses.
-        var leftOut = new[] { $"{typeof(Specimen).Namespace}.", $"{typeof(Campaign).Namespace}." };
+        // Neither is in the list: the script scenarios have mappings of their own, and these flat
+        // entities belong to the generated hierarchy fixtures, which the script refuses. They are
+        // named one by one, so a new flat entity beside them is reported.
+        var scriptScenarios = $"{typeof(Specimen).Namespace}.";
+
+        var hierarchyFixtures = new[]
+        {
+            typeof(Attachment),
+            typeof(CampaignNote),
+            typeof(EmailRecipient),
+            typeof(Scenarios.Inheritance.Mapped.Folder),
+            typeof(Planner),
+            typeof(Reminder),
+            typeof(SmsRecipient),
+        }.Select(type => type.FullName!);
 
         var missing = EntityNames(registry)
             .Except(EntityNames(flat))
-            .Where(name =>
-                !leftOut.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal))
-            )
+            .Except(hierarchyFixtures)
+            .Where(name => !name.StartsWith(scriptScenarios, StringComparison.Ordinal))
             .Where(name =>
                 !refusal!.Message.Contains($"'{name}' is the root", StringComparison.Ordinal)
             )
