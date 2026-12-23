@@ -118,6 +118,35 @@ public sealed class M2mStop
     public string Name => _name;
 }
 
+public readonly record struct M2mShelfKey(int Branch, int Number);
+
+public readonly record struct M2mBookKey(int Branch, int Isbn);
+
+/// <summary>Both keys start with the branch, which the join table holds once.</summary>
+public sealed class M2mShelf
+{
+    private readonly M2mShelfKey _id;
+    private IList<M2mBook> _books = [];
+
+    private M2mShelf() { }
+
+    public M2mShelfKey Id => _id;
+
+    public IList<M2mBook> Books => _books;
+}
+
+public sealed class M2mBook
+{
+    private readonly M2mBookKey _id;
+    private string _title = "";
+
+    private M2mBook() { }
+
+    public M2mBookKey Id => _id;
+
+    public string Title => _title;
+}
+
 internal sealed class M2mCourseMapping : ClassMapping<M2mCourse>
 {
     public M2mCourseMapping()
@@ -221,5 +250,41 @@ internal sealed class M2mStopMapping : ClassMapping<M2mStop>
         });
 
         Field<string>("_name").Column("name");
+    }
+}
+
+internal sealed class M2mShelfMapping : ClassMapping<M2mShelf>
+{
+    public M2mShelfMapping()
+    {
+        Table("m2m_shelves");
+
+        ComponentAsId<M2mShelfKey>("_id", key =>
+        {
+            key.Property(k => k.Branch).Column("branch");
+            key.Property(k => k.Number).Column("number");
+        });
+
+        ManyToMany<M2mBook>("_books")
+            .Table("m2m_shelf_books")
+            .Key("branch", "shelf")
+            .ManyToMany("branch", "isbn")
+            .BatchSize(10);
+    }
+}
+
+internal sealed class M2mBookMapping : ClassMapping<M2mBook>
+{
+    public M2mBookMapping()
+    {
+        Table("m2m_books");
+
+        ComponentAsId<M2mBookKey>("_id", key =>
+        {
+            key.Property(k => k.Branch).Column("branch");
+            key.Property(k => k.Isbn).Column("isbn");
+        });
+
+        Field<string>("_title").Column("title");
     }
 }

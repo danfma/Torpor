@@ -77,6 +77,23 @@ public abstract class ManyToManyScenarios(ScenarioDatabase database)
             code integer NOT NULL,
             PRIMARY KEY (region, number, zone, code)
         );
+        CREATE TABLE IF NOT EXISTS m2m_shelves (
+            branch integer NOT NULL,
+            number integer NOT NULL,
+            PRIMARY KEY (branch, number)
+        );
+        CREATE TABLE IF NOT EXISTS m2m_books (
+            branch integer NOT NULL,
+            isbn integer NOT NULL,
+            title text NOT NULL,
+            PRIMARY KEY (branch, isbn)
+        );
+        CREATE TABLE IF NOT EXISTS m2m_shelf_books (
+            branch integer NOT NULL,
+            shelf integer NOT NULL,
+            isbn integer NOT NULL,
+            PRIMARY KEY (branch, shelf, isbn)
+        );
         """;
 
     [Test]
@@ -408,6 +425,58 @@ public abstract class ManyToManyScenarios(ScenarioDatabase database)
         }
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AColumnBothKeysShareJoinsEachOwnerToItsOwnTargets(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var (north, south) = (
+            Random.Shared.Next(1, 1_000_000),
+            Random.Shared.Next(1_000_001, 2_000_000)
+        );
+
+        // The same shelf number and the same book number in two branches.
+        await ExecuteAsync(
+            $"""
+            INSERT INTO m2m_shelves VALUES ({north}, 1), ({south}, 1);
+            INSERT INTO m2m_books VALUES ({north}, 9, 'north'), ({south}, 9, 'south');
+            INSERT INTO m2m_shelf_books VALUES ({north}, 1, 9), ({south}, 1, 9);
+            """
+        );
+
+        await using var source = OpenSource();
+        await using var session = CreateFactory(source.DataSource).OpenSession();
+
+        var one = (await session.Get<M2mShelf, M2mShelfKey>(api, new M2mShelfKey(north, 1)))!;
+
+        var two = (await session.Get<M2mShelf, M2mShelfKey>(api, new M2mShelfKey(south, 1)))!;
+
+        await session.Initialize(api, one.Books);
+
+        await Assert.That(one.Books.Single().Title).IsEqualTo("north");
+        await Assert.That(two.Books.Single().Title).IsEqualTo("south");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GetWithTheAssociationLoadsTheCollection(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var (first, _, _, _) = await SeedCoursesAsync();
+
+        await using var source = OpenSource();
+        await using var session = CreateFactory(source.DataSource).OpenSession();
+
+        var course = (await session.Get<M2mCourse, Guid>(api, first, M2mCourseAssociations.Tags))!;
+
+        await Assert.That(LazyCollections.IsInitialized(course.Tags)).IsTrue();
+        await Assert.That(Titles(course.Tags)).IsEqualTo("only,shared");
+    }
+
     private static string Titles(IEnumerable<M2mTag> tags) =>
         string.Join(',', tags.Select(t => t.Title).Order(StringComparer.Ordinal));
 
@@ -427,6 +496,8 @@ public abstract class ManyToManyScenarios(ScenarioDatabase database)
             AddCourses(catalog);
             catalog.Add<M2mRoutePersistence, M2mRoute, M2mRouteKey, M2mRouteSnapshot>();
             catalog.Add<M2mStopPersistence, M2mStop, M2mStopKey, M2mStopSnapshot>();
+            catalog.Add<M2mShelfPersistence, M2mShelf, M2mShelfKey, M2mShelfSnapshot>();
+            catalog.Add<M2mBookPersistence, M2mBook, M2mBookKey, M2mBookSnapshot>();
         });
 
     private static SessionFactory CreateTenantFactory(NpgsqlDataSource dataSource) =>
