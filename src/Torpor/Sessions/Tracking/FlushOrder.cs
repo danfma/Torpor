@@ -148,7 +148,7 @@ internal sealed class FlushOrder
     /// leave some out; <see cref="KindCount"/> and this give them all.
     /// </summary>
     /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
-    /// <returns>The write kind: owner guards first (ADR-0024), then inserts, updates and deletes.</returns>
+    /// <returns>The write kind: owner guards first (ADR-0024), then inserts, updates, the element rows (ADR-0036) and deletes.</returns>
     public static WriteKind KindAt(int step) => Kinds[step];
 
     /// <summary>

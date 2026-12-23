@@ -57,6 +57,7 @@ internal sealed class ParcelMapping : ClassMapping<Parcel>
         Table("cascade_parcels");
         Id<int>("<Id>k__BackingField");
         ManyToOne<Consignment, int>("_consignment");
+
         Bag<string>("_marks")
             .Table("cascade_parcel_marks")
             .Key("parcel_id")
