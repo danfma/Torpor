@@ -435,7 +435,7 @@ column of the table that is `NOT NULL` without a default, so an application with
 `ValidateSchemaOnStart` does not start on such a table. It does not compare its primary key or foreign
 keys. The
 [create script](migrations.md#a-create-script-for-an-empty-schema) writes the table with both, and with an
-index on the target key.
+index on the columns of the foreign key to the target.
 
 The list of an added entity cannot be read in the session that added it: every use throws, as does
 `Get(id, association)` for it, while `Fetch` and `Initialize(owner, association)` load nothing. Load

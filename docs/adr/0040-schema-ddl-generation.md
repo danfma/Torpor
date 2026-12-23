@@ -21,7 +21,9 @@
    migration history, no execution. Slices 1 and 2 can start now; slice 3 waits for ADR-0034 slice 5
    and ADR-0035 slice 4. *Cost:* four small PRs and one optional dialect interface.
 2. **The tenant column comes first in every key and index** of a `TenantId(...)` entity: primary key,
-   foreign keys, collection indexes, and a join table's key. *Cost:* wider indexes, and the script says
+   foreign keys, collection indexes, and a join table's key. A foreign key to a global target leaves it
+   out, and so does the index of that target in a join table (Decision 4, amended). *Cost:* wider
+   indexes, and the script says
    something the mapping does not. Changing a primary key later rebuilds it and every foreign key to it.
 3. **Every mapped foreign key is written, without `ON DELETE`,** with one index per collection key and
    one on a join table's target key. *Cost:* deleting a many-to-many target that still has join rows
@@ -189,7 +191,7 @@ ordinary key column, and nothing is added for it.
 | Foreign key to a tenant-owned target | `(tenant, <key columns>)` references `(tenant, <target key>)` |
 | Foreign key to a global target | `(<key columns>)` references `(<target key>)`; no tenant |
 | Index of a collection key | `[tenant,] <key columns>` of the child or element table |
-| Second index of a join table | `[tenant,] <target key>`, for inverse loads and target deletes |
+| Second index of a join table | The columns of the foreign key to the target: `(tenant, <target key>)` to a tenant-owned target, `(<target key>)` to a global one (amended) |
 
 - **Foreign keys come from** each many-to-one edge (`KeyOnly()` included), each key-owning collection,
   each element table, and both sides of a join table. An inverse collection adds only its index: the
@@ -198,6 +200,14 @@ ordinary key column, and nothing is added for it.
 - **`MATCH SIMPLE`**, PostgreSQL's default, is kept and not written: a null reference beside a non-null
   tenant must pass. There is no `ON DELETE`, because Torpor orders its own deletes and a database
   cascade would remove rows the session still tracks.
+- **The second index of a join table serves inverse loads and target deletes** (amended; decided by
+  the owner on 2026-12-23, built). The delete of a global target looks up the join rows by the target
+  key alone, because that foreign key has no tenant. An index that starts with the tenant column
+  serves that lookup poorly: before PostgreSQL 18 only by reading the whole index, and from 18 by a
+  skip scan whose cost grows with the number of tenants. There is no inverse load to lose: a global target has no inverse side to
+  a tenant-owned owner, so this index serves only the delete. So a join table of a tenant-owned owner and a global target indexes
+  `(<target key>)`. Every other join table keeps `[tenant,] <target key>`. The name of Decision 5
+  follows the columns: `account_tags_tag_id_idx`, not `account_tags_tenant_id_tag_id_idx`.
 - **An index is skipped** when its columns are, in order, the start of the table's primary key.
 - An identical foreign key or index that two edges produce is written once.
 - A many-to-one without a collection gets no index.
@@ -484,7 +494,7 @@ if (args is ["schema"])
      index of Decision 4; the inverse side adds nothing. The refusal of Decision 6 for a
      many-to-many, and its message, are gone.
    - The foreign keys and the index take the names of Decision 5 from all their columns, the tenant
-     included.
+     included when they have it (Decision 4).
    - `GenerateSchemaCreationScript()` still refuses what the other rules refuse, in a join table as
      in any other: a column over 63 bytes, a name two objects share, a type it does not create.
    - A many-to-many with a type of a class hierarchy is still refused when the factory is built
