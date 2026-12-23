@@ -785,6 +785,9 @@ subclass of a table-per-hierarchy mapping (ADR-0034) rejects the whole hierarchy
    BenchmarkDotNet runs for clean-flush overhead (0 B extra on unmodified owners) and replacement vs
    `AsJsonb` `IList<T>`, and update `docs/specification.md`, `docs/guide/`, and diagnostics docs.
    *Gate:* zero trim/AOT warnings, clean-flush pin green, benchmark note committed.
+   A clean flush of flat entities went from 73.5 to 91.3 ns at #159
+   ([benchmark 0023](../benchmarks/0023-table-per-hierarchy.md#flat-tables-before-and-after-the-hierarchy-work));
+   a fix follows.
 
 ## Consequences and Not built
 
