@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -14,8 +15,14 @@ public sealed class TextColumn<TEntity, TValue> : Column<TEntity, TValue>
     where TValue : notnull
 {
     /// <summary>Initializes generated text-provider metadata.</summary>
-    private TextColumn(EntityShape shape, int ordinal, Action<TValue, ParameterSink> bind)
-        : base(shape, ordinal, bind) { }
+    private TextColumn(
+        EntityShape shape,
+        int ordinal,
+        string memberName,
+        Action<TValue, ParameterSink> bind,
+        Func<DbDataReader, int, TValue> read
+    )
+        : base(shape, ordinal, memberName, bind, read) { }
 
     /// <summary>Creates text-provider metadata for generated mappings only.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -27,8 +34,10 @@ public sealed class TextColumn<TEntity, TValue> : Column<TEntity, TValue>
     public static new TextColumn<TEntity, TValue> Generated(
         EntityShape shape,
         int ordinal,
-        Action<TValue, ParameterSink> bind
-    ) => new(shape, ordinal, bind);
+        string memberName,
+        Action<TValue, ParameterSink> bind,
+        Func<DbDataReader, int, TValue> read
+    ) => new(shape, ordinal, memberName, bind, read);
 
     /// <summary>Matches a raw provider pattern, not a converted domain value.</summary>
     public Criterion<TEntity> Like(string pattern)

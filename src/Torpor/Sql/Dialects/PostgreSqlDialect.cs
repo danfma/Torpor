@@ -58,39 +58,50 @@ public sealed partial class PostgreSqlDialect
         ArgumentNullException.ThrowIfNull(writer);
 
         writer.Write("SELECT ");
-        WriteList(statement.Columns, writer);
-        writer.Write(" FROM ");
-        WriteTable(statement.Table, writer);
 
-        if (statement.Where is { } where)
-        {
-            WriteWhere(where, writer);
-        }
+        WriteSelection(
+            new(
+                statement.Table,
+                statement.Columns,
+                statement.Where,
+                statement.OrderBy,
+                statement.Limit,
+                statement.Offset
+            ),
+            writer
+        );
+    }
 
-        var orderBy = statement.OrderBy;
+    /// <inheritdoc />
+    public void Write(DistinctSelectStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
 
-        if (!orderBy.IsEmpty)
-        {
-            writer.Write(" ORDER BY ");
+        writer.Write("SELECT DISTINCT ");
 
-            for (var i = 0; i < orderBy.Length; i++)
-            {
-                WriteSeparator(i, writer);
-                orderBy[i].Accept(writer);
-            }
-        }
+        WriteSelection(
+            new(
+                statement.Table,
+                statement.Columns,
+                statement.Where,
+                statement.OrderBy,
+                statement.Limit,
+                statement.Offset
+            ),
+            writer
+        );
+    }
 
-        if (statement.Limit is { } limit)
-        {
-            writer.Write(" LIMIT ");
-            limit.Accept(writer);
-        }
+    /// <inheritdoc />
+    public void Write(DistinctCountStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
 
-        if (statement.Offset is { } offset)
-        {
-            writer.Write(" OFFSET ");
-            offset.Accept(writer);
-        }
+        writer.Write("SELECT COUNT(*) FROM (");
+        statement.Select.Accept(writer);
+        writer.Write(") AS d");
     }
 
     /// <inheritdoc />
@@ -971,6 +982,44 @@ public sealed partial class PostgreSqlDialect
         writer.Write(')');
     }
 
+    /// <summary>What follows the keywords of a select, the same with and without <c>DISTINCT</c>.</summary>
+    private static void WriteSelection(Selection selection, SqlTextWriter writer)
+    {
+        WriteList(selection.Columns, writer);
+        writer.Write(" FROM ");
+        WriteTable(selection.Table, writer);
+
+        if (selection.Where is { } where)
+        {
+            WriteWhere(where, writer);
+        }
+
+        var orderBy = selection.OrderBy;
+
+        if (!orderBy.IsEmpty)
+        {
+            writer.Write(" ORDER BY ");
+
+            for (var i = 0; i < orderBy.Length; i++)
+            {
+                WriteSeparator(i, writer);
+                orderBy[i].Accept(writer);
+            }
+        }
+
+        if (selection.Limit is { } limit)
+        {
+            writer.Write(" LIMIT ");
+            limit.Accept(writer);
+        }
+
+        if (selection.Offset is { } offset)
+        {
+            writer.Write(" OFFSET ");
+            offset.Accept(writer);
+        }
+    }
+
     /// <summary>The table, each part quoted on its own: <c>"schema"."table"</c>, or <c>"table"</c>.</summary>
     private static void WriteTable(TableName table, SqlTextWriter writer)
     {
@@ -1043,5 +1092,27 @@ public sealed partial class PostgreSqlDialect
         {
             writer.Write(", ");
         }
+    }
+
+    private readonly ref struct Selection(
+        TableName table,
+        ReadOnlySpan<ColumnReference> columns,
+        SqlExpression? where,
+        ReadOnlySpan<SqlOrder> orderBy,
+        ParameterReference? limit,
+        ParameterReference? offset
+    )
+    {
+        public TableName Table { get; } = table;
+
+        public ReadOnlySpan<ColumnReference> Columns { get; } = columns;
+
+        public SqlExpression? Where { get; } = where;
+
+        public ReadOnlySpan<SqlOrder> OrderBy { get; } = orderBy;
+
+        public ParameterReference? Limit { get; } = limit;
+
+        public ParameterReference? Offset { get; } = offset;
     }
 }

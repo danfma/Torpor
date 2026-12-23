@@ -166,7 +166,7 @@ public sealed class PublicSyntaxContractTests
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
                 "AddEnumCheckConstraintStatement, AddForeignKeyStatement, AliasedColumn, AscendingJsonOrder, AscendingOrder, Assignment, ColumnArrayUpdateColumn, ColumnArrayUpdateStatement, ColumnDeclaration, ColumnReference, ColumnType, Conjunction, CountStatement, CreateEnumTypeStatement, CreateIndexStatement, CreateSchemaStatement, CreateTableStatement, "
-                    + "DeleteStatement, DescendingJsonOrder, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
+                    + "DeleteStatement, DescendingJsonOrder, DescendingOrder, Disjunction, DistinctCountStatement, DistinctSelectStatement, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
                     + "IColumnArrayUpdateDialect, IJsonSqlDialect, ISchemaDdlDialect, ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InnerJoinClause, InsertStatement, IsNotNull, IsNull, "
                     + "JoinSelectStatement, JsonContains, JsonHasAllKeys, JsonHasAnyKey, JsonHasKey, JsonPathExtract, JsonScalarType, LessThan, "
                     + "LessThanOrEqual, Like, LockingSelectStatement, NamedColumnType, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, PrimaryKeyDeclaration, QualifiedColumnReference, "
@@ -355,6 +355,24 @@ public sealed class PublicSyntaxContractTests
         yield return "CountStatement.SqlExpression? Where { get; }";
         yield return "CountStatement.TableName Table { get; }";
         yield return "CountStatement.static CountStatement From(TableName, SqlExpression?)";
+
+        foreach (var node in new[] { "DistinctCountStatement", "DistinctSelectStatement" })
+        {
+            yield return $"{node}.override Void Accept(SqlTextWriter)";
+            yield return $"ISqlDialect.abstract Void Write({node}, SqlTextWriter)";
+            yield return $"PostgreSqlDialect.Void Write({node}, SqlTextWriter)";
+        }
+
+        yield return "DistinctCountStatement.DistinctSelectStatement Select { get; }";
+        yield return "DistinctCountStatement.static DistinctCountStatement Of(DistinctSelectStatement)";
+        yield return "DistinctSelectStatement.TableName Table { get; }";
+        yield return "DistinctSelectStatement.ReadOnlySpan<ColumnReference> Columns { get; }";
+        yield return "DistinctSelectStatement.SqlExpression? Where { get; }";
+        yield return "DistinctSelectStatement.ReadOnlySpan<SqlOrder> OrderBy { get; }";
+        yield return "DistinctSelectStatement.ParameterReference? Limit { get; }";
+        yield return "DistinctSelectStatement.ParameterReference? Offset { get; }";
+        yield return "DistinctSelectStatement.static DistinctSelectStatement From(TableName, ReadOnlySpan<ColumnReference>, SqlExpression?)";
+        yield return "DistinctSelectStatement.static DistinctSelectStatement From(TableName, ReadOnlySpan<ColumnReference>, SqlExpression?, ReadOnlySpan<SqlOrder>, ParameterReference?, ParameterReference?)";
         yield return "Disjunction.ReadOnlySpan<SqlExpression> Terms { get; }";
         yield return "Disjunction.static Disjunction Of(ReadOnlySpan<SqlExpression>)";
         yield return "FalsePredicate.static FalsePredicate Create()";

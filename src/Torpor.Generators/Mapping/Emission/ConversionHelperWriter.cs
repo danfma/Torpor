@@ -6,17 +6,21 @@ namespace Torpor.Generators.Mapping.Emission;
 /// <summary>Writes the helpers through which a persistence calls its value converters.</summary>
 internal static class ConversionHelperWriter
 {
-    private const string FromProviderSignature =
-        $"private static TDomain {FromProvider}<TConverter, TDomain, TProvider>(TProvider value)";
-
     private const string ToProviderSignature =
         $"private static TProvider {ToProvider}<TConverter, TDomain, TProvider>(TDomain value)";
 
-    public static void Write(CodeWriter code)
+    /// <summary>
+    /// Writes both helpers, the read one under <paramref name="fromProvider"/> for a class that may
+    /// declare a member of its usual name.
+    /// </summary>
+    public static void Write(CodeWriter code, string fromProvider = FromProvider)
     {
         // Converters may implement their static members explicitly, so they are called through
         // the interface constraint rather than by name.
-        code.Line(FromProviderSignature);
+        code.Line(
+            $"private static TDomain {fromProvider}<TConverter, TDomain, TProvider>(TProvider value)"
+        );
+
         WriteConstraints(code);
         code.Line("    TConverter.FromProvider(value);");
         code.Line();
