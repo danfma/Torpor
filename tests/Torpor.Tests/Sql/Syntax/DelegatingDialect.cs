@@ -41,6 +41,12 @@ internal class DelegatingDialect : ISqlDialect, IJsonSqlDialect
     public virtual void Write(DeleteStatement statement, SqlTextWriter writer) =>
         Inner.Write(statement, writer);
 
+    public virtual void Write(DistinctSelectStatement statement, SqlTextWriter writer) =>
+        Inner.Write(statement, writer);
+
+    public virtual void Write(DistinctCountStatement statement, SqlTextWriter writer) =>
+        Inner.Write(statement, writer);
+
     public virtual void Write(CountStatement statement, SqlTextWriter writer) =>
         Inner.Write(statement, writer);
 

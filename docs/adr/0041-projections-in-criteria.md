@@ -1,6 +1,7 @@
 # ADR-0041: Projections in criteria and in `[Query]`
 
-- **Status:** Accepted (2026-12-22; owner accepted the recommended answers). Not built
+- **Status:** Accepted (2026-12-22; owner accepted the recommended answers). Slices 1 and 2 are
+  built; see [As built](#as-built)
 - **Date:** 2026-12-22
 - **Issue:** #99
 - **Diagnostics:** TORP0290 to TORP0309 (reserved; TORP0290 to TORP0292 are assigned below, none is
@@ -374,6 +375,31 @@ The code was throwaway and is not in the repository.
 | PostgreSQL 18: alias in `ORDER BY`, `DISTINCT` with order and `FOR UPDATE`, counts over NULL | As Decisions 4 and 5 and the alternatives say |
 | Stand-ins for `Projections.Property`, `OrNull` and `SetProjection<TRow>`, published with Native AOT (linux-arm64) | Ran, no warning |
 
-**Not verified:** the whole design end to end; the column reader delegates and
-`SetResultTransformer` under Native AOT; a map built from aliases; the allocation of a criteria
+**Not verified:** the whole design end to end; `SetResultTransformer` under Native AOT (the column
+reader delegates were probed later, see [As built](#as-built)); a map built from aliases; the allocation of a criteria
 projection; the NHibernate component row; how NHibernate treats a fetch or a lock with a projection.
+
+## As built
+
+Slices 1 and 2 (2026-12-23). The points below are **decided by the implementation, not confirmed by
+the owner**; each takes the narrower public API.
+
+**Slice 1**
+
+- `Column<TEntity, TValue>.MemberName` is public. The reader delegate is internal: only the runtime
+  reads rows with it. `Generated` takes it, so it is visible there.
+- The reader is the non-NULL read of hydration. The caller decides NULL first.
+- A columns class calls a converter through its own `__FromProvider` helper, so that a field named
+  `_fromProvider` does not collide. A field that maps to the member name `__FromProvider`, as
+  `<__FromProvider>k__BackingField` does, is refused (TORP0040).
+- **Probed** under Native AOT (linux-arm64, .NET 10, PostgreSQL 18), before the code: static
+  readers that call a converter's static abstract member through a generic helper, invoked from a
+  generic virtual method over value and reference row types. No IL warning, and the values were
+  right. `SetResultTransformer` is still not probed (slice 4).
+
+**Slice 2**
+
+- The count node is `DistinctCountStatement`, made by `DistinctCountStatement.Of(select)`.
+- It refuses a select with an order or paging. A count has neither, as `CountStatement`, and
+  wrapping a paged select would count the page.
+- Its alias is written `AS d`, unquoted.

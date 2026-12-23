@@ -29,6 +29,12 @@ internal static class GeneratedCodeNames
     /// <summary>Helper of hydration that calls a value converter.</summary>
     public const string FromProvider = "FromProvider";
 
+    /// <summary>
+    /// The same helper in the columns class, where a field could give a member the name
+    /// <see cref="FromProvider"/>. A backing-field name keeps its underscores, so this name is reserved too.
+    /// </summary>
+    public const string ColumnReadHelper = "__FromProvider";
+
     /// <summary>Helper of parameter binding that calls a value converter.</summary>
     public const string ToProvider = "ToProvider";
 
@@ -136,6 +142,7 @@ internal static class GeneratedCodeNames
             StringComparer.Ordinal,
             CriteriaTypeOf(typeStem),
             ToProvider,
+            ColumnReadHelper,
             MappedTable,
             MappedColumns
         );

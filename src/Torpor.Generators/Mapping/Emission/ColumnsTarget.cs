@@ -15,6 +15,7 @@ internal sealed record ColumnsTarget(
     string TypeStem,
     string EntityType,
     bool IsPublic,
+    string Table,
     string Persistence,
     MemberMap Identity,
     IReadOnlyList<CriteriaColumn> Columns,
@@ -32,6 +33,7 @@ internal sealed record ColumnsTarget(
             map.TypeStem,
             map.EntityType,
             map.CriteriaIsPublic,
+            map.Table.Display,
             map.PersistenceType,
             map.Identity,
             map.CriteriaColumns.ToList(),
@@ -51,6 +53,7 @@ internal sealed record ColumnsTarget(
             subtype.Mapping.IsPublic
                 && root.IdentifierIsPublic
                 && columns.All(column => column.Column.ValueIsPublic),
+            root.Table.Display,
             root.QualifiedPersistenceType,
             root.Identity,
             columns,

@@ -78,6 +78,12 @@ internal sealed class BracketDialect : ISqlDialect
     public void Write(CountStatement expression, SqlTextWriter writer) =>
         Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
 
+    public void Write(DistinctSelectStatement statement, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(statement, writer);
+
+    public void Write(DistinctCountStatement statement, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(statement, writer);
+
     public void Write(LockingSelectStatement statement, SqlTextWriter writer)
     {
         statement.Select.Accept(writer);
