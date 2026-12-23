@@ -50,7 +50,7 @@ internal sealed class ConstructionTargets(
         var remedy =
             unfilled.Count == 0
                 ? ""
-                : $"; 'select new' cannot fill {string.Join(", ", unfilled)} besides the constructor, so write [Sql]";
+                : $"; 'select new' cannot fill {string.Join(", ", unfilled)} besides the constructor, so write criteria with a projection list, or [Sql]";
 
         refuse(
             construction.Range,

@@ -126,6 +126,16 @@ public sealed class PublicQueryContractTests
                     + "ProjectionColumnMap.Int32 Item { get; }"
             );
         await Assert
+            .That(SurfaceOf(typeof(ProjectionColumnReaders)))
+            .IsEqualTo(
+                "ProjectionColumnReaders.Boolean Has(Int32) | "
+                    + "ProjectionColumnReaders.Boolean IsNone { get; } | "
+                    + "ProjectionColumnReaders.Boolean TryGet(Int32, Func`3&?) | "
+                    + "ProjectionColumnReaders.Void EnsureMember(Int32) | "
+                    + "ProjectionColumnReaders.static ProjectionColumnReaders None { get; }"
+            );
+
+        await Assert
             .That(SurfaceOf(typeof(ResultTransformer<>)))
             .IsEqualTo("ResultTransformer`1.static ResultTransformer<TResult> Generated()");
         await Assert

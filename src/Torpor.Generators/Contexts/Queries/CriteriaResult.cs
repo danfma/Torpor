@@ -41,6 +41,8 @@ internal static class CriteriaResult
             + string.Concat(clauses.Orderings.Select(ordering => $".OrderBy({ordering})"))
             + string.Concat(clauses.Fetches.Select(fetch => $".Fetch(@{fetch})"))
             + (clauses.Page is { } page ? $".Skip(@{page}.Skip).Take(@{page}.Take)" : "")
+            // A second row is all it takes to refuse one value, so no more are read.
+            + (projection.ReadsOneFromAList ? ".Take(2)" : "")
             + projection.Calls;
 
         var isAwaited = shape is ReturnShape.Single or ReturnShape.Exists;

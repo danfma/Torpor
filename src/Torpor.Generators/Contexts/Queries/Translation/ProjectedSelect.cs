@@ -42,9 +42,7 @@ internal abstract record ProjectedSelect
     {
         public override bool ReadsOneFromAList => IsRequired && IsValueType;
 
-        // A second row is all it takes to refuse the result, so no more are read.
-        public override string Calls(ContextEntity entity) =>
-            (ReadsOneFromAList ? ".Take(2)" : "") + $".SetProjection({Selected(entity)})";
+        public override string Calls(ContextEntity entity) => $".SetProjection({Selected(entity)})";
 
         private string Selected(ContextEntity entity)
         {

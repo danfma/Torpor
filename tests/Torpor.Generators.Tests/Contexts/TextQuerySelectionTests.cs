@@ -27,6 +27,8 @@ public sealed class TextQuerySelectionTests
         }
 
         public sealed record Narrow(string Notes);
+
+        public sealed record Ranked(int Priority);
         """;
 
     [Test]
@@ -85,6 +87,13 @@ public sealed class TextQuerySelectionTests
 
         await Assert.That(value).Contains($"Projections.Property({Columns}.Quantity)");
         await Assert.That(value).DoesNotContain("CountAsync");
+
+        // Selected as a 'bool', a column is its value too: the type is judged, not an exists test.
+        var mismatch = Refusal(
+            "[Query(\"from o in Orders select o.Quantity\")] public partial ValueTask<bool> Find();"
+        );
+
+        await Assert.That(mismatch.Id).IsEqualTo("TORP0291");
 
         var count = Implementation(
             "from o in Orders select o",
@@ -253,11 +262,16 @@ public sealed class TextQuerySelectionTests
     [Arguments("o.Quantity", "ValueTask<long>")]
     [Arguments("o.Priority", "ValueTask<int>")]
     [Arguments("o.Notes", "ValueTask<string?>")]
+    [Arguments("o.Quantity", "ValueTask<bool>")]
     public async Task APageForOneValueIsRefusedAsOneValueNotAsACount(string select, string returns)
     {
-        var finding = Refusal(
-            $"[Query(\"from o in Orders select {select}\")] public partial {returns} Find(Torpor.Sessions.Queries.Page page);"
-        );
+        // A 'bool' of another column is refused for its type too.
+        var finding = TextQueryLocations
+            .Reported(
+                $"[Query(\"from o in Orders select {select}\")] public partial {returns} Find(Torpor.Sessions.Queries.Page page);",
+                Dtos
+            )
+            .Single(reported => reported.Id == "TORP0077");
 
         var message = finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -373,6 +387,34 @@ public sealed class TextQuerySelectionTests
         );
 
         await Assert.That(reported.Select(finding => finding.Id)).Contains("TORP0077");
+    }
+
+    /// <summary>A position takes a member alone, and the refusal says what else was written.</summary>
+    [Test]
+    [Arguments("Number: o.Number", "Number: o.Number")]
+    [Arguments("ref o.Number", "ref o.Number")]
+    public async Task ANamedOrRefArgumentIsRefusedForWhatItIs(string arguments, string written)
+    {
+        var finding = Refusal(
+            $"[Query(\"from o in Orders select new Narrow({arguments})\")] public partial ValueTask<IList<Narrow>> Find();"
+        );
+
+        var message = finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+
+        await Assert.That(finding.Id).IsEqualTo("TORP0092");
+        await Assert.That(message).Contains($"the argument '{written}'");
+        await Assert.That(message).Contains("pass the member by position");
+    }
+
+    [Test]
+    public async Task AMemberInParenthesesIsTheMemberInEveryForm()
+    {
+        var constructed = Implementation(
+            "from o in Orders select new Ranked((o.Priority))",
+            "public partial ValueTask<IList<Ranked>> Find();"
+        );
+
+        await Assert.That(constructed).Contains($"Projections.Property({Columns}.Priority)");
     }
 
     [Test]

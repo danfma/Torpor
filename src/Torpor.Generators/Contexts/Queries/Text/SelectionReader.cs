@@ -84,12 +84,18 @@ internal sealed class SelectionReader(string variable)
 
         foreach (var argument in arguments)
         {
-            var value =
-                argument.NameColon is null && argument.RefKindKeyword.IsKind(SyntaxKind.None)
-                    ? MemberOf(argument.Expression)
-                    : null;
+            if (argument.NameColon is not null || !argument.RefKindKeyword.IsKind(SyntaxKind.None))
+            {
+                Refusal ??= UnsupportedConstructs.Of(
+                    argument,
+                    $"the argument '{argument}'",
+                    "pass the member by position, or name it in an initializer"
+                );
 
-            if (value is null)
+                return null;
+            }
+
+            if (MemberOf(argument.Expression) is not { } value)
             {
                 Refuse(argument.Expression);
 
@@ -133,6 +139,11 @@ internal sealed class SelectionReader(string variable)
     /// <summary>The path through the range variable an expression is, or null for anything else.</summary>
     private MemberOperand? MemberOf(ExpressionSyntax expression)
     {
+        while (expression is ParenthesizedExpressionSyntax parenthesized)
+        {
+            expression = parenthesized.Expression;
+        }
+
         var names = MemberPath.NamesOf(expression);
 
         return names is { Count: > 1 } && names[0].Text == variable

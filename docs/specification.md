@@ -512,6 +512,9 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 | 3 | Compiled HQL | `[Hql("...")]` on `partial` methods | Complex, named queries | Validated against the domain model at compile time; invalid properties or types are **build errors**. |
 | 4 | Native interpolated SQL | `session.CreateSQLQuery($"...")` | Hand-written SQL, DTO projection | NHibernate's API: `AddEntity<T>()` (tracked entities), `SetResultTransformer(Transformers.AliasToBean<SummaryDto>())` (generated, intercepted), `UniqueResult<T>()`/`List<T>()` (scalars), `ExecuteUpdate()`; replaces Dapper inside the same transaction. Safe composition (InterpolatedSql-style) is deferred (ADR-0006). |
 
+A criteria may also read columns instead of its entity (`SetProjection`), and `[Query]` may
+`select` a member or a `new` of members ([ADR-0041](adr/0041-projections-in-criteria.md)).
+
 ### 5.4 Safe value-object semantics in filters
 
 - **Equality** (`==`, `!=`) expands to an `AND` of columns (flattened mode) or `ROW(...)`
