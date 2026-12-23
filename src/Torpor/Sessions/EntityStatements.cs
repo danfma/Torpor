@@ -80,6 +80,7 @@ internal sealed class EntityStatements
         ElementArraySelects = RenderElementSelects(ElementTables, array: true);
         ElementDeletes = RenderElementDeletes(ElementTables);
         ElementInserts = RenderElementInserts(ElementTables);
+        JoinTables = JoinTablesOf(collections);
 
         if (shape.DiscriminatorOrdinal >= 0)
         {
@@ -141,6 +142,9 @@ internal sealed class EntityStatements
 
     /// <summary>Gets the resolved element collection tables of the entity, in declaration order.</summary>
     internal ElementTable[] ElementTables { get; }
+
+    /// <summary>Gets the join table of each many-to-many collection, in declaration order.</summary>
+    internal JoinTable[] JoinTables { get; }
 
     /// <summary>Gets the single-owner element collection selects, in declaration order.</summary>
     public string[] ElementSelects { get; }
@@ -426,6 +430,21 @@ internal sealed class EntityStatements
                     statements._renderer.Render(statements._syntax.VerifyLockedRow(node)),
                 this
             );
+
+    private static JoinTable[] JoinTablesOf(ReadOnlySpan<ChildSelection> collections)
+    {
+        var joinTables = new List<JoinTable>();
+
+        foreach (var selection in collections)
+        {
+            if (selection.Join is { } join)
+            {
+                joinTables.Add(join);
+            }
+        }
+
+        return [.. joinTables];
+    }
 
     // The many-to-many selections follow the one-to-many ones; a batch or a fetch reads each
     // row's owner back from the join table's aliased columns.
