@@ -713,7 +713,9 @@ it differs from the text above as follows:
   by the child's table, not by its entity type. Both would load the same rows, and with an owned key
   and `DeleteOrphans` removing a member from one would delete the row the other still holds. A
   factory with such a mapping was accepted before and is now refused. Mapped on tables of their own,
-  the two share nothing and are accepted.
+  the two share nothing and are accepted. Two limits remain, as before: unrelated CLR types mapped
+  to one table are accepted, and table names are compared as mapped, so `documents` and
+  `public.documents` count as two tables (the factory does not know the search path).
 - That disjointness is checked: the session factory refuses two subclasses of one root,
   neither a subtype of the other, that share a value, and a subclass that misses a value of
   one of its own subclasses (`SubtypeDiscriminators`, run by `HierarchyRoots.Of`). Filters of one
