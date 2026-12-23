@@ -119,12 +119,14 @@ public sealed class PublicQueryContractTests
                     + "ProjectionMember.static ProjectionMember Needed(String, String[]) | "
                     + "ProjectionMember.static ProjectionMember Optional(String, String[])"
             );
+
         await Assert
             .That(SurfaceOf(typeof(ProjectionColumnMap)))
             .IsEqualTo(
                 "ProjectionColumnMap.Boolean Has(Int32) | "
                     + "ProjectionColumnMap.Int32 Item { get; }"
             );
+
         await Assert
             .That(SurfaceOf(typeof(ProjectionColumnReaders)))
             .IsEqualTo(
