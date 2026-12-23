@@ -56,7 +56,9 @@ internal sealed class ConstructionTargets(
         return OutsideTheConstructor() is { } unfilled ? $"{names}; {unfilled}" : names;
     }
 
-    /// <summary>The initializer to write instead, with what it must set, or else what it may.</summary>
+    /// <summary>
+    /// The initializer to write instead, with what it must set, or else what it may.
+    /// </summary>
     private string TakesNoArgument()
     {
         var constructor = $"the constructor of '{type.SimpleName}' takes no argument";

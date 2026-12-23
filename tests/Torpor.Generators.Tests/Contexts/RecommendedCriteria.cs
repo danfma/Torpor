@@ -13,7 +13,9 @@ namespace Torpor.Generators.Tests.Contexts;
 /// </summary>
 internal static class RecommendedCriteria
 {
-    /// <summary>The ids the generators report, the errors of the compilation and the generated code.</summary>
+    /// <summary>
+    /// The ids the generators report, the errors of the compilation and the generated code.
+    /// </summary>
     public static (string Ids, string Errors, string Generated) Compile(params string[] sources)
     {
         var parsed = ContextHarness.Compilation(sources);

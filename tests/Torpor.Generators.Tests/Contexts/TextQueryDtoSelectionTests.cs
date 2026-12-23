@@ -180,7 +180,9 @@ public sealed class TextQueryDtoSelectionTests
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEmpty();
     }
 
-    /// <summary>The initializer can fill what is missing, so no other query language is named.</summary>
+    /// <summary>
+    /// The initializer can fill what is missing, so no other query language is named.
+    /// </summary>
     [Test]
     public async Task AMissingMemberTheInitializerCanSetIsNotSentElsewhere()
     {

@@ -6,10 +6,10 @@ using Torpor.Sessions.Transactions;
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
-/// What a native query and a projected criteria need from the session that prepared them, its origin
-/// (ADR-0006, Decision 3; ADR-0033): the usability check, the connection its command runs on, the
-/// user's transaction its failure reaction reads, whether entity rows stage, how each statement is
-/// flushed, and the value conversions a projected criteria reads its result with. Origins without
+/// What a native query and a projected criteria need from the session that prepared them, its
+/// origin (ADR-0006, Decision 3; ADR-0033): the usability check, the connection its command runs on,
+/// the user's transaction its failure reaction reads, whether entity rows stage, how each statement
+/// is flushed, and the value conversions a projected criteria reads its result with. Origins without
 /// pending writes answer <see cref="ExecuteOnly.Instance"/>; flushing origins also implement
 /// <see cref="IFlushingQueryOrigin"/>. Tracking modes live on <see cref="IReadModeSource"/>.
 /// </summary>
