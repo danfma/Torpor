@@ -8,7 +8,7 @@ internal enum FunctionKind
     /// <summary>A value that is compared: <c>Functions.Lower(…)</c>.</summary>
     Value,
 
-    /// <summary>A condition by itself that criteria have: <c>Functions.StartsWith(…)</c>.</summary>
+    /// <summary>A condition by itself that criteria have: <c>Restrictions.StartsWith(…)</c>.</summary>
     Condition,
 
     /// <summary>A function the context declares, written by its name.</summary>
@@ -20,7 +20,7 @@ internal enum FunctionKind
 /// <param name="Parameters">The type of each argument; <see cref="FunctionTable.Same"/> for the first argument's own.</param>
 /// <param name="Result">The type of the result, as <see cref="Parameters"/> writes types.</param>
 /// <param name="Kind">What the call becomes.</param>
-/// <param name="Factory">The method of <c>Functions</c>; <see langword="null"/> for a declared function, which is written by its name.</param>
+/// <param name="Factory">The method of <c>Functions</c>, or of <c>Restrictions</c> for a condition; <see langword="null"/> for a declared function, which is written by its name.</param>
 /// <param name="FirstMustBe">The one type the first argument may have, where <see cref="Parameters"/> says any.</param>
 internal sealed record FunctionSignature(
     string Name,

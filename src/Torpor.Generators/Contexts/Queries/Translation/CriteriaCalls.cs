@@ -28,18 +28,20 @@ internal sealed class CriteriaCalls(ContextEntity entity)
     {
         if (signature.Factory is { } factory)
         {
-            return $"{Functions}.{factory}({string.Join(", ", arguments)})";
+            var owner = signature.Kind == FunctionKind.Condition ? Restrictions : Functions;
+
+            return $"{owner}.{factory}({string.Join(", ", arguments)})";
         }
 
         var written = new[] { SymbolDisplay.FormatLiteral(signature.Name, quote: true) };
 
-        return $"{Functions}.Call<{entity.Type}, {signature.Result}>({string.Join(", ", written.Concat(arguments))})";
+        return $"{Functions}.SqlFunction<{entity.Type}, {signature.Result}>({string.Join(", ", written.Concat(arguments))})";
     }
 
     public string Ordering(ContextColumn column, bool descending) =>
         descending ? $"{Column(column)}.Desc()" : Column(column);
 
-    public static string IsTrue(string subject) => $"{Functions}.IsTrue({subject})";
+    public static string IsTrue(string subject) => $"{Restrictions}.IsTrue({subject})";
 
     public static string Compare(string subject, ComparisonOperator comparison, string value) =>
         $"{subject}.{MethodOf(comparison)}({value})";

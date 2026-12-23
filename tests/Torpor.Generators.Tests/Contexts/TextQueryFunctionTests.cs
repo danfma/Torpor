@@ -18,12 +18,13 @@ public sealed class TextQueryFunctionTests
 
     private const string Orders = "global::Shop.Persistence.OrderColumns";
     private const string F = "global::Torpor.Sessions.Queries.Criteria.Functions";
+    private const string R = "global::Torpor.Sessions.Queries.Criteria.Restrictions";
     private const string Value = F + ".Value<global::Shop.Order, string>";
 
     [Test]
     [Arguments("o.Notes.ToLower() == p", "lower(o.Notes) == p", F + ".Lower(Notes).Eq(@p)")]
     [Arguments("o.Notes.ToUpper() != p", "upper(o.Notes) != p", F + ".Upper(Notes).Ne(@p)")]
-    [Arguments("o.Notes.StartsWith(p)", "starts_with(o.Notes, p)", F + ".StartsWith(Notes, V(@p))")]
+    [Arguments("o.Notes.StartsWith(p)", "starts_with(o.Notes, p)", R + ".StartsWith(Notes, V(@p))")]
     [Arguments(
         "(o.Notes ?? p) == p",
         "coalesce(o.Notes, p) == p",
@@ -43,15 +44,15 @@ public sealed class TextQueryFunctionTests
     }
 
     [Test]
-    [Arguments("o.Notes.EndsWith(p)", F + ".EndsWith(N, V(@p))")]
-    [Arguments("o.Notes.Contains(p)", F + ".Contains(N, V(@p))")]
-    [Arguments("like(o.Notes, p)", F + ".Like(N, V(@p))")]
+    [Arguments("o.Notes.EndsWith(p)", R + ".EndsWith(N, V(@p))")]
+    [Arguments("o.Notes.Contains(p)", R + ".Contains(N, V(@p))")]
+    [Arguments("like(o.Notes, p)", R + ".Like(N, V(@p))")]
     [Arguments("trim(o.Notes) == p", F + ".Trim(N).Eq(@p)")]
     [Arguments("p == trim(o.Notes)", F + ".Trim(N).Eq(@p)")]
     [Arguments("lower(o.Notes) == null", F + ".Lower(N).IsNull()")]
-    [Arguments("o.Notes.ToLower().StartsWith(p)", F + ".StartsWith(" + F + ".Lower(N), V(@p))")]
-    [Arguments("starts_with(o.Notes, lower(p))", F + ".StartsWith(N, " + F + ".Lower(V(@p)))")]
-    [Arguments("o.Notes.StartsWith(\\\"50%_\\\")", F + ".StartsWith(N, V(\\\"50%_\\\"))")]
+    [Arguments("o.Notes.ToLower().StartsWith(p)", R + ".StartsWith(" + F + ".Lower(N), V(@p))")]
+    [Arguments("starts_with(o.Notes, lower(p))", R + ".StartsWith(N, " + F + ".Lower(V(@p)))")]
+    [Arguments("o.Notes.StartsWith(\\\"50%_\\\")", R + ".StartsWith(N, V(\\\"50%_\\\"))")]
     [Arguments(
         "upper(coalesce(o.Notes, \\\"x\\\")) == \\\"X\\\"",
         F + ".Upper(" + F + ".Coalesce(N, \\\"x\\\")).Eq(\\\"X\\\")"
@@ -81,16 +82,16 @@ public sealed class TextQueryFunctionTests
     [Test]
     [Arguments(
         "ext.unaccent(o.Notes) == p",
-        F + ".Call<global::Shop.Order, string>(\"ext.unaccent\", N).Eq(@p)"
+        F + ".SqlFunction<global::Shop.Order, string>(\"ext.unaccent\", N).Eq(@p)"
     )]
     [Arguments(
         "@public.similar(o.Notes, p)",
-        F + ".IsTrue(" + F + ".Call<global::Shop.Order, bool>(\"public.similar\", N, V(@p)))"
+        R + ".IsTrue(" + F + ".SqlFunction<global::Shop.Order, bool>(\"public.similar\", N, V(@p)))"
     )]
     [Arguments(
         "widen(o.Priority, 2) > limit",
         F
-            + ".Call<global::Shop.Order, long>(\"widen\", P, "
+            + ".SqlFunction<global::Shop.Order, long>(\"widen\", P, "
             + F
             + ".Value<global::Shop.Order, long>(2)).Gt(@limit)"
     )]
@@ -111,7 +112,7 @@ public sealed class TextQueryFunctionTests
     {
         var where = WhereOf("(o.Notes ?? p).Contains(p)", "string p");
 
-        await Assert.That(where).Contains("Functions.Contains(");
+        await Assert.That(where).Contains("Restrictions.Contains(");
         await Assert.That(where).Contains("Functions.Coalesce(");
     }
 

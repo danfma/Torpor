@@ -360,8 +360,10 @@ A schema is written as a member access, and one named like a C# keyword takes `@
 internal sealed partial class CaptionShelf
 ```
 
-In criteria the same functions are in `Functions` (`Torpor.Sessions.Queries.Criteria`), and
-`Functions.Call<TEntity, TResult>` calls one of the database by its name:
+In criteria (`Torpor.Sessions.Queries.Criteria`) the functions that give a value are in `Functions`,
+and `Functions.SqlFunction<TEntity, TResult>` calls one of the database by its name. The conditions,
+`Like`, `StartsWith`, `EndsWith`, `Contains` and `IsTrue` of a `bool` function, are in
+`Restrictions`:
 
 ```csharp
 var ada = session.Query<Customer>().Where(Functions.Lower(CustomerColumns.Name).Eq("ada"));

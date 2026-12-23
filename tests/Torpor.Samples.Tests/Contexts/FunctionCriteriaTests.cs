@@ -76,9 +76,9 @@ public sealed class FunctionCriteriaTests
     {
         var (where, parameters) = await Sent(
             Restrictions.And(
-                Functions.StartsWith(CustomerColumns.Name, "a%"),
-                Functions.EndsWith(CustomerColumns.Name, "_b"),
-                Functions.Contains(CustomerColumns.Name, "c")
+                Restrictions.StartsWith(CustomerColumns.Name, "a%"),
+                Restrictions.EndsWith(CustomerColumns.Name, "_b"),
+                Restrictions.Contains(CustomerColumns.Name, "c")
             )
         );
 
@@ -95,7 +95,7 @@ public sealed class FunctionCriteriaTests
     [Test]
     public async Task LikeIsThePredicateCriteriaHaveOverAComputedValue()
     {
-        var (where, _) = await Sent(Functions.Like(Functions.Lower(CustomerColumns.Name), "a%"));
+        var (where, _) = await Sent(Restrictions.Like(Functions.Lower(CustomerColumns.Name), "a%"));
 
         await Assert.That(where).IsEqualTo("(lower(\"name\")) LIKE $1");
     }
@@ -103,7 +103,7 @@ public sealed class FunctionCriteriaTests
     [Test]
     public async Task ADeclaredFunctionTakesColumnsAndValues()
     {
-        var day = Functions.Call<Order, DateTimeOffset>(
+        var day = Functions.SqlFunction<Order, DateTimeOffset>(
             "date_trunc",
             Functions.Value<Order, string>("day"),
             OrderColumns.PlacedAt
@@ -121,8 +121,8 @@ public sealed class FunctionCriteriaTests
     public async Task ABooleanFunctionIsAConditionByItself()
     {
         var (where, parameters) = await Sent(
-            Functions.IsTrue(
-                Functions.Call<Customer, bool>(
+            Restrictions.IsTrue(
+                Functions.SqlFunction<Customer, bool>(
                     "ext.matches",
                     CustomerColumns.Name,
                     Functions.Value<Customer, int>(3)
@@ -179,8 +179,8 @@ public sealed class FunctionCriteriaTests
         {
             call.Eq("ada"),
             call.IsNull(),
-            Functions.StartsWith(foreign, "a"),
-            Functions.Like(call, "a%"),
+            Restrictions.StartsWith(foreign, "a"),
+            Restrictions.Like(call, "a%"),
         };
 
         foreach (var criterion in criteria)
@@ -195,7 +195,7 @@ public sealed class FunctionCriteriaTests
     public async Task ANullArgumentIsRefused()
     {
         await Assert
-            .That(() => Functions.StartsWith(CustomerColumns.Name, (string)null!))
+            .That(() => Restrictions.StartsWith(CustomerColumns.Name, (string)null!))
             .Throws<ArgumentNullException>();
 
         await Assert
@@ -220,18 +220,22 @@ public sealed class FunctionCriteriaTests
         var name = CustomerColumns.Name;
 
         await Assert
-            .That(Named(() => Functions.StartsWith(name, (string)null!)))
+            .That(Named(() => Restrictions.StartsWith(name, (string)null!)))
             .IsEqualTo("prefix");
 
-        await Assert.That(Named(() => Functions.EndsWith(name, (string)null!))).IsEqualTo("suffix");
+        await Assert
+            .That(Named(() => Restrictions.EndsWith(name, (string)null!)))
+            .IsEqualTo("suffix");
 
-        await Assert.That(Named(() => Functions.Contains(name, (string)null!))).IsEqualTo("part");
-        await Assert.That(Named(() => Functions.Like(name, (string)null!))).IsEqualTo("pattern");
+        await Assert
+            .That(Named(() => Restrictions.Contains(name, (string)null!)))
+            .IsEqualTo("part");
+        await Assert.That(Named(() => Restrictions.Like(name, (string)null!))).IsEqualTo("pattern");
         await Assert.That(Named(() => Functions.Lower<Customer>(null!))).IsEqualTo("value");
         await Assert.That(Named(() => Functions.Length<Customer>(null!))).IsEqualTo("value");
 
         await Assert
-            .That(Named(() => Functions.Call<Customer, bool>("ext.f", name, null!)))
+            .That(Named(() => Functions.SqlFunction<Customer, bool>("ext.f", name, null!)))
             .IsEqualTo("arguments");
     }
 

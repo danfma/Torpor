@@ -646,7 +646,7 @@ Open question 3 is answered and built. This amendment records what was built whe
 
 ### Points the implementation settled
 
-These two were asked of the coordinator, who did not answer. Both are **decided by the implementation, not confirmed**.
+These two were asked of the coordinator, who did not answer then. Both are **confirmed by the owner on 2026-12-23**.
 
 1. **The namespace is `Torpor.Sessions.Queries`**, next to the other values of a query, not `Torpor.Contexts`, which holds what declares a context and its queries.
 2. **`default(Page)` is not a page.** Criteria accept `Take(0)`, so `Page.Of(0, 0)` is the empty page; an unset `Page` would read no row without a word. It is distinct from `Page.Of(0, 0)`, and reading its bounds throws `InvalidOperationException`, before any statement. This follows the rule that the `default` of a value object is invalid.
@@ -654,7 +654,7 @@ These two were asked of the coordinator, who did not answer. Both are **decided 
 And these follow from the rules already here, and are **decided by the implementation, not confirmed** where they are public behaviour:
 
 3. **`skip` and `take` are zero or more**, as the criteria's `Skip` and `Take` check them, with `ArgumentOutOfRangeException` naming the argument.
-4. **A nullable `Page` is refused**, as a nullable `Association<TEntity>` is: "no page" is a second method. It can be widened later without breaking anyone. **An optional `Page` is refused for the same reason** (built with the closing review notes of #99): its only default is `default(Page)`, so every call that omitted it would throw at run time.
+4. **A nullable `Page` is refused**, as a nullable `Association<TEntity>` is: "no page" is a second method. It can be widened later without breaking anyone. The refusal of `Page?` is **confirmed by the owner on 2026-12-23**. **An optional `Page` is refused for the same reason** (built with the closing review notes of #99): its only default is `default(Page)`, so every call that omitted it would throw at run time.
 5. **One entity takes no page.** `ValueTask<T?>` with a page would turn "two rows are an error" into "the first of the page".
 
 ### Open
@@ -663,15 +663,15 @@ And these follow from the rules already here, and are **decided by the implement
 
 ## Amendment 6 (2026-12-23, implementation): slice 4, the functions
 
-Built as Decision 9 and "Slice 4" say, with QueryFunctions (Open question 11's default). The points below are where the ADR was silent. Each is **decided by the implementation, not confirmed**.
+Built as Decision 9 and "Slice 4" say, with QueryFunctions (Open question 11's default). The points below are where the ADR was silent. Each is **decided by the implementation, not confirmed**, except where it says otherwise.
 
 **Runtime.**
 
 - `FunctionCall` has two factories, `BuiltIn` and `Declared`, and a constant for each of the eight built-ins: `lower`, `upper`, `trim`, `length`, `coalesce`, `starts_with`, `ends_with` and `contains`. `Declared` accepts only an identifier or `schema.identifier`, because the name is written into the statement.
 - PostgreSQL writes the suffix test as `starts_with(reverse(x), reverse(y))` and the substring test as `strpos(x, y) > 0`. Neither reads `%` or `_` as a wildcard, and each argument is written once, in order.
-- The criteria functions are `Torpor.Sessions.Queries.Criteria.Functions`. `Call<TEntity, TResult>` calls a function by its name, `Value<TEntity, TValue>` gives it a value and `IsTrue` uses a `bool` result as a condition. `Column<TEntity, TValue>` and `Computed<TEntity, TValue>` share the new base `Operand<TEntity, TValue>`.
-- A value given to a function, and one compared with the result of `Call`, is bound with no converter.
-- `Column<TEntity, TValue>` and `Computed<TEntity, TValue>` each declare `Eq`, `Ne`, `Lt`, `Le`, `Gt` and `Ge`. One declaration would have to be on the public base `Operand<TEntity, TValue>`, which adds public members to it, so the repetition stays until the owner confirms the public names. Each builds its own criterion, and `Column` keeps the internal ones over a shape and an ordinal, which `TextColumn` and `JsonColumn` need whatever `Column` does.
+- The names are **confirmed by the owner on 2026-12-23**: `Functions`, `Operand`, `Computed`, `QueryFunctions` and `[SqlFunction]`, with two changes the owner asked for. What gives a value is in `Torpor.Sessions.Queries.Criteria.Functions`: `Lower`, `Upper`, `Trim`, `Length`, `Coalesce`, `Value<TEntity, TValue>`, which gives a function a value, and `SqlFunction<TEntity, TResult>`, which calls a function by its name. What gives a condition is in the existing `Restrictions`, as NHibernate has `Restrictions.Like`: `Like`, `StartsWith`, `EndsWith`, `Contains` and `IsTrue`, which uses a `bool` result as a condition. `Column<TEntity, TValue>` and `Computed<TEntity, TValue>` share the new base `Operand<TEntity, TValue>`.
+- A value given to a function, and one compared with the result of `SqlFunction`, is bound with no converter.
+- `Column<TEntity, TValue>` and `Computed<TEntity, TValue>` each declare `Eq`, `Ne`, `Lt`, `Le`, `Gt` and `Ge`. One declaration would have to be on the public base `Operand<TEntity, TValue>`, which adds public members to it, beyond the names the owner confirmed, so the repetition stays. Each builds its own criterion, and `Column` keeps the internal ones over a shape and an ordinal, which `TextColumn` and `JsonColumn` need whatever `Column` does.
 
 **`[Query]`.**
 
@@ -686,7 +686,7 @@ Built as Decision 9 and "Slice 4" say, with QueryFunctions (Open question 11's d
 - A rewrite offered for a C# member says where SQL differs. `trim` removes spaces only, not all white space as `Trim()` does, and `length` counts code points where `Length` counts UTF-16 units. `ToLower` and `ToUpper` are translated, not suggested, and follow the database's locale, not the current culture, which the guide says. `length` is not offered for a column with a converter, which TORP0094 would refuse.
 - A column with a converter is refused in a function (TORP0094), since the function would read the stored form and the arguments are bound as written. The first argument of `coalesce` is the exception, and beside it the second is a parameter or a literal. An enum mapped with no converter of its own is stored through the enum mapping's conversion, so the same rule covers two such columns; the message says it is an enum and that the build does not compare how the two are stored. A `coalesce` of a converted `bool` is compared, never a condition by itself.
 - A qualified name ending in `Contains` with one argument cannot be declared (TORP0095): it is written as a test of a collection is.
-- A call of a function that a refused declaration meant to declare reports nothing: the query is given its throwing body and TORP0095 alone is reported. That is a call by the refused name with the refused number of arguments, or with any number where nothing else has the name. Where the call also matches an accepted function, and the query cannot be translated, the declaration alone is reported: any other mistake of that query shows once the declaration is fixed. Both hold for a query whose binding reaches the call. A mistake that stops the binding ahead of it, such as an unknown member in an earlier term of `&&`, is reported beside TORP0095, so the order of the terms decides what one build shows. The extra error is true, and the behaviour is kept. A name no query can write as a function (`a.b.c`), and a refused `schema.Contains`, are still read as the C# they look like.
+- A call of a function that a refused declaration meant to declare reports nothing: the query is given its throwing body and TORP0095 alone is reported. That is a call by the refused name with the refused number of arguments, or with any number where nothing else has the name. Where the call also matches an accepted function, and the query cannot be translated, the declaration alone is reported: any other mistake of that query shows once the declaration is fixed. Both hold for a query whose binding reaches the call. A mistake that stops the binding ahead of it, such as an unknown member in an earlier term of `&&`, is reported beside TORP0095, so the order of the terms decides what one build shows. A comparison whose two sides read the row stops before either call is looked up, so it is reported beside TORP0095 too. The extra error is true, and the behaviour is kept. A name no query can write as a function (`a.b.c`), and a refused `schema.Contains`, are still read as the C# they look like.
 - A condition that reads no member (`starts_with(p, q)`, a declared `flag()`) is TORP0092, as a comparison of no member is.
 - A function's name takes any letter C# does, in the build and at run time; a mapped name (Decision 7) takes ASCII only.
 
@@ -714,6 +714,7 @@ Built as Decision 9 and "Slice 4" say, with QueryFunctions (Open question 11's d
 | D7 | The LINQ provider accepts an expression and fails at execution for what it cannot translate | A closed list, a build error for the rest, never client evaluation | Native AOT and early errors (ADR-0014's rule) |
 | D8 | SQL functions registered on the dialect or the LINQ registry at configuration | `[SqlFunction]` on the context, checked at build time | No run-time registry |
 | D9 | `Flush` | `Flush`, forwarded | None; listed because EF Core's `SaveChanges` was considered and refused |
+| D10 | `Projections.SqlFunction(name, type, projections)`, which takes and gives `IProjection` | `Functions.SqlFunction<TEntity, TResult>(name, operands)`, which takes `Operand` and gives `Computed` | The name is NHibernate's (owner, 2026-12-23); the operands and the result are typed, so a wrong comparison is a compile error |
 
 ## Consequences
 

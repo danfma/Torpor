@@ -1824,7 +1824,9 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 **Cause.** The name, the result type or an argument type is null, the name is not an identifier or `schema.identifier`, it is declared twice with the same number of arguments, it hides a built-in, a type is not one `[Query]` checks: the types one column holds without a converter, not nullable, or it is a `schema.Contains` with one argument, which is read as `values.Contains(o.Member)`.
 
 **Fix.** Correct the declaration the message names. A query that calls a refused declaration reports
-nothing of its own for that call: its method throws until the declaration is fixed.
+nothing of its own for that call: its method throws until the declaration is fixed. A mistake that
+stops the build before it reaches the call is still reported, such as an unknown member in an earlier
+term, or a comparison whose two sides read the row.
 
 ### TORP0096: The name given to an aggregate's repository cannot be used
 
