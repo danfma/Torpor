@@ -11,7 +11,8 @@ namespace Torpor.Sql;
 /// </summary>
 /// <remarks>
 /// <b>Binary contract with generated code.</b> Generated projection code compiled into user
-/// assemblies calls every public member. Before 1.0 any release may break them, recorded as
+/// assemblies calls the public members except <see cref="Has"/>, which has no generated caller.
+/// Before 1.0 any release may break them, recorded as
 /// <c>feat!:</c> or <c>refactor!:</c>, and user assemblies are rebuilt; from 1.0 they change only
 /// additively.
 /// </remarks>
@@ -41,13 +42,17 @@ public readonly struct ProjectionColumnReaders
     /// <typeparam name="TMember">The member's type, never its nullable form.</typeparam>
     /// <param name="member">The member's position in the projection's shape.</param>
     /// <param name="read">The reader, for a value that is not NULL.</param>
-    /// <returns>False when no column of that type fills the member.</returns>
+    /// <returns>False when no column of exactly that type fills the member.</returns>
     public bool TryGet<TMember>(
         int member,
         [NotNullWhen(true)] out Func<DbDataReader, int, TMember>? read
     )
     {
-        read = _members?[member].Read as Func<DbDataReader, int, TMember>;
+        // The delegate alone would also pass for a base type of the column's, which it is covariant in.
+        read =
+            _members?[member] is { } column && column.ValueType == typeof(TMember)
+                ? (Func<DbDataReader, int, TMember>?)column.Read
+                : null;
 
         return read is not null;
     }

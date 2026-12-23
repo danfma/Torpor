@@ -34,7 +34,10 @@ public sealed class ProjectionList<TEntity>
     /// <c>TotalAmount</c>.
     /// </summary>
     /// <typeparam name="TValue">The value of the projection.</typeparam>
-    /// <param name="projection">A projection of a column.</param>
+    /// <param name="projection">
+    /// A projection of a column. <c>OrNull</c> has no effect here: the member of the result decides
+    /// whether a NULL is allowed.
+    /// </param>
     /// <returns>A new list.</returns>
     /// <exception cref="ArgumentException">
     /// The list has the alias already, ignoring case, or the projection is distinct.
@@ -48,7 +51,10 @@ public sealed class ProjectionList<TEntity>
 
     /// <summary>Adds a column that fills the member <paramref name="alias"/> names.</summary>
     /// <typeparam name="TValue">The value of the projection.</typeparam>
-    /// <param name="projection">A projection of a column.</param>
+    /// <param name="projection">
+    /// A projection of a column. <c>OrNull</c> has no effect here: the member of the result decides
+    /// whether a NULL is allowed.
+    /// </param>
     /// <param name="alias">The member's name, or its snake_case form. It never reaches the SQL.</param>
     /// <returns>A new list.</returns>
     /// <exception cref="ArgumentException">
