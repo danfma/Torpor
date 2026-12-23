@@ -209,7 +209,7 @@ public sealed class TenantMembershipTests
         public IOwnerLinks<TChild>? ExistingOwnerLinksOf<TChild>()
             where TChild : class => null;
 
-        public IJoinWriteRecorder Joins => throw new NotSupportedException();
+        public IJoinWriteRecorder EnsureJoins() => throw new NotSupportedException();
     }
 
     private sealed class GlobalMembers : ICascadeTrackers, ICascadeMembers<object>
@@ -265,7 +265,7 @@ public sealed class TenantMembershipTests
         public void CascadeForgotten(object entity, CollectionCascadePass pass) =>
             throw new InvalidOperationException("Unexpected forgotten cascade.");
 
-        public IJoinWriteRecorder Joins => throw new NotSupportedException();
+        public IJoinWriteRecorder EnsureJoins() => throw new NotSupportedException();
     }
 
     private sealed class FixedLoaders(CollectionLoader<object> loader) : ICollectionLoaders

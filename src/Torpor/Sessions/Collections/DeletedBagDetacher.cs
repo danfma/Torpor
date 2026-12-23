@@ -31,7 +31,11 @@ internal sealed class DeletedBagDetacher : ICollectionVisitor
     )
         where TTarget : class
     {
-        if (field is PersistentBag<TTarget> bag && visit.Loaders.HoldsManyToMany(index, bag.Loader))
+        if (
+            field is PersistentBag<TTarget> bag
+            && ReferenceEquals(bag.Owner, visit.Owner)
+            && visit.Loaders.HoldsManyToMany(index, bag.Loader)
+        )
         {
             bag.Detach();
         }

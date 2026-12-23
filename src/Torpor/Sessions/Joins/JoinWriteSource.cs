@@ -11,13 +11,18 @@ namespace Torpor.Sessions.Joins;
 /// <summary>
 /// The join writes of one flush (ADR-0035, Decision 3): flat lists the cascade pass appends to, one
 /// per write kind, so no entry of a tracker carries them. One instance per session, created by the
-/// first flush that changes an owning many-to-many collection.
+/// first flush that changes an owning many-to-many collection or
+/// deletes its owner.
 /// </summary>
 internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
 {
     private readonly List<JoinWrite> _ownerDeletes = [];
     private readonly List<JoinWrite> _pairDeletes = [];
     private readonly List<JoinWrite> _pairInserts = [];
+
+    /// <summary>Gets whether a flush holds join writes it has not accepted or rejected.</summary>
+    public bool HasWrites =>
+        _ownerDeletes.Count > 0 || _pairDeletes.Count > 0 || _pairInserts.Count > 0;
 
     public void DeleteByOwner(in JoinOwner owner) =>
         _ownerDeletes.Add(new JoinWrite(owner, Keys: null, Position: 0));
@@ -44,10 +49,6 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
 
         return false;
     }
-
-    /// <summary>Gets whether a flush holds join writes it has not accepted or rejected.</summary>
-    public bool HasWrites =>
-        _ownerDeletes.Count > 0 || _pairDeletes.Count > 0 || _pairInserts.Count > 0;
 
     public void Clear()
     {

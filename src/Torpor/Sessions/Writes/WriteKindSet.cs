@@ -10,6 +10,9 @@ internal readonly record struct WriteKindSet
 
     private WriteKindSet(int bits) => _bits = bits;
 
+    /// <summary>Gets the set with no kind.</summary>
+    public static WriteKindSet None { get; } = new(0);
+
     /// <summary>Gets the writes of the entity's own row, which every tracker can make.</summary>
     public static WriteKindSet EntityRows { get; } =
         new(

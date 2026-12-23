@@ -74,8 +74,8 @@ public sealed class EntityAssociations
     /// <summary>Gets whether the entity owns a many-to-many, so a flush writes its join rows.</summary>
     internal bool OwnsJoinTables { get; }
 
-    /// <summary>Gets whether an entity of the type has rows of its own in a collection or join table.</summary>
-    internal bool HasOwnRows => HasElementCollections || _manyToMany.Length > 0;
+    /// <summary>Gets whether a deleted entity of the type has element or many-to-many bags to detach.</summary>
+    internal bool HasBagsToDetachOnDelete => HasElementCollections || _manyToMany.Length > 0;
 
     /// <summary>
     /// Gets how many collection loaders the entity has: one slot for each one-to-many edge, then one

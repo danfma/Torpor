@@ -745,8 +745,13 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     {
         get
         {
-            var elements = _loaders.ElementWrites is null ? default : WriteKindSet.ElementRows;
-            var links = TPersistence.Associations.OwnsJoinTables ? WriteKindSet.JoinRows : default;
+            var elements = _loaders.ElementWrites is null
+                ? WriteKindSet.None
+                : WriteKindSet.ElementRows;
+
+            var links = TPersistence.Associations.OwnsJoinTables
+                ? WriteKindSet.JoinRows
+                : WriteKindSet.None;
 
             return WriteKindSet.EntityRows | elements | links;
         }
@@ -1994,7 +1999,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 case EntryState.Deleting:
                     var deleted = _entries.EntityAt(index);
 
-                    if (TPersistence.Associations.HasOwnRows)
+                    if (TPersistence.Associations.HasBagsToDetachOnDelete)
                     {
                         TPersistence.CascadeCollections(
                             deleted,

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Torpor.Sessions.Collections;
-using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Joins;
 

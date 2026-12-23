@@ -74,6 +74,8 @@ loaded, and send only what changed:
 - an `UPDATE` of only the changed columns per changed entity, and nothing for a clean one;
 - a `DELETE` per deleted entity;
 - the cascades of collections ([mapping](mapping.md#one-to-many-collections));
+- a `DELETE` or an `INSERT` per link added to or removed from an owning
+  [many-to-many collection](mapping.md#many-to-many-collections);
 - a `DELETE` and an `INSERT` per value for each changed
   [element collection](mapping.md#element-collections-values-in-a-child-table).
 
@@ -87,8 +89,9 @@ nothing to write opens no connection.
 1. a version-only update of each versioned owner whose collection changed (the owner guard);
 2. every insert, parents before the entities that reference them;
 3. every update;
-4. the deletes, then the inserts, of element collection rows;
-5. every delete, children before their parents.
+4. the deletes, then the inserts, of many-to-many join rows;
+5. the deletes, then the inserts, of element collection rows;
+6. every delete, children before their parents.
 
 The order follows the mappings' references, not the order of the calls:
 
@@ -115,8 +118,9 @@ a unique value fails on the insert. Flush between the `Delete` and the `Add`.
 
 **Atomicity.** Outside a transaction, a flush is all-or-nothing. One write runs in autocommit.
 Several inserts go in one `NpgsqlBatch`, which PostgreSQL applies atomically; a flush that also
-updates, deletes or writes element collection rows runs in a transaction Torpor begins and commits
-for it, so that a stale row rolls the whole flush back. When the database refuses a write, every
+updates, deletes or writes join or element collection rows runs in a transaction Torpor begins and commits
+for it, so that a stale row rolls the whole flush back. Removing a link that is no longer there is
+a stale row too. When the database refuses a write, every
 change stays pending and the flush can be retried. When the outcome
 is unknown (the connection broke mid-flight), the session is faulted and must be discarded
 ([session state](#session-state)).

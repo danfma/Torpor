@@ -522,7 +522,7 @@ self-references (`User` <-> `User`) never trigger `TORP0031`.
 
 A single owner may produce many join inserts and deletes, across several owning edges, so join
 writes are not entries of the `EntityTracker`s. Each session creates one `JoinWriteSource` when a
-cascade pass first visits an owning many-to-many:
+cascade pass first changes an owning many-to-many collection or deletes its owner:
 
 - The cascade pass appends to three lists of the source, one per join kind, before the write walk
   starts. An entry holds the owner (`JoinOwner`), the bag's keys (`IJoinKeys`) and a position, so
@@ -556,7 +556,7 @@ inserts and `JoinDelete` are checked; entity inserts, `ElementDelete`, `JoinDele
        `EntityOrigin.Unseen` deletes too), and
     2. supersedes any pairwise `JoinDelete`, `JoinInsert`, or `VersionOnly` guard for that
        owner.
-  - The owner's own `DELETE` in phase 7 checks `affected == 1` and its version (if versioned).
+  - The owner's own `DELETE`, in the final `Delete` phase, checks `affected == 1` and its version (if versioned).
 - **Deleting an `.Inverse(...)` entity or an unmapped target (`Session.Delete(target)`):**
   - **Matches NHibernate:** the `.Inverse(...)` side **never** writes or deletes join rows,
     even on `Session.Delete(target)`. If join rows still reference `target` without
@@ -793,9 +793,8 @@ is refused just like `OneToMany`. For tenant-first composite keys (ADR-0026) und
 ### Native AOT (zero reflection)
 
 - Private `IList<TTarget>` field access uses `[UnsafeAccessor]` (ADR-0001).
-- All generic instantiations — `ManyToManyEdge`, `JoinKeyState<TTargetId>`, `JoinWriteSource`
-  delegates, and join reader — are closed at compile time by `<Owner>Persistence` using
-  `TOwner`, `TOwnerId`, `TTarget`, and `TTargetId`. Zero `MakeGenericType`, zero reflection,
+- All generic instantiations — `ManyToManyEdge`, `JoinKeyState<TTargetId>` (closed by the
+  target's tracker), and join reader — are closed at compile time from `TOwner`, `TOwnerId`, `TTarget`, and `TTargetId`. Zero `MakeGenericType`, zero reflection,
   zero boxing of composite `readonly record struct` keys, and zero AOT/trim warnings.
 
 ## NHibernate comparison and deviations
@@ -1062,3 +1061,11 @@ Where the built code differs from, or completes, the text above:
     tenant column name without sharing `TenantId(...)` with any FK leaf (matching ADR-0026's
     rule that `TenantId(...)` lends no column; recommended), or require `.TenantColumn(...)`
     explicitly (and optionally amend ADR-0026 separately for `TenantId(...)` sharing)?
+
+Open notes of the Slice 3 review:
+
+- A many-to-many that targets a subclass cannot have an inverse side: the inverse must name the
+  target's own type, and a subclass declares none (`TORP0177`).
+- A list that a flush replaced counts as a replacement again when it is assigned back. A lazy list
+  that was never read before it was replaced is not tracked for this: assigned back, it reads the
+  links the database holds.

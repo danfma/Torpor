@@ -556,7 +556,8 @@ public sealed class WirePaymentMapping : SubclassMapping<WirePayment>
   [`TORP0168`](diagnostics-reference.md#torp0168-abstract-subclass-with-no-concrete-type-below-it)).
 - **Many-to-many takes a hierarchy on either side.** A root declares it for every row, and a root
   or one of its classes is a target; the select of a subclass target narrows to its rows. A
-  subclass declares none.
+  subclass declares none, so a many-to-many that targets a subclass cannot have an inverse side
+  (`TORP0177`).
 
 ## Composite keys
 

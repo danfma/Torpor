@@ -23,6 +23,9 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
     private readonly ConditionalWeakTable<PersistentBag<TTarget>, JoinKeyState<TTargetId>> _states =
         new();
 
+    // The bag whose rows were last known for each owner, so the one it replaces is not trusted again.
+    private readonly ConditionalWeakTable<object, PersistentBag<TTarget>> _latest = new();
+
     public override void EnsureFillable(PersistentBag<TTarget> bag, IList<TTarget> rows)
     {
         if (HasKept(bag))
@@ -40,6 +43,25 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         state.Snapshot = loaded;
         state.PendingInsertIds = null;
         state.UnwrittenIds?.ExceptWith(loaded);
+        Supersede(bag);
+    }
+
+    // A replaced list given back later must count as a replacement again: what it knew of the rows
+    // is no longer what the database holds.
+    private void Supersede(PersistentBag<TTarget> bag)
+    {
+        if (_latest.TryGetValue(bag.Owner, out var previous))
+        {
+            if (ReferenceEquals(previous, bag))
+            {
+                return;
+            }
+
+            _states.Remove(previous);
+            previous.MarkSuperseded();
+        }
+
+        _latest.AddOrUpdate(bag.Owner, bag);
     }
 
     private static void EnsureKeptAreAmong(
@@ -95,6 +117,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         state.Snapshot = bag.IsInitialized ? written : null;
         state.PendingInsertIds = null;
         state.Next = null;
+        Supersede(bag);
     }
 
     public override void Rebaselined(PersistentBag<TTarget> bag)
@@ -171,7 +194,11 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
 
     public override bool HasChanges(PersistentBag<TTarget> bag, bool ownerIsAdded)
     {
-        var state = StateOf(bag);
+        // A bag without a state knows no rows; asking must not give it one.
+        var state = _states.TryGetValue(bag, out var known)
+            ? known
+            : new JoinKeyState<TTargetId>(bind);
+
         var current = new HashSet<TTargetId>();
 
         if (FirstRepeated(bag, state, current, out _) || IsReplaced(bag, state, ownerIsAdded))

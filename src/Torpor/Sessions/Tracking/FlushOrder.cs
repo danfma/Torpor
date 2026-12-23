@@ -84,6 +84,12 @@ internal sealed class FlushOrder
     public bool HasGeneratedVersions { get; private set; }
 
     /// <summary>
+    /// Gets the session's join writes (ADR-0035): flat lists written between the entity writes,
+    /// <see langword="null"/> until a flush changes an owning many-to-many collection or deletes its owner.
+    /// </summary>
+    public JoinWriteSource? Joins { get; private set; }
+
+    /// <summary>
     /// Gets the step a flush starts at when the cascade pass found no guard due, which skips the
     /// guard phase (ADR-0024): the guards are step 0 of <see cref="KindAt"/> and this is the step after
     /// them, a constant a unit test keeps in step with the kinds. It holds for the
@@ -147,12 +153,6 @@ internal sealed class FlushOrder
     /// <summary>Enumerates the trackers without allocating, in placement order.</summary>
     /// <returns>The enumerator.</returns>
     public List<EntityTracker>.Enumerator GetEnumerator() => _trackers.GetEnumerator();
-
-    /// <summary>
-    /// Gets the session's join writes (ADR-0035): flat lists written between the entity writes,
-    /// <see langword="null"/> until a flush changes an owning many-to-many collection.
-    /// </summary>
-    public JoinWriteSource? Joins { get; private set; }
 
     /// <summary>Gets the session's join writes, creating them the first time.</summary>
     /// <returns>The join writes.</returns>

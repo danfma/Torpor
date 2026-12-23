@@ -329,6 +329,73 @@ public sealed class ManyToManyGeneratorTests
     }
 
     [Test]
+    public async Task RunWithAnInverseOnTheRootOfASubclassTargetReportsTORP0177()
+    {
+        var domain = """
+            using System.Collections.Generic;
+
+            namespace Sample;
+
+            public class Payment
+            {
+                private long _id;
+                private IList<Invoice> _invoices;
+            }
+
+            public sealed class CardPayment : Payment { }
+
+            public sealed class Invoice
+            {
+                private long _id;
+                private IList<CardPayment> _cards;
+            }
+            """;
+
+        var mappings = """
+            using Torpor.Mapping;
+
+            namespace Sample;
+
+            internal sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<long>("_id").Column("id");
+                    Discriminator<int>("kind");
+                    DiscriminatorValue(1);
+                    ManyToMany<Invoice>("_invoices").Inverse("_cards");
+                }
+            }
+
+            internal sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue(2);
+                }
+            }
+
+            internal sealed class InvoiceMapping : ClassMapping<Invoice>
+            {
+                public InvoiceMapping()
+                {
+                    Table("invoices");
+                    Id<long>("_id").Column("id");
+                    ManyToMany<CardPayment>("_cards")
+                        .Table("invoice_cards")
+                        .Key("invoice_id")
+                        .ManyToMany("payment_id");
+                }
+            }
+            """;
+
+        var (run, _) = RunRaw(domain, mappings);
+
+        await Assert.That(Ids(run)).Contains("TORP0177");
+    }
+
+    [Test]
     public async Task RunWithAnInverseOfARejectedOwnerReportsOnlyTheOwnersDiagnostic()
     {
         var (run, _) = Run(

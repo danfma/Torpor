@@ -150,6 +150,5 @@ internal struct PendingWriteCursor : IPendingWrites
         return false;
     }
 
-    private static bool IsJoin(WriteKind kind) =>
-        kind is WriteKind.JoinDeleteByOwner or WriteKind.JoinDelete or WriteKind.JoinInsert;
+    private static bool IsJoin(WriteKind kind) => WriteKindSet.JoinRows.Contains(kind);
 }

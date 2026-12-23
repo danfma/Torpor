@@ -562,7 +562,7 @@ public sealed partial class ElementCollectionSessionTests
 
         public void RejectElementWrites() { }
 
-        public IJoinWriteRecorder Joins => throw new NotSupportedException();
+        public IJoinWriteRecorder EnsureJoins() => throw new NotSupportedException();
     }
 
     private sealed class ImmutableTicket(int id, string title)

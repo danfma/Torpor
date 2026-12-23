@@ -45,10 +45,12 @@ internal sealed partial class CollectionCascadePass
 
         if (visit.Mode == CascadeMode.Removed)
         {
+            PersistentBag<TTarget>.EnsureNotShared(field, visit.Owner, loader);
+
             // Every link of a deleted owner goes, without loading them; its pairs need no write.
             if (loader.WritesJoin)
             {
-                _trackers.Joins.DeleteByOwner(OwnerOf(visit, loader, index));
+                _trackers.EnsureJoins().DeleteByOwner(OwnerOf(visit, loader, index));
             }
 
             return;
@@ -97,7 +99,7 @@ internal sealed partial class CollectionCascadePass
             CheckTargets(own, loader);
         }
 
-        loader.Join?.Collect(own, OwnerOf(visit, loader, index), _trackers.Joins);
+        loader.Join?.Collect(own, OwnerOf(visit, loader, index), _trackers.EnsureJoins());
     }
 
     private static JoinOwner OwnerOf<TTarget>(

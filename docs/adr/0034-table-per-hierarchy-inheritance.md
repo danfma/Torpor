@@ -4,7 +4,7 @@
 - **Date:** 2026-12-21
 - **Issue:** [#93](https://github.com/danfma/torpor/issues/93) (milestone `Mapping breadth`)
 - **Diagnostics:** `TORP0150` to `TORP0169` (reserved and all assigned in this ADR, `TORP0166`
-  temporary: reported for a many-to-many in a hierarchy (#94) only; none existed in the repository at `72d3fbb`)
+  removed by ADR-0035 Slice 3 and not reused; none existed in the repository at `72d3fbb`)
 - **Builds on:**
   [ADR-0001](0001-aot-member-access.md) (Native AOT member access),
   [ADR-0002](0002-mapping-dsl.md) (static mapping DSL),

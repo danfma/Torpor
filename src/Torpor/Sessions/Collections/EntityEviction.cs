@@ -123,7 +123,11 @@ internal sealed class EntityEviction : ICollectionVisitor
         where TTarget : class
     {
         // Another session's bag is not this session's to touch. A many-to-many cascades no evict.
-        if (field is PersistentBag<TTarget> bag && visit.Loaders.HoldsManyToMany(index, bag.Loader))
+        if (
+            field is PersistentBag<TTarget> bag
+            && ReferenceEquals(bag.Owner, visit.Owner)
+            && visit.Loaders.HoldsManyToMany(index, bag.Loader)
+        )
         {
             bag.Detach();
         }

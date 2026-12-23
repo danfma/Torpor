@@ -156,5 +156,5 @@ internal sealed class InspectionMembers
         return true;
     }
 
-    public IJoinWriteRecorder Joins => throw new NotSupportedException();
+    public IJoinWriteRecorder EnsureJoins() => throw new NotSupportedException();
 }

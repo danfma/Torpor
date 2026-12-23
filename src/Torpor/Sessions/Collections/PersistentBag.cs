@@ -255,6 +255,17 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
         !_detached && _loader.IsLoadedBy(session);
 
     /// <summary>
+    /// Marks a many-to-many bag that a flush replaced in its owner, so assigning it back is a change.
+    /// </summary>
+    internal void MarkSuperseded()
+    {
+        if (!_detached)
+        {
+            _modified = true;
+        }
+    }
+
+    /// <summary>
     /// Detaches the bag from its session, whose owner it evicted or which cleared (ADR-0031,
     /// Decision 2, item 3): an initialized bag keeps its members as an ordinary list; an
     /// uninitialized one throws <see cref="LazyInitializationException"/> when read or added to.
