@@ -41,7 +41,8 @@ internal sealed record CriteriaQuery(
             clauses,
             name,
             modifiers,
-            Select?.Calls(target.Entity) ?? ""
+            Select?.Calls(target.Entity) ?? "",
+            Select?.ReadsOneFromAList ?? false
         );
     }
 }

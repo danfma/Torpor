@@ -32,7 +32,7 @@ internal sealed class QueryBinder(
 
         var controls = FetchRules
             .RefusalsOf(method, entity, projects)
-            .Concat(PageRules.RefusalsOf(method, entity));
+            .Concat(PageRules.RefusalsOf(method, entity, projects));
 
         foreach (var refusal in controls)
         {

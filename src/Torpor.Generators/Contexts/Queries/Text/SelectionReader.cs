@@ -146,12 +146,18 @@ internal sealed class SelectionReader(string variable)
             : null;
     }
 
+    /// <summary>Whether a function or method is applied somewhere in the expression.</summary>
+    private static bool Calls(ExpressionSyntax expression) =>
+        expression.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any();
+
     private QuerySelection? Refuse(ExpressionSyntax expression)
     {
         Refusal ??= UnsupportedConstructs.Of(
             expression,
             $"the projection '{expression}'",
-            $"write 'select {variable}', 'select {variable}.Member' or 'select new T(...)' of members"
+            Calls(expression)
+                ? "select the column and apply the function to the result in C#, or write the statement in [Sql]"
+                : $"write 'select {variable}', 'select {variable}.Member' or 'select new T(...)' of members"
         );
 
         return null;

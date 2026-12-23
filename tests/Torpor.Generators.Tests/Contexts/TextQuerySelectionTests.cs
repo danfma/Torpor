@@ -60,9 +60,18 @@ public sealed class TextQuerySelectionTests
             "public partial ValueTask<int> Find();"
         );
 
-        await Assert.That(single).Contains($"{Criteria}NullableValueProjections.OrNull(");
-        await Assert.That(single).Contains("?? throw");
+        await Assert.That(single).DoesNotContain("OrNull");
+        await Assert.That(single).Contains("switch");
         await Assert.That(single).Contains("OrderRepository.Find found no row");
+        await Assert.That(single).Contains("NonUniqueResultException");
+
+        var text = Implementation(
+            "from o in Orders select o.Number",
+            "public partial ValueTask<OrderNumber> Find();"
+        );
+
+        await Assert.That(text).DoesNotContain("OrNull");
+        await Assert.That(text).Contains("OrderRepository.Find found no row");
     }
 
     [Test]
@@ -225,6 +234,70 @@ public sealed class TextQuerySelectionTests
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0077");
         await Assert.That(TextQueryLocations.MessageOf(diagnostic)).Contains("'select'");
+    }
+
+    [Test]
+    public async Task APageIsAppliedBeforeTheProjection()
+    {
+        var page = Implementation(
+            "from o in Orders orderby o.Priority select o.Priority",
+            "public partial ValueTask<IList<int>> Find(Torpor.Sessions.Queries.Page page);"
+        );
+
+        await Assert.That(page).Contains(".Skip(@page.Skip).Take(@page.Take).SetProjection(");
+    }
+
+    /// <summary>After a <c>select</c>, <c>long</c> and <c>bool</c> are one value and no count.</summary>
+    [Test]
+    [Arguments("o.Quantity", "ValueTask<long>")]
+    [Arguments("o.Priority", "ValueTask<int>")]
+    [Arguments("o.Notes", "ValueTask<string?>")]
+    public async Task APageForOneValueIsRefusedAsOneValueNotAsACount(string select, string returns)
+    {
+        var finding = Refusal(
+            $"[Query(\"from o in Orders select {select}\")] public partial {returns} Find(Torpor.Sessions.Queries.Page page);"
+        );
+
+        var message = finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+
+        await Assert.That(finding.Id).IsEqualTo("TORP0077");
+        await Assert.That(message).Contains("returns one value has no page");
+        await Assert.That(message).Contains("ValueTask<IList<");
+    }
+
+    [Test]
+    public async Task AFunctionInTheWhereIsAppliedBesideASelect()
+    {
+        var found = Implementation(
+            "from o in Orders where o.Notes.ToLower() == notes select o.Priority",
+            "public partial ValueTask<IList<int>> Find(string notes);"
+        );
+
+        await Assert.That(found).Contains($".Where({Criteria}Functions.Lower(");
+        await Assert.That(found).Contains($".SetProjection({Criteria}Projections.Property(");
+    }
+
+    [Test]
+    [Arguments("lower(o.Notes)")]
+    [Arguments("o.Notes.ToUpper()")]
+    [Arguments("new Narrow(o.Notes.ToUpper())")]
+    [Arguments("new Narrow(upper(o.Notes))")]
+    [Arguments("new Sheet { Priority = length(o.Notes) }")]
+    public async Task AFunctionInTheSelectIsRefusedNamingTheWayOut(string select)
+    {
+        var finding = Refusal(
+            $"[Query(\"from o in Orders select {select}\")] public partial ValueTask<IList<string>> Find();"
+        );
+
+        var message = finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+
+        await Assert.That(finding.Id).IsEqualTo("TORP0092");
+
+        await Assert
+            .That(message)
+            .Contains(
+                "select the column and apply the function to the result in C#, or write the statement in [Sql]"
+            );
     }
 
     private static string Implementation(string query, string declaration)

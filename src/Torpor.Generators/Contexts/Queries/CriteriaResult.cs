@@ -32,7 +32,8 @@ internal static class CriteriaResult
         CriteriaClauses clauses,
         string name,
         string modifiers,
-        string projection
+        string projection,
+        bool readsOneFromAList
     )
     {
         var criteria =
@@ -52,7 +53,11 @@ internal static class CriteriaResult
             ?? "";
 
         var header = $"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature}";
-        var result = BodyOf(shape, criteria, token, name).ToList();
+        var result = (
+            readsOneFromAList
+                ? TheOnlyRowOf(criteria, token, name)
+                : BodyOf(shape, criteria, token, name)
+        ).ToList();
 
         if (clauses.Contained.Count == 0)
         {
@@ -132,6 +137,32 @@ internal static class CriteriaResult
         code.Line($"{element.Type}[] {CollectionLocals.Of(parameter, parameters)} = {values};");
     }
 
+    /// <summary>
+    /// The one row of a list, which fails as <c>UniqueResult</c> does on a second one; a NULL the
+    /// column cannot hold fails while the list is read.
+    /// </summary>
+    private static IEnumerable<string> TheOnlyRowOf(string criteria, string token, string name)
+    {
+        var noRow = GeneratedSyntax.Literal(NoRow(name));
+
+        var severalRows = GeneratedSyntax.Literal(
+            $"{name} found more than one row, and its return type promises exactly one."
+        );
+
+        return
+        [
+            $"(await {criteria}.ListAsync({token}).ConfigureAwait(false)) switch",
+            "{",
+            "    [var __row] => __row,",
+            $"    [] => throw new {GeneratedSyntax.InvalidOperationException}({noRow}),",
+            $"    _ => throw new global::Torpor.Sessions.Queries.NonUniqueResultException({severalRows}),",
+            "};",
+        ];
+    }
+
+    private static string NoRow(string name) =>
+        $"{name} found no row, and its return type promises exactly one.";
+
     private static IEnumerable<string> BodyOf(
         ReturnShape shape,
         string criteria,
@@ -139,9 +170,7 @@ internal static class CriteriaResult
         string name
     )
     {
-        var noRow = GeneratedSyntax.Literal(
-            $"{name} found no row, and its return type promises exactly one."
-        );
+        var noRow = GeneratedSyntax.Literal(NoRow(name));
 
         return shape switch
         {

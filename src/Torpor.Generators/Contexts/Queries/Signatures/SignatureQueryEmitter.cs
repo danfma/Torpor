@@ -31,7 +31,8 @@ internal static class SignatureQueryEmitter
             ),
             name,
             modifiers,
-            projection: ""
+            projection: "",
+            readsOneFromAList: false
         );
     }
 }

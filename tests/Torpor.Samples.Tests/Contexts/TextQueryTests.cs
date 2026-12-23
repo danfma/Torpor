@@ -118,6 +118,85 @@ public sealed class TextQueryTests
         await Assert.That(commands[1].ParameterText).IsEqualTo($"Guid:{First} | Guid:{Second}");
     }
 
+    /// <summary>
+    /// A NULL in a column mapped NOT NULL is broken data: one value fails on it as the list and the
+    /// entity query do, and is not taken for no row.
+    /// </summary>
+    [Test]
+    public async Task ANullInANotNullColumnFailsOneValueAsItFailsTheListAndTheEntity()
+    {
+        var scenario = LedgerScenario.Open();
+        await using var session = scenario.Factory.OpenSession();
+        var ledgers = new LedgerBook(session).Ledgers;
+
+        scenario.Database.ReturnsRow([("id", null)]);
+        scenario.Database.ReturnsRow([("name", null)]);
+        scenario.Database.ReturnsRow([("id", null)]);
+        scenario.Database.ReturnsRow(LedgerScenario.LedgerRow(First, null!));
+
+        await Assert
+            .That(async () => await ledgers.IdOf(First))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("NULL in column 'id'");
+
+        await Assert
+            .That(async () => await ledgers.NameOf(First))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("NULL in column 'name'");
+
+        await Assert
+            .That(async () => await ledgers.IdsOf(First))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("NULL in column 'id'");
+
+        await Assert
+            .That(async () => await ledgers.Matching(First))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("is NULL");
+    }
+
+    [Test]
+    public async Task OneValueIsTheValueAndRefusesNoRowAndTwo()
+    {
+        var scenario = LedgerScenario.Open();
+        await using var session = scenario.Factory.OpenSession();
+        var ledgers = new LedgerBook(session).Ledgers;
+
+        scenario.Database.ReturnsRow([("id", Second)]);
+        scenario.Database.ReturnsNoRow();
+        scenario.Database.ReturnsNoRow();
+        scenario.Database.ReturnsRows(
+            [("id", First)],
+            [
+                [Second],
+            ]
+        );
+        scenario.Database.ReturnsRows(
+            [("name", "a")],
+            [
+                ["b"],
+            ]
+        );
+
+        await Assert.That(await ledgers.IdOf(First)).IsEqualTo(Second);
+
+        await Assert
+            .That(async () => await ledgers.IdOf(First))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("LedgerRepository.IdOf found no row");
+
+        await Assert
+            .That(async () => await ledgers.NameOf(First))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("LedgerRepository.NameOf found no row");
+
+        await Assert.That(async () => await ledgers.IdOf(First)).Throws<NonUniqueResultException>();
+
+        await Assert
+            .That(async () => await ledgers.NameOf(First))
+            .Throws<NonUniqueResultException>();
+    }
+
     [Test]
     public async Task ATenantSessionFiltersAQueryWrittenAsTextByItsTenant()
     {

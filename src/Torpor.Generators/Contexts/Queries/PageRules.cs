@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Contexts.Queries.Translation;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Queries;
@@ -12,7 +13,11 @@ namespace Torpor.Generators.Contexts.Queries;
 internal static class PageRules
 {
     /// <summary>TORP0077 for what a signature or <c>[Query]</c> method cannot do with its pages.</summary>
-    public static IEnumerable<PipelineDiagnostic> RefusalsOf(QueryMethod method, ContextEntity read)
+    public static IEnumerable<PipelineDiagnostic> RefusalsOf(
+        QueryMethod method,
+        ContextEntity read,
+        bool projects
+    )
     {
         var pages = method.Parameters.Where(parameter => parameter.IsPage).ToList();
 
@@ -21,7 +26,7 @@ internal static class PageRules
             return [];
         }
 
-        return ReasonOf(method, pages, read) is { } reason
+        return ReasonOf(method, pages, read, projects) is { } reason
             ? [DeclarationRules.NotAQuery(method, reason)]
             : [];
     }
@@ -47,7 +52,8 @@ internal static class PageRules
     private static string? ReasonOf(
         QueryMethod method,
         List<QueryParameter> pages,
-        ContextEntity read
+        ContextEntity read,
+        bool projects
     )
     {
         if (pages.Count > 1)
@@ -57,8 +63,13 @@ internal static class PageRules
 
         var page = pages[0];
 
-        return method.Return.Shape switch
+        // After a 'select', 'long' and 'bool' are one value, not a count.
+        var shape = projects ? SelectionBinder.ShapeOf(method.Return.Shape) : method.Return.Shape;
+
+        return shape switch
         {
+            ReturnShape.Optional or ReturnShape.Single when projects =>
+                $"parameter '{page.Name}' is a Page, and a query that returns one value has no page; remove it, or return ValueTask<IList<T>> of the value",
             ReturnShape.Count or ReturnShape.Exists =>
                 $"parameter '{page.Name}' is a Page, which a count or exists query does not apply; remove it",
             ReturnShape.Optional or ReturnShape.Single =>

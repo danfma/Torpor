@@ -22,10 +22,26 @@ internal abstract record ProjectedSelect
     protected static string Property(ContextEntity entity, ContextColumn column) =>
         $"{Projections}.Property({new CriteriaCalls(entity).Column(column)})";
 
-    /// <summary>One column; <c>OrNull</c> where the method may give no value.</summary>
-    internal sealed record Value(ContextColumn Column, bool OrNull, bool IsValueType)
-        : ProjectedSelect
+    /// <summary>
+    /// Whether exactly one value is read from the list of rows: a value type that is not nullable
+    /// has nothing to stand for no row, and <c>UniqueResult</c> would not name the method.
+    /// </summary>
+    public virtual bool ReadsOneFromAList => false;
+
+    /// <summary>One column; <c>OrNull</c> where the method may give a <see langword="null"/>.</summary>
+    /// <param name="Column">The column read.</param>
+    /// <param name="OrNull">Whether the return type takes a <see langword="null"/>.</param>
+    /// <param name="IsValueType">Whether the value is a value type.</param>
+    /// <param name="IsRequired">Whether the method returns exactly one value.</param>
+    internal sealed record Value(
+        ContextColumn Column,
+        bool OrNull,
+        bool IsValueType,
+        bool IsRequired
+    ) : ProjectedSelect
     {
+        public override bool ReadsOneFromAList => IsRequired && IsValueType;
+
         public override string Calls(ContextEntity entity) => $".SetProjection({Selected(entity)})";
 
         private string Selected(ContextEntity entity)

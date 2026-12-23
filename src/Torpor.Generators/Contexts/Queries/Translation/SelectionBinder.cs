@@ -83,11 +83,12 @@ internal sealed class SelectionBinder(
             return null;
         }
 
-        // Exactly one value: no row must be told apart from a value, so it reads as null and throws.
+        // Exactly one value is read without OrNull, so a NULL in the column fails as in a list.
         return new ProjectedSelect.Value(
             column,
-            nullable || shape == ReturnShape.Single,
-            rows.RowIsValueType
+            nullable,
+            rows.RowIsValueType,
+            shape == ReturnShape.Single
         );
     }
 
