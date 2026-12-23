@@ -12,9 +12,6 @@ namespace Torpor.Allocations.Tests;
 [NotInParallel]
 public sealed class CriterionOperatorAllocationTests
 {
-    private const int Warmups = 4;
-    private const int Repeats = 3;
-
     private static readonly EntityShape Shape = EntityShape.Create(
         TableName.From("widgets"),
         ["id"],
@@ -56,27 +53,10 @@ public sealed class CriterionOperatorAllocationTests
 
     private static async Task AssertSameBytes(Action operators, Action restrictions)
     {
-        var expected = Smallest(restrictions);
-        var actual = Smallest(operators);
+        var expected = FlushMeter.SmallestBytesAllocatedBy(restrictions);
+        var actual = FlushMeter.SmallestBytesAllocatedBy(operators);
 
         await Assert.That(expected).IsGreaterThan(0);
         await Assert.That(actual).IsEqualTo(expected);
-    }
-
-    private static long Smallest(Action step)
-    {
-        for (var warmup = 0; warmup < Warmups; warmup++)
-        {
-            FlushMeter.BytesAllocatedBy(step);
-        }
-
-        var smallest = FlushMeter.BytesAllocatedBy(step);
-
-        for (var repeat = 1; repeat < Repeats; repeat++)
-        {
-            smallest = Math.Min(smallest, FlushMeter.BytesAllocatedBy(step));
-        }
-
-        return smallest;
     }
 }

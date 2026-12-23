@@ -465,6 +465,11 @@ the owner**, except those listed here; each takes the narrower public API.
   default is filled by position, unless it is also a `required` property, which an initializer sets
   by name.
 - `new` of a mapped entity is TORP0292: `select o` reads entities.
+- With more values by position than the constructor has parameters, TORP0292 names the way out: the
+  initializer, or that none can fill the class, when a member is outside the constructor, and
+  otherwise to pass only the parameters. The initializer it suggests names every member when the
+  values outnumber the members it would name, as in a class without constructor parameters, and
+  says to leave out what no member takes.
 - A list of nullable rows with a `new` is TORP0078: a `new` always creates its row.
 - A `ValueTask<T>` of one value selects without `OrNull`, so a NULL in a column mapped NOT NULL
   throws there as it does in a list and in an entity read. It throws naming the method for no row.
