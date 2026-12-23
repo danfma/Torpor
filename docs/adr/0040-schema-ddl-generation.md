@@ -239,6 +239,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | An enum column, native or not, that the script does not create on a mapped table | `The enum column '{column}' of table '{table}' is a column that the script does not create.` |
 | A table without a schema, named like a relation of the catalog | `Table '{table}' has no schema and has the name of a relation of the database's catalog, which a statement finds first: give the table a schema.` |
 | A native enum without a schema, named like a type of the catalog | `The enum type '{type}' has no schema and has the name of a type of the database's catalog, which its columns would get: name it with its schema, as in 'public.{type}'.` |
+| A schema with a name the database keeps for itself (`pg_` in PostgreSQL) | `Schema '{schema}' has a name that the database keeps for itself: name another.` |
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
 | One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
 | A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
@@ -324,7 +325,10 @@ CREATE INDEX "order_lines_order_id_idx" ON "order_lines" ("order_id");
   `SchemaCreationScript` are here too; the naming rule is in `src/Shared` (Decision 5).
 - `Torpor.Sql.Syntax`: `CreateSchemaStatement`, `CreateTableStatement`, `AddForeignKeyStatement` and
   `CreateIndexStatement`, written by an optional `ISchemaDdlDialect`. It has one `Write` per node and
-  `string? DefaultTypeOf(Type providerType)`, and `bool IsBuiltInType(DatabaseTypeName type)`. It is
+  `string? DefaultTypeOf(Type providerType)`, `bool IsBuiltInType(DatabaseTypeName type)`,
+  `bool IsCatalogTypeName(string name)`, `bool IsCatalogRelationName(string name)` and
+  `bool IsReservedSchemaName(string name)`. The interface has one implementation and is not settled:
+  a second dialect may split the judging of names from the writing. It is
   separate from `ISqlDialect` for the reason `IJsonSqlDialect` is
   (`src/Torpor/Sql/Syntax/IJsonSqlDialect.cs:27`): other dialects still compile. `PostgreSqlDialect`
   implements it.

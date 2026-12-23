@@ -5,6 +5,9 @@ namespace Torpor.Sql.Dialects;
 
 public sealed partial class PostgreSqlDialect
 {
+    // The prefix PostgreSQL keeps for its own schemas and catalog objects.
+    private const string ReservedPrefix = "pg_";
+
     // The types of pg_catalog in PostgreSQL 18, without those that start with pg_ and without the
     // array types, which are these with a leading underscore.
     private static readonly FrozenSet<string> CatalogTypes = (
@@ -41,6 +44,14 @@ public sealed partial class PostgreSqlDialect
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
-        return name.StartsWith("pg_", StringComparison.Ordinal);
+        return name.StartsWith(ReservedPrefix, StringComparison.Ordinal);
+    }
+
+    /// <inheritdoc />
+    public bool IsReservedSchemaName(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        return name.StartsWith(ReservedPrefix, StringComparison.Ordinal);
     }
 }

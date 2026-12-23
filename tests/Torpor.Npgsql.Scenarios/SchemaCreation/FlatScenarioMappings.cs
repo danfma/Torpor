@@ -9,8 +9,11 @@ namespace Torpor.Npgsql.Scenarios.SchemaCreation;
 /// scenario fails when an entity is missing from it. The mappings of the script scenarios themselves
 /// are not in it: each has its own scenario. Slice 3 replaces the list with that registry.
 /// </summary>
-internal static class FlatScenarioMappings
+public static class FlatScenarioMappings
 {
+    /// <summary>The generated registry of this assembly, which the list is checked against.</summary>
+    public static void AddEveryMappingTo(MappingCatalog catalog) => TorporMappings.AddTo(catalog);
+
     public static void AddTo(MappingCatalog catalog)
     {
         catalog.Add<

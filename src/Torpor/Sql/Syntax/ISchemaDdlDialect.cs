@@ -49,4 +49,9 @@ public interface ISchemaDdlDialect
     /// <param name="name">The table name, without a schema.</param>
     /// <returns><see langword="true"/> when the catalog's relation is the one found.</returns>
     bool IsCatalogRelationName(string name);
+
+    /// <summary>Whether the database keeps this schema name for itself, so a script cannot create it.</summary>
+    /// <param name="name">The schema name.</param>
+    /// <returns><see langword="true"/> when the name is reserved.</returns>
+    bool IsReservedSchemaName(string name);
 }

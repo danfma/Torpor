@@ -15,6 +15,8 @@ internal sealed class CitextDialect : DelegatingDialect, ISchemaDdlDialect
 
     public bool IsCatalogRelationName(string name) => Schema.IsCatalogRelationName(name);
 
+    public bool IsReservedSchemaName(string name) => Schema.IsReservedSchemaName(name);
+
     public bool IsBuiltInType(DatabaseTypeName type) =>
         type == DatabaseTypeName.From("citext") || Schema.IsBuiltInType(type);
 

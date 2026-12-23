@@ -577,6 +577,30 @@ public sealed class SchemaCreationRefusalTests
     }
 
     [Test]
+    public async Task ASchemaCannotHaveANameTheDatabaseKeepsForItself()
+    {
+        Declare<Reserved>(
+            "reserved",
+            [Column<string>("id", type: "pg_catalog.mood")],
+            schema: "pg_app"
+        );
+
+        var message = Refusal(Register<Reserved>, catalog =>
+            catalog.AddEnumColumn(
+                NativeEnumColumn.Of("pg_app", "reserved", "id", "pg_catalog.mood", "calm")
+            )
+        );
+
+        await Assert
+            .That(message)
+            .IsEqualTo(
+                "The schema creation script cannot be written (2 problems):\n"
+                    + "- Schema 'pg_app' has a name that the database keeps for itself: name another.\n"
+                    + "- Schema 'pg_catalog' has a name that the database keeps for itself: name another."
+            );
+    }
+
+    [Test]
     public async Task ATableThatNamesItsSchemaOrHasTheNameOfACatalogTypeIsScripted()
     {
         Declare<Qualified>("pg_class", [Column<Guid>("id")], schema: "public");
@@ -726,6 +750,8 @@ public sealed class SchemaCreationRefusalTests
     private sealed class Relic;
 
     private sealed class Catalogued;
+
+    private sealed class Reserved;
 
     private sealed class Qualified;
 

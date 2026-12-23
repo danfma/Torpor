@@ -85,7 +85,11 @@ if (args is ["schema"])
   class hierarchy is refused for now.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
   like a built-in type (`date`, `circle`, `money`), or a type or table whose name starts with `pg_`.
-  Give it a schema, as in `AsNativeEnum("public.circle")`.
+  Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_` is
+  refused too.
+- Two entities that share a table and do not map the same columns still get one table. A required
+  column that only one of them maps is `NOT NULL`, so an insert through the other fails with `23502`
+  until you give the column a default. Validation does not report it.
 - It creates the native enum types that the mappings register, and no other type. One column of an
   extension type or a domain refuses the whole script. Generate it from a factory without that
   mapping and the mappings that reference it, and write their tables by hand.

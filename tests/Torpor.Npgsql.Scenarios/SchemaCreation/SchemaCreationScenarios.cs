@@ -10,6 +10,7 @@ using Torpor.Npgsql.Scenarios.Inheritance.Associations;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql;
+using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
 using Torpor.Sql.Schema;
 
@@ -235,29 +236,27 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    public async Task TheFlatMappingsLeaveNoEntityOutButTheHierarchies()
+    public async Task TheDialectKnowsEveryNameOfTheCatalog()
     {
-        var registry = new MappingCatalog();
-        var flat = new MappingCatalog();
+        await using var empty = await EmptyDatabase.CreateAsync(database);
 
-        TorporMappings.AddTo(registry);
-        FlatScenarioMappings.AddTo(flat);
+        var types = await empty.RowsAsync(
+            "SELECT typname::text FROM pg_type WHERE typnamespace = 'pg_catalog'::regnamespace"
+        );
 
-        var refusal = await Assert
-            .That(() => Factory(TorporMappings.AddTo).GenerateSchemaCreationScript())
-            .Throws<InvalidOperationException>();
+        var relations = await empty.RowsAsync(
+            "SELECT relname::text FROM pg_class WHERE relnamespace = 'pg_catalog'::regnamespace AND relkind IN ('r', 'v', 'm')"
+        );
 
-        var scriptScenarios = $"{typeof(Specimen).Namespace}.";
+        var dialect = PostgreSqlDialect.Instance;
+        var unknownTypes = types.Split('\n').Where(name => !dialect.IsCatalogTypeName(name));
 
-        var missing = EntityNames(registry)
-            .Except(EntityNames(flat))
-            .Where(name => !name.StartsWith(scriptScenarios, StringComparison.Ordinal))
-            .Where(name =>
-                !refusal!.Message.Contains($"'{name}' is the root", StringComparison.Ordinal)
-            )
-            .Order(StringComparer.Ordinal);
+        var unknownRelations = relations
+            .Split('\n')
+            .Where(name => !dialect.IsCatalogRelationName(name));
 
-        await Assert.That(Lines(missing)).IsEqualTo("");
+        await Assert.That(Lines(unknownTypes)).IsEqualTo("");
+        await Assert.That(Lines(unknownRelations)).IsEqualTo("");
     }
 
     [Test]
@@ -381,21 +380,6 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
 
             throw;
         }
-    }
-
-    private static List<string> EntityNames(MappingCatalog catalog)
-    {
-        var names = new List<string>();
-
-        foreach (var model in catalog.Models)
-        {
-            if (model is not null)
-            {
-                names.Add(model.EntityName);
-            }
-        }
-
-        return names;
     }
 
     private static string Lines(params IEnumerable<string> lines) => string.Join('\n', lines);

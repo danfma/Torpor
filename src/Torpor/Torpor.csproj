@@ -32,8 +32,6 @@
   <ItemGroup>
     <!-- Session internals (catalog, statements, entry table) are exercised directly by the unit tests. -->
     <InternalsVisibleTo Include="Torpor.Tests" />
-    <!-- Its creation script scenarios compare the registered entities of two catalogs. -->
-    <InternalsVisibleTo Include="Torpor.Npgsql.Scenarios" />
     <InternalsVisibleTo Include="Torpor.Allocations.Tests" />
     <!-- The generator keeps a copy of ProviderTypes; its tests compare the copy with this list. -->
     <InternalsVisibleTo Include="Torpor.Generators.Tests" />

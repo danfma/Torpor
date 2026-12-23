@@ -58,7 +58,7 @@ internal sealed class SchemaRefusals
 
         if (name.Schema is { } schema)
         {
-            _names.Mapped(schema, $"schema '{schema}'");
+            CheckSchema(schema);
         }
         else if (_dialect.IsCatalogRelationName(name.Name))
         {
@@ -81,6 +81,18 @@ internal sealed class SchemaRefusals
         foreach (var index in table.Indexes)
         {
             _names.Relation(name.Schema, index.Name, $"index of {description}");
+        }
+    }
+
+    private void CheckSchema(string schema)
+    {
+        _names.Mapped(schema, $"schema '{schema}'");
+
+        if (_dialect.IsReservedSchemaName(schema))
+        {
+            _problems.Add(
+                $"Schema '{schema}' has a name that the database keeps for itself: name another."
+            );
         }
     }
 
@@ -335,7 +347,7 @@ internal sealed class SchemaRefusals
 
             if (type.Type.Schema is { } schema)
             {
-                _names.Mapped(schema, $"schema '{schema}'");
+                CheckSchema(schema);
             }
             else if (_dialect.IsCatalogTypeName(type.Type.Name))
             {
