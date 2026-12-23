@@ -5,15 +5,19 @@ note compares it with a flat entity over a table of the same shape and with the 
 
 Written on 2026-12-23. **Development notes, not a public claim.**
 
-**Read this first.** The figures are from one run on a 4 vCPU cloud VM. A difference is called "no
-difference seen" when BenchmarkDotNet's `Ratio` is within one `RatioSD` of 1.00.
+**Read this first.** The figures are from one run on a 4 vCPU cloud VM. A time difference is
+called "no difference seen" when the two confidence intervals BenchmarkDotNet reports (99.9%) overlap.
+An interval covers the samples of one run, so a difference of a few percent may not repeat.
 
-- **Reads, inserts and dirty flushes:** no difference in time seen.
 - **A stateless `UpdateMultiple` of cards and wires took 1.22× as long as the flat rows** (P50
   1.334 ms against 1.089 ms) and allocated 14.76 KB against 11.97 KB. It sends one `UPDATE` per
   concrete type, two here, where the flat call sends one.
 - **A clean flush of 100 entities took longer:** 1.08× with cards only and 1.11× with cards and
   wires, about 0.1 μs per flush, 0 B on both sides.
+- **A stateless `Get` by the subtype took 1.03× as long.**
+- **Card-only writes took less:** inserts 0.96× (`Add` and flush) and 0.94× (`InsertMultiple`), a
+  stateless update 0.92×. A subtype writes two columns fewer than the flat class.
+- **In every other pair no difference in time was seen.**
 - **The hierarchy allocated less** for inserts (0.82×–0.84×), queries (0.91×–0.94×) and a stateless
   update of cards only (0.91×). The flat class is a wider object than a subtype, and its writes bind
   the columns of both subtypes.
@@ -36,12 +40,18 @@ Command:
 scripts/run-benchmarks.sh --filter '*Hierarchy*' --launchCount 3
 ```
 
-It was run once: 34 benchmarks. The code is in `benchmarks/Torpor.Benchmarks/Hierarchy/`.
+It was run once: 34 benchmarks. The measured commit is older than the `main` this note was merged
+with, which has later changes to the library; they were not measured.
+
+The benchmark assembly registers all its mappings in one `TorporMappings.AddTo`, so the four new
+ones add 32 B to each per-session array with a slot per entity type in the other benchmarks that
+call it: 32 B for a session, 64 B for a stateless session that reads. The code is in `benchmarks/Torpor.Benchmarks/Hierarchy/`.
 BenchmarkDotNet warned that the insert iterations (down to about 18 ms) and the stateless update
 iterations (about 29–38 ms) are shorter than the 100 ms it recommends.
 
 `Ratio` and `Alloc ratio` are BenchmarkDotNet's own, against the flat row above. `Ratio` is a ratio
-of means, so it can differ slightly from the quotient of the two P50s.
+of means, so it can differ from the quotient of the two P50s; `StatelessMixed` of the inserts is the
+one row where they point in opposite directions.
 
 ## Clean flush
 
@@ -81,7 +91,7 @@ root (`Root`) and by its subtype (`Subtype`).
 | Subtype | 182.1 μs | 4.51 KB | 1.01 ± 0.04 | 1.00 | no difference seen |
 | StatelessFlat | 171.5 μs | 3.63 KB | 1.00 | 1.00 | baseline |
 | StatelessRoot | 171.1 μs | 3.61 KB | 1.00 ± 0.04 | 1.00 | no difference seen |
-| StatelessSubtype | 177.3 μs | 3.66 KB | 1.03 ± 0.04 | 1.01 | no difference seen |
+| StatelessSubtype | 177.3 μs | 3.66 KB | 1.03 ± 0.04 | 1.01 | slower |
 
 ## Query
 
@@ -109,13 +119,17 @@ same values. The flat entity binds two columns that a subtype leaves out.
 | Benchmark | P50 | Allocated | Ratio ± SD | Alloc ratio | Verdict (time) |
 |---|---:|---:|---:|---:|---|
 | FlatCards | 19.25 ms | 2.47 MB | 1.00 | 1.00 | baseline |
-| Subtype | 18.25 ms | 2.08 MB | 0.96 ± 0.08 | 0.84 | no difference seen |
+| Subtype | 18.25 ms | 2.08 MB | 0.96 ± 0.08 | 0.84 | faster |
 | FlatMixed | 19.34 ms | 2.47 MB | 1.00 | 1.00 | baseline |
 | Mixed | 18.34 ms | 2.08 MB | 0.98 ± 0.13 | 0.84 | no difference seen |
 | StatelessFlatCards | 18.89 ms | 2.14 MB | 1.00 | 1.00 | baseline |
-| StatelessSubtype | 17.91 ms | 1.75 MB | 0.94 ± 0.07 | 0.82 | no difference seen |
+| StatelessSubtype | 17.91 ms | 1.75 MB | 0.94 ± 0.07 | 0.82 | faster |
 | StatelessFlatMixed | 19.04 ms | 2.13 MB | 1.00 | 1.00 | baseline |
 | StatelessMixed | 18.15 ms | 1.75 MB | 1.03 ± 0.13 | 0.82 | no difference seen |
+
+The first of the three launches of the stateless `StatelessMixed` insert was slow: its median was
+24.48 ms, against 18.34 ms and 18.01 ms in the other two. That is why its mean is above the flat one
+while its P50 is below.
 
 ## Stateless update
 
@@ -126,7 +140,7 @@ flat entity updates every column of its table but the key, and a subtype only it
 | Benchmark | P50 | Allocated | Ratio ± SD | Alloc ratio | Verdict |
 |---|---:|---:|---:|---:|---|
 | StatelessFlatCards | 1.119 ms | 12.03 KB | 1.00 | 1.00 | baseline |
-| StatelessSubtype | 1.017 ms | 10.92 KB | 0.92 ± 0.08 | 0.91 | no difference seen |
+| StatelessSubtype | 1.017 ms | 10.92 KB | 0.92 ± 0.08 | 0.91 | faster |
 | StatelessFlatMixed | 1.089 ms | 11.97 KB | 1.00 | 1.00 | baseline |
 | StatelessMixed | 1.334 ms | 14.76 KB | 1.22 ± 0.10 | 1.23 | slower |
 
@@ -134,8 +148,7 @@ flat entity updates every column of its table but the key, and a subtype only it
 
 `HierarchyStatelessWrites` groups a call that holds several concrete types by type, and
 `TypeBucketedUpdateExecution` executes one column-array `UPDATE` for each group, all inside one
-transaction. The statements differ: each sets the root's columns and those of one subtype, so one
-statement cannot write both without overwriting the other subtype's columns.
+transaction. The statements differ: each sets the root's columns and those of one subtype.
 
 The statements were counted in the PostgreSQL log (`log_statement=all`, a `--job Dry` run of the two
 mixed benchmarks at `f7f7eb0`), over 66 operations of each:
