@@ -140,6 +140,7 @@ public sealed class PublicQueryContractTests
         await Assert
             .That(SurfaceOf(typeof(ResultTransformer<>)))
             .IsEqualTo("ResultTransformer`1.static ResultTransformer<TResult> Generated()");
+
         await Assert
             .That(SurfaceOf(typeof(Transformers)))
             .IsEqualTo("Transformers.static ResultTransformer<TResult> AliasToBean()");

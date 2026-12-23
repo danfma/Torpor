@@ -84,12 +84,19 @@ internal sealed class SelectionReader(string variable)
 
         foreach (var argument in arguments)
         {
-            if (argument.NameColon is not null || !argument.RefKindKeyword.IsKind(SyntaxKind.None))
+            // A function is the first thing to say, however the argument that holds it is written.
+            if (
+                !Calls(argument.Expression)
+                && (
+                    argument.NameColon is not null
+                    || !argument.RefKindKeyword.IsKind(SyntaxKind.None)
+                )
+            )
             {
                 Refusal ??= UnsupportedConstructs.Of(
                     argument,
                     $"the argument '{argument}'",
-                    "pass the member by position, or name it in an initializer"
+                    "pass the member by position"
                 );
 
                 return null;

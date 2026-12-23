@@ -296,6 +296,7 @@ public sealed class TextQuerySelectionTests
     [Arguments("lower(o.Notes)")]
     [Arguments("o.Notes.ToUpper()")]
     [Arguments("new Narrow(o.Notes.ToUpper())")]
+    [Arguments("new Narrow(Notes: upper(o.Notes))")]
     [Arguments("new Narrow(upper(o.Notes))")]
     [Arguments("new Sheet { Priority = length(o.Notes) }")]
     public async Task AFunctionInTheSelectIsRefusedNamingTheWayOut(string select)
@@ -407,14 +408,17 @@ public sealed class TextQuerySelectionTests
     }
 
     [Test]
-    public async Task AMemberInParenthesesIsTheMemberInEveryForm()
+    [Arguments("(o.Priority)", "int")]
+    [Arguments("new Ranked((o.Priority))", "Ranked")]
+    [Arguments("new Sheet { Priority = (o.Priority), Quantity = (o.Quantity) }", "Sheet")]
+    public async Task AMemberInParenthesesIsTheMemberInEveryForm(string select, string row)
     {
-        var constructed = Implementation(
-            "from o in Orders select new Ranked((o.Priority))",
-            "public partial ValueTask<IList<Ranked>> Find();"
+        var found = Implementation(
+            $"from o in Orders select {select}",
+            $"public partial ValueTask<IList<{row}>> Find();"
         );
 
-        await Assert.That(constructed).Contains($"Projections.Property({Columns}.Priority)");
+        await Assert.That(found).Contains($"Projections.Property({Columns}.Priority)");
     }
 
     [Test]
@@ -479,7 +483,11 @@ public sealed class TextQuerySelectionTests
 
     [Test]
     [Arguments("new Extra(o.Priority) { Note = o.Notes }", "TORP0092", "")]
-    [Arguments("new Extra(o.Priority)", "TORP0292", "cannot fill Note")]
+    [Arguments(
+        "new Extra(o.Priority)",
+        "TORP0292",
+        "cannot fill Note besides the constructor, so write criteria with a projection list"
+    )]
     [Arguments("new Extra { Priority = o.Priority }", "TORP0292", "pass it by position")]
     [Arguments("new Extra { Missing = o.Priority }", "TORP0292", "has no property 'Missing'")]
     [Arguments("new Extra { Note = o.Notes, Note = o.Notes }", "TORP0292", "set twice")]
