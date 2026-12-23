@@ -15,12 +15,12 @@ internal static class FetchRules
     public static IEnumerable<PipelineDiagnostic> RefusalsOf(
         QueryMethod method,
         ContextEntity read,
-        bool projects
+        RowsRead rows
     )
     {
         foreach (var parameter in method.Parameters)
         {
-            if (ReasonOf(method, parameter, read, projects) is { } reason)
+            if (ReasonOf(method, parameter, read, rows) is { } reason)
             {
                 yield return DeclarationRules.NotAQuery(method, reason);
             }
@@ -49,7 +49,7 @@ internal static class FetchRules
         QueryMethod method,
         QueryParameter parameter,
         ContextEntity read,
-        bool projects
+        RowsRead rows
     )
     {
         if (parameter.Fetched is not { } fetched)
@@ -57,12 +57,15 @@ internal static class FetchRules
             return null;
         }
 
-        if (projects)
+        if (rows == RowsRead.Values)
         {
             return $"parameter '{parameter.Name}' fetches an association, but a query with a 'select' reads no entity to fill; remove it";
         }
 
-        if (method.Return.Shape is ReturnShape.Count or ReturnShape.Exists)
+        if (
+            rows == RowsRead.Entities
+            && method.Return.Shape is ReturnShape.Count or ReturnShape.Exists
+        )
         {
             return $"parameter '{parameter.Name}' fetches an association, which a count or exists query does not load; remove it";
         }

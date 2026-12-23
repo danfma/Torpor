@@ -138,7 +138,7 @@ internal static class CriteriaResult
     }
 
     /// <summary>
-    /// The one row of a list, which fails as <c>UniqueResult</c> does on a second one; a NULL the
+    /// The one row of a list of two at most, which fails as <c>UniqueResult</c> does on a second one; a NULL the
     /// column cannot hold fails while the list is read.
     /// </summary>
     private static IEnumerable<string> TheOnlyRowOf(
@@ -148,7 +148,7 @@ internal static class CriteriaResult
         IEnumerable<QueryParameter> parameters
     )
     {
-        var row = QueryLocals.Of("row", parameters);
+        var row = QueryLocals.OfTheRow([.. parameters]);
 
         var noRow = GeneratedSyntax.Literal(NoRow(name));
 

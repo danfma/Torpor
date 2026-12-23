@@ -72,7 +72,7 @@ public readonly struct ProjectionColumnReaders
         {
             throw new InvalidOperationException(
                 $"Member '{_shape!.MemberAt(member).Name}' of '{_shape.ResultName}' is a {TypeNames.Of<TMember>()}, "
-                    + $"but column '{column}' reads a {TypeNames.Of(type!)}. Declare the member with the column's type or its nullable form."
+                    + $"but the column aliased '{column}' reads a {TypeNames.Of(type!)}. Declare the member with the column's type or its nullable form."
             );
         }
     }

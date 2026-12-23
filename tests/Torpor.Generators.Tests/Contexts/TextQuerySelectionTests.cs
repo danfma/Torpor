@@ -64,6 +64,7 @@ public sealed class TextQuerySelectionTests
         await Assert.That(single).Contains("switch");
         await Assert.That(single).Contains("OrderRepository.Find found no row");
         await Assert.That(single).Contains("NonUniqueResultException");
+        await Assert.That(single).Contains(".Take(2).SetProjection(");
 
         var text = Implementation(
             "from o in Orders select o.Number",
@@ -335,6 +336,43 @@ public sealed class TextQuerySelectionTests
         );
 
         await Assert.That(found).Contains("[var ___row] => ___row,");
+    }
+
+    /// <summary>A collection is read into a local of its own, which the row must not take.</summary>
+    [Test]
+    [Arguments("row")]
+    [Arguments("__row")]
+    public async Task OneValueCompilesBesideACollectionNamedAsItsRow(string name)
+    {
+        var found = Implementation(
+            $"from o in Orders where {name}.Contains(o.Priority) select o.Priority",
+            $"public partial ValueTask<int> Find(System.Collections.Generic.List<int> {name});"
+        );
+
+        await Assert.That(found).Contains("OrderRepository.Find found no row");
+    }
+
+    [Test]
+    public async Task ARefusedTextWithAnAssociationIsNotTakenForACount()
+    {
+        var reported = TextQueryLocations.Reported(
+            "[Query(\"from o in Orders select o.Priority + 1\")] public partial ValueTask<long> Find(Torpor.Sessions.Associations.Association<Order> lines);",
+            Dtos
+        );
+
+        await Assert.That(reported.Single().Id).IsEqualTo("TORP0092");
+    }
+
+    /// <summary>What a page's declaration breaks does not depend on reading the text.</summary>
+    [Test]
+    public async Task ARefusedTextStillReportsTwoPages()
+    {
+        var reported = TextQueryLocations.Reported(
+            "[Query(\"from o in Orders select o.Priority + 1\")] public partial ValueTask<IList<int>> Find(Torpor.Sessions.Queries.Page first, Torpor.Sessions.Queries.Page second);",
+            Dtos
+        );
+
+        await Assert.That(reported.Select(finding => finding.Id)).Contains("TORP0077");
     }
 
     [Test]

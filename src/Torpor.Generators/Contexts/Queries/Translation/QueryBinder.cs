@@ -28,12 +28,11 @@ internal sealed class QueryBinder(
         var binding = new QueryBinding(map);
         binding.Refuse(_declaration.RefusalOf(method));
 
-        var projects = reading is ReadQuery { Model.Selection: not null };
+        var rows = RowsOf(reading);
 
-        // A refused text may have had a 'select', so no rule of the result's shape judges its page.
         var controls = FetchRules
-            .RefusalsOf(method, entity, projects)
-            .Concat(reading is RefusedQuery ? [] : PageRules.RefusalsOf(method, entity, projects));
+            .RefusalsOf(method, entity, rows)
+            .Concat(PageRules.RefusalsOf(method, entity, rows));
 
         foreach (var refusal in controls)
         {
@@ -62,6 +61,14 @@ internal sealed class QueryBinder(
             ? Refused(method, binding)
             : BoundQuery.Planned(method, plan, binding.Warnings);
     }
+
+    private static RowsRead RowsOf(QueryReading reading) =>
+        reading switch
+        {
+            ReadQuery { Model.Selection: null } => RowsRead.Entities,
+            ReadQuery => RowsRead.Values,
+            _ => RowsRead.Unknown,
+        };
 
     /// <summary>Its own findings, unless the context's declaration may be what is wrong.</summary>
     private static BoundQuery Refused(QueryMethod method, QueryBinding binding) =>

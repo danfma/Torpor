@@ -447,9 +447,9 @@ the owner**; each takes the narrower public API.
 - A list of nullable rows with a `new` is TORP0078: a `new` always creates its row.
 - A `ValueTask<T>` of one value selects without `OrNull`, so a NULL in a column mapped NOT NULL
   throws there as it does in a list and in an entity read. It throws naming the method for no row.
-  For a value type the body reads the list, with the same SQL, and takes its only element: a second
-  row throws `NonUniqueResultException`, after every row was read, and each call allocates the list.
-  A reference type keeps `UniqueResult`.
+  For a value type the body adds `Take(2)`, reads the list and takes its only element, so it reads
+  two rows at most; a second throws `NonUniqueResultException`, and each call allocates the list.
+  Its SQL therefore ends in a `LIMIT`. A reference type keeps `UniqueResult`.
 - A `ValueTask<T?>` over a column mapped NOT NULL still reads a NULL as `null`, as no row does.
 - `select` of a component, a generated `xmin` or a `jsonb` document gets the message of a
   comparison on it (TORP0082).
