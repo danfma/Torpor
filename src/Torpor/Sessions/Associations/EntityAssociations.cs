@@ -72,18 +72,19 @@ public sealed class EntityAssociations
 
     /// <summary>
     /// Gets how many collection loaders the entity has: one slot for each one-to-many edge, then one
-    /// for each many-to-many edge. The three members here are the only place that knows this order.
+    /// for each many-to-many edge.
+    /// The selects of <see cref="CollectionEdges"/> follow the same order.
     /// </summary>
     internal int CollectionCount => _oneToMany.Length + _manyToMany.Length;
+
+    /// <summary>Gets the associations of an entity that has none.</summary>
+    public static EntityAssociations None { get; } = new([], [], [], []);
 
     /// <summary>Gets the loader slot of the many-to-many edge at <paramref name="index"/>.</summary>
     internal int SlotOfJoin(int index) => _oneToMany.Length + index;
 
     /// <summary>Gets the many-to-many edge a slot serves, or a negative number for a one-to-many slot.</summary>
     internal int JoinIndexOf(int slot) => slot - _oneToMany.Length;
-
-    /// <summary>Gets the associations of an entity that has none.</summary>
-    public static EntityAssociations None { get; } = new([], [], [], []);
 
     /// <summary>Creates the associations of an entity without element collections.</summary>
     /// <param name="manyToOne">The many-to-one edges, in declaration order.</param>
