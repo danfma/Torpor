@@ -154,13 +154,13 @@ public sealed class ArrayBindingTests
 
         var binder = new RecordingBinder();
 
-        Action[] binds =
-        [
+        var binds = new Action[]
+        {
             () => conversions.Bind(binder.Sink(), new[] { Mood.Sad }),
             () => conversions.Bind(binder.Sink(), new Mood?[] { Mood.Sad }),
             () => conversions.Bind(binder.Sink(), new List<Mood> { Mood.Sad }),
             () => conversions.Bind(binder.Sink(), new List<Mood?> { Mood.Sad }),
-        ];
+        };
 
         await Assert
             .That(binds[form])
