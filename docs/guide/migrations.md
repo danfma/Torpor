@@ -85,7 +85,7 @@ if (args is ["schema"])
   class hierarchy is refused for now, and so is a many-to-many collection, whose join table is not
   created yet.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
-  like a built-in type (`date`, `circle`, `money`), or a type or table whose name starts with `pg_`.
+  like a built-in type (`date`, `circle`, `money`, and `serial`, which would become an integer column), or a type or table whose name starts with `pg_`.
   Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_`, or is
   `information_schema`, is refused too.
 - Two entities that share a table and do not map the same columns still get one table. A required

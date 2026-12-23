@@ -535,6 +535,12 @@ public sealed class SchemaCreationRefusalTests
     [Arguments("jsonb")]
     [Arguments("_int4")]
     [Arguments("pg_lsn")]
+    [Arguments("smallserial")]
+    [Arguments("serial2")]
+    [Arguments("serial")]
+    [Arguments("serial4")]
+    [Arguments("bigserial")]
+    [Arguments("serial8")]
     public async Task ANativeEnumWithoutASchemaCannotHaveTheNameOfACatalogType(string name)
     {
         Declare<Era>("eras", [Column<string>("id", type: name)]);
@@ -553,6 +559,7 @@ public sealed class SchemaCreationRefusalTests
     [Test]
     [NotInParallel]
     [Arguments("public.circle")]
+    [Arguments("public.serial")]
     [Arguments("Date")]
     [Arguments("_mood")]
     public async Task ANativeEnumThatNoCatalogTypeHidesIsScripted(string type)

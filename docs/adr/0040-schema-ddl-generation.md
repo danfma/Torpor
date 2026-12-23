@@ -258,7 +258,9 @@ The method throws one `InvalidOperationException`. Its message starts with
   The dialect answers: `ISchemaDdlDialect.IsCatalogTypeName` and `IsCatalogRelationName`.
   `IsBuiltInType` cannot: it says which types a script may use without creating them (`jsonb`), and
   `circle` is a type of the catalog that it may not. In PostgreSQL the types are those of
-  `pg_catalog` in version 18, their array types, and every name that starts with `pg_`. The relations
+  `pg_catalog` in version 18, their array types, and every name that starts with `pg_`. So are
+  `smallserial`, `serial`, `bigserial` and their aliases `serial2`, `serial4` and `serial8`, which are
+  in no catalog: without a schema the parser makes such a column an integer with a sequence. The relations
   are the names that start with `pg_`. A table may have the name of a catalog type, such as `date`.
 - **What shares names.** In one schema, tables, indexes and primary keys share names. Tables and enum
   types share names too (PostgreSQL gives every table a type of its own name), but an enum type may
