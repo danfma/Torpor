@@ -56,7 +56,8 @@ public interface ISchemaDdlDialect
     bool IsReservedSchemaName(string name);
 
     /// <summary>
-    /// Whether every new database has this schema, so a script uses it without creating it.
+    /// Whether a script may put objects in this schema without creating it. A reserved schema is
+    /// not one: see <see cref="IsReservedSchemaName"/>.
     /// </summary>
     /// <param name="name">The schema name, as the mapping writes it.</param>
     /// <returns><see langword="true"/> when the script leaves its creation out.</returns>

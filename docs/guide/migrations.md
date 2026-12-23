@@ -87,8 +87,8 @@ if (args is ["schema"])
 - A class hierarchy gets one table. The discriminator is `NOT NULL`, the columns of subtypes are
   nullable, and the table holds the foreign keys and indexes of every type. A reference to a subtype
   is a foreign key to that table, so the database does not check the type of the row. An entity that
-  shares the table without mapping the discriminator is refused, because it could not insert a row.
-  So is a required column that another entity maps and that is the key of a collection of a subtype:
+  shares the table without mapping the discriminator is refused, also when the application only reads
+  it, because it could not insert a row. So is a required column that another entity maps and that is the key of a collection of a subtype:
   the other rows are inserted without it. Make that member nullable; a database default
   does not lift the refusal.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named

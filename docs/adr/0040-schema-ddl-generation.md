@@ -289,7 +289,8 @@ The method throws one `InvalidOperationException`. Its message starts with
   `NOT NULL`, as validation expects (`SchemaComparer.CompareColumn`). Two
   exceptions, both in the table of a class hierarchy, are refused: an entity that does not map the
   discriminator, which is required and has no default, also when that entity is only read
-  (*confirmed by the owner on 2026-12-23*), and a mapped `NOT NULL` column that is also the key of a collection of a subtype,
+  (*confirmed by the owner on 2026-12-23*), and a mapped
+  `NOT NULL` column that is also the key of a collection of a subtype,
   which the other rows are inserted without. Validation reports the second one too, unless the
   column has a default.
 - Validation keeps accepting what the script refuses, with the one exception above: since #101 it
@@ -300,7 +301,8 @@ The method throws one `InvalidOperationException`. Its message starts with
 ### 7. Order, determinism and safety
 
 - **Order of statements:**
-  1. `CREATE SCHEMA IF NOT EXISTS`, for each schema a mapping names (`CompiledCatalog.cs:87`) that
+  1. `CREATE SCHEMA IF NOT EXISTS`, for each schema a mapping names
+     (`CompiledCatalog.NamedSchemas()`) that
      the dialect does not have built in (below);
   2. `CREATE TYPE ... AS ENUM`;
   3. `CREATE TABLE`, with its columns and then `CONSTRAINT ... PRIMARY KEY`;
@@ -354,7 +356,9 @@ CREATE INDEX "order_lines_order_id_idx" ON "order_lines" ("order_id");
   `CreateIndexStatement`, written by an optional `ISchemaDdlDialect`. It has one `Write` per node and
   `string? DefaultTypeOf(Type providerType)`, `bool IsBuiltInType(DatabaseTypeName type)`,
   `bool IsCatalogTypeName(string name)`, `bool IsCatalogRelationName(string name)`,
-  `bool IsReservedSchemaName(string name)` and `bool IsBuiltInSchema(string name)` (Decision 7). The interface has one implementation and is not settled:
+  `bool IsReservedSchemaName(string name)` and `bool IsBuiltInSchema(string name)` (Decision 7).
+  Adding the last one breaks a dialect written outside Torpor against the alpha packages: it has to
+  implement it. The interface has one implementation and is not settled:
   a second dialect may split the judging of names from the writing. It is
   separate from `ISqlDialect` for the reason `IJsonSqlDialect` is
   (`src/Torpor/Sql/Syntax/IJsonSqlDialect.cs:27`): other dialects still compile. `PostgreSqlDialect`
