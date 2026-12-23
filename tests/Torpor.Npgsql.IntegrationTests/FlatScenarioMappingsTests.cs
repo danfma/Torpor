@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Npgsql;
+using Torpor.Npgsql.Scenarios.Inheritance.Mapped;
 using Torpor.Npgsql.Scenarios.SchemaCreation;
 using Torpor.Sessions;
 
@@ -36,12 +37,15 @@ public sealed class FlatScenarioMappingsTests
             )
             .Throws<InvalidOperationException>();
 
-        // The script scenarios have mappings of their own, which the list does not hold.
-        var scriptScenarios = $"{typeof(Specimen).Namespace}.";
+        // Neither is in the list: the script scenarios have mappings of their own, and the flat
+        // entities of the generated hierarchy fixtures belong to hierarchies the script refuses.
+        var leftOut = new[] { $"{typeof(Specimen).Namespace}.", $"{typeof(Campaign).Namespace}." };
 
         var missing = EntityNames(registry)
             .Except(EntityNames(flat))
-            .Where(name => !name.StartsWith(scriptScenarios, StringComparison.Ordinal))
+            .Where(name =>
+                !leftOut.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal))
+            )
             .Where(name =>
                 !refusal!.Message.Contains($"'{name}' is the root", StringComparison.Ordinal)
             )

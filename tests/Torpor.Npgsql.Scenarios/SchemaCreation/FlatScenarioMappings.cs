@@ -6,8 +6,9 @@ namespace Torpor.Npgsql.Scenarios.SchemaCreation;
 /// <summary>
 /// Every mapping of this assembly but the class hierarchies, which the script refuses until slice 3
 /// of ADR-0040. The list is the generated <c>TorporMappings</c> without them, kept by hand, and a
-/// scenario fails when an entity is missing from it. The mappings of the script scenarios themselves
-/// are not in it: each has its own scenario. Slice 3 replaces the list with that registry.
+/// scenario fails when an entity is missing from it. Two groups are not in it: the mappings of the script
+/// scenarios themselves, which have their own scenarios, and the flat entities of the generated
+/// hierarchy fixtures, which belong to hierarchies. Slice 3 replaces the list with that registry.
 /// </summary>
 public static class FlatScenarioMappings
 {
