@@ -181,10 +181,23 @@ A separate comparison, on flat entities only. The base is `e783039d`, the last c
 first code of [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md), and the head is
 `dfb27dc9`. Everything merged between the two is in the comparison, not only that ADR.
 
-The benchmarks are the Torpor methods, run with `scripts/run-benchmarks.sh` and filters on them, on
-two identical 4 vCPU Arm cloud VMs. Each row was measured with both sides on one VM, in 4
-interleaved rounds. A figure below is the median of the 4 P50s. Single rounds can be far from it:
-some were about 40% slower than the other three.
+The comparison was run on two identical 4 vCPU Arm cloud VMs, in two halves of the Torpor methods,
+each with the default launch count:
+
+```bash
+scripts/run-benchmarks.sh --filter '*.GetByIdBenchmarks.Torpor' '*.LoadManyByIdBenchmarks.Torpor' '*.ChildrenOfOneBenchmarks.Torpor*' '*.StatelessListBenchmarks.*' '*.HydrationBenchmarks.Torpor*'
+```
+
+```bash
+scripts/run-benchmarks.sh --filter '*.CleanFlushBenchmarks.Torpor*' '*.UnchangedFlushBenchmarks.Torpor' '*.LoadModifyFlushBenchmarks.Torpor' '*.InsertManyBenchmarks.Torpor' '*.UpdateManyBenchmarks.Torpor'
+```
+
+Each half ran on one VM, with both sides on it, in 4 interleaved rounds: the base first in rounds 1
+and 3, the head first in rounds 2 and 4. A figure below is the median of the 4 P50s of a side.
+
+Single rounds can be far from it, and every deviation above 10% is in round 2 of the head: three
+`ChildrenOfOne` rows 33% to 39% over the head median, and `LoadModifyFlush` 20% over it. The largest
+deviation on the base is 9%.
 
 | Benchmark | Base | Head | Head against base |
 |---|---:|---:|---:|
@@ -213,11 +226,21 @@ In the full reports of the first round, what each side allocates is equal within
 Every row is within 3% but `CleanFlushBenchmarks.TorporFlush`, which went from 73.85 to 91.87 ns
 (+24%).
 
-That benchmark was then run at single commits, 2 launches each. The means were 73.5 ns at
-`e783039d` and 91.3 ns at `8ab67de9` (#159, element collections,
-[ADR-0036](../adr/0036-element-collections.md)). The later commits measured gave 92 to 94 ns, except
-`5e71bfd8`, whose run was noisy (104.2 ± 8.2 ns). The whole increase is therefore there at
-`8ab67de9`, and it does not come from the hierarchies. One commit lies between the two,
-`7cb7f4d7` (#158), which adds the hierarchy mapping declarations and their reading by the generator;
-it was not measured alone. A fix is in progress on the branch `fix/clean-flush-write-kinds`. The
-cause inside #159 is not proven yet.
+Without that row, 16 of the other 18 are slower on the head, by 0.19% to 2.59%; only `InsertMany` of
+10 and `UpdateMany` of 100 are not. Each of these differences is small enough to be noise, but this
+measurement cannot tell a general cost of 1% to 2% from noise. A longer comparison will follow the
+clean-flush fix.
+
+The clean flush was then run at single commits:
+
+```bash
+scripts/run-benchmarks.sh --filter '*.CleanFlushBenchmarks.TorporFlush' --launchCount 2
+```
+
+The means were 73.5 ns at `e783039d`, 74.9 ns (± 0.7) at `7cb7f4d7` (#158, the hierarchy mapping
+declarations and their reading by the generator) and 91.3 ns at `8ab67de9`, the next commit (#159,
+element collections, [ADR-0036](../adr/0036-element-collections.md)). The later commits measured
+gave 92 to 94 ns, except `5e71bfd8`, whose run was noisy (104.2 ± 8.2 ns). The step is therefore at
+#159 and does not come from the hierarchies. The 1.4 ns between the first two commits is not settled:
+their intervals do not overlap, but each is from a single run. The cause inside #159 is not proven
+yet. A fix follows ([#93](https://github.com/danfma/Torpor/issues/93)).

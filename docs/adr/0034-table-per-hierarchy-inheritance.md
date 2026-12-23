@@ -985,9 +985,13 @@ is spare.
   **Flat entities were also compared before and after the hierarchy work, from `e783039d` to
   `dfb27dc9`
   ([benchmark 0023](../benchmarks/0023-table-per-hierarchy.md#flat-tables-before-and-after-the-hierarchy-work)).
-  No regression was traced to this ADR. Every row was within 3% but a clean flush, 24% slower, an
-  increase that belongs to #159 of [ADR-0036](0036-element-collections.md): it is there at that
-  commit, and its cause is not proven yet.**
+  The gate of zero regression on flat entities stays open. It was measured, and no regression was
+  traced to this ADR's code, but a clean flush of flat entities is 24% slower because of #159 of
+  [ADR-0036](0036-element-collections.md): 74.9 ns at #158, the commit before it, and 91.3 ns at
+  #159, with the cause inside it not proven yet. Every other row was within 3%; 16 of those 18 were
+  slower, by 0.19% to 2.59%, which this measurement cannot tell from noise, so these differences are
+  not settled. A fix of the clean flush follows
+  ([#93](https://github.com/danfma/Torpor/issues/93)), and then a longer comparison.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`
