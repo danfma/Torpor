@@ -1932,7 +1932,7 @@ Error, `Torpor.Context`. See [ADR-0041](../adr/0041-projections-in-criteria.md).
 
 **Cause.** The `new` creates another class than the method returns, or its arguments do not match the constructor and members of the class: a missing or extra argument, or a property that cannot be set once.
 
-**Fix.** Match the constructor's parameters by position, or name settable properties in an initializer.
+**Fix.** Match the constructor's parameters by position, or name settable properties in an initializer. The two are not mixed: when a member outside the constructor must be filled beside a parameter that no initializer can set, write criteria with a projection list, or `[Sql]`.
 
 ## Runtime errors of read-only entities
 

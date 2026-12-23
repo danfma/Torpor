@@ -70,20 +70,11 @@ internal sealed class ConstructionTargets(
     }
 
     /// <summary>
-    /// The initializer to write instead, with the members in use that it can set, or else every
-    /// member.
+    /// The initializer to write instead, with the members in use, or else every member.
     /// </summary>
     private string Initializer()
     {
-        var used = type
-            .Members.Where(member =>
-                IsInUse(member)
-                && (
-                    member.Role.InitializedProperty is not null
-                    || member.Role.AssignedProperty is not null
-                )
-            )
-            .ToList();
+        var used = type.Members.Where(IsInUse).ToList();
 
         var members = used.Count > 0 ? used : type.Members.ToList();
         var assignments = string.Join(", ", members.Select(member => $"{member.Name} = ..."));

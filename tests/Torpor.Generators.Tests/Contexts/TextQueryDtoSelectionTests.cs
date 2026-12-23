@@ -84,6 +84,17 @@ public sealed class TextQueryDtoSelectionTests
             public required string? Note { get; init; }
         }
 
+        public sealed class Partial
+        {
+            public Partial(int priority = 0, long quantity = 0) => Quantity = quantity;
+
+            public required int Priority { get; init; }
+
+            public long Quantity { get; }
+
+            public required string? Note { get; init; }
+        }
+
         public sealed class Pair
         {
             public Pair(int priority, long quantity) => Priority = priority;
@@ -154,6 +165,11 @@ public sealed class TextQueryDtoSelectionTests
     [Arguments("new Required(o.Priority)", "Required", SetBoth)]
     [Arguments("new Defaulted(o.Priority)", "Defaulted", CannotFillNote)]
     [Arguments(
+        "new Partial(o.Priority)",
+        "Partial",
+        "write 'new Partial { Priority = ..., Note = ... }'"
+    )]
+    [Arguments(
         "new DefaultedRequired(o.Priority)",
         "DefaultedRequired",
         "write 'new DefaultedRequired { Priority = ..., Note = ... }'"
@@ -198,6 +214,7 @@ public sealed class TextQueryDtoSelectionTests
         "new DefaultedRequired { Priority = o.Priority, Note = o.Notes }",
         "DefaultedRequired"
     )]
+    [Arguments("new Partial { Priority = o.Priority, Note = o.Notes }", "Partial")]
     [Arguments("new Ranked(o.Priority)", "Ranked")]
     [Arguments("new Pair(o.Priority, o.Quantity)", "Pair")]
     public async Task TheRecommendedFormOfNewCompiles(string select, string row)
