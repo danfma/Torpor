@@ -12,8 +12,8 @@
   [ADR-0034](0034-table-per-hierarchy-inheritance.md) (hierarchies),
   [ADR-0038](0038-compiled-linq-queries.md), Decision 6
 - **Amends:** ADR-0006, Decision 7, and ADR-0015, the projection contract; ADR-0011,
-  which leaves out DTO projections and `DISTINCT`; ADR-0023, Decision 4, so that `[Query]` may return
-  a DTO or a column value
+  which leaves out DTO projections and `DISTINCT`; ADR-0023, Decisions 4 and 8,
+  so that `[Query]` may select and return a DTO or a column value
 - **Evidence:** code read at `b8d1388`; pull request #178 (`feat/99-query-text`, open) read at
   `2d34bd3`; NHibernate 5.7.1 source; throwaway probes ([Probes](#probes))
 
@@ -131,9 +131,12 @@ public interface IProjectedCriteria<TRow>
 - The delegates travel in their own type, `ProjectionColumnReaders`, keyed by member. It has a valid
   `None`, which native SQL passes: there the map exists only after the result header arrives.
   `ProjectionColumnMap` stays ordinals only.
+- The type also answers `IsNone` (native SQL) and `Has(member)` (a column fills the member).
+  `Validate` uses them to refuse a member whose column has another type, and to skip a member without
+  a column. Generated code uses `IsNone` to choose the text of the NULL error (Decision 3).
 - The contract becomes `Validate(ValueConversions, ProjectionColumnReaders)` and
   `Read(reader, columns, readers, conversions)`. Generated code asks
-  `readers.TryGet<TMember>(member, out var read)` and reads by type when it gets `false`.
+  `readers.TryGet<TMember>(member, out var read)` and reads by type only when `IsNone`.
 - A member with a delegate is checked against it: the column's type, or its nullable form. An `int`
   column does not fill a `long` member. With `None`, members are checked against the registry as
   today. In criteria, a member that no column fills is not checked at all.
@@ -142,8 +145,7 @@ public interface IProjectedCriteria<TRow>
   `false`; the generator writes `true`). This is the implementer's promise, which Torpor cannot check,
   and its documentation says so. Native SQL accepts any projection, as today.
 
-So a column projects as it hydrates: its converter, its enum storage and its `jsonb` metadata. An enum
-stored two ways in one factory, which `AliasToBean` over SQL refuses, works here.
+So a column projects as it hydrates: its converter and its enum storage. An enum stored two ways in one factory, which `AliasToBean` over SQL refuses, works here.
 
 A single column reads with the same delegate. `ResultTransformer<T>` and `IProjection<T>` require a
 class (`IProjection.cs:28`), so it has its own small materializer. Record structs as DTOs stay
@@ -189,8 +191,8 @@ ORDER BY "number" LIMIT $3
   SELECT DISTINCT "status" FROM "orders" WHERE "tenant_id" = $1 ORDER BY "status" LIMIT $2
   ```
 
-  PostgreSQL then requires each `ORDER BY` expression in the select list (**probed**). Torpor checks
-  it at the terminal, before any I/O.
+  PostgreSQL then requires each `ORDER BY` expression in the select list (**probed**). `List` and `UniqueResult` check it
+  before any I/O; `Count` ignores the order.
 - `Count` ignores order and paging, as today. Without `Distinct` it runs today's `COUNT(*)`. With it,
   a second new node, which wraps the first: `SELECT COUNT(*) FROM (SELECT DISTINCT ...) AS d`. `COUNT(DISTINCT c)` would be
   wrong: **probed**, it gave 3 where the list has 4 rows, one of them NULL.
@@ -236,6 +238,8 @@ public partial ValueTask<IList<OrderSummary>> Summaries();
 - The generated body is the criteria calls of Decision 1. No new runtime path.
 - **The `select` clause decides first.** With `select o`, `long` and `bool` still mean count and
   exists. With `select o.Sequence`, a `long` return is that value.
+- A query that projects and takes an `Association<TEntity>` parameter is refused at build time
+  (TORP0077), as a count query is: there is no entity to fill.
 - One row: `ValueTask<T?>` gives `null` for no row. `ValueTask<T>` throws, naming the method.
 - **Build-time checks**, which criteria cannot make:
 
@@ -246,7 +250,7 @@ public partial ValueTask<IList<OrderSummary>> Summaries();
 | TORP0292 | `new T` does not match the return type, or its arguments do not match the constructor and members of `T` |
 
 - **A signature query returns what it returns today:** the entity, `long` or `bool`. A DTO or a value
-  is still refused (TORP0078, TORP0079). Such a method writes `[Query]`.
+  is still refused (TORP0078). Such a method writes `[Query]`.
 
 ## Decision 7: joins, later
 
