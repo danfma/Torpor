@@ -8,7 +8,7 @@ namespace Torpor.Generators.Contexts;
 /// <summary>
 /// A context with the part of the mapped model it depends on, and nothing more: the entities it
 /// lists; which of the types its queries return rows of or take are mapped entities
-/// (<see cref="MappedRows"/>), which are stored by a column (<see cref="StoredTypes"/>) and which
+/// (<see cref="MappedRows"/>, among them those no row can be of, <see cref="RowlessRows"/>), which are stored by a column (<see cref="StoredTypes"/>) and which
 /// are components (<see cref="Components"/>), and which of the entities they return rows of have no
 /// version (<see cref="UnversionedRows"/>); and, when a query names entities in its text, those
 /// entities (<see cref="Referenced"/>) and the names of every mapped entity, for the message that
@@ -23,7 +23,8 @@ internal sealed record ContextSelection(
     EquatableArray<MappedEntityName> MappedEntities,
     EquatableArray<string> StoredTypes,
     EquatableArray<string> Components,
-    EquatableArray<string> UnversionedRows
+    EquatableArray<string> UnversionedRows,
+    EquatableArray<string> RowlessRows
 )
 {
     public static ContextSelection Of(
@@ -54,6 +55,8 @@ internal sealed record ContextSelection(
             .Where(byIdentity.ContainsKey)
             .Distinct()
             .OrderBy(identity => identity, StringComparer.Ordinal);
+
+        var rowless = mappedRows.Where(identity => byIdentity[identity].HasNoRows);
 
         var names = methods.SelectMany(method => method.Source.EntityNames).Distinct().ToList();
 
@@ -109,7 +112,8 @@ internal sealed record ContextSelection(
             EquatableArray.From(mappedEntities),
             EquatableArray.From(storedTypes),
             EquatableArray.From(components),
-            EquatableArray.From(unversioned)
+            EquatableArray.From(unversioned),
+            EquatableArray.From(rowless)
         );
     }
 
@@ -120,9 +124,14 @@ internal sealed record ContextSelection(
         EquatableArray<KnownEntity> known
     )
     {
-        if (!byIdentity.TryGetValue(aggregate.EntityIdentity, out var entity) || entity.HasNoRows)
+        if (!byIdentity.TryGetValue(aggregate.EntityIdentity, out var entity))
         {
             return SelectedAggregate.Unmapped(aggregate);
+        }
+
+        if (entity.HasNoRows)
+        {
+            return SelectedAggregate.WithoutRows(aggregate);
         }
 
         var owner = OwnerOf(aggregate.EntityIdentity, entity.Entity, known);

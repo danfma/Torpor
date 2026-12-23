@@ -2,6 +2,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Torpor.Generators.Contexts;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Generators.Tests.Contexts;
 
@@ -229,7 +230,59 @@ public sealed class HierarchyContextTests
             """
         );
 
-        await Assert.That(HierarchyContextHarness.Ids(run)).Contains("TORP0073");
+        var diagnostic = run.Run.Diagnostics.Single(diagnostic => diagnostic.Id == "TORP0073");
+
+        await Assert.That(diagnostic.ToString()).Contains("with no concrete type below it");
+        await Assert.That(diagnostic.ToString()).DoesNotContain("ClassMapping");
+    }
+
+    /// <summary>Compiled, such a query would throw every time it ran, for no row is of its type.</summary>
+    [Test]
+    [Arguments("ValueTask<IList<VoucherPayment>>", "Payment")]
+    [Arguments("ValueTask<VoucherPayment>", "Payment")]
+    [Arguments("ValueTask<VoucherPayment?>", "Payment")]
+    [Arguments("ValueTask<IList<VoucherPayment>>", "Wallet")]
+    public async Task ASqlQueryThatReturnsATypeNoRowCanBeOfIsRefused(
+        string result,
+        string aggregate
+    )
+    {
+        var run = HierarchyContextHarness.Run(
+            NoCollection,
+            $$"""
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            using Torpor.Contexts;
+
+            namespace Shop.Persistence;
+
+            [Aggregate(typeof({{aggregate}}))]
+            public sealed partial class Ledger
+            {
+                public sealed partial class {{aggregate}}Repository
+                {
+                    [Sql("SELECT 1")]
+                    public partial {{result}} Vouchers();
+                }
+            }
+            """,
+            """
+            public sealed class VoucherPaymentMapping : SubclassMapping<VoucherPayment>
+            {
+                public VoucherPaymentMapping() { }
+            }
+            """
+        );
+
+        var errors = run
+            .Run.Diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToList();
+
+        await Assert
+            .That(errors.Select(error => error.Id))
+            .IsEquivalentTo(["TORP0078"], CollectionOrdering.Any);
+
+        await Assert.That(errors.Single().ToString()).Contains("no row can be of 'VoucherPayment'");
     }
 
     [Test]

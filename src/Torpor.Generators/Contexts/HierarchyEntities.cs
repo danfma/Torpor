@@ -25,11 +25,14 @@ internal static class HierarchyEntities
             StringComparer.Ordinal
         );
 
-        foreach (var root in read.Select(entity => entity.Root).OfType<EntityMap>())
+        foreach (var entity in read)
         {
-            foreach (var subtype in root.Hierarchy!.Subtypes)
+            if (entity.Root is { Hierarchy: { } hierarchy } root)
             {
-                layouts[subtype.EntityIdentity] = (root, subtype);
+                foreach (var subtype in hierarchy.Subtypes)
+                {
+                    layouts[subtype.EntityIdentity] = (root, subtype);
+                }
             }
         }
 
@@ -57,7 +60,7 @@ internal static class HierarchyEntities
                     ContextEntity.Of(layout.Root, layout.Subtype, subclass),
                     read.Owner
                 )
-                : new KnownEntity(read.Identity, null, HasNoRows: true),
+                : KnownEntity.WithoutRows(read.Identity),
         ];
     }
 }

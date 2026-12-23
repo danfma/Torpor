@@ -981,7 +981,8 @@ combining `ConvertedBy`).
 ### TORP0166: Hierarchy feature not supported yet
 
 Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
-Temporary: it goes away when many-to-many collections support hierarchies.
+Reserved for a many-to-many in a hierarchy (#94) and not reported yet: it goes away when
+many-to-many collections support hierarchies.
 
 > `{0} is not supported yet by table-per-hierarchy inheritance`
 
@@ -1448,11 +1449,15 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `'{0}' is listed as an aggregate of '{1}' but has no ClassMapping in this assembly; the context must live in the assembly of its mappings`
+> `'{0}' is listed as an aggregate of '{1}' but {2}`
 
-**Cause.** An `[Aggregate(typeof(T))]` names an entity with no `ClassMapping` in this assembly.
+**Cause.** An `[Aggregate(typeof(T))]` names an entity with no `ClassMapping` in this assembly, or an
+abstract subclass of a table-per-hierarchy mapping with no concrete type below it
+([`TORP0168`](#torp0168-abstract-subclass-with-no-concrete-type-below-it)). No row can be of such a
+class, so it has no repository. The message says which.
 
-**Fix.** Put the context in the assembly of its mappings, or map the entity there.
+**Fix.** Put the context in the assembly of its mappings, or map the entity there. For an abstract
+subclass, map a concrete type below it, or remove the `[Aggregate]`.
 
 ### TORP0074: Two aggregates produce the same member or are the same entity
 
@@ -1500,7 +1505,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `'{0}' returns '{1}'{2}`
 
-**Cause.** The return type is not one the query kind produces (the message lists them), or it is declared where nullable annotations are disabled.
+**Cause.** The return type is not one the query kind produces (the message lists them), it is declared where nullable annotations are disabled, or a `[Sql]` method returns rows of an abstract subclass with no concrete type below it ([`TORP0168`](#torp0168-abstract-subclass-with-no-concrete-type-below-it)), which no row can be of.
 
 **Fix.** Return `ValueTask<IList<T>>`, `ValueTask<T?>`, `ValueTask<T>`, `ValueTask<long>` or `ValueTask<bool>` for a signature query; `[Sql]` also takes scalars, DTOs and `ValueTask`.
 

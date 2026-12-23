@@ -10,10 +10,15 @@ namespace Torpor.Generators.Contexts;
 /// <param name="Identity">The CLR identity of the entity.</param>
 /// <param name="Entity">What a context generates from.</param>
 /// <param name="Owner">What it declares to own, which a class no row can be of does not.</param>
-/// <param name="HasNoRows">Whether it is an abstract subtype with no concrete type below it.</param>
 internal sealed record KnownEntity(
     string Identity,
     ContextEntity? Entity,
-    CollectionOwner? Owner = null,
-    bool HasNoRows = false
-);
+    CollectionOwner? Owner = null
+)
+{
+    /// <summary>Whether it is an abstract subtype with no concrete type below it.</summary>
+    public bool HasNoRows { get; private init; }
+
+    public static KnownEntity WithoutRows(string identity) =>
+        new(identity, null) { HasNoRows = true };
+}

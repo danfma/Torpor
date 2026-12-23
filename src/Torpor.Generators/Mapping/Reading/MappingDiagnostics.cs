@@ -853,7 +853,7 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
-    /// <summary>Temporary: a many-to-many over a hierarchy, until ADR-0035 Slice 2 or 3 supports it.</summary>
+    /// <summary>Reserved for a many-to-many in a hierarchy (#94); not reported yet.</summary>
     public static readonly DiagnosticDescriptor HierarchyFeatureNotSupported = new(
         "TORP0166",
         "Hierarchy feature not supported yet",

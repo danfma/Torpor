@@ -4,7 +4,7 @@
 - **Date:** 2026-12-21
 - **Issue:** [#93](https://github.com/danfma/torpor/issues/93) (milestone `Mapping breadth`)
 - **Diagnostics:** `TORP0150` to `TORP0169` (reserved and all assigned in this ADR, `TORP0166`
-  temporary while many-to-many is not supported; none existed in the repository at `72d3fbb`)
+  temporary: reserved for a many-to-many in a hierarchy (#94) and not reported yet; none existed in the repository at `72d3fbb`)
 - **Builds on:**
   [ADR-0001](0001-aot-member-access.md) (Native AOT member access),
   [ADR-0002](0002-mapping-dsl.md) (static mapping DSL),
@@ -900,7 +900,7 @@ is spare.
 | `TORP0163` | Error | Hierarchy exceeds 255 concrete mapped types (`byte` `TypeTag` limit) | Split the model or raise the `TypeTag` width in a future ADR |
 | `TORP0164` | Error | Root `ClassMapping<TRoot>` declares `Discriminator` or `DiscriminatorValue` more than once, or `SubclassMapping<TSub>` declares `DiscriminatorValue` more than once | Keep one `Discriminator` on the root and one `DiscriminatorValue` per concrete type |
 | `TORP0165` | Error | Discriminator column uses enum storage that conflicts with ADR-0021 rules or combines `ConvertedBy` | Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone |
-| `TORP0166` | Error | **Temporary**, removed by ADR-0035 Slice 2 or 3: a many-to-many declared on a hierarchy root, or targeting a hierarchy | Map the association through an entity of its own |
+| `TORP0166` | Error | **Reserved** for a many-to-many in a hierarchy (#94): declared on a hierarchy root, or targeting a hierarchy. Not reported yet; removed by ADR-0035 Slice 2 or 3 | Map the association through an entity of its own |
 | `TORP0167` | Error | An abstract subclass with no concrete type below it maps columns, and no concrete type of the hierarchy has a column below the root: the runtime refuses such a shape | Map a concrete subclass below the abstract one, or remove its columns |
 | `TORP0168` | Warning | An abstract subclass has no concrete type below it: it is not registered by `TorporMappings.AddTo`, has no `<SubStem>Columns` and cannot be queried. A warning, because NHibernate accepts the mapping | Map a concrete subclass below it, or remove the mapping |
 | `TORP0169` | Error | A `DiscriminatorValue` of an enum discriminator that the converter of its storage refuses: an undeclared value, or for a `[Flags]` enum bits it does not declare (the converter would throw in the static initialiser of the persistence) | Use a member of the enum, or for a `[Flags]` enum a combination of its members |
@@ -998,7 +998,8 @@ is spare.
   - A simple name that a flat entity and a type of a hierarchy share is ambiguous in a `[Sql]`
     text, as for two flat entities: write the namespace-qualified name.
   - An abstract subtype with no concrete type below it is registered nowhere, so listing it is
-    `TORP0073`, beside its `TORP0168`.
+    `TORP0073` with a reason of its own, beside its `TORP0168`. A `[Sql]` query that returns rows
+    of it is `TORP0078`.
   - A `[Sql]` query gets no discriminator predicate, as `ISession.CreateSQLQuery` gets none (§5):
     one that returns `TSub` filters the rows itself, and a row of another type throws
     `WrongClassException`. `{TSub.*}` is every column of the root's shape, and a member of another

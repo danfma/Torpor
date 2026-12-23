@@ -19,7 +19,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor UnmappedAggregate = new(
         "TORP0073",
         "The aggregate has no mapping in this assembly",
-        "'{0}' is listed as an aggregate of '{1}' but has no ClassMapping in this assembly; the context must live in the assembly of its mappings",
+        "'{0}' is listed as an aggregate of '{1}' but {2}",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
