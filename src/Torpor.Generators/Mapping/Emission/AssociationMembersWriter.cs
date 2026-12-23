@@ -16,7 +16,8 @@ internal sealed class AssociationMembersWriter(
     IReadOnlyList<MemberEmission> members,
     string contract,
     IReadOnlyList<ICollectionWriter> collections,
-    IReadOnlyList<ElementCollectionMemberWriter> elementCollections
+    IReadOnlyList<ElementCollectionMemberWriter> elementCollections,
+    IReadOnlyList<ICollectionWriter> manyToMany
 )
 {
     private const string InheritDoc = "/// <inheritdoc />";
@@ -38,7 +39,9 @@ internal sealed class AssociationMembersWriter(
         var oneToMany = string.Join(", ", collections.Select(writer => writer.Edge()));
         var elements = string.Join(", ", elementCollections.Select(writer => writer.Edge()));
 
-        if (edges.Length == 0 && oneToMany.Length == 0 && elements.Length == 0)
+        var joins = string.Join(", ", manyToMany.Select(writer => writer.Edge()));
+
+        if (edges.Length == 0 && oneToMany.Length == 0 && elements.Length == 0 && joins.Length == 0)
         {
             return;
         }
@@ -50,6 +53,16 @@ internal sealed class AssociationMembersWriter(
         );
 
         code.Line($"    {TorporRuntime.EntityAssociations}.Create(");
+
+        if (joins.Length > 0)
+        {
+            code.Line($"        new {TorporRuntime.ManyToOneEdge}[] {{ {edges} }},");
+            code.Line($"        new {TorporRuntime.OneToManyEdge}[] {{ {oneToMany} }},");
+            code.Line($"        new {TorporRuntime.ElementCollectionEdge}[] {{ {elements} }},");
+            code.Line($"        new {TorporRuntime.ManyToManyEdge}[] {{ {joins} }});");
+
+            return;
+        }
 
         if (oneToMany.Length == 0 && elements.Length == 0)
         {
@@ -74,7 +87,10 @@ internal sealed class AssociationMembersWriter(
     public void WriteProperty()
     {
         var associations =
-            AssociationWriters().Any() || collections.Count > 0 || elementCollections.Count > 0
+            AssociationWriters().Any()
+            || collections.Count > 0
+            || elementCollections.Count > 0
+            || manyToMany.Count > 0
                 ? CachedAssociations
                 : $"{TorporRuntime.EntityAssociations}.None";
 
@@ -115,5 +131,5 @@ internal sealed class AssociationMembersWriter(
         code.Close();
     }
 
-    private AssociationBodyWriter Body => new(code, collections, elementCollections);
+    private AssociationBodyWriter Body => new(code, collections, elementCollections, manyToMany);
 }

@@ -3,7 +3,7 @@ using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Mapping.Reading;
 
-internal static class MappingDiagnostics
+internal static partial class MappingDiagnostics
 {
     private const string Category = "Torpor.Mapping";
 
@@ -853,10 +853,12 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
-    /// <summary>Temporary: removed when ADR-0034 Slice 7 supports session contexts over a hierarchy.</summary>
+    /// <summary>
+    /// Temporary: a many-to-many with a hierarchy (#94), removed when ADR-0035 supports one.
+    /// </summary>
     public static readonly DiagnosticDescriptor HierarchyFeatureNotSupported = new(
         "TORP0166",
-        "Hierarchy feature not supported yet",
+        "Many-to-many over a hierarchy not supported yet",
         "{0} is not supported yet by table-per-hierarchy inheritance",
         Category,
         DiagnosticSeverity.Error,

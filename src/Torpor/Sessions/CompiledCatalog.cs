@@ -82,6 +82,42 @@ internal sealed class CompiledCatalog
         ISchemaReader reader
     ) => SchemaComparer.Compare(ExpectedTables(), EnumColumns, schema, reader);
 
+    /// <summary>The script that creates what the mappings need (ADR-0040). Built on each call.</summary>
+    /// <param name="dialect">The dialect that writes it.</param>
+    /// <returns>The script.</returns>
+    /// <exception cref="InvalidOperationException">The script cannot be written (Decision 6).</exception>
+    public SchemaCreationScript CreationScript(ISqlDialect dialect) =>
+        SchemaCreationPlan.Write(
+            dialect,
+            ExpectedTables(),
+            EnumColumns,
+            NamedSchemas(),
+            JoinTables()
+        );
+
+    /// <summary>
+    /// The join table of every owning many-to-many collection, which <see cref="ExpectedTables"/>
+    /// does not describe yet (ADR-0035, Slice 4). An inverse side shares its owner's table.
+    /// </summary>
+    private IEnumerable<(string Collection, TableName Table)> JoinTables()
+    {
+        foreach (var entity in _entities)
+        {
+            if (entity?.Model is not { } model)
+            {
+                continue;
+            }
+
+            foreach (var edge in model.Associations.ManyToMany.ToArray())
+            {
+                if (!edge.IsInverse)
+                {
+                    yield return ($"{model.EntityName}.{edge.Collection}", edge.JoinTable);
+                }
+            }
+        }
+    }
+
     /// <summary>
     /// The schemas the mappings name explicitly: of a qualified table, and of a qualified native
     /// enum type. The search path's schemas are the reader's to add (ADR-0029, Decision 6).
@@ -160,6 +196,12 @@ internal sealed class CompiledCatalog
             }
 
             var table = TableOf(model);
+
+            if (model.Shape.DiscriminatorOrdinal >= 0)
+            {
+                table.StoreHierarchy(model.EntityName);
+            }
+
             var definitions = model.ColumnDefinitions;
 
             for (var ordinal = 0; ordinal < model.Shape.ColumnCount; ordinal++)
@@ -167,11 +209,15 @@ internal sealed class CompiledCatalog
                 var definition = ExpectedDefinitionFor(model, ordinal, definitions);
 
                 table.Add(
+                    model.EntityName,
                     new ExpectedColumn(
                         model.Shape.ColumnAt(ordinal),
                         definition,
-                        ComparesNullability: true
-                    )
+                        ComparesNullability: true,
+                        IsGenerated: model.Shape.IsVersionGenerated
+                            && ordinal == model.Shape.VersionOrdinal
+                    ),
+                    ColumnOrigin.Mapped
                 );
             }
         }
@@ -217,12 +263,14 @@ internal sealed class CompiledCatalog
 
                         TableOf(child)
                             .Add(
+                                owner.EntityName,
                                 new ExpectedColumn(
                                     column,
                                     key?.For(column, isNullable: false),
                                     ComparesNullability: false,
-                                    onlyWriter
-                                )
+                                    OnlyWriter: onlyWriter
+                                ),
+                                ColumnOrigin.OwnerKey
                             );
                     }
                 }
@@ -247,11 +295,13 @@ internal sealed class CompiledCatalog
                     var key = described ? owner.ColumnDefinitions[keyOrdinals[position]] : null;
 
                     expected.Add(
+                        expected.Entity,
                         new ExpectedColumn(
                             column,
                             key?.For(column, isNullable: false),
                             ComparesNullability: true
-                        )
+                        ),
+                        ColumnOrigin.Element
                     );
                 }
 
@@ -262,18 +312,22 @@ internal sealed class CompiledCatalog
                         : null;
 
                     expected.Add(
+                        expected.Entity,
                         new ExpectedColumn(
                             tenantColumn,
                             tenantDef?.For(tenantColumn, isNullable: false),
                             ComparesNullability: true
-                        )
+                        ),
+                        ColumnOrigin.Element
                     );
                 }
 
                 foreach (var column in elementTable.ElementColumns)
                 {
                     expected.Add(
-                        new ExpectedColumn(column.Name, column, ComparesNullability: true)
+                        expected.Entity,
+                        new ExpectedColumn(column.Name, column, ComparesNullability: true),
+                        ColumnOrigin.Element
                     );
                 }
 
@@ -524,6 +578,7 @@ internal sealed class CompiledCatalog
         var roots = HierarchyRoots.Of(registrations, subclasses);
 
         VerifyAssociationOwnership(registrations, roots);
+        ManyToManyHierarchyLimit.Verify(registrations, roots);
 
         var ranks = FlushRanks.Of(registrations, roots);
         var edges = CollectionEdges.Of(registrations, roots);
@@ -713,6 +768,7 @@ internal sealed class CompiledCatalog
                     VerifyGlobalTarget(owner, roots.RootOf(edge.Target), models);
                 }
 
+                VerifyReferenceKey(owner, edge, roots.RootOf(edge.Target), models);
                 VerifyReferenceIdentifier(owner, edge, roots.RootOf(edge.Target), models);
             }
 
@@ -722,6 +778,31 @@ internal sealed class CompiledCatalog
                 {
                     VerifyGlobalTarget(owner, roots.RootOf(edge.Child), models);
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A reference names one column per column of its target's key, in order, as a collection does.
+    /// The generator refuses it at build time; this is the guard of a hand-built catalog.
+    /// </summary>
+    private static void VerifyReferenceKey(
+        EntityModel owner,
+        ManyToOneEdge edge,
+        Type targetType,
+        ReadOnlySpan<EntityModel?> models
+    )
+    {
+        foreach (var target in models)
+        {
+            if (
+                target?.EntityType == targetType
+                && edge.Columns.Count != target.Shape.KeyOrdinals.Length
+            )
+            {
+                throw new InvalidOperationException(
+                    $"The reference of '{owner.EntityName}' to '{target.EntityName}' names {edge.Columns.Count} key column(s) {edge.Columns}, but '{target.EntityName}' has {target.Shape.KeyOrdinals.Length} key column(s); a many-to-one names one column per leaf of its target's key, in order."
+                );
             }
         }
     }

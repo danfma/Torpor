@@ -67,7 +67,7 @@ internal sealed class MemberResolver(ContextEntity entity, string variable, Quer
     }
 
     private QueryFinding? CollectionRefusalOf(MemberOperand member, string head) =>
-        entity.Collections.Any(collection => collection.Name == head)
+        entity.CollectionNames.Contains(head)
             ? Unsupported(
                 member,
                 $"'{member.Text}', which reads a collection,",

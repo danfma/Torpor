@@ -9,6 +9,7 @@ using Torpor.Sql.Providers;
 using Torpor.Sql.Syntax;
 using Torpor.Tests.Sql.Providers;
 using Torpor.Tests.Sql.Syntax;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sql.Enums;
 
@@ -142,6 +143,19 @@ public sealed class EnumDdlTests
             .That(() => EnumDdlScript.For(columns, Dialect))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("native enum type 'mood'");
+    }
+
+    [Test]
+    public async Task NativeTypesAreOrderedBySchemaThenNameAnUnqualifiedOneFirst()
+    {
+        var statements = Ddl(
+            NativeEnumColumn.Of(null, "orders", "mood", "billing.mood", "Happy"),
+            NativeEnumColumn.Of(null, "orders", "tone", "tone", "Low")
+        );
+
+        await Assert
+            .That(statements.Cast<CreateEnumTypeDdl>().Select(type => type.Type.ToString()))
+            .IsEquivalentTo(["tone", "billing.mood"], CollectionOrdering.Matching);
     }
 
     [Test]
