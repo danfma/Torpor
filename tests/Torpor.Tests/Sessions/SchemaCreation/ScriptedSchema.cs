@@ -23,7 +23,8 @@ internal static class ScriptedSchema
         string[]? key = null,
         string? tenant = null,
         EntityAssociations? associations = null,
-        string? schema = null
+        string? schema = null,
+        string? discriminator = null
     )
     {
         SchemaModelFixtures.DeclaredSchema.Declare<TEntity>(
@@ -32,7 +33,8 @@ internal static class ScriptedSchema
             key,
             tenant,
             associations,
-            schema
+            schema,
+            discriminator
         );
 
         Declared<TEntity>.Definitions = columns;

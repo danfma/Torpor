@@ -31,6 +31,16 @@ public abstract class TphGeneratedAssociationScenarios(ScenarioDatabase database
     public async Task CascadeSavesWhatEachTypeDeclaresAndReadsItBack(SessionApi api)
     {
         await using var dataSource = await CampaignDatabase.OpenAsync(database);
+
+        await SaveAndReadBackAsync(dataSource, api);
+    }
+
+    /// <summary>
+    /// Saves a campaign of each concrete type with what it declares, and reads it back. The tables
+    /// may be those written by hand or those of the creation script (ADR-0040).
+    /// </summary>
+    internal static async Task SaveAndReadBackAsync(NpgsqlDataSource dataSource, SessionApi api)
+    {
         var factory = Factory(dataSource);
         var tenant = TenantIdentifier.From(Guid.NewGuid());
         var seeded = await SeedAsync(factory, tenant, api);
