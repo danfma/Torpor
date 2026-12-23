@@ -72,7 +72,7 @@ internal sealed record ContextEntity(
             EquatableArray.From(map.ComponentTypes),
             map.Version is not null,
             CollectionNames: EquatableArray.From(
-                map.Collections.Select(collection => ChildCollection.Of(collection).Name)
+                map.Collections.Select(collection => collection.Name)
             )
         );
     }
@@ -94,14 +94,6 @@ internal sealed record ContextEntity(
             IsEntityPublic = subclass.EntityIsPublic,
             Columns = ColumnsOf(subtype.CriteriaColumns, subclass.CriteriaType),
             Components = default,
-            CollectionNames = EquatableArray.From(
-                Of(root)
-                    .CollectionNames.Concat(
-                        subclass.Collections.Select(collection =>
-                            ChildCollection.Of(collection).Name
-                        )
-                    )
-            ),
             BaseIdentities = EquatableArray.From(
                 subtype.ChainIdentities.Where(identity => identity != subtype.EntityIdentity)
             ),

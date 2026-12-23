@@ -612,11 +612,11 @@ Question b (paging) is **approved as recommended (owner, 2026-12-22) and not bui
 
 - **Runtime:** `Torpor.Contexts.QueryAttribute`. Nothing under `Torpor.Sessions`.
 - **Generator:** three folders under `Contexts.Queries`. `Language` is the value-equal query model, with positions and no Roslyn node, and `Text` reads the string into it. `Translation` binds the model and the mapping to criteria calls, and knows nothing of `Text` (ADR-0038, Decision 3). A signature query and `[Query]` share the terminal calls and the result and parameter rules.
-- **Diagnostics:** TORP0089 to TORP0092 and TORP0230. TORP0079 and TORP0081 take their whole explanation as an argument, and the lists of query kinds in TORP0077 and TORP0080 name `[Query]`.
+- **Diagnostics:** TORP0089 to TORP0092 and TORP0230. TORP0079 and TORP0081 take their whole explanation as an argument, and the lists of query kinds in TORP0077 and TORP0080 name `[Query]`. The messages of Decision 13's table are the designed ones; [the diagnostics reference](../guide/diagnostics-reference.md) holds the current texts.
 
 ### Points the implementation settled or found
 
-1. **`Contains` takes exactly the column's type.** The argument is a non-nullable array or collection of it, with no numeric widening, since `In` takes a `ReadOnlySpan<TValue>`. A `string` is not a collection. An array is passed as it is, another collection of a reference type is turned into an array through the interface that names its elements, and a struct is spread.
+1. **`Contains` takes exactly the column's type.** The argument is a non-nullable array or collection of it, with no numeric widening, since `In` takes a `ReadOnlySpan<TValue>`. A `string` is not a collection. An array is passed as it is, another collection of a reference type is turned into an array through the interface that names its elements, and a struct is spread. A struct is read through the interface too when its public `GetEnumerator` gives another type, or when it has none and two `IEnumerable<T>`. A collection with more than one `IEnumerable<T>` is judged by the first only, so `Contains` of another element type is refused: pass an array. A `ref struct` is not a collection here, since an `async` method cannot read it.
 2. **A nullable `Association<TEntity>`, and one on a `[Sql]` method, are TORP0077.** Several are each fetched, in order.
 3. **A second `orderby` clause is TORP0092:** it would replace the first in C#. One clause takes several keys.
 4. **A count or exists query drops its `orderby`.**

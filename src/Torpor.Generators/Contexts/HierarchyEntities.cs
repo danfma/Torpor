@@ -36,12 +36,23 @@ internal static class HierarchyEntities
             }
         }
 
-        return EquatableArray.From(read.SelectMany(entity => Completed(entity, layouts)));
+        var owners = new Dictionary<string, CollectionOwner>(StringComparer.Ordinal);
+
+        foreach (var entity in read)
+        {
+            if (entity.Owner is { } owner)
+            {
+                owners[entity.Identity] = owner;
+            }
+        }
+
+        return EquatableArray.From(read.SelectMany(entity => Completed(entity, layouts, owners)));
     }
 
     private static IEnumerable<KnownEntity> Completed(
         ReadEntity read,
-        Dictionary<string, (EntityMap Root, HierarchySubtype Subtype)> layouts
+        Dictionary<string, (EntityMap Root, HierarchySubtype Subtype)> layouts,
+        Dictionary<string, CollectionOwner> owners
     )
     {
         if (
@@ -57,10 +68,25 @@ internal static class HierarchyEntities
             layout.Subtype.HasRows
                 ? new KnownEntity(
                     read.Identity,
-                    ContextEntity.Of(layout.Root, layout.Subtype, subclass),
+                    ContextEntity.Of(layout.Root, layout.Subtype, subclass) with
+                    {
+                        CollectionNames = CollectionsOf(layout.Subtype, owners),
+                    },
                     read.Owner
                 )
                 : KnownEntity.WithoutRows(read.Identity),
         ];
     }
+
+    /// <summary>The collections a subtype has: those of its own class and of every class above it.</summary>
+    private static EquatableArray<string> CollectionsOf(
+        HierarchySubtype subtype,
+        Dictionary<string, CollectionOwner> owners
+    ) =>
+        EquatableArray.From(
+            subtype
+                .ChainIdentities.Where(owners.ContainsKey)
+                .SelectMany(identity => owners[identity].Collections)
+                .Select(collection => collection.Name)
+        );
 }

@@ -82,23 +82,20 @@ internal static class QueryMethodReader
         );
     }
 
-    /// <summary>What an array or a collection holds; nothing for a <c>string</c>, which is one value.</summary>
+    /// <summary>
+    /// What an array or a collection holds; nothing for a <c>string</c>, which is one value, or for a
+    /// <c>ref struct</c>, which an <c>async</c> method cannot read.
+    /// </summary>
     private static QueryElement? ElementOf(ITypeSymbol type)
     {
-        if (type.SpecialType == SpecialType.System_String)
+        if (type.SpecialType == SpecialType.System_String || type.IsRefLikeType)
         {
             return null;
         }
 
         var element = type is IArrayTypeSymbol { IsSZArray: true } array
             ? array.ElementType
-            : type
-                .AllInterfaces.Prepend(type as INamedTypeSymbol)
-                .FirstOrDefault(candidate =>
-                    candidate?.OriginalDefinition.SpecialType
-                    == SpecialType.System_Collections_Generic_IEnumerable_T
-                )
-                ?.TypeArguments[0];
+            : ElementsOf(type).FirstOrDefault();
 
         return element is null
             ? null
@@ -109,6 +106,16 @@ internal static class QueryMethodReader
                 CollectionKindOf(type, element)
             );
     }
+
+    /// <summary>The element of every <c>IEnumerable&lt;T&gt;</c> the type is, its own first.</summary>
+    private static IEnumerable<ITypeSymbol> ElementsOf(ITypeSymbol type) =>
+        type
+            .AllInterfaces.Prepend(type as INamedTypeSymbol)
+            .Where(candidate =>
+                candidate?.OriginalDefinition.SpecialType
+                == SpecialType.System_Collections_Generic_IEnumerable_T
+            )
+            .Select(candidate => candidate!.TypeArguments[0]);
 
     private static CollectionKind CollectionKindOf(ITypeSymbol type, ITypeSymbol element)
     {
@@ -148,9 +155,10 @@ internal static class QueryMethodReader
             )
             ?.ReturnType;
 
+        // Without one, a spread takes the interface, and does not compile when there are two (CS1640).
         if (enumerator is null)
         {
-            return false;
+            return ElementsOf(type).Skip(1).Any();
         }
 
         var current = BasesOf(enumerator)
