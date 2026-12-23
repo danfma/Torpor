@@ -24,10 +24,6 @@ public sealed class Computed<TEntity, TValue> : Operand<TEntity, TValue>
         _bind = bind;
     }
 
-    /// <summary>A result that no mapping converts: what is compared with it is bound as it is.</summary>
-    internal static Computed<TEntity, TValue> Unconverted(FunctionOperands<TEntity> call) =>
-        new(call, static (bound, sink) => sink.Add(bound));
-
     /// <summary>Compares equality.</summary>
     public Criterion<TEntity> Eq(TValue value) => Compare(value, Equality.Of);
 
@@ -69,4 +65,8 @@ public sealed class Computed<TEntity, TValue> : Operand<TEntity, TValue>
 
         return new ComputedCriterion<TEntity, TValue>(this, ValueSnapshot.Copy(value), comparison);
     }
+
+    /// <summary>A result that no mapping converts: what is compared with it is bound as it is.</summary>
+    internal static Computed<TEntity, TValue> Unconverted(FunctionOperands<TEntity> call) =>
+        new(call, static (bound, sink) => sink.Add(bound));
 }

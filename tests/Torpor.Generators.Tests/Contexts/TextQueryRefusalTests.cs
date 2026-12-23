@@ -181,7 +181,77 @@ public sealed class TextQueryRefusalTests
     [Arguments(
         "from o in Orders where o.Notes!.Contains(prefix) select o",
         "Contains",
+        "'o.Notes!.Contains(prefix)' is not supported yet; write 'o.Notes.Contains(prefix)', which takes a 'string' column with no converter and 'string' values that are not nullable"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.StartsWith(prefix) select o",
+        "StartsWith",
+        "'o.Notes!.StartsWith(prefix)' is not supported yet; write 'o.Notes.StartsWith(prefix)', which takes a 'string' column with no converter and 'string' values that are not nullable"
+    )]
+    [Arguments(
+        "from o in Orders where (o.Notes!).EndsWith(prefix!) select o",
+        "EndsWith",
+        "'(o.Notes!).EndsWith(prefix!)' is not supported yet; write '(o.Notes).EndsWith(prefix)', which takes a 'string' column with no converter and 'string' values that are not nullable"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.ToLower() == prefix select o",
+        "ToLower",
+        "'o.Notes!.ToLower()' is not supported yet; write 'o.Notes.ToLower()', which takes a 'string' column with no converter and 'string' values that are not nullable"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.ToUpper() == prefix select o",
+        "ToUpper",
+        "'o.Notes!.ToUpper()' is not supported yet; write 'o.Notes.ToUpper()', which takes a 'string' column with no converter and 'string' values that are not nullable"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.Contains(prefix.Trim()) select o",
+        "Contains",
+        "'o.Notes!.Contains(prefix.Trim())' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.Contains(Normalize(prefix)) select o",
+        "Contains",
+        "'o.Notes!.Contains(Normalize(prefix))' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.Contains(prefix.Length) select o",
+        "Contains",
+        "'o.Notes!.Contains(prefix.Length)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders orderby o.Notes!.ToLower() select o",
+        "ToLower",
+        "'o.Notes!.ToLower()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.ToLowerInvariant() == prefix select o",
+        "ToLowerInvariant",
+        "'o.Notes!.ToLowerInvariant()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.Contains<char>(prefix) select o",
+        "Contains<char>",
+        "'o.Notes!.Contains<char>(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.ToLower<char>().Contains(prefix) select o",
+        "ToLower<char>",
+        "'o.Notes!.ToLower<char>()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.Contains(prefix) == true select o",
+        "Contains",
         "'o.Notes!.Contains(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where false != (o.Notes!.StartsWith(prefix)) select o",
+        "StartsWith",
+        "'o.Notes!.StartsWith(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.ToLower().Contains(prefix) == true select o",
+        "ToLower",
+        "'o.Notes!.ToLower()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
     )]
     [Arguments(
         "from o in Orders where o.Notes select o",
@@ -243,6 +313,26 @@ public sealed class TextQueryRefusalTests
             .IsEqualTo($"Query: {message}{Supported}");
 
         await Assert.That(TextQueryLocations.TextAt(diagnostic, members)).IsEqualTo(token);
+    }
+
+    [Test]
+    [Arguments("o.Notes.Contains(prefix)")]
+    [Arguments("o.Notes.StartsWith(prefix)")]
+    [Arguments("(o.Notes).EndsWith(prefix)")]
+    [Arguments("o.Notes.ToLower() == prefix")]
+    [Arguments("o.Notes.ToUpper() == prefix")]
+    [Arguments("o.Notes.ToLower().Contains(prefix) && o.Notes.EndsWith(\\\"a\\\")")]
+    public async Task TheCallSuggestedWithoutForgivingCompiles(string condition)
+    {
+        var (run, output) = ContextHarness.Run(
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(
+                $"[Query(\"from o in Orders where {condition} select o\")] {Rows}(string prefix);"
+            )
+        );
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEmpty();
     }
 
     [Test]

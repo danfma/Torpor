@@ -7,7 +7,8 @@ namespace Torpor.Sessions.Queries.Criteria;
 /// The functions a criteria applies to columns, values and each other to give a value (ADR-0023,
 /// Decision 9). The built-ins are rendered by the dialect; <see cref="SqlFunction"/> writes a
 /// function of the database by its name. The conditions over text are in
-/// <see cref="Restrictions"/>.
+/// <see cref="Restrictions"/>, and <see cref="Restrictions.IsTrue"/> uses a function that returns a
+/// <c>bool</c> as a condition.
 /// </summary>
 /// <remarks>
 /// A value given to a function, and a value compared with the result of <see cref="SqlFunction"/>, is bound
@@ -81,7 +82,8 @@ public static class Functions
 
     /// <summary>
     /// Calls a function of the database by its name, as <c>identifier</c> or
-    /// <c>schema.identifier</c>. The name is written into the statement as it is.
+    /// <c>schema.identifier</c>. The name is written into the statement as it is. A function that
+    /// returns <c>bool</c> is used as a condition through <see cref="Restrictions.IsTrue"/>.
     /// </summary>
     /// <typeparam name="TEntity">The mapped entity of the criteria.</typeparam>
     /// <typeparam name="TResult">The type the function returns, which decides what it compares with.</typeparam>

@@ -146,18 +146,14 @@ internal sealed class SelectionReader(string variable)
     /// <summary>The path through the range variable an expression is, or null for anything else.</summary>
     private MemberOperand? MemberOf(ExpressionSyntax expression)
     {
-        while (expression is ParenthesizedExpressionSyntax parenthesized)
-        {
-            expression = parenthesized.Expression;
-        }
-
-        var names = MemberPath.NamesOf(expression);
+        var inner = Parentheses.Removed(expression);
+        var names = MemberPath.NamesOf(inner);
 
         return names is { Count: > 1 } && names[0].Text == variable
             ? new MemberOperand(
                 EquatableArray.From(names.Skip(1)),
-                expression.ToString(),
-                SyntaxRanges.RangeOf(expression)
+                inner.ToString(),
+                SyntaxRanges.RangeOf(inner)
             )
             : null;
     }
@@ -175,9 +171,12 @@ internal sealed class SelectionReader(string variable)
         return null;
     }
 
-    /// <summary>The type as its tokens write it: the spaces and line breaks between them are not its name.</summary>
+    /// <summary>
+    /// The name of the type, from its tokens: neither the spaces and line breaks between them nor
+    /// the <c>@</c> of C# are part of it.
+    /// </summary>
     private static string NameOf(TypeSyntax type) =>
-        string.Concat(type.DescendantTokens().Select(token => token.Text));
+        string.Concat(type.DescendantTokens().Select(token => token.ValueText));
 
     /// <summary>Whether a function or method is applied somewhere in the expression.</summary>
     private static bool Calls(ExpressionSyntax expression) =>
