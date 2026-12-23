@@ -56,6 +56,10 @@ internal static class FunctionTable
             function.Name == name && function.Parameters.Count == arguments + 1
         );
 
+    /// <summary>Whether the member C# calls so is a condition of criteria.</summary>
+    public static bool IsMemberCondition(string name) =>
+        Members.Any(function => function.Name == name && function.Kind == FunctionKind.Condition);
+
     public static bool IsBuiltInName(string name) =>
         SqlStyle.Any(function => function.Name == name);
 

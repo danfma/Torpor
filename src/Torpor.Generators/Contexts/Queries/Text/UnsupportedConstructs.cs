@@ -141,8 +141,9 @@ internal static class UnsupportedConstructs
 
     /// <summary>
     /// The advice for a call: <c>==</c> for an <c>Equals</c> of one argument, <c>values.Contains</c>
-    /// for the static form of <c>Contains</c>, and <c>trim</c> for <c>Trim</c>. The last does not
-    /// mean the same, since SQL's removes spaces only, and the advice says so.
+    /// for the static form of <c>Contains</c>, <c>trim</c> for <c>Trim</c>, and the call without
+    /// <c>!</c> where that alone stops it. <c>trim</c> does not mean the same, since SQL's removes
+    /// spaces only, and the advice says so.
     /// </summary>
     private static string InsteadOf(InvocationExpressionSyntax call, string variable)
     {
@@ -171,30 +172,116 @@ internal static class UnsupportedConstructs
             return $"write 'trim({Suggested(access.Expression)})', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space, and which takes no column with a converter";
         }
 
+        if (IsStoppedByForgivingAlone(call, variable))
+        {
+            return $"write '{Suggested(call)}', which takes a 'string' column with no converter and 'string' values that are not nullable";
+        }
+
         return Reads(call, variable)
             ? "a call that reads the row is not translated; write the test in [Sql]"
             : "compute the value before the call and pass it as a parameter";
     }
 
     /// <summary>
-    /// The receiver as a query takes it: without any <c>!</c> of C#, and without the parentheses
+    /// The expression as a query takes it: without any <c>!</c> of C#, and without the parentheses
     /// around the whole.
     /// </summary>
-    private static ExpressionSyntax Suggested(ExpressionSyntax receiver)
+    private static ExpressionSyntax Suggested(ExpressionSyntax expression)
     {
-        var forgiving = receiver
+        var forgiving = expression
             .DescendantNodesAndSelf()
             .OfType<PostfixUnaryExpressionSyntax>()
             .Where(node => node.IsKind(SyntaxKind.SuppressNullableWarningExpression));
 
-        var plain = receiver.ReplaceNodes(forgiving, (_, rewritten) => rewritten.Operand);
+        return Parentheses.Removed(
+            expression.ReplaceNodes(forgiving, (_, rewritten) => rewritten.Operand)
+        );
+    }
 
-        while (plain is ParenthesizedExpressionSyntax parenthesized)
+    /// <summary>
+    /// Whether nothing but the <c>!</c> of C# stands between a call of a member of a <c>string</c>
+    /// and its translation, as far as the text tells. It answers for the plain shapes only: the
+    /// member of the row, or its <c>ToLower</c> or <c>ToUpper</c>, given parameters and string
+    /// literals. Another call or path is judged by the binder, which may refuse it too. An
+    /// <c>orderby</c> key takes no call, and a call that is a condition is compared with nothing,
+    /// with or without the <c>!</c>.
+    /// </summary>
+    private static bool IsStoppedByForgivingAlone(
+        InvocationExpressionSyntax call,
+        string variable
+    ) =>
+        !call.Ancestors().OfType<OrderingSyntax>().Any()
+        && !IsInComparedCondition(call)
+        && call.DescendantNodes()
+            .Any(node => node.IsKind(SyntaxKind.SuppressNullableWarningExpression))
+        && Suggested(call)
+            is InvocationExpressionSyntax
+            {
+                Expression: MemberAccessExpressionSyntax { Name: IdentifierNameSyntax } access
+            } plain
+        && IsStringMember(access, plain)
+        && IsPlainReceiver(access.Expression, variable)
+        && plain.ArgumentList.Arguments.All(argument => IsPlainValue(argument, variable));
+
+    /// <summary>
+    /// Whether the call is, or is inside, a condition written as an operand of a comparison, as
+    /// <c>ToLower</c> is in <c>o.Notes.ToLower().Contains(p) == true</c>.
+    /// </summary>
+    private static bool IsInComparedCondition(InvocationExpressionSyntax call) =>
+        call.AncestorsAndSelf().OfType<InvocationExpressionSyntax>().Any(IsComparedCondition);
+
+    private static bool IsComparedCondition(InvocationExpressionSyntax call)
+    {
+        var outer = call.Ancestors()
+            .FirstOrDefault(node =>
+                !node.IsKind(SyntaxKind.ParenthesizedExpression)
+                && !node.IsKind(SyntaxKind.SuppressNullableWarningExpression)
+            );
+
+        return outer is BinaryExpressionSyntax comparison
+            && ConditionReader.OperatorOf(comparison.Kind()) is not null
+            && call.Expression is MemberAccessExpressionSyntax access
+            && FunctionTable.IsMemberCondition(access.Name.Identifier.ValueText);
+    }
+
+    private static bool IsStringMember(
+        MemberAccessExpressionSyntax access,
+        InvocationExpressionSyntax call
+    ) =>
+        FunctionTable.IsMember(access.Name.Identifier.ValueText, call.ArgumentList.Arguments.Count);
+
+    /// <summary>A member of the row, in any number of <c>ToLower</c> and <c>ToUpper</c>.</summary>
+    private static bool IsPlainReceiver(ExpressionSyntax receiver, string variable)
+    {
+        var inner = Parentheses.Removed(receiver);
+
+        while (
+            inner
+                is InvocationExpressionSyntax
+                {
+                    Expression: MemberAccessExpressionSyntax { Name: IdentifierNameSyntax } access
+                } call
+            && call.ArgumentList.Arguments.Count == 0
+            && IsStringMember(access, call)
+        )
         {
-            plain = parenthesized.Expression;
+            inner = Parentheses.Removed(access.Expression);
         }
 
-        return plain;
+        return MemberPath.NamesOf(inner) is { Count: > 1 } names && names[0].Text == variable;
+    }
+
+    /// <summary>A parameter or a string literal, passed by itself.</summary>
+    private static bool IsPlainValue(ArgumentSyntax argument, string variable)
+    {
+        var value = Parentheses.Removed(argument.Expression);
+
+        return argument.NameColon is null
+            && argument.RefKindKeyword.IsKind(SyntaxKind.None)
+            && (
+                value.IsKind(SyntaxKind.StringLiteralExpression)
+                || value is IdentifierNameSyntax name && name.Identifier.ValueText != variable
+            );
     }
 
     public static bool Reads(SyntaxNode node, string variable) =>
