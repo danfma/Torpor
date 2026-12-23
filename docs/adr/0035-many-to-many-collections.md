@@ -876,16 +876,12 @@ a many-to-many in the constructor of `ManyToManyEdge`.
 
 ## Implementation slices
 
-**Built: Slices 1 and 2.** Slices 3 to 5 are not built. The join SQL AST, the `ISqlDialect`
+**Built: Slices 1, 2 and 4.** Slices 3 and 5 are not built. The join SQL AST, the `ISqlDialect`
 overloads and the join metadata of Slice 2 had been merged ahead of it by `#161`.
 
-Schema validation does not look at join tables until Slice 4: `ValidateSchemaAsync` reports nothing
-about a join table that is missing or has other columns, so its success says nothing about one. The
-derived schema model (ADR-0040 slice 1) does not describe join tables either: `ExpectedTables()`
-holds the entity and element tables only, with no table, key, foreign key or index for a
-many-to-many. It neither fails on a mapped one nor invents a table. A schema creation script derived
-from that model (ADR-0040 slice 2) has to add the join table (its slice 3) or refuse the mapping,
-or it leaves the table out without saying so. It refuses it (ADR-0040, Decision 6).
+Schema validation looks at join tables since Slice 4, and the derived schema model (ADR-0040
+slice 1) describes them for the creation script too. Between Slice 1 and Slice 4 neither did, and the
+script refused a mapped many-to-many rather than leave its table out.
 
 ### Limits of Slice 1 with table-per-hierarchy (ADR-0034)
 
@@ -1013,6 +1009,14 @@ Where the built code differs from, or completes, the text above:
      ADR-0029 amendment.
    - Update `docs/guide/mapping.md`, `docs/guide/diagnostics-reference.md`, and
      `docs/specification.md` (with `DiagnosticsReferenceTests` green).
+   - **Built.** `Torpor.Sessions.Schema.MappedJoinTable` lists the join table of each owning side
+     from the statements that read it, so validation and the script agree with them on the columns,
+     the shared ones and the tenant column. The columns are expected in the order owner key, target
+     key, tenant column, a shared column once, each typed as the key or tenant column it holds and
+     `NOT NULL`. The same slice gives the table its primary key, foreign keys and index in the
+     creation script (ADR-0040, Decision 4), and removes the refusal. An inverse side adds nothing.
+     `docs/guide/diagnostics-reference.md` says nothing about join tables in the schema, so it did
+     not change.
 5. **Slice 5 (optional, benchmark-gated) — Coalesced `unnest` join writes:**
    - Benchmark `DbBatch` vs `INSERT ... SELECT FROM unnest` / `DELETE ... IN (SELECT ... FROM
      unnest)` on 10 / 100 / 1,000 join rows in `Torpor.Benchmarks`; ship only if measurably

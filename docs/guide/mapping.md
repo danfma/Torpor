@@ -426,7 +426,13 @@ one written by an `ISession`:
 Deleting an inverse side deletes its own row only: what happens to its join rows is up to the
 database, through its foreign keys. An `IStatelessSession` write ignores the collection, as for any
 collection: an insert writes no join row, and a delete of an owner leaves the join rows to the
-database. `ValidateSchemaAsync` does not look at join tables yet.
+database.
+
+`ValidateSchemaAsync` compares the join table of the owning side: it must exist, and hold the owner
+key, the target key and the tenant column, a shared column once, each with the type of the column it
+holds and each `NOT NULL`. It does not compare its primary key or foreign keys. The
+[create script](migrations.md#a-create-script-for-an-empty-schema) writes the table with both, and with an
+index on the target key.
 
 The list of an added entity cannot be read in the session that added it: every use throws, as does
 `Get(id, association)` for it, while `Fetch` and `Initialize(owner, association)` load nothing. Load

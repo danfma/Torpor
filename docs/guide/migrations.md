@@ -81,9 +81,12 @@ if (args is ["schema"])
   default or query index. [Add those in your migrations](#what-to-add-by-hand).
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
-- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
-  many-to-many collection is refused for now, because its join table is not created yet: map the
-  join table as an entity instead, as [the mapping guide](mapping.md) describes.
+- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem.
+- A [many-to-many collection](mapping.md) gets its
+  join table from the owning side; the `.Inverse` side adds nothing. The primary key is the owner key
+  and the target key, a shared column once, with a foreign key to each side and a second index on the
+  target key. When the owner has a `TenantId`, the tenant column comes first in the primary key and
+  the index.
 - A class hierarchy gets one table. The discriminator is `NOT NULL`, the columns of subtypes are
   nullable, and the table holds the foreign keys and indexes of every type. A reference to a subtype
   is a foreign key to that table, so the database does not check the type of the row. An entity that
@@ -200,7 +203,8 @@ migration removes it.
 row still references fails. In the sample, that is deleting a customer that still has orders. Delete
 those rows, or clear their reference, in the same session before the delete. You can instead add
 `ON DELETE` in your migration (with Atlas, in `desired/`, like the default above), but the session
-does not see what the database then changes or removes.
+does not see what the database then changes or removes. The foreign keys of a join table have no
+`ON DELETE` either, so a row that a join row links cannot be deleted while the link is there.
 
 ## Enum types and check constraints
 
