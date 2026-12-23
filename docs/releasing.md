@@ -115,16 +115,19 @@ titles.
 
 - **Groups:** breaking changes, features, fixes, performance, documentation. `docs(adr)`,
   `perf(benchmarks)`, `build`, `ci`, `chore`, `test`, `refactor`, `style`, `revert` and
-  unconventional subjects are only counted, unless they are breaking.
+  unconventional subjects are only counted, unless they are breaking. A revert raises a warning in
+  the run summary, because what it undid may still be listed.
 - **Migration:** under each breaking change comes the breaking section of its PR body: a
   `## Breaking` or `## Breaking Change` section, or a paragraph or list item that starts with
-  `**Breaking:**` or `BREAKING CHANGE:`. A breaking PR without one is listed with a warning in the run summary.
+  `**Breaking:**` or `BREAKING CHANGE:`. The section takes everything up to the next heading; a
+  paragraph takes only itself and the code block or, after a final `:`, the list that follows. Only
+  fenced code (not indented) is kept as code. A breaking PR without one is listed with a warning in the run summary.
 - **Range:** a pre-release starts at the last `v*` tag, a stable release at the last stable tag (the
   whole history if there is none). Promoting a commit that already has a tag (`beta` right after
   `alpha`, with nothing new) therefore lists no changes.
 - **Fixing the text:** edit the PR body and run the workflow again. A subject cannot be edited after
-  the merge, so edit the published release instead. "Re-run failed jobs" keeps the notes that the
-  first attempt wrote.
+  the merge, so edit the published release instead. After a failure in **publish**, "Re-run failed
+  jobs" keeps the notes that were approved; re-running **pack** writes them again.
 - **Length:** above 120,000 bytes the migration texts are left out, with a warning, because a GitHub
   release holds 125,000 characters. If they are still too long, **pack** fails.
 

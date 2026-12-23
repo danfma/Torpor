@@ -25,6 +25,14 @@ function safe(text,    out, ticks, rest, end, at) {
 
       text = substr(text, at + 3)
       comment = 0
+    } else if (text ~ /^\\</) {
+      # Already escaped by the author: a backslash before the entity would show the entity.
+      out = out "&lt;"
+      text = substr(text, 3)
+    } else if (match(text, /^https?:\/\/[^ \t<>`)]*/)) {
+      # An "@" in a URL mentions nobody, and anything inserted there would break the link.
+      out = out substr(text, 1, RLENGTH)
+      text = substr(text, RLENGTH + 1)
     } else if (text ~ /^\\[`\\]/) {
       # An escaped backtick opens no code span.
       out = out substr(text, 1, 2)
@@ -99,6 +107,12 @@ function closing(text, ticks,    offset) {
 }
 
 function emit(text) {
+  # Blank lines inside a fence are code; elsewhere a run of them is one.
+  if (text ~ /^[ \t]*$/ && is_fence && !opens_fence) {
+    print ""
+    return
+  }
+
   if (text ~ /^[ \t]*$/) {
     blank = printed
     return
@@ -127,6 +141,11 @@ function indent_of(text) {
   return RLENGTH
 }
 
+# A line of "=" or "-" would turn the line before it into a heading.
+function without_underline(text) {
+  return !is_fence && text ~ /^[ \t]*(=+|-+)[ \t]*$/ ? "" : text
+}
+
 function is_item(text) {
   return text ~ /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/
 }
@@ -143,7 +162,7 @@ mode == "escape" {
   opens_fence = 0
 
   # A fence opened in a list item ends with the item, closed or not.
-  if (fence != "" && fence_indent >= 2 && $0 !~ /^[ \t]*$/ && indent_of($0) < fence_indent) {
+  if (fence != "" && fence_in_item && $0 !~ /^[ \t]*$/ && indent_of($0) < fence_indent) {
     if (state != "") {
       emit(fence)
     }
@@ -161,6 +180,7 @@ mode == "escape" {
       if (substr(line, RSTART, 1) == "~" || index(info, "`") == 0) {
         fence = substr(line, RSTART)
         fence_indent = RSTART - 1
+        fence_in_item = is_item($0) || (fence_indent >= 2 && in_list)
         line = fence info
         is_fence = 1
         opens_fence = 1
@@ -187,6 +207,12 @@ mode == "escape" {
 
   if (!is_fence) {
     line = defused(safe($0))
+
+    if (is_item($0)) {
+      in_list = 1
+    } else if ($0 !~ /^[ \t]*$/ && !indent_of($0)) {
+      in_list = 0
+    }
   }
 
   level = 0
@@ -215,8 +241,7 @@ mode == "escape" {
       emit("**" title "**")
       next
     } else {
-      # A line of "=" or "-" would turn the line before it into a heading.
-      emit(!is_fence && line ~ /^[ \t]*(=+|-+)[ \t]*$/ ? "" : line)
+      emit(without_underline(line))
       next
     }
   }
@@ -235,16 +260,14 @@ mode == "escape" {
 
       after_blank = 1
 
-      if (item || block) {
-        emit("")
-        next
-      }
-
-      ends = 1
+      emit("")
+      next
     } else if (!inside && !ends) {
       if (item && is_item($0) && indent_of($0) <= item_indent) {
         ends = 1
       } else if (after_blank && item && indent_of($0) <= item_indent) {
+        ends = 1
+      } else if (after_blank && !item && !block && !opens_fence) {
         ends = 1
       } else if (after_blank && !item && started && !is_item($0) && !indent_of($0) && !opens_fence) {
         # Past its first block, only lists, code and indented text continue the paragraph.
@@ -253,7 +276,7 @@ mode == "escape" {
     }
 
     if (!ends) {
-      if (!item && (is_item($0) || (is_fence && block))) {
+      if (!item && (is_item($0) || is_fence)) {
         block = 1
         started = 1
       } else if (after_blank) {
@@ -265,7 +288,7 @@ mode == "escape" {
         line = dedent(line, item_indent + 2)
       }
 
-      emit(line)
+      emit(without_underline(line))
       last = line
       after_blank = 0
       next
@@ -274,11 +297,11 @@ mode == "escape" {
     state = ""
   }
 
-  footer = !is_fence && line ~ /^BREAKING[ -]CHANGE:/
+  footer = !is_fence && line ~ /^[ \t]*([-*+][ \t]+)?BREAKING[ -]CHANGE:/
 
   if (footer || (!is_fence && match(lower, /^[ \t]*([-*+][ \t]+)?\*\*breaking([ -]changes?)?(:\*\*|\*\*[ \t]*:)[ \t]*/))) {
     if (footer) {
-      match(line, /^BREAKING[ -]CHANGE:[ \t]*/)
+      match(line, /^[ \t]*([-*+][ \t]+)?BREAKING[ -]CHANGE:[ \t]*/)
     }
 
     rest = defused(substr(line, RLENGTH + 1))

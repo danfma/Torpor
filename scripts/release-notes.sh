@@ -104,7 +104,9 @@ migration() {
     if ! gh api "repos/$repository/pulls/$number" --jq '.body // ""' \
       > "$work/body-$number" 2> "$work/gh-error"; then
       grep -q 'HTTP 404' "$work/gh-error" || fail "cannot read PR #$number: $(cat "$work/gh-error")"
-      : > "$work/body-$number"
+      rm "$work/body-$number"
+      warn "PR #$number could not be read (not found): the notes do not say how to migrate"
+      return
     fi
   fi
 
@@ -172,6 +174,11 @@ render() {
     printf '\n**Full changelog:** %s/commits/v%s\n' "$url" "$version"
   fi
 }
+
+# A revert is only counted, so what it undid may still be listed.
+while IFS= read -r subject; do
+  warn "The range has a revert, check that the notes do not announce what it undid: $(escape "$subject")"
+done < <(git log --format=%s "${from:+$from..}$to_sha" | grep -E '^([Rr]evert[(!: ])' || true)
 
 # The first line of the notes is not blank.
 render true > "$work/notes"

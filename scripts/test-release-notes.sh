@@ -147,6 +147,10 @@ commit "feat!: comment marker after a stray backtick (#27)"
 commit "feat!: heading inside a list item (#28)"
 commit "feat!: fences that are not ours (#29)"
 commit "feat!: \`\`\` a title that would open a fence (#30)"
+commit "feat!: footer as a list item (#31)"
+commit "feat!: indented fence (#32)"
+commit "feat!: example after the paragraph (#33)"
+commit "revert: drop the footer (#34)"
 commit "feat!: paragraph after a colon (#24)"
 commit "chore: footer only
 
@@ -271,6 +275,19 @@ body 29 <<'BODY'
 <u>three</u>
 BODY
 
+printf -- '- BREAKING CHANGE: use New in the list.\n' | body 31
+body 32 <<'BODY'
+## Breaking
+  ```cs
+List<int> indented;
+
+
+Two blank lines above.
+  ```
+Get\<T\> and https://npmjs.com/package/@types/node
+BODY
+printf '**Breaking:** use New.\n---\n\n```cs\nExample();\n```\n\nNot the example.\n' | body 33
+
 notes 0.2.0-alpha.1
 line "a fence on a list marker keeps its code verbatim" '  List<int> x;'
 has "text after such a fence is escaped" "next &lt;b>"
@@ -292,6 +309,21 @@ fi
 line "a fence after a comment is defused" '   \```'
 line "a quoted fence is defused" '  > \~~~'
 has "a title opens no fence" '- \``` a title that would open a fence'
+line "BREAKING CHANGE as a list item" "  use New in the list."
+line "an indented fence outside a list keeps its code" "  List<int> indented;"
+
+if grep -qzF $'indented;\n\n\n  Two blank' "$work/notes"; then
+  pass "blank lines in code are kept"
+else
+  fail "blank lines in code are kept"
+fi
+
+has "an escaped bracket is not escaped twice" 'Get&lt;T\>'
+has "a URL keeps its at sign" "https://npmjs.com/package/@types/node"
+line "a code block right after the paragraph belongs to it" "  Example();"
+lacks "text after that block does not" "Not the example."
+lacks "no setext heading from a paragraph" "  ---"
+warns "a revert in the range" "drop the footer"
 line "a paragraph after a colon is kept whole" "  before the old one."
 lacks "a paragraph after a colon ends at the blank line" "Not migration."
 line "loose list keeps every item" "  - second step"
@@ -339,7 +371,7 @@ line "breaking refactor is listed" "- Rename the interface ([#11](https://github
 has "a BREAKING CHANGE footer counts" "Footer only"
 warns "missing text" "#14 has no breaking section"
 warns "missing PR number" "No pull request"
-warns "number that is not a PR" "#404"
+warns "number that is not a PR" "#404 could not be read"
 line "body heading is demoted" "  **Huge heading**"
 lacks "setext underline is dropped" "==="
 line "raw HTML is escaped" "  &lt;details>&lt;summary>x&lt;/summary>"
