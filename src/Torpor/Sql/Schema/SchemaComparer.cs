@@ -235,7 +235,7 @@ internal sealed class SchemaComparer
                     SchemaMismatchKind.UnmappedRequiredColumn,
                     table,
                     expected.Name,
-                    $"{where} is NOT NULL without a default, and in the class hierarchy {writer} write it but not every insert does, {PartialWriterAdvice(expected)}"
+                    $"{where} is NOT NULL without a default, and in the class hierarchy {writer} write it but not every insert does, {PartialWriterAdvice(table, expected)}"
                 );
             }
 
@@ -305,16 +305,16 @@ internal sealed class SchemaComparer
         }
         else if (!nullable && definition.IsNullable)
         {
-            var partialWriter =
+            var partialWriterNote =
                 expected.OnlyWriter is { } writer && actual.RequiresValue
-                    ? $" The column has to accept NULL: in the class hierarchy {writer} write it but not every insert does, so making the member required does not fix it."
+                    ? $" '{MapperOf(table, expected)}' maps it, and in the class hierarchy {writer} write it but not every insert does, so making that member required alone does not fix it. Make the column nullable, or make the member required and give the column a default."
                     : "";
 
             Report(
                 SchemaMismatchKind.ColumnRejectsNull,
                 table,
                 expected.Name,
-                $"{where} is NOT NULL, but its member can hold null: writing null fails.{partialWriter}"
+                $"{where} is NOT NULL, but its member can hold null: writing null fails.{partialWriterNote}"
             );
         }
     }
@@ -348,10 +348,19 @@ internal sealed class SchemaComparer
         && actual.IsNullable is false;
 
     // A member that cannot hold null would turn a column that is merely nullable into ColumnAllowsNull.
-    private static string PartialWriterAdvice(ExpectedColumn expected) =>
+    private static string PartialWriterAdvice(ExpectedTable table, ExpectedColumn expected) =>
         expected is { ComparesNullability: true, Definition.IsNullable: false }
-            ? "so an insert that leaves it out fails. Make that member and the column nullable, give the collection another key column, or give the column a default."
+            ? $"so an insert that leaves it out fails. '{MapperOf(table, expected)}' maps it with a member that cannot hold null: make that member and the column nullable, or give the column a default."
             : "so it must be nullable or have a default.";
+
+    // The entity whose declaration validation compares, which need not be the one that names the table.
+    private static string MapperOf(ExpectedTable table, ExpectedColumn expected) =>
+        table
+            .Declarations.First(declared =>
+                declared.Origin == ColumnOrigin.Mapped
+                && string.Equals(declared.Column.Name, expected.Name, StringComparison.Ordinal)
+            )
+            .Entity;
 
     private static string Text(long value) => value.ToString(CultureInfo.InvariantCulture);
 

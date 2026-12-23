@@ -44,7 +44,7 @@ public class SchemaCreationSubtypeKeyTests
         await Assert
             .That(refusal)
             .Contains(
-                $"- Column 'harbour_id' of table 'cargos' is NOT NULL as '{typeof(CargoSlip).FullName}' maps it, but in the class hierarchy only the 'Barrel' members of Harbour._members write it, so the insert of any other row would fail. Make that member nullable, or give the collection another key column."
+                $"- Column 'harbour_id' of table 'cargos' is NOT NULL as '{typeof(CargoSlip).FullName}' maps it, and in the class hierarchy the 'Barrel' members of Harbour._members write it but not every insert does, so an insert that leaves it out would fail. Make that member nullable."
             );
     }
 
@@ -88,7 +88,7 @@ public class SchemaCreationSubtypeKeyTests
         await Assert
             .That(mismatches[0].Message)
             .EndsWith(
-                "is NOT NULL without a default, and in the class hierarchy the 'Keg' members of Jetty._members write it but not every insert does, so an insert that leaves it out fails. Make that member and the column nullable, give the collection another key column, or give the column a default."
+                $"is NOT NULL without a default, and in the class hierarchy the 'Keg' members of Jetty._members write it but not every insert does, so an insert that leaves it out fails. '{typeof(HaulSlip).FullName}' maps it with a member that cannot hold null: make that member and the column nullable, or give the column a default."
             );
     }
 
@@ -264,7 +264,7 @@ public class SchemaCreationSubtypeKeyTests
         await Assert
             .That(mismatches[0].Message)
             .EndsWith(
-                "is NOT NULL, but its member can hold null: writing null fails. The column has to accept NULL: in the class hierarchy the 'Tun' members of Pier._members write it but not every insert does, so making the member required does not fix it."
+                $"is NOT NULL, but its member can hold null: writing null fails. '{typeof(LoadSlip).FullName}' maps it, and in the class hierarchy the 'Tun' members of Pier._members write it but not every insert does, so making that member required alone does not fix it. Make the column nullable, or make the member required and give the column a default."
             );
     }
 

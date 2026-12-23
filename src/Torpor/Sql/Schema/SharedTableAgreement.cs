@@ -132,7 +132,7 @@ internal sealed class SharedTableAgreement(ISchemaDdlDialect dialect, ICollectio
         )
         {
             problems.Add(
-                $"Column '{added.Column.Name}' of table '{table.Table}' is NOT NULL as '{kept.Entity}' maps it, but in the class hierarchy only {writer} write it, so the insert of any other row would fail. Make that member nullable, or give the collection another key column."
+                $"Column '{added.Column.Name}' of table '{table.Table}' is NOT NULL as '{kept.Entity}' maps it, and in the class hierarchy {writer} write it but not every insert does, so an insert that leaves it out would fail. Make that member nullable."
             );
         }
     }
