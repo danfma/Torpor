@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using Torpor.Generators.Contexts.Queries.Translation;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Contexts.Queries;
@@ -123,7 +122,7 @@ internal static class CriteriaResult
                 ? $"global::System.Linq.Enumerable.ToArray<{element.Type}>(@{parameter.Name})"
                 : $"[.. @{parameter.Name}]";
 
-        code.Line($"{element.Type}[] {CriteriaCalls.LocalOf(parameter, parameters)} = {values};");
+        code.Line($"{element.Type}[] {CollectionLocals.Of(parameter, parameters)} = {values};");
     }
 
     private static IEnumerable<string> BodyOf(

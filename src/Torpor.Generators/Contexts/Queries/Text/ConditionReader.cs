@@ -234,14 +234,21 @@ internal sealed class ConditionReader(string variable)
         switch (call.Expression)
         {
             case IdentifierNameSyntax name when isPlain:
-                return Call(call, CallForm.Function, name, name.Identifier.ValueText, null, null);
+                return CallOperandOf(
+                    call,
+                    CallForm.Function,
+                    name,
+                    name.Identifier.ValueText,
+                    null,
+                    null
+                );
 
             case MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } access
                 when isPlain && UnsupportedConstructs.Reads(access.Expression, variable):
                 return
                     FunctionTable.IsMember(name.Identifier.ValueText, arguments.Count)
                     && IsTranslatedReceiver(access.Expression)
-                    ? Call(
+                    ? CallOperandOf(
                         call,
                         CallForm.Member,
                         name,
@@ -260,7 +267,7 @@ internal sealed class ConditionReader(string variable)
                 var inner = new ConditionReader(variable);
 
                 // An argument that cannot be read makes this a call of C#, which is what is said.
-                return inner.Call(
+                return inner.CallOperandOf(
                     call,
                     CallForm.Function,
                     name,
@@ -274,7 +281,7 @@ internal sealed class ConditionReader(string variable)
         }
     }
 
-    private CallOperand? Call(
+    private CallOperand? CallOperandOf(
         InvocationExpressionSyntax call,
         CallForm form,
         SimpleNameSyntax name,

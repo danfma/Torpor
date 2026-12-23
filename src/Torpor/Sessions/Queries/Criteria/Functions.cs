@@ -28,7 +28,12 @@ public static class Functions
 
     /// <summary>Gives the number of characters of a text.</summary>
     public static Computed<TEntity, int> Length<TEntity>(Operand<TEntity, string> value)
-        where TEntity : class => Unconverted<TEntity, int>(new(FunctionCall.Length, true, value));
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(value);
+
+        return Unconverted<TEntity, int>(new(FunctionCall.Length, isBuiltIn: true, value));
+    }
 
     /// <summary>Gives <paramref name="value"/>, or <paramref name="fallback"/> where it is null.</summary>
     public static Computed<TEntity, TValue> Coalesce<TEntity, TValue>(
@@ -53,9 +58,10 @@ public static class Functions
         where TValue : notnull
     {
         ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(other);
 
         return new(
-            new FunctionOperands<TEntity>(FunctionCall.Coalesce, true, value, other),
+            new FunctionOperands<TEntity>(FunctionCall.Coalesce, isBuiltIn: true, value, other),
             value.BindValue
         );
     }
@@ -65,43 +71,85 @@ public static class Functions
         Operand<TEntity, string> value,
         string prefix
     )
-        where TEntity : class => StartsWith(value, Value<TEntity, string>(prefix));
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(prefix);
+
+        return StartsWith(value, Value<TEntity, string>(prefix));
+    }
 
     /// <summary>Tests that a text starts with another, taken literally.</summary>
     public static Criterion<TEntity> StartsWith<TEntity>(
         Operand<TEntity, string> value,
         Operand<TEntity, string> prefix
     )
-        where TEntity : class => Condition(FunctionCall.StartsWith, value, prefix);
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(prefix);
+
+        return Condition(FunctionCall.StartsWith, value, prefix);
+    }
 
     /// <summary>Tests that a text ends with another, taken literally.</summary>
     public static Criterion<TEntity> EndsWith<TEntity>(
         Operand<TEntity, string> value,
         string suffix
     )
-        where TEntity : class => EndsWith(value, Value<TEntity, string>(suffix));
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(suffix);
+
+        return EndsWith(value, Value<TEntity, string>(suffix));
+    }
 
     /// <summary>Tests that a text ends with another, taken literally.</summary>
     public static Criterion<TEntity> EndsWith<TEntity>(
         Operand<TEntity, string> value,
         Operand<TEntity, string> suffix
     )
-        where TEntity : class => Condition(FunctionCall.EndsWith, value, suffix);
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(suffix);
+
+        return Condition(FunctionCall.EndsWith, value, suffix);
+    }
 
     /// <summary>Tests that a text holds another, taken literally.</summary>
     public static Criterion<TEntity> Contains<TEntity>(Operand<TEntity, string> value, string part)
-        where TEntity : class => Contains(value, Value<TEntity, string>(part));
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(part);
+
+        return Contains(value, Value<TEntity, string>(part));
+    }
 
     /// <summary>Tests that a text holds another, taken literally.</summary>
     public static Criterion<TEntity> Contains<TEntity>(
         Operand<TEntity, string> value,
         Operand<TEntity, string> part
     )
-        where TEntity : class => Condition(FunctionCall.Contains, value, part);
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(part);
+
+        return Condition(FunctionCall.Contains, value, part);
+    }
 
     /// <summary>Matches a text against a SQL pattern, where <c>%</c> and <c>_</c> are wildcards.</summary>
     public static Criterion<TEntity> Like<TEntity>(Operand<TEntity, string> value, string pattern)
-        where TEntity : class => Like(value, Value<TEntity, string>(pattern));
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(pattern);
+
+        return Like(value, Value<TEntity, string>(pattern));
+    }
 
     /// <summary>Matches a text against a SQL pattern, where <c>%</c> and <c>_</c> are wildcards.</summary>
     public static Criterion<TEntity> Like<TEntity>(
@@ -143,7 +191,7 @@ public static class Functions
         // Refuses a name that is no name where the criterion is built, not when it is first rendered.
         FunctionCall.ThrowIfNotDeclarable(name);
 
-        return Unconverted<TEntity, TResult>(new(name, false, arguments));
+        return Unconverted<TEntity, TResult>(new(name, isBuiltIn: false, arguments));
     }
 
     /// <summary>Uses a function that returns a <c>bool</c> as a condition.</summary>
@@ -159,7 +207,12 @@ public static class Functions
         string function,
         Operand<TEntity, string> value
     )
-        where TEntity : class => Unconverted<TEntity, string>(new(function, true, value));
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(value);
+
+        return Unconverted<TEntity, string>(new(function, isBuiltIn: true, value));
+    }
 
     private static Criterion<TEntity> Condition<TEntity>(
         string function,
@@ -168,7 +221,7 @@ public static class Functions
     )
         where TEntity : class =>
         new FunctionCriterion<TEntity>(
-            Unconverted<TEntity, bool>(new(function, true, value, argument))
+            Unconverted<TEntity, bool>(new(function, isBuiltIn: true, value, argument))
         );
 
     /// <summary>A result that no mapping converts: what is compared with it is bound as it is.</summary>

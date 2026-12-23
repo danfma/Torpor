@@ -33,13 +33,15 @@ internal sealed class FunctionSignatures(
             return signature;
         }
 
-        var first = candidates[0];
+        var takes = candidates.Select(candidate =>
+            $"{candidate.Parameters.Count} argument(s) ({string.Join(", ", candidate.Parameters.Select(ArgumentPosition.Display))})"
+        );
 
         binding.Stop(
             QueryFinding.Of(
                 ContextDiagnostics.WrongFunctionArguments,
                 call.NameRange,
-                $"'{first.Name}' takes {first.Parameters.Count} argument(s) ({string.Join(", ", first.Parameters.Select(ArgumentPosition.Display))}), but {call.Arguments.Count} were given"
+                $"'{candidates[0].Name}' takes {string.Join(" or ", takes)}, but {call.Arguments.Count} were given"
             )
         );
 

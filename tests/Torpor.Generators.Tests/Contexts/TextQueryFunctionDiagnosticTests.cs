@@ -78,6 +78,63 @@ public sealed class TextQueryFunctionDiagnosticTests
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0081");
     }
 
+    /// <summary>The other side of a comparison is used too, when the side with no row is refused.</summary>
+    [Test]
+    [Arguments("lower(q) == coalesce(o.Notes, p)", "TORP0081")]
+    [Arguments("lower(missing) == coalesce(o.Notes, p)", "TORP0091")]
+    public async Task ARefusedSideIsTheOnlyFinding(string condition, string id)
+    {
+        var diagnostic = Refusal(condition, "string? q, string p");
+
+        await Assert.That(diagnostic.Id).IsEqualTo(id);
+    }
+
+    [Test]
+    [Arguments("starts_with(p, q)")]
+    [Arguments("flag()")]
+    public async Task AConditionThatReadsNoMemberIsRefused(string condition)
+    {
+        var diagnostic = Refusal(
+            condition,
+            "string p, string q",
+            """
+            [SqlFunction("flag", typeof(bool))]
+            public sealed partial class TradingSession;
+            """
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0092");
+        await Assert.That(diagnostic.Message).Contains("reads no member");
+    }
+
+    [Test]
+    public async Task ANameDeclaredTwiceListsEachOfItsArities()
+    {
+        var diagnostic = Refusal(
+            "pick(o.Notes, p, p) == p",
+            "string p",
+            """
+            [SqlFunction("pick", typeof(string), typeof(string))]
+            [SqlFunction("pick", typeof(string), typeof(string), typeof(string))]
+            public sealed partial class TradingSession;
+            """
+        );
+
+        await Assert
+            .That(diagnostic.Message)
+            .IsEqualTo(
+                "Query: 'pick' takes 1 argument(s) (string) or 2 argument(s) (string, string), but 3 were given"
+            );
+    }
+
+    [Test]
+    public async Task ANullableFallbackIsToldItIsAnArgument()
+    {
+        var diagnostic = Refusal("coalesce(o.Notes, q) == p", "string? q, string p");
+
+        await Assert.That(diagnostic.Message).Contains("cannot be given to a function");
+    }
+
     [Test]
     public async Task AnUnknownNameListsTheDeclaredOnesToo()
     {

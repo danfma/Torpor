@@ -25,7 +25,7 @@ internal sealed class FunctionBinder(
     {
         if (_signatures.Of(call) is not { } signature)
         {
-            MarkUsed(call);
+            values.MarkUsed(call);
 
             return null;
         }
@@ -43,7 +43,7 @@ internal sealed class FunctionBinder(
 
             if (Argument(position) is not var (code, column))
             {
-                MarkUsed(call);
+                values.MarkUsed(call);
 
                 return null;
             }
@@ -52,7 +52,7 @@ internal sealed class FunctionBinder(
 
             if (i == 0 && signature.FirstMustBe is { } only && column?.Column.ComparedType != only)
             {
-                MarkUsed(call);
+                values.MarkUsed(call);
 
                 return Mismatch(call, signature, only, column!);
             }
@@ -64,22 +64,6 @@ internal sealed class FunctionBinder(
         }
 
         return SubjectOf(call, signature, codes, arguments);
-    }
-
-    /// <summary>The text of a refused call still names its parameters.</summary>
-    private void MarkUsed(CallOperand call)
-    {
-        foreach (var argument in call.Arguments)
-        {
-            if (argument is NameOperand name)
-            {
-                values.MarkUsed(name);
-            }
-            else if (argument is CallOperand nested)
-            {
-                MarkUsed(nested);
-            }
-        }
     }
 
     private Subject? Mismatch(
@@ -139,9 +123,7 @@ internal sealed class FunctionBinder(
 
         var subject = Subject.Of(entity, column, members.Written(column));
 
-        return position.Accepts(column.ComparedType)
-            ? (subject.Code, subject)
-            : Mismatch(position, member, column.ComparedTypeDisplay);
+        return Accepted(position, member, subject);
     }
 
     private (string Code, Subject? Read)? Result(ArgumentPosition position, CallOperand nested)
@@ -160,9 +142,28 @@ internal sealed class FunctionBinder(
             );
         }
 
-        return position.Accepts(subject.Column.ComparedType)
-            ? (subject.Code, subject)
-            : Mismatch(position, nested, subject.Column.ComparedTypeDisplay);
+        return Accepted(position, nested, subject);
+    }
+
+    private (string Code, Subject? Read)? Accepted(
+        ArgumentPosition position,
+        QueryOperand argument,
+        Subject subject
+    )
+    {
+        if (!position.Accepts(subject.Column.ComparedType))
+        {
+            return Mismatch(position, argument, subject.Column.ComparedTypeDisplay);
+        }
+
+        if (subject.Column.IsConverted && !position.TakesConverted)
+        {
+            binding.Stop(position.Converted(argument));
+
+            return null;
+        }
+
+        return (subject.Code, subject);
     }
 
     private (string Code, Subject? Read)? Mismatch(

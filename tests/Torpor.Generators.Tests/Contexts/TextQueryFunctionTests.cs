@@ -107,21 +107,36 @@ public sealed class TextQueryFunctionTests
     }
 
     [Test]
-    [Arguments("o.Notes.StartsWith(p)")]
+    [Arguments("!o.Notes.StartsWith(p)")]
     [Arguments("lower(o.Notes) != p")]
     [Arguments("!like(o.Notes, p)")]
     public async Task AFunctionOfANullableMemberIsWarnedAsAComparisonIs(string condition)
     {
-        var negated = condition == "o.Notes.StartsWith(p)" ? $"!{condition}" : condition;
-
         var diagnostics = ContextHarness.Reported(
             ContextSources.TradingSession,
             ContextSources.OrderRepositoryPart(
-                $"[Query(\"from o in Orders where {negated} select o\")] public partial ValueTask<IList<Order>> Find(string p);"
+                $"[Query(\"from o in Orders where {condition} select o\")] public partial ValueTask<IList<Order>> Find(string p);"
             )
         );
 
         await Assert.That(diagnostics.Select(found => found.Id)).Contains("TORP0230");
+    }
+
+    /// <summary>A null does not go through coalesce, and nothing is known of a declared function.</summary>
+    [Test]
+    [Arguments("coalesce(o.Notes, p) != p")]
+    [Arguments("ext.unaccent(o.Notes) != p")]
+    public async Task WhatANullMayNotGoThroughIsNotWarned(string condition)
+    {
+        var diagnostics = ContextHarness.Reported(
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(
+                $"[Query(\"from o in Orders where {condition} select o\")] public partial ValueTask<IList<Order>> Find({NamedBy(condition, "string p")});"
+            ),
+            ContextSources.PersistenceFile(Declarations)
+        );
+
+        await Assert.That(diagnostics.Select(found => found.Id)).DoesNotContain("TORP0230");
     }
 
     /// <summary>C# converts an <c>int</c> constant that fits to a smaller parameter.</summary>

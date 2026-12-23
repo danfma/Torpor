@@ -23,14 +23,16 @@ internal sealed record ContextColumn(
     string? ComponentField,
     string? NonComparabilityReason,
     bool IsNullable,
-    EquatableArray<EnumConstant>? EnumMembers
+    EquatableArray<EnumConstant>? EnumMembers,
+    bool IsConverted = false
 )
 {
     private const string GlobalPrefix = "global::";
 
     /// <summary>
     /// The type facts of a function's result, which is no column: it has a name for messages and a
-    /// type, and no place in the row. It may be null whatever the function says.
+    /// type, and no place in the row. Whether it may be null is not said by these facts but by
+    /// <c>Subject.NullColumn</c>.
     /// </summary>
     public static ContextColumn ForResult(string written, string type) =>
         new(

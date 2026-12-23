@@ -47,29 +47,6 @@ internal sealed class CriteriaCalls(ContextEntity entity)
     public static string IsNull(string subject, bool negated) =>
         $"{subject}.{(negated ? "IsNotNull" : "IsNull")}()";
 
-    /// <summary>
-    /// The local that holds the elements of a collection that is no array: a name that no
-    /// parameter has, nor the local of another.
-    /// </summary>
-    public static string LocalOf(QueryParameter values, IReadOnlyList<QueryParameter> parameters)
-    {
-        var name = "__" + values.Name;
-        var local = name;
-
-        for (
-            var suffix = 1;
-            parameters.Any(other =>
-                other.Name == local || other != values && "__" + other.Name == local
-            );
-            suffix++
-        )
-        {
-            local = $"{name}_{suffix}";
-        }
-
-        return local;
-    }
-
     public static string Junction(bool isOr, IReadOnlyList<string> terms) =>
         $"{Restrictions}.{(isOr ? "Or" : "And")}({string.Join(", ", terms)})";
 

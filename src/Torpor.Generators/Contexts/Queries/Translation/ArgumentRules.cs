@@ -20,7 +20,7 @@ internal sealed class ArgumentRules(
         if (position.Same is { } same)
         {
             // Coalesce binds its fallback as the column binds its values, converter included.
-            return values.Compared(name, same);
+            return values.Compared(name, same, isArgument: true);
         }
 
         return values.Argument(name, position) is { } code

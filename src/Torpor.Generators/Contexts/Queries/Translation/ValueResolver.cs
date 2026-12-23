@@ -22,7 +22,7 @@ internal sealed class ValueResolver(
         value.Names.Count == 1 && value.Names[0].Text == variable;
 
     /// <summary>The argument of a comparison with a column or a result, as generated code writes it.</summary>
-    public string? Compared(NameOperand value, Subject subject)
+    public string? Compared(NameOperand value, Subject subject, bool isArgument = false)
     {
         var column = subject.Column;
 
@@ -40,6 +40,13 @@ internal sealed class ValueResolver(
         if (ParameterRules.Compares(parameter, column))
         {
             return "@" + parameter.Name;
+        }
+
+        if (parameter.IsNullable && isArgument)
+        {
+            RefuseNullableArgument(parameter);
+
+            return null;
         }
 
         binding.Refuse(
@@ -75,12 +82,7 @@ internal sealed class ValueResolver(
 
         if (parameter.IsNullable)
         {
-            binding.Refuse(
-                ParameterRules.Refused(
-                    parameter,
-                    "a nullable parameter cannot be given to a function; make it non-nullable"
-                )
-            );
+            RefuseNullableArgument(parameter);
         }
         else
         {
@@ -89,6 +91,14 @@ internal sealed class ValueResolver(
 
         return null;
     }
+
+    private void RefuseNullableArgument(QueryParameter parameter) =>
+        binding.Refuse(
+            ParameterRules.Refused(
+                parameter,
+                "a nullable parameter cannot be given to a function; make it non-nullable"
+            )
+        );
 
     /// <summary>The array or collection that <c>Contains</c> tests the column with.</summary>
     public QueryParameter? Contained(NameOperand value, ContextColumn column)
@@ -119,12 +129,19 @@ internal sealed class ValueResolver(
 
     /// <summary>The local a collection is read into, which takes no parameter's name.</summary>
     public string LocalOf(QueryParameter values) =>
-        CriteriaCalls.LocalOf(values, method.Parameters.ToList());
+        CollectionLocals.Of(values, method.Parameters.ToList());
 
     /// <summary>Counts the parameter a name stands for as used, where the comparison is refused before it is read.</summary>
-    public void MarkUsed(NameOperand value)
+    public void MarkUsed(QueryOperand value)
     {
-        if (Named(value.Names[0].Text) is { } parameter)
+        if (value is CallOperand call)
+        {
+            foreach (var argument in call.Arguments)
+            {
+                MarkUsed(argument);
+            }
+        }
+        else if (value is NameOperand name && Named(name.Names[0].Text) is { } parameter)
         {
             binding.Use(parameter);
         }

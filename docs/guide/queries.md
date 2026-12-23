@@ -333,7 +333,9 @@ In criteria the same functions are in `Functions` (`Torpor.Sessions.Queries.Crit
 var ada = session.Query<Customer>().Where(Functions.Lower(CustomerColumns.Name).Eq("ada"));
 ```
 
-A value given to a function is bound as it is, with no converter.
+A value given to a function is bound as it is, with no converter. A column with a converter holds
+something else than your values, so `[Query]` refuses it in a function (TORP0094), except as the
+first argument of `coalesce`. Criteria do not refuse it: give the function the stored form.
 
 ## Paging
 

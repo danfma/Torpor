@@ -18,11 +18,14 @@ internal sealed record ArgumentPosition(
 {
     private const string GlobalPrefix = "global::";
 
-    public static string Display(string type) =>
-        type == FunctionTable.Same ? "any type" : type.Replace(GlobalPrefix, "");
-
     /// <summary>The first argument of <c>coalesce</c> fixes the type, so it takes any.</summary>
     public bool Accepts(string type) => Type == FunctionTable.Same || Type == type;
+
+    /// <summary>
+    /// Whether it may be given what is stored through a converter: only the first argument of
+    /// <c>coalesce</c> may, since what meets the result is bound as that column binds.
+    /// </summary>
+    public bool TakesConverted => Index == 0 && Signature.Result == FunctionTable.Same;
 
     public QueryFinding Mismatch(QueryOperand argument, string actual) =>
         QueryFinding.Of(
@@ -30,4 +33,14 @@ internal sealed record ArgumentPosition(
             argument.Range,
             $"argument {Index + 1} of '{Signature.Name}' is '{actual}', but it takes '{Display(Type)}'"
         );
+
+    public QueryFinding Converted(QueryOperand argument) =>
+        QueryFinding.Of(
+            ContextDiagnostics.WrongFunctionArguments,
+            argument.Range,
+            $"argument {Index + 1} of '{Signature.Name}' is '{argument.Text}', which is stored through a converter, and a function reads what is stored; compare the member itself, or use [Sql]"
+        );
+
+    public static string Display(string type) =>
+        type == FunctionTable.Same ? "any type" : type.Replace(GlobalPrefix, "");
 }

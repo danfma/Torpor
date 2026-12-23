@@ -156,6 +156,37 @@ public sealed class FunctionCriteriaTests
             .Throws<ArgumentNullException>();
     }
 
+    [Test]
+    public async Task ANullArgumentIsNamedAsTheCallerNamesIt()
+    {
+        var name = CustomerColumns.Name;
+
+        await Assert
+            .That(Named(() => Functions.StartsWith(name, (string)null!)))
+            .IsEqualTo("prefix");
+
+        await Assert.That(Named(() => Functions.EndsWith(name, (string)null!))).IsEqualTo("suffix");
+
+        await Assert.That(Named(() => Functions.Contains(name, (string)null!))).IsEqualTo("part");
+        await Assert.That(Named(() => Functions.Like(name, (string)null!))).IsEqualTo("pattern");
+        await Assert.That(Named(() => Functions.Lower<Customer>(null!))).IsEqualTo("value");
+        await Assert.That(Named(() => Functions.Length<Customer>(null!))).IsEqualTo("value");
+    }
+
+    private static string? Named(Action call)
+    {
+        try
+        {
+            call();
+        }
+        catch (ArgumentNullException thrown)
+        {
+            return thrown.ParamName;
+        }
+
+        return null;
+    }
+
     private static async Task<(string Where, string Parameters)> Sent<TEntity>(
         Criterion<TEntity> criterion
     )

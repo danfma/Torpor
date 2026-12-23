@@ -69,7 +69,20 @@ internal sealed class ConditionBinder(
             return null;
         }
 
-        if (!subject.IsCondition && subject.Column.ComparedType != "bool")
+        if (!function.Call.ReadsTheRow)
+        {
+            return Stop(
+                function.Range,
+                $"'{function.Call.Text}', a condition that reads no member,",
+                "give it a member of the range variable"
+            );
+        }
+
+        // What a converter stores is no condition, though its domain type is bool.
+        if (
+            !subject.IsCondition
+            && (subject.Column.ComparedType != "bool" || subject.Column.IsConverted)
+        )
         {
             return Stop(
                 function.Range,
@@ -106,6 +119,9 @@ internal sealed class ConditionBinder(
         {
             if (!call.ReadsTheRow && functions.Bind(call) is null)
             {
+                values.MarkUsed(left);
+                values.MarkUsed(right);
+
                 return null;
             }
         }
@@ -181,14 +197,14 @@ internal sealed class ConditionBinder(
 
         if (SubjectOf(row) is not { } subject)
         {
-            MarkUsed(value);
+            values.MarkUsed(value);
 
             return null;
         }
 
         if (IsRefused(comparison, subject, op))
         {
-            MarkUsed(value);
+            values.MarkUsed(value);
 
             return null;
         }
@@ -248,14 +264,6 @@ internal sealed class ConditionBinder(
         Stop(comparison.Range, found.Construct, found.Instead);
 
         return true;
-    }
-
-    private void MarkUsed(QueryOperand value)
-    {
-        if (value is NameOperand named)
-        {
-            values.MarkUsed(named);
-        }
     }
 
     private string? Null(ComparisonCondition comparison, QueryOperand row)
