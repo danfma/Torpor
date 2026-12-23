@@ -1,0 +1,225 @@
+using System;
+using System.Collections.Generic;
+using Torpor.Mapping;
+
+namespace Torpor.Npgsql.Scenarios.ManyToMany;
+
+public sealed class M2mCourse
+{
+    private readonly Guid _id;
+    private string _title = "";
+    private IList<M2mTag> _tags = [];
+
+    private M2mCourse() { }
+
+    public Guid Id => _id;
+
+    public string Title => _title;
+
+    public IList<M2mTag> Tags => _tags;
+}
+
+public sealed class M2mTag
+{
+    private readonly Guid _id;
+    private string _title = "";
+    private int _rank;
+    private IList<M2mCourse> _courses = [];
+
+    private M2mTag() { }
+
+    public Guid Id => _id;
+
+    public string Title
+    {
+        get => _title;
+        set => _title = value;
+    }
+
+    public int Rank => _rank;
+
+    public IList<M2mCourse> Courses => _courses;
+}
+
+/// <summary>A tenant's entity linked to global tags.</summary>
+public sealed class M2mAccount
+{
+    private readonly Guid _id;
+    private IList<M2mTag> _tags = [];
+
+    private M2mAccount() { }
+
+    public Guid Id => _id;
+
+    public Guid Tenant { get; private set; }
+
+    public IList<M2mTag> Tags => _tags;
+}
+
+public sealed class M2mProject
+{
+    private readonly Guid _id;
+    private IList<M2mMember> _members = [];
+
+    private M2mProject() { }
+
+    public Guid Id => _id;
+
+    public Guid Tenant { get; private set; }
+
+    public IList<M2mMember> Members => _members;
+}
+
+public sealed class M2mMember
+{
+    private readonly Guid _id;
+    private string _name = "";
+
+    private M2mMember() { }
+
+    public Guid Id => _id;
+
+    public Guid Tenant { get; private set; }
+
+    public string Name => _name;
+}
+
+public enum M2mRegion
+{
+    North = 1,
+    South = 2,
+}
+
+public readonly record struct M2mRouteKey(M2mRegion Region, int Number);
+
+public readonly record struct M2mStopKey(string Zone, int Code);
+
+public sealed class M2mRoute
+{
+    private readonly M2mRouteKey _id;
+    private IList<M2mStop> _stops = [];
+
+    private M2mRoute() { }
+
+    public M2mRouteKey Id => _id;
+
+    public IList<M2mStop> Stops => _stops;
+}
+
+public sealed class M2mStop
+{
+    private readonly M2mStopKey _id;
+    private string _name = "";
+
+    private M2mStop() { }
+
+    public M2mStopKey Id => _id;
+
+    public string Name => _name;
+}
+
+internal sealed class M2mCourseMapping : ClassMapping<M2mCourse>
+{
+    public M2mCourseMapping()
+    {
+        Table("m2m_courses");
+        Id<Guid>("_id").Column("id");
+        Field<string>("_title").Column("title");
+
+        // The join table names its owner column "id", which the target's own key column is named too.
+        ManyToMany<M2mTag>("_tags")
+            .Table("m2m_course_tags")
+            .Key("id")
+            .ManyToMany("tag_id")
+            .BatchSize(10);
+    }
+}
+
+internal sealed class M2mTagMapping : ClassMapping<M2mTag>
+{
+    public M2mTagMapping()
+    {
+        Table("m2m_tags");
+        Id<Guid>("_id").Column("id");
+        Field<string>("_title").Column("title");
+        Field<int>("_rank").Column("rank");
+        ManyToMany<M2mCourse>("_courses").Inverse("_tags");
+    }
+}
+
+internal sealed class M2mAccountMapping : ClassMapping<M2mAccount>
+{
+    public M2mAccountMapping()
+    {
+        Table("m2m_accounts");
+        Id<Guid>("_id").Column("id");
+        TenantId(account => account.Tenant).Column("tenant_id");
+        ManyToMany<M2mTag>("_tags")
+            .Table("m2m_account_tags")
+            .Key("account_id")
+            .ManyToMany("tag_id")
+            .BatchSize(10);
+    }
+}
+
+internal sealed class M2mProjectMapping : ClassMapping<M2mProject>
+{
+    public M2mProjectMapping()
+    {
+        Table("m2m_projects");
+        Id<Guid>("_id").Column("id");
+        TenantId(project => project.Tenant).Column("tenant_id");
+        ManyToMany<M2mMember>("_members")
+            .Table("m2m_project_members")
+            .Key("project_id")
+            .ManyToMany("member_id")
+            .BatchSize(10);
+    }
+}
+
+internal sealed class M2mMemberMapping : ClassMapping<M2mMember>
+{
+    public M2mMemberMapping()
+    {
+        Table("m2m_members");
+        Id<Guid>("_id").Column("id");
+        TenantId(member => member.Tenant).Column("tenant_id");
+        Field<string>("_name").Column("name");
+    }
+}
+
+internal sealed class M2mRouteMapping : ClassMapping<M2mRoute>
+{
+    public M2mRouteMapping()
+    {
+        Table("m2m_routes");
+
+        ComponentAsId<M2mRouteKey>("_id", key =>
+        {
+            key.Property(k => k.Region).Column("region").AsNativeEnum("m2m_region");
+            key.Property(k => k.Number).Column("number");
+        });
+
+        ManyToMany<M2mStop>("_stops")
+            .Table("m2m_route_stops")
+            .Key("region", "number")
+            .ManyToMany("zone", "code")
+            .BatchSize(10);
+    }
+}
+
+internal sealed class M2mStopMapping : ClassMapping<M2mStop>
+{
+    public M2mStopMapping()
+    {
+        Table("m2m_stops");
+
+        ComponentAsId<M2mStopKey>("_id", key =>
+        {
+            key.Property(k => k.Zone).Column("zone");
+            key.Property(k => k.Code).Column("code");
+        });
+
+        Field<string>("_name").Column("name");
+    }
+}
