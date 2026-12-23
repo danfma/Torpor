@@ -61,3 +61,17 @@ P50 of each round:
 | StatelessListBenchmarks.Tracked Count=1000 | base | 2.605 ms | 2.65 ms | 2.6 ms | 2.476 ms | 2.472 ms | 2.513 ms | 1050.53 KB, 1050.54 KB, 1050.55 KB |
 | StatelessListBenchmarks.Tracked Count=1000 | head | 2.563 ms | 2.702 ms | 2.521 ms | 2.501 ms | 2.513 ms | 2.473 ms | 1050.56 KB, 1050.57 KB, 1050.58 KB |
 | StatelessListBenchmarks.Tracked Count=1000 | ctrl | 2.599 ms | 2.659 ms | 2.476 ms | 2.532 ms | - | - | 1050.54 KB, 1050.55 KB |
+
+## Clean flush
+
+| Row | Rounds | Base P50 | Head P50 | Difference | Per round | Control (rounds) | Control per round | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| CleanFlushBenchmarks.TorporFlush | 2 | 73.9 ns | 80.51 ns | +8.94% | +8.78% to +9.11% | +2.03% (2) | +0.19% to +3.89% | slower |
+
+P50 of each round:
+
+| Row | Side | R1 | R2 | Allocated |
+|---|---|---:|---:|---:|
+| CleanFlushBenchmarks.TorporFlush | base | 74.32 ns | 73.48 ns | - |
+| CleanFlushBenchmarks.TorporFlush | head | 81.09 ns | 79.93 ns | - |
+| CleanFlushBenchmarks.TorporFlush | ctrl | 74.46 ns | 76.34 ns | - |
