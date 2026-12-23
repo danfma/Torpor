@@ -109,6 +109,7 @@ internal sealed class ImpliedKeysAndIndexes
         expected.ClaimPrimaryKey(expected.Entity, TenantFirst(tenant, joinTable.LinkColumns()));
         AddForeignKey(table, tenant, joinTable.Join.OwnerKey, joinTable.Owner.Shape);
         AddForeignKey(table, tenant, joinTable.Join.TargetKey, joinTable.Target.Shape);
+
         expected.AddIndex(
             ReferencingColumns(tenant, joinTable.Join.TargetKey, joinTable.Target.Shape)
         );
