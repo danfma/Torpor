@@ -211,7 +211,7 @@ internal static class UnsupportedConstructs
         string variable
     ) =>
         !call.Ancestors().OfType<OrderingSyntax>().Any()
-        && !IsComparedCondition(call)
+        && !IsInComparedCondition(call)
         && call.DescendantNodes()
             .Any(node => node.IsKind(SyntaxKind.SuppressNullableWarningExpression))
         && Suggested(call)
@@ -223,7 +223,13 @@ internal static class UnsupportedConstructs
         && IsPlainReceiver(access.Expression, variable)
         && plain.ArgumentList.Arguments.All(argument => IsPlainValue(argument, variable));
 
-    /// <summary>Whether the call is a condition written as an operand of a comparison.</summary>
+    /// <summary>
+    /// Whether the call is, or is inside, a condition written as an operand of a comparison, as
+    /// <c>ToLower</c> is in <c>o.Notes.ToLower().Contains(p) == true</c>.
+    /// </summary>
+    private static bool IsInComparedCondition(InvocationExpressionSyntax call) =>
+        call.AncestorsAndSelf().OfType<InvocationExpressionSyntax>().Any(IsComparedCondition);
+
     private static bool IsComparedCondition(InvocationExpressionSyntax call)
     {
         var outer = call.Ancestors()
