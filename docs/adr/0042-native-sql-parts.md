@@ -7,14 +7,15 @@
   handler, conversions), and [ADR-0023](0023-session-context-and-repositories.md), Decisions 6 and 7
   (`[Sql]`, the mapped-name hole)
 - **Would amend:** ADR-0006, Decision 3, which defers fragments, when the first slice is built
-- **Evidence:** code read at `6a337c70`; the array conversions of pull request #196, open, read at
-  `5835c426`; a throwaway spike over that branch ([Spike](#spike)); the sources linked below
+- **Reviewed** independently on 2026-12-23. The findings are applied in the text below
+- **Evidence:** code read at `dc8787cd`, which has the array conversions of #196; a throwaway spike
+  over the branch of #196 at `5835c426` ([Spike](#spike)); the sources linked below
 
 ## Context
 
 `CreateSQLQuery($"...")` takes one interpolated string. Literal text is SQL and every hole is a
-parameter (`src/Torpor/Sessions/Queries/SqlQueryHandler.cs:130`, `:142`, `:168`). One hole type is
-text: `MappedName`, a table or column name taken from the mapping (`:195`).
+parameter (`src/Torpor/Sessions/Queries/SqlQueryHandler.cs:130`, `:144`, `:170`). One hole type is
+text: `MappedName`, a table or column name taken from the mapping (`:197`).
 
 So a caller with optional filters cannot build the statement from parts. ADR-0006 deferred this: "it
 needs parameter renumbering across fragments and a quoted-identifier fragment, and no scenario of
@@ -76,7 +77,7 @@ In `Torpor.Sessions.Queries`:
 ```csharp
 public readonly struct SqlFragment
 {
-    public static SqlFragment Empty { get; }        // the same as default
+    public static SqlFragment Empty { get; }        // not the same as default, which throws
     public bool IsEmpty { get; }
 
     public static SqlFragment Of(ref SqlFragmentHandler sql);
@@ -85,7 +86,6 @@ public readonly struct SqlFragment
     public static SqlFragment And(params ReadOnlySpan<SqlFragment> conditions);
     public static SqlFragment Or(params ReadOnlySpan<SqlFragment> conditions);
     public static SqlFragment Where(params ReadOnlySpan<SqlFragment> conditions);
-    public static SqlFragment Join(SqlFragment separator, params ReadOnlySpan<SqlFragment> parts);
 }
 
 [InterpolatedStringHandler, EditorBrowsable(EditorBrowsableState.Never)]
@@ -152,14 +152,22 @@ SELECT o.id, o.number, o.total_amount FROM orders o WHERE (o.tenant_id = $1) ORD
   `SqlString` is made from any `string` and carries no values. NHibernate also calls these pieces
   fragments (`SelectFragment`, `JoinFragment`, `ToFragmentString`). `Sql` alone collides with the
   namespace `Torpor.Sql` and the attribute `[Sql]`. `Of` follows `Page.Of`.
-- **A struct, so there is no `null`.** `default` is `Empty`, and an array of fragments starts empty.
-  A class needs a rule for `null`, and it makes `{null}` in a query compile as a fragment (spike).
-  The struct holds one reference to an immutable object, so copying it between threads cannot tear.
+- **A struct.** A class makes `{null}` in a query compile as a fragment (spike). The struct holds one
+  reference to an immutable object, so copying it between threads cannot tear.
+- **`default` is not `Empty`.** `Empty` points to a shared empty content. `default(SqlFragment)` holds
+  nothing and throws `InvalidOperationException` when it is spliced, passed to `And`, `Or` or `Where`,
+  or asked for `IsEmpty`, as `default(MappedName)` and `default(Page)` throw. Otherwise a `tenant`
+  field that nobody assigned would vanish from `Where(tenant, status)`, and the query would return
+  every tenant's rows. "No condition" must be written: `SqlFragment.Empty`.
+- **`Of` consumes its handler.** It copies the content into an array of its own, takes no pooled or
+  shared buffer, and clears the handler. A default or already consumed handler is an
+  `ArgumentException`, as in `CreateSQLQuery`. So a late `AppendLiteral`, even on a copy of the handler
+  made before `Of`, cannot change a fragment (spike).
 - **`SqlFragment` must never be an interpolated string handler itself**, although
   `SqlFragment f = $"..."` reads better. C# prefers a handler conversion for an interpolated string
   inside a hole. `name LIKE {$"%{term}%"}`, one text parameter today, would silently become the SQL
   text `%$1%`. The spike reproduced it. With `Of` the hole stays a parameter.
-- **No text as `string`.** `Of(text)`, `Of("a" + text)`, `Join(", ", ...)` and a conversion from
+- **No text as `string`.** `Of(text)`, `Of("a" + text)` and a conversion from
   `string` do not compile (spike). There is no `Raw`.
 - **Order and names** come from a `switch` between fragments. A mapped name is a `MappedName` hole,
   which a fragment accepts too. An identifier never comes from data.
@@ -171,17 +179,18 @@ hole with its type. Splicing walks the array and calls the outer handler: `Appen
 and the same `AppendFormatted<T>` as a direct hole for a value.
 
 - **There is nothing to renumber.** A fragment never holds `$1`. The outer handler numbers every hole
-  as it arrives (`SqlQueryHandler.cs:311-316`), so `$n`, or `@pn` for a named style, is always right.
+  as it arrives (`SqlQueryHandler.cs:313-318`), so `$n`, or `@pn` for a named style, is always right.
 - **A hole behaves as a direct hole, by construction.** Conversion runs at splice time through the
-  session's registry (`src/Torpor/Conversion/ValueConversions.cs:216`, `:260`). Value objects,
-  enums, native enums, typed NULLs and arrays need no code here. `= ANY({ids})` over a value object
-  needs #196.
+  session's registry (`src/Torpor/Conversion/ValueConversions.cs:224`, `:268`). Value objects,
+  enums, native enums, typed NULLs and arrays need no code here.
 - **Typed, and the reason is not memory.** The object that keeps an `int` is a heap object, as a box
   is. Keeping `T` is needed because the registry is indexed by `T`, and because boxing a null `int?`
   loses the type that its NULL binds with.
-- **Session-free.** The same fragment works in both session kinds, in any factory and dialect, twice
-  in one statement (its values are bound twice) and from several threads. A constant fragment can be
-  a `static readonly` field.
+- **Session-free.** The same fragment works in both session kinds, twice in one statement (its values
+  are bound twice) and from several threads. A constant fragment can be a `static readonly` field.
+- **Not free of the factory.** Its holes are resolved by the factory it is spliced into. A
+  `MappedName` of an entity that factory does not map throws. A value object it does not register goes
+  to the driver as it is, and fails at execution. The literal text is written for one database.
 - **Lifetime.** `SqlQueryHandler` is a `ref struct` over a pooled buffer. A fragment owns its memory,
   so it can be a field, a return value or live past an `await`. `SqlFragmentHandler` is a
   `ref struct`, so `await` inside a hole stays refused.
@@ -195,34 +204,41 @@ and the same `AppendFormatted<T>` as a direct hole for a value.
   the process. Flat copying is quadratic for such a loop: 5,000 rounds took 161 ms in the spike.
   Passing a list once is linear: `And([.. list])`.
 
-## Decision 3: `And`, `Or`, `Where` and `Join`
+## Decision 3: `And`, `Or` and `Where`
 
-| Call | No part | One part | More parts |
-|---|---|---|---|
-| `And(...)`, `Or(...)` | `Empty` | `(a)` | `((a) AND (b))` |
-| `Where(...)` | `Empty` | `WHERE (a)` | `WHERE (a) AND (b)` |
-| `Join(separator, ...)` | `Empty` | `a` | `a, b` with the separator `$", "` |
+| Call | No argument | Every part is `Empty` | One part left | More parts left |
+|---|---|---|---|---|
+| `And(...)` | `Empty` | `Empty` | `(a)` | `((a) AND (b))` |
+| `Or(...)` | **Throws** `ArgumentException` | `Empty` | `(a)` | `((a) OR (b))` |
+| `Where(...)` | `Empty` | `Empty` | `WHERE (a)` | `WHERE (a) AND (b)` |
 
-- Empty parts are dropped, so no `WHERE 1=1` is needed.
-- **Every condition gets parentheses, and so does the whole of `And` and `Or`.** Torpor does not parse
-  SQL, so it cannot know that a part holds an `OR` of its own. Without them,
-  `WHERE {Or(a, b)} AND tenant_id = {t}` would return rows of other tenants. A result of `And` or `Or`
-  is marked, so it is not wrapped again.
-- **A direct splice adds no parentheses**, because a fragment may be a join or an order. So
-  `WHERE {filter} AND ...` with `filter` made by `Of($"a OR b")` has that same hole. The guide must
-  say: conditions go through `And`, `Or` or `Where`, the tenant predicate included.
+- `Empty` parts are dropped, so no `WHERE 1=1` is needed.
+- **`Or` of no argument throws.** `Or([.. regions])`, for a user with no allowed region, asks for no
+  row. As `Empty` it would return every row. It is logically false, but Torpor does not invent a
+  condition: the caller decides, before the query. An explicit `Empty` is different: the caller wrote
+  "no condition here", so it is dropped.
+- **`And` of no argument is `Empty`.** Requiring nothing is true, so leaving the condition out is the
+  exact meaning, and `And([.. filters])` with no filter chosen is the normal case. `Where` follows
+  `And`.
+- **`Where` of nothing filters nothing.** `DELETE FROM orders {Where(status)}` with an empty `status`
+  deletes every row. `IsEmpty` lets the caller check (question 5).
 - An empty fragment beside a hand-written `AND` leaves a syntax error, which fails loudly. The fixed
   condition goes into `Where` too.
-- **`Where` of nothing filters nothing.** `DELETE FROM orders {Where(status)}` with an empty `status`
-  deletes every row. This is the same hazard as `if` around a clause. `IsEmpty` lets the caller check
-  (question 5).
-- `Or` of nothing is `Empty`, not false as in NHibernate: a list of alternatives nobody chose is a
-  filter nobody asked for.
-- `Join` covers a partial `SET`, a list of orders and `UNION ALL`. Its separator is a fragment. It is
-  not for `IN` lists: `= ANY({ids})` keeps one text and one parameter.
 - The names and the `params ReadOnlySpan<>` shape are those of `Restrictions.And` and `Or`
-  (`src/Torpor/Sessions/Queries/Criteria/Restrictions.cs:18`, `:22`). `HAVING` is
-  `Of($"HAVING {condition}")` behind `IsEmpty`.
+  (`src/Torpor/Sessions/Queries/Criteria/Restrictions.cs:18`, `:22`). **The behaviour is not:** those
+  refuse fewer than two terms (`:159`). Here one or zero remaining parts is the purpose.
+- `HAVING` is `Of($"HAVING {condition}")` behind `IsEmpty`.
+
+**Parentheses.** Every condition gets them, and so does the whole of `And` and `Or`. Torpor does not
+parse SQL, so it cannot know that a part holds an `OR` of its own. A result of `And` or `Or` is marked,
+so it is not wrapped again. This protects against a loose `OR` in a part that is **lexically
+complete**: its own parentheses, quotes and comments are closed. It does not protect against anything
+else (Decision 5).
+
+**A direct splice adds no parentheses**, because a fragment may be a join or an order. So
+`WHERE {filter} AND tenant_id = {t}`, with `filter` made by `Of($"a OR b")`, returns rows of other
+tenants. The guide must say: conditions go through `And`, `Or` or `Where`, the tenant predicate
+included.
 
 ## Decision 4: a fragment never binds as a value
 
@@ -232,13 +248,14 @@ For any other static type the generic overload wins, and the runtime must refuse
 | Hole | What happens |
 |---|---|
 | `SqlFragment` | Spliced |
-| A generic `T` that is `SqlFragment`; `SqlFragment?`; `SqlFragment[]`; `List<SqlFragment>` | `InvalidOperationException` from `CreateSQLQuery`, by an entry that every registry holds, as mapped entities have (`RejectedConversion<T>`). No cost for other types |
+| `SqlFragment?`, and a generic `T` that is `SqlFragment`; `SqlFragment[]`; `List<SqlFragment>` | `InvalidOperationException` from `CreateSQLQuery`, by an entry that every registry holds, as mapped entities have (`RejectedConversion<T>`). No cost for other types |
+| A generic `T` that is `SqlFragment?` | The same exception, by an entry of its own. A hole of a concrete `SqlFragment?` takes the `struct` overload and finds the entry of `SqlFragment`; this one takes the other overload, and without an entry it would be the `NotSupportedException` of an unknown `Nullable<T>` |
 | `object` holding a fragment | The same exception, from one test that runs only when `T` is `object` |
 | The same types inside a fragment | The same, at the splice |
 | `IEnumerable<SqlFragment>` and other interfaces | Refused by Npgsql at execution (`InvalidCastException`). Not silent, but late. A test here would run for every reference-type hole |
 
 Messages say what to write: "is SQL text, not a value: declare the variable as SqlFragment", and for
-a collection, "join it with And, Or or Join".
+a collection, "combine it with And or Or".
 
 A generic `T` is refused rather than spliced: code that takes a `T value` expects a parameter.
 `{default}`, which today compiles and throws, becomes ambiguous (CS0121). `{null}` stays an error.
@@ -251,8 +268,21 @@ A generic `T` is refused rather than spliced: code that takes a `T value` expect
   the lost text can be the tenant predicate. **So `Of` ends a fragment whose literal text contains
   `--` with a line break.** This is a text search, not parsing. A false positive (`'--'` in a quoted
   text) costs one line break. With it, the same query returned 1 row.
-- Not covered: an unclosed `/*` or quote, and a `--` made by joining two texts that each hold one
-  dash. These are mistakes in constants, which the first test shows.
+- **Parts that are not lexically complete fail silently.** Each of these returned 100 rows instead of
+  10 on PostgreSQL 18, with no error:
+
+  | Parts | Why | Does the tenant predicate first avoid it? |
+  |---|---|---|
+  | `Of($"a) OR (b")` in `Where` | It closes the parenthesis Torpor opened | **No.** It leaks in either position |
+  | `/*` in one part, `*/` in a later one | What is between them is a comment | Yes, for the predicate |
+  | A quote opened in one part and closed in a later one | What is between them is text | Yes, for the predicate |
+  | `-` right before a splice of a part that starts with `-` | The two make a `--` | Yes, for the predicate. The helpers avoid it, since they write `(` first |
+
+  They are mistakes in constant text. Data cannot cause them, because data is always a parameter. But
+  a test that only checks for errors does not find them. The guide requires each part to be lexically
+  complete, and recommends the tenant predicate as the **first** part of `Where`. That keeps later
+  parts from hiding it. It does not help when a part closes a parenthesis, and it does not save the
+  other conditions. Torpor does not check: that would need a lexer for each dialect.
 - **`$1` in the text** of a fragment refers to the first parameter of the whole statement, whatever
   that is. The spike ran one: it compared with another hole's value, silently. The rule of ADR-0006,
   Decision 2 stays: do not write placeholders. Torpor does not check, because `'$5'` is valid text
@@ -292,7 +322,8 @@ never spliced into the text (ADR-0023, Decision 6).
 
 **Decision: refuse it, in the same pull request as the overload.** TORP0088, "a type SQL cannot
 bind", already refuses entities and components (`SqlQueryBinder.cs:336`). Its message says "a mapped
-{2}" and needs a second form. Reasons: a `[Sql]` text is a constant that a reader can trust as whole,
+{2}" and needs a second form. It must cover `SqlFragment`, `SqlFragment?`, `SqlFragment[]` and
+`List<SqlFragment>`; the last three would otherwise compile and throw at run time. Reasons: a `[Sql]` text is a constant that a reader can trust as whole,
 and a repository method that takes SQL from its caller leaks the persistence. Such a method can be
 written by hand. Allowing it later is additive.
 
@@ -304,7 +335,7 @@ written by hand. Allowing it later is additive.
   stay parameters, so masking (ADR-0028, Decision 4) holds. The logged text now shows which filters
   were used.
 - `SqlFragment` does not override `ToString`: a fragment in a plain `string` must not look like usable
-  SQL. A debugger display shows the text with `?` for each value, never a value.
+  SQL.
 - **Native AOT.** One generic class per hole type, created where `T` is known, with one virtual
   method. No reflection. The spike published with Native AOT (osx-arm64, .NET 10), with no IL
   warning and the same output as under JIT.
@@ -330,7 +361,8 @@ helpers that drop empty parts. The decision keeps it, and changes or corrects th
 3. "Without boxing" saves no memory. It keeps the type (Decision 2).
 4. Being "built only from an interpolated string" must not make the type itself a handler (Decision 1).
 5. Dropping empty parts is not enough: the helpers must add parentheses, and `Of` must close comments
-   (Decisions 3 and 5).
+   (Decisions 3 and 5). Nor is dropping always right: an unassigned part and an `Or` of nothing throw
+   (Decisions 1 and 3).
 
 ## Deviations from NHibernate
 
@@ -340,38 +372,43 @@ helpers that drop empty parts. The decision keeps it, and changes or corrects th
 | Values | Beside the text, in `object[]` and `IType[]` | Inside the fragment, typed | They cannot get out of step; no boxed null |
 | Where it is used | Criteria (`Expression.Sql`), dialects, extensions | Native SQL | Criteria conditions are typed; joins are in native SQL |
 | Conjunction of nothing | `1=1` | Nothing | No filler in the statement |
-| Disjunction of nothing | `1=0` | Nothing | Decision 3 |
+| Disjunction of nothing | `1=0` | `Or()` throws | Decision 3 |
 | `CreateSQLQuery(string)` | Text built by the caller | Not offered | ADR-0006, Decision 3 |
 
 ## Test plan
 
 - **Overloads.** `SqlFragment` is spliced. Every row of Decision 4 throws, in both session kinds,
-  directly and inside a fragment. `{$"%{term}%"}` is one parameter, in a query and in a fragment.
-- **Does not compile:** `Of(string)`, a `string` separator, `{x:N2}`, a conversion from `string`.
+  directly and inside a fragment, a generic `T` that is `SqlFragment?` included, with and without a
+  value. `{$"%{term}%"}` is one parameter, in a query and in a fragment.
+- **Does not compile:** `Of(string)`, `{x:N2}`, a conversion from `string`.
+- **`default`** throws in a splice, inside a fragment, in each helper and in `IsEmpty`. `Empty` does not.
+- **The handler.** `AppendLiteral` after `Of`, on the handler throws and on an earlier copy leaves the
+  fragment unchanged. `Of` refuses a default and a consumed handler.
 - **As a direct hole.** For a value object, an enum as text, a native enum, `int?` with and without a
   value, a null `string`, a component, and an array and a list of each registered kind: a direct hole
   and the same hole in a fragment give the same parameter type and value, or the same exception.
-- **Rendering.** Every cell of the table in Decision 3, golden. Nested `Or` in `And`. A hole before,
+- **Rendering.** Every cell of the table in Decision 3, golden, the `Or` that throws included. Nested `Or` in `And`. A hole before,
   inside and after a fragment. One fragment twice. A `--` comment. Positional and named placeholders.
 - **PostgreSQL.** The example of Decision 1 in its eight combinations of filters; an `OR` part beside
-  a tenant predicate returns no foreign row; the comment case.
+  a tenant predicate returns no foreign row; the `--` case.
 - **Sharing.** One fragment used by parallel sessions, and after an `await`.
 - **Failure.** A hole that cannot bind disposes the command and returns the buffer.
-- **`[Sql]`.** A fragment parameter is TORP0088, nullable too.
+- **`[Sql]`.** Each of the four parameter types of Decision 7 is TORP0088.
 - **Contract and allocation.** `PublicQueryContractTests` lists the new members. Pins in
   `Torpor.Allocations.Tests` for the rows of Decision 8. A Native AOT scenario.
 - **Mutations.** Remove the outer parentheses: the tenant test fails. Remove the line break: the
-  comment test fails. Remove the `object` test: its row fails.
+  comment test fails. Remove the `object` test: its row fails. Make `default` empty, or `Or()` empty: their
+  tests fail.
 
 ## Slices
 
 | # | Work | Exit test |
 |---|---|---|
-| 1 | `feat(sql)`: `SqlFragment` with `Of`, `Empty` and `IsEmpty`, its handler, the splice, the refusals, `[ConstantExpected]` on both handlers, TORP0088 for `[Sql]` | Overload, direct-hole, comment, sharing and `[Sql]` tests; allocation pins; Native AOT scenario |
-| 2 | `feat(sql)`: `And`, `Or`, `Where`, `Join`; the guide section on optional filters, with its warnings; the cost of a full column map cache, measured | Rendering table; PostgreSQL scenarios with a tenant predicate |
+| 1 | `feat(sql)`: `SqlFragment` with `Of`, `Empty`, `IsEmpty`, `And`, `Or` and `Where`, its handler, the splice, the refusals, `[ConstantExpected]` on both handlers, TORP0088 for `[Sql]`; the guide section on optional filters, with its warnings | Everything in the test plan |
+| 2 | `perf(sql)`: measure a full column map cache, and change its bound only if the cost shows | A recorded number |
 
-Slice 1 lands after #196, so that arrays are tested once. Without #196 only arrays of registered types
-fail, as they do in a direct hole.
+The helpers ship with the splice. The splice alone invites `WHERE {filter} AND tenant_id = {t}`, with a
+loose `OR` in `filter`. #196 is on `main`, so slice 1 can start once the owner accepts.
 
 ## Spike
 
@@ -382,12 +419,14 @@ source at `5835c426`, with Npgsql 11.0.0, SDK 11.0.101, `net10.0`, on osx-arm64.
 |---|---|
 | A fragment between two holes, nested, repeated, empty | Right numbers and values |
 | `Guid` value object, null `int?`, null value object, null `string`, array of the value object, unconstrained `T` | Parameters of the expected provider types. The three NULLs were compared with direct holes and are the same |
-| The refusals of Decision 4 | As its table says |
+| The refusals of Decision 4, a generic `SqlFragment?` with and without a value included | As its table says |
+| `default` in a splice, in a fragment, in `Where`, `And` and `IsEmpty`; `Or()` | Each throws |
+| An append after `Of`, on the handler and on a copy; a default and a consumed handler | As Decision 1 |
 | A fragment returned past an `await`; one fragment in 20,000 parallel queries | Right text; one distinct text |
 | Compile errors of Decisions 1 and 4; CA1857 | As stated |
 | A fragment type that is itself a handler | Takes over `{$"%{term}%"}` |
-| PostgreSQL 18: a query with fragments and `= ANY`, comments, `$1` in text, the plans in Context | As stated |
-| Native AOT publish and run; allocation | As Decision 8 |
+| PostgreSQL 18: a query with fragments and `= ANY`, the silent cases of Decision 5 with the tenant predicate first and not, `$1` in text, the plans in Context | As stated |
+| Native AOT publish and run; allocation | As Decision 8. Run before `default` and `Or()` threw; the reviewed version ran under JIT only |
 
 **Not verified:** enums and native enums in a fragment (same path, not run); a stateless
 session; a named placeholder style; `net11.0`; the cost of a full column map cache; whether `auto` ever picks the generic plan for
@@ -396,7 +435,9 @@ run; NHibernate behaviour, read in its source and not executed.
 
 ## Not decided, out of scope
 
-- `When(condition, $"...")`, whose holes run only when the condition holds (question 4).
+- `When(condition, $"...")`, whose holes run only when the condition holds. `? :` with `Empty` is enough.
+- `Join(separator, ...)`, for a partial `SET` or a list of orders, and a debugger display. Both wait for
+  a real case. An `IN` list does not need `Join`: `= ANY({ids})` keeps one text and one parameter.
 - Fragments in `[Sql]`, in `[Query]` or as a criteria restriction.
 - `Raw(string)`, or an identifier from data. Not planned.
 - A cache bound that evicts (Decision 6).
@@ -409,7 +450,7 @@ run; NHibernate behaviour, read in its source and not executed.
 |---|---|---|
 | 1 | Build it, knowing that `IS NULL OR` usually keeps its index? | **Yes**, two small slices. The gain is optional joins and orders, values bound once, and no reason to call `AppendLiteral` by hand. The honest alternative is to document `IS NULL OR` and wait for a user who needs more |
 | 2 | The name: `SqlFragment.Of`, or NHibernate's `SqlString`? | **`SqlFragment.Of`**. `SqlString` suggests that any text goes in |
-| 3 | How many helpers: `And`, `Or`, `Where`, `Join`? | **All four.** `And`, `Or` and `Where` carry the parentheses rule. `Join` is the one that could wait |
-| 4 | Also `SqlFragment.When(condition, $"...")`? | **Not now.** It is shorter than `? :`, but the compiler does not know that the holes run only when the condition holds, so nullable values still warn. It can be added later |
-| 5 | Should an all-empty `Where` be allowed in a `DELETE` or `UPDATE`? | **Yes, documented**, with `IsEmpty` for the check. Torpor does not parse the statement, so it cannot tell a `DELETE` from a `SELECT` |
+| 3 | Three helpers, `And`, `Or` and `Where`, in the first slice? | **Yes.** They carry the parentheses rule. `Join` waits |
+| 4 | What does `Or` do with no argument, as for a user with no allowed region? | **It throws.** The alternatives are `1=0`, as NHibernate does, which is right in logic but adds a condition nobody wrote, and `Empty`, which returns every row |
+| 5 | May a `Where` whose parts are all empty disappear, in a `DELETE` or `UPDATE` too? | **Yes, documented**, with `IsEmpty` for the check. Torpor does not parse the statement, so it cannot tell a `DELETE` from a `SELECT`. The alternative is a second `Where` that throws unless at least one condition is left, for callers to choose in writes. It is additive |
 | 6 | Should `[Sql]` methods accept a fragment parameter? | **No, for now** (Decision 7). It would cost nothing to build, and it lets callers of a repository write SQL |
