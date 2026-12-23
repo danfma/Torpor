@@ -409,8 +409,8 @@ almost nothing, while a document is serialized to be compared
 ## Many-to-many collections
 
 `ManyToMany<TTarget>` maps a private `IList<TTarget>` field held through a join table that has no
-columns of its own ([ADR-0035](../adr/0035-many-to-many-collections.md)). Torpor loads it as it
-loads a `OneToMany`: on first use, in batches with `BatchSize`, with `Initialize`, with
+columns of its own ([ADR-0035](../adr/0035-many-to-many-collections.md)). Torpor writes its join
+rows at flush and loads it as it loads a `OneToMany`: on first use, in batches with `BatchSize`, with `Initialize`, with
 `Get(id, association)` and with `Query().Fetch`, also in a stateless session. Owners that link the
 same target hold the same instance in a session, and one instance each in a stateless session. A
 tenant's owner reads and writes only the join rows of its tenant.
