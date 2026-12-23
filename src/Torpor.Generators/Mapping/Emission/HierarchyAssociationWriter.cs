@@ -37,8 +37,7 @@ internal sealed class HierarchyAssociationWriter(
             contract,
             layout.Collections.Select(collection => collection.Writer).ToList(),
             layout.ElementCollections.Select(element => element.Writer).ToList(),
-            // A many-to-many in a hierarchy is refused (ADR-0035).
-            manyToMany: []
+            layout.ManyToMany
         );
 
     public void WriteField() => Edges.WriteField();
@@ -131,7 +130,10 @@ internal sealed class HierarchyAssociationWriter(
             return;
         }
 
-        var types = layout.Types.Where(HasCollections).ToList();
+        // Every type has the root's many-to-many collections.
+        var types = layout
+            .Types.Where(type => layout.ManyToMany.Count > 0 || HasCollections(type))
+            .ToList();
 
         WriteSwitch(types, type => $"{type.Method(operation)}({type.Cast("entity")}, {arguments})");
         code.Close();
@@ -186,8 +188,7 @@ internal sealed class HierarchyAssociationWriter(
             code,
             collections.Select(collection => collection.Writer).ToList(),
             elementCollections.Select(element => element.Writer).ToList(),
-            // A many-to-many in a hierarchy is refused (ADR-0035).
-            manyToMany: []
+            layout.ManyToMany
         );
 }
 

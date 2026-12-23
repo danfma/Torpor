@@ -54,6 +54,11 @@ internal sealed class HierarchyLayout
             ))
             .ToList();
 
+        ManyToMany = map
+            .ManyToMany.OrderBy(collection => collection.Index)
+            .Select(collection => (ICollectionWriter)new ManyToManyMemberWriter(collection, map))
+            .ToList();
+
         ElementCollections = _model
             .ElementCollections.Select(
                 element => new DeclaredAssociation<ElementCollectionMemberWriter>(
@@ -78,6 +83,12 @@ internal sealed class HierarchyLayout
     public IReadOnlyList<
         DeclaredAssociation<ElementCollectionMemberWriter>
     > ElementCollections { get; }
+
+    /// <summary>
+    /// The root's many-to-many collections, in the order of their index: every row has them, for
+    /// only the root declares one (ADR-0035).
+    /// </summary>
+    public IReadOnlyList<ICollectionWriter> ManyToMany { get; }
 
     /// <summary>Whether some types of the hierarchy have collections others do not.</summary>
     public bool SubtypesDeclareCollections =>

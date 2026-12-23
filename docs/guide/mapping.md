@@ -406,32 +406,39 @@ document, and reading the owner with its values about 1.4 times. An unchanged ba
 almost nothing, while a document is serialized to be compared
 ([benchmark 0022](../benchmarks/0022-element-collections.md)).
 
-## Many-to-many collections: loaded, not written yet
+## Many-to-many collections
 
 `ManyToMany<TTarget>` maps a private `IList<TTarget>` field held through a join table that has no
 columns of its own ([ADR-0035](../adr/0035-many-to-many-collections.md)). Torpor loads it as it
 loads a `OneToMany`: on first use, in batches with `BatchSize`, with `Initialize`, with
 `Get(id, association)` and with `Query().Fetch`, also in a stateless session. Owners that link the
 same target hold the same instance in a session, and one instance each in a stateless session. A
-tenant's owner reads only the join rows of its tenant.
+tenant's owner reads and writes only the join rows of its tenant.
 
-Torpor does not write join rows yet, so it refuses, with `NotSupportedException`, what would need
-one written by an `ISession`:
+One side owns the join table; the other names it with `.Inverse` and writes nothing. A flush
+compares the owning list with the links it was read with, by the targets' identifiers, and sends
+one statement per link that changed:
 
-- a loaded list is read-only: `Add`, `Insert`, `Remove`, `Clear` and assigning a member throw,
-  also before the list was loaded;
-- adding an entity whose list has members throws at `Add`;
-- a flush throws when the list of an entity was replaced, or when an owning side is deleted.
+- an add to a list that was never loaded inserts its link without loading it;
+- deleting an owner deletes all its links first, without loading them;
+- a link that another transaction removed fails the flush with `StaleObjectStateException`;
+- a list that holds one target twice, or a target deleted in the session, fails the flush;
+- the change of a loaded list of a versioned owner increments and checks its version, unless the
+  collection says `OptimisticLock(false)`;
+- `Cascade.Persist` also saves new targets; without it, a new target is linked by its identifier,
+  and the database refuses it through the foreign key if it has no row.
 
-Deleting an inverse side deletes its own row only: what happens to its join rows is up to the
-database, through its foreign keys. An `IStatelessSession` write ignores the collection, as for any
-collection: an insert writes no join row, and a delete of an owner leaves the join rows to the
-database. `ValidateSchemaAsync` does not look at join tables yet.
+**Replacing the list** of a loaded owner with another one deletes every link of the owner and
+inserts the current ones. Editing the list Torpor gave writes only what changed, and so keeps any
+value the database itself puts in a join row, such as a column with a default, which a replacement
+loses. Assigning the same list back is not a replacement, and the list of another entity is
+refused.
 
-The list of an added entity cannot be read in the session that added it: every use throws, as does
-`Get(id, association)` for it, while `Fetch` and `Initialize(owner, association)` load nothing. Load
-the entity in another session to read it. Until Torpor writes join tables, map the join table as an
-entity of its own when you have to write links.
+A read-only entity's collection is not written: a change to it fails the flush. An
+`IStatelessSession` write ignores the collection, as for any collection: an insert writes no join
+row, and a delete of an owner leaves the join rows to the database. Deleting an inverse side
+deletes its own row only, so give the join table foreign keys that say what happens to its links.
+`ValidateSchemaAsync` does not look at join tables yet.
 
 ## Hierarchies: one table for a class and its subclasses
 

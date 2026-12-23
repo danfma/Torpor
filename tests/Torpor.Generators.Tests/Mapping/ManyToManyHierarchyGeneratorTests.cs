@@ -63,7 +63,32 @@ public sealed class ManyToManyHierarchyGeneratorTests
         var (run, output) = Compile(Mappings(root: $"ManyToMany<Tag>(\"{field}\"){Table};"));
 
         await Assert.That(Errors(run, output)).IsEmpty();
-        await Assert.That(Emitted(run, "PaymentMapping.g.cs")).IsTrue();
+        await Assert
+            .That(Source(run, "PaymentMapping.g.cs"))
+            .Contains("ManyToManyEdge.Owning(typeof(");
+
+        await Assert
+            .That(Source(run, "PaymentMapping.g.cs"))
+            .Contains("cascade.VisitManyToMany<global::Sample.Tag>(0, ");
+    }
+
+    // A subtype with a collection of its own splits the bodies by type; every type keeps the root's.
+    [Test]
+    public async Task ARootsManyToManySurvivesASubtypeThatDeclaresACollection()
+    {
+        var (run, output) = Compile(
+            Mappings(
+                root: $"ManyToMany<Tag>(\"_tags\"){Table};",
+                card: "Bag<string>(\"_notes\").Table(\"notes\").Key(\"owner_id\").Element(e => e.Column(\"value\"));"
+            )
+        );
+
+        await Assert.That(Errors(run, output)).IsEmpty();
+
+        var visits = Source(run, "PaymentMapping.g.cs")
+            .Split("cascade.VisitManyToMany<global::Sample.Tag>(0, ");
+
+        await Assert.That(visits.Length).IsEqualTo(3);
     }
 
     [Test]
@@ -180,6 +205,13 @@ public sealed class ManyToManyHierarchyGeneratorTests
             .Diagnostics.Concat(output.GetDiagnostics())
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             .Select(diagnostic => diagnostic.ToString());
+
+    private static string Source(GeneratorDriverRunResult run, string suffix) =>
+        run.Results[0]
+            .GeneratedSources.Single(source =>
+                source.HintName.EndsWith(suffix, StringComparison.Ordinal)
+            )
+            .SourceText.ToString();
 
     private static bool Emitted(GeneratorDriverRunResult run, string suffix) =>
         run.Results[0]

@@ -54,6 +54,8 @@ public sealed class M2mAccount
     public Guid Tenant { get; private set; }
 
     public IList<M2mTag> Tags => _tags;
+
+    public void Replace(IList<M2mTag> tags) => _tags = tags;
 }
 
 public sealed class M2mProject
