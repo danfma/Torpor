@@ -643,7 +643,8 @@ public interface ISession : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Loads a lazy collection now (ADR-0009, Decision 3), so reading it later is a memory read. It
-    /// does nothing for a collection that is loaded, and for the collection of an added entity.
+    /// does nothing for a collection that is loaded, and for the collection of an added entity, except
+    /// its many-to-many list, which it refuses in the session that added it.
     /// </summary>
     /// <remarks>
     /// Pass the collection itself: the field or a property that returns it. A wrapper that hides it,
@@ -657,12 +658,18 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </exception>
     /// <exception cref="LazyInitializationException">The session is disposed and the collection is not loaded, as reading it would throw.</exception>
     /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
+    /// <exception cref="NotSupportedException">
+    /// <paramref name="collection"/> is the many-to-many list of an entity this session added.
+    /// </exception>
     void Initialize<TElement>(IEnumerable<TElement> collection);
 
     /// <summary>Loads a lazy collection asynchronously; see <see cref="Initialize{TElement}(IEnumerable{TElement})"/>.</summary>
     /// <typeparam name="TElement">The member entity or element value.</typeparam>
     /// <param name="collection">The collection of an entity this session loaded.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <exception cref="NotSupportedException">
+    /// <paramref name="collection"/> is the many-to-many list of an entity this session added.
+    /// </exception>
     /// <returns>
     /// A task that completes when the members are in memory; it faults with
     /// <see cref="LazyInitializationException"/> when the session is disposed and the collection is not loaded.

@@ -148,6 +148,31 @@ public abstract partial class ManyToManyScenarios
             .That(string.Join(',', member.Projects.Select(p => p.Id).Order()))
             .IsEqualTo(string.Join(',', new[] { project, second }.Order()));
 
+        // Bob and the first project are this tenant's; only their link is the other tenant's.
+        var colleague = (await inverse.Get<M2mMember, Guid>(api, bob))!;
+
+        await inverse.Initialize(api, colleague.Projects);
+
+        await Assert.That(colleague.Projects.Count).IsEqualTo(0);
+
+        // The array select, from the inverse side.
+        await using var selecting = CreateTenantFactory(source.DataSource)
+            .OpenStatelessSession(TenantIdentifier.From(tenant));
+
+        var query = selecting.Query<M2mMember>().Fetch(M2mMemberAssociations.Projects);
+        var members = api == SessionApi.Sync ? query.List() : await query.ListAsync();
+
+        await Assert
+            .That(
+                string.Join(
+                    ',',
+                    members.Single(m => m.Id == ann).Projects.Select(p => p.Id).Order()
+                )
+            )
+            .IsEqualTo(string.Join(',', new[] { project, second }.Order()));
+
+        await Assert.That(members.Single(m => m.Id == bob).Projects.Count).IsEqualTo(0);
+
         await using var others = CreateTenantFactory(source.DataSource)
             .OpenSession(TenantIdentifier.From(other));
 

@@ -987,7 +987,10 @@ Where the built code differs from, or completes, the text above:
    - Left by Slice 2: a many-to-many is visited through flags of the collection visitor
      (`Detaches`, `Evicts`) instead of a method of its own, with eviction in `EntityEviction`; the
      many-to-many loader derives from the one-to-many one, whose constructors repeat their
-     assignments; and a loader's slot is a plain `int` beside an edge's position.
+     assignments; and a loader's slot is a plain `int` beside an edge's position. The list of an added
+     entity is not fetched either: `Fetch` and `Initialize(owner, association)` skip it without a
+     word. And `Delete` in a second session of an entity the first still tracks replaces its bag, so
+     the first session's flush then refuses the list.
    - `JoinKeyState<TTargetId>`, duplicate refusal (incl. re-added distinct instance),
      `WriteKind.JoinDeleteByOwner` / `JoinDelete` / `JoinInsert`, exhaustive allow-lists for
      `ChecksRows` / `ReturnsVersion` / `MayNeed`, `JoinWriteSource` + `PendingWriteCursor`

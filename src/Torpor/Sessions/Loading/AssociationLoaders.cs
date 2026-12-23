@@ -303,8 +303,8 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
     private InvalidOperationException NoStatelessCollection(int slot) =>
         new(
             _support is null
-                ? $"The association loaders of entity '{_owner.FullName}' belong to a stateless session without collection support for index {slot}."
-                : $"Entity '{_owner.FullName}' has no collection at index {slot}: it declares {_collections.Length}."
+                ? $"The association loaders of entity '{_owner.FullName}' belong to a stateless session without collection support for the {CollectionAt(slot)}."
+                : $"Entity '{_owner.FullName}' has no {CollectionAt(slot)}: it declares {_collections.Length} in all."
         );
 
     private InvalidOperationException NoCollectionOfKind(string kind, int index, int declared) =>
@@ -315,19 +315,24 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
 
     private InvalidOperationException NoCollection(int slot) =>
         new(
-            $"Entity '{_owner.FullName}' has no collection at index {slot}: "
+            $"Entity '{_owner.FullName}' has no {CollectionAt(slot)}: "
                 + $"it declares {_collections.Length}, or these loaders belong to no session."
         );
 
-    private InvalidOperationException WrongCollectionType<TChild>(int slot, object existing)
-    {
-        var join = _associations.JoinIndexOf(slot);
-        var (kind, index) = join < 0 ? ("collection", slot) : ("many-to-many collection", join);
-
-        return new InvalidOperationException(
-            $"The {kind} at index {index} of entity '{_owner.FullName}' is declared for '{existing}', "
+    private InvalidOperationException WrongCollectionType<TChild>(int slot, object existing) =>
+        new(
+            $"The {CollectionAt(slot)} of entity '{_owner.FullName}' is declared for '{existing}', "
                 + $"but '{typeof(TChild)}' was asked for: the persistence names a different child than the mapping."
         );
+
+    // A message names the edge the persistence declared, never the slot its loader takes.
+    private string CollectionAt(int slot)
+    {
+        var join = _associations.JoinIndexOf(slot);
+
+        return (uint)join < (uint)_associations.ManyToMany.Length
+            ? $"many-to-many collection at index {join}"
+            : $"collection at index {slot}";
     }
 
     /// <summary>Gets the loaders of an entity with no associations: asking one of them is an error.</summary>

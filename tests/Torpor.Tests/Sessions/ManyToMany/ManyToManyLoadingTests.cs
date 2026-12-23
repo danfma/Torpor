@@ -4,6 +4,7 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
@@ -308,6 +309,50 @@ public sealed class ManyToManyLoadingTests
 
         await Assert.That(label.Articles).IsNotSameReferenceAs(evicted);
         await Assert.That(label.Articles.Single().Id).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AMissingLoaderIsNamedByTheEdgeNotByItsSlot()
+    {
+        var loaders = AssociationLoaders.Stateless(
+            typeof(Article),
+            EntityAssociations.Create(
+                [],
+                [],
+                [],
+                [
+                    ManyToManyEdge.Owning(
+                        typeof(Label),
+                        "_labels",
+                        CollectionFieldReader.For<Article, Label>(static a => a.Labels),
+                        BatchSize.One,
+                        TableName.From("article_labels"),
+                        KeyColumns.Of("article_id"),
+                        KeyColumns.Of("label_id")
+                    ),
+                ]
+            ),
+            support: null
+        );
+
+        await Assert
+            .That(() => loaders.ManyToMany<Label>(0))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("for the many-to-many collection at index 0");
+    }
+
+    // The stateless loader keeps the one-to-many loader's size (ADR-0035), so it declares no field.
+    [Test]
+    public async Task TheStatelessJoinLoaderDeclaresNoField()
+    {
+        var fields = typeof(StatelessJoinCollectionLoader<>).GetFields(
+            BindingFlags.Instance
+                | BindingFlags.Public
+                | BindingFlags.NonPublic
+                | BindingFlags.DeclaredOnly
+        );
+
+        await Assert.That(fields).IsEmpty();
     }
 
     [Test]
