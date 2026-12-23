@@ -81,7 +81,8 @@ internal sealed class FlushOrder
     /// <summary>
     /// Gets the step a flush starts at when the cascade pass found no guard due, which skips the
     /// guard phase (ADR-0024): the guards are step 0 of <see cref="KindAt"/> and this is the step after
-    /// them, a constant a unit test keeps in step with the kinds.
+    /// them, a constant a unit test keeps in step with the kinds. It holds for every
+    /// <see cref="WalkOf"/> too, because each set has the guards.
     /// </summary>
     public const int StepAfterGuards = 1;
 
@@ -102,7 +103,7 @@ internal sealed class FlushOrder
         _trackers.Insert(position, tracker);
         HasGeneratedVersions |= tracker.HasGeneratedVersion;
         _possibleWrites |= tracker.PossibleWrites;
-        _writesCollectionRows |= tracker.PossibleWrites.Overlaps(WriteKindSet.CollectionRows);
+        _writesCollectionRows |= tracker.PossibleWrites.Overlaps(WriteKindSet.ElementRows);
 
         if (tracker.HasCollections)
         {

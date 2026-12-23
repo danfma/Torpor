@@ -34,9 +34,7 @@ public sealed partial class ElementCollectionSessionTests
 
         await Assert.That(plain).IsEqualTo(WriteKindSet.EntityRows);
 
-        await Assert
-            .That(elements)
-            .IsEqualTo(WriteKindSet.EntityRows | WriteKindSet.CollectionRows);
+        await Assert.That(elements).IsEqualTo(WriteKindSet.EntityRows | WriteKindSet.ElementRows);
     }
 
     [Test]

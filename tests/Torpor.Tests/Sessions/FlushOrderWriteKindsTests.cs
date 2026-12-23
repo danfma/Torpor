@@ -1,9 +1,12 @@
+using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions;
 
@@ -33,7 +36,7 @@ public sealed class FlushOrderWriteKindsTests
 
         var order = Order(
             new CountingTracker("plain", asked),
-            new CountingTracker("owner", asked, WriteKindSet.CollectionRows)
+            new CountingTracker("owner", asked, WriteKindSet.ElementRows)
         );
 
         _ = PendingWriteCursor.WithoutGuards(order).Next();
@@ -63,11 +66,47 @@ public sealed class FlushOrderWriteKindsTests
             .That(FlushOrder.WalkOf(order.PossibleWrites))
             .DoesNotContain(WriteKind.ElementInsert);
 
-        order.Place(new CountingTracker("owner", asked, WriteKindSet.CollectionRows));
+        order.Place(new CountingTracker("owner", asked, WriteKindSet.ElementRows));
         asked.Clear();
         _ = PendingWriteCursor.WithoutGuards(order).Next();
 
         await Assert.That(asked).Contains("ElementInsert owner");
+    }
+
+    [Test]
+    public async Task ATrackerPlacedDuringAWalkDoesNotShiftItsSteps()
+    {
+        var asked = new List<string>();
+        var order = new FlushOrder();
+        var owner = new CountingTracker("owner", asked, WriteKindSet.ElementRows);
+
+        order.Place(new CountingTracker("plain", asked, onFirstAsk: () => order.Place(owner)));
+
+        _ = PendingWriteCursor.WithoutGuards(order).Next();
+
+        await Assert
+            .That(string.Join(", ", asked))
+            .IsEqualTo(
+                "Insert plain, Insert owner, Update plain, Update owner, Delete owner, Delete plain"
+            );
+    }
+
+    [Test]
+    public async Task EveryWriteKindHasItsPlaceInTheWalk()
+    {
+        var walked = new List<WriteKind>();
+
+        for (var step = 0; step < FlushOrder.KindCount; step++)
+        {
+            walked.Add(FlushOrder.KindAt(step));
+        }
+
+        await Assert
+            .That(walked)
+            .IsEquivalentTo(
+                Enum.GetValues<WriteKind>().Where(kind => kind != WriteKind.None),
+                CollectionOrdering.Any
+            );
     }
 
     [Test]
@@ -109,17 +148,22 @@ public sealed class FlushOrderWriteKindsTests
         string name,
         List<string> asked,
         WriteKindSet extraWrites = default,
-        bool ownsCollections = false
+        bool ownsCollections = false,
+        Action? onFirstAsk = null
     ) : EntityTracker(0)
     {
+        private Action? _onFirstAsk = onFirstAsk;
+
         public override bool HasCollections =>
-            ownsCollections || extraWrites.Overlaps(WriteKindSet.CollectionRows);
+            ownsCollections || extraWrites.Overlaps(WriteKindSet.ElementRows);
 
         public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows | extraWrites;
 
         public override PendingWrite NextWrite(WriteKind kind, int start)
         {
             asked.Add($"{kind} {name}");
+            _onFirstAsk?.Invoke();
+            _onFirstAsk = null;
 
             return default;
         }
@@ -135,7 +179,7 @@ public sealed class FlushOrderWriteKindsTests
             in PendingWrite write,
             DbParameterCollection parameters,
             IParameterBinder binder
-        ) => throw new System.NotSupportedException();
+        ) => throw new NotSupportedException();
 
         public override void AcceptWrites() { }
 

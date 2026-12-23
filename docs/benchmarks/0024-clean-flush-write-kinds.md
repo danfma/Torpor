@@ -73,7 +73,9 @@ Four interleaved rounds, P50, 0 B allocated on all three.
 ## Per flush, per tracked type or per entity
 
 A scratch benchmark, not committed, flushed one unchanged entity of each of one or two types that own
-no collection (one run each).
+no collection (one run each). Its setup was that of `CleanFlushMatrixBenchmarks`: one session, one
+`Get` of the customer numbered 1 (`SeedChildren.CustomerIdAt(1)`), and for two types one more of the
+line `SeedChildren.LineIdAt(1, 1)`. The benchmark is `_session.Flush()`.
 
 | Tracked types | Base | Main | Fix |
 |---|---|---|---|

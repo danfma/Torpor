@@ -463,7 +463,7 @@ session, which made the clean flush of one order about 25% slower though no type
 collection ([benchmark 0024](../benchmarks/0024-clean-flush-write-kinds.md)).
 
 - Each tracker declares what it can write (`EntityTracker.PossibleWrites`, a `WriteKindSet`), fixed
-  when the tracker is created: the entity row kinds, plus `WriteKindSet.CollectionRows` when the
+  when the tracker is created: the entity row kinds, plus `WriteKindSet.ElementRows` when the
   tracker has an element write source.
 - `FlushOrder` is the one place that joins them (`PossibleWrites`). `FlushOrder.WalkOf` gives the
   kinds of a set in the order above, from an array built once per process. A tracker placed later
@@ -473,9 +473,11 @@ collection ([benchmark 0024](../benchmarks/0024-clean-flush-write-kinds.md)).
   only when a tracked type can write collection rows (`FlushOrder.ElementWriteOwnerCount`).
 - A session allocates nothing more than before the kinds were added: the choice is a value and a
   flag, not a list per session.
-- A new kind of collection row, as the join rows of ADR-0035, goes in `WriteKindSet.CollectionRows`
-  or in a set of its own that only the trackers that write it declare. Sessions without such a
-  tracker do not walk it.
+- The join rows of ADR-0035 take a set of their own, never `ElementRows`: a session with only
+  element collections must not walk the join kinds, nor the reverse. The tracker of the owning side
+  declares that set, the tracker of an `.Inverse` side does not, the join write source only
+  executes, and their settlement is skipped unless a tracked type declares the set. ADR-0035 numbers
+  its join kinds from 5, values that `ElementDelete` and `ElementInsert` now hold.
 
 The order and the statements of a flush did not change. `FlushOrderWriteKindsTests` counts what a
 clean flush asks each tracker for, so a kind walked by every session fails a test without timing.

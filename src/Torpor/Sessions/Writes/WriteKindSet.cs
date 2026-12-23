@@ -20,10 +20,11 @@ internal readonly record struct WriteKindSet
         );
 
     /// <summary>
-    /// Gets the writes of the rows a collection keeps in a table of its own (ADR-0036), which only
-    /// the tracker of a type that maps such a collection can make.
+    /// Gets the writes of the rows of an element collection (ADR-0036), which only the tracker of a
+    /// type that maps one can make. The rows of another table, as those of a join table, take a set
+    /// of their own, so that a session pays only for what its types map.
     /// </summary>
-    public static WriteKindSet CollectionRows { get; } =
+    public static WriteKindSet ElementRows { get; } =
         new(Bit(WriteKind.ElementDelete) | Bit(WriteKind.ElementInsert));
 
     /// <summary>Gets the set as one bit per kind, at the position of the kind's value.</summary>

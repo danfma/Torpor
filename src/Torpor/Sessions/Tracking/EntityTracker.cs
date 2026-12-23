@@ -734,7 +734,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     public override WriteKindSet PossibleWrites =>
         _loaders.ElementWrites is null
             ? WriteKindSet.EntityRows
-            : WriteKindSet.EntityRows | WriteKindSet.CollectionRows;
+            : WriteKindSet.EntityRows | WriteKindSet.ElementRows;
 
     /// <summary>Gets how many times a pass walked the entries to reset or verify owner links.</summary>
     internal int OwnerLinkWalks => _ownerLinkWalks;

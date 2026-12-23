@@ -38,11 +38,7 @@ internal struct PendingWriteCursor : IPendingWrites
     }
 
     private PendingWriteCursor(FlushOrder order, int step)
-    {
-        _order = order;
-        _kinds = order.PossibleWrites;
-        _step = step;
-    }
+        : this(order) => _step = step;
 
     /// <summary>
     /// Starts a walk that skips the guard phase: for a flush whose cascade pass made no guard due, so a
