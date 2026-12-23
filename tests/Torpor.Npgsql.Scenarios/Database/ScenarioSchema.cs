@@ -91,6 +91,8 @@ internal static class ScenarioSchema
                 + "\n"
                 + Trees.SelfReferenceScenarios.Ddl
                 + "\n"
+                + Contexts.TextQueryScenarios.Ddl
+                + "\n"
                 + RowVersions.RowVersionScenarios.Ddl
                 + "\n"
                 + RowVersions.ConvertedVersionScenarios.Ddl

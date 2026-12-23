@@ -136,28 +136,41 @@ internal static class UnsupportedConstructs
     private static SyntaxNode CalledName(InvocationExpressionSyntax call) =>
         call.Expression is MemberAccessExpressionSyntax access ? access.Name : call.Expression;
 
-    private static string? InsteadOf(InvocationExpressionSyntax call, string variable)
+    /// <summary>
+    /// The advice for a call. A rewrite is offered only where it means the same: <c>==</c> for an
+    /// <c>Equals</c> of one argument, <c>values.Contains</c> for the static form of <c>Contains</c>.
+    /// </summary>
+    private static string InsteadOf(InvocationExpressionSyntax call, string variable)
     {
-        var method = (call.Expression as MemberAccessExpressionSyntax)?.Name.Identifier.ValueText;
+        var access = call.Expression as MemberAccessExpressionSyntax;
+        var method = access?.Name.Identifier.ValueText;
+        var arguments = call.ArgumentList.Arguments;
 
-        if (method == "Equals")
+        if (method == "Equals" && arguments.Count == 1)
         {
             return "write '=='";
         }
 
-        if (method == "Contains" && call.ArgumentList.Arguments.Count == 2)
+        if (
+            method == "Contains"
+            && arguments.Count == 2
+            && !Reads(access!.Expression, variable)
+            && !Reads(arguments[0], variable)
+            && Reads(arguments[1], variable)
+        )
         {
             return $"write 'values.Contains({variable}.Member)', where 'values' is a parameter";
         }
 
-        var readsTheRow = call.DescendantNodes()
-            .OfType<IdentifierNameSyntax>()
-            .Any(name => name.Identifier.ValueText == variable);
-
-        return readsTheRow
+        return Reads(call, variable)
             ? "a call that reads the row is not translated; write the test in [Sql]"
             : "compute the value before the call and pass it as a parameter";
     }
+
+    private static bool Reads(SyntaxNode node, string variable) =>
+        node.DescendantNodesAndSelf()
+            .OfType<IdentifierNameSyntax>()
+            .Any(name => name.Identifier.ValueText == variable);
 
     private static string? InsteadOf(BinaryExpressionSyntax binary) =>
         binary.Kind() switch

@@ -21,6 +21,15 @@ namespace Torpor.Npgsql.Scenarios.Contexts;
 /// </summary>
 public abstract class TextQueryScenarios(ScenarioDatabase database)
 {
+    /// <summary>The errands table, created with the rest of the scenario schema: tests run in parallel.</summary>
+    public const string Ddl = """
+        CREATE TABLE IF NOT EXISTS errands (
+            id uuid PRIMARY KEY,
+            code text NOT NULL,
+            runner uuid
+        );
+        """;
+
     private static readonly CurrencyCode Currency = CurrencyCode.From("TXT");
 
     [Test]
@@ -129,17 +138,8 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
     private static Errand ErrandCoded(string prefix, Guid? runner = null) =>
         new(Guid.NewGuid(), ErrandCode.From($"{prefix}-{Guid.NewGuid():N}"), runner);
 
-    private async Task SaveErrandsAsync(NpgsqlScenario scenario, params Errand[] errands)
+    private static async Task SaveErrandsAsync(NpgsqlScenario scenario, params Errand[] errands)
     {
-        await using (
-            var command = database.DataSource.CreateCommand(
-                "CREATE TABLE IF NOT EXISTS errands (id uuid PRIMARY KEY, code text NOT NULL, runner uuid)"
-            )
-        )
-        {
-            await command.ExecuteNonQueryAsync();
-        }
-
         await using var session = scenario.Factory.OpenSession();
         var board = new ErrandBoard(session);
 

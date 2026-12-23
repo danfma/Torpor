@@ -64,6 +64,16 @@ public sealed class TextQueryRefusalTests
         "'o.Notes.StartsWith(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
     )]
     [Arguments(
+        "from o in Orders where o.Notes.Contains(prefix, comparison) select o",
+        "Contains",
+        "'o.Notes.Contains(prefix, comparison)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes.Equals(prefix, comparison) select o",
+        "Equals",
+        "'o.Notes.Equals(prefix, comparison)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+    )]
+    [Arguments(
         "from o in Orders where Enumerable.Contains(ids, o.Id) select o",
         "Contains",
         "'Enumerable.Contains(ids, o.Id)' is not supported yet; write 'values.Contains(o.Member)', where 'values' is a parameter"
@@ -152,6 +162,16 @@ public sealed class TextQueryRefusalTests
         "from o in Orders where o.Notes?.Length == null select o",
         "?",
         "'?.' is not supported yet; write '.' to reach a component's field, since SQL already reads null through; test anything else in [Sql]"
+    )]
+    [Arguments(
+        "from o in Orders where true select o",
+        "true",
+        "'true' as a condition is not supported yet; compare it, as in 'o.Member == value'"
+    )]
+    [Arguments(
+        "from o in Orders where !false select o",
+        "false",
+        "'false' as a condition is not supported yet; compare it, as in 'o.Member == value'"
     )]
     [Arguments(
         "from o in Orders where o.Notes select o",
@@ -385,6 +405,35 @@ public sealed class TextQueryRefusalTests
             .IsEqualTo($"Parameter 'p' is {reason}");
 
         await Assert.That(TextQueryLocations.TextAt(diagnostic, members)).IsEqualTo(parameter);
+    }
+
+    [Test]
+    public async Task AnArrayOfMoreThanOneDimensionIsNotACollectionContainsTakes()
+    {
+        var (diagnostic, _) = Single(
+            $"[Query(\"from o in Orders where p.Contains(o.Id) select o\")] {Rows}(System.Guid[,] p);"
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0081");
+    }
+
+    [Test]
+    [Arguments("#if DEBUG\nwhere o.Notes == null\n#endif")]
+    [Arguments("#region every one\n#endregion")]
+    public async Task APreprocessorDirectiveIsTorp0089AndDropsNoFilterSilently(string directive)
+    {
+        var members =
+            $"[Query(\"\"\"\n    from o in Orders\n    {directive.Replace("\n", "\n    ")}\n    select o\n    \"\"\")] {Rows}();";
+
+        var (diagnostic, _) = Single(members);
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0089");
+
+        await Assert
+            .That(TextQueryLocations.MessageOf(diagnostic))
+            .IsEqualTo(
+                "Query: a preprocessor directive is not part of a query, and one could drop a filter; remove it"
+            );
     }
 
     [Test]

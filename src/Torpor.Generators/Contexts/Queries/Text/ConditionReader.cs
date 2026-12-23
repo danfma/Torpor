@@ -54,7 +54,8 @@ internal sealed class ConditionReader(string variable)
 
             default:
                 return Refuse<QueryCondition>(
-                    StartsAtVariable(expression) || expression is IdentifierNameSyntax
+                    StartsAtVariable(expression)
+                    || expression is IdentifierNameSyntax or LiteralExpressionSyntax
                         ? UnsupportedConstructs.NoComparison(expression, variable)
                         : UnsupportedConstructs.Of(expression, variable)
                 );

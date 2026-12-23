@@ -45,6 +45,26 @@ internal static class SyntaxErrors
         );
     }
 
+    /// <summary>
+    /// A directive is refused: the text is parsed without the project's symbols, so an
+    /// <c>#if</c> around a clause would drop it and read every row.
+    /// </summary>
+    public static QueryFinding? DirectiveIn(string text)
+    {
+        var trivia = TokensAndEndOf(text)
+            .SelectMany(token => token.LeadingTrivia.Concat(token.TrailingTrivia))
+            .FirstOrDefault(trivia =>
+                trivia.IsDirective || trivia.IsKind(SyntaxKind.DisabledTextTrivia)
+            );
+
+        return trivia.IsKind(SyntaxKind.None)
+            ? null
+            : Finding(
+                new TextRange(trivia.SpanStart, trivia.Span.Length),
+                "a preprocessor directive is not part of a query, and one could drop a filter; remove it"
+            );
+    }
+
     /// <summary>A comment after the query is not text left over; a token is.</summary>
     public static QueryFinding? TextAfter(string text, ExpressionSyntax expression)
     {
@@ -71,7 +91,11 @@ internal static class SyntaxErrors
     }
 
     private static IEnumerable<SyntaxToken> TokensOf(string text) =>
-        SyntaxFactory.ParseTokens(text).Where(token => token.Text.Length > 0);
+        TokensAndEndOf(text).Where(token => token.Text.Length > 0);
+
+    /// <summary>The tokens with the one that ends the text, which holds the trivia after the last.</summary>
+    private static IEnumerable<SyntaxToken> TokensAndEndOf(string text) =>
+        SyntaxFactory.ParseTokens(text);
 
     private static string HintFor(string token) =>
         token switch

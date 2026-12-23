@@ -18,6 +18,11 @@ internal static class QueryTextReader
 {
     public static QueryReading Read(string text)
     {
+        if (SyntaxErrors.DirectiveIn(text) is { } directive)
+        {
+            return new RefusedQuery(directive);
+        }
+
         if (SyntaxFactory.ParseTokens(text).First().Text != "from")
         {
             return new NotAQueryExpression();

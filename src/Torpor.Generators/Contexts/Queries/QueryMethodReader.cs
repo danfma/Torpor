@@ -87,7 +87,7 @@ internal static class QueryMethodReader
             return null;
         }
 
-        var element = type is IArrayTypeSymbol array
+        var element = type is IArrayTypeSymbol { IsSZArray: true } array
             ? array.ElementType
             : type
                 .AllInterfaces.Prepend(type as INamedTypeSymbol)
