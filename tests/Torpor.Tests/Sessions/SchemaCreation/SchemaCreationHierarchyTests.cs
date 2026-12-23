@@ -78,7 +78,7 @@ public class SchemaCreationHierarchyTests
         await Assert
             .That(refusal)
             .Contains(
-                $"- Entity '{typeof(ApplianceLabel).FullName}' maps table 'appliances' of a class hierarchy and not its discriminator column 'kind', so it cannot insert a row."
+                $"- Entity '{typeof(ApplianceLabel).FullName}' maps table 'appliances' of a class hierarchy and not its discriminator column 'kind', so it cannot insert a row. Map that column in the entity."
             );
     }
 
@@ -90,6 +90,52 @@ public class SchemaCreationHierarchyTests
         Declare<LampLabel>("lamps", [Column<Guid>("id"), Column<string>("kind")]);
 
         var statements = Statements(Register<Lamp>, Dimmed, Register<LampLabel>);
+
+        await Assert.That(statements.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TwoHierarchiesOfOneTableWithDifferentDiscriminatorsAreRefused()
+    {
+        Declare<Piano>(
+            "instruments",
+            [Column<Guid>("id"), Column<string>("family")],
+            discriminator: "family"
+        );
+
+        Declare<Violin>(
+            "instruments",
+            [Column<Guid>("id"), Column<string>("shape")],
+            discriminator: "shape"
+        );
+
+        var refusal = Refusal(Register<Piano>, Register<Violin>);
+
+        await Assert
+            .That(refusal)
+            .Contains(
+                $"'{typeof(Piano).FullName}' maps table 'instruments' of a class hierarchy and not its discriminator column 'shape'"
+            );
+
+        await Assert
+            .That(refusal)
+            .Contains(
+                $"'{typeof(Violin).FullName}' maps table 'instruments' of a class hierarchy and not its discriminator column 'family'"
+            );
+    }
+
+    [Test]
+    public async Task TwoHierarchiesOfOneTableWithOneDiscriminatorAreScripted()
+    {
+        Declare<Oboe>("winds", [Column<Guid>("id"), Column<string>("kind")], discriminator: "kind");
+
+        Declare<Flute>(
+            "winds",
+            [Column<Guid>("id"), Column<string>("kind")],
+            discriminator: "kind"
+        );
+
+        var statements = Statements(Register<Oboe>, Register<Flute>);
 
         await Assert.That(statements.Count).IsEqualTo(1);
     }
@@ -127,4 +173,12 @@ public class SchemaCreationHierarchyTests
     private sealed class Dimmer : Lamp;
 
     private sealed class LampLabel;
+
+    private sealed class Piano;
+
+    private sealed class Violin;
+
+    private sealed class Oboe;
+
+    private sealed class Flute;
 }

@@ -14,10 +14,6 @@ internal sealed class ForeignKeyTypes(
     ICollection<string> problems
 )
 {
-    /// <summary>
-    /// Checks the two columns of every pair of every foreign key: the script creates both, and it
-    /// requires one type of them.
-    /// </summary>
     public void Check(IReadOnlyList<ExpectedTable> tables)
     {
         foreach (var table in tables)

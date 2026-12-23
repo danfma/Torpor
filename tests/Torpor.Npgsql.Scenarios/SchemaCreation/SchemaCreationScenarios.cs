@@ -25,38 +25,6 @@ namespace Torpor.Npgsql.Scenarios.SchemaCreation;
 /// </summary>
 public abstract class SchemaCreationScenarios(ScenarioDatabase database)
 {
-    private const string SampleScript = """
-        CREATE TABLE "customers" (
-            "id" uuid NOT NULL,
-            "name" text NOT NULL,
-            CONSTRAINT "customers_pkey" PRIMARY KEY ("id")
-        );
-        CREATE TABLE "order_lines" (
-            "id" uuid NOT NULL,
-            "description" text NOT NULL,
-            "quantity" integer NOT NULL,
-            "order_id" uuid NOT NULL,
-            CONSTRAINT "order_lines_pkey" PRIMARY KEY ("id")
-        );
-        CREATE TABLE "orders" (
-            "id" uuid NOT NULL,
-            "number" text NOT NULL,
-            "status" text NOT NULL,
-            "notes" text,
-            "placed_at" timestamp with time zone,
-            "version" integer NOT NULL,
-            "total_amount" numeric NOT NULL,
-            "total_currency" text NOT NULL,
-            "customer_id" uuid,
-            CONSTRAINT "orders_pkey" PRIMARY KEY ("id")
-        );
-        ALTER TABLE "orders" ADD CONSTRAINT "orders_status_enum_check" CHECK ("status" IN ('draft', 'placed'));
-        ALTER TABLE "order_lines" ADD CONSTRAINT "order_lines_order_id_fkey" FOREIGN KEY ("order_id") REFERENCES "orders" ("id");
-        ALTER TABLE "orders" ADD CONSTRAINT "orders_customer_id_fkey" FOREIGN KEY ("customer_id") REFERENCES "customers" ("id");
-        CREATE INDEX "order_lines_order_id_idx" ON "order_lines" ("order_id");
-
-        """;
-
     private const string ConstraintsQuery = """
         SELECT conrelid::regclass::text, conname::text, pg_get_constraintdef(oid)
         FROM pg_constraint
@@ -73,8 +41,10 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
         ORDER BY c.relname COLLATE "C"
         """;
 
+    // The snapshot test of the sample pins the text, under Native AOT too
+    // (scripts/test-aot-spikes.sh); here the data source reaches no server.
     [Test]
-    public async Task TheSampleScriptIsThisTextAndBuildingItOpensNoConnection()
+    public async Task BuildingTheSampleScriptOpensNoConnection()
     {
         await using var unreachable = NpgsqlDataSource.Create(
             "Host=127.0.0.1;Port=1;Username=nobody;Database=nothing"
@@ -84,7 +54,7 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
             .Create(NpgsqlProvider.Create(unreachable), OrderingMappings.AddTo)
             .GenerateSchemaCreationScript();
 
-        await Assert.That(script.ToString()).IsEqualTo(SampleScript.ReplaceLineEndings("\n"));
+        await Assert.That(script.ToString()).Contains("CREATE TABLE \"orders\"");
     }
 
     [Test]
@@ -214,6 +184,25 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
             .Contains(
                 "shortcuts|shortcuts_folder_id_fkey|FOREIGN KEY (folder_id) REFERENCES folders(id)"
             );
+    }
+
+    [Test]
+    public async Task ADefaultLetsTheEntityThatLeavesARequiredColumnOutInsert()
+    {
+        await using var created = await CreatedAsync(ScriptedMappings.SharedTable);
+
+        var refused = await Assert
+            .That(async () => await InsertAsync(created.Factory, new Folder()))
+            .Throws<PostgresException>();
+
+        await Assert.That(refused!.SqlState).IsEqualTo(PostgresErrorCodes.NotNullViolation);
+
+        await created.Database.ExecuteAsync(
+            """ALTER TABLE "folders" ALTER COLUMN "name" SET DEFAULT '';"""
+        );
+
+        await InsertAsync(created.Factory, new Folder());
+        await created.Factory.ValidateSchemaAsync();
     }
 
     [Test]
@@ -391,6 +380,14 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
 
             throw;
         }
+    }
+
+    private static async Task InsertAsync(SessionFactory factory, Folder folder)
+    {
+        await using var session = factory.OpenSession();
+
+        session.Add(folder);
+        await session.FlushAsync();
     }
 
     private static string Lines(params IEnumerable<string> lines) => string.Join('\n', lines);
