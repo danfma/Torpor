@@ -312,7 +312,7 @@ has "a title opens no fence" '- \``` a title that would open a fence'
 line "BREAKING CHANGE as a list item" "  use New in the list."
 line "an indented fence outside a list keeps its code" "  List<int> indented;"
 
-if grep -qzF $'indented;\n\n\n  Two blank' "$work/notes"; then
+if [[ "$(cat "$work/notes")" == *$'indented;\n\n\n  Two blank'* ]]; then
   pass "blank lines in code are kept"
 else
   fail "blank lines in code are kept"
