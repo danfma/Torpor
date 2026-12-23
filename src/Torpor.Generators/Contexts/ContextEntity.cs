@@ -29,6 +29,7 @@ internal sealed record ContextEntity(
     EquatableArray<string> Components,
     bool IsVersioned,
     EquatableArray<string> CollectionNames,
+    EquatableArray<string> ManyToManyNames,
     EquatableArray<string> BaseIdentities = default
 )
 {
@@ -71,20 +72,34 @@ internal sealed record ContextEntity(
             ColumnsOf(map.CriteriaColumns, map.CriteriaType),
             EquatableArray.From(map.ComponentTypes),
             map.Version is not null,
-            EquatableArray.From(map.Collections.Select(collection => collection.Name))
+            EquatableArray.From(CollectionNamesOf(map.Collections, map.ElementCollections)),
+            EquatableArray.From(map.ManyToMany.Select(collection => collection.Name))
         );
     }
 
     /// <summary>
     /// A subtype of a hierarchy: the shape, the identifier and the version of its root, the columns
-    /// of the root, of its ancestors and of itself under its own columns class. It lists no
+    /// of the root, of its ancestors and of itself under its own columns class, and the collections
+    /// of the root and of <paramref name="chain"/>: its ancestors below the root and itself. It lists no
     /// components: the root lists those of every subtype and is searched with it, and a copy here
     /// would change what a context selects on an edit of a sibling.
     /// </summary>
-    public static ContextEntity Of(EntityMap root, HierarchySubtype subtype, SubclassMap subclass)
+    public static ContextEntity Of(
+        EntityMap root,
+        HierarchySubtype subtype,
+        SubclassMap subclass,
+        IEnumerable<SubclassMap> chain
+    )
     {
-        return Of(root) with
+        var entity = Of(root);
+
+        var collections = chain.SelectMany(node =>
+            CollectionNamesOf(node.Collections, node.ElementCollections)
+        );
+
+        return entity with
         {
+            CollectionNames = EquatableArray.From(entity.CollectionNames.Concat(collections)),
             Identity = subtype.EntityIdentity,
             Type = subtype.EntityType,
             Name = subclass.EntityName,
@@ -97,6 +112,11 @@ internal sealed record ContextEntity(
             ),
         };
     }
+
+    private static IEnumerable<string> CollectionNamesOf(
+        EquatableArray<CollectionMap> collections,
+        EquatableArray<ElementBagMap> elements
+    ) => collections.Select(collection => collection.Name).Concat(elements.Select(bag => bag.Name));
 
     private static EquatableArray<ContextColumn> ColumnsOf(
         IEnumerable<CriteriaColumn> columns,

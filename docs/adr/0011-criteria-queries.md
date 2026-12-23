@@ -50,7 +50,8 @@ session, command or entity. An internal persistence property exposes that same c
 generated descriptors. There is **no AddCriteria registration, CriteriaMapping or validating factory
 for hand-written metadata**. Constructors are private protected (Column) or private (sealed TextColumn);
 external construction and subclassing are not extension points. Generated code calls public
-`[EditorBrowsable(EditorBrowsableState.Never)] Generated(shape, ordinal, bind)` factories, matching the
+`[EditorBrowsable(EditorBrowsableState.Never)] Generated(shape, ordinal, memberName, bind, read)` factories
+(the member name and the reader are [ADR-0041](0041-projections-in-criteria.md), slice 1),, matching the
 generated-only contract pattern of ADR-0006. There is no positional nullability flag or unused public
 Nullable property. Query<T>() resolves the compiled entity; composition/execution validates
 ReferenceEquals(descriptor.Shape, compiled.Shape). Equal names do not make another mapping compatible.

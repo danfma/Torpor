@@ -49,7 +49,12 @@ internal sealed record JsonbConversion(
         ];
 
     /// <summary>The document, deserialized through its metadata; the error names the table and the column.</summary>
-    public override string ReadCall(string provided, string columnName, string table) =>
+    public override string ReadCall(
+        string provided,
+        string columnName,
+        string table,
+        string fromProvider
+    ) =>
         $"{JsonbDocuments}.Deserialize({provided}, {Metadata}, {GeneratedSyntax.Literal(table + "." + columnName)})";
 
     public override string ToProviderCall(string value) =>

@@ -24,6 +24,7 @@ internal static class HierarchyContextSources
         {
             private string _lastFour = "";
             private IList<Refund> _refunds = [];
+            private IList<string> _labels = [];
         }
 
         public sealed class CreditCardPayment : CardPayment
@@ -50,6 +51,8 @@ internal static class HierarchyContextSources
             private IList<Payment> _payments = [];
             private IList<CardPayment> _cards = [];
             private IList<WirePayment> _wires = [];
+            private IList<string> _notes = [];
+            private IList<Refund> _returns = [];
         }
         """;
 

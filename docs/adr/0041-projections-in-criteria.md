@@ -389,6 +389,8 @@ the owner**; each takes the narrower public API.
 - `Column<TEntity, TValue>.MemberName` is public. The reader delegate is internal: only the runtime
   reads rows with it. `Generated` takes it, so it is visible there.
 - The reader is the non-NULL read of hydration. The caller decides NULL first.
+- A columns class calls a converter through its own `__FromProvider` helper, so that no mapped
+  member can have its name.
 - **Probed** under Native AOT (linux-arm64, .NET 10, PostgreSQL 18), before the code: static
   readers that call a converter's static abstract member through a generic helper, invoked from a
   generic virtual method over value and reference row types. No IL warning, and the values were

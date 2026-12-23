@@ -36,12 +36,25 @@ internal static class HierarchyEntities
             }
         }
 
-        return EquatableArray.From(read.SelectMany(entity => Completed(entity, layouts)));
+        var subclasses = new Dictionary<string, SubclassMap>(StringComparer.Ordinal);
+
+        foreach (var entity in read)
+        {
+            if (entity.Subclass is { } subclass)
+            {
+                subclasses[entity.Identity] = subclass;
+            }
+        }
+
+        return EquatableArray.From(
+            read.SelectMany(entity => Completed(entity, layouts, subclasses))
+        );
     }
 
     private static IEnumerable<KnownEntity> Completed(
         ReadEntity read,
-        Dictionary<string, (EntityMap Root, HierarchySubtype Subtype)> layouts
+        Dictionary<string, (EntityMap Root, HierarchySubtype Subtype)> layouts,
+        Dictionary<string, SubclassMap> subclasses
     )
     {
         if (
@@ -57,7 +70,12 @@ internal static class HierarchyEntities
             layout.Subtype.HasRows
                 ? new KnownEntity(
                     read.Identity,
-                    ContextEntity.Of(layout.Root, layout.Subtype, subclass),
+                    ContextEntity.Of(
+                        layout.Root,
+                        layout.Subtype,
+                        subclass,
+                        layout.Subtype.ChainIdentities.Skip(1).Select(node => subclasses[node])
+                    ),
                     read.Owner
                 )
                 : KnownEntity.WithoutRows(read.Identity),

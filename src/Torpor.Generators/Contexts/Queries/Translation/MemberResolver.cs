@@ -66,14 +66,18 @@ internal sealed class MemberResolver(ContextEntity entity, string variable, Quer
             );
     }
 
-    private QueryFinding? CollectionRefusalOf(MemberOperand member, string head) =>
-        entity.CollectionNames.Contains(head)
-            ? Unsupported(
-                member,
-                $"'{member.Text}', which reads a collection,",
-                "fetch it through an Association parameter, or test its rows in [Sql]"
-            )
+    private QueryFinding? CollectionRefusalOf(MemberOperand member, string head)
+    {
+        var advice =
+            entity.CollectionNames.Contains(head)
+                ? "fetch it through an Association parameter, or test its rows in [Sql]"
+            : entity.ManyToManyNames.Contains(head) ? "test its rows in [Sql]"
             : null;
+
+        return advice is null
+            ? null
+            : Unsupported(member, $"'{member.Text}', which reads a collection,", advice);
+    }
 
     private QueryFinding? InsideColumnRefusalOf(MemberOperand member)
     {
