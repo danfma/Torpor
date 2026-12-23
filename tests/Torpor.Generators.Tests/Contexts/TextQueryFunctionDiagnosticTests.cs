@@ -494,7 +494,11 @@ public sealed class TextQueryFunctionDiagnosticTests
             );
 
         // values.Contains is a test of a collection, not the member of a string.
-        var listed = message.Replace("values.Contains(o.Member)", "");
+        const string collectionTest = "values.Contains(o.Member)";
+
+        await Assert.That(message).Contains(collectionTest);
+
+        var listed = message.Replace(collectionTest, "");
 
         var missing = FunctionTable
             .SqlStyle.Concat(FunctionTable.Members)

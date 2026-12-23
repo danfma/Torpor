@@ -111,6 +111,13 @@ public sealed class TextQueryDtoSelectionTests
 
         public sealed class Empty;
 
+        public sealed class Partly
+        {
+            public required int Priority { get; init; }
+
+            public string? Note { get; set; }
+        }
+
         #nullable disable
         public sealed class Loose
         {
@@ -189,6 +196,30 @@ public sealed class TextQueryDtoSelectionTests
         "Optional",
         "write 'new Optional { Priority = ..., Note = ... }'"
     )]
+    [Arguments("new Ranked(o.Priority, o.Notes)", "Ranked", "takes: Priority; pass only those")]
+    [Arguments("new Pair(o.Priority, o.Quantity, o.Notes)", "Pair", "quantity; pass only those")]
+    [Arguments("new Tagged(o.Priority, o.Notes)", "Tagged", CannotFillNote)]
+    [Arguments(
+        "new Both(o.Priority, o.Notes)",
+        "Both",
+        "write 'new Both { Priority = ..., Note = ... }'"
+    )]
+    [Arguments(
+        "new Partly(o.Priority, o.Notes)",
+        "Partly",
+        "write 'new Partly { Priority = ..., Note = ... }'"
+    )]
+    [Arguments("new Partly(o.Priority)", "Partly", "write 'new Partly { Priority = ... }'")]
+    [Arguments(
+        "new Counted(o.Priority, o.Notes)",
+        "Counted",
+        "write 'new Counted { Priority = ... }', leaving out the values no member takes"
+    )]
+    [Arguments(
+        "new Both(o.Priority, o.Notes, o.Quantity)",
+        "Both",
+        "write 'new Both { Priority = ..., Note = ... }', leaving out the values no member takes"
+    )]
     public async Task ARefusedFormOfNewNamesTheFormThatWorks(
         string select,
         string row,
@@ -215,6 +246,7 @@ public sealed class TextQueryDtoSelectionTests
         "DefaultedRequired"
     )]
     [Arguments("new Partial { Priority = o.Priority, Note = o.Notes }", "Partial")]
+    [Arguments("new Partly { Priority = o.Priority, Note = o.Notes }", "Partly")]
     [Arguments("new Ranked(o.Priority)", "Ranked")]
     [Arguments("new Pair(o.Priority, o.Quantity)", "Pair")]
     public async Task TheRecommendedFormOfNewCompiles(string select, string row)

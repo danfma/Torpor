@@ -46,6 +46,14 @@ jobs:
       - name: Test versioning rules
         run: scripts/test-versioning.sh
 
+      - name: Install git-cliff
+        run: |
+          scripts/install-git-cliff.sh "$RUNNER_TEMP/git-cliff"
+          echo "$RUNNER_TEMP/git-cliff" >> "$GITHUB_PATH"
+
+      - name: Test release notes
+        run: scripts/test-release-notes.sh
+
       # Runs GitVersion in build-server mode on the real checkout, as release.yml does.
       - name: Next version (preview)
         run: dotnet gitversion --no-cache --no-fetch -v SemVer
