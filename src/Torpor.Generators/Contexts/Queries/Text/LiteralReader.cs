@@ -31,7 +31,8 @@ internal static class LiteralReader
         {
             string text => SymbolDisplay.FormatLiteral(text, quote: true),
             bool => literal.Token.Text,
-            _ => (negated ? "-" : "") + literal.Token.Text,
+            // C# warns on a lowercase 'l', and the generated file is not the user's to edit.
+            _ => (negated ? "-" : "") + literal.Token.Text.Replace('l', 'L'),
         };
 
         return new LiteralOperand(

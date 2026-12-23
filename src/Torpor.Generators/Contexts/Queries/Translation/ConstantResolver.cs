@@ -157,6 +157,6 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
         var before = Convert.ToDouble(written, CultureInfo.InvariantCulture);
         var after = Convert.ToDouble(respelled, CultureInfo.InvariantCulture);
 
-        return written is double ? before == 0 || after != 0 : before == after;
+        return written is double && before % 1 != 0 ? after != 0 : before == after;
     }
 }
