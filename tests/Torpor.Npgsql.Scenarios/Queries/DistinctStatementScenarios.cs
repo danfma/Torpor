@@ -20,10 +20,10 @@ public abstract class DistinctStatementScenarios
     [Test]
     public async Task ADistinctSelectIsOrderedAndPagedAfterItsDuplicatesAreLeftOut()
     {
-        var table = await CreateTableAsync();
+        await using var table = await ProbeTable.CreateAsync(_database.DataSource);
 
         var statement = DistinctSelectStatement.From(
-            TableName.From(table),
+            TableName.From(table.Name),
             [ColumnReference.Named("status")],
             Equality.Of(ColumnReference.Named("tenant"), ParameterReference.At(0)),
             [AscendingOrder.Of(ColumnReference.Named("status"))],
@@ -48,10 +48,10 @@ public abstract class DistinctStatementScenarios
     [Test]
     public async Task ADistinctCountIsTheLengthOfTheList()
     {
-        var table = await CreateTableAsync();
+        await using var table = await ProbeTable.CreateAsync(_database.DataSource);
 
         var select = DistinctSelectStatement.From(
-            TableName.From(table),
+            TableName.From(table.Name),
             [ColumnReference.Named("status")],
             Equality.Of(ColumnReference.Named("tenant"), ParameterReference.At(0))
         );
@@ -77,18 +77,30 @@ public abstract class DistinctStatementScenarios
     }
 
     /// <summary>A table of its own, so that scenarios running together do not share rows.</summary>
-    private async Task<string> CreateTableAsync()
+    private sealed class ProbeTable(NpgsqlDataSource source, string name) : IAsyncDisposable
     {
-        var table = "distinct_" + Guid.NewGuid().ToString("N");
+        public string Name => name;
 
-        await using var command = _database.DataSource.CreateCommand(
-            $"CREATE TABLE {table} (tenant text NOT NULL, status text NULL);"
-                + $"INSERT INTO {table} VALUES ('mine','draft'),('mine','paid'),('mine','paid'),"
-                + "('mine','shipped'),('mine',NULL),('mine',NULL),('theirs','lost')"
-        );
+        public static async Task<ProbeTable> CreateAsync(NpgsqlDataSource source)
+        {
+            var name = "distinct_" + Guid.NewGuid().ToString("N");
 
-        await command.ExecuteNonQueryAsync();
+            await using var command = source.CreateCommand(
+                $"CREATE TABLE {name} (tenant text NOT NULL, status text NULL);"
+                    + $"INSERT INTO {name} VALUES ('mine','draft'),('mine','paid'),('mine','paid'),"
+                    + "('mine','shipped'),('mine',NULL),('mine',NULL),('theirs','lost')"
+            );
 
-        return table;
+            await command.ExecuteNonQueryAsync();
+
+            return new(source, name);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await using var command = source.CreateCommand($"DROP TABLE {name}");
+
+            await command.ExecuteNonQueryAsync();
+        }
     }
 }

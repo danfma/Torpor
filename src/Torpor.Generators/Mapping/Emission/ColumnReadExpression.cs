@@ -78,7 +78,7 @@ internal static class ColumnReadExpression
         column.ReadValue(Provided(column, ordinal), table);
 
     /// <summary>The provider value: a typed getter never boxes, whatever the provider.</summary>
-    private static string Provided(MappedColumn column, string ordinal) =>
+    public static string Provided(MappedColumn column, string ordinal) =>
         TypedGetters.MethodName(column.Getter) is { } getter
             ? $"{ReaderParameter}.{getter}({ordinal})"
             : $"{ReaderParameter}.GetFieldValue<{column.ProviderType}>({ordinal})";

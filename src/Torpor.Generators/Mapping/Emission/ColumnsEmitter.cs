@@ -53,7 +53,7 @@ internal static class ColumnsEmitter
             code.Line($"/// <summary>The {column.ColumnName} column.</summary>");
             code.Line($"public static readonly {descriptor} {criteria.Name} =");
 
-            var read = ColumnReadExpression.ValueOf(column, "ordinal", target.Table);
+            var read = ReadOf(column, target.Table);
             var member = GeneratedSyntax.Literal(criteria.Name.TrimStart('@'));
 
             code.Line(
@@ -69,10 +69,38 @@ internal static class ColumnsEmitter
             emitClass(code);
         }
 
-        ConversionHelperWriter.Write(code);
+        code.Line(
+            $"private static TDomain {GeneratedCodeNames.ColumnReadHelper}<TConverter, TDomain, TProvider>(TProvider value)"
+        );
+
+        WriteConverterConstraints(code);
+        code.Line("    TConverter.FromProvider(value);");
+
+        code.Line(
+            $"private static TProvider {GeneratedCodeNames.ToProvider}<TConverter, TDomain, TProvider>(TDomain value)"
+        );
+
+        WriteConverterConstraints(code);
+        code.Line("    TConverter.ToProvider(value);");
 
         code.Close();
         return code.ToString();
+    }
+
+    /// <summary>The read of hydration, with a converter called through this class's own helper.</summary>
+    private static string ReadOf(MappedColumn column, string table) =>
+        column.Conversion is ConverterConversion converter
+            ? converter.ReadThrough(
+                GeneratedCodeNames.ColumnReadHelper,
+                ColumnReadExpression.Provided(column, "ordinal")
+            )
+            : ColumnReadExpression.ValueOf(column, "ordinal", table);
+
+    private static void WriteConverterConstraints(CodeWriter code)
+    {
+        code.Line("    where TDomain : notnull");
+        code.Line("    where TProvider : notnull");
+        code.Line($"    where TConverter : {TorporRuntime.ValueConverter}<TDomain, TProvider> =>");
     }
 
     private static HashSet<string> SeedUsedClassNames(ColumnsTarget target)

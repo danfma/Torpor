@@ -979,7 +979,6 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
         writer.Write(')');
     }
 
-    /// <summary>The table, each part quoted on its own: <c>"schema"."table"</c>, or <c>"table"</c>.</summary>
     /// <summary>What follows the keywords of a select, the same with and without <c>DISTINCT</c>.</summary>
     private static void WriteSelection(Selection selection, SqlTextWriter writer)
     {
@@ -1018,6 +1017,7 @@ public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, 
         }
     }
 
+    /// <summary>The table, each part quoted on its own: <c>"schema"."table"</c>, or <c>"table"</c>.</summary>
     private static void WriteTable(TableName table, SqlTextWriter writer)
     {
         if (table.Schema is { } schema)

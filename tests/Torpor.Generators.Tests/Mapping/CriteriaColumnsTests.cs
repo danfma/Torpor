@@ -225,6 +225,27 @@ public sealed class CriteriaColumnsTests
         await Assert.That(driver.GetRunResult().Diagnostics.Any(d => d.Id == "TORP0012")).IsTrue();
     }
 
+    /// <summary>The helper the readers call takes no name that a mapped member can have.</summary>
+    [Test]
+    public async Task AMemberNamedAfterTheReadHelperStillCompiles()
+    {
+        var source = Source.Replace("_name", "_fromProvider", StringComparison.Ordinal);
+
+        GeneratorHarness
+            .Driver()
+            .RunGeneratorsAndUpdateCompilation(
+                GeneratorHarness.CompilationWithDomainSources(source),
+                out var output,
+                out _
+            );
+
+        var errors = output
+            .GetDiagnostics()
+            .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+
+        await Assert.That(string.Join("; ", errors)).IsEqualTo("");
+    }
+
     [Test]
     [Arguments("_widgetColumns")]
     [Arguments("_toProvider")]

@@ -29,6 +29,12 @@ internal static class GeneratedCodeNames
     /// <summary>Helper of hydration that calls a value converter.</summary>
     public const string FromProvider = "FromProvider";
 
+    /// <summary>
+    /// The same helper in the columns class, where a mapped member could be named
+    /// <see cref="FromProvider"/>: no member name starts with an underscore.
+    /// </summary>
+    public const string ColumnReadHelper = "__FromProvider";
+
     /// <summary>Helper of parameter binding that calls a value converter.</summary>
     public const string ToProvider = "ToProvider";
 

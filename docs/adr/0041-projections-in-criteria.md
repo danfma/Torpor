@@ -375,8 +375,8 @@ The code was throwaway and is not in the repository.
 | PostgreSQL 18: alias in `ORDER BY`, `DISTINCT` with order and `FOR UPDATE`, counts over NULL | As Decisions 4 and 5 and the alternatives say |
 | Stand-ins for `Projections.Property`, `OrNull` and `SetProjection<TRow>`, published with Native AOT (linux-arm64) | Ran, no warning |
 
-**Not verified:** the whole design end to end; the column reader delegates and
-`SetResultTransformer` under Native AOT; a map built from aliases; the allocation of a criteria
+**Not verified:** the whole design end to end; `SetResultTransformer` under Native AOT (the column
+reader delegates were probed later, see [As built](#as-built)); a map built from aliases; the allocation of a criteria
 projection; the NHibernate component row; how NHibernate treats a fetch or a lock with a projection.
 
 ## As built

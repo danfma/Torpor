@@ -864,7 +864,11 @@ internal sealed record ConverterConversion(
     public override DomainRegistration Registration { get; } = Registration;
 
     public override string ReadCall(string provided, string columnName, string table) =>
-        $"{GeneratedCodeNames.FromProvider}<{Converter}, {Domain}, {Provider}>({provided})";
+        ReadThrough(GeneratedCodeNames.FromProvider, provided);
+
+    /// <summary>The call of the generic read helper that the writing class declares.</summary>
+    public string ReadThrough(string helper, string provided) =>
+        $"{helper}<{Converter}, {Domain}, {Provider}>({provided})";
 
     public override string ToProviderCall(string value) =>
         $"{GeneratedCodeNames.ToProvider}<{Converter}, {Domain}, {Provider}>({value})";
