@@ -57,6 +57,16 @@ internal sealed class RecordingNpgsqlBinder : IParameterBinder
         Record(parameters);
     }
 
+    public void AddArrayWithDatabaseType(
+        DbParameterCollection parameters,
+        string?[] values,
+        string databaseType
+    )
+    {
+        NpgsqlParameterBinder.Instance.AddArrayWithDatabaseType(parameters, values, databaseType);
+        Record(parameters);
+    }
+
     private void Record(DbParameterCollection parameters) =>
         _parameters.Enqueue((NpgsqlParameter)parameters[parameters.Count - 1]);
 }

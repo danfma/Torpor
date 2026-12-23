@@ -95,6 +95,20 @@ public sealed class SharedOwnerKeyCheckTests
         await Assert.That(check.Refusal(Edge(1), "the link").Message).Contains($"'{Tenant}'");
     }
 
+    [Test]
+    public async Task AnInsertRefusesAnArrayOfADatabaseType()
+    {
+        var binder = new RecordingBinder();
+        var sink = new ParameterSink(new InertParameters(), Check().Start(binder));
+
+        await Assert
+            .That(() => sink.AddArrayWithDatabaseType(["Draft"], "order_status"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("An INSERT binds no array.");
+
+        await Assert.That(binder.Calls).IsEmpty();
+    }
+
     private static void BindInsert(
         SharedOwnerKeyCheck check,
         ParameterSink sink,

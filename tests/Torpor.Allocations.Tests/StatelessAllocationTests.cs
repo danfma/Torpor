@@ -257,6 +257,12 @@ public sealed partial class StatelessAllocationTests
             string databaseType
         ) { }
 
+        public void AddArrayWithDatabaseType(
+            DbParameterCollection parameters,
+            string?[] values,
+            string databaseType
+        ) { }
+
         public void AddSlice<T>(DbParameterCollection parameters, ArraySegment<T> values)
             where T : notnull
         {

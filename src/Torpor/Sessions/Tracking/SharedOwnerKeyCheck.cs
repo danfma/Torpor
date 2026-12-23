@@ -182,6 +182,13 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
         where T : notnull =>
         throw new InvalidOperationException("A statement with a shared key column binds no array.");
 
+    /// <inheritdoc />
+    public void AddArrayWithDatabaseType(
+        DbParameterCollection parameters,
+        string?[] values,
+        string databaseType
+    ) => throw new InvalidOperationException("An INSERT binds no array.");
+
     /// <summary>Moves to the next leaf of the owner's key; whether the collection writes it.</summary>
     private bool OwnedLeaf() => _positions[_leaf++] < 0;
 

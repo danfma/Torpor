@@ -24,8 +24,8 @@ The application project turns Native AOT on:
 ```xml
 <!-- samples/Ordering/Ordering.App/Ordering.App.csproj -->
 <PropertyGroup>
-  <!-- Single TFM so `dotnet publish -f net10.0 -p:PublishAot=true` works (plan conventions). -->
-  <TargetFramework>net10.0</TargetFramework>
+  <!-- Published as Native AOT once per framework: `dotnet publish -f <tfm> -p:PublishAot=true`. -->
+  <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
   <OutputType>Exe</OutputType>
   <!-- Published and run as Native AOT in CI (ci.yml job npgsql-aot, through scripts/test-npgsql-aot.sh). -->
   <PublishAot>true</PublishAot>
@@ -274,7 +274,7 @@ The options are the third argument of `AddTorpor` (`TorporOptions`):
 ## Publish as Native AOT
 
 ```sh
-dotnet publish samples/Ordering/Ordering.App -c Release
+dotnet publish samples/Ordering/Ordering.App -c Release -f net10.0
 ```
 
 The publish must end with no IL trimming or AOT warning. `scripts/test-npgsql-aot.sh` publishes the

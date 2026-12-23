@@ -1,8 +1,11 @@
 using System;
 using System.Threading.Tasks;
 using Npgsql;
+using Npgsql.NameTranslation;
+using Torpor.Conversion;
 using Torpor.Npgsql.Binding;
 using Torpor.Npgsql.Scenarios.Database;
+using Torpor.Sessions;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Npgsql.Scenarios.Enums;
@@ -95,6 +98,69 @@ public abstract class NativeEnumBindingScenarios(ScenarioDatabase database)
         await Assert.That(refused!.SqlState).IsEqualTo("22P02");
     }
 
+    [Test]
+    public Task AnArrayOfANativeEnumBindsAsTheSchemaQualifiedArrayType() =>
+        BindsAsAnArrayOf<Mood>("mood", "Happy");
+
+    [Test]
+    public Task AnArrayOfAMixedCaseNativeEnumBindsByItsExactName() =>
+        BindsAsAnArrayOf<OrderStatus>("OrderStatus", "Draft");
+
+    [Test]
+    public Task AnArrayOfANativeEnumBindsWhenTheDataSourceMapsTheEnumToo() =>
+        BindsAsAnArrayOf<Mood>("mood", "Happy", (builder, name) =>
+            builder.MapEnum<Mood>(name, new NpgsqlNullNameTranslator())
+        );
+
+    private async Task BindsAsAnArrayOf<TEnum>(
+        string type,
+        string first,
+        Action<NpgsqlSlimDataSourceBuilder, string>? map = null
+    )
+        where TEnum : struct, Enum
+    {
+        await using var schema = await TypeSchema.CreateAsync(database);
+
+        var builder = new NpgsqlSlimDataSourceBuilder(database.ConnectionString);
+        builder.EnableArrays();
+        map?.Invoke(builder, $"{schema.Name}.{type}");
+
+        await using var source = builder.Build();
+
+        var factory = SessionFactory.Create(NpgsqlProvider.Create(source), catalog =>
+            catalog.AddNativeEnumConversion<TEnum, LabelConverter<TEnum>>(
+                type,
+                $"{schema.Name}.{type}"
+            )
+        );
+
+        await using var session = factory.OpenSession();
+        var labels = new TEnum?[] { Enum.Parse<TEnum>(first), null };
+        var none = Array.Empty<TEnum>();
+        var missing = default(TEnum[]);
+
+        var written = await session
+            .CreateSQLQuery($"SELECT array_to_string({labels}, ',', 'null')")
+            .UniqueResultAsync<string>();
+
+        var typed = await session
+            .CreateSQLQuery($"SELECT pg_typeof({labels})::text")
+            .UniqueResultAsync<string>();
+
+        var empty = await session
+            .CreateSQLQuery($"SELECT cardinality({none})")
+            .UniqueResultAsync<int>();
+
+        var isNull = await session
+            .CreateSQLQuery($"SELECT {missing} IS NULL")
+            .UniqueResultAsync<bool>();
+
+        await Assert.That(written).IsEqualTo($"{first},null");
+        await Assert.That(typed!.Replace("\"", "")).IsEqualTo($"{schema.Name}.{type}[]");
+        await Assert.That(empty).IsEqualTo(0);
+        await Assert.That(isNull).IsTrue();
+    }
+
     private static async Task Execute(
         NpgsqlDataSource source,
         string sql,
@@ -119,6 +185,26 @@ public abstract class NativeEnumBindingScenarios(ScenarioDatabase database)
         bind(new ParameterSink(command.Parameters, NpgsqlParameterBinder.Instance));
 
         return await command.ExecuteScalarAsync();
+    }
+
+    private enum Mood
+    {
+        Happy,
+        Sad,
+    }
+
+    private enum OrderStatus
+    {
+        Draft,
+        Placed,
+    }
+
+    private sealed class LabelConverter<TEnum> : IValueConverter<TEnum, string>
+        where TEnum : struct, Enum
+    {
+        public static string ToProvider(TEnum value) => value.ToString();
+
+        public static TEnum FromProvider(string value) => Enum.Parse<TEnum>(value);
     }
 
     /// <summary>A schema with a table and two native enum types, dropped with it.</summary>
