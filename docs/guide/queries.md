@@ -280,8 +280,8 @@ public partial ValueTask<IList<Order>> InStatus(
 );
 ```
 
-- The source after `in` is the repository's own property (`Orders`). `select` returns the range
-  variable. There may be several `where` clauses, joined by `AND`, and one `orderby`. An enum
+- The source after `in` is the repository's own property (`Orders`). `select` takes the range
+  variable, or [members of it](#select-in-query). There may be several `where` clauses, joined by `AND`, and one `orderby`. An enum
   stored as text is ordered by that text, not by the constants' values. `<` and `>` on a string
   member compare as the database's collation does; C# has no such operator.
 - A condition compares a member (`o.Status`, `o.Total.Amount`) with a parameter or a constant, on
@@ -303,7 +303,7 @@ public partial ValueTask<IList<Order>> InStatus(
   `ArgumentNullException` before a query is sent.
 - A `Page` parameter is the [page](#paging) of the list; the text says nothing about it.
 - A [function](#functions) of a member compares as the member does.
-- What is not listed here (joins, projections, arithmetic, other calls) is TORP0092, which says on
+- What is not listed here (joins, arithmetic, other calls) is TORP0092, which says on
   the token what to write instead. Use criteria or `[Sql]` for it. Paging written in the text is a
   build error too: take a `Page` parameter.
 
@@ -664,7 +664,13 @@ converter and enum storage, so a member has the column's type or its nullable fo
 defaults to the column's member name (`Code`, `TotalAmount`). Names and types are checked by
 `SetResultTransformer`, before anything reaches the database. A NULL fails unless the member is
 nullable, or, for one column, unless the projection says `.OrNull()`. `Projections.Distinct` takes
-a column or a list. A criteria with a lock mode or a `Fetch` has no projection.
+a column or a list. A criteria with a lock mode or a `Fetch` has no projection. `Where` takes
+`Restrictions` and [functions](#functions) as in any criteria, and `Skip` and `Take` page the
+projected rows, after `Distinct`; `Count` ignores them.
+
+A projection, one or a list, takes columns and not functions:
+`Projections.Property(Functions.Lower(column))` does not compile (CS0411). Project the column and
+apply the function to the result, or write the statement in [`[Sql]`](#sql-methods).
 
 A hand-written `IProjection<T>` is accepted by a criteria only if it declares `UsesColumnReaders`
 and reads each value through `ProjectionColumnReaders.TryGet`.
@@ -687,7 +693,10 @@ public partial ValueTask<IList<ErrandCard>> CardsOf(Guid[] ids);
 
 `new T { Member = e.Member }` fills settable properties. A constructor takes its arguments by
 position. After a `select` of a member, `long` and `bool` are that value, not a count. `ValueTask<T?>`
-is null for no row and `ValueTask<T>` throws. The build refuses a column that may be null going
+is null for no row. `ValueTask<T>` throws for no row and for a second one, and, as a list does, for
+a NULL in a column mapped NOT NULL. A method that returns a list may take a [`Page`](#paging), and
+the `where` may call [functions](#functions). The `select` itself takes members only: a function
+there is TORP0092, so select the member and apply the function to the result, or use `[Sql]`. The build refuses a column that may be null going
 into a member or type without `?` (TORP0290), another type (TORP0291) and a `new` that does not
 match (TORP0292). The class is matched by name: type arguments written after it are not checked, the
 return type's are used. A query with a `select` takes no `Association` parameter.

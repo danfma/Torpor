@@ -445,8 +445,23 @@ the owner**; each takes the narrower public API.
   default is filled by position.
 - `new` of a mapped entity is TORP0292: `select o` reads entities.
 - A list of nullable rows with a `new` is TORP0078: a `new` always creates its row.
-- A `ValueTask<T>` of one value selects through `OrNull`, so that no row is told apart from a value
-  type's default. It throws naming the method. A NULL in a column mapped NOT NULL reads there as
-  no row.
+- A `ValueTask<T>` of one value selects without `OrNull`, so a NULL in a column mapped NOT NULL
+  throws there as it does in a list and in an entity read. It throws naming the method for no row.
+  For a value type the body reads the list, with the same SQL, and takes its only element: a second
+  row throws `NonUniqueResultException`, after every row was read, and each call allocates the list.
+  A reference type keeps `UniqueResult`.
+- A `ValueTask<T?>` over a column mapped NOT NULL still reads a NULL as `null`, as no row does.
 - `select` of a component, a generated `xmin` or a `jsonb` document gets the message of a
   comparison on it (TORP0082).
+
+**With paging and functions (ADR-0023, Amendment 5 and Decision 9)**
+
+- A `[Query]` with a `select` takes a `Page` when it returns a list. A page on one selected value,
+  `long` and `bool` included, is TORP0077.
+- A function in a `select` or in a `new` argument is TORP0092, and its message names the way out.
+
+**Limits**
+
+- A criteria projection, one or a list, takes columns and not functions:
+  `Projections.Property(Functions.Lower(column))` fails with CS0411, which names no way out. A
+  member that did would be public API that no ADR foresees; it waits for the owner.

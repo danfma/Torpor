@@ -433,7 +433,7 @@ Conventions for every slice (the plan's): each test first and seen failing for t
 
 ### Then, the reserved extensions (Decision 11), each a slice of its own when its dependency exists
 
-Paging is built (Amendment 5); DI registration waits only for the owner's answer (Open question 4), and is small. The `LockMode` and `Initialize` forwarders ship with ADR-0020 and ADR-0022. Provider overrides wait for a second dialect; `jsonb` paths for `jsonb` mapping; projections, joins and aggregates in `[Query]` for the same features in criteria.
+Paging is built (Amendment 5); DI registration waits only for the owner's answer (Open question 4), and is small. The `LockMode` and `Initialize` forwarders ship with ADR-0020 and ADR-0022. Provider overrides wait for a second dialect; `jsonb` paths for `jsonb` mapping; projections in `[Query]` are built (ADR-0041); joins and aggregates in `[Query]` wait for the same features in criteria.
 
 ## Amendment 1 (2026-12-08, implementation): what slice 1 shipped and what it settled
 
