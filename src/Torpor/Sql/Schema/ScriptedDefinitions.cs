@@ -13,7 +13,11 @@ internal sealed class ScriptedDefinitions
         Dictionary<TableName, Dictionary<string, ColumnDefinition?>> tables
     ) => _tables = tables;
 
-    /// <summary>The definition of a column the script creates, if it has one.</summary>
+    /// <summary>
+    /// The definition of a column the script creates, or <see langword="null"/> when it has none.
+    /// Ask <see cref="Creates"/> first: a column the script does not create has no entry.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">The script does not create the column.</exception>
     public ColumnDefinition? this[ColumnAddress column] => _tables[column.Table][column.Column];
 
     public bool HasTable(TableName table) => _tables.ContainsKey(table);

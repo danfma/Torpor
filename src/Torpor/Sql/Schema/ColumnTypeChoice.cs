@@ -25,8 +25,8 @@ internal static class ColumnTypeChoice
     public static ColumnTypeName? NameOf(ISchemaDdlDialect dialect, ColumnDefinition definition) =>
         For(dialect, definition) switch
         {
-            NamedColumnType named => new ColumnTypeName(named.Name.ToString(), IsNamed: true),
-            TextColumnType text => new ColumnTypeName(text.Text, IsNamed: false),
+            NamedColumnType named => ColumnTypeName.Named(named.Name),
+            TextColumnType text => ColumnTypeName.Written(text.Text),
             _ => null,
         };
 }
