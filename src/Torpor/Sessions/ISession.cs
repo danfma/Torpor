@@ -155,7 +155,10 @@ public interface ISession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>Tells whether flushing now would write an insert, update or delete.</summary>
-    /// <remarks>Inspects snapshots and collection cascades without I/O or changes to tracking.</remarks>
+    /// <remarks>
+    /// Inspects snapshots and collection cascades without I/O or changes to tracking. A state the flush
+    /// would refuse, such as a replaced many-to-many list, answers <see langword="true"/>.
+    /// </remarks>
     /// <returns>Whether the session has unsaved writes.</returns>
     /// <exception cref="InvalidOperationException">The session is faulted and must be discarded.</exception>
     /// <exception cref="ObjectDisposedException">The session has been disposed.</exception>

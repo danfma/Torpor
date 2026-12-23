@@ -131,10 +131,24 @@ TORP0162 | Torpor.Mapping | Error | TPH hierarchy has no concrete mapped type
 TORP0163 | Torpor.Mapping | Error | TPH hierarchy exceeds 255 concrete types
 TORP0164 | Torpor.Mapping | Error | Repeated discriminator setting
 TORP0165 | Torpor.Mapping | Error | Invalid discriminator enum storage
-TORP0166 | Torpor.Mapping | Error | Hierarchy feature not supported yet
+TORP0166 | Torpor.Mapping | Error | Session context or many-to-many over a hierarchy not supported yet
 TORP0167 | Torpor.Mapping | Error | Hierarchy columns that no concrete type stores
 TORP0168 | Torpor.Mapping | Warning | Abstract subclass with no concrete type below it
 TORP0169 | Torpor.Mapping | Error | Discriminator value the column cannot store
+TORP0170 | Torpor.Mapping | Error | The ManyToMany target is not mapped in this compilation
+TORP0171 | Torpor.Mapping | Error | Invalid ManyToMany join table
+TORP0172 | Torpor.Mapping | Error | Invalid ManyToMany key columns
+TORP0173 | Torpor.Mapping | Error | ManyToMany column count differs from the key's leaves
+TORP0174 | Torpor.Mapping | Error | Duplicate ManyToMany join column
+TORP0175 | Torpor.Mapping | Error | Shared ManyToMany join column has two types
+TORP0176 | Torpor.Mapping | Error | ManyToMany join table collides with another table
+TORP0177 | Torpor.Mapping | Error | The ManyToMany Inverse is not an owning ManyToMany of the target
+TORP0178 | Torpor.Mapping | Error | Unsupported ManyToMany Cascade
+TORP0179 | Torpor.Mapping | Error | Invalid ManyToMany OptimisticLock
+TORP0180 | Torpor.Mapping | Error | Global-to-tenant ManyToMany
+TORP0181 | Torpor.Mapping | Error | Invalid ManyToMany schema or tenant column
+TORP0182 | Torpor.Mapping | Error | Duplicate ManyToMany mapping
+TORP0183 | Torpor.Mapping | Error | The ManyToMany BatchSize is not a constant of at least 1
 TORP0190 | Torpor.Mapping | Error | Invalid element collection field
 TORP0191 | Torpor.Mapping | Error | Invalid element collection table
 TORP0192 | Torpor.Mapping | Error | Element collection table collides with another table

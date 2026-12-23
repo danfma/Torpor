@@ -41,6 +41,9 @@ internal static class TorporNames
 
     public const string Bag = "Bag";
 
+    /// <summary>The collection of a many-to-many association, and its modifier that names the target key.</summary>
+    public const string ManyToMany = "ManyToMany";
+
     public const string TenantColumn = "TenantColumn";
 
     public const string Element = "Element";
@@ -88,6 +91,9 @@ internal static class TorporNames
 
     /// <summary>Parameter of <c>Inverse</c>.</summary>
     public const string ChildFieldParameter = "childField";
+
+    /// <summary>Parameter of <c>Inverse</c> of a <c>ManyToMany</c>.</summary>
+    public const string TargetFieldParameter = "targetField";
 
     /// <summary>Parameter of <c>BatchSize</c>.</summary>
     public const string SizeParameter = "size";
@@ -144,6 +150,9 @@ internal static class TorporNames
     public static bool IsOneToManyMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "OneToManyMapping`1");
 
+    public static bool IsManyToManyMapping(INamedTypeSymbol type) =>
+        IsMappingType(type, "ManyToManyMapping`1");
+
     public static bool IsBagMapping(INamedTypeSymbol type) => IsMappingType(type, "BagMapping`1");
 
     public static bool IsBagMappingExtensions(INamedTypeSymbol type) =>
@@ -159,6 +168,7 @@ internal static class TorporNames
         || IsEnumColumnMapping(type)
         || IsReferenceMapping(type)
         || IsOneToManyMapping(type)
+        || IsManyToManyMapping(type)
         || IsBagMapping(type)
         || IsBagMappingExtensions(type);
 

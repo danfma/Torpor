@@ -13,6 +13,8 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
     public bool IsComplete => HasWrites;
 
+    public bool DecidesWrites => true;
+
     public void CountOwnerVersionWrite(bool ownerIsVersioned)
     {
         if (_membershipChanged && ownerIsVersioned)
@@ -22,6 +24,8 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
         _membershipChanged = false;
     }
+
+    public void CountRefusal() => HasWrites = true;
 
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,

@@ -20,6 +20,8 @@ internal sealed class CollectionBaseline : ICollectionVisitor
 
     private CollectionBaseline() { }
 
+    public bool DecidesWrites => false;
+
     /// <summary>Gets the value a promoted owner hands its collection fields to.</summary>
     /// <param name="owner">The promoted entity.</param>
     /// <param name="loaders">The session's loaders of the entity's collections.</param>
