@@ -203,6 +203,35 @@ public abstract partial class ManyToManyScenarios
         await Assert.That(await FriendsOfAsync(ids[0])).IsEqualTo(1);
     }
 
+    // The owner guard goes before the bulk delete, so a stale replacement removes no link.
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AStaleReplacementOfAVersionedOwnerKeepsEveryLink(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var ids = await SeedPeopleAsync(3);
+
+        await using var source = OpenSource();
+        var factory = CreateWriteFactory(source.DataSource);
+
+        await using var one = factory.OpenSession();
+        await using var two = factory.OpenSession();
+
+        var mine = (await one.Get<M2mPerson, Guid>(api, ids[0]))!;
+        var theirs = (await two.Get<M2mPerson, Guid>(api, ids[0]))!;
+
+        mine.Friends.Add((await one.Get<M2mPerson, Guid>(api, ids[1]))!);
+
+        await one.Flush(api);
+
+        theirs.Replace([(await two.Get<M2mPerson, Guid>(api, ids[2]))!]);
+
+        await Assert.That(async () => await two.Flush(api)).Throws<StaleObjectStateException>();
+        await Assert.That(await FriendsOfAsync(ids[0])).IsEqualTo(1);
+    }
+
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]

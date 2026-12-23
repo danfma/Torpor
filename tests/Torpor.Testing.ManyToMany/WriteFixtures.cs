@@ -23,6 +23,8 @@ public sealed class M2mPerson
     public IList<M2mPerson> Friends => _friends;
 
     public IList<M2mPerson> Followers => _followers;
+
+    public void Replace(IList<M2mPerson> friends) => _friends = friends;
 }
 
 /// <summary>The root of a hierarchy, which links tags on every row.</summary>
