@@ -83,9 +83,12 @@ internal sealed class HierarchyAssociations
             );
         }
 
-        var numbers = subclass
-            .References.Select(member => (member, number: _references++))
-            .ToDictionary(pair => pair.member, pair => pair.number);
+        var numbers = new Dictionary<MemberMap, int>();
+
+        foreach (var member in subclass.References)
+        {
+            numbers.Add(member, _references++);
+        }
 
         return subclass
             .Members.Select(member =>

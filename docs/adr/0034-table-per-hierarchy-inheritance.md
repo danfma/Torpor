@@ -780,6 +780,9 @@ Built by the generator half of Slice 5:
   `TORP0028` and a collection of it `TORP0033`, at the association. A class above a subclass that
   was rejected for a diagnostic of its own is not judged so: the lost one may be what gives it
   rows, and the mappings that use it are rejected quietly.
+- A session context takes no type of a hierarchy yet, but reads what their collections own: the
+  flat child of a collection of one gets `TORP0075` as an aggregate, and no `Add` when the
+  collection owns its key (ADR-0023, Decision 2).
 - A composite reference declared on a subclass shares no column with the root: its key cannot
   overlap the root's columns (`TORP0158`, as any column of a subclass). Declare it on the root to
   share one.

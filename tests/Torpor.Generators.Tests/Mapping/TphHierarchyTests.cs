@@ -2393,7 +2393,7 @@ public sealed class TphHierarchyTests
         "",
         "TORP0008"
     )]
-    public async Task ReportsTorp0040ForCriteriaAndCompositeNameConflictsOnSubclass(
+    public async Task ReportsNameConflictsOfACompositeReferenceOnASubclass(
         string onRoot,
         string onSubclass,
         string expected

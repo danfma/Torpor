@@ -95,18 +95,16 @@ internal sealed class HierarchyLayout
     /// <summary>The types that have rows, in type tag order.</summary>
     public IReadOnlyList<HierarchyType> Types { get; }
 
-    /// <summary>Each class of the hierarchy that has rows, with the tag of the type a probe of it builds.</summary>
-    public IEnumerable<(string EntityType, byte Tag)> ProbedTypes =>
+    /// <summary>Each class of the hierarchy that has rows, with the type a probe of it builds.</summary>
+    public IEnumerable<(string EntityType, HierarchyType Probed)> ProbedTypes =>
         _model
             .Subtypes.SelectMany(subtype =>
-                _model
-                    .ConcreteTypes.Where(type =>
-                        type.ChainIdentities.Contains(subtype.EntityIdentity)
-                    )
+                Types
+                    .Where(type => type.Is(subtype.EntityIdentity))
                     .Take(1)
-                    .Select(type => (subtype.EntityType, type.Tag))
+                    .Select(type => (subtype.EntityType, type))
             )
-            .Prepend((Map.EntityType, (byte)0));
+            .Prepend((Map.EntityType, Types[0]));
 
     /// <summary>The ordinal of the discriminator, which is the number of root columns.</summary>
     public int DiscriminatorOrdinal => _model.DiscriminatorOrdinal;
@@ -173,9 +171,12 @@ internal sealed class HierarchyType(
     /// <summary>The private method that does <paramref name="operation"/> for this type.</summary>
     public string Method(string operation) => $"{operation}Type{Tag}";
 
+    /// <summary>Whether this type is, or derives from, the class of that identity.</summary>
+    public bool Is(string entityIdentity) => model.ChainIdentities.Contains(entityIdentity);
+
     /// <summary>Whether a row of this type has the association: it or an ancestor declares it.</summary>
     public bool Has<TWriter>(DeclaredAssociation<TWriter> association) =>
-        model.ChainIdentities.Contains(association.DeclaringIdentity);
+        Is(association.DeclaringIdentity);
 
     /// <summary><paramref name="expression"/> of the root type, as this type.</summary>
     public string Cast(string expression) => $"({EntityType}){expression}";

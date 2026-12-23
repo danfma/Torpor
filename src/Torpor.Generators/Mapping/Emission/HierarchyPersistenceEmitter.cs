@@ -221,12 +221,12 @@ internal sealed class HierarchyPersistenceEmitter
             $"internal static TTarget {ProbeInstance}<TTarget>() where TTarget : {_map.EntityType}"
         );
 
-        foreach (var (type, tag) in _layout.ProbedTypes)
+        foreach (var (type, probed) in _layout.ProbedTypes)
         {
             _code.Open($"if (typeof(TTarget) == typeof({type}))");
 
             _code.Line(
-                $"return (TTarget)({_map.EntityType}){AccessorsClass}.{_layout.Types[tag].Instantiate}();"
+                $"return (TTarget)({_map.EntityType}){AccessorsClass}.{probed.Instantiate}();"
             );
 
             _code.Close();
