@@ -11,7 +11,8 @@ namespace Torpor.Sessions.Schema;
 /// <summary>
 /// Describes every table the mappings use, with each column they read or write: the shape's columns
 /// with their definitions, the owner key a key-owning collection adds to its child's table, the
-/// element tables, and the keys and indexes of <see cref="ImpliedKeysAndIndexes"/>.
+/// element tables, the join tables (<see cref="MappedJoinTable"/>), and the keys and indexes of
+/// <see cref="ImpliedKeysAndIndexes"/>.
 /// </summary>
 internal sealed class MappedTables
 {
@@ -139,6 +140,18 @@ internal sealed class MappedTables
         }
     }
 
+    private void AddJoinTables(List<MappedJoinTable> joinTables)
+    {
+        // CollectionEdges.Of refused a join table that another mapping uses.
+        foreach (var joinTable in joinTables)
+        {
+            var expected = joinTable.Describe();
+
+            _tables.Add(expected.Table, expected);
+            _ordered.Add(expected);
+        }
+    }
+
     private static void AddElementColumns(
         ExpectedTable expected,
         EntityModel owner,
@@ -187,7 +200,7 @@ internal sealed class MappedTables
 
     /// <summary>Describes the tables of the compiled entities.</summary>
     /// <param name="entities">The compiled entities.</param>
-    /// <returns>The tables: those of the entities first, then the element tables.</returns>
+    /// <returns>The tables: those of the entities first, then the element and the join tables.</returns>
     public static List<ExpectedTable> Of(ReadOnlySpan<CompiledEntity?> entities)
     {
         var mapped = new MappedTables();
@@ -218,7 +231,10 @@ internal sealed class MappedTables
             }
         }
 
-        ImpliedKeysAndIndexes.AddTo(mapped._tables, entities);
+        var joinTables = MappedJoinTable.Of(entities);
+
+        mapped.AddJoinTables(joinTables);
+        ImpliedKeysAndIndexes.AddTo(mapped._tables, entities, joinTables);
 
         return mapped._ordered;
     }
@@ -228,7 +244,7 @@ internal sealed class MappedTables
         model.ColumnDefinitions.Count > 0 ? model.ColumnDefinitions[ordinal] : null;
 
     private static void AddElementColumn(ExpectedTable table, ExpectedColumn column) =>
-        table.Add(table.Entity, column, ColumnOrigin.Element);
+        table.Add(table.Entity, column, ColumnOrigin.Collection);
 
     private static ColumnDefinition? ExpectedDefinitionFor(
         EntityModel model,

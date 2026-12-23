@@ -1,8 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    The many-to-many mappings of the PostgreSQL scenarios, in an assembly of their own: the schema
-    script refuses a join table (ADR-0035), and the scenarios of the script run the whole registry
-    of their assembly.
+    The many-to-many mappings of the PostgreSQL scenarios, in an assembly of their own: they have
+    a registry of their own, with a context that fetches a many-to-many.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>

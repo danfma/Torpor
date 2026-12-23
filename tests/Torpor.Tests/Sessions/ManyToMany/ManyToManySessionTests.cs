@@ -374,40 +374,6 @@ public sealed class ManyToManySessionTests
         await Assert.That(driver.NonQueryCalls).IsEqualTo(2);
     }
 
-    [Test]
-    public async Task TheSchemaModelDescribesTheEntityTablesAndNoJoinTable()
-    {
-        var catalog = new MappingCatalog();
-
-        catalog.Add<ArticlePersistence, Article, int, ArticleSnapshot>();
-        catalog.Add<LabelPersistence, Label, int, LabelSnapshot>();
-
-        var compiled = CompiledCatalog.Compile(catalog, ProviderOf(new ScriptedDriver()));
-
-        var tables = compiled.ExpectedTables().Select(table => table.Table);
-
-        await Assert
-            .That(tables)
-            .IsEquivalentTo(
-                [TableName.From("articles"), TableName.From("labels")],
-                CollectionOrdering.Any
-            );
-    }
-
-    [Test]
-    public async Task TheCreationScriptRefusesACatalogWithAManyToMany()
-    {
-        var factory = CreateFactory(out _);
-
-        await Assert
-            .That(() => factory.GenerateSchemaCreationScript())
-            .Throws<InvalidOperationException>()
-            .WithMessage(
-                "The schema creation script cannot be written (1 problem):\n"
-                    + $"- The collection '{typeof(Article).FullName}._labels' is a many-to-many over the join table 'article_labels', and join tables are not created yet."
-            );
-    }
-
     private static ISession Open(out ScriptedDriver driver) =>
         CreateFactory(out driver).OpenSession();
 
