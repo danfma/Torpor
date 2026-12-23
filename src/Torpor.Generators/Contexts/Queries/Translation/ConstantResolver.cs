@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis.CSharp;
 using Torpor.Generators.Contexts.Queries.Language;
@@ -128,11 +129,26 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
         // A double may already be written with its own suffix, which the new one replaces.
         var number = literal.Type == "double" ? literal.Code.TrimEnd('d', 'D') : literal.Code;
 
-        // A number too large for the type does not lex.
         var respelled = number + suffix;
 
-        return SyntaxFactory.ParseToken(respelled.TrimStart('-')).ContainsDiagnostics
-            ? null
-            : respelled;
+        // A number too large for the type does not lex.
+        var token = SyntaxFactory.ParseToken(respelled.TrimStart('-'));
+
+        return
+            !token.ContainsDiagnostics
+            && IsSameNumber(SyntaxFactory.ParseToken(digits).Value, token.Value)
+            ? respelled
+            : null;
+    }
+
+    /// <summary>
+    /// A whole number must come back exact. A fraction may be rounded, but not to zero.
+    /// </summary>
+    private static bool IsSameNumber(object? written, object? respelled)
+    {
+        var before = Convert.ToDouble(written, CultureInfo.InvariantCulture);
+        var after = Convert.ToDouble(respelled, CultureInfo.InvariantCulture);
+
+        return written is double ? before == 0 || after != 0 : before == after;
     }
 }

@@ -60,32 +60,31 @@ public sealed class TextQueryLiteralTests
         await Assert.That(TextQueryLocations.MessageOf(diagnostic)).StartsWith(message);
     }
 
+    /// <summary>C# makes a negated <c>uint</c> a <c>long</c>, which a long column takes.</summary>
+    [Test]
+    public async Task ANegatedUnsignedNumberIsAcceptedByALongColumn()
+    {
+        var diagnostics = TextQueryLocations.Reported(
+            $"[Query(\"from o in Orders where o.Quantity == -5u select o\")] {Rows}();"
+        );
+
+        await Assert.That(diagnostics).IsEmpty();
+    }
+
     [Test]
     // C# makes a negated uint a long, so it is not the uint it looks like.
-    [Arguments("o.Quantity == -5u", "-5u", "write", false)]
-    [Arguments("o.Priority == -5u", "-5u", "pass it as a parameter of type 'int'", true)]
-    [Arguments("o.Total.Amount == 1.5d", "1.5d", "write '1.5m'", true)]
-    [Arguments("o.Total.Amount == 0xFF", "0xFF", "pass it as a parameter of type 'decimal'", true)]
-    [Arguments("o.Quantity == 0b1", "0b1", "write '0b1L'", true)]
+    [Arguments("o.Priority == -5u", "-5u", "pass it as a parameter of type 'int'")]
+    [Arguments("o.Total.Amount == 1.5d", "1.5d", "write '1.5m'")]
+    [Arguments("o.Total.Amount == 0xFF", "0xFF", "pass it as a parameter of type 'decimal'")]
+    [Arguments("o.Quantity == 0b1", "0b1", "write '0b1L'")]
     public async Task ARefusedLiteralIsNeverToldToBecomeAnotherNumber(
         string condition,
         string literal,
-        string instead,
-        bool refused
+        string instead
     )
     {
         var members = $"[Query(\"from o in Orders where {condition} select o\")] {Rows}();";
-        var diagnostics = TextQueryLocations.Reported(members);
-
-        // A negated uint is a long, which a long column takes.
-        if (!refused)
-        {
-            await Assert.That(diagnostics).IsEmpty();
-
-            return;
-        }
-
-        var diagnostic = diagnostics.Single();
+        var diagnostic = TextQueryLocations.Reported(members).Single();
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0092");
         await Assert.That(TextQueryLocations.TextAt(diagnostic, members)).IsEqualTo(literal);

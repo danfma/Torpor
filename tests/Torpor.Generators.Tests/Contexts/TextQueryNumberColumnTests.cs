@@ -101,6 +101,10 @@ public sealed class TextQueryNumberColumnTests
     [Arguments("g.Ratio == 1e300", "pass it as a parameter of type 'float'")]
     [Arguments("g.Count == -2147483648u", "pass it as a parameter of type 'int'")]
     [Arguments("g.Money == - 5", "write '-5m'")]
+    [Arguments("g.Ratio == 16777217", "pass it as a parameter of type 'float'")]
+    [Arguments("g.Money == 1e-40", "pass it as a parameter of type 'decimal'")]
+    [Arguments("g.Ratio == 1e-50", "pass it as a parameter of type 'float'")]
+    [Arguments("g.Ratio == 0.1", "write '0.1f'")]
     public async Task ARefusedConstantIsToldOnlyWhatCompiles(string condition, string instead)
     {
         var (diagnostics, _) = Run(condition);
