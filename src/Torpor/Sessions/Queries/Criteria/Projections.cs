@@ -76,7 +76,8 @@ public static class Projections
             projection.MemberName,
             projection.Read,
             projection.AllowsNull,
-            isDistinct: true
+            isDistinct: true,
+            projection.Underlying
         );
     }
 }

@@ -37,11 +37,15 @@ internal sealed class QueryBinder(
 
         if (reading is not ReadQuery { Model: var model })
         {
-            binding.Refuse(EntityResultRules.RefusalOf(method, selection, entity));
-
+            // A text that could not be read may have had a 'select', which would say what the
+            // rows are, so the entity's return types are not held against it.
             if (reading is RefusedQuery refused)
             {
                 binding.Refuse(refused.Finding);
+            }
+            else
+            {
+                binding.Refuse(EntityResultRules.RefusalOf(method, selection, entity));
             }
 
             return BoundQuery.Refused(method, binding.Refusals);

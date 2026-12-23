@@ -568,7 +568,8 @@ public partial ValueTask<IList<ErrandCard>> CardsOf(Guid[] ids);
 position. After a `select` of a member, `long` and `bool` are that value, not a count. `ValueTask<T?>`
 is null for no row and `ValueTask<T>` throws. The build refuses a column that may be null going
 into a member or type without `?` (TORP0290), another type (TORP0291) and a `new` that does not
-match (TORP0292). A query with a `select` takes no `Association` parameter.
+match (TORP0292). The class is matched by name: type arguments written after it are not checked, the
+return type's are used. A query with a `select` takes no `Association` parameter.
 
 ## Fetch strategies
 

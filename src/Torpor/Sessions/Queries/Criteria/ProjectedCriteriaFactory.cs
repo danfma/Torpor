@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Queries.Criteria;
 
@@ -43,7 +44,7 @@ internal static class ProjectedCriteriaFactory
             throw new InvalidOperationException("The projection list has no column: add one.");
         }
 
-        var selected = new (Sql.EntityShape, int)[items.Length];
+        var selected = new (EntityShape, int)[items.Length];
         var columns = new ProjectedColumn[items.Length];
 
         for (var i = 0; i < items.Length; i++)

@@ -250,4 +250,29 @@ public sealed class TextQuerySelectionTests
             ? throw new System.InvalidOperationException($"{errors}\n{source}")
             : TextQueryLocations.Reported(members, Dtos).Single();
     }
+
+    [Test]
+    [Arguments("new Extra(o.Priority) { Note = o.Notes }", "TORP0092", "")]
+    [Arguments("new Extra(o.Priority)", "TORP0292", "cannot fill Note")]
+    [Arguments("new Extra { Priority = o.Priority }", "TORP0292", "pass it by position")]
+    [Arguments("new Extra { Missing = o.Priority }", "TORP0292", "has no property 'Missing'")]
+    [Arguments("new Extra { Note = o.Notes, Note = o.Notes }", "TORP0292", "set twice")]
+    public async Task ARefusedNewReportsOneFindingThatSaysWhy(
+        string select,
+        string id,
+        string message
+    )
+    {
+        var finding = TextQueryLocations
+            .Reported(
+                $"[Query(\"from o in Orders select {select}\")] public partial ValueTask<IList<Extra>> Find();",
+                "#nullable enable\nnamespace Shop;\npublic sealed record Extra(int Priority) { public string? Note { get; init; } }"
+            )
+            .Single();
+
+        await Assert.That(finding.Id).IsEqualTo(id);
+        await Assert
+            .That(finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
+            .Contains(message);
+    }
 }

@@ -39,13 +39,22 @@ internal sealed class ConstructionTargets(
             return targets;
         }
 
-        var taken = type
-            .Members.Where(member => member.Role.IsParameter || member.IsNeeded)
-            .Select(member => member.Name);
+        var taken = string.Join(", ", parameters.Select(member => member.Name));
+
+        var unfilled = type
+            .Members.Where(member => member.IsNeeded && !member.Role.IsParameter)
+            .Select(member => member.Name)
+            .ToList();
+
+        // A member outside the constructor has no position: neither form of 'new' reaches it here.
+        var remedy =
+            unfilled.Count == 0
+                ? ""
+                : $"; 'select new' cannot fill {string.Join(", ", unfilled)} besides the constructor, so write [Sql]";
 
         refuse(
             construction.Range,
-            $"'new {type.SimpleName}(...)' has {count} argument(s), but '{type.SimpleName}' takes: {string.Join(", ", taken)}"
+            $"'new {type.SimpleName}(...)' has {count} argument(s), but the constructor of '{type.SimpleName}' takes: {taken}{remedy}"
         );
 
         return null;
@@ -70,10 +79,7 @@ internal sealed class ConstructionTargets(
 
             if (member is null || targets.Any(target => target.Member == member))
             {
-                refuse(
-                    name.Range,
-                    $"'{type.SimpleName}' has no property '{name.Text}' that 'new {type.SimpleName} {{ ... }}' can set once"
-                );
+                refuse(name.Range, ReasonAgainst(name.Text, member is not null));
 
                 return null;
             }
@@ -99,5 +105,21 @@ internal sealed class ConstructionTargets(
         );
 
         return null;
+    }
+
+    private string ReasonAgainst(string name, bool isRepeated)
+    {
+        if (isRepeated)
+        {
+            return $"'{name}' is set twice";
+        }
+
+        var isParameter = type.Members.Any(member =>
+            member.Name == name && member.Role.IsParameter
+        );
+
+        return isParameter
+            ? $"'{name}' of '{type.SimpleName}' is filled by the constructor; pass it by position in 'new {type.SimpleName}(...)'"
+            : $"'{type.SimpleName}' has no property '{name}' that 'new {type.SimpleName} {{ ... }}' can set";
     }
 }

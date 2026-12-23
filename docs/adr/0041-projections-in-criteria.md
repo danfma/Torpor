@@ -394,7 +394,7 @@ the owner**; each takes the narrower public API.
 - **Probed** under Native AOT (linux-arm64, .NET 10, PostgreSQL 18), before the code: static
   readers that call a converter's static abstract member through a generic helper, invoked from a
   generic virtual method over value and reference row types. No IL warning, and the values were
-  right. `SetResultTransformer` is still not probed (slice 4).
+  right.
 
 **Slice 2**
 
@@ -450,4 +450,3 @@ the owner**; each takes the narrower public API.
   no row.
 - `select` of a component, a generated `xmin` or a `jsonb` document gets the message of a
   comparison on it (TORP0082).
-

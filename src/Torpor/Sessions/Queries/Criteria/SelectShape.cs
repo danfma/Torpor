@@ -26,6 +26,7 @@ internal sealed class SelectShape<TEntity>(
         ParameterReference? offset
     )
     {
+        // Not ShapeColumns.Of: the ordinal array it takes would cost every entity query bytes.
         var columns = new ColumnReference[_shape.ColumnCount];
 
         for (var i = 0; i < columns.Length; i++)
