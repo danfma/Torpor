@@ -202,8 +202,9 @@ internal sealed class CompiledCatalog
 
                     var described = owner.ColumnDefinitions.Count > 0;
 
-                    // Only the members of a subtype write the key: the rest of the hierarchy is
-                    // inserted without it (ADR-0034, §4.2).
+                    // Only the members of a subtype write the key: any other row of the hierarchy is
+                    // inserted without it. The column is held to that even when the subtree covers
+                    // every concrete type, which the catalog cannot tell (ADR-0034, §4.2).
                     var onlyWriter =
                         child is SubclassModel
                             ? $"the '{edge.Child.Name}' members of {owner.EntityType.Name}.{edge.Collection}"

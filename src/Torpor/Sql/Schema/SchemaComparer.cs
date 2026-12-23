@@ -231,7 +231,7 @@ internal sealed class SchemaComparer
                     SchemaMismatchKind.UnmappedRequiredColumn,
                     table,
                     expected.Name,
-                    $"{where} is NOT NULL without a default, and only {writer} write it: every INSERT of another subtype fails."
+                    $"{where} is NOT NULL without a default, and is written only by {writer}, so it must be nullable or have a default."
                 );
             }
 

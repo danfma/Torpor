@@ -274,6 +274,76 @@ internal sealed class UndeclaredKeyMap : ITableMap<Vehicle, Guid>
     public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
 }
 
+/// <summary>A key-only reference over a column of a subtype that the root says it declares.</summary>
+internal sealed class RootDeclaredKeyMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape => VehicleMap.Shape;
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            [
+                .. VehicleMap.Associations.ManyToOne,
+                ManyToOneEdge.KeyOnly(typeof(Depot), "showroom_id", typeof(Vehicle)),
+            ],
+            VehicleMap.Associations.OneToMany,
+            VehicleMap.Associations.ElementCollections
+        );
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
+/// <summary>A full reference of the root over a column of a subtype.</summary>
+internal sealed class RootDeclaredReferenceMap : ITableMap<Vehicle, Guid>
+{
+    public static EntityShape Shape => VehicleMap.Shape;
+
+    public static TableColumn<Vehicle>?[] Columns => VehicleMap.Columns;
+
+    public static EntityAssociations Associations { get; } =
+        EntityAssociations.Create(
+            [
+                VehicleMap.Associations.ManyToOne[0],
+                ManyToOneEdge.Reference(
+                    typeof(Depot),
+                    "showroom_id",
+                    ReferenceField.For<Vehicle, Depot, Guid>(
+                        static (Vehicle _, out Guid key) =>
+                        {
+                            key = default;
+
+                            return false;
+                        },
+                        static (_, _) => { }
+                    )
+                ),
+            ],
+            VehicleMap.Associations.OneToMany,
+            VehicleMap.Associations.ElementCollections
+        );
+
+    public static Type[] ConcreteTypes => VehicleMap.ConcreteTypes;
+
+    public static string[] Kinds => VehicleMap.Kinds;
+
+    public static Guid ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => VehicleMap.ReadId(reader, columns);
+
+    public static void BindId(Guid id, ParameterSink sink) => VehicleMap.BindId(id, sink);
+
+    public static Vehicle Create(int typeTag, Guid id) => VehicleMap.Create(typeTag, id);
+}
+
 /// <summary>The vehicles of a table that rejects a vehicle without a depot.</summary>
 internal sealed class StrictVehicleMap : ITableMap<Vehicle, Guid>
 {
