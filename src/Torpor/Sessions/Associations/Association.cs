@@ -45,6 +45,18 @@ public abstract class Association<TEntity>
     internal bool SameEdge(Association<TEntity> other) =>
         ReferenceEquals(Shape, other.Shape) && Index == other.Index && GetType() == other.GetType();
 
+    /// <summary>
+    /// Refuses a descriptor of a type that does not have the member: in a table-per-hierarchy the
+    /// root's associations also hold those its subtypes declare (ADR-0034, §4.2).
+    /// </summary>
+    private protected void RequireDeclaredBy(Type declaring)
+    {
+        if (!typeof(TEntity).IsAssignableTo(declaring))
+        {
+            throw NotOf($"'{declaring.FullName}' declares it");
+        }
+    }
+
     /// <summary>The exception a descriptor that does not describe the compiled entity gives.</summary>
     private protected ArgumentException NotOf(string reason) =>
         new(
