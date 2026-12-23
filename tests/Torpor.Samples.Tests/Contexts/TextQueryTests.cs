@@ -165,12 +165,14 @@ public sealed class TextQueryTests
         scenario.Database.ReturnsRow([("id", Second)]);
         scenario.Database.ReturnsNoRow();
         scenario.Database.ReturnsNoRow();
+
         scenario.Database.ReturnsRows(
             [("id", First)],
             [
                 [Second],
             ]
         );
+
         scenario.Database.ReturnsRows(
             [("name", "a")],
             [

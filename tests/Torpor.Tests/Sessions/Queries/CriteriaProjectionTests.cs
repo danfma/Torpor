@@ -192,7 +192,7 @@ public sealed class CriteriaProjectionTests
 
         await Assert.That(exception!.Message).Contains("found no row");
 
-        int? found = asynchronous ? await nullable.UniqueResultAsync() : nullable.UniqueResult();
+        var found = asynchronous ? await nullable.UniqueResultAsync() : nullable.UniqueResult();
 
         await Assert.That(found).IsNull();
     }
@@ -227,15 +227,12 @@ public sealed class CriteriaProjectionTests
         var name = Projections.Property(Name).OrNull();
         var id = Projections.Property(Id).OrNull();
 
-        IList<string?> names = world
+        var names = world
             .Query()
             .SetProjection(distinct ? Projections.Distinct(name) : name)
             .List();
 
-        IList<int?> ids = world
-            .Query()
-            .SetProjection(distinct ? Projections.Distinct(id) : id)
-            .List();
+        var ids = world.Query().SetProjection(distinct ? Projections.Distinct(id) : id).List();
 
         await Assert.That(names.Single()).IsNull();
         await Assert.That(ids.Single()).IsNull();

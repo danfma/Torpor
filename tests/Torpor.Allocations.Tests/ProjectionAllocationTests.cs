@@ -117,7 +117,7 @@ public sealed class ProjectionAllocationTests
 
         return Smallest(() =>
         {
-            using DbDataReader reader = table.CreateDataReader();
+            using var reader = table.CreateDataReader();
             var results = new List<TotalRow>();
 
             while (reader.Read())
@@ -153,7 +153,7 @@ public sealed class ProjectionAllocationTests
 
         return Smallest(() =>
         {
-            using DbDataReader reader = table.CreateDataReader();
+            using var reader = table.CreateDataReader();
             var values = new List<decimal>();
 
             while (reader.Read())

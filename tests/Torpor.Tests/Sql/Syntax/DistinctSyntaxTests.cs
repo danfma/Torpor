@@ -99,7 +99,7 @@ public sealed class DistinctSyntaxTests
     [Test]
     public async Task ADistinctSelectRefusesANullColumnOrANullSortKey()
     {
-        ColumnReference[] columns = [ColumnReference.Named("a")];
+        var columns = new[] { ColumnReference.Named("a") };
 
         await Assert
             .That(() => DistinctSelectStatement.From(Orders, [null!], null))

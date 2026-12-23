@@ -53,6 +53,7 @@ internal static class CriteriaResult
             ?? "";
 
         var header = $"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature}";
+
         var result = (
             readsOneFromAList
                 ? TheOnlyRowOf(criteria, token, name)
