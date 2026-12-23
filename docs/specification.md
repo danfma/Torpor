@@ -405,10 +405,10 @@ var factory = SessionFactory.Create(provider, OrderingMappings.AddTo, TenantIsol
 
 ### 4.5 Schema validation
 
-Torpor generates no DDL for tables, so a mapping that disagrees with the database would fail only at
-the first statement that touches the difference. `factory.ValidateSchemaAsync()` compares the whole
-catalog with the database at once, NHibernate's `hbm2ddl validate`
-([ADR-0029](adr/0029-schema-validation.md)):
+Torpor runs no DDL; it writes a create script for an empty schema as text (ADR-0040). A mapping that
+disagrees with the database would otherwise fail only at the first statement that touches the
+difference. `factory.ValidateSchemaAsync()` compares the whole catalog with the database at once,
+NHibernate's `hbm2ddl validate` ([ADR-0029](adr/0029-schema-validation.md)):
 
 ```csharp
 await factory.ValidateSchemaAsync();          // throws SchemaValidationException listing every mismatch

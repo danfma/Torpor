@@ -28,6 +28,13 @@ internal static class Declared<TEntity>
     public static string? Tenant { get; set; }
 
     public static EntityAssociations Associations { get; set; } = EntityAssociations.None;
+
+    /// <summary>Empty is a hand-written persistence that describes no column (ADR-0029).</summary>
+    public static ColumnDefinition[] Definitions { get; set; } = [];
+
+    public static string? Version { get; set; }
+
+    public static bool VersionGenerated { get; set; }
 }
 
 internal readonly record struct DeclaredSnapshot;
@@ -50,16 +57,19 @@ internal sealed class DeclaredPersistence<TEntity>
                     : TableName.From(Declared<TEntity>.Table),
                 columns,
                 Declared<TEntity>.Key,
-                versionColumn: null,
+                Declared<TEntity>.Version,
                 Declared<TEntity>.Tenant,
                 Declared<TEntity>.Tenant is null ? null : typeof(Guid),
-                versionGenerated: false,
+                Declared<TEntity>.VersionGenerated,
                 mutable: true,
                 rootColumnCount: discriminator < 0 ? columns.Length : discriminator,
                 discriminatorOrdinal: discriminator
             );
         }
     }
+
+    public static IReadOnlyList<ColumnDefinition> ColumnDefinitions =>
+        Declared<TEntity>.Definitions;
 
     public static EntityAssociations Associations => Declared<TEntity>.Associations;
 

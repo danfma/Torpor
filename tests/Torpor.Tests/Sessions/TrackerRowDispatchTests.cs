@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Stateless;
@@ -16,11 +17,8 @@ namespace Torpor.Tests.Sessions;
 /// </summary>
 public class TrackerRowDispatchTests
 {
-    private const byte Call = 0x28;
-    private const byte CallVirtual = 0x6F;
+    // The first byte of a two-byte operation code (ECMA-335, III.1.2.1).
     private const byte Prefix = 0xFE;
-    private const byte LoadFunction = 0x06;
-    private const int TokenSize = 4;
 
     // The table of a generic method instantiation, in the high byte of its token (ECMA-335, II.22.29).
     private const int MethodSpecTable = 0x2B;
@@ -28,6 +26,11 @@ public class TrackerRowDispatchTests
     private static readonly Type Tracker = typeof(EntityTracker<,,,,>);
 
     private static readonly Type StatelessReader = typeof(UntrackedEntities<,,,,>);
+
+    private static readonly Dictionary<short, OpCode> OpCodesByValue = typeof(OpCodes)
+        .GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Select(field => (OpCode)field.GetValue(null)!)
+        .ToDictionary(code => code.Value);
 
     [Test]
     public async Task GenericRowReadsAreCalledFromNonGenericTrackerMethodsOnly()
@@ -108,17 +111,29 @@ public class TrackerRowDispatchTests
     private static IEnumerable<MethodBase> MethodsUsedBy(MethodInfo method)
     {
         var il = method.GetMethodBody()?.GetILAsByteArray() ?? [];
+        var offset = 0;
 
-        for (var offset = 0; offset + TokenSize < il.Length; offset++)
+        // One instruction at a time: an operand byte may look like a call.
+        while (offset < il.Length)
         {
-            var isLoad = il[offset] == LoadFunction && offset > 0 && il[offset - 1] == Prefix;
+            var value = il[offset++];
 
-            if (il[offset] is not (Call or CallVirtual) && !isLoad)
+            var code = OpCodesByValue[
+                value == Prefix ? unchecked((short)((Prefix << 8) | il[offset++])) : value
+            ];
+
+            var operand = offset;
+
+            offset += OperandSize(code.OperandType, il, operand);
+
+            var isLoad = code == OpCodes.Ldftn || code == OpCodes.Ldvirtftn;
+
+            if (code != OpCodes.Call && code != OpCodes.Callvirt && !isLoad)
             {
                 continue;
             }
 
-            var token = BitConverter.ToInt32(il, offset + 1);
+            var token = BitConverter.ToInt32(il, operand);
 
             if (token >>> 24 != MethodSpecTable)
             {
@@ -132,6 +147,19 @@ public class TrackerRowDispatchTests
             )!;
         }
     }
+
+    private static int OperandSize(OperandType type, byte[] il, int operand) =>
+        type switch
+        {
+            OperandType.InlineNone => 0,
+            OperandType.ShortInlineBrTarget
+            or OperandType.ShortInlineI
+            or OperandType.ShortInlineVar => 1,
+            OperandType.InlineVar => 2,
+            OperandType.InlineI8 or OperandType.InlineR => 8,
+            OperandType.InlineSwitch => 4 + (4 * BitConverter.ToInt32(il, operand)),
+            _ => 4,
+        };
 
     private static bool ReadsRows(Type? declaring) =>
         declaring is { IsGenericType: true }
