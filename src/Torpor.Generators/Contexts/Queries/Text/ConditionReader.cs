@@ -161,9 +161,6 @@ internal sealed class ConditionReader(string variable)
             );
     }
 
-    /// <summary>Whether the expression can be read as an operand.</summary>
-    public bool IsOperand(ExpressionSyntax expression) => Operand(expression) is not null;
-
     private QueryOperand? Operand(ExpressionSyntax expression)
     {
         var range = SyntaxRanges.RangeOf(expression);

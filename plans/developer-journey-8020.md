@@ -338,7 +338,7 @@ Status: Designed (2026-12-08, `docs/session-context-adr`, [ADR-0023](../docs/adr
 - [x] Slice 4: the function-call node of the SQL syntax tree (a required `ISqlDialect` overload, `feat(sql)!`) and the layered functions of `[Query]`: a closed list of C# members, SQL-style names and `[SqlFunction]` declarations; TORP0093 to TORP0095.
 - [ ] Reserved, each when its dependency exists: DI registration (owner's answer), `LockMode` and `Initialize` forwarders (ADR-0020, ADR-0022), provider overrides `[Sql<TDialect>]` (a second dialect), `jsonb` member paths (`jsonb` mapping), projections, joins and aggregates in `[Query]` (the same in criteria).
 
-Open for the owner: ADR-0023 open questions 1 to 12, except 3, 6 and 11, accepted as recommended on 2026-12-22 (the attribute's name, repository naming, DI, synchronous twins, parameter types, statements without a result, the repository of a key-owning child, the two parameter spellings, a tenant parameter in `[Sql]`), each with a recommendation and a default the slices can build on.
+Open for the owner: ADR-0023 open questions 1 to 12, except 3 and 6, accepted as recommended on 2026-12-22, and 11, whose name was confirmed on 2026-12-23 (the attribute's name, repository naming, DI, synchronous twins, parameter types, statements without a result, the repository of a key-owning child, the two parameter spellings, a tenant parameter in `[Sql]`), each with a recommendation and a default the slices can build on.
 
 ## Final Recap
 _(write when all phases complete)_

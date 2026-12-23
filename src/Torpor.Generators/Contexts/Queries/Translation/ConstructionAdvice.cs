@@ -17,12 +17,8 @@ internal sealed class ConstructionAdvice(ConstructionSelection construction, Pro
     public string Taken(IReadOnlyList<ProjectedMember> parameters)
     {
         var names = string.Join(", ", parameters.Select(member => member.Name));
-        var remedy = OutsideTheConstructor();
-
-        if (remedy is null && construction.Arguments.Count > parameters.Count)
-        {
-            remedy = "pass only those";
-        }
+        var isPastTheLast = construction.Arguments.Count > parameters.Count;
+        var remedy = OutsideTheConstructor() ?? (isPastTheLast ? "pass only those" : null);
 
         return remedy is null ? names : $"{names}; {remedy}";
     }
@@ -94,7 +90,7 @@ internal sealed class ConstructionAdvice(ConstructionSelection construction, Pro
     /// <summary>
     /// The initializer to write instead, for a class with a member, which both callers make sure
     /// of. It names the members in use; every member when none is, or when the <c>new</c> passes
-    /// more values by position than those, so that no value is left without a member.
+    /// more values by position than those. It says so when the values outnumber the members too.
     /// </summary>
     private string Initializer()
     {
@@ -104,7 +100,11 @@ internal sealed class ConstructionAdvice(ConstructionSelection construction, Pro
         var members = used.Count > 0 && holdsEveryValue ? used : type.Members.ToList();
         var assignments = string.Join(", ", members.Select(member => $"{member.Name} = ..."));
 
-        return $"'new {type.SimpleName} {{ {assignments} }}'";
+        var initializer = $"'new {type.SimpleName} {{ {assignments} }}'";
+
+        return construction.IsNamed || construction.Arguments.Count <= members.Count
+            ? initializer
+            : $"{initializer}, leaving out the values no member takes";
     }
 
     /// <summary>

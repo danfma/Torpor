@@ -210,6 +210,16 @@ public sealed class TextQueryDtoSelectionTests
         "write 'new Partly { Priority = ..., Note = ... }'"
     )]
     [Arguments("new Partly(o.Priority)", "Partly", "write 'new Partly { Priority = ... }'")]
+    [Arguments(
+        "new Counted(o.Priority, o.Notes)",
+        "Counted",
+        "write 'new Counted { Priority = ... }', leaving out the values no member takes"
+    )]
+    [Arguments(
+        "new Both(o.Priority, o.Notes, o.Quantity)",
+        "Both",
+        "write 'new Both { Priority = ..., Note = ... }', leaving out the values no member takes"
+    )]
     public async Task ARefusedFormOfNewNamesTheFormThatWorks(
         string select,
         string row,
