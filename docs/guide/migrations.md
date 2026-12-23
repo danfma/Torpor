@@ -25,8 +25,8 @@ Write the tables to match the mappings. The defaults:
   [element collection](mapping.md#element-collections-values-in-a-child-table) has no primary key.
 
 The sample's schema shows most of them; here are its `orders` and `order_lines` tables and their
-index (the script also creates `customers` and `order_notes`, adds `customer_id` to an older
-`orders` table, and adds the enum check constraint of `Order.Status`):
+index (the sample's hand-written script also creates `customers` and `order_notes`, adds
+`customer_id` to an older `orders` table, and adds the enum check constraint of `Order.Status`):
 
 ```sql
 -- samples/Ordering/Ordering.Persistence/Schema/orders.postgresql.sql
@@ -78,7 +78,7 @@ if (args is ["schema"])
 ```
 
 - It says only what the mappings say: `text` and `numeric` without a limit, no unique constraint,
-  default or query index. Add those to your copy.
+  default or query index. [Add those in your migrations](#what-to-add-by-hand).
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
 - What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
@@ -88,19 +88,115 @@ if (args is ["schema"])
   nullable, and the table holds the foreign keys and indexes of every type. A reference to a subtype
   is a foreign key to that table, so the database does not check the type of the row. An entity that
   shares the table without mapping the discriminator is refused, because it could not insert a row.
+  So is a required column that another entity maps and that is the key of a collection of a subtype:
+  the other rows are inserted without it. Make that member nullable; a database default
+  does not lift the refusal.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
   like a built-in type (`date`, `circle`, `money`, and `serial`, which would become an integer column), or a type or table whose name starts with `pg_`.
   Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_`, or is
   `information_schema`, is refused too.
 - Two entities that share a table and do not map the same columns still get one table. A required
   column that only one of them maps is `NOT NULL`, so an insert through the other fails with `23502`
-  until you give the column a default. Validation does not report it.
+  until you give the column a default. Validation does not report it
+  ([two errors to expect](#two-errors-to-expect)).
 - It creates the native enum types that the mappings register, and no other type. One column of an
   extension type or a domain refuses the whole script. Generate it from a factory without that
   mapping and the mappings that reference it, and write their tables by hand.
 - With a schema per tenant the names are unqualified: set `search_path` before running it.
+- A mapping that names a schema, `public` included, adds `CREATE SCHEMA IF NOT EXISTS`, such as
+  `CREATE SCHEMA IF NOT EXISTS "public"`. PostgreSQL asks for the `CREATE` privilege on the database
+  for it, even when the schema exists, and otherwise fails with `42501`. Without that privilege,
+  remove the line from the copy you run, if the schema exists, or have it granted:
+  `GRANT CREATE ON DATABASE shop TO app_owner`.
 - A table mapped without a schema and one of the same name mapped in `public` are taken as two
   tables, though a default `search_path` makes them one. Name the schema the same way everywhere.
+
+### Keep the script in a test
+
+Commit the script as `schema.sql` and compare it with a new one in a test. A mapping change then
+shows in review as a diff of that file, and a person writes the migration next to it.
+
+```csharp
+// tests/Torpor.Samples.Tests/Schema/OrderingSchemaSnapshotTests.cs
+// Writing the script opens no connection, so this data source never connects.
+await using var dataSource = NpgsqlDataSource.Create("Host=localhost");
+
+var factory = SessionFactory.Create(
+    NpgsqlProvider.Create(dataSource),
+    OrderingMappings.AddTo
+);
+
+var script = factory.GenerateSchemaCreationScript().ToString();
+var received = Path.Combine(AppContext.BaseDirectory, "schema.received.sql");
+
+await File.WriteAllTextAsync(received, script);
+
+var committed = await File.ReadAllTextAsync(
+    Path.Combine(AppContext.BaseDirectory, "schema.sql")
+);
+
+await Assert
+    .That(script)
+    .IsEqualTo(committed)
+    .Because(
+        $"the new script is in {received}: copy it over samples/Ordering/Ordering.Persistence/Schema/schema.sql"
+    );
+```
+
+The test project copies the committed file next to the test binary:
+
+```xml
+<!-- tests/Torpor.Samples.Tests/Torpor.Samples.Tests.csproj -->
+<None
+  Include="..\..\samples\Ordering\Ordering.Persistence\Schema\schema.sql"
+  Link="schema.sql"
+  CopyToOutputDirectory="PreserveNewest"
+/>
+```
+
+- The script always has line feeds. If Git converts line endings on a machine, keep this file as it
+  is with a line in `.gitattributes`, such as `schema.sql text eol=lf` (with the file's path).
+- For the first version, run the test with an empty `schema.sql`, then copy the received file over
+  it.
+- `schema.sql` is what the mappings say. Do not edit it: your own changes go in the migrations.
+
+### What to add by hand
+
+| The script writes | You add, if you want it |
+|---|---|
+| `text` and `numeric` without a limit | Lengths, precision and scale |
+| No unique constraints, defaults or checks (other than for enums) | All of them. Torpor needs no default, except in [a shared table](#two-errors-to-expect); a migration may ([step 2](#using-a-migration-tool)) |
+| Indexes for collection keys only | Query indexes, and GIN indexes on `jsonb` |
+| A column for a key mapped as a plain field, such as `parent_id` of a tree | Its foreign key |
+| A column for a tenant mapped as a plain field | The tenant in keys, and row-level security policies |
+
+Put these in your migrations. With Flyway or DbUp, edit the copy of the script before its first
+run, or add a later migration. With Atlas, see [its recipe](#atlas).
+
+The same holds for a table you write by hand, such as one with a column of an extension type. With
+Atlas it goes in `desired/2_by_hand.sql`, not only in a migration: the desired state is all Atlas
+compares your migrations with, so it drafts a `DROP TABLE` for a table that is missing there.
+
+### Two errors to expect
+
+**`23502`, a null value in a `NOT NULL` column.** Two entities share one table, and only one of
+them maps a column that is not nullable. The script writes it `NOT NULL`, because the entity that
+maps it expects that. An insert through the other entity leaves the column out and fails. Give the
+column a default in your migration:
+
+```sql
+ALTER TABLE "documents" ALTER COLUMN "total" SET DEFAULT 0;
+```
+
+Do not drop the `NOT NULL` instead: [schema validation](#schema-validation) then reports the column
+for the entity that maps it. With Atlas, put this default in `desired/2_by_hand.sql`, or its next
+migration removes it.
+
+**`23503`, a foreign key violation.** No foreign key has `ON DELETE`, so deleting a row that another
+row still references fails. In the sample, that is deleting a customer that still has orders. Delete
+those rows, or clear their reference, in the same session before the delete. You can instead add
+`ON DELETE` in your migration (with Atlas, in `desired/`, like the default above), but the session
+does not see what the database then changes or removes.
 
 ## Enum types and check constraints
 
@@ -160,18 +256,134 @@ foreach (var type in ddl.OfType<CreateEnumTypeDdl>())
 
 ## Using a migration tool
 
-Any tool that runs SQL (Flyway, DbUp, Liquibase, sqitch, a hand-written runner) works:
+The create script is the first migration. After that, each mapping change needs a migration of its
+own:
 
-1. Write each table, column and index in a migration, as above.
-2. Generate the enum DDL with `EnumDdlScript.For` from a small program or a test that references
-   the mapping assembly; no database is needed. Copy the text into a migration, or have the program
-   write the file.
-3. When an enum gains a member, write the `ALTER TYPE` or the constraint swap by hand; regenerate
-   the DDL to see the new list.
-4. Run the migrations before the application starts. Keep `ValidateMappingsOnStart` on: it checks
-   the mappings against the entities, not against the database; [schema validation](#schema-validation)
-   checks the database, and must run after the migrations have finished.
+1. The test above fails, and the diff of `schema.sql` shows what changed.
+2. Write the `ALTER` statements in a new migration. The script never changes an existing table. When
+   an enum gains a member, this is `ALTER TYPE ... ADD VALUE` for a native enum, and `DROP
+   CONSTRAINT` then `ADD CONSTRAINT` for a text or integer column. A new `NOT NULL` column needs a
+   default, or PostgreSQL refuses it on a table that has rows (`23502`). Without a default that
+   fits, add the column as nullable, fill it, then `SET NOT NULL`.
+3. Run the migrations before the application starts, then check the database with
+   [schema validation](#schema-validation).
 
+The recipes below start from `schema.sql` in the current folder and an empty PostgreSQL database
+`shop` on `localhost:5432`, user and password `shop`. Unlike the other snippets of this guide, they
+are not part of the build. Each was run once on 2026-12-23 against PostgreSQL 18.7, with the
+versions it names. Tools change: see their documentation for current options. Keep real passwords
+out of commands and files.
+
+### Flyway
+
+Run with [Flyway](https://documentation.red-gate.com/flyway) Community 13.15.0, installed as the
+`flyway` command.
+
+```sh
+mkdir -p db/migration
+cp schema.sql db/migration/V1__create_schema.sql
+flyway -url=jdbc:postgresql://localhost:5432/shop -user=shop -password=shop \
+  -locations=filesystem:db/migration migrate
+```
+
+A later change is the next file, `V2__<description>.sql`:
+
+```sh
+echo 'CREATE UNIQUE INDEX "orders_number_key" ON "orders" ("number");' \
+  > db/migration/V2__unique_order_number.sql
+flyway -url=jdbc:postgresql://localhost:5432/shop -user=shop -password=shop \
+  -locations=filesystem:db/migration migrate
+```
+
+### DbUp
+
+Run with [DbUp](https://dbup.readthedocs.io) (`dbup-postgresql` 7.0.1) and the .NET SDK 11. DbUp is
+a library, so the migrations are a small console application of yours:
+
+```sh
+dotnet new console -n Migrations
+cd Migrations
+dotnet add package dbup-postgresql --version 7.0.1
+mkdir Scripts
+cp ../schema.sql Scripts/0001_create_schema.sql
+```
+
+Its `Program.cs`:
+
+```csharp
+using System;
+using DbUp;
+
+var result = DeployChanges
+    .To.PostgresqlDatabase(args[0])
+    .WithScriptsFromFileSystem("Scripts")
+    .WithTransactionPerScript()
+    .LogToConsole()
+    .Build()
+    .PerformUpgrade();
+
+return result.Successful ? 0 : 1;
+```
+
+Run it from the `Migrations` folder:
+
+```sh
+dotnet run -- "Host=localhost;Port=5432;Database=shop;Username=shop;Password=shop"
+```
+
+A later change is the next file, `Scripts/0002_<description>.sql`, and the same command. DbUp reads
+`$name$` in a script as a variable: in what you add, write `$$` rather than a tagged dollar quote
+such as `$body$`, which DbUp refuses.
+
+### Atlas
+
+Run with [Atlas](https://atlasgo.io) 1.4.8, the official binary without a login, and Docker, which
+Atlas uses for a temporary database.
+
+Atlas compares the schema you want with the one your migrations give, and writes the difference.
+The schema you want is a folder of SQL files, read in name order: the script, then what you add by
+hand.
+
+```sh
+mkdir desired
+cp schema.sql desired/1_mappings.sql
+atlas migrate diff create_schema --dir "file://migrations" --to "file://desired" \
+  --dev-url "docker://postgres/18/dev?search_path=public"
+atlas migrate apply --dir "file://migrations" \
+  --url "postgres://shop:shop@localhost:5432/shop?search_path=public&sslmode=disable"
+```
+
+What you add by hand goes in a second file, so a new script does not lose it:
+
+```sh
+echo 'CREATE UNIQUE INDEX "orders_number_key" ON "orders" ("number");' >> desired/2_by_hand.sql
+atlas migrate diff unique_order_number --dir "file://migrations" --to "file://desired" \
+  --dev-url "docker://postgres/18/dev?search_path=public"
+atlas migrate apply --dir "file://migrations" \
+  --url "postgres://shop:shop@localhost:5432/shop?search_path=public&sslmode=disable"
+```
+
+After a mapping change, copy the new `schema.sql` over `desired/1_mappings.sql` and run the same two
+commands with a new name. Read the migration before you apply it, and check a new `NOT NULL` column,
+as step 2 above says: a default you want to keep also goes in `desired/2_by_hand.sql`, or a later
+migration removes it. Atlas compares two schemas, so it cannot know that a column was renamed: it
+writes a drop and an add, which loses the data. For a rename, replace those two in the new migration
+file with one statement, such as this one for a column `notes` that the mappings now call `remarks`:
+
+```sql
+ALTER TABLE "orders" RENAME COLUMN "notes" TO "remarks";
+```
+
+After any edit of a migration file, record it, or Atlas refuses the folder, then apply:
+
+```sh
+atlas migrate hash --dir "file://migrations"
+atlas migrate apply --dir "file://migrations" \
+  --url "postgres://shop:shop@localhost:5432/shop?search_path=public&sslmode=disable"
+```
+
+`search_path=public` limits Atlas to the `public` schema. If your mappings name schemas, leave
+`search_path` out of both URLs.
 
 ## Schema validation
 
@@ -248,7 +460,9 @@ builder.Services.AddTorpor(
   tenant column, and the key column a key-owning collection adds to its child's table (by type).
   When the collection's members are a subtype of a hierarchy, only the rows of that subtype write
   the column, so it has to be nullable or have a default. This is deliberately so even if every
-  concrete type of the hierarchy is under that subtype;
+  concrete type of the hierarchy is under that subtype. It holds too when another entity of the
+  table maps the column, so an application with `ValidateSchemaOnStart` fails to start on
+  such a database;
 - every element collection's table: its key, tenant and element columns, the key and tenant ones
   `NOT NULL`;
 - ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present, on
