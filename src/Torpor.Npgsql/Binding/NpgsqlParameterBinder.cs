@@ -159,7 +159,8 @@ public sealed class NpgsqlParameterBinder : IParameterBinder, IColumnArrayBinder
     }
 
     /// <summary>
-    /// Appends a NULL <see cref="NpgsqlParameter{T}"/> of <see cref="string"/> whose
+    /// Appends a NULL <see cref="NpgsqlParameter{T}"/> of <see cref="string"/>, or of a
+    /// <see cref="string"/> array when <paramref name="databaseType"/> ends in <c>[]</c>, whose
     /// <see cref="NpgsqlParameter.DataTypeName"/> is <paramref name="databaseType"/>.
     /// </summary>
     /// <param name="parameters">The parameters of an <see cref="NpgsqlCommand"/> or an <see cref="NpgsqlBatchCommand"/>.</param>

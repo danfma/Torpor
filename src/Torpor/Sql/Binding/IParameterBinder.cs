@@ -1,3 +1,4 @@
+using System;
 using System.Data.Common;
 
 namespace Torpor.Sql.Binding;
@@ -88,7 +89,9 @@ public interface IParameterBinder
     /// <remarks>
     /// The name is that of the element, as in <see cref="AddWithDatabaseType"/>; the binder says what
     /// its array type is. A NULL array is bound through <see cref="AddNullWithDatabaseType"/>, whose
-    /// name is then the element's followed by <c>[]</c>.
+    /// name is then the element's followed by <c>[]</c>. The binder owns <paramref name="values"/>
+    /// afterwards: the caller does not change it. A binder for a database without array types throws
+    /// <see cref="NotSupportedException"/>.
     /// </remarks>
     /// <param name="parameters">
     /// The parameters of the command receiving it, in placeholder order.

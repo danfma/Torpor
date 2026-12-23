@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Npgsql;
+using Npgsql.NameTranslation;
 using Torpor.Conversion;
 using Torpor.Npgsql.Binding;
 using Torpor.Npgsql.Scenarios.Database;
@@ -105,14 +106,26 @@ public abstract class NativeEnumBindingScenarios(ScenarioDatabase database)
     public Task AnArrayOfAMixedCaseNativeEnumBindsByItsExactName() =>
         BindsAsAnArrayOf<OrderStatus>("OrderStatus", "Draft");
 
-    private async Task BindsAsAnArrayOf<TEnum>(string type, string first)
+    [Test]
+    public Task AnArrayOfANativeEnumBindsWhenTheDataSourceMapsTheEnumToo() =>
+        BindsAsAnArrayOf<Mood>("mood", "Happy", (builder, name) =>
+            builder.MapEnum<Mood>(name, new NpgsqlNullNameTranslator())
+        );
+
+    private async Task BindsAsAnArrayOf<TEnum>(
+        string type,
+        string first,
+        Action<NpgsqlSlimDataSourceBuilder, string>? map = null
+    )
         where TEnum : struct, Enum
     {
         await using var schema = await TypeSchema.CreateAsync(database);
 
-        await using var source = new NpgsqlSlimDataSourceBuilder(database.ConnectionString)
-            .EnableArrays()
-            .Build();
+        var builder = new NpgsqlSlimDataSourceBuilder(database.ConnectionString);
+        builder.EnableArrays();
+        map?.Invoke(builder, $"{schema.Name}.{type}");
+
+        await using var source = builder.Build();
 
         var factory = SessionFactory.Create(NpgsqlProvider.Create(source), catalog =>
             catalog.AddNativeEnumConversion<TEnum, LabelConverter<TEnum>>(

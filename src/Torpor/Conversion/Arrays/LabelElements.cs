@@ -21,5 +21,5 @@ internal sealed class LabelElements<TEnum, TConverter>(string databaseType) : El
     }
 
     public override void BindNull(ParameterSink sink) =>
-        sink.AddNullWithDatabaseType($"{databaseType}[]");
+        sink.AddNullWithDatabaseType(DatabaseArrayType.Of(databaseType));
 }

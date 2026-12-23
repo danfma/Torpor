@@ -523,11 +523,12 @@ var bound = await session
     .UniqueResultAsync<long>(cancellationToken);
 ```
 
-A hole of an array or a `List<T>` is one parameter, bound as a PostgreSQL array, so write
-`= ANY({ids})`. It works for the driver's types (`Guid[]`) and for a type with a registered
-conversion (`OrderId[]`, or an enum stored as text or as a number), converted element by element. A
-NULL element stays NULL, and a null collection binds NULL. The data source needs `EnableArrays()`
-([getting started](getting-started.md#the-data-source)).
+A hole of an array or a `List<T>` is one parameter, bound as a PostgreSQL array, so write `=
+ANY({ids})`. It works for the driver's types (`Guid[]`) and for a type with a registered conversion
+(`OrderId[]`, or an enum, stored as text, as a number or as a [native database
+enum](mapping.md#enums), which binds typed as the database's enum array), converted element by
+element. A NULL element stays NULL, and a null collection binds NULL. The data source needs
+`EnableArrays()` ([getting started](getting-started.md#the-data-source)).
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/NativeSql/NativeSqlTypedArrayScenarios.cs
