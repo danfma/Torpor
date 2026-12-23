@@ -276,4 +276,15 @@ public sealed class TextQuerySelectionTests
             .That(finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
             .Contains(message);
     }
+
+    [Test]
+    public async Task ANewMayNameItsClassFromTheGlobalNamespace()
+    {
+        var reported = TextQueryLocations.Reported(
+            "[Query(\"from o in Orders select new global::Shop.Page(o.Priority)\")] public partial ValueTask<IList<Page>> Find();",
+            "#nullable enable\nnamespace Shop;\npublic sealed record Page(int Priority);"
+        );
+
+        await Assert.That(reported).IsEmpty();
+    }
 }
