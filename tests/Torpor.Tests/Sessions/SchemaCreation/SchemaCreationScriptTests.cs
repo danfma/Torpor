@@ -123,6 +123,64 @@ public sealed class SchemaCreationScriptTests
     }
 
     [Test]
+    public async Task AMappingThatNamesPublicOnlyCreatesNoSchemaAndKeepsThePrefix()
+    {
+        Declare<Kite>("kites", [Column<Guid>("id")], schema: "public");
+
+        await Assert
+            .That(Statements(Register<Kite>))
+            .IsEquivalentTo(
+                [
+                    """
+                    CREATE TABLE "public"."kites" (
+                        "id" uuid NOT NULL,
+                        CONSTRAINT "kites_pkey" PRIMARY KEY ("id")
+                    )
+                    """.ReplaceLineEndings("\n"),
+                ],
+                CollectionOrdering.Matching
+            );
+    }
+
+    [Test]
+    public async Task EveryNamedSchemaButPublicIsCreated()
+    {
+        Declare<Drum>("drums", [Column<Guid>("id")], schema: "public");
+        Declare<Flute>("flutes", [Column<Guid>("id")], schema: "band");
+
+        // Quoted identifiers keep their case, so this is another schema than public.
+        Declare<Harp>("harps", [Column<Guid>("id")], schema: "Public");
+
+        var created = Script(Register<Drum>, Register<Flute>, Register<Harp>)
+            .Statements.OfType<CreateSchemaDdl>()
+            .Select(statement => statement.Schema);
+
+        await Assert.That(created).IsEquivalentTo(["Public", "band"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task AMappingThatNamesNoSchemaCreatesNone()
+    {
+        Declare<Oboe>("oboes", [Column<Guid>("id")]);
+
+        await Assert.That(Script(Register<Oboe>).Statements.OfType<CreateSchemaDdl>()).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnEnumTypeInPublicCreatesNoSchema()
+    {
+        Declare<Bell>("bells", [Column<Guid>("id"), Column<string>("tone", type: "public.tone")]);
+
+        var statements = Statements(Register<Bell>, catalog =>
+            catalog.AddEnumColumn(NativeEnumColumn.Of(null, "bells", "tone", "public.tone", "low"))
+        );
+
+        await Assert
+            .That(statements[0])
+            .IsEqualTo("CREATE TYPE \"public\".\"tone\" AS ENUM ('low')");
+    }
+
+    [Test]
     public async Task EveryStatementEndsWithASemicolonAndALineFeed()
     {
         Declare<Pen>("pens", [Column<Guid>("id")], schema: "desk");
@@ -338,6 +396,18 @@ public sealed class SchemaCreationScriptTests
     private sealed class Stamp;
 
     private sealed class Pen;
+
+    private sealed class Kite;
+
+    private sealed class Drum;
+
+    private sealed class Flute;
+
+    private sealed class Harp;
+
+    private sealed class Oboe;
+
+    private sealed class Bell;
 
     private sealed class Zebra;
 
