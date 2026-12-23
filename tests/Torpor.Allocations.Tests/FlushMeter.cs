@@ -6,7 +6,8 @@ namespace Torpor.Allocations.Tests;
 /// <summary>
 /// What adding and flushing N entities allocates on the calling thread, through the session's public
 /// seams only (<c>Add</c>, <c>Flush</c>) over the scripted driver: the numbers the tests pin. Bytes
-/// are exact and the same on any machine, once warm-up flushes have paid the one-time costs.
+/// are exact and the same on any machine, once warm-up flushes have paid the one-time costs. The
+/// query pins measure their steps with it too.
 /// </summary>
 internal static class FlushMeter
 {

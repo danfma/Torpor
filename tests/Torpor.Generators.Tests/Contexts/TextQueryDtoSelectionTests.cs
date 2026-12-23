@@ -66,6 +66,24 @@ public sealed class TextQueryDtoSelectionTests
             public required string? Note { get; init; }
         }
 
+        public sealed class Defaulted
+        {
+            public Defaulted(int priority = 0) => Priority = priority;
+
+            public int Priority { get; }
+
+            public required string? Note { get; init; }
+        }
+
+        public sealed class DefaultedRequired
+        {
+            public DefaultedRequired(int priority = 0) => Priority = priority;
+
+            public required int Priority { get; init; }
+
+            public required string? Note { get; init; }
+        }
+
         public sealed class Pair
         {
             public Pair(int priority, long quantity) => Priority = priority;
@@ -134,6 +152,12 @@ public sealed class TextQueryDtoSelectionTests
     [Arguments("new Mixed { Priority = o.Priority, Note = o.Notes }", "Mixed", CannotFillNote)]
     [Arguments("new Mixed { Note = o.Notes }", "Mixed", CannotFillNote)]
     [Arguments("new Required(o.Priority)", "Required", SetBoth)]
+    [Arguments("new Defaulted(o.Priority)", "Defaulted", CannotFillNote)]
+    [Arguments(
+        "new DefaultedRequired(o.Priority)",
+        "DefaultedRequired",
+        "write 'new DefaultedRequired { Priority = ..., Note = ... }'"
+    )]
     [Arguments(
         "new Ranked { Priority = o.Priority }",
         "Ranked",
@@ -170,6 +194,10 @@ public sealed class TextQueryDtoSelectionTests
     [Arguments("new Optional { Priority = o.Priority, Note = o.Notes }", "Optional")]
     [Arguments("new Required { Priority = o.Priority, Note = o.Notes }", "Required")]
     [Arguments("new Both { Note = o.Notes, Priority = o.Priority }", "Both")]
+    [Arguments(
+        "new DefaultedRequired { Priority = o.Priority, Note = o.Notes }",
+        "DefaultedRequired"
+    )]
     [Arguments("new Ranked(o.Priority)", "Ranked")]
     [Arguments("new Pair(o.Priority, o.Quantity)", "Pair")]
     public async Task TheRecommendedFormOfNewCompiles(string select, string row)
@@ -200,11 +228,13 @@ public sealed class TextQueryDtoSelectionTests
     {
         var (run, _) = ContextHarness.Run(Sources("new Empty(o.Priority)", "Empty"));
 
-        var messages = run.Diagnostics.Select(finding =>
-            finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture)
-        );
+        var finding = run.Diagnostics.Single();
 
-        await Assert.That(string.Join("\n", messages)).DoesNotContain("{  }");
+        await Assert.That(finding.Id).IsEqualTo("TORP0292");
+
+        await Assert
+            .That(finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
+            .Contains("it has no member a column can fill");
     }
 
     [Test]

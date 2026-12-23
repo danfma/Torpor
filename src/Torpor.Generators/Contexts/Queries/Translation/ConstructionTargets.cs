@@ -57,7 +57,8 @@ internal sealed class ConstructionTargets(
     }
 
     /// <summary>
-    /// The initializer to write instead, with what it must set, or else what it may.
+    /// Why a constructor without parameters takes nothing, and the initializer to write when the
+    /// class has a member to set.
     /// </summary>
     private string TakesNoArgument()
     {
@@ -68,10 +69,23 @@ internal sealed class ConstructionTargets(
             : $"{constructor}, so write {Initializer()}";
     }
 
+    /// <summary>
+    /// The initializer to write instead, with the members in use that it can set, or else every
+    /// member.
+    /// </summary>
     private string Initializer()
     {
-        var needed = type.Members.Where(member => member.IsNeeded).ToList();
-        var members = needed.Count > 0 ? needed : type.Members.ToList();
+        var used = type
+            .Members.Where(member =>
+                IsInUse(member)
+                && (
+                    member.Role.InitializedProperty is not null
+                    || member.Role.AssignedProperty is not null
+                )
+            )
+            .ToList();
+
+        var members = used.Count > 0 ? used : type.Members.ToList();
         var assignments = string.Join(", ", members.Select(member => $"{member.Name} = ..."));
 
         return $"'new {type.SimpleName} {{ {assignments} }}'";
@@ -144,9 +158,7 @@ internal sealed class ConstructionTargets(
     private string? OutsideTheConstructor()
     {
         var unfilled = type
-            .Members.Where(member =>
-                !member.Role.IsParameter && (member.IsNeeded || IsInitialized(member.Name))
-            )
+            .Members.Where(member => !member.Role.IsParameter && IsInUse(member))
             .Select(member => member.Name)
             .ToList();
 
@@ -158,7 +170,7 @@ internal sealed class ConstructionTargets(
         }
 
         var isInitializable = parameters
-            .Where(member => member.IsNeeded || IsInitialized(member.Name))
+            .Where(IsInUse)
             .All(member => member.Role.InitializedProperty is not null);
 
         return isInitializable
@@ -166,9 +178,27 @@ internal sealed class ConstructionTargets(
             : $"'select new' cannot fill {string.Join(", ", unfilled)} besides the constructor, so write criteria with a projection list, or [Sql]";
     }
 
-    /// <summary>Whether an initializer sets the member.</summary>
-    private bool IsInitialized(string name) =>
-        construction.Arguments.Any(argument => argument.Member?.Text == name);
+    /// <summary>
+    /// Whether the member is needed, or the construction as written gives it a value: by its name,
+    /// or by its position among the parameters.
+    /// </summary>
+    private bool IsInUse(ProjectedMember member)
+    {
+        if (member.IsNeeded)
+        {
+            return true;
+        }
+
+        if (construction.IsNamed)
+        {
+            return construction.Arguments.Any(argument => argument.Member!.Text == member.Name);
+        }
+
+        // Parameters come first in the members, in their own order.
+        return member.Role.IsParameter
+            && type.Members.TakeWhile(other => other != member).Count()
+                < construction.Arguments.Count;
+    }
 
     private string ReasonAgainst(string name, bool isRepeated)
     {
