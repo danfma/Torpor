@@ -97,11 +97,15 @@ public sealed class TenantCriteriaTests
             },
         };
         using var session = Factory(driver, binder).OpenSession(TenantIdentifier.From(Tenant));
+
         var name = Column<TenantWidget, string>.Generated(
             TenantWidgetPersistence.Shape,
             2,
-            static (value, sink) => sink.Add(value)
+            "C2",
+            static (value, sink) => sink.Add(value),
+            static (reader, ordinal) => reader.GetString(ordinal)
         );
+
         var query = session
             .Query<TenantWidget>()
             .Where(Restrictions.Or(name.Eq("a"), name.Eq("b")))
@@ -141,11 +145,15 @@ public sealed class TenantCriteriaTests
         var binder = new RecordingBinder();
         var driver = new ScriptedDriver { ReaderFor = Read };
         using var session = Factory(driver, binder).OpenSession(TenantIdentifier.From(Tenant));
+
         var name = Column<TenantWidget, string>.Generated(
             TenantWidgetPersistence.Shape,
             2,
-            static (value, sink) => sink.Add(value)
+            "C2",
+            static (value, sink) => sink.Add(value),
+            static (reader, ordinal) => reader.GetString(ordinal)
         );
+
         var query = session
             .Query<TenantWidget>()
             .Where(Restrictions.Or(name.Eq("a"), name.Eq("b")))
