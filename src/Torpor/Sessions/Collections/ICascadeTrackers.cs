@@ -59,7 +59,7 @@ internal interface ICascadeTrackers
         CascadeCollections((ICollectionVisitor)pass);
 
     /// <summary>Gets the join writes of the flush (ADR-0035), creating them on first use.</summary>
-    JoinWriteSource Joins { get; }
+    IJoinWriteRecorder Joins { get; }
 
     /// <summary>Clears the staged writes of element collections and of join rows before a cascade round (ADR-0036, ADR-0035).</summary>
     void ResetElementWrites();

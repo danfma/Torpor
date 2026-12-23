@@ -46,6 +46,43 @@ public abstract partial class ManyToManyScenarios
         await Assert.That(loaded.Version).IsEqualTo(1);
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ACascadeDoesNotSaveALinkedTargetAgainAfterItsEviction(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var (playlist, linked) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+
+        await ExecuteAsync(
+            $"""
+            INSERT INTO m2m_playlists VALUES ('{playlist}', 1);
+            INSERT INTO m2m_tags VALUES ('{linked}', 'kept', 0);
+            INSERT INTO m2m_playlist_tags VALUES ('{playlist}', '{linked}');
+            """
+        );
+
+        await using var source = OpenSource();
+        await using var session = CreateWriteFactory(source.DataSource).OpenSession();
+
+        var loaded = (await session.Get<M2mPlaylist, Guid>(api, playlist))!;
+
+        await session.Initialize(api, loaded.Tags);
+        session.Evict(loaded.Tags[0]);
+        loaded.Tags.Add(new M2mTag(Guid.CreateVersion7(), "new"));
+
+        await session.Flush(api);
+
+        await Assert
+            .That(
+                await ScalarAsync(
+                    $"SELECT count(*) FROM m2m_playlist_tags WHERE playlist_id = '{playlist}'"
+                )
+            )
+            .IsEqualTo("2");
+    }
+
     // A batch load would take the other owner too, whose evicted link it could hide.
     [Test]
     [Arguments(SessionApi.Sync)]

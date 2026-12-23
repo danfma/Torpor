@@ -13,7 +13,7 @@ namespace Torpor.Sessions.Joins;
 /// per write kind, so no entry of a tracker carries them. One instance per session, created by the
 /// first flush that changes an owning many-to-many collection.
 /// </summary>
-internal sealed class JoinWriteSource : WriteSource
+internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
 {
     private readonly List<JoinWrite> _ownerDeletes = [];
     private readonly List<JoinWrite> _pairDeletes = [];

@@ -107,6 +107,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
             items[index] = value;
             SettleDeparture(items, replaced);
+            Arrived(value);
             _modified = true;
         }
     }
@@ -139,6 +140,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
             _loader.ThrowIfReadOnly(_owner);
             items.Add(item);
             _modified = true;
+            Arrived(item);
 
             return;
         }
@@ -152,9 +154,10 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
         (_queued ??= new QueuedItems()).AddEntry(item, withRow, postBaseline: true);
         _modified = true;
+        Arrived(item);
 
         // An owning many-to-many drops the link of a new target that is evicted, so it is found too.
-        if (withRow || _loader.WritesJoin)
+        if (FoundByEviction(withRow))
         {
             _loader.TrackQueuedWithRow(this);
         }
@@ -166,6 +169,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
         var items = Writable();
 
         items.Insert(index, item);
+        Arrived(item);
         _modified = true;
     }
 
@@ -205,7 +209,8 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         var items = Writable();
 
-        if (_unwrittenCount == 0)
+        // An owning many-to-many keeps its marks by identifier, so each member leaves by itself.
+        if (_unwrittenCount == 0 && _loader.CreatedJoin is null)
         {
             items.Clear();
             _modified = true;
@@ -274,7 +279,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
     private void UntrackQueuedWithRow()
     {
-        if (_queued is { HasAnyWithRow: true } || _loader.WritesJoin)
+        if (FoundByEviction(_queued is { HasAnyWithRow: true }))
         {
             _loader.UntrackQueuedWithRow(this);
         }
@@ -372,12 +377,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
         if (_loader.Join is { } owning)
         {
-            if (_items is null)
-            {
-                _queued?.MarkBaseline(_loader);
-            }
-
-            owning.Rebaselined(this);
+            RebaselineLinks(owning);
 
             return;
         }
@@ -490,6 +490,11 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <returns><see langword="true"/> if no row held the member: its leaving is no change.</returns>
     private bool SettleDeparture(IList<T> items, T item)
     {
+        if (_loader.CreatedJoin is { } join)
+        {
+            return item is not null && join.Departed(this, item);
+        }
+
         if (!IsUnwritten(item))
         {
             return false;
@@ -755,7 +760,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
                 rebound.DropFromUnwritten(promotedWithRow);
             }
 
-            if (cloned.HasAnyWithRow)
+            if (cloned.HasAnyWithRow || loader.WritesJoin)
             {
                 loader.TrackQueuedWithRow(rebound);
             }

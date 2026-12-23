@@ -8,7 +8,7 @@ using TUnit.Assertions.Enums;
 namespace Torpor.Tests.Sessions.ManyToMany;
 
 /// <summary>Writing the join table of a many-to-many collection (ADR-0035, Slice 3).</summary>
-public sealed class ManyToManyWriteTests
+public sealed partial class ManyToManyWriteTests
 {
     private const string InsertLink =
         """INSERT INTO "article_labels" ("article_id", "label_id") VALUES ($1, $2)""";
@@ -408,112 +408,5 @@ public sealed class ManyToManyWriteTests
         await Assert
             .That(database.Statements)
             .IsEquivalentTo([$"{InsertLink} [1,5]"], CollectionOrdering.Matching);
-    }
-
-    // Each change that undoes what was done while read-only voids it, so the next one is written.
-    [Test]
-    public async Task ALinkPutBackAfterAPromotionCanBeRemovedAgain()
-    {
-        var database = new JoinDatabase((1, 2));
-
-        using var session = database.Open();
-
-        var article = session.Get<Article, int>(1)!;
-        var two = article.Labels[0];
-
-        session.SetReadOnly(article, true);
-        article.Labels.RemoveAt(0);
-        session.SetReadOnly(article, false);
-
-        article.Labels.Add(two);
-        session.Flush();
-        article.Labels.Remove(two);
-        session.Flush();
-
-        await Assert
-            .That(database.Statements)
-            .IsEquivalentTo([$"{DeleteLink} [1,2]"], CollectionOrdering.Matching);
-    }
-
-    [Test]
-    public async Task ALinkDroppedAfterAPromotionCanBeAddedAgain()
-    {
-        var database = new JoinDatabase((1, 2));
-
-        using var session = database.Open();
-
-        var article = session.Get<Article, int>(1)!;
-        var four = session.Get<Label, int>(4)!;
-
-        _ = article.Labels.Count;
-        session.SetReadOnly(article, true);
-        article.Labels.Add(four);
-        session.SetReadOnly(article, false);
-
-        article.Labels.Remove(four);
-        session.Flush();
-        article.Labels.Add(four);
-        session.Flush();
-
-        await Assert
-            .That(database.Statements)
-            .IsEquivalentTo([$"{InsertLink} [1,4]"], CollectionOrdering.Matching);
-    }
-
-    [Test]
-    public async Task AnEvictionAfterAPromotionLeavesAnUnloadedCollectionReadable()
-    {
-        var database = new JoinDatabase((1, 2));
-
-        using var session = database.Open();
-
-        var article = session.Get<Article, int>(1)!;
-        var four = session.Get<Label, int>(4)!;
-
-        session.SetReadOnly(article, true);
-        article.Labels.Add(four);
-        session.SetReadOnly(article, false);
-        session.Evict(four);
-
-        await Assert.That(article.Labels.Count).IsEqualTo(1);
-    }
-
-    [Test]
-    public async Task TheReadOnlyModeCannotChangeWhileItsLinksAreWritten()
-    {
-        var database = new JoinDatabase();
-
-        using var session = database.Open();
-
-        var article = session.Get<Article, int>(1)!;
-
-        article.Labels.Add(new Label(7));
-
-        database.RowsOf = _ =>
-        {
-            session.SetReadOnly(article, true);
-
-            return 1;
-        };
-
-        await Assert
-            .That(() => session.Flush())
-            .Throws<InvalidOperationException>()
-            .WithMessageContaining("read-only mode");
-    }
-
-    [Test]
-    public async Task ANullMemberIsDirtyWithoutThrowing()
-    {
-        var database = new JoinDatabase((1, 2));
-
-        using var session = database.Open();
-
-        var article = session.Get<Article, int>(1)!;
-
-        article.Labels.Add(null!);
-
-        await Assert.That(session.IsDirty()).IsTrue();
-        await Assert.That(() => session.Flush()).Throws<InvalidOperationException>();
     }
 }

@@ -8,17 +8,17 @@ using Torpor.Sql.Binding;
 namespace Torpor.Sessions.Tracking;
 
 /// <summary>
-/// The binder of the <c>INSERT</c> of a key-owning collection's child whose owner key shares columns
-/// with the child (ADR-0026, Decision 4). The child writes a shared column, so the owner's key must
-/// hold the same value in it: otherwise the row would belong to the owner of the same local key in
-/// another tenant. It passes every parameter on; while the child's columns are bound it keeps the
-/// values of the shared ones, and while the owner's key is bound it compares each shared leaf with the
-/// kept value and drops it, so the column is written once.
+/// The binder of a statement that binds a column two keys share: the values of the first key are
+/// kept, and each shared leaf of the second is compared with the kept value and dropped, so the
+/// column is written once and both keys must hold the same value in it. The <c>INSERT</c> of a
+/// key-owning collection's child binds the child's columns first and the owner's key second
+/// (ADR-0026, Decision 4); a statement on a join table binds the owner's key first and the target's
+/// second (ADR-0035).
 /// </summary>
 /// <remarks>
-/// One instance serves one <c>INSERT</c> at a time (<see cref="Start"/> begins it); the tracker makes
-/// one per insert, so the trackers of every other entity carry nothing for it. Values stay typed by
-/// the provider type the generated persistence binds; nothing boxes unless a mismatch is reported.
+/// One instance serves one statement at a time (<see cref="Start"/> begins it). Values stay typed
+/// by the provider type the generated persistence binds; nothing boxes unless a mismatch is
+/// reported.
 /// </remarks>
 internal sealed class SharedOwnerKeyCheck : IParameterBinder
 {
@@ -179,7 +179,8 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
 
     /// <inheritdoc />
     public void AddArray<T>(DbParameterCollection parameters, T[] values)
-        where T : notnull => throw new InvalidOperationException("An INSERT binds no array.");
+        where T : notnull =>
+        throw new InvalidOperationException("A statement with a shared key column binds no array.");
 
     /// <summary>Moves to the next leaf of the owner's key; whether the collection writes it.</summary>
     private bool OwnedLeaf() => _positions[_leaf++] < 0;

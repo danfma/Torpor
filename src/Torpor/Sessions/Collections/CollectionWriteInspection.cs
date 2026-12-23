@@ -187,7 +187,11 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         {
             foreach (var member in members)
             {
-                if (tracker?.StandingOf(member) == EntityStanding.Removed && loader.WritesJoin)
+                // The flush refuses a null member of the side that writes.
+                if (
+                    loader.WritesJoin
+                    && (member is null || tracker?.StandingOf(member) == EntityStanding.Removed)
+                )
                 {
                     HasWrites = true;
 

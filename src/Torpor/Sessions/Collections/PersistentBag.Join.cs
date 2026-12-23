@@ -13,6 +13,35 @@ internal sealed partial class PersistentBag<T>
     /// <summary>Throws what taking these rows would throw, before any bag of a fetch takes its own.</summary>
     internal void EnsureFillable(IList<T> rows) => _loader.CreatedJoin?.EnsureFillable(this, rows);
 
+    // The eviction registry finds a bag that queues a member with a row, and every bag of an owning
+    // many-to-many that queues anything: the link of a new target goes when it is evicted.
+    private bool FoundByEviction(bool withRow) => withRow || _loader.WritesJoin;
+
+    private void Arrived(T? item)
+    {
+        if (item is not null)
+        {
+            _loader.CreatedJoin?.Arrived(this, item);
+        }
+    }
+
+    /// <summary>
+    /// Tells whether a cascade must not take a member for a new one: it was added while its owner
+    /// was read-only, or the join table already links it, though its instance was evicted.
+    /// </summary>
+    internal bool IsNotNew(T member) =>
+        IsUnwritten(member) || _loader.CreatedJoin?.IsLinked(this, member) == true;
+
+    private void RebaselineLinks(OwningJoin<T> join)
+    {
+        if (_items is null)
+        {
+            _queued?.MarkBaseline(_loader);
+        }
+
+        join.Rebaselined(this);
+    }
+
     // Every queued link was written, so only what was added while read-only stays queued.
     private void KeepUnlinkedQueued(OwningJoin<T> join)
     {
@@ -23,6 +52,10 @@ internal sealed partial class PersistentBag<T>
         if (_queued is { Count: 0 })
         {
             _queued = null;
+        }
+        else if (_queued is not null)
+        {
+            _loader.TrackQueuedWithRow(this);
         }
 
         join.Accepted(this);
@@ -44,6 +77,8 @@ internal sealed partial class PersistentBag<T>
         {
             return;
         }
+
+        join.Departed(this, member);
 
         if (hadRow && postBaseline)
         {

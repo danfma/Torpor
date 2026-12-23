@@ -538,7 +538,7 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
   and `AssociationLoaders.HasCollections` (`AssociationLoaders.cs:L51`) so `FlushOrder.Place`
   (`FlushOrder.cs:L85`) registers element-only owners and `EntityTracker.Evict`/`Clear` detach
   their `PersistentElementBag<TElement>` instances (`_detached = true`). Delete acceptance on
-  `EntryState.Deleting` also runs `ElementBagDetacher.Instance` so re-adding a previously deleted
+  `EntryState.Deleting` also runs `DeletedBagDetacher.Instance` so re-adding a previously deleted
   owner re-wraps its list with `StoredRowsState.Empty` and `Modified = true`.
 - An initialized detached bag remains readable in memory as an ordinary list; an uninitialized
   detached bag throws `LazyInitializationException` on read or mutation.
@@ -663,7 +663,7 @@ Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch.
   `Fetch`, `Get` and `Initialize` take, and `ElementCollectionEdge` (plus typed read/bind
   descriptors).
 - `Torpor.Sessions.Collections`: `PersistentElementBag<TElement>`,
-  `ElementCollectionLoader<TElement>`, `StoredRowsState`, `ElementBagDetacher`,
+  `ElementCollectionLoader<TElement>`, `StoredRowsState`, `DeletedBagDetacher`,
   `OwnerVersionChange.IsElementDue`, and internal layer-cycle interfaces
   `IElementCollectionBag`, `IElementList<out TElement>`, `IElementCollectionLoaders`, and
   `IElementWriteRecorder`.
@@ -672,7 +672,7 @@ Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch.
   `IElementCollectionFetchSource`, `IElementCollectionSource`.
 - `Torpor.Sessions.Queries`: `ElementCollectionReader`, `ElementCollectionQuery`.
 - `Torpor.Sessions.Stateless`: `StatelessElementCollectionSource`.
-- `Torpor.Sessions.Tracking`: `ElementCollectionWriteSource`, `IElementWriteHost`.
+- `Torpor.Sessions.Tracking`: `ElementCollectionWriteSource`, `ICollectionWriteHost`.
 - Zero reflection, zero `MakeGenericType`, zero runtime expression trees, and zero boxing for
   value-type elements.
 

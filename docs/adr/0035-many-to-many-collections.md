@@ -1002,6 +1002,13 @@ Where the built code differs from, or completes, the text above:
      own instances, so a loaded owner cannot hold the bag another reader gave the same instance.
      Assigned by hand, it is another owner's bag (refused) or a replacement (above), which needs no
      links to compare with.
+   - The read-only marks (`UnwrittenIds`, `UnlinkedIds`) are voided by the change that undoes them,
+     in the bag, not at flush: an id leaves `UnwrittenIds` with its last occurrence and leaves
+     `UnlinkedIds` when it comes back. A null member is refused by the flush.
+   - `Cascade.Persist` does not take a target the join table already links for a new one, though its
+     instance was evicted.
+   - An accepted delete of an owner detaches its many-to-many bags (`DeletedBagDetacher`, the
+     former `ElementBagDetacher`), so adding the same instance again writes its links.
    - `Session.Delete(owner)` of a many-to-many writes `JoinDeleteByOwner` from the cascade pass's
      `Removed` mode.
 4. **Slice 4 — Schema validation (ADR-0029) and docs:**

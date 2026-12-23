@@ -70,6 +70,9 @@ public sealed class EntityAssociations
     /// <summary>Gets whether the entity owns at least one element collection.</summary>
     internal bool HasElementCollections => _elementCollections.Length > 0;
 
+    /// <summary>Gets whether an entity of the type has rows of its own in a collection or join table.</summary>
+    internal bool HasOwnRows => HasElementCollections || _manyToMany.Length > 0;
+
     /// <summary>
     /// Gets how many collection loaders the entity has: one slot for each one-to-many edge, then one
     /// for each many-to-many edge.

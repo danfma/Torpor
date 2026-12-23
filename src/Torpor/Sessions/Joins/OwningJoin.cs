@@ -48,6 +48,19 @@ internal abstract class OwningJoin<TTarget>
     /// </summary>
     public abstract void Rebaselined(PersistentBag<TTarget> bag);
 
+    /// <summary>
+    /// Records that an occurrence of a member left the bag: once the last one is gone, adding it
+    /// again is a change.
+    /// </summary>
+    /// <returns><see langword="true"/> if no row linked the member: its leaving is no change.</returns>
+    public abstract bool Departed(PersistentBag<TTarget> bag, TTarget member);
+
+    /// <summary>Records that a member came into the bag, so removing it again is a change.</summary>
+    public abstract void Arrived(PersistentBag<TTarget> bag, TTarget member);
+
+    /// <summary>Tells whether the join table is known to link the member.</summary>
+    public abstract bool IsLinked(PersistentBag<TTarget> bag, TTarget member);
+
     /// <summary>Tells whether a member was added while its owner was read-only, so no row links it.</summary>
     public abstract bool IsUnwritten(PersistentBag<TTarget> bag, TTarget member);
 
@@ -59,6 +72,6 @@ internal abstract class OwningJoin<TTarget>
     public abstract void Collect(
         PersistentBag<TTarget> bag,
         in JoinOwner owner,
-        JoinWriteSource writes
+        IJoinWriteRecorder writes
     );
 }

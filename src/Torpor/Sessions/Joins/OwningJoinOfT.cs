@@ -57,7 +57,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
 
         foreach (var row in rows)
         {
-            if (identify(row).Equals(id))
+            if (row is not null && identify(row).Equals(id))
             {
                 return true;
             }
@@ -124,6 +124,43 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         && state.UnwrittenIds is { } unwritten
         && unwritten.Contains(identify(member));
 
+    public override bool Departed(PersistentBag<TTarget> bag, TTarget member)
+    {
+        if (
+            !_states.TryGetValue(bag, out var state)
+            || state.UnwrittenIds is not { Count: > 0 } unwritten
+        )
+        {
+            return false;
+        }
+
+        var id = identify(member);
+
+        if (!unwritten.Contains(id))
+        {
+            return false;
+        }
+
+        if (bag.Members is not { } members || !Holds(members, member))
+        {
+            unwritten.Remove(id);
+        }
+
+        return true;
+    }
+
+    public override void Arrived(PersistentBag<TTarget> bag, TTarget member)
+    {
+        if (_states.TryGetValue(bag, out var state) && state.UnlinkedIds is { Count: > 0 } unlinked)
+        {
+            unlinked.Remove(identify(member));
+        }
+    }
+
+    public override bool IsLinked(PersistentBag<TTarget> bag, TTarget member) =>
+        _states.TryGetValue(bag, out var state)
+        && state.Snapshot?.Contains(identify(member)) == true;
+
     public override bool HasChanges(PersistentBag<TTarget> bag, bool ownerIsAdded)
     {
         var state = StateOf(bag);
@@ -145,7 +182,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
     public override void Collect(
         PersistentBag<TTarget> bag,
         in JoinOwner owner,
-        JoinWriteSource writes
+        IJoinWriteRecorder writes
     )
     {
         var state = StateOf(bag);
@@ -161,11 +198,6 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
                 $"The collection '{bag.Loader.Collection}' of '{owner.OwnerType.FullName}' holds the target with identifier '{repeated}' twice, and a join table links two rows once."
             );
         }
-
-        // A change that undoes one made while the owner was read-only voids its mark, whether or not
-        // this flush succeeds: the row is absent, or present, as before.
-        state.UnwrittenIds?.IntersectWith(current);
-        state.UnlinkedIds?.ExceptWith(current);
 
         var replaced = IsReplaced(bag, state, owner.IsAdded);
         var snapshot = Compared(bag, state, owner.IsAdded);
@@ -263,7 +295,11 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         {
             foreach (var member in members)
             {
-                ids.Add(identify(member));
+                // A null member is refused by the flush that collects it.
+                if (member is not null)
+                {
+                    ids.Add(identify(member));
+                }
             }
         }
 

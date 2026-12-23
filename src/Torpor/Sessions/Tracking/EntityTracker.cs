@@ -1975,12 +1975,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 case EntryState.Deleting:
                     var deleted = _entries.EntityAt(index);
 
-                    if (TPersistence.Associations.HasElementCollections)
+                    if (TPersistence.Associations.HasOwnRows)
                     {
                         TPersistence.CascadeCollections(
                             deleted,
                             new CollectionCascade(
-                                ElementBagDetacher.Instance,
+                                DeletedBagDetacher.Instance,
                                 deleted,
                                 CascadeMode.Loaded,
                                 _loaders
