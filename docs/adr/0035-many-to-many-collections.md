@@ -962,7 +962,7 @@ Where the built code differs from, or completes, the text above:
    - **A replaced list** on a loaded owning side has no links to compare with, so every link of the
      owner is deleted (`JoinDeleteByOwner`, scoped by the owner's key and tenant) and the current
      members are inserted, in the same flush and under the owner guard, as ADR-0036 does for a
-     replaced element collection. The same instance assigned back is not a replacement, another
+     replaced element collection. The same instance assigned back before a flush is not a replacement, another
      owner's list is refused, a replaced inverse list writes nothing, and a read-only owner is
      refused. `null` stands for an empty list. Confirmed by the owner on 2026-12-23.
    - The list of an added entity is now a bag, as a one-to-many's: it can be read and changed.
@@ -1075,4 +1075,5 @@ Open notes of the Slice 3 review:
 - Limit: a lazy list that was never read is not tracked among its owner's lists. If it holds an
   add that was not flushed when another list replaces it, and that list writes the same link,
   assigning the first one back inserts the link again and the database refuses it on the primary
-  key. After the owner is deleted and added again, such a list writes no link.
+  key. After the owner is deleted and added again, such a list writes only
+  the links added to it, not the ones the database held.

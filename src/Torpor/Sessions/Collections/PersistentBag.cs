@@ -742,7 +742,9 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
         );
 
         var fromLoadedReadOnly = _items is not null && _loader.IsReadOnly;
-        var modified = forcePostBaseline || fromLoadedReadOnly || _modified;
+        // A join loader knows no rows of a list it takes over, so a loaded one replaces the links.
+        var takenOverForJoin = _items is not null && loader.WritesJoin;
+        var modified = forcePostBaseline || fromLoadedReadOnly || takenOverForJoin || _modified;
 
         var rebound = new PersistentBag<T>(
             _owner,

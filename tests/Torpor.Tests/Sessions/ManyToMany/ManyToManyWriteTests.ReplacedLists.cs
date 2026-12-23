@@ -172,6 +172,61 @@ public sealed partial class ManyToManyWriteTests
     }
 
     [Test]
+    [Arguments("delete")]
+    [Arguments("evict")]
+    [Arguments("clear")]
+    [Arguments("another session")]
+    public async Task ADetachedListAssignedToASavedOwnerReplacesItsLinks(string forgotten)
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var first = database.Open();
+        using var second = database.Open();
+
+        var article = first.Get<Article, int>(1)!;
+        var original = article.Labels;
+
+        _ = original.Count;
+
+        var session = forgotten == "another session" ? second : first;
+
+        switch (forgotten)
+        {
+            case "delete":
+                first.Delete(article);
+                first.Flush();
+
+                break;
+            case "evict":
+                first.Evict(article);
+
+                break;
+            case "clear":
+                first.Clear();
+
+                break;
+            default:
+                first.Dispose();
+
+                break;
+        }
+
+        article.Replace([]);
+        session.Add(article);
+        session.Flush();
+        database.Statements.Clear();
+        article.Replace(original);
+        session.Flush();
+
+        await Assert
+            .That(database.Statements)
+            .IsEquivalentTo(
+                [$"{DeleteLinks} [1]", $"{InsertLink} [1,2]"],
+                CollectionOrdering.Matching
+            );
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task AListReadBeforeItsOwnerWasForgottenIsWrittenWhenAddedBack(bool cleared)
