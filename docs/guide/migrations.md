@@ -126,7 +126,9 @@ var committed = await File.ReadAllTextAsync(
 await Assert
     .That(script)
     .IsEqualTo(committed)
-    .Because($"the new script is in {received}: copy it over samples/Ordering/Ordering.Persistence/Schema/schema.sql");
+    .Because(
+        $"the new script is in {received}: copy it over samples/Ordering/Ordering.Persistence/Schema/schema.sql"
+    );
 ```
 
 The test project copies the committed file next to the test binary:
