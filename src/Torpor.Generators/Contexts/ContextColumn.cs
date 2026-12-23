@@ -1,3 +1,6 @@
+using Torpor.Generators.Mapping.Enums;
+using Torpor.Generators.Pipeline;
+
 namespace Torpor.Generators.Contexts;
 
 /// <summary>
@@ -6,7 +9,10 @@ namespace Torpor.Generators.Contexts;
 /// have, as generated code names it, whether it can be compared (a database-generated version has
 /// no descriptor, ADR-0016) and its ordinal in the entity's shape. A field of a component also
 /// says the member that holds the component and its own name in it (<c>Total</c> and
-/// <c>Amount</c>), which is how a query writes its path.
+/// <c>Amount</c>), which is how a query writes its path. <see cref="IsNullable"/> says a row may
+/// hold NULL in it, which <see cref="ValueType"/> does not keep for a reference type, and
+/// <see cref="EnumMembers"/> holds the constants of the enum its values are, however they are
+/// stored; null for any other type.
 /// </summary>
 internal sealed record ContextColumn(
     string Name,
@@ -15,7 +21,9 @@ internal sealed record ContextColumn(
     int Ordinal,
     string? ComponentMember,
     string? ComponentField,
-    string? NonComparabilityReason = null
+    string? NonComparabilityReason,
+    bool IsNullable,
+    EquatableArray<EnumConstant>? EnumMembers
 )
 {
     private const string GlobalPrefix = "global::";
@@ -25,6 +33,13 @@ internal sealed record ContextColumn(
 
     /// <summary>The compared type as messages name it: <c>Shop.OrderStatus</c>, <c>decimal</c>.</summary>
     public string ComparedTypeDisplay => ComparedType.Replace(GlobalPrefix, "");
+
+    /// <summary>Whether its values are an enum's.</summary>
+    public bool IsEnum => EnumMembers is not null;
+
+    /// <summary>The compared type without its namespace, as a query may write it: <c>OrderStatus</c>.</summary>
+    public string ShortTypeName =>
+        ComparedTypeDisplay.Substring(ComparedTypeDisplay.LastIndexOf('.') + 1);
 
     /// <summary>The member path a query writes for the column: <c>Status</c>, or <c>Total.Amount</c> for a field of a component.</summary>
     public string Path => ComponentMember is null ? Name : $"{ComponentMember}.{ComponentField}";

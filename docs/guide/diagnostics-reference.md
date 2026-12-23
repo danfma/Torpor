@@ -13,7 +13,7 @@ its generated code (a refused repository query gets a body that throws), and the
 assembly still generates. Ids are never reused: TORP0030 and TORP0032 were retired with `LazyRef`
 ([ADR-0022](../adr/0022-explicit-reference-state.md)). Some gaps are held for designed work:
 TORP0027 is reserved for the typed-accessor safety net ([ADR-0008](../adr/0008-many-to-one.md),
-Decision 7), and TORP0089 to TORP0095 are designed for `[Query]` methods
+Decision 7), and TORP0093 to TORP0095 are designed for the functions of `[Query]`
 ([ADR-0023](../adr/0023-session-context-and-repositories.md), Decision 13), which are not built.
 TORP0060 stays unallocated ([ADR-0017](../adr/0017-fetch-strategies.md)), and the other gaps
 were never allocated.
@@ -1636,11 +1636,11 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md), [ADR-0032](../adr/0032-read-only-entities.md).
 
-> `'{0}' cannot be a repository query: {1}; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name) or [Sql]; write anything else by hand over Query()`
+> `'{0}' cannot be a repository query: {1}; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name), [Query] or [Sql]; write anything else by hand over Query()`
 
-**Cause.** A partial method cannot be a repository query: it is generic, returns by reference, has `ref`/`in`/`out` parameters, more than one `CancellationToken`, two query attributes, or redeclares a generated member. A `[Sql]` method is also refused when it sets `RefreshEntity` to a value `EntityRefresh` does not define, sets `RefreshEntity` or `ReadOnly = true` but returns no entity (a DTO, a scalar or a command tracks nothing, so it has nothing to refresh and no mode to set), or sets `RefreshEntity` to `Version` for an entity without a version. The reason in the message says which.
+**Cause.** A partial method cannot be a repository query: it is generic, returns by reference, has `ref`/`in`/`out` parameters, more than one `CancellationToken`, two query attributes, or redeclares a generated member. An `Association<TEntity>` parameter is refused on a count or exists query, when it is nullable or of another entity than the query reads, and on a `[Sql]` method. A `[Sql]` method is also refused when it sets `RefreshEntity` to a value `EntityRefresh` does not define, sets `RefreshEntity` or `ReadOnly = true` but returns no entity (a DTO, a scalar or a command tracks nothing, so it has nothing to refresh and no mode to set), or sets `RefreshEntity` to `Version` for an entity without a version. The reason in the message says which.
 
-**Fix.** Write a partial instance method with value parameters and at most one `CancellationToken`, with no attribute or with `[Sql]`. Write anything else by hand over `Query()`. Drop `RefreshEntity` or `ReadOnly` from a `[Sql]` method that returns no entity, and use `Full` for an entity without a version.
+**Fix.** Write a partial instance method with value parameters and at most one `CancellationToken`, with no attribute, `[Query]` or `[Sql]`. Write anything else by hand over `Query()`. Drop `RefreshEntity` or `ReadOnly` from a `[Sql]` method that returns no entity, and use `Full` for an entity without a version.
 
 ### TORP0078: The return type is not one a repository query produces
 
@@ -1656,31 +1656,31 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `'{0}' returns '{1}' rows, but its query reads '{2}'`
+> `{0}`
 
-**Cause.** A signature query returns rows of another entity than the repository's.
+**Cause.** A signature or `[Query]` method returns rows of another entity than the one it reads, or a `[Query]` reads another repository's root (`from c in Customers` in the order repository).
 
-**Fix.** Return the repository's entity, or move the query to the other entity's repository, or use `[Sql]`.
+**Fix.** Return the repository's entity and read its own root, move the query to the other entity's repository, or use `[Sql]`.
 
 ### TORP0080: The parameter matches no mapped member, or not exactly one
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `Parameter '{0}' of '{1}' {2}, so it cannot be an equality filter; the members are: {3}; use [Sql] for anything else, or write it by hand over Query()`
+> `Parameter '{0}' of '{1}' {2}, so it cannot be an equality filter; the members are: {3}; use [Query] or [Sql] for anything else, or write it by hand over Query()`
 
 **Cause.** A parameter of a signature query names no mapped member (ignoring case), or matches more than one, or two parameters name one member.
 
-**Fix.** Name the parameter after a mapped member (`status`, `customerId`, `totalCurrency`). For anything else, use `[Sql]` or write the query by hand.
+**Fix.** Name the parameter after a mapped member (`status`, `customerId`, `totalCurrency`). For anything else, use `[Query]`, `[Sql]` or write the query by hand.
 
 ### TORP0081: The parameter's type does not compare with the member
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `Parameter '{0}' is '{1}', but '{2}.{3}' compares with '{4}' or a numeric type C# converts to it implicitly`
+> `Parameter '{0}' is '{1}', but {2}`
 
-**Cause.** The parameter's type is neither the member's domain type nor a type C# converts to it implicitly (a nullable parameter is refused).
+**Cause.** The parameter's type is neither the member's domain type nor a type C# converts to it implicitly (a nullable parameter is refused). In `[Query]`, `values.Contains(o.Member)` takes a non-nullable array or collection of exactly the member's type, and an `Association<TEntity>` or a `CancellationToken` is not a value.
 
-**Fix.** Declare the parameter with the member's type.
+**Fix.** Declare the parameter with the member's type; for a null test write `o.Member == null`.
 
 ### TORP0082: The member cannot be compared
 
@@ -1690,7 +1690,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 > `{0}: '{1}' cannot be compared: {2}`
 
 **Cause.** The member a query names cannot be compared: a database-generated version (`xmin`), a
-`jsonb` document column in a signature query, or a whole component in a `[Sql]` placeholder.
+`jsonb` document column in a signature or `[Query]` method, or a whole component in `[Query]` or in a `[Sql]` placeholder.
 
 **Fix.** Filter on another member, use `<Entity>Columns.<Column>` in criteria or a hand-written
 repository method for `jsonb` documents, or name one member of the component
@@ -1722,7 +1722,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `{0}: '{1}' has no mapped member '{2}'; the members are: {3}`
 
-**Cause.** A `[Sql]` placeholder names a member the entity does not map.
+**Cause.** A `[Sql]` placeholder or a `[Query]` path names a member the entity does not map. In `[Query]` a component's field is written through the component (`o.Total.Amount`, not `o.TotalAmount`).
 
 **Fix.** Use one of the members the message lists.
 
@@ -1742,9 +1742,9 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 > `Parameter '{0}' of '{1}' is not used by its query`
 
-**Cause.** A value parameter of a `[Sql]` method is not used by its query.
+**Cause.** A value parameter of a `[Sql]` or `[Query]` method is not used by its query.
 
-**Fix.** Use it in the SQL as `:name`, or remove it.
+**Fix.** Use it, as `:name` in SQL and by its bare name in `[Query]`, or remove it.
 
 ### TORP0088: The parameter is a type SQL cannot bind
 
@@ -1756,6 +1756,46 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 **Fix.** Pass its identifier, or one of its members.
 
+### TORP0089: The query has a syntax error
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Query: {0}`
+
+**Cause.** The text of `[Query]` is not a C# query expression. The message carries the compiler's own id and message, on the token it stopped at, or names the text left over after the query. A preprocessor directive in the text (`#if`, `#region`) is refused too: the text is read without the symbols of the project, so it could drop a filter.
+
+**Fix.** Write `from o in Orders where … orderby … select o`; `and`, `or`, `desc` are written `&&`, `||`, `descending`.
+
+### TORP0090: The query reads no repository of the context
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Query: '{0}' is not a repository of '{1}'; known: {2}; write 'from {3} in {4}'`
+
+**Cause.** The source after `in` is not a repository property of the context (an entity's type name, for one).
+
+**Fix.** Name the repository's own property, such as `from o in Orders`.
+
+### TORP0091: The query names neither its range variable nor a parameter
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Query: '{0}' is neither the range variable '{1}' nor a parameter of '{2}'{3}`
+
+**Cause.** A name in the text is neither the range variable nor a parameter of the method. A query captures nothing.
+
+**Fix.** Add the value to the method's parameters, or write the member through the range variable (`o.Status`).
+
+### TORP0092: The query uses a construct [Query] does not support
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else`
+
+**Cause.** The text parses as C#, but holds what `[Query]` does not translate. The message names it, says what to write where one line can, and lists what is supported.
+
+**Fix.** Rewrite it as the message says, write criteria by hand over `Query()`, or use `[Sql]`.
+
 ### TORP0096: The name given to an aggregate's repository cannot be used
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
@@ -1766,11 +1806,11 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 **Fix.** Set `Property = "..."` or `Repository = "..."` on the `[Aggregate]` to a name the context can declare.
 
-### TORP0097: The partial method is not read as a signature query
+### TORP0097: The partial method is not written as a repository query
 
 Info, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `'{0}' carries [{1}], so Torpor does not read it as a signature query; another generator must implement it, or the attribute must be removed`
+> `'{0}' carries [{1}], so Torpor does not write it as a repository query; another generator must implement it, or the attribute must be removed`
 
 **Cause.** A partial method in a repository carries an attribute that is not Torpor's (for example `[GeneratedRegex]`), so Torpor leaves it to another generator. Information only.
 
@@ -1805,6 +1845,29 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 **Cause.** A member you wrote in the repository part has the name of a generated public member (`Session`, `Get`, `Add`, ...) but is not a public instance member, so it cannot replace it.
 
 **Fix.** Make it a public instance member, or rename it.
+
+### TORP0230: SQL drops the null rows that C# would keep
+
+Warning, `Torpor.Context`. See [ADR-0038](../adr/0038-compiled-linq-queries.md), Decision 4.
+
+> `Query: '{0}' can be null, and SQL drops its null rows from this test, where C# would keep them; {1}`
+
+**Cause.** A `where` clause can keep, in C#, a row that holds null in a column, and SQL drops it:
+`!=`, or another comparison or `Contains` under a `!`. The clause is judged as a whole, one column at a
+time, so `o.Member != x && o.Member == y` is not warned (`== y` drops the null row in C# too) and
+`o.Member != x || !(o.Member == null)` is. There is one warning per column and clause, on a
+comparison that causes it.
+
+`{1}` is the advice, which depends on whether the comparison is under an odd number of `!`:
+
+- no, or an even number: `write this test as '(... || o.Member == null)' to keep them, or as '(... && o.Member != null)' to say they are not wanted`
+- an odd number: `write this test as '(... && o.Member != null)' to keep them, or as '(... || o.Member == null)' to say they are not wanted`
+
+**Fix.** Write the comparison the message points at with the test it gives, so `!(o.Member == x)`
+becomes `!(o.Member == x && o.Member != null)` to keep the null rows, or suppress the warning.
+
+A comparison written twice in one clause is read as two that do not depend on each other, so a
+clause can be warned for a combination that cannot happen.
 
 ## Runtime errors of read-only entities
 

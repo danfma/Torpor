@@ -691,7 +691,8 @@ internal enum TypedGetter
 /// <summary>
 /// One database column and the field it is read into. <see cref="Getter"/> reads the type the
 /// provider returns: the converter's provider type when there is a conversion, else
-/// <see cref="ReadType"/>.
+/// <see cref="ReadType"/>. <see cref="EnumMembers"/> holds the constants of the enum the field is,
+/// which a query written as text may name; null for any other type.
 /// </summary>
 internal sealed record MappedColumn(
     ColumnSource Source,
@@ -706,6 +707,7 @@ internal sealed record MappedColumn(
     TypedGetter Getter,
     bool ValueIsPublic,
     bool ProviderIsText,
+    EquatableArray<EnumConstant>? EnumMembers,
     bool ProviderIsReference = false,
     bool SupportsColumnSlice = true
 )

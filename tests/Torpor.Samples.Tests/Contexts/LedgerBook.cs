@@ -22,6 +22,18 @@ internal sealed partial class LedgerBook
 {
     internal sealed partial class LedgerRepository
     {
+        [Query("from l in Ledgers where l.Id == id select l")]
+        public partial ValueTask<Ledger?> Matching(Guid id);
+
+        [Query("from l in Ledgers where l.Id == id select l")]
+        public partial ValueTask<Ledger> Single(Guid id);
+
+        [Query("from l in Ledgers where l.Id != id orderby l.Id select l")]
+        public partial ValueTask<long> CountOthers(Guid id);
+
+        [Query("from l in Ledgers where ids.Contains(l.Id) select l")]
+        public partial ValueTask<bool> AnyOf(IReadOnlyList<Guid> ids);
+
         [Sql("SELECT {l.*} FROM {Ledger l} WHERE {l.Id} = :id OR {l.Id} = :other")]
         public partial ValueTask<IList<Ledger>> Of(
             Guid id,
@@ -59,6 +71,9 @@ internal sealed partial class LedgerBook
 
     internal sealed partial class TenantLedgerRepository
     {
+        [Query("from l in TenantLedgers where l.Id != id select l")]
+        public partial ValueTask<IList<TenantLedger>> Others(Guid id);
+
         [Sql("SELECT {t.*} FROM {TenantLedger t}")]
         public partial ValueTask<IList<TenantLedger>> Every();
 

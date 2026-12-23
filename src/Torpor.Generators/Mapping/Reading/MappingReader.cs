@@ -629,6 +629,7 @@ internal sealed class MappingReader
             TypeDisplay.Readable(type),
             storage.ProviderType,
             storage.Getter,
+            EnumConstant.Of(type),
             storage.EnumStorage
         );
     }
@@ -1928,7 +1929,8 @@ internal sealed class MappingReader
             null,
             TypedGetter.None,
             PublicType(id),
-            id.SpecialType == SpecialType.System_String
+            id.SpecialType == SpecialType.System_String,
+            EnumConstant.Of(id)
         );
 
     /// <summary>
@@ -3532,6 +3534,7 @@ internal sealed class MappingReader
             settings.ValueIsPublic ?? PublicType(ReadValueType(target.FieldType)),
             settings.ProviderIsText
                 ?? ReadValueType(target.FieldType).SpecialType == SpecialType.System_String,
+            EnumConstant.Of(ReadValueType(target.FieldType)),
             providerIsReference,
             supportsColumnSlice
         );

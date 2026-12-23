@@ -28,7 +28,8 @@ internal sealed record ContextEntity(
     EquatableArray<ContextColumn> Columns,
     EquatableArray<string> Components,
     bool IsVersioned,
-    EquatableArray<string> BaseIdentities = default
+    EquatableArray<string> BaseIdentities = default,
+    EquatableArray<string> CollectionNames = default
 )
 {
     /// <summary>Whether a public member can expose the entity and its identifier: both are public.</summary>
@@ -69,9 +70,30 @@ internal sealed record ContextEntity(
             map.IdentifierIsPublic,
             ColumnsOf(map.CriteriaColumns, map.CriteriaType),
             EquatableArray.From(map.ComponentTypes),
-            map.Version is not null
+            map.Version is not null,
+            CollectionNames: CollectionNamesOf(map)
         );
     }
+
+    /// <summary>
+    /// The names of every collection of the entity's own class, of any kind. A query cannot read one
+    /// yet, and says so instead of saying the member is not mapped.
+    /// </summary>
+    private static EquatableArray<string> CollectionNamesOf(EntityMap map) =>
+        EquatableArray.From(
+            map.Collections.Select(collection => collection.Name)
+                .Concat(map.ElementCollections.Select(bag => bag.Name))
+                .Concat(map.ManyToMany.Select(collection => collection.Name))
+                .Concat(
+                    map.Hierarchy is { } hierarchy
+                        ? hierarchy
+                            .ElementCollections.Where(element =>
+                                element.DeclaringIdentity == map.EntityIdentity
+                            )
+                            .Select(element => element.Declaration.Name)
+                        : []
+                )
+        );
 
     /// <summary>
     /// A subtype of a hierarchy: the shape, the identifier and the version of its root, the columns
@@ -108,7 +130,9 @@ internal sealed record ContextEntity(
                 column.Ordinal,
                 column.Member.IsComponent ? column.Member.Name : null,
                 column.Member.IsComponent ? column.Column.Name : null,
-                column.NonComparabilityReason(columnsType)
+                column.NonComparabilityReason(columnsType),
+                column.Column.NullHandling == NullHandling.ReadAsNull,
+                column.Column.EnumMembers
             ))
         );
 }
