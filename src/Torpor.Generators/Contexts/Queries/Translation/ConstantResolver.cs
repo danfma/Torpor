@@ -54,7 +54,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
                 value.Text,
                 variable,
                 method,
-                $"; '{column.ComparedTypeDisplay}' has the constants: {string.Join(", ", column.EnumMembers.Select(member => member.Name))}"
+                $"; '{column.ComparedTypeDisplay}' has the constants: {string.Join(", ", column.EnumMembers.Select(member => member.Written))}"
             )
         );
 
@@ -86,7 +86,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
         {
             var type = column.ComparedTypeDisplay.Split('.').Last();
 
-            return $"write a constant of the enum, such as '{type}.{column.EnumMembers[0].Name}'";
+            return $"write a constant of the enum, such as '{type}.{column.EnumMembers[0].Written}'";
         }
 
         return Respelled(literal, column.ComparedType) is { } respelled

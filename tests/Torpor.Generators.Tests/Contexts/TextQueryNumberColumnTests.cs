@@ -35,6 +35,11 @@ public sealed class TextQueryNumberColumnTests
             Below = -1,
         }
 
+        public enum Word
+        {
+            @default,
+        }
+
         public sealed class Gauge
         {
             private Guid _id;
@@ -45,6 +50,8 @@ public sealed class TextQueryNumberColumnTests
             private long _long;
             private decimal _money;
             private Grade _grade;
+            private Word _word;
+            private bool _on;
             private string _label = "";
 
             private Gauge() { }
@@ -63,6 +70,8 @@ public sealed class TextQueryNumberColumnTests
                 Field<long>("_long");
                 Field<decimal>("_money");
                 Field<Grade>("_grade");
+                Field<Word>("_word");
+                Field<bool>("_on");
                 Field<string>("_label");
             }
         }
@@ -110,6 +119,12 @@ public sealed class TextQueryNumberColumnTests
     [Arguments("g.Ratio == 1e-50", "pass it as a parameter of type 'float'")]
     [Arguments("g.Ratio == 0.1", "write '0.1f'")]
     [Arguments("g.Long == 3000000000", "write '3000000000L'")]
+    [Arguments("g.Word == \"x\"", "write a constant of the enum, such as 'Word.@default'")]
+    [Arguments("g.On < true", "write '==' or '!='")]
+    [Arguments(
+        "g.Grade == global::Shop.Persistence.Grade.Old",
+        "write the name without 'global::'"
+    )]
     [Arguments("g.Long == 5U", "write '5L'")]
     [Arguments("g.Total == 5L", "write '5UL'")]
     [Arguments("g.Money == 5000000000L", "write '5000000000m'")]
