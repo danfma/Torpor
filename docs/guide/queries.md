@@ -281,9 +281,10 @@ public partial ValueTask<IList<Order>> InStatus(
 ```
 
 - The source after `in` is the repository's own property (`Orders`). `select` takes the range
-  variable, or [members of it](#select-in-query). There may be several `where` clauses, joined by `AND`, and one `orderby`. An enum
-  stored as text is ordered by that text, not by the constants' values. `<` and `>` on a string
-  member compare as the database's collation does; C# has no such operator.
+  variable, or [members of it](#select-in-query). There may be several `where` clauses, joined by
+  `AND`, and one `orderby`. An enum stored as text is ordered by that text, not by the constants'
+  values. `<` and `>` on a string member compare as the database's collation does; C# has no such
+  operator.
 - A condition compares a member (`o.Status`, `o.Total.Amount`) with a parameter or a constant, on
   either side, or tests it with `== null` or `!= null`. `&&`, `||`, `!` and parentheses combine
   conditions. `values.Contains(o.Member)` is `In`. A query captures nothing.
@@ -691,15 +692,22 @@ public partial ValueTask<IList<Guid?>> RunnersOf(Guid[] ids);
 public partial ValueTask<IList<ErrandCard>> CardsOf(Guid[] ids);
 ```
 
-`new T { Member = e.Member }` fills settable properties. A constructor takes its arguments by
-position. After a `select` of a member, `long` and `bool` are that value, not a count. `ValueTask<T?>`
-is null for no row. `ValueTask<T>` throws for no row and for a second one, and, as a list does, for
-a NULL in a column mapped NOT NULL. A method that returns a list may take a [`Page`](#paging), and
-the `where` may call [functions](#functions). The `select` itself takes members only: a function
-there is TORP0092, so select the member and apply the function to the result, or use `[Sql]`. The build refuses a column that may be null going
-into a member or type without `?` (TORP0290), another type (TORP0291) and a `new` that does not
-match (TORP0292). The class is matched by name: type arguments written after it are not checked, the
-return type's are used. A query with a `select` takes no `Association` parameter.
+About a `select` of a member or a `new`:
+
+- `new T { Member = e.Member }` fills settable properties. A constructor takes its arguments by
+  position.
+- After a `select` of a member, `long` and `bool` are that value, not a count.
+- `ValueTask<T?>` is null for no row. `ValueTask<T>` throws for no row and for a second one, and, as
+  a list does, for a NULL in a column mapped NOT NULL.
+- A method that returns a list may take a [`Page`](#paging), and the `where` may call
+  [functions](#functions).
+- A function in the `select` is TORP0092: select the member and apply the function to the result, or
+  use `[Sql]`.
+- The build refuses a column that may be null going into a member or type without `?` (TORP0290),
+  another type (TORP0291) and a `new` that does not match (TORP0292).
+- The class is matched by name: type arguments written after it are not checked, the return type's
+  are used.
+- A query with a `select` takes no `Association` parameter.
 
 ## Fetch strategies
 

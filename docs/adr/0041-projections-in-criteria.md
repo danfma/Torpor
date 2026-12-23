@@ -229,8 +229,8 @@ public partial ValueTask<IList<OrderNumber>> NumbersIn(OrderStatus status);
 public partial ValueTask<IList<OrderSummary>> Summaries();
 ```
 
-- The text reader of #178 (merged) refuses any `select` but the range variable
-  (`Contexts/Queries/Text/UnsupportedConstructs.cs:47-51`). It would accept three more forms: a member
+- Before slice 5, the text reader of #178 refused any `select` but the range variable. This decision
+  made it accept three more forms (see [As built](#as-built), Slice 5): a member
   path, `new T(...)`, and `new T { Member = path }`. `T` is the return type's row, by name: the text
   has no semantic model. Anonymous types, nested `new` and calls stay refused.
 - Constructor arguments go by position to the constructor that ADR-0015 would choose. The generator
@@ -411,10 +411,16 @@ the owner**; each takes the narrower public API.
 - A lock, a `Fetch` and a column of another mapping throw `InvalidOperationException` in
   `SetProjection`. A distinct criteria sorted by a column it does not select throws it from `List`
   and `UniqueResult`, sync and async, before any command; `Count` ignores the order.
+- `Property` gives the same projection for a column on every call, kept in the column, and `OrNull`
+  keeps what it made on the projection it was called on. A generated `[Query]` that selects a value
+  therefore allocates no projection after its first run.
 - `UniqueResult` with no row follows Decision 1: `null`, or a throw for a non-nullable value type.
 - **Measured** (scripted driver, .NET 10 and 11, linux-arm64, pinned in
   `ProjectionAllocationTests`): a row allocates what a hand-written reader of it allocates, and an
   empty query, with its stateless session, about 2.5 KB more than reading the reader by hand.
+- An entity query allocates what it did before these slices (measured, stateless and tracked, on
+  .NET 10 and 11): the paged selects keep the shape once, and a projected criteria asks its session
+  for the value conversions, so no criteria holds a reference to them.
 
 **Slice 4**
 
@@ -424,6 +430,9 @@ the owner**; each takes the narrower public API.
   No IL warning, right values. Decision 2's shape holds.
 - `ProjectionColumnReaders` is in `Torpor.Sql`, beside `ProjectionColumnMap`. Its public members are
   `None`, `IsNone`, `Has`, `TryGet<TMember>` and `EnsureMember<TMember>`, which `Validate` calls.
+  Generated code calls them all but `Has`. `TryGet<TMember>` matches the column's type exactly, not
+  a base type of it.
+- `OrNull` has no effect on a projection added to a list: the member says whether a NULL is allowed.
 - `ProjectionShape.NullInProjectedMember` is the NULL error of a criteria ("filter the NULLs with
   IsNotNull()"); native SQL keeps `NullInMember`.
 - A member whose column has another type throws `InvalidOperationException`.
@@ -438,7 +447,8 @@ the owner**; each takes the narrower public API.
 - The reading of `select` is `QuerySelection` in the query model; `SelectionBinder` checks it, and
   the generated body is the criteria calls of Decision 1.
 - The written type of `new` is compared with the return type by name, simple or qualified, without
-  type arguments.
+  type arguments. The written name is put together from its tokens, so the spaces and line breaks
+  between them do not count.
 - The two forms of `new` are not mixed: `new T(...) { ... }` is refused (TORP0092), as are an empty
   `new T()`, named arguments, a call, arithmetic and a nested `new`.
 - An initializer names settable or `init` properties only. A constructor parameter without a
@@ -465,3 +475,10 @@ the owner**; each takes the narrower public API.
 - A criteria projection, one or a list, takes columns and not functions:
   `Projections.Property(Functions.Lower(column))` fails with CS0411, which names no way out. A
   member that did would be public API that no ADR foresees; it waits for the owner.
+
+**Open notes, to be taken up with the aggregates** (not built)
+
+- One representation of a column in `Projection` and `ProjectionList`.
+- `RowsRead` and the result shape computed once in the binder (`QueryReturn.ShapeFor`).
+- One place that splits what `DtoReading` finds into refusals and warnings, for `[Sql]` and
+  `[Query]`.
