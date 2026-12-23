@@ -30,11 +30,7 @@ public static class ManyToManyAttachment
     )
         where T : class
     {
-        if (
-            origin != EntityOrigin.Added
-            || field is null
-            || (IsOwnList(field, entity) && !((UnloadableList<T>)field).HidesStoredMembers)
-        )
+        if (origin != EntityOrigin.Added || field is null || IsOwnList(field, entity))
         {
             return;
         }
@@ -73,7 +69,7 @@ public static class ManyToManyAttachment
 
                 break;
             case EntityOrigin.Added:
-                field = new UnloadableList<T>(entity, collection, fromLoad: false);
+                field = new UnloadableList<T>(entity, collection);
 
                 break;
             case EntityOrigin.Unseen:

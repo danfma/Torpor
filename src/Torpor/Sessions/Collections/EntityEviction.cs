@@ -42,6 +42,8 @@ internal sealed class EntityEviction : ICollectionVisitor
 
     public bool DecidesWrites => false;
 
+    public bool Detaches => true;
+
     /// <summary>Detaches and unregisters every queued-with-row bag owned by <paramref name="owner"/>.</summary>
     /// <param name="owner">The evicted owner.</param>
     public void DetachOwnedQueues(object owner) => _queuedRows?.DetachOwnedBy(owner);

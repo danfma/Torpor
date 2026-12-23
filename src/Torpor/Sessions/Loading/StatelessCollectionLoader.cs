@@ -20,7 +20,7 @@ namespace Torpor.Sessions.Loading;
 /// read-only, and refuses every mutating member with <see cref="NotSupportedException"/>.
 /// </summary>
 /// <typeparam name="TChild">The member entity.</typeparam>
-internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
+internal class StatelessCollectionLoader<TChild> : CollectionLoader<TChild>
     where TChild : class
 {
     // Keep (_associations, _support, _index) instead of storing OneToManyEdge or unpacking its
@@ -37,24 +37,38 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
         CollectionSupport support,
         int index
     )
-        : base(
+        : this(
             ownerType,
-            CollectionOf(associations, index),
-            CascadeOf(associations, index),
-            OptimisticLockOf(associations, index),
-            readOnly: true
-        )
+            associations,
+            support,
+            index,
+            associations.OneToMany[index].Collection,
+            associations.OneToMany[index].Cascade,
+            associations.OneToMany[index].OptimisticLock
+        ) { }
+
+    private protected StatelessCollectionLoader(
+        Type ownerType,
+        EntityAssociations associations,
+        CollectionSupport support,
+        int index,
+        string collection,
+        Cascade cascade,
+        bool optimisticLock
+    )
+        : base(ownerType, collection, cascade, optimisticLock, readOnly: true)
     {
         _associations = associations;
         _support = support;
         _index = index;
     }
 
-    // The many-to-many collections follow the one-to-many ones.
-    private bool IsJoin => _index >= _associations.OneToMany.Length;
+    private protected EntityAssociations Associations => _associations;
 
-    internal override ICollectionScopeBinder? Scope =>
-        IsJoin ? new OwnerTenantScope(_support.OwnerTenant) : null;
+    private protected CollectionSupport Support => _support;
+
+    /// <summary>The position of the loader among all the collection loaders of the entity.</summary>
+    private protected int Slot => _index;
 
     internal override bool AllowDatabaseTypes => _support.HasDatabaseTypedKeys;
 
@@ -62,11 +76,6 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
 
     internal override void LinkLoaded(IList<TChild> members, object owner)
     {
-        if (IsJoin)
-        {
-            return;
-        }
-
         var edge = _associations.OneToMany[_index];
 
         if (edge.OwnsKey)
@@ -96,34 +105,12 @@ internal sealed class StatelessCollectionLoader<TChild> : CollectionLoader<TChil
         );
     }
 
-    private (CollectionFieldReader Field, KeyColumns ReadKey) FieldAndReadKey()
+    private protected virtual (CollectionFieldReader Field, KeyColumns ReadKey) FieldAndReadKey()
     {
-        if (!IsJoin)
-        {
-            var edge = _associations.OneToMany[_index];
+        var edge = _associations.OneToMany[_index];
 
-            return (edge.Field, edge.ForeignKey);
-        }
-
-        var join = _index - _associations.OneToMany.Length;
-
-        return (_associations.ManyToMany[join].Field, _support.JoinReadKeys[join]);
+        return (edge.Field, edge.ForeignKey);
     }
-
-    private static string CollectionOf(EntityAssociations associations, int index) =>
-        index < associations.OneToMany.Length
-            ? associations.OneToMany[index].Collection
-            : associations.ManyToMany[index - associations.OneToMany.Length].Collection;
-
-    private static Cascade CascadeOf(EntityAssociations associations, int index) =>
-        index < associations.OneToMany.Length
-            ? associations.OneToMany[index].Cascade
-            : associations.ManyToMany[index - associations.OneToMany.Length].Cascade;
-
-    private static bool OptimisticLockOf(EntityAssociations associations, int index) =>
-        index < associations.OneToMany.Length
-            ? associations.OneToMany[index].OptimisticLock
-            : associations.ManyToMany[index - associations.OneToMany.Length].OptimisticLock;
 
     private protected override string ReadOnlyMessage(object owner) =>
         $"Cannot modify the {typeof(TChild).Name} collection '{Collection}' of {OwnerType.Name} '{_support.OwnerKey.Identify(owner)}': it was fetched by a stateless session, which never writes collection changes.";

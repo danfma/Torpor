@@ -9,7 +9,10 @@ namespace Torpor.Sessions.Associations;
 /// <summary>A many-to-many collection of <typeparamref name="TOwner"/> with members of <typeparamref name="TTarget"/> (ADR-0035).</summary>
 /// <typeparam name="TOwner">The entity that has the collection.</typeparam>
 /// <typeparam name="TTarget">The member entity.</typeparam>
-/// <remarks>Loading one is not supported yet: every operation given this descriptor to load throws <see cref="NotSupportedException"/>.</remarks>
+/// <remarks>
+/// <c>Fetch</c>, <c>Get</c> and <c>Initialize</c> load it. This version does not yet write its join
+/// table, so the loaded list is read-only.
+/// </remarks>
 public sealed class ManyToManyAssociation<TOwner, TTarget> : Association<TOwner>
     where TOwner : class
     where TTarget : class

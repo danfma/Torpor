@@ -44,7 +44,7 @@ internal record CollectionSupport(
             : new CollectionSupport(selects, arraySelects, ownerKey);
 
     /// <summary>Creates the collection support for an entity with element or many-to-many collections.</summary>
-    public static CollectionSupport ForExtended(
+    public static CollectionSupport ForOwnerScoped(
         string[] selects,
         string[] arraySelects,
         ICollectionOwnerKey ownerKey,
@@ -54,7 +54,7 @@ internal record CollectionSupport(
         ITenantBinder ownerTenant,
         KeyColumns[] joinReadKeys
     ) =>
-        new ExtendedCollectionSupport(
+        new OwnerScopedCollectionSupport(
             selects,
             arraySelects,
             ownerKey,
@@ -75,7 +75,7 @@ internal sealed record DatabaseTypedCollectionSupport(
     public override bool HasDatabaseTypedKeys => true;
 }
 
-internal sealed record ExtendedCollectionSupport(
+internal sealed record OwnerScopedCollectionSupport(
     string[] Selects,
     string[] ArraySelects,
     ICollectionOwnerKey OwnerKey,

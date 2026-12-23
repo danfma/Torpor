@@ -937,7 +937,8 @@ decided by the implementation, not confirmed:
 - A detached entity that reaches another session with the bag of an earlier one gets a fresh,
   unloaded bag. The old one was read-only, so nothing is lost.
 - A one-to-many and a many-to-many loader of an entity share one array, the many-to-many ones last.
-  The session's many-to-many loader is a subclass, so that a one-to-many loader keeps its size.
+  The many-to-many loaders, of a session and stateless, are subclasses, so that a one-to-many
+  loader keeps its size.
 - The generated-code contract gained `AssociationLoaders.ManyToMany<TTarget>(int)`, and
   `ManyToManyAttachment.Attach` and `EnsureUnchanged` changed their parameters.
 - Single-column native-enum owner keys stay outside batch and fetch, as Decision 4 says. No

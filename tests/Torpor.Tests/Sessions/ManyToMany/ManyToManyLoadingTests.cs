@@ -6,6 +6,9 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Associations;
+using Torpor.Sessions.Loading;
+using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
 using Torpor.Tests.Conversion.Fakes;
@@ -174,6 +177,89 @@ public sealed class ManyToManyLoadingTests
         session.Evict(article);
 
         await Assert.That(() => article.Labels.Count).Throws<LazyInitializationException>();
+    }
+
+    [Test]
+    public async Task ClearingTheSessionDetachesItsUnloadedCollections()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Factory.OpenSession();
+
+        var article = session.Get<Article, int>(1)!;
+
+        session.Clear();
+
+        await Assert.That(() => article.Labels.Count).Throws<LazyInitializationException>();
+    }
+
+    [Test]
+    public async Task ALoadedCollectionStaysReadableAfterItsOwnerIsEvicted()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Factory.OpenSession();
+
+        var article = session.Get<Article, int>(1)!;
+
+        _ = article.Labels.Count;
+
+        session.Evict(article);
+
+        await Assert.That(article.Labels.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TheListOfAnAddedEntitySaysWhyItCannotBeRead()
+    {
+        var database = new JoinDatabase();
+
+        using var session = database.Factory.OpenSession();
+
+        var article = new Article(9);
+
+        session.Add(article);
+
+        await Assert
+            .That(() => article.Labels.Count)
+            .Throws<NotSupportedException>()
+            .WithMessageContaining("Load the entity in another session");
+    }
+
+    [Test]
+    public async Task AskingForAnotherTargetTypeThrowsOnTheFirstAsk()
+    {
+        var database = new JoinDatabase();
+
+        using var session = database.Factory.OpenSession();
+
+        var loaders = AssociationLoaders.For(
+            (ILoaderSession)session,
+            typeof(Article),
+            EntityAssociations.Create(
+                [],
+                [],
+                [],
+                [
+                    ManyToManyEdge.Owning(
+                        typeof(Label),
+                        "_labels",
+                        CollectionFieldReader.For<Article, Label>(static a => a.Labels),
+                        BatchSize.One,
+                        TableName.From("article_labels"),
+                        KeyColumns.Of("article_id"),
+                        KeyColumns.Of("label_id")
+                    ),
+                ]
+            ),
+            CollectionSupport.For([], [], null!, hasDatabaseTypedKeys: false)
+        );
+
+        var failure = await Assert
+            .That(() => loaders.ManyToMany<Article>(0))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("names a different child");
     }
 
     [Test]

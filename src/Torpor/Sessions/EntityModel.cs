@@ -393,7 +393,7 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
             ? (ITenantBinder)new ColumnTenantBinder(tenant)
             : NoTenantBinder.Instance;
 
-        return CollectionSupport.ForExtended(
+        return CollectionSupport.ForOwnerScoped(
             statements.CollectionSelects,
             statements.CollectionArraySelects,
             OwnerKeyOf(ownership),

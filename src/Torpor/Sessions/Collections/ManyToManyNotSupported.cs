@@ -10,6 +10,13 @@ internal static class ManyToManyNotSupported
         + "this version of Torpor does not yet write its join table (ADR-0035). "
         + "Until it does, map the join table as an entity of its own.";
 
+    public static NotSupportedException OfRead(Type owner, string collection) =>
+        new(
+            $"The many-to-many collection '{collection}' of '{owner.FullName}' cannot be used in the session "
+                + "that added the entity: this version of Torpor does not yet write its join table (ADR-0035), "
+                + "so the list stands for no stored rows. Load the entity in another session to read it."
+        );
+
     public static NotSupportedException Of(Type owner, string collection) =>
         new(Message(owner, collection));
 
