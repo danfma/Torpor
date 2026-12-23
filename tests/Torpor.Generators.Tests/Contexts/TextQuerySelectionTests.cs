@@ -271,6 +271,7 @@ public sealed class TextQuerySelectionTests
             .Single();
 
         await Assert.That(finding.Id).IsEqualTo(id);
+
         await Assert
             .That(finding.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
             .Contains(message);
