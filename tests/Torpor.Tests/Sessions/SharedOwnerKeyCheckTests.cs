@@ -104,6 +104,7 @@ public sealed class SharedOwnerKeyCheckTests
             .That(() => sink.AddArrayWithDatabaseType(["Draft"], "order_status"))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("An INSERT binds no array.");
+
         await Assert.That(binder.Calls).IsEmpty();
     }
 
