@@ -299,7 +299,7 @@ Error, `Torpor.Mapping`. See [ADR-0008](../adr/0008-many-to-one.md).
 
 **Cause.** The target of a `ManyToOne` has no mapping in this compilation, or is an abstract subclass of a table-per-hierarchy mapping with no concrete type below it (`TORP0168`). Mappings in another assembly cannot be read yet.
 
-**Fix.** Map the target in the same assembly.
+**Fix.** Map the target in the same assembly. For an abstract subclass with no rows, map a concrete subclass below it.
 
 ### TORP0029: The ManyToOne identifier type is not the target's
 
@@ -329,7 +329,7 @@ Error, `Torpor.Mapping`. See [ADR-0009](../adr/0009-one-to-many.md).
 
 **Cause.** The child of a `OneToMany` has no mapping in this compilation, or is an abstract subclass of a table-per-hierarchy mapping with no concrete type below it (`TORP0168`).
 
-**Fix.** Map the child in the same assembly.
+**Fix.** Map the child in the same assembly. For an abstract subclass with no rows, map a concrete subclass below it.
 
 ### TORP0034: OneToMany has no Inverse
 

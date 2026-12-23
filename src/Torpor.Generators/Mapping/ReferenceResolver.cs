@@ -83,7 +83,10 @@ internal static class ReferenceResolver
             resolved = null;
         }
 
-        if (resolved is not null && SharedBackReferences.Among(resolved.Collections, diagnostics))
+        if (
+            resolved is not null
+            && SharedBackReferences.ReportSharedBackReferences(resolved.Collections, diagnostics)
+        )
         {
             resolved = null;
         }
@@ -137,7 +140,10 @@ internal static class ReferenceResolver
             resolved = null;
         }
 
-        if (resolved is not null && SharedBackReferences.Among(resolved.Collections, diagnostics))
+        if (
+            resolved is not null
+            && SharedBackReferences.ReportSharedBackReferences(resolved.Collections, diagnostics)
+        )
         {
             resolved = null;
         }

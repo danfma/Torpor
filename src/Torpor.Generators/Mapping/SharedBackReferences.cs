@@ -16,7 +16,7 @@ internal static class SharedBackReferences
     /// Adds TORP0037 for the collections of one mapping whose member types differ; the reader
     /// reports those of one member type.
     /// </summary>
-    public static bool Among(
+    public static bool ReportSharedBackReferences(
         EquatableArray<CollectionMap> collections,
         List<PipelineDiagnostic> diagnostics
     )

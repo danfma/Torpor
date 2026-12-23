@@ -27,6 +27,8 @@ public sealed class TphAssociationGeneratorTests
         {
             private Guid _id;
             private IList<CardPayment> _cards = [];
+            private IList<WirePayment> _wires = [];
+            private IList<VoidPayment> _voids = [];
             private IList<Payment> _payments = [];
         }
 
@@ -35,6 +37,9 @@ public sealed class TphAssociationGeneratorTests
             private Guid _id;
             private Reference<Customer, Guid> _payer;
             private IList<Line> _history = [];
+            private IList<string> _labels = [];
+
+            public Guid TenantId { get; private set; }
         }
 
         public sealed class CardPayment : Payment
@@ -124,6 +129,7 @@ public sealed class TphAssociationGeneratorTests
                 DiscriminatorValue("payment");
                 ManyToOne<Customer, Guid>("_payer");
                 OneToMany<Line>("_history").Inverse("_payment");
+                /*payment*/
             }
         }
 
@@ -329,6 +335,71 @@ public sealed class TphAssociationGeneratorTests
         );
 
         await Assert.That(Messages(run)).Contains(diagnostic);
+    }
+
+    [Test]
+    public async Task SiblingCollectionsOverOneBackReferenceAreAccepted()
+    {
+        var (run, _) = Run(
+            Mappings.Replace(
+                "/*customer*/",
+                "OneToMany<CardPayment>(\"_cards\").Inverse(\"_payer\"); OneToMany<WirePayment>(\"_wires\").Inverse(\"_payer\");"
+            )
+        );
+
+        await Assert.That(Messages(run)).IsEmpty();
+    }
+
+    [Test]
+    public async Task ACollectionOfASubclassNoRowIsOfIsRefused()
+    {
+        var (run, _) = Run(
+            Mappings.Replace(
+                "/*customer*/",
+                "OneToMany<VoidPayment>(\"_voids\").Inverse(\"_payer\");"
+            )
+                + """
+                public sealed class VoidPaymentMapping : SubclassMapping<VoidPayment>
+                {
+                    public VoidPaymentMapping() { }
+                }
+                """
+        );
+
+        await Assert.That(Messages(run)).Contains("TORP0033");
+    }
+
+    [Test]
+    [Arguments("tenant_id", "TORP0199")]
+    [Arguments("Tenant_Id", "TORP0026")]
+    public async Task ASubtypeBagThatTakesTheColumnOfTheRootTenantIsRefused(
+        string column,
+        string diagnostic
+    )
+    {
+        var (run, _) = Run(
+            Mappings
+                .Replace(
+                    "/*payment*/",
+                    "TenantId(payment => payment.TenantId).Column(\"tenant_id\");"
+                )
+                .Replace("\"card_tags\").Key(\"payment_id\")", $"\"card_tags\").Key(\"{column}\")")
+        );
+
+        await Assert.That(Messages(run)).Contains(diagnostic);
+    }
+
+    [Test]
+    [Arguments("\"wire_tags\"", "\"card_tags\"")]
+    [Arguments(
+        "/*payment*/",
+        "Bag<string>(\"_labels\").Table(\"card_tags\").Key(\"payment_id\").Element(e => e.Column(\"label\"));"
+    )]
+    public async Task ASubtypeBagThatSharesATableIsRefused(string placeholder, string replacement)
+    {
+        var (run, _) = Run(Mappings.Replace(placeholder, replacement));
+
+        await Assert.That(Messages(run)).Contains("TORP0192");
     }
 
     [Test]
