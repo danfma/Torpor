@@ -974,14 +974,15 @@ is spare.
   BenchmarkDotNet comparison vs flat entities in `docs/benchmarks/` covering `Get`, `Query`,
   `Flush`, and `UpdateMultiple` (recording zero regression on flat entities).
   **Runtime built (see §3.4). The benchmarks are built (`benchmarks/Torpor.Benchmarks/Hierarchy`,
-  also `InsertMultiple`) and measured once, on a 4 vCPU cloud VM
-  ([benchmark 0023](../benchmarks/0023-table-per-hierarchy.md)). Against a flat entity, a mixed
-  `UpdateMultiple` took 1.22× as long, as §3.4 implies: two `UPDATE` statements against one. A clean
-  flush of 100 entities took 1.08×–1.11× as long, 0 B on both sides (cause not investigated), and a
-  stateless `Get` of a subtype 1.03×. Card-only inserts and stateless updates took 0.92×–0.96×. No
-  difference in time was seen for `Query`, the other `Get`s, dirty flushes and mixed inserts.
-  The run does not compare flat entities before and after this ADR, so it does not show the gate's
-  zero regression on flat entities.**
+  also `InsertMultiple`) and measured once at `2416c13`, before later changes on `main`, on a 4
+  vCPU cloud VM ([benchmark 0023](../benchmarks/0023-table-per-hierarchy.md)). Against a flat
+  entity, a mixed `UpdateMultiple` took 1.22× as long, as §3.4 implies: two `UPDATE` statements
+  against one. A clean flush of 100 entities took 1.08×–1.11× as long (cause not investigated),
+  allocating 0 B on both sides, and a stateless `Get` of a subtype 1.03×. Card-only inserts and
+  stateless updates took 0.92×–0.96×. No difference in time was seen for `Query`, the other `Get`s,
+  dirty flushes and mixed inserts. The run does not compare flat entities before and after this
+  ADR, so it does not show the gate's zero regression on flat entities: that part of the gate is
+  still open.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`
