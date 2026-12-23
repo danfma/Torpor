@@ -131,7 +131,7 @@ public sealed class TenantMappingTests
         await Assert
             .That(persistence)
             .Contains(
-                $"FromProvider<global::Shop.Persistence.OrganizationConverter, global::Shop.{type}, global::System.Guid>(tenant)"
+                $"__FromProvider<global::Shop.Persistence.OrganizationConverter, global::Shop.{type}, global::System.Guid>(tenant)"
             );
         // An unset tenant is accepted only where the assignment says so, and only if the value a
         // fill would assign reads back as the session's tenant; the check itself assigns nothing,
@@ -144,12 +144,12 @@ public sealed class TenantMappingTests
         await Assert
             .That(persistence)
             .Contains(
-                $".Default.Equals(filled, default!) || ToProvider<global::Shop.Persistence.OrganizationConverter, global::Shop.{type}, global::System.Guid>(filled) != tenant)"
+                $".Default.Equals(filled, default!) || __ToProvider<global::Shop.Persistence.OrganizationConverter, global::Shop.{type}, global::System.Guid>(filled) != tenant)"
             );
         await Assert
             .That(persistence)
             .Contains(
-                $"else if (ToProvider<global::Shop.Persistence.OrganizationConverter, global::Shop.{type}, global::System.Guid>("
+                $"else if (__ToProvider<global::Shop.Persistence.OrganizationConverter, global::Shop.{type}, global::System.Guid>("
             );
     }
 

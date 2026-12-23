@@ -731,11 +731,8 @@ internal sealed record MappedColumn(
     public string CriteriaValueType => Conversion?.Domain ?? ReadType;
 
     /// <summary>The expression that turns the provider value read into the field's value.</summary>
-    public string ReadValue(
-        string provided,
-        string table,
-        string fromProvider = GeneratedCodeNames.FromProvider
-    ) => Conversion?.ReadCall(provided, ColumnName, table, fromProvider) ?? provided;
+    public string ReadValue(string provided, string table) =>
+        Conversion?.ReadCall(provided, ColumnName, table) ?? provided;
 
     /// <summary>The expression that turns the field's value into the provider value.</summary>
     public string ToProviderValue(string value) => Conversion?.ToProviderCall(value) ?? value;
@@ -787,16 +784,8 @@ internal abstract record ColumnConversion(string Converter, string Domain, strin
     /// <summary>How <c>AddTo</c> registers the domain type (ADR-0006, Decision 5).</summary>
     public abstract DomainRegistration Registration { get; }
 
-    /// <summary>
-    /// The expression that turns the provider value read into the domain value. A converter is
-    /// called through <paramref name="fromProvider"/>, the generic read helper of the writing class.
-    /// </summary>
-    public abstract string ReadCall(
-        string provided,
-        string columnName,
-        string table,
-        string fromProvider
-    );
+    /// <summary>The expression that turns the provider value read into the domain value.</summary>
+    public abstract string ReadCall(string provided, string columnName, string table);
 
     /// <summary>The expression that turns a domain value into the provider value.</summary>
     public abstract string ToProviderCall(string value);
@@ -875,12 +864,8 @@ internal sealed record ConverterConversion(
 {
     public override DomainRegistration Registration { get; } = Registration;
 
-    public override string ReadCall(
-        string provided,
-        string columnName,
-        string table,
-        string fromProvider
-    ) => $"{fromProvider}<{Converter}, {Domain}, {Provider}>({provided})";
+    public override string ReadCall(string provided, string columnName, string table) =>
+        $"{GeneratedCodeNames.FromProvider}<{Converter}, {Domain}, {Provider}>({provided})";
 
     public override string ToProviderCall(string value) =>
         $"{GeneratedCodeNames.ToProvider}<{Converter}, {Domain}, {Provider}>({value})";
@@ -896,12 +881,7 @@ internal sealed record EnumConversion(EnumStorage Storage)
     public override DomainRegistration Registration => DomainRegistration.None;
 
     /// <summary>The converter names the column and the table when the stored value is not a declared one.</summary>
-    public override string ReadCall(
-        string provided,
-        string columnName,
-        string table,
-        string fromProvider
-    ) =>
+    public override string ReadCall(string provided, string columnName, string table) =>
         $"{Converter}.FromProviderOrThrow({provided}, {GeneratedSyntax.Literal(columnName)}, {GeneratedSyntax.Literal(table)})";
 
     public override string ToProviderCall(string value) => $"{Converter}.ToProvider({value})";
