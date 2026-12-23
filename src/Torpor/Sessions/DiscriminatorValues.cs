@@ -20,6 +20,12 @@ internal abstract class DiscriminatorValues
 
     public abstract bool SameValues(DiscriminatorValues other);
 
+    /// <summary>Tells whether every value of <paramref name="other"/>, of the same type, is one of these.</summary>
+    public abstract bool Includes(DiscriminatorValues other);
+
+    /// <summary>Tells whether the two hold a value in common.</summary>
+    public abstract bool Overlaps(DiscriminatorValues other);
+
     public abstract int Hash();
 }
 
@@ -49,6 +55,32 @@ internal class DiscriminatorValues<T> : DiscriminatorValues
         other.GetType() == GetType()
         && Values.AsSpan().SequenceEqual(((DiscriminatorValues<T>)other).Values);
 
+    public override bool Includes(DiscriminatorValues other)
+    {
+        foreach (var value in ((DiscriminatorValues<T>)other).Values)
+        {
+            if (!Holds(value))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public override bool Overlaps(DiscriminatorValues other)
+    {
+        foreach (var value in ((DiscriminatorValues<T>)other).Values)
+        {
+            if (Holds(value))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public override int Hash()
     {
         var hash = new HashCode();
@@ -62,6 +94,8 @@ internal class DiscriminatorValues<T> : DiscriminatorValues
 
         return hash.ToHashCode();
     }
+
+    private bool Holds(T value) => Array.IndexOf(Values, value) >= 0;
 
     protected static T[] Sorted(T[] values)
     {
@@ -112,6 +146,8 @@ internal class DiscriminatorValues<T> : DiscriminatorValues
 internal sealed class NativeEnumValues : DiscriminatorValues<string>
 {
     private readonly DatabaseTypeName _databaseType;
+
+    // The name as the binder takes it, spelled once so that binding allocates nothing.
     private readonly string _databaseTypeText;
 
     private NativeEnumValues(DatabaseTypeName databaseType, string[] labels)

@@ -47,6 +47,8 @@ public abstract class CollectionFieldReader
 
         internal override Type ChildType => typeof(TChild);
 
-        internal override object? Read(object entity) => read((TEntity)entity);
+        // A sibling of the declaring type in a table-per-hierarchy has no such field (ADR-0034).
+        internal override object? Read(object entity) =>
+            entity is TEntity declaring ? read(declaring) : null;
     }
 }

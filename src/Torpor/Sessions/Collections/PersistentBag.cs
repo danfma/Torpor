@@ -412,13 +412,15 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection, IQueue
     /// Decision 3).
     /// </summary>
     /// <param name="member">The evicted entity that had a row.</param>
-    void IQueuedRowBag<T>.RemoveEvictedWithRow(T member)
+    void IQueuedRowBag.RemoveEvictedWithRow(object member)
     {
+        var row = (T)member;
+
         if (
             _detached
             || _items is not null
             || _queued is not { } queued
-            || !queued.RemoveWithRow(member)
+            || !queued.RemoveWithRow(row)
         )
         {
             return;

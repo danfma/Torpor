@@ -135,6 +135,25 @@ public sealed class TphStatementsAndCatalogTests
     }
 
     [Test]
+    public async Task AnUnownedInsertOfAHierarchyNoCollectionOwnsIsAnInvariantError()
+    {
+        var statements = new EntityStatements(
+            PaymentPersistence.Shape,
+            PostgreSqlDialect.Instance,
+            PlaceholderStyle.Positional,
+            columnDefinitions: PaymentPersistence.ColumnDefinitions,
+            concreteTypeCount: PaymentPersistence.ConcreteTypeCount,
+            updatableColumnsFor: PaymentPersistence.UpdatableColumnsFor,
+            insertColumnsFor: PaymentPersistence.InsertColumnsFor
+        );
+
+        await Assert
+            .That(() => statements.UnownedInsertFor(PaymentDiscriminator.CardTag))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Invariant");
+    }
+
+    [Test]
     public async Task DisablingColumnArrayUpdateIsScopedByDataSourceAndTypeTag()
     {
         var statements = new EntityStatements(

@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
@@ -11,7 +12,7 @@ namespace Torpor.Sessions;
 /// Every value is bound as a parameter. Immutable; two filters are equal when they hold the same
 /// values of the same provider type, in any order.
 /// </summary>
-public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>
+public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>, IRowRestriction
 {
     private readonly DiscriminatorValues _values;
 
@@ -19,6 +20,8 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>
 
     /// <summary>Gets the number of parameters <see cref="Bind"/> appends.</summary>
     internal int ParameterCount => _values.Count;
+
+    int IRowRestriction.ParameterCount => ParameterCount;
 
     /// <summary>Creates the filter of a text discriminator, or of an enum stored as text.</summary>
     /// <param name="values">The stored texts; at least one, without nulls or duplicates.</param>
@@ -76,6 +79,27 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>
     internal bool CanFilter(ColumnDefinition column) =>
         _values.ProviderType == column.ProviderType && _values.DatabaseType == column.DatabaseType;
 
+    /// <summary>
+    /// Binds what follows the key in a select of one subtype's collection, in a tracked or a
+    /// stateless session: these values, then the tenant (ADR-0034, §4.2).
+    /// </summary>
+    internal void BindScope(ParameterSink sink, ITenantBinder tenant)
+    {
+        Bind(sink);
+        tenant.BindTenant(sink);
+    }
+
+    /// <summary>Tells whether the two filters bind their values as the same type.</summary>
+    internal bool BindsSameTypeAs(DiscriminatorFilter other) =>
+        _values.ProviderType == other._values.ProviderType
+        && _values.DatabaseType == other._values.DatabaseType;
+
+    /// <summary>Tells whether every value of <paramref name="other"/> is one of these.</summary>
+    internal bool Includes(DiscriminatorFilter other) => _values.Includes(other._values);
+
+    /// <summary>Tells whether the two filters hold a value in common.</summary>
+    internal bool Overlaps(DiscriminatorFilter other) => _values.Overlaps(other._values);
+
     /// <inheritdoc />
     public bool Equals(DiscriminatorFilter? other) =>
         other is not null && _values.SameValues(other._values);
@@ -109,4 +133,7 @@ public sealed class DiscriminatorFilter : IEquatable<DiscriminatorFilter>
 
     /// <summary>Appends the values, in the order <see cref="Predicate"/> numbers them.</summary>
     internal void Bind(ParameterSink sink) => _values.Bind(sink);
+
+    SqlExpression IRowRestriction.Predicate(ColumnReference column, int firstParameter) =>
+        Predicate(column, firstParameter);
 }

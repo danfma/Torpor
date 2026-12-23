@@ -353,9 +353,9 @@ if (args is ["schema"])
    - For both refusals slice 2 has `ImpliedKeysAndIndexes` record the conflict in the model, as data,
      and `Torpor.Sql.Schema` writes the message.
    - The root of a class hierarchy gets its primary key, foreign keys and indexes; only the subclass
-     models are skipped. Today `CompiledCatalog.Compile` refuses a reference or a collection that
-     names a subtype. When that is allowed (#93), the edge gets no foreign key and no index until
-     slice 3 resolves it to the root's table.
+     models are skipped. A reference, a collection or an element collection that names a subtype, or
+     is declared on one (ADR-0034, Slice 5), gets no foreign key and no index until slice 3 resolves
+     it to the root's table.
    - What the model still lacks for slice 2:
      - a column that two entities of a shared table define differently is dropped: the first one
        wins, and the disagreement is not recorded;
