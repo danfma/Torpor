@@ -26,7 +26,7 @@ internal sealed class ColumnRowSource<TEntity, TValue>(Projection<TEntity, TValu
         var shape = projection.Shape;
 
         return new InvalidOperationException(
-            $"A projection read a NULL in column '{shape.ColumnAt(projection.Column.Ordinal)}' of '{shape.Table}', "
+            $"A projection read a NULL in column '{shape.ColumnAt(projection.Ordinal)}' of '{shape.Table}', "
                 + "which its value cannot hold. Project the column with OrNull(), or filter the NULLs with IsNotNull()."
         );
     }

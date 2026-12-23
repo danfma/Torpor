@@ -23,7 +23,8 @@ public static class Projections
 
         return new(
             column.Shape,
-            new(column.Ordinal, column.MemberName, typeof(TValue), column.Read),
+            column.Ordinal,
+            column.MemberName,
             column.Read,
             allowsNull: false,
             isDistinct: false
@@ -71,7 +72,8 @@ public static class Projections
 
         return new(
             projection.Shape,
-            projection.Column,
+            projection.Ordinal,
+            projection.MemberName,
             projection.Read,
             projection.AllowsNull,
             isDistinct: true

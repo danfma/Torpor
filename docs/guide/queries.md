@@ -517,6 +517,37 @@ a settable property). A column no member accepts, two columns for one member, or
 without a column throws `InvalidOperationException` before the first row is read. Value objects and enums of a mapped entity are read through their
 converters and storages.
 
+### Columns of a criteria
+
+A [criteria](#criteria) can read columns instead of its entity
+([ADR-0041](../adr/0041-projections-in-criteria.md)). `SetProjection` comes last, after the
+filters, the order and the paging. One column gives its values; a list fills a DTO:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/ProjectedReads/CriteriaProjectionScenarios.cs
+var list = Projections
+    .ProjectionList<Shipment>()
+    .Add(Projections.Property(ShipmentColumns.Code))
+    .Add(Projections.Property(ShipmentColumns.Priority))
+    .Add(Projections.Property(ShipmentColumns.Weight), "kilos");
+
+var summaries = session
+    .Query<Shipment>()
+    .OrderBy(ShipmentColumns.Code)
+    .SetProjection(list)
+    .SetResultTransformer(Transformers.AliasToBean<ShipmentSummary>());
+```
+
+`ShipmentSummary` is shortened here. Each value is read as the column's mapping reads it, with its
+converter and enum storage, so a member has the column's type or its nullable form. An alias
+defaults to the column's member name (`Code`, `TotalAmount`). Names and types are checked by
+`SetResultTransformer`, before anything reaches the database. A NULL fails unless the member is
+nullable, or, for one column, unless the projection says `.OrNull()`. `Projections.Distinct` takes
+a column or a list. A criteria with a lock mode or a `Fetch` has no projection.
+
+A hand-written `IProjection<T>` is accepted by a criteria only if it declares `UsesColumnReaders`
+and reads each value through `ProjectionColumnReaders.TryGet`.
+
 ## Fetch strategies
 
 A loaded entity holds the key of each reference and an unloaded list for each collection. Nothing

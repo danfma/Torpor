@@ -13,6 +13,17 @@ public enum ShipmentPriority
     Urgent,
 }
 
+public sealed record ShipmentSummary(
+    ShipmentCode Code,
+    ShipmentPriority Priority,
+    ShipmentPriority Rank,
+    string Label,
+    string? Note,
+    int? Kilos
+);
+
+public sealed record ShipmentRank(ShipmentPriority Rank);
+
 public sealed class ShipmentCodeConverter : IValueConverter<ShipmentCode, string>
 {
     static ShipmentCode IValueConverter<ShipmentCode, string>.FromProvider(string value) =>

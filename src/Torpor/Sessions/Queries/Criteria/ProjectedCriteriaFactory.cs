@@ -15,7 +15,7 @@ internal static class ProjectedCriteriaFactory
         ArgumentNullException.ThrowIfNull(projection);
 
         var statements = definition.Project(
-            [(projection.Shape, projection.Column.Ordinal)],
+            [(projection.Shape, projection.Ordinal)],
             projection.IsDistinct
         );
 

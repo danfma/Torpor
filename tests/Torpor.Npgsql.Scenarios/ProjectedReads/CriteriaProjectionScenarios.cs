@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries;
 using Torpor.Sessions.Queries.Criteria;
 using Torpor.Testing.Sessions;
 
@@ -125,6 +126,70 @@ public abstract class CriteriaProjectionScenarios(ScenarioDatabase database)
             .Throws<InvalidOperationException>();
 
         await Assert.That(exception!.Message).Contains("'weight'");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AListIsReadIntoAResultThroughEachColumnsMapping(SessionApi api)
+    {
+        var tenant = await SeedAsync(api);
+        await using var session = Factory().OpenSession(TenantIdentifier.From(tenant));
+
+        var list = Projections
+            .ProjectionList<Shipment>()
+            .Add(Projections.Property(ShipmentColumns.Code))
+            .Add(Projections.Property(ShipmentColumns.Priority))
+            .Add(Projections.Property(ShipmentColumns.Rank))
+            .Add(Projections.Property(ShipmentColumns.Label))
+            .Add(Projections.Property(ShipmentColumns.Note))
+            .Add(Projections.Property(ShipmentColumns.Weight), "kilos");
+
+        var summaries = session
+            .Query<Shipment>()
+            .Where(ShipmentColumns.Weight.IsNotNull())
+            .OrderBy(ShipmentColumns.Code)
+            .Take(2)
+            .SetProjection(list)
+            .SetResultTransformer(Transformers.AliasToBean<ShipmentSummary>());
+
+        await Assert
+            .That(Join(await List(summaries, api)))
+            .IsEqualTo(
+                Join([
+                    new ShipmentSummary(
+                        new ShipmentCode("A"),
+                        ShipmentPriority.Standard,
+                        ShipmentPriority.Standard,
+                        "first",
+                        "fragile",
+                        1
+                    ),
+                    new ShipmentSummary(
+                        new ShipmentCode("B"),
+                        ShipmentPriority.Urgent,
+                        ShipmentPriority.Urgent,
+                        "second",
+                        null,
+                        2
+                    ),
+                ])
+            );
+
+        var ranks = session
+            .Query<Shipment>()
+            .OrderBy(ShipmentColumns.Rank)
+            .SetProjection(
+                Projections.Distinct(
+                    Projections
+                        .ProjectionList<Shipment>()
+                        .Add(Projections.Property(ShipmentColumns.Rank))
+                )
+            )
+            .SetResultTransformer(Transformers.AliasToBean<ShipmentRank>());
+
+        await Assert.That((await List(ranks, api)).Count).IsEqualTo(2);
+        await Assert.That(await Count(ranks, api)).IsEqualTo(2L);
     }
 
     private static string Join<T>(IEnumerable<T> values) => string.Join(",", values);

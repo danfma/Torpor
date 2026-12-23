@@ -22,11 +22,9 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
 ) : IProjectedCriteria<TRow>
     where TEntity : class
 {
-    private readonly IQueryOrigin _origin = session.Origin;
-
     public IList<TRow> List() =>
         QueryRun.Run<IList<TRow>, MaterializedRows<IList<TRow>, ProjectedRows<TRow>>>(
-            _origin,
+            session.Origin,
             PrepareSelect(),
             new(new(source), CommandBehavior.Default),
             StatementKind.Query
@@ -39,7 +37,7 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
         return cancellationToken.IsCancellationRequested
             ? ValueTask.FromCanceled<IList<TRow>>(cancellationToken)
             : QueryRun.RunAsync<IList<TRow>, MaterializedRows<IList<TRow>, ProjectedRows<TRow>>>(
-                _origin,
+                session.Origin,
                 Prepare(statements.Select),
                 new(new(source), CommandBehavior.Default),
                 StatementKind.Query,
@@ -49,7 +47,7 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
 
     public TRow? UniqueResult() =>
         QueryRun.Run<TRow?, MaterializedRows<TRow?, UniqueRow<TRow>>>(
-            _origin,
+            session.Origin,
             PrepareSelect(),
             new(new(source), CommandBehavior.Default),
             StatementKind.Query
@@ -62,7 +60,7 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
         return cancellationToken.IsCancellationRequested
             ? ValueTask.FromCanceled<TRow?>(cancellationToken)
             : QueryRun.RunAsync<TRow?, MaterializedRows<TRow?, UniqueRow<TRow>>>(
-                _origin,
+                session.Origin,
                 Prepare(statements.Select),
                 new(new(source), CommandBehavior.Default),
                 StatementKind.Query,
@@ -72,10 +70,10 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
 
     public long Count()
     {
-        CriteriaCommandBuilder.EnsureRunnable(_origin);
+        CriteriaCommandBuilder.EnsureRunnable(session.Origin);
 
         return QueryRun.Run<long, MaterializedRows<long, CountRows>>(
-            _origin,
+            session.Origin,
             Prepare(statements.Count),
             new(new(), CommandBehavior.Default),
             StatementKind.Query
@@ -84,12 +82,12 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
 
     public ValueTask<long> CountAsync(CancellationToken cancellationToken = default)
     {
-        CriteriaCommandBuilder.EnsureRunnable(_origin);
+        CriteriaCommandBuilder.EnsureRunnable(session.Origin);
 
         return cancellationToken.IsCancellationRequested
             ? ValueTask.FromCanceled<long>(cancellationToken)
             : CriteriaCommandBuilder.RunCountAsync(
-                _origin,
+                session.Origin,
                 Prepare(statements.Count),
                 cancellationToken
             );
@@ -97,7 +95,7 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
 
     private void EnsureSelectable()
     {
-        CriteriaCommandBuilder.EnsureRunnable(_origin);
+        CriteriaCommandBuilder.EnsureRunnable(session.Origin);
 
         if (statements.Refusal is { } refusal)
         {
@@ -114,7 +112,7 @@ internal sealed class ProjectedCriteria<TEntity, TRow>(
 
     private DbCommand Prepare(CriteriaCommandShape shape) =>
         CriteriaCommandBuilder.Prepare(
-            _origin,
+            session.Origin,
             session.Dialect,
             session.Binder,
             session.Tenant,

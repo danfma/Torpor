@@ -43,7 +43,7 @@ public sealed class ProjectionList<TEntity>
     {
         ArgumentNullException.ThrowIfNull(projection);
 
-        return Add(projection, projection.Column.MemberName);
+        return Add(projection, projection.MemberName);
     }
 
     /// <summary>Adds a column that fills the member <paramref name="alias"/> names.</summary>
@@ -79,8 +79,10 @@ public sealed class ProjectionList<TEntity>
             }
         }
 
+        var column = new ProjectedColumn(projection.Ordinal, typeof(TValue), projection.Read);
+
         return new(
-            [.. _items, new ProjectionListItem(projection.Shape, projection.Column, alias)],
+            [.. _items, new ProjectionListItem(projection.Shape, column, alias)],
             IsDistinct
         );
     }

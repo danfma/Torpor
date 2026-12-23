@@ -1,6 +1,6 @@
 # ADR-0041: Projections in criteria and in `[Query]`
 
-- **Status:** Accepted (2026-12-22; owner accepted the recommended answers). Slices 1 to 3 are
+- **Status:** Accepted (2026-12-22; owner accepted the recommended answers). Slices 1 to 4 are
   built; see [As built](#as-built)
 - **Date:** 2026-12-22
 - **Issue:** #99
@@ -381,7 +381,7 @@ projection; the NHibernate component row; how NHibernate treats a fetch or a loc
 
 ## As built
 
-Slices 1 to 3 (2026-12-23). The points below are **decided by the implementation, not confirmed by
+Slices 1 to 4 (2026-12-23). The points below are **decided by the implementation, not confirmed by
 the owner**; each takes the narrower public API.
 
 **Slice 1**
@@ -416,3 +416,20 @@ the owner**; each takes the narrower public API.
 - **Measured** (scripted driver, .NET 10 and 11, linux-arm64, pinned in
   `ProjectionAllocationTests`): a row allocates what a hand-written reader of it allocates, and an
   empty query, with its stateless session, about 2.5 KB more than reading the reader by hand.
+
+**Slice 4**
+
+- **Probed** under Native AOT (linux-arm64, .NET 10) before the code: `SetResultTransformer<TResult>`
+  as a generic virtual method that calls a virtual method of the transformer, which alone calls the
+  projection's static members and builds the reader over column delegates for value and enum types.
+  No IL warning, right values. Decision 2's shape holds.
+- `ProjectionColumnReaders` is in `Torpor.Sql`, beside `ProjectionColumnMap`. Its public members are
+  `None`, `IsNone`, `Has`, `TryGet<TMember>` and `EnsureMember<TMember>`, which `Validate` calls.
+- `ProjectionShape.NullInProjectedMember` is the NULL error of a criteria ("filter the NULLs with
+  IsNotNull()"); native SQL keeps `NullInMember`.
+- A member whose column has another type throws `InvalidOperationException`.
+- `Projections.Distinct` over a list returns a list. A distinct projection passed to `Add` throws
+  `ArgumentException`; `SetProjection` of an empty list throws `InvalidOperationException`.
+- The internal materializer `ProjectionList<TResult>` is now `ProjectionRows<TResult>`.
+- A list's rows allocate what a hand-written reader of them allocates. An empty query of one column
+  allocates about 120 B more than in slice 3 (the column arrays and the catalog references).

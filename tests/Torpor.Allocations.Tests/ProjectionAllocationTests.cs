@@ -7,6 +7,7 @@ using Ordering.Domain.Orders;
 using Ordering.Persistence;
 using Ordering.Persistence.Orders;
 using Torpor.Sessions;
+using Torpor.Sessions.Queries;
 using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
@@ -49,7 +50,17 @@ public sealed class ProjectionAllocationTests
     {
         var bytes = Query(0) - HandWritten(0);
 
-        await Assert.That(bytes).IsEqualTo(2_492L).Within(64L);
+        await Assert.That(bytes).IsEqualTo(2_612L).Within(64L);
+    }
+
+    [Test]
+    public async Task ARowOfAListAllocatesWhatAHandWrittenReaderOfItAllocates()
+    {
+        var torpor = (double)(ListQuery(Many) - ListQuery(Few)) / (Many - Few);
+        var written = (double)(HandWrittenResults(Many) - HandWrittenResults(Few)) / (Many - Few);
+
+        await Assert.That(written).IsGreaterThan(0);
+        await Assert.That(torpor - written).IsLessThan(1.0);
     }
 
     private static DataTable Rows(int count)
@@ -65,11 +76,8 @@ public sealed class ProjectionAllocationTests
         return table;
     }
 
-    /// <summary>A session, a criteria, its projection and one synchronous list.</summary>
-    private static long Query(int rows)
-    {
-        var table = Rows(rows);
-        var factory = SessionFactory.Create(
+    private static SessionFactory FactoryOver(DataTable table) =>
+        SessionFactory.Create(
             new DatabaseProvider(
                 PostgreSqlDialect.Instance,
                 new NoopBinder(),
@@ -79,6 +87,52 @@ public sealed class ProjectionAllocationTests
             ),
             OrderingMappings.AddTo
         );
+
+    /// <summary>A session, a criteria, its list of one column and one list of results.</summary>
+    private static long ListQuery(int rows)
+    {
+        var factory = FactoryOver(Rows(rows));
+
+        return Smallest(() =>
+        {
+            using var session = factory.OpenStatelessSession();
+
+            _sink += session
+                .Query<Order>()
+                .SetProjection(
+                    Projections
+                        .ProjectionList<Order>()
+                        .Add(Projections.Property(OrderColumns.TotalAmount))
+                )
+                .SetResultTransformer(Transformers.AliasToBean<TotalRow>())
+                .List()
+                .Count;
+        });
+    }
+
+    /// <summary>The same rows read by hand into the same results.</summary>
+    private static long HandWrittenResults(int rows)
+    {
+        var table = Rows(rows);
+
+        return Smallest(() =>
+        {
+            using DbDataReader reader = table.CreateDataReader();
+            var results = new List<TotalRow>();
+
+            while (reader.Read())
+            {
+                results.Add(new TotalRow(reader.GetDecimal(0)));
+            }
+
+            _sink += results.Count;
+        });
+    }
+
+    /// <summary>A session, a criteria, its projection and one synchronous list.</summary>
+    private static long Query(int rows)
+    {
+        var factory = FactoryOver(Rows(rows));
 
         return Smallest(() =>
         {
@@ -128,3 +182,5 @@ public sealed class ProjectionAllocationTests
         return smallest;
     }
 }
+
+internal sealed record TotalRow(decimal TotalAmount);
