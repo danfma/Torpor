@@ -82,8 +82,8 @@ if (args is ["schema"])
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
 - What it cannot say it refuses, with one `InvalidOperationException` that lists every problem.
-- Class hierarchies are refused for now. So are join tables: Torpor does not map a many-to-many
-  collection yet.
+- Class hierarchies are refused for now. Join tables are not in the script, because Torpor does not
+  map a many-to-many collection yet.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
   like a built-in type (`date`, `circle`, `money`), or a type or table whose name starts with `pg_`.
   Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_`, or is
@@ -248,7 +248,9 @@ own:
 1. The test above fails, and the diff of `schema.sql` shows what changed.
 2. Write the `ALTER` statements in a new migration. The script never changes an existing table. When
    an enum gains a member, this is `ALTER TYPE ... ADD VALUE` for a native enum, and `DROP
-   CONSTRAINT` then `ADD CONSTRAINT` for a text or integer column.
+   CONSTRAINT` then `ADD CONSTRAINT` for a text or integer column. A new `NOT NULL` column needs a
+   default, or PostgreSQL refuses it on a table that has rows (`23502`). Without a default that
+   fits, add the column as nullable, fill it, then `SET NOT NULL`.
 3. Run the migrations before the application starts, then check the database with
    [schema validation](#schema-validation).
 
@@ -340,7 +342,7 @@ atlas migrate apply --dir "file://migrations" \
 What you add by hand goes in a second file, so a new script does not lose it:
 
 ```sh
-echo 'CREATE UNIQUE INDEX "orders_number_key" ON "orders" ("number");' > desired/2_by_hand.sql
+echo 'CREATE UNIQUE INDEX "orders_number_key" ON "orders" ("number");' >> desired/2_by_hand.sql
 atlas migrate diff unique_order_number --dir "file://migrations" --to "file://desired" \
   --dev-url "docker://postgres/18/dev?search_path=public"
 atlas migrate apply --dir "file://migrations" \
@@ -349,8 +351,8 @@ atlas migrate apply --dir "file://migrations" \
 
 After a mapping change, copy the new `schema.sql` over `desired/1_mappings.sql` and run the same two
 commands with a new name. Read the migration before you apply it: Atlas compares two schemas, so it
-cannot know that a column was renamed, and writes a drop and an add, which loses the data. In that
-case, replace the statement in the new migration file with a rename, such as this one for a column
+cannot know that a column was renamed, and writes a drop and an add, which loses the data. Check a
+new `NOT NULL` column too, as step 2 above says. For a rename, replace the statement in the new migration file with a rename, such as this one for a column
 `notes` that the mappings now call `remarks`:
 
 ```sql

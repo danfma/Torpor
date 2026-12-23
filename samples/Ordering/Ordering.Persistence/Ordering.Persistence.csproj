@@ -17,6 +17,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!--
+      The application runs this script, written by hand. Schema/schema.sql beside it is the generated
+      create script of the mappings: only the snapshot test reads it (ADR-0040).
+    -->
     <EmbeddedResource
       Include="Schema\orders.postgresql.sql"
       LogicalName="Ordering.Persistence.orders.postgresql.sql"

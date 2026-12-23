@@ -414,9 +414,8 @@ if (args is ["schema"])
        `enum type 'x'`, or `primary key of`, `foreign key of`, `index of` or `check of table 't'`;
        with three or more objects of one name, each is reported against the first;
      - the columns that entities map themselves, those the script creates, are compared with each
-       other; a column that a
-       collection adds is compared by type alone with the column of that name, mapped or added,
-       since the script writes one type for it;
+       other; a column that a collection adds is compared by type alone with the column of that
+       name, mapped or added, since the script writes one type for it;
      - an array of a nullable type has the column type of the array of that type;
      - the 63-byte limit, the shared names and the messages that name PostgreSQL are in the core
        (`ScriptedNames`), not behind `ISchemaDdlDialect`: a second dialect has to move them, with the

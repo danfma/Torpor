@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Npgsql;
@@ -41,10 +40,9 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
         ORDER BY c.relname COLLATE "C"
         """;
 
-    // The snapshot test of the sample pins the same file; this one also runs under Native AOT, over a
-    // data source that reaches no server.
+    // The snapshot test of the sample pins the text; here the data source reaches no server.
     [Test]
-    public async Task TheSampleScriptIsTheCommittedOneAndBuildingItOpensNoConnection()
+    public async Task BuildingTheSampleScriptOpensNoConnection()
     {
         await using var unreachable = NpgsqlDataSource.Create(
             "Host=127.0.0.1;Port=1;Username=nobody;Database=nothing"
@@ -54,7 +52,7 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
             .Create(NpgsqlProvider.Create(unreachable), OrderingMappings.AddTo)
             .GenerateSchemaCreationScript();
 
-        await Assert.That(script.ToString()).IsEqualTo(await CommittedSampleScriptAsync());
+        await Assert.That(script.ToString()).Contains("CREATE TABLE \"orders\"");
     }
 
     [Test]
@@ -381,18 +379,6 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     }
 
     private static string Lines(params IEnumerable<string> lines) => string.Join('\n', lines);
-
-    private static async Task<string> CommittedSampleScriptAsync()
-    {
-        await using var resource =
-            typeof(SchemaCreationScenarios).Assembly.GetManifestResourceStream(
-                "Ordering.schema.sql"
-            )!;
-
-        using var reader = new StreamReader(resource);
-
-        return await reader.ReadToEndAsync();
-    }
 
     private sealed record CreatedSchema(EmptyDatabase Database, SessionFactory Factory)
         : IAsyncDisposable

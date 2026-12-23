@@ -10,7 +10,9 @@ namespace Torpor.Samples.Tests.Schema;
 
 /// <summary>
 /// Keeps the committed create script of the Ordering mappings current (ADR-0040): a mapping change
-/// shows as a diff of <c>schema.sql</c>, next to which a person writes the migration.
+/// shows as a diff of <c>schema.sql</c>, next to which a person writes the migration. The sample
+/// application does not run that file: it runs <c>orders.postgresql.sql</c>, written by hand, which a
+/// mapping change has to reach too.
 /// </summary>
 public sealed class OrderingSchemaSnapshotTests
 {
