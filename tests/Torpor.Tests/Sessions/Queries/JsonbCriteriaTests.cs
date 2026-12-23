@@ -40,7 +40,9 @@ public sealed partial class JsonbCriteriaTests
     private static readonly Column<object, int> Id = Column<object, int>.Generated(
         Shape,
         0,
-        static (value, sink) => sink.Add(value)
+        "C0",
+        static (value, sink) => sink.Add(value),
+        static (reader, ordinal) => reader.GetInt32(ordinal)
     );
 
     private static readonly JsonObjectColumn<object, TestPayload> Payload = JsonObjectColumn<

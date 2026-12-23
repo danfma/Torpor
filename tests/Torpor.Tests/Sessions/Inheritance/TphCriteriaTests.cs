@@ -116,7 +116,9 @@ public sealed class TphCriteriaTests
         var amount = Column<GiftVoucher, decimal>.Generated(
             ScopedVoucherPersistence.Shape,
             ScopedVoucherPersistence.AmountOrdinal,
-            static (value, sink) => sink.Add(value)
+            "Value",
+            static (value, sink) => sink.Add(value),
+            static (reader, ordinal) => reader.GetDecimal(ordinal)
         );
 
         using var session = factory.OpenSession(TenantIdentifier.From(tenant));

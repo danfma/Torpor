@@ -198,8 +198,12 @@ public sealed class CriteriaSessionTests
         using var owned = session;
         session.FlushMode = FlushMode.Manual;
 
-        var column = Column<Widget, string>.Generated(WidgetPersistence.Shape, 0, (_, _) =>
-            session.Query<Widget>().List()
+        var column = Column<Widget, string>.Generated(
+            WidgetPersistence.Shape,
+            0,
+            "C0",
+            (_, _) => session.Query<Widget>().List(),
+            static (reader, ordinal) => reader.GetString(ordinal)
         );
 
         var query = session.Query<Widget>().Where(column.Eq("A"));
@@ -215,8 +219,12 @@ public sealed class CriteriaSessionTests
         using var owned = session;
         session.FlushMode = FlushMode.Manual;
 
-        var column = Column<Widget, string>.Generated(WidgetPersistence.Shape, 0, (_, _) =>
-            throw new FormatException("Converter rejected parameter.")
+        var column = Column<Widget, string>.Generated(
+            WidgetPersistence.Shape,
+            0,
+            "C0",
+            (_, _) => throw new FormatException("Converter rejected parameter."),
+            static (reader, ordinal) => reader.GetString(ordinal)
         );
 
         var query = session.Query<Widget>().Where(column.Eq("A"));

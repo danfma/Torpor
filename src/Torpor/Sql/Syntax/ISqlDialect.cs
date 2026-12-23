@@ -78,6 +78,19 @@ public interface ISqlDialect
     /// <summary>Writes a descending key.</summary>
     void Write(DescendingOrder order, SqlTextWriter writer);
 
+    /// <summary>Writes a select of the distinct rows, with its order and paging (ADR-0041).</summary>
+    /// <remarks>A dialect never drops the <c>DISTINCT</c>: the statement would return duplicates.</remarks>
+    /// <param name="statement">The statement.</param>
+    /// <param name="writer">The writer that collects the text.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
+    void Write(DistinctSelectStatement statement, SqlTextWriter writer);
+
+    /// <summary>Writes the count of the rows of a distinct select, which it writes through its <c>Accept</c>.</summary>
+    /// <param name="statement">The statement.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
+    void Write(DistinctCountStatement statement, SqlTextWriter writer);
+
     /// <summary>Writes a count statement.</summary>
     void Write(CountStatement statement, SqlTextWriter writer);
 
