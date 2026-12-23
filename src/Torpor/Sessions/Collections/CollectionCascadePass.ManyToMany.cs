@@ -82,12 +82,13 @@ internal sealed partial class CollectionCascadePass
             RecordOwnerWhenVersionDue(visit.Mode, loader, field, visit.Owner);
         }
 
-        // A null member of the side that writes is refused below, before anything asks about it.
+        // A null member of the side that writes is refused before anything asks the session about it.
         if (loader.WritesJoin && own.Members?.Contains(null!) == true)
         {
-            loader.Join!.Collect(own, OwnerOf(visit, loader, index), _trackers.Joins);
+            throw OwningJoin<TTarget>.NullMember(own);
         }
-        else if ((loader.Cascade & Cascade.Persist) != 0)
+
+        if ((loader.Cascade & Cascade.Persist) != 0)
         {
             Persist(own, loader);
         }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Tracking;
@@ -12,17 +13,23 @@ namespace Torpor.Sessions.Joins;
 internal abstract class OwningJoin<TTarget>
     where TTarget : class
 {
+    /// <summary>The refusal of a null member of an owning side, which no join row can name.</summary>
+    public static InvalidOperationException NullMember(PersistentBag<TTarget> bag) =>
+        new(
+            $"The collection '{bag.Loader.Collection}' of '{bag.Loader.OwnerType.FullName}' holds a null member."
+        );
+
     /// <summary>
     /// Records the rows a bag is about to take as the links the database holds, before the bag
     /// changes anything.
     /// </summary>
-    /// <exception cref="System.InvalidOperationException">
+    /// <exception cref="InvalidOperationException">
     /// A link added before its target was evicted is not among the rows, so loading would hide it.
     /// </exception>
     public abstract void Filling(PersistentBag<TTarget> bag, IList<TTarget> rows);
 
     /// <summary>Throws what <see cref="Filling"/> would throw, and changes nothing.</summary>
-    /// <exception cref="System.InvalidOperationException">
+    /// <exception cref="InvalidOperationException">
     /// A link added before its target was evicted is not among the rows.
     /// </exception>
     public abstract void EnsureFillable(PersistentBag<TTarget> bag, IList<TTarget> rows);
@@ -68,7 +75,7 @@ internal abstract class OwningJoin<TTarget>
     public abstract bool HasChanges(PersistentBag<TTarget> bag, bool ownerIsAdded);
 
     /// <summary>Appends the writes that make the join table hold the bag's members.</summary>
-    /// <exception cref="System.InvalidOperationException">The bag holds a target twice.</exception>
+    /// <exception cref="InvalidOperationException">The bag holds a target twice.</exception>
     public abstract void Collect(
         PersistentBag<TTarget> bag,
         in JoinOwner owner,

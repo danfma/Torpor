@@ -23,8 +23,13 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
     private readonly ConditionalWeakTable<PersistentBag<TTarget>, JoinKeyState<TTargetId>> _states =
         new();
 
-    public override void EnsureFillable(PersistentBag<TTarget> bag, IList<TTarget> rows) =>
-        EnsureKeptAreAmong(bag, StateOf(bag), IdsOf(rows));
+    public override void EnsureFillable(PersistentBag<TTarget> bag, IList<TTarget> rows)
+    {
+        if (HasKept(bag))
+        {
+            EnsureKeptAreAmong(bag, StateOf(bag), IdsOf(rows));
+        }
+    }
 
     public override void Filling(PersistentBag<TTarget> bag, IList<TTarget> rows)
     {
@@ -101,12 +106,9 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
 
         if (!bag.IsInitialized)
         {
-            if (state.PendingInsertIds is { } kept)
-            {
-                current.UnionWith(kept);
-                state.PendingInsertIds = null;
-            }
-
+            // The links kept for evicted targets are dropped with their marks: the collection no
+            // longer holds them, so adding one again is a change.
+            state.PendingInsertIds = null;
             state.UnwrittenIds = current;
 
             return;
@@ -326,12 +328,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         {
             foreach (var member in members)
             {
-                var id = identify(
-                    member
-                        ?? throw new InvalidOperationException(
-                            $"The collection '{bag.Loader.Collection}' of '{bag.Loader.OwnerType.FullName}' holds a null member."
-                        )
-                );
+                var id = identify(member ?? throw NullMember(bag));
 
                 if (!current.Add(id))
                 {

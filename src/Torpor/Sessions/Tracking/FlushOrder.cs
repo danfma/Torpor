@@ -155,6 +155,9 @@ internal sealed class FlushOrder
 
     /// <summary>Gets the write kind of a step of the flush.</summary>
     /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
-    /// <returns>The write kind: owner guards first (ADR-0024), then inserts, updates and deletes.</returns>
+    /// <returns>
+    /// The write kind: owner guards first (ADR-0024), then inserts, updates, the writes of join and
+    /// element rows, and deletes.
+    /// </returns>
     public WriteKind KindAt(int step) => _kinds[step];
 }

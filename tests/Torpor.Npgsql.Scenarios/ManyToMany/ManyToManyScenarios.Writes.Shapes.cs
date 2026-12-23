@@ -100,9 +100,18 @@ public abstract partial class ManyToManyScenarios
         var loaded = (await session.Get<M2mPlaylist, Guid>(api, playlist))!;
 
         await session.Initialize(api, loaded.Tags);
+        loaded.Tags.Add(new M2mTag(Guid.CreateVersion7(), "new"));
         loaded.Tags.Add(null!);
 
         await Assert.That(async () => await session.Flush(api)).Throws<InvalidOperationException>();
+
+        await Assert
+            .That(
+                await ScalarAsync(
+                    $"SELECT count(*) FROM m2m_playlist_tags WHERE playlist_id = '{playlist}'"
+                )
+            )
+            .IsEqualTo("0");
     }
 
     [Test]

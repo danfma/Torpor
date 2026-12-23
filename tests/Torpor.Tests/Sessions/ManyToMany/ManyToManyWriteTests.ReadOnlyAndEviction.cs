@@ -295,4 +295,36 @@ public sealed partial class ManyToManyWriteTests
             .That(database.Statements)
             .IsEquivalentTo([$"{InsertLink} [2,4]"], CollectionOrdering.Matching);
     }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ATargetEvictedBeforeThePromotionCanBeLinkedAfterIt(bool loadedFirst)
+    {
+        var database = new JoinDatabase();
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+
+        session.SetReadOnly(article, true);
+
+        var four = session.Get<Label, int>(4)!;
+
+        article.Labels.Add(four);
+        session.Evict(four);
+        session.SetReadOnly(article, false);
+
+        if (loadedFirst)
+        {
+            _ = article.Labels.Count;
+        }
+
+        article.Labels.Add(session.Get<Label, int>(4)!);
+        session.Flush();
+
+        await Assert
+            .That(database.Statements)
+            .IsEquivalentTo([$"{InsertLink} [1,4]"], CollectionOrdering.Matching);
+    }
 }
