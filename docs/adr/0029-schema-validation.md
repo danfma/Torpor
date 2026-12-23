@@ -11,6 +11,10 @@
   application can always call, **and** `Torpor.Hosting` offers an opt-in option, off by default,
   that fails startup on a mismatch (Decisions 1 and 8). Every other decision is the implementer's
   recommended default and is open for the owner (see *Open for the owner*).
+- **Amended by [ADR-0040](0040-schema-ddl-generation.md) (2026-12-22):** besides the enum DDL,
+  Torpor now writes a create script for an empty schema, as text. It still runs no DDL, and
+  validation is unchanged: it does not compare the primary keys, foreign keys and indexes the script
+  writes (Decision 9).
 - **Builds on:** ADR-0004 (dialects and providers), ADR-0010 and ADR-0016 (version columns,
   `xmin`), ADR-0013 (tenancy), ADR-0019 (key-owning collections), ADR-0021 (enum storage and its
   DDL), ADR-0027 (`jsonb`). Designed to take ADR-0026 (composite keys) without rework

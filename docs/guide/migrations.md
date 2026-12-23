@@ -81,14 +81,95 @@ if (args is ["schema"])
   default or query index. Add those to your copy.
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
-- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
-  class hierarchy is refused for now.
+- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem.
+- Class hierarchies are refused for now. So are join tables: Torpor does not map a many-to-many
+  collection yet.
 - It creates the native enum types that the mappings register, and no other type. One column of an
   extension type or a domain refuses the whole script. Generate it from a factory without that
   mapping and the mappings that reference it, and write their tables by hand.
 - With a schema per tenant the names are unqualified: set `search_path` before running it.
 - A table mapped without a schema and one of the same name mapped in `public` are taken as two
   tables, though a default `search_path` makes them one. Name the schema the same way everywhere.
+
+### Keep the script in a test
+
+Commit the script as `schema.sql` and compare it with a new one in a test. A mapping change then
+shows in review as a diff of that file, and a person writes the migration next to it.
+
+```csharp
+// tests/Torpor.Samples.Tests/Schema/OrderingSchemaSnapshotTests.cs
+// Writing the script opens no connection, so this data source never connects.
+await using var dataSource = NpgsqlDataSource.Create("Host=localhost");
+
+var factory = SessionFactory.Create(
+    NpgsqlProvider.Create(dataSource),
+    OrderingMappings.AddTo
+);
+
+var script = factory.GenerateSchemaCreationScript().ToString();
+var received = Path.Combine(AppContext.BaseDirectory, "schema.received.sql");
+
+await File.WriteAllTextAsync(received, script);
+
+var committed = await File.ReadAllTextAsync(
+    Path.Combine(AppContext.BaseDirectory, "schema.sql")
+);
+
+await Assert
+    .That(script)
+    .IsEqualTo(committed)
+    .Because($"the new script is in {received}: copy it over schema.sql");
+```
+
+The test project copies the committed file next to the test binary:
+
+```xml
+<!-- tests/Torpor.Samples.Tests/Torpor.Samples.Tests.csproj -->
+<None
+  Include="..\..\samples\Ordering\Ordering.Persistence\Schema\schema.sql"
+  Link="schema.sql"
+  CopyToOutputDirectory="PreserveNewest"
+/>
+```
+
+- The script always has line feeds. If Git converts line endings on a machine, keep this file as it
+  is with a line in `.gitattributes`, such as `schema.sql text eol=lf` (with the file's path).
+- For the first version, run the test with an empty `schema.sql`, then copy the received file over
+  it.
+- `schema.sql` is what the mappings say. Do not edit it: your own changes go in the migrations.
+
+### What to add by hand
+
+| The script writes | You add, if you want it |
+|---|---|
+| `text` and `numeric` without a limit | Lengths, precision and scale |
+| No unique constraints, defaults or checks (other than for enums) | All of them. Torpor needs no default: it writes every column |
+| Indexes for collection keys only | Query indexes, and GIN indexes on `jsonb` |
+| A column for a key mapped as a plain field, such as `parent_id` of a tree | Its foreign key |
+| A column for a tenant mapped as a plain field | The tenant in keys, and row-level security policies |
+
+Put these in your migrations. With Flyway or DbUp, edit the copy of the script before its first
+run, or add a later migration. With Atlas, see [its recipe](#atlas).
+
+### Two errors to expect
+
+**`23502`, a null value in a `NOT NULL` column.** Two entities share one table, and only one of
+them maps a column that is not nullable. The script writes it `NOT NULL`, because the entity that
+maps it expects that. An insert through the other entity leaves the column out and fails. Give the
+column a default in your migration:
+
+```sql
+ALTER TABLE "documents" ALTER COLUMN "total" SET DEFAULT 0;
+```
+
+Do not drop the `NOT NULL` instead: [schema validation](#schema-validation) then reports the column
+for the entity that maps it.
+
+**`23503`, a foreign key violation.** No foreign key has `ON DELETE`, so deleting a row that another
+row still references fails. In the sample, that is deleting a customer that still has orders. Delete
+those rows, or clear their reference, in the same session before the delete. You can instead add
+`ON DELETE` in your migration, but the session does not see what the database then changes or
+removes.
 
 ## Enum types and check constraints
 
@@ -147,18 +228,117 @@ foreach (var type in ddl.OfType<CreateEnumTypeDdl>())
 
 ## Using a migration tool
 
-Any tool that runs SQL (Flyway, DbUp, Liquibase, sqitch, a hand-written runner) works:
+The create script is the first migration. After that, each mapping change needs a migration of its
+own:
 
-1. Write each table, column and index in a migration, as above.
-2. Generate the enum DDL with `EnumDdlScript.For` from a small program or a test that references
-   the mapping assembly; no database is needed. Copy the text into a migration, or have the program
-   write the file.
-3. When an enum gains a member, write the `ALTER TYPE` or the constraint swap by hand; regenerate
-   the DDL to see the new list.
-4. Run the migrations before the application starts. Keep `ValidateMappingsOnStart` on: it checks
-   the mappings against the entities, not against the database; [schema validation](#schema-validation)
-   checks the database, and must run after the migrations have finished.
+1. The test above fails, and the diff of `schema.sql` shows what changed.
+2. Write the `ALTER` statements in a new migration. The script never changes an existing table. When
+   an enum gains a member, this is `ALTER TYPE ... ADD VALUE` for a native enum, and `DROP
+   CONSTRAINT` then `ADD CONSTRAINT` for a text or integer column.
+3. Run the migrations before the application starts, then check the database with
+   [schema validation](#schema-validation).
 
+The recipes below start from `schema.sql` in the current folder and an empty PostgreSQL database
+`shop` on `localhost:5432`, user and password `shop`. Unlike the other snippets of this guide, they
+are not part of the build. Each was run once on 2026-12-23 against PostgreSQL 18.7, with the
+versions it names. Tools change: see their documentation for current options. Keep real passwords
+out of commands and files.
+
+### Flyway
+
+Run with [Flyway](https://documentation.red-gate.com/flyway) Community 13.15.0, installed as the
+`flyway` command.
+
+```sh
+mkdir -p db/migration
+cp schema.sql db/migration/V1__create_schema.sql
+flyway -url=jdbc:postgresql://localhost:5432/shop -user=shop -password=shop \
+  -locations=filesystem:db/migration migrate
+```
+
+A later change is the next file, `V2__<description>.sql`:
+
+```sh
+echo 'CREATE UNIQUE INDEX "orders_number_key" ON "orders" ("number");' \
+  > db/migration/V2__unique_order_number.sql
+flyway -url=jdbc:postgresql://localhost:5432/shop -user=shop -password=shop \
+  -locations=filesystem:db/migration migrate
+```
+
+### DbUp
+
+Run with [DbUp](https://dbup.readthedocs.io) (`dbup-postgresql` 7.0.1) and the .NET SDK 11. DbUp is
+a library, so the migrations are a small console application of yours:
+
+```sh
+dotnet new console -n Migrations
+cd Migrations
+dotnet add package dbup-postgresql
+mkdir Scripts
+cp ../schema.sql Scripts/0001_create_schema.sql
+```
+
+Its `Program.cs`:
+
+```csharp
+using System;
+using DbUp;
+
+var result = DeployChanges
+    .To.PostgresqlDatabase(args[0])
+    .WithScriptsFromFileSystem("Scripts")
+    .WithTransactionPerScript()
+    .LogToConsole()
+    .Build()
+    .PerformUpgrade();
+
+return result.Successful ? 0 : 1;
+```
+
+Run it from the `Migrations` folder:
+
+```sh
+dotnet run -- "Host=localhost;Port=5432;Database=shop;Username=shop;Password=shop"
+```
+
+A later change is the next file, `Scripts/0002_<description>.sql`, and the same command. DbUp reads
+`$name$` in a script as a variable: in what you add, write `$$` rather than a tagged dollar quote
+such as `$body$`, which DbUp refuses.
+
+### Atlas
+
+Run with [Atlas](https://atlasgo.io) 1.4.8, the official binary without a login, and Docker, which
+Atlas uses for a temporary database.
+
+Atlas compares the schema you want with the one your migrations give, and writes the difference.
+The schema you want is a folder of SQL files, read in name order: the script, then what you add by
+hand.
+
+```sh
+mkdir desired
+cp schema.sql desired/1_mappings.sql
+atlas migrate diff create_schema --dir "file://migrations" --to "file://desired" \
+  --dev-url "docker://postgres/18/dev?search_path=public"
+atlas migrate apply --dir "file://migrations" \
+  --url "postgres://shop:shop@localhost:5432/shop?search_path=public&sslmode=disable"
+```
+
+What you add by hand goes in a second file, so a new script does not lose it:
+
+```sh
+echo 'CREATE UNIQUE INDEX "orders_number_key" ON "orders" ("number");' > desired/2_by_hand.sql
+atlas migrate diff unique_order_number --dir "file://migrations" --to "file://desired" \
+  --dev-url "docker://postgres/18/dev?search_path=public"
+atlas migrate apply --dir "file://migrations" \
+  --url "postgres://shop:shop@localhost:5432/shop?search_path=public&sslmode=disable"
+```
+
+After a mapping change, copy the new `schema.sql` over `desired/1_mappings.sql` and run the same two
+commands with a new name. Read the migration before you apply it: Atlas compares two schemas, so it
+cannot know that a column was renamed, and may write a drop and an add, which loses the data.
+
+`search_path=public` limits Atlas to the `public` schema. If your mappings name schemas, leave
+`search_path` out of both URLs.
 
 ## Schema validation
 

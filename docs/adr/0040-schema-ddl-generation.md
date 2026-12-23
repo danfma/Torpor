@@ -110,8 +110,9 @@ the whole database: views, triggers, partitions, indexes. Torpor knows only its 
 
 After the first schema, the user commits the script as `schema.sql`, and a test compares it with a new
 one. A mapping change shows as a diff in review, a person writes the `ALTER`, and `ValidateSchemaAsync`
-checks the result. Atlas documents a source (`external_schema`) that takes such SQL as the desired
-state; we did not run it, and we did not verify which edition or login it needs.
+checks the result. Atlas can draft the `ALTER` from a folder of SQL files that starts with the script
+(slice 4). Atlas also documents a source (`external_schema`) that takes SQL from a program as the
+desired state; we did not run it, and we did not verify which edition or login it needs.
 
 ### 2. API
 
@@ -411,9 +412,24 @@ if (args is ["schema"])
      that the whole registry is refused for them alone. Under Native AOT the tests run in CI only.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
    reference, and a key-owning collection on a subtype, whose key column must be nullable.
-4. **Guide.** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column
+4. **Guide (built).** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column
    of the table in Context), the `23502` and `23503` cases, and recipes for Flyway, DbUp and Atlas.
    `docs/specification.md:409` and ADR-0029 are updated. *Exit:* each recipe we print was run once.
+
+   *As built:*
+   - The snapshot test is `tests/Torpor.Samples.Tests/Schema/OrderingSchemaSnapshotTests.cs`, and the
+     script it pins is `samples/Ordering/Ordering.Persistence/Schema/schema.sql`. It covers the
+     mappings of the persistence assembly, not the `order_notes` mapping of the app.
+   - The `23502` fix the guide gives is a column default. Dropping the `NOT NULL` makes validation
+     report `ColumnAllowsNull`.
+   - Without join tables, the `23503` case the guide gives is a delete of a row that another row
+     references. Decision 3's join rows are slice 3.
+   - The recipes were run on 2026-12-23 against PostgreSQL 18.7, from the text of the guide: Flyway
+     Community 13.15.0, `dbup-postgresql` 7.0.1 on .NET SDK 11.0.100, and Atlas 1.4.8 without a
+     login. None is a dependency of the repository, so CI does not run them.
+   - The Atlas recipe gives it a schema directory (the script, then what is added by hand) as the
+     desired state, so Atlas drafts each `ALTER` and a person reviews it. A rename came out as a drop
+     and an add.
 
 **Conflicts.** ADR-0035 slice 4 (#94) adds join tables to `CompiledCatalog.ExpectedTables()`, and
 ADR-0034 slice 5 (#93) changes the same class. Merge slice 1 before them, or rebase it after.
