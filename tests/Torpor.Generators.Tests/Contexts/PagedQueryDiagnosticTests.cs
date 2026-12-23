@@ -80,6 +80,34 @@ public sealed class PagedQueryDiagnosticTests
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0077");
     }
 
+    /// <summary>An association is refused on <c>[Sql]</c>, and its name in the text is that one mistake.</summary>
+    [Test]
+    public async Task ASqlTextThatNamesAnAssociationIsReportedOnce()
+    {
+        var diagnostic = Refusal(
+            """[Sql("SELECT {o.*} FROM {Order o} WHERE :lines IS NULL")] public partial ValueTask<IList<Order>> Find(Torpor.Sessions.Associations.Association<Order> lines);"""
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0077");
+    }
+
+    /// <summary>Paging written as text, as LINQ or SQL would write it, is told of the parameter.</summary>
+    [Test]
+    [Arguments("from o in Orders select o take 5")]
+    [Arguments("from o in Orders select o skip 5")]
+    [Arguments("from o in Orders select o limit 5")]
+    [Arguments("(from o in Orders select o).Take(5)")]
+    [Arguments("(from o in Orders select o).Skip(5)")]
+    public async Task PagingWrittenInAQueryTextNamesThePageParameter(string query)
+    {
+        var diagnostic = Refusal(
+            $"""[Query("{query}")] public partial ValueTask<IList<Order>> Find();"""
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0089");
+        await Assert.That(diagnostic.Message).Contains("a Page parameter");
+    }
+
     [Test]
     public async Task APageIsNoValueOfAQueryText()
     {

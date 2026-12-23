@@ -15,6 +15,9 @@ internal static class SyntaxErrors
 {
     private const string TooManyCharacters = "CS1012";
 
+    private const string TakeAPage =
+        "; a query takes no paging in its text: give the method a Page parameter";
+
     public static QueryFinding? FirstOf(string text, ExpressionSyntax expression)
     {
         var error = expression
@@ -64,6 +67,24 @@ internal static class SyntaxErrors
                 new TextRange(trivia.SpanStart, trivia.Span.Length),
                 "a preprocessor directive is not part of a query, and one could drop a filter; remove it"
             );
+    }
+
+    /// <summary><c>(from …).Take(5)</c>, as LINQ's method syntax would page a query.</summary>
+    public static QueryFinding? PagingAround(string text)
+    {
+        var tokens = TokensOf(text).ToList();
+
+        var call = tokens
+            .Skip(1)
+            .Where(
+                (token, index) =>
+                    token.Text is "Skip" or "Take" && tokens[index].IsKind(SyntaxKind.DotToken)
+            )
+            .FirstOrDefault();
+
+        return call.Text is null or ""
+            ? null
+            : Finding(SyntaxRanges.RangeOf(call), $"'{call.Text}' pages a query{TakeAPage}");
     }
 
     /// <summary>A comment after the query is not text left over; a token is.</summary>
@@ -117,6 +138,7 @@ internal static class SyntaxErrors
             "desc" or "DESC" => "; write 'descending'",
             "asc" or "ASC" => "; write 'ascending'",
             "order" => "; write 'orderby' as one word",
+            "skip" or "take" or "limit" or "offset" or "LIMIT" or "OFFSET" => TakeAPage,
             _ => "",
         };
 
