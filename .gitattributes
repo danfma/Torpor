@@ -1,0 +1,2 @@
+# The create script is compared byte for byte, and Torpor writes it with line feeds.
+samples/Ordering/Ordering.Persistence/Schema/schema.sql text eol=lf

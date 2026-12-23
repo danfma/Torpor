@@ -32,6 +32,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The committed create script of the Ordering sample (ADR-0040). -->
+    <None
+      Include="..\..\samples\Ordering\Ordering.Persistence\Schema\schema.sql"
+      Link="schema.sql"
+      CopyToOutputDirectory="PreserveNewest"
+    />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\samples\Ordering\Ordering.App\Ordering.App.csproj" />
     <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
     <ProjectReference Include="..\..\src\Torpor.Hosting\Torpor.Hosting.csproj" />
