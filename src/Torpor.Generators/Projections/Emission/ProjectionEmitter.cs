@@ -25,8 +25,9 @@ internal static class ProjectionEmitter
     private const string MemberType = "global::Torpor.Sql.ProjectionMember";
     private const string ColumnMap = "global::Torpor.Sql.ProjectionColumnMap";
     private const string Conversions = "global::Torpor.Conversion.ValueConversions";
+    private const string Readers = "global::Torpor.Sql.ProjectionColumnReaders";
 
-    private const string ReadArguments = "reader, columns[{0}], conversions";
+    private const string ReadArguments = "reader, columns[{0}], readers, conversions";
 
     public static string Emit(Projection projection)
     {
@@ -80,6 +81,8 @@ internal static class ProjectionEmitter
         code.Open($"file readonly struct {name} : {ProjectionPort}<{type.QualifiedName}>");
         EmitShape(code, type);
         code.Line();
+        code.Line("public static bool UsesColumnReaders => true;");
+        code.Line();
         EmitValidate(code, type);
         code.Line();
         EmitRead(code, type);
@@ -128,12 +131,14 @@ internal static class ProjectionEmitter
     }
 
     /// <summary>
-    /// One check per member the value conversions read, so a component or an ambiguous type fails
-    /// before any I/O. A nullable member checks the type it reads, never its nullable form.
+    /// Native SQL checks each member the value conversions read, so a component or an ambiguous
+    /// type fails before any I/O. A criteria checks each member against its column instead. A
+    /// nullable member checks the type it reads, never its nullable form.
     /// </summary>
     private static void EmitValidate(CodeWriter code, ProjectedType type)
     {
-        code.Open($"public static void Validate({Conversions} conversions)");
+        code.Open($"public static void Validate({Conversions} conversions, {Readers} readers)");
+        code.Open("if (readers.IsNone)");
 
         foreach (var member in type.Members.Where(member => member.ReadsThroughConversions))
         {
@@ -142,13 +147,22 @@ internal static class ProjectionEmitter
             );
         }
 
+        code.Line("return;");
+        code.Close();
+        code.Line();
+
+        for (var member = 0; member < type.Members.Count; member++)
+        {
+            code.Line($"readers.EnsureMember<{type.Members[member].ValueType}>({member});");
+        }
+
         code.Close();
     }
 
     private static void EmitRead(CodeWriter code, ProjectedType type)
     {
         code.Open(
-            $"public static {type.QualifiedName} Read({GeneratedSyntax.DataReader} reader, {ColumnMap} columns, {Conversions} conversions)"
+            $"public static {type.QualifiedName} Read({GeneratedSyntax.DataReader} reader, {ColumnMap} columns, {Readers} readers, {Conversions} conversions)"
         );
 
         var members = type.Members.Select((member, index) => (member, index)).ToArray();
@@ -207,30 +221,41 @@ internal static class ProjectionEmitter
             : Call(index);
 
     /// <summary>
-    /// The method that reads one member from its column. A nullable member asks for NULL and reads
-    /// the value type itself; every other member asks for NULL too and throws, naming the member
-    /// and the column, because arbitrary SQL returns NULLs no schema excludes.
+    /// The method that reads one member from its column, through the column's own reader when a
+    /// criteria gives one. A nullable member asks for NULL and reads the value type itself; every
+    /// other member asks for NULL too and throws, naming the member and the column, because
+    /// arbitrary SQL returns NULLs no schema excludes.
     /// </summary>
     private static void EmitMemberRead(CodeWriter code, ProjectedMember member, int index)
     {
-        var read = Provided(member);
+        var read =
+            $"readers.TryGet<{member.ValueType}>({index}, out var read) ? read(reader, ordinal) : {Provided(member)}";
 
         var signature =
-            $"({GeneratedSyntax.DataReader} reader, int ordinal, {Conversions} conversions)";
+            $"({GeneratedSyntax.DataReader} reader, int ordinal, {Readers} readers, {Conversions} conversions)";
 
         if (member.IsNullable)
         {
-            var absent = member.IsValueType ? $"default({member.ValueType}?)" : "null";
+            var type = $"{member.ValueType}?";
 
-            code.Line($"private static {member.ValueType}? {Reader(index)}{signature} =>");
-            code.Line($"    reader.IsDBNull(ordinal) ? {absent} : {read};");
+            code.Open($"private static {type} {Reader(index)}{signature}");
+            code.Open("if (reader.IsDBNull(ordinal))");
+            code.Line(member.IsValueType ? $"return default({type});" : "return null;");
+            code.Close();
+            code.Line();
+            code.Line($"return {read};");
+            code.Close();
 
             return;
         }
 
         code.Open($"private static {member.ValueType} {Reader(index)}{signature}");
         code.Open("if (reader.IsDBNull(ordinal))");
-        code.Line($"throw Members.NullInMember({index}, reader.GetName(ordinal));");
+
+        code.Line(
+            $"throw readers.IsNone ? Members.NullInMember({index}, reader.GetName(ordinal)) : Members.NullInProjectedMember({index}, reader.GetName(ordinal));"
+        );
+
         code.Close();
         code.Line();
         code.Line($"return {read};");

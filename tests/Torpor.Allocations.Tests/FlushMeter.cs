@@ -6,7 +6,8 @@ namespace Torpor.Allocations.Tests;
 /// <summary>
 /// What adding and flushing N entities allocates on the calling thread, through the session's public
 /// seams only (<c>Add</c>, <c>Flush</c>) over the scripted driver: the numbers the tests pin. Bytes
-/// are exact and the same on any machine, once warm-up flushes have paid the one-time costs.
+/// are exact and the same on any machine, once warm-up flushes have paid the one-time costs. The
+/// query pins measure their steps with it too.
 /// </summary>
 internal static class FlushMeter
 {
@@ -91,6 +92,26 @@ internal static class FlushMeter
         step();
 
         return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+
+    /// <summary>The fewest bytes a step allocates once warmed up.</summary>
+    /// <param name="step">The step.</param>
+    /// <returns>The bytes.</returns>
+    public static long SmallestBytesAllocatedBy(Action step)
+    {
+        for (var warmup = 0; warmup < Warmups; warmup++)
+        {
+            BytesAllocatedBy(step);
+        }
+
+        var smallest = BytesAllocatedBy(step);
+
+        for (var repeat = 1; repeat < Repeats; repeat++)
+        {
+            smallest = Math.Min(smallest, BytesAllocatedBy(step));
+        }
+
+        return smallest;
     }
 
     /// <summary>Runs one step and returns both the bytes the calling thread allocated and its result.</summary>

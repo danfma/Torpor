@@ -1,8 +1,8 @@
 using System;
 
-namespace Torpor.Conversion;
+namespace Torpor.Sql;
 
-/// <summary>How the conversion messages name a type: <c>System.Int32</c>, <c>Shop.OrderId?</c>.</summary>
+/// <summary>How the messages name a type: <c>System.Int32</c>, <c>Shop.OrderId?</c>.</summary>
 internal static class TypeNames
 {
     public static string Of(Type type) =>

@@ -1,9 +1,13 @@
 using System;
 using Torpor.Conversion;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Queries;
 
-/// <summary>The result transformers of native queries, NHibernate's <c>Transformers</c>.</summary>
+/// <summary>
+/// The result transformers of native queries and of criteria that read columns, NHibernate's
+/// <c>Transformers</c>.
+/// </summary>
 public static class Transformers
 {
     /// <summary>

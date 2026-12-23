@@ -9,16 +9,13 @@ internal static class ConversionHelperWriter
     private const string ToProviderSignature =
         $"private static TProvider {ToProvider}<TConverter, TDomain, TProvider>(TDomain value)";
 
-    /// <summary>
-    /// Writes both helpers, the read one under <paramref name="fromProvider"/> for a class that may
-    /// declare a member of its usual name.
-    /// </summary>
-    public static void Write(CodeWriter code, string fromProvider = FromProvider)
+    /// <summary>Writes both helpers.</summary>
+    public static void Write(CodeWriter code)
     {
         // Converters may implement their static members explicitly, so they are called through
         // the interface constraint rather than by name.
         code.Line(
-            $"private static TDomain {fromProvider}<TConverter, TDomain, TProvider>(TProvider value)"
+            $"private static TDomain {FromProvider}<TConverter, TDomain, TProvider>(TProvider value)"
         );
 
         WriteConstraints(code);

@@ -12,7 +12,11 @@ namespace Torpor.Generators.Contexts.Queries;
 internal static class PageRules
 {
     /// <summary>TORP0077 for what a signature or <c>[Query]</c> method cannot do with its pages.</summary>
-    public static IEnumerable<PipelineDiagnostic> RefusalsOf(QueryMethod method, ContextEntity read)
+    public static IEnumerable<PipelineDiagnostic> RefusalsOf(
+        QueryMethod method,
+        ContextEntity read,
+        RowsRead rows
+    )
     {
         var pages = method.Parameters.Where(parameter => parameter.IsPage).ToList();
 
@@ -21,7 +25,7 @@ internal static class PageRules
             return [];
         }
 
-        return ReasonOf(method, pages, read) is { } reason
+        return ReasonOf(method, pages, read, rows) is { } reason
             ? [DeclarationRules.NotAQuery(method, reason)]
             : [];
     }
@@ -47,7 +51,8 @@ internal static class PageRules
     private static string? ReasonOf(
         QueryMethod method,
         List<QueryParameter> pages,
-        ContextEntity read
+        ContextEntity read,
+        RowsRead rows
     )
     {
         if (pages.Count > 1)
@@ -57,17 +62,46 @@ internal static class PageRules
 
         var page = pages[0];
 
-        return method.Return.Shape switch
+        return ShapeRefusalOf(method, page, read, rows) ?? DeclarationRefusalOf(page);
+    }
+
+    /// <summary>Why the result has no page, or <see langword="null"/>.</summary>
+    private static string? ShapeRefusalOf(
+        QueryMethod method,
+        QueryParameter page,
+        ContextEntity read,
+        RowsRead rows
+    )
+    {
+        // After a 'select', 'long' and 'bool' are one value, not a count.
+        var shape = rows switch
         {
+            RowsRead.Entities => method.Return.Shape,
+            RowsRead.Values => method.Return.SelectedShape,
+            _ => ReturnShape.List,
+        };
+
+        return shape switch
+        {
+            ReturnShape.Optional or ReturnShape.Single when rows == RowsRead.Values =>
+                $"parameter '{page.Name}' is a Page, and a query that returns one value has no page; remove it, or return ValueTask<IList<T>> of the value",
             ReturnShape.Count or ReturnShape.Exists =>
                 $"parameter '{page.Name}' is a Page, which a count or exists query does not apply; remove it",
             ReturnShape.Optional or ReturnShape.Single =>
                 $"parameter '{page.Name}' is a Page, and a query that returns one entity has no page; remove it, or return ValueTask<IList<{read.Name}>>",
-            _ when page.IsNullable =>
-                $"parameter '{page.Name}' is a nullable Page, and a query applies the page it is given; declare it without '?', or declare a second method without it",
-            _ when page.IsOptional =>
-                $"parameter '{page.Name}' is an optional Page, and the default value of a Page is no page, so a call that omits it throws; remove the default, or declare a second method without it",
             _ => null,
         };
+    }
+
+    private static string? DeclarationRefusalOf(QueryParameter page)
+    {
+        if (page.IsNullable)
+        {
+            return $"parameter '{page.Name}' is a nullable Page, and a query applies the page it is given; declare it without '?', or declare a second method without it";
+        }
+
+        return page.IsOptional
+            ? $"parameter '{page.Name}' is an optional Page, and the default value of a Page is no page, so a call that omits it throws; remove the default, or declare a second method without it"
+            : null;
     }
 }

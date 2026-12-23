@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using Torpor.Conversion;
 using Torpor.Sessions.Tracking;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Queries;
 

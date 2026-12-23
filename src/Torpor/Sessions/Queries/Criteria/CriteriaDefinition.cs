@@ -65,6 +65,56 @@ internal sealed class CriteriaDefinition<TEntity>
     /// </summary>
     internal bool? ReadOnly { get; }
 
+    /// <summary>
+    /// The statements that read <paramref name="columns"/> with this filter, order and paging
+    /// (ADR-0041, Decisions 4 and 5).
+    /// </summary>
+    /// <param name="columns">The selected columns: the shape each belongs to and its ordinal.</param>
+    /// <param name="distinct">Whether each row is read once.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The criteria has a lock or a fetch, or a column is of another mapping of the entity.
+    /// </exception>
+    internal ProjectedStatements Project(
+        ReadOnlySpan<(EntityShape Shape, int Ordinal)> columns,
+        bool distinct
+    )
+    {
+        var ordinals = new int[columns.Length];
+
+        for (var i = 0; i < ordinals.Length; i++)
+        {
+            Criterion<TEntity>.ValidateShape(columns[i].Shape, Shape);
+            ordinals[i] = columns[i].Ordinal;
+        }
+
+        if (RowLock is not null)
+        {
+            throw new InvalidOperationException(
+                "SetProjection cannot follow SetLockMode: a projected row has no identity to check. "
+                    + "Read the entities, or write the statement with [Sql]."
+            );
+        }
+
+        if (Fetches.Length > 0)
+        {
+            throw new InvalidOperationException(
+                "SetProjection cannot follow Fetch: a projected row has no entity to fill."
+            );
+        }
+
+        return distinct
+            ? new(
+                new DistinctSelectShape<TEntity>(Shape, ordinals, _orders, _skip, _take),
+                new DistinctCountShape(Shape, ordinals),
+                UnselectedOrder(ordinals)
+            )
+            : new(
+                new ColumnSelectShape<TEntity>(Shape, ordinals, _orders, _skip, _take),
+                Count,
+                null
+            );
+    }
+
     internal CriteriaDefinition<TEntity> Where(Criterion<TEntity> criterion)
     {
         ArgumentNullException.ThrowIfNull(criterion);
@@ -141,6 +191,21 @@ internal sealed class CriteriaDefinition<TEntity>
     /// <summary>Replaces the mode the criteria reads its entities in. The count reads no entity.</summary>
     internal CriteriaDefinition<TEntity> SetReadOnly(bool readOnly) =>
         new(Source, _predicate, _orders, _skip, _take, Fetches, RowLock, readOnly);
+
+    /// <summary>PostgreSQL requires every sort key of a distinct select among its columns.</summary>
+    private string? UnselectedOrder(int[] ordinals)
+    {
+        foreach (var order in _orders)
+        {
+            if (!order.SortsByOneOf(ordinals))
+            {
+                return $"A distinct projection cannot be sorted by {order.Description}: "
+                    + "a distinct select sorts only by the columns it selects.";
+            }
+        }
+
+        return null;
+    }
 
     internal string Render(CriteriaRenderContext context, CriteriaCommandShape shape) =>
         shape.Render(context, _predicate);

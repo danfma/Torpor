@@ -58,6 +58,12 @@ public sealed class Order<TEntity>
         _descending = descending;
     }
 
+    /// <summary>Gets the sort key as a refusal names it.</summary>
+    internal string Description =>
+        _jsonPath is null
+            ? $"column '{_shape.ColumnAt(_ordinal)}'"
+            : $"a path inside column '{_shape.ColumnAt(_ordinal)}'";
+
     internal static Order<TEntity> OwnedJson(
         EntityShape shape,
         int ordinal,
@@ -65,6 +71,10 @@ public sealed class Order<TEntity>
         JsonScalarType? scalarType,
         bool descending
     ) => new(shape, ordinal, ownedPath, scalarType, descending, copy: false);
+
+    /// <summary>Gets whether the key is one of the columns at <paramref name="ordinals"/> itself.</summary>
+    internal bool SortsByOneOf(int[] ordinals) =>
+        _jsonPath is null && Array.IndexOf(ordinals, _ordinal) >= 0;
 
     internal void Validate(EntityShape shape) => Criterion<TEntity>.ValidateShape(_shape, shape);
 
