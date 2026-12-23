@@ -68,13 +68,7 @@ internal sealed record TextQueryKind : IQueryKind
         }
 
         var reading = source.Reading
-            ?? NotAQueryExpression.RefusalNaming(
-                selection
-                    .Declaration.Aggregates.First(aggregate =>
-                        aggregate.EntityIdentity == entity.Identity
-                    )
-                    .PropertyName
-            );
+            ?? NotAQueryExpression.RefusalNaming(selection.DeclarationOf(entity).PropertyName);
 
         return new QueryBinder(selection, entity, forwarders).Bind(method, reading, source.Map);
     }

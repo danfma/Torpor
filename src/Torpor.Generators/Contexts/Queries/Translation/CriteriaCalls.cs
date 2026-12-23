@@ -17,11 +17,19 @@ internal sealed class CriteriaCalls(ContextEntity entity)
     public string IsNull(ContextColumn column, bool negated) =>
         $"{Column(column)}.{(negated ? "IsNotNull" : "IsNull")}()";
 
-    /// <summary>An array is passed as it is; any other collection is spread into one.</summary>
+    /// <summary>
+    /// An array is passed as it is. A collection of a reference type is read through the interface
+    /// it declares its elements by, since a spread takes the type's own <c>GetEnumerator</c>; a
+    /// struct is spread, which does not box it.
+    /// </summary>
     public string In(ContextColumn column, QueryParameter values) =>
-        values.Element is { IsOfArray: true }
-            ? $"{Column(column)}.In(@{values.Name})"
-            : $"{Column(column)}.In([.. @{values.Name}])";
+        values.Element switch
+        {
+            { IsOfArray: true } => $"{Column(column)}.In(@{values.Name})",
+            { IsOfReference: true } =>
+                $"{Column(column)}.In(global::System.Linq.Enumerable.ToArray<{column.ComparedType}>(@{values.Name}))",
+            _ => $"{Column(column)}.In([.. @{values.Name}])",
+        };
 
     public static string Junction(bool isOr, IReadOnlyList<string> terms) =>
         $"{Restrictions}.{(isOr ? "Or" : "And")}({string.Join(", ", terms)})";

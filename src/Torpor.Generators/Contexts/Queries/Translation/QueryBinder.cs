@@ -49,7 +49,7 @@ internal sealed class QueryBinder(
 
     private CriteriaQuery? Plan(QueryMethod method, QueryModel model, QueryBinding binding)
     {
-        if (!ReadsItsOwnRoot(method, model, binding))
+        if (RefuseForeignRoot(method, model, binding))
         {
             return null;
         }
@@ -149,17 +149,17 @@ internal sealed class QueryBinder(
 
     /// <summary>
     /// TORP0090 for a source that is no repository of the context, and TORP0079 for one that is
-    /// another repository's: a repository reads its own root.
+    /// another repository's: a repository reads its own root. Whether it refused.
     /// </summary>
-    private bool ReadsItsOwnRoot(QueryMethod method, QueryModel model, QueryBinding binding)
+    private bool RefuseForeignRoot(QueryMethod method, QueryModel model, QueryBinding binding)
     {
         var aggregates = selection.Declaration.Aggregates;
-        var own = aggregates.First(aggregate => aggregate.EntityIdentity == entity.Identity);
+        var own = selection.DeclarationOf(entity);
         var source = model.Source.Text;
 
         if (source == own.PropertyName)
         {
-            return true;
+            return false;
         }
 
         var read = aggregates.FirstOrDefault(aggregate => aggregate.PropertyName == source);
@@ -195,6 +195,6 @@ internal sealed class QueryBinder(
             );
         }
 
-        return false;
+        return true;
     }
 }

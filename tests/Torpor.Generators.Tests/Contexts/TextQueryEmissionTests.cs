@@ -8,6 +8,9 @@ public sealed class TextQueryEmissionTests
     private const string Orders = "global::Shop.Persistence.OrderColumns";
     private const string Restrictions = "global::Torpor.Sessions.Queries.Criteria.Restrictions";
 
+    private const string ToArray =
+        "Id.In(global::System.Linq.Enumerable.ToArray<global::System.Guid>(@ids))";
+
     [Test]
     [Arguments("o.Priority == priority", "Priority.Eq(@priority)")]
     [Arguments("o.Priority != priority", "Priority.Ne(@priority)")]
@@ -71,9 +74,9 @@ public sealed class TextQueryEmissionTests
 
     [Test]
     [Arguments("System.Guid[] ids", "Id.In(@ids)")]
-    [Arguments("List<System.Guid> ids", "Id.In([.. @ids])")]
-    [Arguments("IReadOnlyCollection<System.Guid> ids", "Id.In([.. @ids])")]
-    [Arguments("IEnumerable<System.Guid> ids", "Id.In([.. @ids])")]
+    [Arguments("List<System.Guid> ids", ToArray)]
+    [Arguments("IReadOnlyCollection<System.Guid> ids", ToArray)]
+    [Arguments("IEnumerable<System.Guid> ids", ToArray)]
     public async Task ContainsIsInAndACollectionThatIsNoArrayIsSpread(string parameter, string call)
     {
         await Assert
@@ -107,8 +110,9 @@ public sealed class TextQueryEmissionTests
             .IsLessThan(implementation.IndexOf(".Query<", System.StringComparison.Ordinal));
     }
 
+    /// <summary>A collection's null would otherwise name no parameter of the method.</summary>
     [Test]
-    public async Task ACollectionThatIsNoArrayNeedsNoGuard()
+    public async Task ANullCollectionIsRefusedByTheNameOfItsParameter()
     {
         await Assert
             .That(
@@ -117,7 +121,43 @@ public sealed class TextQueryEmissionTests
                     "public partial ValueTask<IList<Order>> Find(List<System.Guid> ids);"
                 )
             )
-            .DoesNotContain("ThrowIfNull");
+            .Contains("ArgumentNullException.ThrowIfNull(@ids, nameof(@ids));");
+    }
+
+    /// <summary>A struct is never null, and testing it would box it.</summary>
+    [Test]
+    public async Task ACollectionThatIsAStructIsSpreadAndNeedsNoGuard()
+    {
+        var implementation = Implementation(
+            "from o in Orders where ids.Contains(o.Id) select o",
+            "public partial ValueTask<IList<Order>> Find(System.ArraySegment<System.Guid> ids);"
+        );
+
+        await Assert.That(implementation).Contains("Id.In([.. @ids])");
+        await Assert.That(implementation).DoesNotContain("ThrowIfNull");
+    }
+
+    /// <summary>A spread takes the type's own <c>GetEnumerator</c>, which need not give the element.</summary>
+    [Test]
+    public async Task ACollectionIsReadThroughTheInterfaceItDeclaresItsElementsBy()
+    {
+        const string members = """
+            public sealed class Ids : IEnumerable<System.Guid>
+            {
+                IEnumerator<System.Guid> IEnumerable<System.Guid>.GetEnumerator() => null!;
+
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => null!;
+
+                public System.Collections.IEnumerator GetEnumerator() => null!;
+            }
+
+            [Query("from o in Orders where ids.Contains(o.Id) select o")]
+            public partial ValueTask<IList<Order>> Find(Ids ids);
+            """;
+
+        var (_, output) = ContextHarness.RunOrderRepository(members);
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]

@@ -20,7 +20,7 @@ internal sealed class QueryBinding(SourceTextMap map)
 
     public IReadOnlyList<PipelineDiagnostic> Warnings => _warnings;
 
-    /// <summary>The arrays the generated method refuses as null before it builds the query.</summary>
+    /// <summary>The arrays and collections the generated method refuses as null before it builds the query.</summary>
     public IReadOnlyList<string> Guarded => _guarded;
 
     public bool IsStopped { get; private set; }
@@ -29,12 +29,15 @@ internal sealed class QueryBinding(SourceTextMap map)
 
     public void Use(QueryParameter parameter) => _used.Add(parameter.Name);
 
-    /// <summary>A null array is an empty span to <c>In</c>, so <c>!Contains</c> of one reads every row.</summary>
-    public void Guard(QueryParameter array)
+    /// <summary>
+    /// A null array is an empty span to <c>In</c>, so <c>!Contains</c> of one reads every row; a
+    /// null collection would throw without naming the parameter.
+    /// </summary>
+    public void Guard(QueryParameter collection)
     {
-        if (!_guarded.Contains(array.Name))
+        if (!_guarded.Contains(collection.Name))
         {
-            _guarded.Add(array.Name);
+            _guarded.Add(collection.Name);
         }
     }
 

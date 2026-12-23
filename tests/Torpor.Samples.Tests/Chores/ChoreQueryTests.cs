@@ -172,7 +172,11 @@ public sealed class ChoreQueryTests
             .Throws<ArgumentNullException>()
             .WithParameterName("codes");
 
-        await Assert.That(async () => await chores.AmongList(null!)).Throws<Exception>();
+        await Assert
+            .That(async () => await chores.AmongList(null!))
+            .Throws<ArgumentNullException>()
+            .WithParameterName("codes");
+
         await Assert.That(scenario.Database.Commands).IsEmpty();
     }
 

@@ -60,6 +60,70 @@ public sealed class TextQueryLiteralTests
         await Assert.That(TextQueryLocations.MessageOf(diagnostic)).StartsWith(message);
     }
 
+    /// <summary>A query reads a name without its <c>@</c>, which the type's own name keeps.</summary>
+    [Test]
+    public async Task AConstantIsNamedThroughANamespaceThatIsAReservedWord()
+    {
+        const string entity = """
+            namespace Shop.@event
+            {
+                public enum Kind
+                {
+                    Draft,
+                }
+            }
+
+            namespace Shop
+            {
+                public sealed class Note
+                {
+                    private System.Guid _id;
+
+                    private @event.Kind _kind;
+
+                    public System.Guid Id => _id;
+
+                    public @event.Kind Kind => _kind;
+                }
+
+                public sealed class NoteMapping : Torpor.Mapping.ClassMapping<Note>
+                {
+                    public NoteMapping()
+                    {
+                        Table("notes");
+                        Id<System.Guid>("_id");
+                        Field<@event.Kind>("_kind");
+                    }
+                }
+
+                [Torpor.Contexts.Aggregate(typeof(Note))]
+                public sealed partial class NoteSession;
+            }
+            """;
+
+        const string repository = """
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            using Torpor.Contexts;
+
+            namespace Shop;
+
+            public sealed partial class NoteSession
+            {
+                public sealed partial class NoteRepository
+                {
+                    [Query("from n in Notes where n.Kind == Shop.@event.Kind.Draft select n")]
+                    public partial ValueTask<IList<Note>> Find();
+                }
+            }
+            """;
+
+        var (run, output) = ContextHarness.Run(entity, repository);
+
+        await Assert.That(string.Join("\n", run.Diagnostics)).IsEqualTo("");
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
     /// <summary>A name is compared by its value, and the advice writes it as C# takes it.</summary>
     [Test]
     [Arguments("o.Kind == Draft", "Draft")]

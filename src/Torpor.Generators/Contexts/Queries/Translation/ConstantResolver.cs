@@ -25,11 +25,15 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
             return false;
         }
 
-        var type = column.ComparedTypeDisplay.Split('.');
+        var type = column
+            .ComparedTypeDisplay.Split('.')
+            .Select(segment => segment.TrimStart('@'))
+            .ToList();
+
         var written = value.Names.Take(value.Names.Count - 1).Select(name => name.Text).ToList();
 
-        return written.Count <= type.Length
-            && written.SequenceEqual(type.Skip(type.Length - written.Count));
+        return written.Count <= type.Count
+            && written.SequenceEqual(type.Skip(type.Count - written.Count));
     }
 
     public string? EnumConstant(
@@ -41,9 +45,9 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
     {
         var constant = value.Names[value.Names.Count - 1].Text;
 
-        var members = column.EnumMembers!.Value;
+        var constants = column.EnumMembers!.Value;
 
-        if (members.FirstOrDefault(member => member.Name == constant) is { } found)
+        if (constants.FirstOrDefault(member => member.Name == constant) is { } found)
         {
             // By value: whatever attribute the constant carries stays out of the generated file.
             return $"({column.ComparedType})({found.Value}) /* {found.Name} */";
@@ -56,7 +60,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
                 value.Text,
                 variable,
                 method,
-                $"; '{column.ComparedTypeDisplay}' has the constants: {string.Join(", ", members.Select(member => member.Written()))}"
+                $"; '{column.ComparedTypeDisplay}' has the constants: {string.Join(", ", constants.Select(member => member.Written()))}"
             )
         );
 

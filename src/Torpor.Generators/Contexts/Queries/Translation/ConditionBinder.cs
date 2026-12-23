@@ -124,7 +124,7 @@ internal sealed class ConditionBinder(
     {
         if (members.Resolve(member) is not { } column)
         {
-            Used(value);
+            MarkUsed(value);
 
             return null;
         }
@@ -133,7 +133,7 @@ internal sealed class ConditionBinder(
 
         if (isOrderTest && column.IsEnum)
         {
-            Used(value);
+            MarkUsed(value);
 
             return Stop(
                 comparison.Range,
@@ -144,7 +144,7 @@ internal sealed class ConditionBinder(
 
         if (isOrderTest && column.ComparedType == "bool")
         {
-            Used(value);
+            MarkUsed(value);
 
             return Stop(
                 comparison.Range,
@@ -173,7 +173,7 @@ internal sealed class ConditionBinder(
         return _calls.Compare(column, op, bound);
     }
 
-    private void Used(QueryOperand value)
+    private void MarkUsed(QueryOperand value)
     {
         if (value is NameOperand named)
         {
@@ -214,7 +214,7 @@ internal sealed class ConditionBinder(
 
         _nulls.Compared(membership, column, members.Written(column), passesNull: false, negations);
 
-        if (collection.Element is { IsOfArray: true })
+        if (collection.Element is { IsOfReference: true })
         {
             binding.Guard(collection);
         }
