@@ -216,16 +216,11 @@ internal static class ReferenceResolver
     }
 
     /// <summary>The identities above a subtype up to the root of its hierarchy.</summary>
-    private static List<string> AncestorsWithinHierarchy(SubclassMap sub, HierarchyRoot root)
-    {
-        var ancestors = sub
+    private static List<string> AncestorsWithinHierarchy(SubclassMap sub, HierarchyRoot root) =>
+        sub
             .AncestorIdentities.TakeWhile(identity => identity != root.EntityIdentity)
+            .Append(root.EntityIdentity)
             .ToList();
-
-        ancestors.Add(root.EntityIdentity);
-
-        return ancestors;
-    }
 
     private sealed record Subject(
         string EntityIdentity,

@@ -1060,16 +1060,18 @@ internal static class HierarchyResolver
                 .Distinct(StringComparer.Ordinal)
         );
 
+        var withRows = IdentitiesWithRows(subIndices.Select(idx => state.Results[idx]));
+
+        // No row is of a type without rows, so its references order no flush and close no cycle.
         var allReferences = EquatableArray.From(
             rootMap
-                .References.Select(member => member.Reference!.TargetIdentity)
-                .Concat(
-                    subIndices.SelectMany(idx =>
-                        state
-                            .Results[idx]
-                            .Subclass!.References.Select(member => member.Reference!.TargetIdentity)
-                    )
+                .References.Concat(
+                    subIndices
+                        .Select(idx => state.Results[idx].Subclass!)
+                        .Where(sub => withRows.Contains(sub.EntityIdentity))
+                        .SelectMany(sub => sub.References)
                 )
+                .Select(member => member.Reference!.TargetIdentity)
                 .Distinct(StringComparer.Ordinal)
         );
 

@@ -493,6 +493,8 @@ public sealed class WirePaymentMapping : SubclassMapping<WirePayment>
   `DiscriminatorValue`, a concrete root included; an abstract class has none.
 - **The columns of a subclass must accept NULL** in the table, also when the field is not nullable,
   because the rows of the other classes leave them empty.
+- **A subclass maps no column of the root**, so a composite reference that shares a column with the
+  root's key is declared on the root (TORP0158).
 - **Associations and bags** may be declared on the root or on a subclass, and may point to either.
   A subclass has those of the classes above it too.
 - **The names `<Subclass>Columns` and `<Subclass>Associations` are reserved** in the namespace of the

@@ -152,6 +152,172 @@ public sealed partial class TphAssociationGeneratorTests
             .IsEqualTo(Source(without, "WirePaymentMapping.Associations"));
     }
 
+    /// <summary>No row is of it, so the runtime has no edge and no order to find.</summary>
+    [Test]
+    public async Task AReferenceOfASubtypeWithoutRowsClosesNoCycle()
+    {
+        const string domain = """
+            using System;
+            using Shop.Kernel;
+
+            namespace Shop;
+
+            public sealed class Customer
+            {
+                private Guid _id;
+                private Reference<Payment, Guid> _last;
+            }
+
+            public class Payment
+            {
+                private Guid _id;
+            }
+
+            public sealed class CardPayment : Payment
+            {
+                private Guid _network;
+            }
+
+            public abstract class VoidPayment : Payment
+            {
+                private Reference<Customer, Guid> _approver;
+            }
+            """;
+
+        const string mappings = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class CustomerMapping : ClassMapping<Customer>
+            {
+                public CustomerMapping()
+                {
+                    Table("customers");
+                    Id<Guid>("_id");
+                    ManyToOne<Payment, Guid>("_last");
+                }
+            }
+
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<Guid>("_id");
+                    Discriminator<string>("kind");
+                    DiscriminatorValue("payment");
+                }
+            }
+
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                    Field<Guid>("_network");
+                }
+            }
+
+            public sealed class VoidPaymentMapping : SubclassMapping<VoidPayment>
+            {
+                public VoidPaymentMapping()
+                {
+                    ManyToOne<Customer, Guid>("_approver");
+                }
+            }
+            """;
+
+        var (run, output) = Run(domain, mappings);
+
+        await Assert
+            .That(run.Diagnostics.Select(found => found.Id))
+            .IsEquivalentTo(["TORP0168"], CollectionOrdering.Any)
+            .Because(Messages(run));
+
+        await Assert.That(ErrorsOf(output)).IsEmpty();
+    }
+
+    /// <summary>A column of the root's key is the root's alone (ADR-0034, TORP0158).</summary>
+    [Test]
+    public async Task ACompositeReferenceOfASubtypeCannotShareAColumnOfTheRootKey()
+    {
+        const string domain = """
+            using System;
+            using Shop.Kernel;
+
+            namespace Shop;
+
+            public readonly record struct Key(Guid Region, Guid Number);
+
+            public sealed class Seat
+            {
+                private Key _id;
+            }
+
+            public class Payment
+            {
+                private Key _id;
+            }
+
+            public sealed class CardPayment : Payment
+            {
+                private Reference<Seat, Key> _seat;
+            }
+            """;
+
+        const string mappings = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class SeatMapping : ClassMapping<Seat>
+            {
+                public SeatMapping()
+                {
+                    Table("seats");
+                    ComponentAsId<Key>("_id", key =>
+                    {
+                        key.Field<Guid>("<Region>k__BackingField").Column("region");
+                        key.Field<Guid>("<Number>k__BackingField").Column("number");
+                    });
+                }
+            }
+
+            public sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    ComponentAsId<Key>("_id", key =>
+                    {
+                        key.Field<Guid>("<Region>k__BackingField").Column("region");
+                        key.Field<Guid>("<Number>k__BackingField").Column("number");
+                    });
+                    Discriminator<string>("kind");
+                    DiscriminatorValue("payment");
+                }
+            }
+
+            public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue("card");
+                    ManyToOne<Seat, Key>("_seat").Columns("region", "seat_number");
+                }
+            }
+            """;
+
+        var (run, _) = Run(domain, mappings);
+
+        await Assert.That(Messages(run)).Contains("TORP0158");
+    }
+
     [Test]
     [Arguments("CardPaymentAssociations")]
     [Arguments("WirePaymentAssociations")]

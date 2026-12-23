@@ -1,4 +1,3 @@
-using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -7,8 +6,8 @@ using TUnit.Assertions.Enums;
 namespace Torpor.Generators.Tests.Mapping;
 
 /// <summary>
-/// TORP0166: what a table-per-hierarchy mapping cannot do yet is an error at the mapping that asks
-/// for it, never code left out in silence.
+/// What a table-per-hierarchy mapping is refused for, never code left out in silence: TORP0166, for
+/// what a session context cannot do with one yet, and TORP0167, for columns nothing stores.
 /// </summary>
 public sealed class TphUnsupportedFeatureTests
 {
@@ -44,14 +43,6 @@ public sealed class TphUnsupportedFeatureTests
             private Payment _payment = null!;
         }
 
-        public sealed class Invoice
-        {
-            private Guid _id;
-            private Payment _payment = null!;
-            private CardPayment _card = null!;
-            private IList<Payment> _payments = [];
-        }
-
         public abstract class Voucher
         {
             private Guid _id;
@@ -80,7 +71,6 @@ public sealed class TphUnsupportedFeatureTests
                 Id<Guid>("_id");
                 Discriminator<string>("kind");
                 DiscriminatorValue("payment");
-                /*root*/
             }
         }
 
@@ -89,7 +79,6 @@ public sealed class TphUnsupportedFeatureTests
             public CardPaymentMapping()
             {
                 DiscriminatorValue("card");
-                /*card*/
             }
         }
         """;
@@ -247,18 +236,13 @@ public sealed class TphUnsupportedFeatureTests
                 .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
         );
 
-    private static bool Generated(GeneratorDriverRunResult run, string file) =>
-        run.GeneratedTrees.Any(tree =>
-            tree.FilePath.EndsWith("Shop.Persistence." + file, StringComparison.Ordinal)
-        );
-
     private static string Messages(GeneratorDriverRunResult run) =>
         string.Join("\n", run.Diagnostics.Select(diagnostic => diagnostic.ToString()));
 
-    private static GeneratorDriverRunResult Run(string mappings, string domain = Domain)
+    private static GeneratorDriverRunResult Run(string mappings)
     {
         var compilation = GeneratorHarness.CompilationAgainst(
-            GeneratorHarness.CompileReferenceAssembly(domain),
+            GeneratorHarness.CompileReferenceAssembly(Domain),
             mappings
         );
 

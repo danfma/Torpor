@@ -156,6 +156,11 @@ internal sealed class HierarchyAssociationWriter(
     private bool HasCollections(HierarchyType type) =>
         layout.Collections.Any(type.Has) || layout.ElementCollections.Any(type.Has);
 
+    /// <summary>
+    /// A switch over the types that have the associations being written. Unlike
+    /// <see cref="TypeTagSwitchWriter"/> it has no <c>default</c>: the other types have nothing to do,
+    /// and <c>TagOf</c> already refuses a class that is not mapped.
+    /// </summary>
     private void WriteSwitch(IReadOnlyList<HierarchyType> types, Func<HierarchyType, string> call)
     {
         code.Open("switch (TagOf(entity))");

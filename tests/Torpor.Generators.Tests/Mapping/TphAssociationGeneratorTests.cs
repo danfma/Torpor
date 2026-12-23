@@ -54,9 +54,17 @@ public sealed partial class TphAssociationGeneratorTests
             private IList<Note> _notes = [];
             private IList<Reply> _replies = [];
             private IList<Mark> _marks = [];
+            private Reference<Seat, SeatKey> _seat;
         }
 
         public readonly record struct Mark(string Text);
+
+        public readonly record struct SeatKey(Guid Region, Guid Number);
+
+        public sealed class Seat
+        {
+            private SeatKey _id;
+        }
 
         public sealed class WirePayment : Payment
         {
@@ -222,6 +230,34 @@ public sealed partial class TphAssociationGeneratorTests
             }
         }
         """;
+
+    [Test]
+    public async Task ACompositeReferenceAndAComponentBagOfASubtypeCompile()
+    {
+        var (run, output) = Run(
+            Mappings.Replace(
+                "/*card*/",
+                "ManyToOne<Seat, SeatKey>(\"_seat\").Columns(\"seat_region\", \"seat_number\"); Bag<Mark>(\"_marks\").Table(\"card_marks\").Key(\"payment_id\").Component(c => c.Property(mark => mark.Text).Column(\"text\"));"
+            )
+                + """
+                public sealed class SeatMapping : ClassMapping<Seat>
+                {
+                    public SeatMapping()
+                    {
+                        Table("seats");
+                        ComponentAsId<SeatKey>("_id", key =>
+                        {
+                            key.Field<Guid>("<Region>k__BackingField").Column("region");
+                            key.Field<Guid>("<Number>k__BackingField").Column("number");
+                        });
+                    }
+                }
+                """
+        );
+
+        await Assert.That(Messages(run)).IsEmpty();
+        await Assert.That(ErrorsOf(output)).IsEmpty();
+    }
 
     [Test]
     public async Task AssociationsOnEveryTypeAndPointingToOneCompile()

@@ -780,6 +780,11 @@ Built by the generator half of Slice 5:
   `TORP0028` and a collection of it `TORP0033`, at the association. A class above a subclass that
   was rejected for a diagnostic of its own is not judged so: the lost one may be what gives it
   rows, and the mappings that use it are rejected quietly.
+- A composite reference declared on a subclass shares no column with the root: its key cannot
+  overlap the root's columns (`TORP0158`, as any column of a subclass). Declare it on the root to
+  share one.
+- The references of a class no row can be of close no cycle (`TORP0031`): the runtime has no edge
+  for them.
 - `TORP0063` looks at the references a row of the collection's member can hold (inherited, its own
   and those of types below it). A sibling's reference does not refuse a key-owning collection.
 
