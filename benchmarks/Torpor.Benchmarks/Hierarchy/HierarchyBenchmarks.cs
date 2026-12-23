@@ -11,9 +11,10 @@ namespace Torpor.Benchmarks.Hierarchy;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The flat class holds the columns of both subtypes, so it is a wider object with a wider snapshot
-/// than either of them. Part of a difference comes from that, and a ratio below one does not say
-/// the hierarchy's dispatch is free.
+/// The flat class holds the columns of both subtypes, so it is a wider object than either of them.
+/// Its snapshot is about as wide as the hierarchy's, which holds the columns of both too. Part of a
+/// difference comes from the object, and a ratio below one does not say the hierarchy's dispatch is
+/// free.
 /// </para>
 /// <para>
 /// The generator registers every mapping of this assembly in one <c>TorporMappings.AddTo</c>, so
