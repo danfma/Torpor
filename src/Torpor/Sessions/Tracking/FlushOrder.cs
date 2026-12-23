@@ -51,6 +51,7 @@ internal sealed class FlushOrder
     private List<EntityTracker>? _collectionOwners;
     private List<EntityTracker>? _ownedChildren;
     private WriteKindSet _possibleWrites = WriteKindSet.EntityRows;
+    private bool _writesCollectionRows;
 
     /// <summary>
     /// Gets the write kinds a flush has to walk: those of the entity rows, and the others that a
@@ -72,8 +73,7 @@ internal sealed class FlushOrder
     /// <see cref="CollectionOwnerCount"/> when a tracked type can write such rows, and none
     /// otherwise, so a session that cannot write them pays nothing for them.
     /// </summary>
-    public int ElementWriteOwnerCount =>
-        _possibleWrites.Overlaps(WriteKindSet.CollectionRows) ? CollectionOwnerCount : 0;
+    public int ElementWriteOwnerCount => _writesCollectionRows ? CollectionOwnerCount : 0;
 
     /// <summary>Gets whether any tracker has a database-generated version (ADR-0016), so a flush reads the versions its writes return.</summary>
     public bool HasGeneratedVersions { get; private set; }
@@ -102,6 +102,7 @@ internal sealed class FlushOrder
         _trackers.Insert(position, tracker);
         HasGeneratedVersions |= tracker.HasGeneratedVersion;
         _possibleWrites |= tracker.PossibleWrites;
+        _writesCollectionRows |= tracker.PossibleWrites.Overlaps(WriteKindSet.CollectionRows);
 
         if (tracker.HasCollections)
         {
@@ -152,5 +153,8 @@ internal sealed class FlushOrder
     /// <param name="possible">The set.</param>
     /// <returns>The kinds.</returns>
     public static WriteKind[] WalkOf(WriteKindSet possible) =>
-        Walks[possible.Bits] ??= Array.FindAll(Kinds, possible.Contains);
+        Walks[possible.Bits] ?? Build(possible);
+
+    private static WriteKind[] Build(WriteKindSet possible) =>
+        Walks[possible.Bits] = Array.FindAll(Kinds, possible.Contains);
 }
