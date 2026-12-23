@@ -41,8 +41,11 @@ internal static class HierarchyResolver
     {
         var targets = new List<ReferenceTarget>();
         var rejected = new List<string>();
+        var results = hierarchies.ToList();
+        var withRows = IdentitiesWithRows(results);
+        var aboveLost = IdentitiesAboveLostSubtypes(results);
 
-        foreach (var result in hierarchies)
+        foreach (var result in results)
         {
             if (result.Map is { } map)
             {
@@ -50,7 +53,14 @@ internal static class HierarchyResolver
             }
             else if (result.Subclass is { } sub)
             {
-                targets.Add(sub.AsTarget);
+                if (withRows.Contains(sub.EntityIdentity))
+                {
+                    targets.Add(sub.AsTarget);
+                }
+                else if (aboveLost.Contains(sub.EntityIdentity))
+                {
+                    rejected.Add(sub.EntityIdentity);
+                }
             }
             else
             {
@@ -60,6 +70,31 @@ internal static class HierarchyResolver
 
         return new MappedEntities(EquatableArray.From(targets), EquatableArray.From(rejected));
     }
+
+    /// <summary>The subclasses a row can be of: the concrete ones and what they derive from.</summary>
+    private static HashSet<string> IdentitiesWithRows(IEnumerable<MappingResult> results) =>
+        new(
+            results
+                .Select(result => result.Subclass)
+                .OfType<SubclassMap>()
+                .Where(subclass => subclass.HasRowsOfItsOwn)
+                .SelectMany(subclass =>
+                    subclass.AncestorIdentities.Prepend(subclass.EntityIdentity)
+                )
+        );
+
+    /// <summary>
+    /// What a rejected subclass derives from. A lost one may be what gives an abstract class above
+    /// it its rows, so that class is rejected quietly rather than reported as not mapped.
+    /// </summary>
+    private static HashSet<string> IdentitiesAboveLostSubtypes(
+        IEnumerable<MappingResult> results
+    ) =>
+        new(
+            results
+                .Where(result => result.IsSubclass && result.Subclass is null)
+                .SelectMany(result => result.AncestorIdentities)
+        );
 
     /// <summary>
     /// Resolves references for every mapping and propagates any post-resolution rejection across
@@ -81,9 +116,7 @@ internal static class HierarchyResolver
 
         var validated = ElementTableResolver.Validate(EquatableArray.From(resolved));
 
-        var supported = UnsupportedHierarchyFeatures.Reject(hierarchies, [.. validated]);
-
-        return HierarchyModelPass.Apply(PropagateRejections(supported));
+        return HierarchyModelPass.Apply(PropagateRejections([.. validated]));
     }
 
     /// <summary>
@@ -504,6 +537,8 @@ internal static class HierarchyResolver
             indexByEntity
         );
 
+        invalid |= !ValidateSubclassElementBags(state, rootMap, subIndices);
+
         if (invalid)
         {
             RejectHierarchy(rootIndex, subIndices, state.Rejected);
@@ -832,6 +867,7 @@ internal static class HierarchyResolver
                 var name in rootMap
                     .Members.SelectMany(member => member.AccessorNames)
                     .Concat(rootMap.Collections.SelectMany(collection => collection.AccessorNames))
+                    .Concat(rootMap.ElementCollections.SelectMany(bag => bag.AccessorNames))
             )
             {
                 taggedNames.Add((rootIndex, name));
@@ -845,6 +881,7 @@ internal static class HierarchyResolver
                     var name in node
                         .Members.SelectMany(member => member.AccessorNames)
                         .Concat(node.Collections.SelectMany(collection => collection.AccessorNames))
+                        .Concat(node.ElementCollections.SelectMany(bag => bag.AccessorNames))
                 )
                 {
                     taggedNames.Add((nodeIdx, name));
@@ -869,6 +906,45 @@ internal static class HierarchyResolver
 
                 state.Rejected[subIdx] = true;
                 valid = false;
+            }
+        }
+
+        return valid;
+    }
+
+    /// <summary>
+    /// What an element collection of a subtype needs of its owner comes from the root: its key, its
+    /// tenant and its version.
+    /// </summary>
+    private static bool ValidateSubclassElementBags(
+        ResolutionState state,
+        EntityMap rootMap,
+        List<int> subIndices
+    )
+    {
+        var valid = true;
+
+        foreach (var subIdx in subIndices)
+        {
+            var sub = state.Results[subIdx].Subclass!;
+
+            var owner = new ElementBagOwner(
+                sub.EntityName,
+                sub.EntityDisplayName,
+                rootMap.Identity.Columns.Count,
+                rootMap.Tenant?.Columns[0].ColumnName,
+                rootMap.Version is not null,
+                rootMap.IsMutable
+            );
+
+            foreach (var bag in sub.ElementCollections)
+            {
+                valid &= ElementBagOwnerRules.ValidateInherited(
+                    owner,
+                    bag,
+                    (descriptor, arguments) =>
+                        AddDiagnostic(state.Added[subIdx], descriptor, bag.Call, arguments)
+                );
             }
         }
 
@@ -984,16 +1060,18 @@ internal static class HierarchyResolver
                 .Distinct(StringComparer.Ordinal)
         );
 
+        var withRows = IdentitiesWithRows(subIndices.Select(idx => state.Results[idx]));
+
+        // No row is of a type without rows, so its references order no flush and close no cycle.
         var allReferences = EquatableArray.From(
             rootMap
-                .References.Select(member => member.Reference!.TargetIdentity)
-                .Concat(
-                    subIndices.SelectMany(idx =>
-                        state
-                            .Results[idx]
-                            .Subclass!.References.Select(member => member.Reference!.TargetIdentity)
-                    )
+                .References.Concat(
+                    subIndices
+                        .Select(idx => state.Results[idx].Subclass!)
+                        .Where(sub => withRows.Contains(sub.EntityIdentity))
+                        .SelectMany(sub => sub.References)
                 )
+                .Select(member => member.Reference!.TargetIdentity)
                 .Distinct(StringComparer.Ordinal)
         );
 
@@ -1027,6 +1105,12 @@ internal static class HierarchyResolver
                 )
             );
 
+            var ancestorElementCollections = EquatableArray.From(
+                finalizedRoot.ElementCollections.Concat(
+                    chain.Take(chain.Count - 1).SelectMany(s => s.ElementCollections)
+                )
+            );
+
             var rootInfo = new HierarchyRoot(
                 finalizedRoot.EntityIdentity,
                 finalizedRoot.EntityDisplayName,
@@ -1044,6 +1128,7 @@ internal static class HierarchyResolver
                 allReferences,
                 ancestorMembers,
                 ancestorCollections,
+                ancestorElementCollections,
                 finalizedRoot.IsMutable,
                 hasComponentId
             );
