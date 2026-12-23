@@ -47,6 +47,9 @@ public readonly struct CollectionCascade
     /// <summary>Whether the visit is the flush or its dry run, which decide what gets written.</summary>
     internal bool ChecksWrites => _visitor.DecidesWrites;
 
+    /// <summary>Whether the visit evicts the entity, so a field detaches what the session put in it.</summary>
+    internal bool Evicts => _visitor.Detaches;
+
     /// <summary>
     /// Tells the dirty check that the flush would refuse the field being visited, so it answers that
     /// something is pending instead of throwing (ADR-0025, item 6).

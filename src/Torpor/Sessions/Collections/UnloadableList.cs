@@ -7,22 +7,19 @@ using System.Threading.Tasks;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>
-/// What a session puts in a many-to-many field until it can load one (ADR-0035): every read and
+/// What a session puts in the many-to-many field of an added entity (ADR-0035): every read and
 /// write of its members throws, so an unloaded collection is never mistaken for an empty one and a
 /// change is never dropped. It is never loaded, never settles and belongs to no session, but it
 /// remembers its entity, so a list moved to another one is a replaced list.
 /// </summary>
-internal sealed class UnloadableList<T>(object entity, string collection, bool fromLoad)
+internal sealed class UnloadableList<T>(object entity, string collection)
     : IList<T>,
         IReadOnlyList<T>,
         IPersistentCollection
 {
-    /// <summary>Whether it stands for the members of a row, which nothing has read.</summary>
-    public bool HidesStoredMembers => fromLoad;
+    public int Count => throw Unreadable();
 
-    public int Count => throw Refusal();
-
-    public bool IsReadOnly => throw Refusal();
+    public bool IsReadOnly => throw Unreadable();
 
     bool IPersistentCollection.IsInitialized => false;
 
@@ -34,7 +31,7 @@ internal sealed class UnloadableList<T>(object entity, string collection, bool f
 
     public T this[int index]
     {
-        get => throw Refusal();
+        get => throw Unreadable();
         set => throw Refusal();
     }
 
@@ -43,10 +40,10 @@ internal sealed class UnloadableList<T>(object entity, string collection, bool f
 
     bool IPersistentCollection.IsLoadedBy(object session) => true;
 
-    void IPersistentCollection.Initialize() => throw Refusal();
+    void IPersistentCollection.Initialize() => throw Unreadable();
 
     ValueTask IPersistentCollection.InitializeAsync(CancellationToken cancellationToken) =>
-        ValueTask.FromException(Refusal());
+        ValueTask.FromException(Unreadable());
 
     void IPersistentCollection.Accepted() { }
 
@@ -54,13 +51,13 @@ internal sealed class UnloadableList<T>(object entity, string collection, bool f
 
     public void Clear() => throw Refusal();
 
-    public bool Contains(T item) => throw Refusal();
+    public bool Contains(T item) => throw Unreadable();
 
-    public void CopyTo(T[] array, int arrayIndex) => throw Refusal();
+    public void CopyTo(T[] array, int arrayIndex) => throw Unreadable();
 
-    public IEnumerator<T> GetEnumerator() => throw Refusal();
+    public IEnumerator<T> GetEnumerator() => throw Unreadable();
 
-    public int IndexOf(T item) => throw Refusal();
+    public int IndexOf(T item) => throw Unreadable();
 
     public void Insert(int index, T item) => throw Refusal();
 
@@ -68,7 +65,10 @@ internal sealed class UnloadableList<T>(object entity, string collection, bool f
 
     public void RemoveAt(int index) => throw Refusal();
 
-    IEnumerator IEnumerable.GetEnumerator() => throw Refusal();
+    IEnumerator IEnumerable.GetEnumerator() => throw Unreadable();
+
+    private NotSupportedException Unreadable() =>
+        ManyToManyNotSupported.OfRead(entity.GetType(), collection);
 
     private NotSupportedException Refusal() =>
         ManyToManyNotSupported.Of(entity.GetType(), collection);

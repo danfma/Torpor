@@ -14,7 +14,9 @@ public static class LazyCollections
     /// <returns>
     /// <see langword="false"/> for a lazy collection whose members are not loaded yet;
     /// <see langword="true"/> for one that is, for the collection of an added entity, and for any
-    /// collection Torpor does not manage, which holds its members already.
+    /// collection Torpor does not manage, which holds its members already. The exception is the
+    /// many-to-many list of an added entity, which answers <see langword="false"/> and cannot be read
+    /// in the session that added it.
     /// </returns>
     public static bool IsInitialized(object? collection) =>
         collection is not IPersistentCollection persistent || persistent.IsInitialized;

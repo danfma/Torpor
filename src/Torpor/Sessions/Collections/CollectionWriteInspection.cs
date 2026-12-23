@@ -15,6 +15,8 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
     public bool DecidesWrites => true;
 
+    public bool Detaches => false;
+
     public void CountOwnerVersionWrite(bool ownerIsVersioned)
     {
         if (_membershipChanged && ownerIsVersioned)

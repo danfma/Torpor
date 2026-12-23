@@ -15,6 +15,12 @@ internal interface ICollectionVisitor
     /// </summary>
     bool DecidesWrites { get; }
 
+    /// <summary>
+    /// Whether the visit evicts the entity, so its many-to-many fields detach the session's bags.
+    /// No default, for the same reason as <see cref="DecidesWrites"/>.
+    /// </summary>
+    bool Detaches { get; }
+
     void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
         int index,

@@ -59,8 +59,14 @@ internal interface ICollectionSource : ICollectionFetchSource
     /// <param name="select">The rendered select of the collection edge, bound by the owner's key.</param>
     /// <param name="ownerKey">The owner's key, as its persistence binds it.</param>
     /// <param name="owner">The entity that owns the collection.</param>
+    /// <param name="scope">What binds the parameters after the key; <see langword="null"/> for the child's own.</param>
     /// <returns>The children, tracked by the session, in a list the caller becomes the owner of: nothing else keeps it.</returns>
-    List<TChild> ReadChildren<TChild>(string select, ICollectionOwnerKey ownerKey, object owner)
+    List<TChild> ReadChildren<TChild>(
+        string select,
+        ICollectionOwnerKey ownerKey,
+        object owner,
+        ICollectionScopeBinder? scope
+    )
         where TChild : class;
 
     /// <summary>Selects the children of one collection asynchronously; see <see cref="ReadChildren{TChild}"/>.</summary>
@@ -68,6 +74,7 @@ internal interface ICollectionSource : ICollectionFetchSource
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,
+        ICollectionScopeBinder? scope,
         CancellationToken cancellationToken
     )
         where TChild : class;

@@ -72,6 +72,7 @@ internal sealed class EntityStatements
         SelectById = _renderer.Render(_syntax.SelectById());
         Insert = _renderer.Render(_syntax.Insert());
         Delete = _renderer.Render(_syntax.Delete());
+        JoinReadKeys = ReadKeysOf(collections);
         CollectionSelects = RenderCollections(collections, array: false);
         CollectionArraySelects = RenderCollections(collections, array: true);
         ElementTables = elementTables.IsEmpty ? [] : elementTables.ToArray();
@@ -96,6 +97,12 @@ internal sealed class EntityStatements
     /// <c>INSERT</c> carries; <see langword="null"/> for any other entity.
     /// </summary>
     public OwnerKeyEdge? OwnerKey { get; }
+
+    /// <summary>
+    /// Gets, for each many-to-many collection, the columns of its array select that hold the
+    /// owner's key, in declaration order.
+    /// </summary>
+    public KeyColumns[] JoinReadKeys { get; }
 
     /// <summary>Gets the statement that loads one row by its key.</summary>
     public string SelectById { get; }
@@ -420,12 +427,38 @@ internal sealed class EntityStatements
                 this
             );
 
+    // The many-to-many selections follow the one-to-many ones; a batch or a fetch reads each
+    // row's owner back from the join table's aliased columns.
+    private static KeyColumns[] ReadKeysOf(ReadOnlySpan<ChildSelection> collections)
+    {
+        var keys = new List<KeyColumns>();
+
+        foreach (var selection in collections)
+        {
+            if (selection.Join is { } join)
+            {
+                keys.Add(KeyColumns.Of([.. join.GroupColumns]));
+            }
+        }
+
+        return [.. keys];
+    }
+
     private string[] RenderCollections(ReadOnlySpan<ChildSelection> collections, bool array)
     {
         var selects = new string[collections.Length];
 
         for (var index = 0; index < selects.Length; index++)
         {
+            if (collections[index].Join is { } join)
+            {
+                selects[index] = _renderer.Render(
+                    array ? join.SelectByOwnersIn() : join.SelectByOwner()
+                );
+
+                continue;
+            }
+
             var child = new EntityStatementSyntax(collections[index].Shape);
 
             var key = collections[index].ForeignKey;

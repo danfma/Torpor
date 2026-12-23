@@ -252,6 +252,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <param name="fetch">A generated descriptor of the entity, from <c>&lt;Stem&gt;Associations</c>.</param>
     /// <returns>The entity, or <see langword="null"/> when no row has the identifier or it was deleted in this session.</returns>
     /// <exception cref="ArgumentException">The descriptor does not describe the entity as the session compiled it.</exception>
+    /// <exception cref="NotSupportedException">
+    /// <paramref name="fetch"/> is a many-to-many of an entity this session added.
+    /// </exception>
     [SuppressMessage(
         "Naming",
         "CA1716:Identifiers should not match keywords",
@@ -268,6 +271,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <param name="fetch">A generated descriptor of the entity.</param>
     /// <param name="cancellationToken">Cancels the statements; a cancelled token returns a cancelled task before any command.</param>
     /// <returns>The entity, or <see langword="null"/>.</returns>
+    /// <exception cref="NotSupportedException">
+    /// <paramref name="fetch"/> is a many-to-many of an entity this session added.
+    /// </exception>
     ValueTask<TEntity?> GetAsync<TEntity, TId>(
         TId id,
         Association<TEntity> fetch,
@@ -643,7 +649,8 @@ public interface ISession : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Loads a lazy collection now (ADR-0009, Decision 3), so reading it later is a memory read. It
-    /// does nothing for a collection that is loaded, and for the collection of an added entity.
+    /// does nothing for a collection that is loaded, and for the collection of an added entity, except
+    /// its many-to-many list, which it refuses in the session that added it.
     /// </summary>
     /// <remarks>
     /// Pass the collection itself: the field or a property that returns it. A wrapper that hides it,
@@ -657,6 +664,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </exception>
     /// <exception cref="LazyInitializationException">The session is disposed and the collection is not loaded, as reading it would throw.</exception>
     /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
+    /// <exception cref="NotSupportedException">
+    /// <paramref name="collection"/> is the many-to-many list of an entity this session added.
+    /// </exception>
     void Initialize<TElement>(IEnumerable<TElement> collection);
 
     /// <summary>Loads a lazy collection asynchronously; see <see cref="Initialize{TElement}(IEnumerable{TElement})"/>.</summary>
@@ -672,6 +682,10 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <paramref name="collection"/> is not a collection Torpor manages, or belongs to another session.
     /// </exception>
     /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
+    /// <exception cref="NotSupportedException">
+    /// <paramref name="collection"/> is the many-to-many list of an entity this session added; it
+    /// faults the task.
+    /// </exception>
     ValueTask InitializeAsync<TElement>(
         IEnumerable<TElement> collection,
         CancellationToken cancellationToken = default
@@ -698,6 +712,10 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// throws <see cref="ObjectNotFoundException"/> although the row exists. Outside an explicit
     /// transaction a failed call tracks nothing; inside one, the other targets it read stay tracked
     /// (as any read does), and still no field is written.
+    /// </para>
+    /// <para>
+    /// The many-to-many list of an entity this session added is not fetched: the call does nothing
+    /// for it, and reading it still throws <see cref="NotSupportedException"/>.
     /// </para>
     /// </remarks>
     /// <typeparam name="TEntity">The entity that owns the association.</typeparam>

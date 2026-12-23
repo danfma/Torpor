@@ -20,4 +20,7 @@ internal interface ICollectionLoaders
     /// <param name="loader">The loader a bag holds.</param>
     /// <returns><see langword="true"/> if it is the loader <see cref="Collection{TChild}"/> returns; <see langword="false"/> when unsure.</returns>
     bool Holds(int index, object loader);
+
+    /// <summary>Gets whether <paramref name="loader"/> is the one of the many-to-many collection at <paramref name="index"/>.</summary>
+    bool HoldsManyToMany(int index, object loader);
 }

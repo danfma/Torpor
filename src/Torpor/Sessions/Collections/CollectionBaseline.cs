@@ -22,6 +22,8 @@ internal sealed class CollectionBaseline : ICollectionVisitor
 
     public bool DecidesWrites => false;
 
+    public bool Detaches => false;
+
     /// <summary>Gets the value a promoted owner hands its collection fields to.</summary>
     /// <param name="owner">The promoted entity.</param>
     /// <param name="loaders">The session's loaders of the entity's collections.</param>

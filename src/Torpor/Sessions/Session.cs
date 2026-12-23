@@ -1293,8 +1293,9 @@ internal sealed class Session
     List<TChild> ICollectionSource.ReadChildren<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
-        object owner
-    ) => Children.ReadChildren<TChild>(select, ownerKey, owner);
+        object owner,
+        ICollectionScopeBinder? scope
+    ) => Children.ReadChildren<TChild>(select, ownerKey, owner, scope);
 
     void ICollectionSource.ThrowIfCannotLoad() => Children.ThrowIfCannotLoad();
 
@@ -1401,8 +1402,9 @@ internal sealed class Session
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,
+        ICollectionScopeBinder? scope,
         CancellationToken cancellationToken
-    ) => Children.ReadChildrenAsync<TChild>(select, ownerKey, owner, cancellationToken);
+    ) => Children.ReadChildrenAsync<TChild>(select, ownerKey, owner, scope, cancellationToken);
 
     /// <summary>
     /// Returns every entry the flush wrote to pending and tells the user's transaction it failed

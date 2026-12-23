@@ -37,6 +37,8 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
     public bool DecidesWrites => true;
 
+    public bool Detaches => false;
+
     /// <summary>
     /// Runs the pass: rounds over the entities of every type that owns collections, repeating while
     /// a round changed something or loaded a collection, because a cascaded child can own
