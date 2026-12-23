@@ -22,6 +22,17 @@ public sealed class TextQueryNumberColumnTests
 
             [Obsolete("old")]
             Old,
+
+            [Obsolete("gone", true)]
+            Gone,
+
+            [Obsolete("named", DiagnosticId = "OLD001")]
+            Named,
+
+            [System.Diagnostics.CodeAnalysis.Experimental("EXP001")]
+            Tried,
+
+            Below = -1,
         }
 
         public sealed class Gauge
@@ -30,6 +41,9 @@ public sealed class TextQueryNumberColumnTests
             private uint _level;
             private ulong _total;
             private float _ratio;
+            private int _count;
+            private long _long;
+            private decimal _money;
             private Grade _grade;
             private string _label = "";
 
@@ -45,6 +59,9 @@ public sealed class TextQueryNumberColumnTests
                 Field<uint>("_level");
                 Field<ulong>("_total");
                 Field<float>("_ratio");
+                Field<int>("_count");
+                Field<long>("_long");
+                Field<decimal>("_money");
                 Field<Grade>("_grade");
                 Field<string>("_label");
             }
@@ -59,6 +76,10 @@ public sealed class TextQueryNumberColumnTests
     [Arguments("g.Total == 5UL")]
     [Arguments("g.Ratio < 1.5f")]
     [Arguments("g.Grade == Grade.Old")]
+    [Arguments("g.Grade == Grade.Gone")]
+    [Arguments("g.Grade == Grade.Named")]
+    [Arguments("g.Grade == Grade.Tried")]
+    [Arguments("g.Grade == Grade.Below")]
     public async Task AnAcceptedConstantCompilesWithNoWarning(string condition)
     {
         var (_, output) = Run(condition);
@@ -73,6 +94,13 @@ public sealed class TextQueryNumberColumnTests
     [Arguments("g.Total == -5", "pass it as a parameter of type 'ulong'")]
     [Arguments("g.Ratio == 0x1F", "pass it as a parameter of type 'float'")]
     [Arguments("g.Total == 0x1F", "write '0x1FUL'")]
+    [Arguments("g.Money == - 0xFF", "pass it as a parameter of type 'decimal'")]
+    [Arguments("g.Ratio == - 0x1F", "pass it as a parameter of type 'float'")]
+    [Arguments("g.Money == -/*c*/0b1", "pass it as a parameter of type 'decimal'")]
+    [Arguments("g.Money == 1e300", "pass it as a parameter of type 'decimal'")]
+    [Arguments("g.Ratio == 1e300", "pass it as a parameter of type 'float'")]
+    [Arguments("g.Count == -2147483648u", "pass it as a parameter of type 'int'")]
+    [Arguments("g.Money == - 5", "write '-5m'")]
     public async Task ARefusedConstantIsToldOnlyWhatCompiles(string condition, string instead)
     {
         var (diagnostics, _) = Run(condition);
@@ -87,6 +115,8 @@ public sealed class TextQueryNumberColumnTests
 
     [Test]
     [Arguments("g.Total == -5UL")]
+    [Arguments("g.Long == -9223372036854775808UL")]
+    [Arguments("g.Count == -0x80000000")]
     [Arguments("g.Label == \"x\"u8")]
     public async Task AConstantCSharpDoesNotTakeIsTorp0092(string condition)
     {
@@ -99,6 +129,15 @@ public sealed class TextQueryNumberColumnTests
                     .Id
             )
             .IsEqualTo("TORP0092");
+    }
+
+    /// <summary>A <c>u</c> suffix makes the negated number a long, whatever its digits.</summary>
+    [Test]
+    public async Task ANegatedUnsignedNumberIsALongThatALongColumnTakes()
+    {
+        var (_, output) = Run("g.Long == -2147483648u");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     private static (

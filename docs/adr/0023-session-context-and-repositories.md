@@ -599,7 +599,7 @@ Built as Decision 8 and Amendment 3 say. This amendment records what was built w
 
 The owner has not answered the questions of Amendment 3's table. The following are **built as recommended, not confirmed by the owner**:
 
-- **a (Open question 6), literals.** `null`, a constant of the compared column's own enum type, and a `bool`, number or string literal whose C# type is exactly the column's. A value object takes no literal, and an `int` literal is refused against a `decimal`, with the suffix to write. The model carries the names of the enum's constants.
+- **a (Open question 6), literals.** `null`, a constant of the compared column's own enum type, and a `bool`, number or string literal whose C# type is exactly the column's. An enum constant is written into the generated call as its value, so that an attribute on it reaches no generated file. A value object takes no literal, and an `int` literal is refused against a `decimal`, with the suffix to write. The model carries the names of the enum's constants.
 - **c.** An `Association<TEntity>` parameter on a count or exists query is TORP0077.
 - **d.** Only `o.Total.Amount` names a component's field. TORP0085 on `o.TotalAmount` names that path.
 - **e.** `<`, `<=`, `>` and `>=` on an enum column are TORP0092. `orderby` on an enum is accepted: the question covers comparisons.
@@ -622,7 +622,6 @@ Question b (paging) is **not built**. For that reason the paged draft-orders que
 4. **A count or exists query drops its `orderby`.**
 5. **A comment after the query is not text left over.** `ParseExpression` counts trivia in what it did not consume, so the check looks for a token.
 6. **The range variable by itself** is refused by the binder, not the reader, so that a parameter it hides is reported first (question f).
-
 7. **Two language attributes are reported by a kind of its own**, registered before the others, and not by the registry's eligibility (Amendment 3, item 1). The languages are listed in `QueryLanguages`: a third one is added there as well as to the registry, and its message names it.
 
 ## Alternatives considered

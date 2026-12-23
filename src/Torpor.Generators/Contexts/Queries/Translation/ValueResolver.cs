@@ -150,7 +150,7 @@ internal sealed class ValueResolver(
             return $"; pass '{value.Text}' as a parameter of the method";
         }
 
-        if (column.IsEnum && column.EnumMembers.Contains(value.Text))
+        if (column.IsEnum && column.EnumMembers.Any(member => member.Name == value.Text))
         {
             var type = column.ComparedTypeDisplay.Split('.').Last();
 

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Microsoft.CodeAnalysis.CSharp;
 using Torpor.Generators.Contexts.Queries.Language;
 
 namespace Torpor.Generators.Contexts.Queries.Translation;
@@ -39,9 +40,10 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
     {
         var constant = value.Names[value.Names.Count - 1].Text;
 
-        if (column.EnumMembers.Contains(constant))
+        if (column.EnumMembers.FirstOrDefault(member => member.Name == constant) is { } found)
         {
-            return $"{column.ComparedType}.@{constant}";
+            // By value: whatever attribute the constant carries stays out of the generated file.
+            return $"({column.ComparedType})({found.Value}) /* {found.Name} */";
         }
 
         binding.Refuse(
@@ -51,7 +53,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
                 value.Text,
                 variable,
                 method,
-                $"; '{column.ComparedTypeDisplay}' has the constants: {string.Join(", ", column.EnumMembers)}"
+                $"; '{column.ComparedTypeDisplay}' has the constants: {string.Join(", ", column.EnumMembers.Select(member => member.Name))}"
             )
         );
 
@@ -83,7 +85,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
         {
             var type = column.ComparedTypeDisplay.Split('.').Last();
 
-            return $"write a constant of the enum, such as '{type}.{column.EnumMembers[0]}'";
+            return $"write a constant of the enum, such as '{type}.{column.EnumMembers[0].Name}'";
         }
 
         return Respelled(literal, column.ComparedType) is { } respelled
@@ -108,7 +110,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
             _ => null,
         };
 
-        var digits = literal.Text.TrimStart('-');
+        var digits = literal.Code.TrimStart('-');
 
         var isInAnotherBase =
             digits.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
@@ -116,7 +118,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
 
         // A minus sign gives an unsigned literal another type, which no unsigned column takes.
         var negatesUnsigned =
-            literal.Text.StartsWith("-", StringComparison.Ordinal) && suffix is "U" or "UL";
+            literal.Code.StartsWith("-", StringComparison.Ordinal) && suffix is "U" or "UL";
 
         if (suffix is null || negatesUnsigned || (isInAnotherBase && suffix is "m" or "f" or "d"))
         {
@@ -124,8 +126,13 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
         }
 
         // A double may already be written with its own suffix, which the new one replaces.
-        var number = literal.Type == "double" ? literal.Text.TrimEnd('d', 'D') : literal.Text;
+        var number = literal.Type == "double" ? literal.Code.TrimEnd('d', 'D') : literal.Code;
 
-        return number + suffix;
+        // A number too large for the type does not lex.
+        var respelled = number + suffix;
+
+        return SyntaxFactory.ParseToken(respelled.TrimStart('-')).ContainsDiagnostics
+            ? null
+            : respelled;
     }
 }

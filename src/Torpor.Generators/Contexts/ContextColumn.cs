@@ -1,3 +1,4 @@
+using Torpor.Generators.Mapping;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts;
@@ -11,7 +12,7 @@ namespace Torpor.Generators.Contexts;
 /// <c>Amount</c>), which is how a query writes its path. <see cref="IsNullable"/> says a row may
 /// hold NULL in it, which <see cref="ValueType"/> does not keep for a reference type, and
 /// <see cref="IsEnum"/> that its values are an enum's, however they are stored, with the names of
-/// its constants in <see cref="EnumMembers"/>.
+/// its constants and their values in <see cref="EnumMembers"/>.
 /// </summary>
 internal sealed record ContextColumn(
     string Name,
@@ -23,7 +24,7 @@ internal sealed record ContextColumn(
     string? NonComparabilityReason = null,
     bool IsNullable = false,
     bool IsEnum = false,
-    EquatableArray<string> EnumMembers = default
+    EquatableArray<EnumConstant> EnumMembers = default
 )
 {
     private const string GlobalPrefix = "global::";

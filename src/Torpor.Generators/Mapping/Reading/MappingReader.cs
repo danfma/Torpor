@@ -3473,14 +3473,17 @@ internal sealed class MappingReader
         );
     }
 
-    /// <summary>The names of an enum's constants, which a query written as text may name; empty for any other type.</summary>
-    private static EquatableArray<string> EnumMembersOf(ITypeSymbol type) =>
+    /// <summary>The constants of an enum, which a query written as text may name; empty for any other type.</summary>
+    private static EquatableArray<EnumConstant> EnumMembersOf(ITypeSymbol type) =>
         type.TypeKind == TypeKind.Enum
             ? EquatableArray.From(
                 type.GetMembers()
                     .OfType<IFieldSymbol>()
                     .Where(field => field.HasConstantValue)
-                    .Select(field => field.Name)
+                    .Select(field => new EnumConstant(
+                        field.Name,
+                        Convert.ToString(field.ConstantValue, CultureInfo.InvariantCulture)!
+                    ))
             )
             : default;
 

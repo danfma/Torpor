@@ -21,8 +21,14 @@ public sealed class TextQueryLiteralTests
     [Arguments("o.Weight < 2.5m", "Weight.Lt(2.5m)")]
     [Arguments("o.Total.Amount > 100m", "TotalAmount.Gt(100m)")]
     [Arguments("o.Notes == \"a\\\\b\"", "Notes.Eq(\"a\\\\b\")")]
-    [Arguments("o.Status == OrderStatus.Draft", "Status.Eq(global::Shop.OrderStatus.@Draft)")]
-    [Arguments("Shop.OrderStatus.Draft != o.Status", "Status.Ne(global::Shop.OrderStatus.@Draft)")]
+    [Arguments(
+        "o.Status == OrderStatus.Draft",
+        "Status.Eq((global::Shop.OrderStatus)(0) /* Draft */)"
+    )]
+    [Arguments(
+        "Shop.OrderStatus.Draft != o.Status",
+        "Status.Ne((global::Shop.OrderStatus)(0) /* Draft */)"
+    )]
     public async Task AConstantIsWrittenIntoTheCall(string condition, string call)
     {
         var (source, output) = ContextHarness.RunOrderRepository(
