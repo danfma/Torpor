@@ -325,6 +325,7 @@ public sealed class SharedColumnRuleTests
     [Test]
     [Arguments(".AsString()", true)]
     [Arguments(".AsNativeEnum(\"wing\")", false)]
+    [Arguments(".AsNativeEnum(\"public.wing\")", true)]
     public async Task AReferenceSharingANativeEnumLeafNeedsTheSameDatabaseType(
         string storage,
         bool refused
@@ -343,17 +344,22 @@ public sealed class SharedColumnRuleTests
     }
 
     [Test]
-    public async Task AKeyOwningCollectionSharingANativeEnumLeafStoredAsTextIsTorp0114()
+    [Arguments(".AsString()", true)]
+    [Arguments(".AsNativeEnum(\"wing\")", false)]
+    public async Task AKeyOwningCollectionSharingANativeEnumLeafNeedsTheSameDatabaseType(
+        string storage,
+        bool refused
+    )
     {
         var (run, _) = Run(
             Berth(
                 """OneToMany<Locker>("_lockers").Key("wing", "berth_id").Cascade(Cascade.All | Cascade.DeleteOrphans);"""
             ),
-            Locker(".AsString()", "")
+            Locker(storage, "")
         );
 
         await Assert.That(run.Results.Single().Exception).IsNull();
-        await Assert.That(Ids(run)).Contains("TORP0114");
+        await Assert.That(Ids(run).Contains("TORP0114")).IsEqualTo(refused);
     }
 
     private static string Berth(string body) => $$"""

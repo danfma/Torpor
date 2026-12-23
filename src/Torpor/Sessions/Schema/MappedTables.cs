@@ -41,6 +41,11 @@ internal sealed class MappedTables
         var table = TableOf(model);
         var definitions = model.ColumnDefinitions;
 
+        if (model.Shape.DiscriminatorOrdinal >= 0)
+        {
+            table.StoreDiscriminator(model.Shape.ColumnAt(model.Shape.DiscriminatorOrdinal));
+        }
+
         for (var ordinal = 0; ordinal < model.Shape.ColumnCount; ordinal++)
         {
             table.Add(
@@ -61,9 +66,10 @@ internal sealed class MappedTables
     {
         foreach (var edge in owner.Associations.OneToMany)
         {
-            if (edge.OwnsKey && _entities.TryGetValue(edge.Child, out var child))
+            if (edge.OwnsKey)
             {
-                AddOwnerKey(owner, child, edge);
+                // CollectionEdges.Of refused a child that is not mapped when the catalog was compiled.
+                AddOwnerKey(owner, _entities[edge.Child], edge);
             }
         }
     }
@@ -86,8 +92,6 @@ internal sealed class MappedTables
             );
         }
 
-        var described = owner.ColumnDefinitions.Count > 0;
-
         // Only the members of a subtype write the key: any other row of the hierarchy is inserted
         // without it. The column is held to that even when the subtree covers every concrete type,
         // which the catalog cannot tell (ADR-0034, §4.2).
@@ -99,7 +103,7 @@ internal sealed class MappedTables
         for (var position = 0; position < edge.ForeignKey.Count; position++)
         {
             var column = edge.ForeignKey[position];
-            var key = described ? owner.ColumnDefinitions[keyOrdinals[position]] : null;
+            var key = DefinitionOf(owner, keyOrdinals[position]);
 
             TableOf(child)
                 .Add(
@@ -140,12 +144,11 @@ internal sealed class MappedTables
     )
     {
         var keyOrdinals = owner.Shape.KeyOrdinals;
-        var described = owner.ColumnDefinitions.Count > 0;
 
         for (var position = 0; position < elementTable.ForeignKey.Count; position++)
         {
             var column = elementTable.ForeignKey[position];
-            var key = described ? owner.ColumnDefinitions[keyOrdinals[position]] : null;
+            var key = DefinitionOf(owner, keyOrdinals[position]);
 
             AddElementColumn(
                 expected,
@@ -159,7 +162,7 @@ internal sealed class MappedTables
 
         if (elementTable.TenantColumn is { } tenantColumn)
         {
-            var tenant = described ? owner.ColumnDefinitions[owner.Shape.TenantOrdinal] : null;
+            var tenant = DefinitionOf(owner, owner.Shape.TenantOrdinal);
 
             AddElementColumn(
                 expected,
@@ -217,6 +220,10 @@ internal sealed class MappedTables
 
         return mapped._ordered;
     }
+
+    /// <summary>The definition of a column, or <see langword="null"/> for a model without any.</summary>
+    private static ColumnDefinition? DefinitionOf(EntityModel model, int ordinal) =>
+        model.ColumnDefinitions.Count > 0 ? model.ColumnDefinitions[ordinal] : null;
 
     private static void AddElementColumn(ExpectedTable table, ExpectedColumn column) =>
         table.Add(table.Entity, column, ColumnOrigin.Element);

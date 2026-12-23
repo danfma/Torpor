@@ -7,7 +7,7 @@ namespace Torpor.Sql.Schema;
 
 /// <summary>
 /// What the entities of one table say differently (ADR-0040, Decision 6): a column's type or
-/// nullability, and the primary key.
+/// nullability, the primary key, and the discriminator of a class hierarchy.
 /// </summary>
 internal sealed class SharedTableAgreement(ISchemaDdlDialect dialect, ICollection<string> problems)
 {
@@ -22,6 +22,28 @@ internal sealed class SharedTableAgreement(ISchemaDdlDialect dialect, ICollectio
     {
         CheckColumns(table);
         CheckKey(table);
+        CheckDiscriminators(table);
+    }
+
+    /// <summary>
+    /// The discriminator of a hierarchy is required and has no default, so an entity of the table
+    /// that does not map it could not insert a row.
+    /// </summary>
+    private void CheckDiscriminators(ExpectedTable table)
+    {
+        var entities = table
+            .Declarations.Where(declared => declared.Origin == ColumnOrigin.Mapped)
+            .GroupBy(declared => declared.Entity, declared => declared.Column.Name);
+
+        foreach (var entity in entities)
+        {
+            foreach (var column in table.Discriminators.Except(entity, StringComparer.Ordinal))
+            {
+                problems.Add(
+                    $"Entity '{entity.Key}' maps table '{table.Table}' of a class hierarchy and not its discriminator column '{column}', so it cannot insert a row."
+                );
+            }
+        }
     }
 
     /// <summary>What the entities of a table say about their columns, the shared ones included.</summary>

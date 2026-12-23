@@ -62,6 +62,29 @@ public class SchemaCreationHierarchyTests
         await Assert.That(script).Contains("ON \"parcels\" (\"depot_id\")");
     }
 
+    [Test]
+    public async Task AnEntityThatSharesTheTableWithoutTheDiscriminatorIsRefused()
+    {
+        Declare<Appliance>(
+            "appliances",
+            [Column<Guid>("id"), Column<string>("kind")],
+            discriminator: "kind"
+        );
+
+        Declare<ApplianceLabel>("appliances", [Column<Guid>("id")]);
+
+        var refusal = Refusal(Register<Appliance>, Plugged, Register<ApplianceLabel>);
+
+        await Assert
+            .That(refusal)
+            .Contains(
+                $"- Entity '{typeof(ApplianceLabel).FullName}' maps table 'appliances' of a class hierarchy and not its discriminator column 'kind', so it cannot insert a row."
+            );
+    }
+
+    private static void Plugged(MappingCatalog catalog) =>
+        catalog.AddSubclass<Appliance, Kettle>(DiscriminatorFilter.Of("kettle"));
+
     private static void Truck(MappingCatalog catalog) =>
         catalog.AddSubclass<Vehicle, Lorry>(DiscriminatorFilter.Of("lorry"));
 
@@ -77,4 +100,10 @@ public class SchemaCreationHierarchyTests
     private sealed class Crate : Parcel;
 
     private sealed class Depot;
+
+    private class Appliance;
+
+    private sealed class Kettle : Appliance;
+
+    private sealed class ApplianceLabel;
 }

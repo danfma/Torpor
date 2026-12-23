@@ -401,11 +401,10 @@ if (args is ["schema"])
    *As built:*
    - `EnumDdl()` now lists the types without a schema first, then by schema and name, where it
      ordered them by their printed name. A user's snapshot of it can change.
-   - `ExpectedTable` records as data every declaration of every column, every declared primary key, a
+   - `ExpectedTable` records as data every declaration of every column, every declared primary key, and a
      key-owning collection it cannot hold a foreign key for. Validation
      still takes the first declaration. `Torpor.Sql.Schema` reads that data: `SchemaRefusals` writes
      the messages and `SchemaCreationPlan` orders the statements.
-   - A hierarchy is recognized by the root's discriminator, not by missing keys: the root has them.
    - `CompiledCatalog.Compile` now refuses a many-to-one that names another number of columns than
      its target's key, as it does for collections and element tables. The generator refuses it at
      build time; this guards a hand-built catalog.
@@ -434,6 +433,7 @@ if (args is ["schema"])
      the tests run in CI only.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
    reference, and a key-owning collection on a subtype, whose key column must be nullable.
+
    *As built, hierarchies only (join tables wait for #94):*
    - A hierarchy is the one table of its root: the columns up to the discriminator keep their
      nullability, the discriminator is `NOT NULL`, those after it are nullable, and it holds the
@@ -445,6 +445,11 @@ if (args is ["schema"])
    - No `CHECK` ties the discriminator to the columns of its type (ADR-0034, §4).
    - The table assembly moved from `CompiledCatalog` to `Torpor.Sessions.Schema.MappedTables`, and
      the refusals are split by what they judge.
+   - A table of a hierarchy that another entity maps without the discriminator column is refused:
+     that entity could not insert a row. Decided by the implementation, not confirmed.
+   - A shared key column must have one database type as well as one provider type (TORP0114), so the
+     generator refuses what the script refused: a native enum on one side and text on the other.
+     Enum type names are compared as written. Decided by the implementation, not confirmed.
    - A many-to-many collection stays refused (Decision 6). ADR-0035 slice 4 describes its join
      table; the keys of Decision 4 must land with it, or the refusal stays.
    - Round trip: all mappings of `Torpor.Npgsql.Scenarios`, hierarchies included, script and

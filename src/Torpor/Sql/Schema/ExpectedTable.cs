@@ -19,6 +19,7 @@ internal sealed class ExpectedTable(TableName table, string entity)
     private readonly List<DeclaredColumn> _declarations = [];
     private readonly List<DeclaredKey> _keys = [];
     private readonly List<UnreferenceableOwner> _unreferenceable = [];
+    private readonly HashSet<string> _discriminators = new(StringComparer.Ordinal);
 
     /// <summary>Gets the table as the mapping names it.</summary>
     public TableName Table { get; } = table;
@@ -37,6 +38,9 @@ internal sealed class ExpectedTable(TableName table, string entity)
 
     /// <summary>Gets the key-owning collections whose foreign key this table cannot hold.</summary>
     public IReadOnlyList<UnreferenceableOwner> UnreferenceableOwners => _unreferenceable;
+
+    /// <summary>Gets the discriminator columns of the class hierarchies the table stores.</summary>
+    public IReadOnlyCollection<string> Discriminators => _discriminators;
 
     /// <summary>Gets the primary key; <see langword="null"/> for an element table, which has none.</summary>
     public ExpectedPrimaryKey? PrimaryKey { get; private set; }
@@ -69,6 +73,10 @@ internal sealed class ExpectedTable(TableName table, string entity)
             winner.Columns
         );
     }
+
+    /// <summary>Records that the table stores a hierarchy told apart by a column.</summary>
+    /// <param name="column">The discriminator column.</param>
+    public void StoreDiscriminator(string column) => _discriminators.Add(column);
 
     /// <summary>Records that a foreign key to a tenant-owned owner cannot be written here.</summary>
     /// <param name="conflict">The collection, its owner and its child.</param>

@@ -788,8 +788,8 @@ internal static class ReferenceResolver
     /// <see langword="null"/>. A key column that differs from a column of the child only in case is
     /// TORP0026's, because query results are matched ignoring case. A composite key (ADR-0026,
     /// Decision 4) shares a column of the child by the rule a reference does: by exact name, with a
-    /// leaf of the child's key (<see cref="ReferenceTarget.LentColumns"/>), and of the provider type
-    /// of the owner's key leaf (TORP0114). A column of a plain field or version of the child is
+    /// leaf of the child's key (<see cref="ReferenceTarget.LentColumns"/>), and stored as the owner's
+    /// key leaf is (<see cref="MappedColumn.StoredType"/>, TORP0114). A column of a plain field or version of the child is
     /// TORP0117; any other column of the child, or any column of a single-column key, is a duplicate
     /// (TORP0006). It is refused when every column is shared, as
     /// nothing would be left to write (TORP0115).
