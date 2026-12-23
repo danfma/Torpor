@@ -81,7 +81,10 @@ internal sealed class QueryBinder(
             RefuseUnusedParameters(method, binding);
         }
 
-        return new CriteriaQuery(method.Return.Shape, filters, orderings, FetchRules.Of(method));
+        return new CriteriaQuery(
+            method.Return.Shape,
+            new CriteriaClauses(filters, orderings, FetchRules.Of(method), binding.Guarded)
+        );
     }
 
     private List<string> Filters(

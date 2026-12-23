@@ -135,6 +135,44 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
         await Assert.That(await errands.CountUnassigned(ids)).IsEqualTo(1L);
     }
 
+    /// <summary>Each test TORP0230 tells a query to write reads the rows it says it reads.</summary>
+    [Test]
+    public async Task TheAdviceForNullRowsKeepsOrDropsThemAsItSays()
+    {
+        await using var scenario = NpgsqlScenario.Open(database);
+        var runner = Guid.NewGuid();
+        var byRunner = ErrandCoded("advice-runner", runner);
+        var byOther = ErrandCoded("advice-other", Guid.NewGuid());
+        var unassigned = ErrandCoded("advice-unassigned");
+
+        await SaveErrandsAsync(scenario, byRunner, byOther, unassigned);
+
+        await using var session = scenario.Factory.OpenSession();
+        var errands = new ErrandBoard(session).Errands;
+        var ids = new[] { byRunner.Id, byOther.Id, unassigned.Id };
+        var kept = Listed([byOther, unassigned]);
+        var notWanted = Listed([byOther]);
+
+        await Assert.That(Listed(await errands.NotRunByOrUnassigned(ids, runner))).IsEqualTo(kept);
+
+        await Assert
+            .That(Listed(await errands.AssignedButNotRunBy(ids, runner)))
+            .IsEqualTo(notWanted);
+
+        await Assert.That(Listed(await errands.NegatedRunner(ids, runner))).IsEqualTo(notWanted);
+
+        await Assert
+            .That(Listed(await errands.NegatedRunnerOrUnassigned(ids, runner)))
+            .IsEqualTo(kept);
+
+        await Assert
+            .That(Listed(await errands.NegatedRunnerAssigned(ids, runner)))
+            .IsEqualTo(notWanted);
+    }
+
+    private static string Listed(IEnumerable<Errand> errands) =>
+        string.Join(",", errands.Select(errand => errand.Id).Order());
+
     private static Errand ErrandCoded(string prefix, Guid? runner = null) =>
         new(Guid.NewGuid(), ErrandCode.From($"{prefix}-{Guid.NewGuid():N}"), runner);
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Torpor.Samples.Tests.Sessions;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Queries.Criteria;
 
@@ -153,6 +154,26 @@ public sealed class ChoreQueryTests
 
         await Assert.That(counted).IsEqualTo(written);
         await Assert.That(existing).IsEqualTo(written);
+    }
+
+    /// <summary><c>In</c> reads a null array as an empty one, so the method refuses it first.</summary>
+    [Test]
+    public async Task ANullArrayOrCollectionIsRefusedAndNothingIsSent()
+    {
+        var scenario = new SessionScenario(register: catalog =>
+            catalog.Add<ChorePersistence, Chore, Guid, ChoreSnapshot>()
+        );
+
+        await using var session = scenario.Factory.OpenSession();
+        var chores = new ChoreBoard(session).Chores;
+
+        await Assert
+            .That(async () => await chores.AmongArray(null!))
+            .Throws<ArgumentNullException>()
+            .WithParameterName("codes");
+
+        await Assert.That(async () => await chores.AmongList(null!)).Throws<Exception>();
+        await Assert.That(scenario.Database.Commands).IsEmpty();
     }
 
     private static async ValueTask<object?> Run<TResult>(ValueTask<TResult> call) => await call;

@@ -26,6 +26,7 @@ internal sealed record DiscriminatorSpec(
     string TypeDisplay,
     string ProviderType,
     TypedGetter Getter,
+    EquatableArray<EnumConstant>? EnumMembers,
     EnumStorage? EnumStorage = null
 )
 {
@@ -46,7 +47,8 @@ internal sealed record DiscriminatorSpec(
             EnumStorage is { } storage ? new EnumConversion(storage) : null,
             Getter,
             ValueIsPublic: true,
-            ProviderIsText: ProviderType == "string"
+            ProviderIsText: ProviderType == "string",
+            EnumMembers
         );
 }
 

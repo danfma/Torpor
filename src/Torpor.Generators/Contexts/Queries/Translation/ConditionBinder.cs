@@ -21,11 +21,11 @@ internal sealed class ConditionBinder(
 
     public string? Bind(QueryCondition condition)
     {
-        var bound = Bind(condition, negated: false);
+        var bound = Bind(condition, negations: 0);
 
         if (bound is not null)
         {
-            foreach (var warning in _nulls.Findings())
+            foreach (var warning in _nulls.Findings(condition))
             {
                 binding.Warn(warning);
             }
@@ -34,25 +34,25 @@ internal sealed class ConditionBinder(
         return bound;
     }
 
-    private string? Bind(QueryCondition condition, bool negated) =>
+    private string? Bind(QueryCondition condition, int negations) =>
         condition switch
         {
-            JunctionCondition junction => Junction(junction, negated),
-            NegationCondition negation => Bind(negation.Term, !negated) is { } term
+            JunctionCondition junction => Junction(junction, negations),
+            NegationCondition negation => Bind(negation.Term, negations + 1) is { } term
                 ? CriteriaCalls.Not(term)
                 : null,
-            MembershipCondition membership => Membership(membership, negated),
-            ComparisonCondition comparison => Comparison(comparison, negated),
+            MembershipCondition membership => Membership(membership, negations),
+            ComparisonCondition comparison => Comparison(comparison, negations),
             _ => null,
         };
 
-    private string? Junction(JunctionCondition junction, bool negated)
+    private string? Junction(JunctionCondition junction, int negations)
     {
         var terms = new List<string?>();
 
         foreach (var term in junction.Terms.TakeWhile(_ => !binding.IsStopped))
         {
-            terms.Add(Bind(term, negated));
+            terms.Add(Bind(term, negations));
         }
 
         return terms.Count == junction.Terms.Count && terms.All(term => term is not null)
@@ -60,7 +60,7 @@ internal sealed class ConditionBinder(
             : null;
     }
 
-    private string? Comparison(ComparisonCondition comparison, bool negated) =>
+    private string? Comparison(ComparisonCondition comparison, int negations) =>
         (comparison.Left, comparison.Right) switch
         {
             (NameOperand value, _) when values.IsVariable(value) => Entity(value),
@@ -70,28 +70,28 @@ internal sealed class ConditionBinder(
                 member,
                 comparison.Operator,
                 value,
-                negated
+                negations
             ),
             (NameOperand value, MemberOperand member) => Value(
                 comparison,
                 member,
                 Mirrored(comparison.Operator),
                 value,
-                negated
+                negations
             ),
             (MemberOperand member, LiteralOperand literal) => Value(
                 comparison,
                 member,
                 comparison.Operator,
                 literal,
-                negated
+                negations
             ),
             (LiteralOperand literal, MemberOperand member) => Value(
                 comparison,
                 member,
                 Mirrored(comparison.Operator),
                 literal,
-                negated
+                negations
             ),
             (MemberOperand member, NullOperand) => Null(comparison, member),
             (NullOperand, MemberOperand member) => Null(comparison, member),
@@ -119,7 +119,7 @@ internal sealed class ConditionBinder(
         MemberOperand member,
         ComparisonOperator op,
         QueryOperand value,
-        bool negated
+        int negations
     )
     {
         if (members.Resolve(member) is not { } column)
@@ -163,10 +163,11 @@ internal sealed class ConditionBinder(
         }
 
         _nulls.Compared(
+            comparison,
             column,
             members.Written(column),
-            comparison.Range,
-            trueForNull: (op == ComparisonOperator.NotEqual) != negated
+            passesNull: op == ComparisonOperator.NotEqual,
+            negations
         );
 
         return _calls.Compare(column, op, bound);
@@ -192,12 +193,12 @@ internal sealed class ConditionBinder(
             return null;
         }
 
-        _nulls.Tested(column);
+        _nulls.Tested(comparison, column);
 
         return _calls.IsNull(column, comparison.Operator == ComparisonOperator.NotEqual);
     }
 
-    private string? Membership(MembershipCondition membership, bool negated)
+    private string? Membership(MembershipCondition membership, int negations)
     {
         if (members.Resolve(membership.Item) is not { } column)
         {
@@ -211,7 +212,12 @@ internal sealed class ConditionBinder(
             return null;
         }
 
-        _nulls.Compared(column, members.Written(column), membership.Range, trueForNull: negated);
+        _nulls.Compared(membership, column, members.Written(column), passesNull: false, negations);
+
+        if (collection.Element is { IsOfArray: true })
+        {
+            binding.Guard(collection);
+        }
 
         return _calls.In(column, collection);
     }

@@ -20,11 +20,14 @@ internal static class SignatureQueryEmitter
             method,
             plan.Shape,
             target,
-            plan.Filters.Select(filter =>
-                $"{target.Entity.ColumnsType}.{filter.Column}.Eq(@{filter.Parameter})"
+            new CriteriaClauses(
+                plan.Filters.Select(filter =>
+                    $"{target.Entity.ColumnsType}.{filter.Column}.Eq(@{filter.Parameter})"
+                ),
+                [],
+                plan.Fetches,
+                []
             ),
-            [],
-            plan.Fetches,
             name,
             modifiers
         );

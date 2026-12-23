@@ -27,4 +27,21 @@ public sealed class QueryDeclarationTests
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
+
+    /// <summary>The compiler refuses the second attribute; Torpor sees one language and says nothing of two.</summary>
+    [Test]
+    public async Task ARepeatedAttributeIsNotTwoLanguages()
+    {
+        const string members =
+            """[Query("from o in Orders select o"), Query("from o in Orders select o")] public partial ValueTask<IList<Order>> Both();""";
+
+        var diagnostics = ContextHarness.Reported(
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(members)
+        );
+
+        await Assert
+            .That(diagnostics.Select(found => found.GetMessage(CultureInfo.InvariantCulture)))
+            .DoesNotContain(message => message.Contains("[Sql]"));
+    }
 }

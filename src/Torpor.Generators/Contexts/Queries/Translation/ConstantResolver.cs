@@ -41,7 +41,9 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
     {
         var constant = value.Names[value.Names.Count - 1].Text;
 
-        if (column.EnumMembers.FirstOrDefault(member => member.Name == constant) is { } found)
+        var members = column.EnumMembers!.Value;
+
+        if (members.FirstOrDefault(member => member.Name == constant) is { } found)
         {
             // By value: whatever attribute the constant carries stays out of the generated file.
             return $"({column.ComparedType})({found.Value}) /* {found.Name} */";
@@ -54,7 +56,7 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
                 value.Text,
                 variable,
                 method,
-                $"; '{column.ComparedTypeDisplay}' has the constants: {string.Join(", ", column.EnumMembers.Select(member => member.Written))}"
+                $"; '{column.ComparedTypeDisplay}' has the constants: {string.Join(", ", members.Select(member => member.Written()))}"
             )
         );
 
@@ -82,11 +84,9 @@ internal sealed class ConstantResolver(MemberResolver members, QueryBinding bind
 
     private static string InsteadOf(LiteralOperand literal, ContextColumn column)
     {
-        if (column.IsEnum && column.EnumMembers.Count > 0)
+        if (column.EnumMembers is { Count: > 0 } constants)
         {
-            var type = column.ComparedTypeDisplay.Split('.').Last();
-
-            return $"write a constant of the enum, such as '{type}.{column.EnumMembers[0].Written}'";
+            return $"write a constant of the enum, such as '{column.ShortTypeName}.{constants[0].Written()}'";
         }
 
         return Respelled(literal, column.ComparedType) is { } respelled

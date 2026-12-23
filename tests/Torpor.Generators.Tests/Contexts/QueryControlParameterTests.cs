@@ -57,7 +57,11 @@ public sealed class QueryControlParameterTests
             ContextSources.OrderRepositoryPart(members)
         );
 
-        var diagnostic = diagnostics.First(found => found.Id == "TORP0077");
+        var diagnostic = diagnostics.Single(found =>
+            found.Id.StartsWith("TORP", System.StringComparison.Ordinal)
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0077");
 
         await Assert
             .That(diagnostic.GetMessage(CultureInfo.InvariantCulture))

@@ -14,16 +14,29 @@ internal sealed class QueryBinding(SourceTextMap map)
     private readonly List<PipelineDiagnostic> _refusals = [];
     private readonly List<PipelineDiagnostic> _warnings = [];
     private readonly HashSet<string> _used = [];
+    private readonly List<string> _guarded = [];
 
     public IReadOnlyList<PipelineDiagnostic> Refusals => _refusals;
 
     public IReadOnlyList<PipelineDiagnostic> Warnings => _warnings;
+
+    /// <summary>The arrays the generated method refuses as null before it builds the query.</summary>
+    public IReadOnlyList<string> Guarded => _guarded;
 
     public bool IsStopped { get; private set; }
 
     public bool IsUsed(QueryParameter parameter) => _used.Contains(parameter.Name);
 
     public void Use(QueryParameter parameter) => _used.Add(parameter.Name);
+
+    /// <summary>A null array is an empty span to <c>In</c>, so <c>!Contains</c> of one reads every row.</summary>
+    public void Guard(QueryParameter array)
+    {
+        if (!_guarded.Contains(array.Name))
+        {
+            _guarded.Add(array.Name);
+        }
+    }
 
     public void Refuse(PipelineDiagnostic? refusal)
     {

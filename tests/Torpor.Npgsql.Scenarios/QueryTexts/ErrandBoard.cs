@@ -27,6 +27,26 @@ internal sealed partial class ErrandBoard
         )]
         public partial ValueTask<IList<Errand>> NotRunByOrUnassigned(Guid[] ids, Guid runner);
 
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && e.Runner != runner && e.Runner != null select e"
+        )]
+        public partial ValueTask<IList<Errand>> AssignedButNotRunBy(Guid[] ids, Guid runner);
+
+#pragma warning disable TORP0230 // The scenario reads the rows the warning speaks of.
+        [Query("from e in Errands where ids.Contains(e.Id) && !(e.Runner == runner) select e")]
+        public partial ValueTask<IList<Errand>> NegatedRunner(Guid[] ids, Guid runner);
+#pragma warning restore TORP0230
+
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && (!(e.Runner == runner) || e.Runner == null) select e"
+        )]
+        public partial ValueTask<IList<Errand>> NegatedRunnerOrUnassigned(Guid[] ids, Guid runner);
+
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && (!(e.Runner == runner) && e.Runner != null) select e"
+        )]
+        public partial ValueTask<IList<Errand>> NegatedRunnerAssigned(Guid[] ids, Guid runner);
+
         [Query("from e in Errands where ids.Contains(e.Id) && e.Runner == null select e")]
         public partial ValueTask<long> CountUnassigned(Guid[] ids);
     }

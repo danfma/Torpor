@@ -12,11 +12,11 @@ namespace Torpor.Generators.Contexts.Queries.Text;
 /// Reads the text of <c>[Query]</c>, a C# query expression, into the query model (ADR-0023,
 /// Decision 8). The grammar is C#'s own, parsed by Roslyn; only the clauses the model has are
 /// read, and the first syntax error or unsupported construct stops the reading. The text may be
-/// half typed: it never throws.
+/// half typed: it never throws. A text that is no query expression at all reads as null.
 /// </summary>
 internal static class QueryTextReader
 {
-    public static QueryReading Read(string text)
+    public static QueryReading? Read(string text)
     {
         if (SyntaxErrors.DirectiveIn(text) is { } directive)
         {
@@ -25,7 +25,7 @@ internal static class QueryTextReader
 
         if (SyntaxFactory.ParseTokens(text).First().Text != "from")
         {
-            return new NotAQueryExpression();
+            return null;
         }
 
         var expression = SyntaxFactory.ParseExpression(text, consumeFullText: false);
@@ -37,7 +37,7 @@ internal static class QueryTextReader
 
         if (expression is not QueryExpressionSyntax query)
         {
-            return new NotAQueryExpression();
+            return null;
         }
 
         if (SyntaxErrors.TextAfter(text, expression) is { } trailing)

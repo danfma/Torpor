@@ -622,7 +622,16 @@ Question b (paging) is **not built**. For that reason the paged draft-orders que
 4. **A count or exists query drops its `orderby`.**
 5. **A comment after the query is not text left over.** `ParseExpression` counts trivia in what it did not consume, so the check looks for a token.
 6. **The range variable by itself** is refused by the binder, not the reader, so that a parameter it hides is reported first (question f).
-7. **Two language attributes are reported by a kind of its own**, registered before the others, and not by the registry's eligibility (Amendment 3, item 1). The languages are listed in `QueryLanguages`: a third one is added there as well as to the registry, and its message names it.
+7. **Two language attributes are reported by a kind of its own**, registered before the others, and not by the registry's eligibility (Amendment 3, item 1). The languages are listed in `QueryLanguages`: a third one is added there as well as to the registry, and its message names it. One attribute written twice is one language, and only the compiler refuses it.
+8. **A null test on a required column is accepted** (`o.Priority == null`), on purpose: criteria accept it too. A warning can be added later without breaking anyone.
+9. **A null array given to `Contains` throws `ArgumentNullException`** before the query is built. `In` takes a span, and a null array is an empty one, so `!ids.Contains(o.Id)` would read every row. A null collection that is spread already throws.
+10. **TORP0230 under a `!`** says to write the null test outside the negation, and a test under it silences the warning only where it leaves no null row that C# keeps and SQL drops.
+
+### Known follow-ups
+
+- The refusals of `Contains` and `orderby` forms that depend on the column are made by the binder; they belong there until the reader needs them.
+- Some rules are written twice, for `[Query]` and for `[Sql]`.
+- `ConstantResolver` checks a suggested literal by lexing it with `ParseToken`.
 
 ## Alternatives considered
 

@@ -74,7 +74,6 @@ internal sealed record ContextEntity(
                     column.Member.IsComponent ? column.Column.Name : null,
                     column.NonComparabilityReason(map.CriteriaType),
                     column.Column.NullHandling == NullHandling.ReadAsNull,
-                    column.Column.IsEnum,
                     column.Column.EnumMembers
                 ))
             ),

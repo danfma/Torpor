@@ -81,6 +81,45 @@ public sealed class TextQueryEmissionTests
             .IsEqualTo($".Where({Orders}.{call})");
     }
 
+    /// <summary>A null array is an empty span to <c>In</c>, so <c>!Contains</c> would read every row.</summary>
+    [Test]
+    [Arguments("ValueTask<IList<Order>>")]
+    [Arguments("ValueTask<Order?>")]
+    [Arguments("ValueTask<Order>")]
+    [Arguments("ValueTask<long>")]
+    [Arguments("ValueTask<bool>")]
+    public async Task ANullArrayIsRefusedBeforeTheQueryIsBuilt(string type)
+    {
+        var implementation = Implementation(
+            "from o in Orders where !ids.Contains(o.Id) select o",
+            $"public partial {type} Find(System.Guid[] ids);"
+        );
+
+        var guard = implementation.IndexOf(
+            "ArgumentNullException.ThrowIfNull(@ids, nameof(@ids));",
+            System.StringComparison.Ordinal
+        );
+
+        await Assert.That(guard).IsGreaterThanOrEqualTo(0);
+
+        await Assert
+            .That(guard)
+            .IsLessThan(implementation.IndexOf(".Query<", System.StringComparison.Ordinal));
+    }
+
+    [Test]
+    public async Task ACollectionThatIsNoArrayNeedsNoGuard()
+    {
+        await Assert
+            .That(
+                Implementation(
+                    "from o in Orders where ids.Contains(o.Id) select o",
+                    "public partial ValueTask<IList<Order>> Find(List<System.Guid> ids);"
+                )
+            )
+            .DoesNotContain("ThrowIfNull");
+    }
+
     [Test]
     public async Task EachWhereClauseIsItsOwnWhereAndOrderingsFollowInOrder()
     {

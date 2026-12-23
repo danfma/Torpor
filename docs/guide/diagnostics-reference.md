@@ -1708,11 +1708,19 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 Warning, `Torpor.Context`. See [ADR-0038](../adr/0038-compiled-linq-queries.md), Decision 4.
 
-> `Query: '{0}' can be null, and SQL drops its null rows from this test, where C# would keep them; add '|| {0} == null' to keep them, or '&& {0} != null' to say they are not wanted`
+> `Query: '{0}' can be null, and SQL drops its null rows from this test, where C# would keep them; {1}`
 
 **Cause.** A nullable column is compared in a way C# makes true for null: `!=`, or another comparison or `Contains` under a `!`. SQL drops the null rows.
 
-**Fix.** Add `|| o.Member == null` to keep them or `&& o.Member != null` to say they are not wanted, or suppress the warning.
+`{1}` is the advice, which depends on where the comparison is written:
+
+- under no `!`: `add '|| o.Member == null' to keep them, or '&& o.Member != null' to say they are not wanted`
+- under a `!`: `write the null test outside the '!': '(!(...) || o.Member == null)' keeps them, and '(!(...) && o.Member != null)' says they are not wanted`
+
+**Fix.** Write the test the message gives, in the same `where`, or suppress the warning. Under a `!` the
+test goes beside the negation: `!(o.Member == x || o.Member == null)` drops the null rows, and
+`!(o.Member == x && o.Member != null)` keeps them. A test under the `!` silences the warning only
+where it decides the null rows as C# would, as both of those do.
 
 ## Runtime errors of read-only entities
 

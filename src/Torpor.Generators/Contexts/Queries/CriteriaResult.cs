@@ -5,9 +5,20 @@ using Torpor.Generators.Emission;
 namespace Torpor.Generators.Contexts.Queries;
 
 /// <summary>
+/// What composes a query over criteria: the criterion of each <c>Where</c>, the key of each
+/// <c>OrderBy</c>, the association parameters to fetch and the parameters refused as null before
+/// any of it is built.
+/// </summary>
+internal sealed record CriteriaClauses(
+    IEnumerable<string> Filters,
+    IEnumerable<string> Orderings,
+    IEnumerable<string> Fetches,
+    IReadOnlyList<string> Guarded
+);
+
+/// <summary>
 /// Writes a query over criteria: the calls that compose it, then the one that the return type asks
-/// for, the same for every kind of query that is criteria. A query gives the criterion of each
-/// <c>Where</c>, the key of each <c>OrderBy</c> and the association parameters to fetch.
+/// for, the same for every kind of query that is criteria.
 /// </summary>
 internal static class CriteriaResult
 {
@@ -16,18 +27,16 @@ internal static class CriteriaResult
         QueryMethod method,
         ReturnShape shape,
         QueryTarget target,
-        IEnumerable<string> filters,
-        IEnumerable<string> orderings,
-        IEnumerable<string> fetches,
+        CriteriaClauses clauses,
         string name,
         string modifiers
     )
     {
         var criteria =
             $"this.{target.SessionField}.Query<{target.Entity.Type}>()"
-            + string.Concat(filters.Select(filter => $".Where({filter})"))
-            + string.Concat(orderings.Select(ordering => $".OrderBy({ordering})"))
-            + string.Concat(fetches.Select(fetch => $".Fetch(@{fetch})"));
+            + string.Concat(clauses.Filters.Select(filter => $".Where({filter})"))
+            + string.Concat(clauses.Orderings.Select(ordering => $".OrderBy({ordering})"))
+            + string.Concat(clauses.Fetches.Select(fetch => $".Fetch(@{fetch})"));
 
         var isAwaited = shape is ReturnShape.Single or ReturnShape.Exists;
 
@@ -37,8 +46,29 @@ internal static class CriteriaResult
             .FirstOrDefault()
             ?? "";
 
-        code.Line($"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature} =>");
-        code.Lines(BodyOf(shape, criteria, token, name).Select(line => "    " + line));
+        var header = $"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature}";
+        var result = BodyOf(shape, criteria, token, name).ToList();
+
+        if (clauses.Guarded.Count == 0)
+        {
+            code.Line(header + " =>");
+            code.Lines(result.Select(line => "    " + line));
+
+            return;
+        }
+
+        code.Open(header);
+
+        code.Lines(
+            clauses.Guarded.Select(parameter =>
+                $"{GeneratedSyntax.ArgumentNullException}.ThrowIfNull(@{parameter}, nameof(@{parameter}));"
+            )
+        );
+
+        code.Line();
+        code.Line("return " + result[0]);
+        code.Lines(result.Skip(1).Select(line => "    " + line));
+        code.Close();
     }
 
     private static IEnumerable<string> BodyOf(

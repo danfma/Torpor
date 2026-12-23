@@ -169,16 +169,20 @@ internal static class ContextHarness
             || line.Contains($" {method}<", StringComparison.Ordinal)
         );
 
-        return start < 0
-            ? ""
-            : string.Join(
-                "\n",
-                lines
-                    .Skip(start)
-                    .TakeWhile(
-                        (line, index) => index == 0 || !lines[start + index - 1].EndsWith(';')
-                    )
-            );
+        if (start < 0)
+        {
+            return "";
+        }
+
+        var body = lines.Skip(start).ToList();
+
+        // A method with a block body ends at its brace, and any other at its semicolon.
+        var end =
+            body.Count > 1 && body[1] == "{"
+                ? body.IndexOf("}")
+                : body.FindIndex(line => line.EndsWith(';'));
+
+        return string.Join("\n", end < 0 ? body : body.Take(end + 1));
     }
 
     private static string? ContextNameOf(object value) =>

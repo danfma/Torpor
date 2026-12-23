@@ -150,11 +150,13 @@ internal sealed class ValueResolver(
             return $"; pass '{value.Text}' as a parameter of the method";
         }
 
-        if (column.IsEnum && column.EnumMembers.Any(member => member.Name == value.Text))
-        {
-            var type = column.ComparedTypeDisplay.Split('.').Last();
+        var constant = column.EnumMembers?.FirstOrDefault(member =>
+            member.Name == value.Names[0].Text
+        );
 
-            return $"; write '{type}.{value.Text}' for the constant";
+        if (constant is not null)
+        {
+            return $"; write '{column.ShortTypeName}.{constant.Written()}' for the constant";
         }
 
         var meant = entity.Columns.FirstOrDefault(candidate =>

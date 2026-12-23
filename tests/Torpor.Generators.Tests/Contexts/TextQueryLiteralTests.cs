@@ -60,6 +60,73 @@ public sealed class TextQueryLiteralTests
         await Assert.That(TextQueryLocations.MessageOf(diagnostic)).StartsWith(message);
     }
 
+    /// <summary>A name is compared by its value, and the advice writes it as C# takes it.</summary>
+    [Test]
+    [Arguments("o.Kind == Draft", "Draft")]
+    [Arguments("o.Kind == @Draft", "Draft")]
+    [Arguments("o.Kind == @class", "@class")]
+    public async Task AConstantNamedAloneIsPointedAtItsType(string condition, string written)
+    {
+        const string entity = """
+            namespace Shop;
+
+            public enum Kind
+            {
+                Draft,
+                @class,
+            }
+
+            public sealed class Note
+            {
+                private System.Guid _id;
+
+                private Kind _kind;
+
+                public System.Guid Id => _id;
+
+                public Kind Kind => _kind;
+            }
+
+            public sealed class NoteMapping : Torpor.Mapping.ClassMapping<Note>
+            {
+                public NoteMapping()
+                {
+                    Table("notes");
+                    Id<System.Guid>("_id");
+                    Field<Kind>("_kind");
+                }
+            }
+
+            [Torpor.Contexts.Aggregate(typeof(Note))]
+            public sealed partial class NoteSession;
+            """;
+
+        var repository = $$"""
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            using Torpor.Contexts;
+
+            namespace Shop;
+
+            public sealed partial class NoteSession
+            {
+                public sealed partial class NoteRepository
+                {
+                    [Query("from n in Notes where {{condition.Replace("o.", "n.")}} select n")]
+                    public partial ValueTask<IList<Note>> Find();
+                }
+            }
+            """;
+
+        var diagnostic = ContextHarness
+            .Reported(entity, repository)
+            .Single(found => found.Id == "TORP0091");
+
+        await Assert
+            .That(TextQueryLocations.MessageOf(diagnostic))
+            .Contains($"; write 'Kind.{written}' for the constant");
+    }
+
     /// <summary>C# makes a negated <c>uint</c> a <c>long</c>, which a long column takes.</summary>
     [Test]
     public async Task ANegatedUnsignedNumberIsAcceptedByALongColumn()

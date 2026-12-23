@@ -13,12 +13,6 @@ public sealed class TextQueryNullSemanticsTests
     [Test]
     [Arguments("o.CustomerId != c", "o.CustomerId")]
     [Arguments("c != o.CustomerId", "o.CustomerId")]
-    [Arguments("!(o.CustomerId == c)", "o.CustomerId")]
-    [Arguments("!(o.Notes < s)", "o.Notes")]
-    [Arguments("!(o.Notes >= s)", "o.Notes")]
-    [Arguments("!texts.Contains(o.Notes)", "o.Notes")]
-    [Arguments("!(o.Priority == p && o.Notes == s)", "o.Notes")]
-    [Arguments("!!(o.Notes != s)", "o.Notes")]
     public async Task ATestCSharpPassesForANullWarnsAndStillGenerates(string condition, string path)
     {
         var (diagnostics, source) = Run(condition);
@@ -36,6 +30,35 @@ public sealed class TextQueryNullSemanticsTests
         await Assert.That(source).Contains(".Where(");
     }
 
+    /// <summary>A test written under a '!' says the opposite, so the advice names where it goes.</summary>
+    [Test]
+    [Arguments("!(o.CustomerId == c)", "o.CustomerId")]
+    [Arguments("!(o.Notes < s)", "o.Notes")]
+    [Arguments("!(o.Notes >= s)", "o.Notes")]
+    [Arguments("!texts.Contains(o.Notes)", "o.Notes")]
+    [Arguments("!(o.Priority == p && o.Notes == s)", "o.Notes")]
+    [Arguments("!!(o.Notes != s)", "o.Notes")]
+    // A null test under the '!' that leaves the null rows undecided does not silence it.
+    [Arguments("!(o.Notes == s || o.Notes != null)", "o.Notes")]
+    [Arguments("!(o.Notes == s && o.Notes == null)", "o.Notes")]
+    // Nor does one beside it that drops the rows C# keeps.
+    [Arguments("!(o.Notes == s) || o.Notes != null", "o.Notes")]
+    public async Task ANegatedTestIsToldToSayWhatItMeansOutsideTheNegation(
+        string condition,
+        string path
+    )
+    {
+        var (diagnostics, _) = Run(condition);
+
+        var warning = diagnostics.Single(diagnostic => diagnostic.Id == "TORP0230");
+
+        await Assert
+            .That(TextQueryLocations.MessageOf(warning))
+            .IsEqualTo(
+                $"Query: '{path}' can be null, and SQL drops its null rows from this test, where C# would keep them; write the null test outside the '!': '(!(...) || {path} == null)' keeps them, and '(!(...) && {path} != null)' says they are not wanted"
+            );
+    }
+
     [Test]
     [Arguments("o.CustomerId == c")]
     [Arguments("o.Notes < s")]
@@ -51,6 +74,12 @@ public sealed class TextQueryNullSemanticsTests
     [Arguments("o.CustomerId != c || o.CustomerId == null")]
     [Arguments("o.CustomerId != c && o.CustomerId != null")]
     [Arguments("o.CustomerId == null || o.Priority == p && o.CustomerId != c")]
+    [Arguments("!(o.Notes == s) || o.Notes == null")]
+    [Arguments("!(o.Notes == s) && o.Notes != null")]
+    [Arguments("(!(o.Notes == s) || o.Notes == null) && o.Priority == p")]
+    // Under the '!' too, these decide the null rows as C# does.
+    [Arguments("!(o.Notes == s || o.Notes == null)")]
+    [Arguments("!(o.Notes == s && o.Notes != null)")]
     public async Task ATestThatSaysWhatItMeansDoesNotWarn(string condition)
     {
         var (diagnostics, _) = Run(condition);

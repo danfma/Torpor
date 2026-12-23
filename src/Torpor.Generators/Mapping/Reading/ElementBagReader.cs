@@ -2266,7 +2266,8 @@ internal sealed class ElementBagReader
             conversion,
             getter ?? valueType.ReadGetter,
             valueIsPublic ?? ColumnConversionRules.IsPublicType(readType),
-            providerIsText ?? readType.SpecialType == SpecialType.System_String
+            providerIsText ?? readType.SpecialType == SpecialType.System_String,
+            EnumConstant.Of(readType)
         );
     }
 

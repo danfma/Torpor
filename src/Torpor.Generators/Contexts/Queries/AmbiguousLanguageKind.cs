@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Queries;
 
@@ -26,7 +27,7 @@ internal sealed record AmbiguousLanguageKind : IQueryKind
     {
         var attributes = method.GetAttributes();
 
-        return attributes.Count(QueryLanguages.Declares) > 1 && attributes.All(Recognises);
+        return QueryLanguages.Of(method).Count > 1 && attributes.All(Recognises);
     }
 
     public QueryMethod Read(
@@ -34,19 +35,34 @@ internal sealed record AmbiguousLanguageKind : IQueryKind
         MethodDeclarationSyntax syntax,
         Compilation compilation,
         CancellationToken cancellation
-    ) => QueryMethodReader.Read(method, syntax, Key, NoQuerySource.Instance);
+    ) =>
+        QueryMethodReader.Read(
+            method,
+            syntax,
+            Key,
+            new NamedLanguages(EquatableArray.From(QueryLanguages.Of(method)))
+        );
 
     public BoundQuery Bind(
         QueryMethod method,
         ContextSelection selection,
         ContextEntity entity,
         IReadOnlyList<Forwarder> forwarders
-    ) =>
-        BoundQuery.Refused(
+    )
+    {
+        var languages = method.Source is NamedLanguages named
+            ? string.Join(" and ", named.Languages)
+            : "";
+
+        return BoundQuery.Refused(
             method,
             [
                 new DeclarationRules(forwarders).RefusalOf(method)
-                    ?? DeclarationRules.NotAQuery(method, "it has both [Query] and [Sql]"),
+                    ?? DeclarationRules.NotAQuery(method, $"it has both {languages}"),
             ]
         );
+    }
+
+    /// <summary>What this kind reads of a method: the languages it names.</summary>
+    private sealed record NamedLanguages(EquatableArray<string> Languages) : QuerySource;
 }

@@ -199,7 +199,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor QueryDropsNullRows = new(
         "TORP0230",
         "SQL drops the null rows that C# would keep",
-        "Query: '{0}' can be null, and SQL drops its null rows from this test, where C# would keep them; add '|| {0} == null' to keep them, or '&& {0} != null' to say they are not wanted",
+        "Query: '{0}' can be null, and SQL drops its null rows from this test, where C# would keep them; {1}",
         Category,
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true

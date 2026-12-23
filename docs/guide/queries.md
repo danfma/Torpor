@@ -209,6 +209,8 @@ public sealed partial class OrderRepository : IDraftOrders
   `ValueTask<T>` exactly one (none throws `InvalidOperationException` naming the method),
   `ValueTask<long>` a count, `ValueTask<bool>` whether any row matches.
 - A `CancellationToken` parameter is passed to the call.
+- An `Association<Order>` parameter is a `Fetch` of that association, and several are fetched in
+  order. A count or exists query loads nothing to fetch and refuses one (TORP0077).
 - Anything richer is a [`[Query]` method](#query-methods) (another operator, `OR`, an order), a
   `[Sql]` method, or a method you write over `Query()`, as `IDraftOrders.ListAsync`, which pages, is.
 
@@ -275,7 +277,9 @@ public partial ValueTask<IList<Order>> InStatus(
 - A query follows SQL's null semantics, not C#'s. `o.CustomerId != customer` drops the orders with
   no customer, and the build warns (TORP0230). Add `|| o.CustomerId == null` to keep them, or
   `&& o.CustomerId != null` to say they are not wanted, in the same `where`: the warning reads
-  each clause on its own.
+  each clause on its own. When the comparison is under a `!`, write the test outside it:
+  `!(o.CustomerId == customer) || o.CustomerId == null`, in parentheses if more follows.
+- A null array given to `Contains` throws `ArgumentNullException` before a query is sent.
 - What is not listed here (joins, projections, functions, arithmetic, paging) is TORP0092, which
   says on the token what to write instead. Use criteria or `[Sql]` for it.
 
