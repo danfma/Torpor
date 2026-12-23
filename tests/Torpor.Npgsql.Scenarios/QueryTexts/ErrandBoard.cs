@@ -38,6 +38,17 @@ internal sealed partial class ErrandBoard
             Page page
         );
 
+        [Query("from e in Errands where codes.Contains(e.Code) orderby e.Code select e.Code")]
+        public partial ValueTask<IList<ErrandCode>> PageOfCodes(
+            IReadOnlyList<ErrandCode> codes,
+            Page page
+        );
+
+        [Query(
+            "from e in Errands where ids.Contains(e.Id) && coalesce(e.Runner, nobody) == nobody orderby e.Code select e.Code"
+        )]
+        public partial ValueTask<IList<ErrandCode>> CodesNotRun(Guid[] ids, Guid nobody);
+
         [Query("from e in Errands where e.Code == code select e")]
         public partial ValueTask<Errand?> Coded(ErrandCode code);
 

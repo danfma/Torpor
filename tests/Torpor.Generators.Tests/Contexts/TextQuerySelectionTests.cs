@@ -300,6 +300,31 @@ public sealed class TextQuerySelectionTests
             );
     }
 
+    /// <summary>
+    /// A projection takes a column: a function in a criteria projection does not compile
+    /// (ADR-0041, "Not projectable").
+    /// </summary>
+    [Test]
+    public async Task ACriteriaProjectionDoesNotTakeAFunction()
+    {
+        var (_, output) = ContextHarness.RunOrderRepository(
+            "",
+            $$"""
+            namespace Shop;
+
+            internal static class Probe
+            {
+                public static object Lowered() =>
+                    {{Criteria}}Projections.Property(
+                        {{Criteria}}Functions.Lower({{Columns}}.Notes)
+                    );
+            }
+            """
+        );
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).Contains("CS0411");
+    }
+
     private static string Implementation(string query, string declaration)
     {
         var (source, output) = ContextHarness.RunOrderRepository(

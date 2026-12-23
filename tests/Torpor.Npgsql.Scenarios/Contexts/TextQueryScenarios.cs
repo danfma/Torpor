@@ -220,6 +220,28 @@ public abstract class TextQueryScenarios(ScenarioDatabase database)
     }
 
     [Test]
+    public async Task ASelectIsPagedAndFilteredThroughAFunction()
+    {
+        await using var scenario = NpgsqlScenario.Open(database);
+        var assigned = ErrandCoded("select-a", Guid.NewGuid());
+        var first = ErrandCoded("select-b");
+        var second = ErrandCoded("select-c");
+
+        await SaveErrandsAsync(scenario, assigned, first, second);
+
+        await using var session = scenario.Factory.OpenSession();
+        var errands = new ErrandBoard(session).Errands;
+        var codes = new[] { assigned.Code, first.Code, second.Code };
+        var ids = new[] { assigned.Id, first.Id, second.Id };
+
+        var page = await errands.PageOfCodes(codes, Page.Of(1, 1));
+        var notRun = await errands.CodesNotRun(ids, Guid.NewGuid());
+
+        await Assert.That(page.SequenceEqual([first.Code])).IsTrue();
+        await Assert.That(notRun.SequenceEqual([first.Code, second.Code])).IsTrue();
+    }
+
+    [Test]
     public async Task ARowWithANullKeyShowsWhatSqlDoesWithInequality()
     {
         await using var scenario = NpgsqlScenario.Open(database);

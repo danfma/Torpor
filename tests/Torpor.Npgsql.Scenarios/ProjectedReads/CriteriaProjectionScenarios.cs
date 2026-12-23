@@ -192,6 +192,63 @@ public abstract class CriteriaProjectionScenarios(ScenarioDatabase database)
         await Assert.That(await Count(ranks, api)).IsEqualTo(2L);
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ADistinctProjectionIsPagedAndItsCountIgnoresThePage(SessionApi api)
+    {
+        var tenant = await SeedAsync(api);
+        await using var session = Factory().OpenSession(TenantIdentifier.From(tenant));
+
+        var second = session
+            .Query<Shipment>()
+            .OrderBy(ShipmentColumns.Priority)
+            .Skip(1)
+            .Take(1)
+            .SetProjection(Projections.Distinct(Projections.Property(ShipmentColumns.Priority)));
+
+        await Assert.That(Join(await List(second, api))).IsEqualTo("Urgent");
+        await Assert.That(await Count(second, api)).IsEqualTo(2L);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task RestrictionsAndFunctionsFilterAPagedProjection(SessionApi api)
+    {
+        var tenant = await SeedAsync(api);
+        await using var session = Factory().OpenSession(TenantIdentifier.From(tenant));
+
+        var filtered = session
+            .Query<Shipment>()
+            .Where(
+                Restrictions.Or(
+                    Functions.Upper(ShipmentColumns.Label).Eq("FIRST"),
+                    Restrictions.And(
+                        Restrictions.StartsWith(ShipmentColumns.Label, "th"),
+                        Functions.Coalesce(ShipmentColumns.Note, "none").Eq("none")
+                    ),
+                    Restrictions.Not(Restrictions.Contains(ShipmentColumns.Label, "ir"))
+                )
+            )
+            .OrderBy(ShipmentColumns.Code);
+
+        var labels = filtered
+            .Skip(1)
+            .Take(2)
+            .SetProjection(Projections.Property(ShipmentColumns.Label));
+
+        await Assert.That(Join(await List(labels, api))).IsEqualTo("second,third");
+        // The air shipment, whose label holds no "ir", is the fourth.
+        await Assert.That(await Count(labels, api)).IsEqualTo(4L);
+
+        var priorities = filtered.SetProjection(
+            Projections.Distinct(Projections.Property(ShipmentColumns.Priority))
+        );
+
+        await Assert.That(await Count(priorities, api)).IsEqualTo(2L);
+    }
+
     private static string Join<T>(IEnumerable<T> values) => string.Join(",", values);
 
     private static async Task<IList<TRow>> List<TRow>(
