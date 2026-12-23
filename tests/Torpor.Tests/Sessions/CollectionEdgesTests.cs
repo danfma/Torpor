@@ -21,7 +21,7 @@ namespace Torpor.Tests.Sessions;
 /// load by the column of the child's many-to-one reference to the owner, and no two collections of
 /// one owner may share a back-reference.
 /// </summary>
-public sealed class CollectionEdgesTests
+public sealed partial class CollectionEdgesTests
 {
     [Test]
     public async Task ACollectionThatLoadsByTheColumnOfTheChildsReferenceToTheOwnerIsAccepted()
@@ -520,12 +520,44 @@ public sealed class CollectionEdgesTests
 
         public static string? Version { get; set; }
 
+        public static ColumnDefinition[] Definitions { get; set; } = [];
+
         public static bool VersionGenerated { get; set; }
+
+        /// <summary>Set to make the entity the root of a table-per-hierarchy.</summary>
+        public static int? DiscriminatorOrdinal { get; set; }
     }
 
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
         where TEntity : class, new()
     {
+        public static System.Collections.Generic.IReadOnlyList<ColumnDefinition> ColumnDefinitions =>
+            Graph<TEntity>.Definitions;
+
+        public static EntityShape Shape =>
+            Graph<TEntity>.DiscriminatorOrdinal is { } discriminator
+                ? EntityShape.Create(
+                    TableName.From("entities"),
+                    Graph<TEntity>.Columns,
+                    Graph<TEntity>.Key,
+                    versionColumn: null,
+                    tenantColumn: null,
+                    tenantProviderType: null,
+                    versionGenerated: false,
+                    mutable: true,
+                    rootColumnCount: discriminator,
+                    discriminatorOrdinal: discriminator
+                )
+                : EntityShape.Create(
+                    TableName.From("entities"),
+                    Graph<TEntity>.Columns,
+                    Graph<TEntity>.Key,
+                    Graph<TEntity>.Version,
+                    Graph<TEntity>.Tenant,
+                    Graph<TEntity>.Tenant is null ? null : typeof(Guid),
+                    Graph<TEntity>.VersionGenerated
+                );
+
         public static void FillTenant(TEntity entity, Guid tenant) { }
 
         public static void EnsureTenant(
@@ -534,17 +566,6 @@ public sealed class CollectionEdgesTests
             TenantAssignment assignment,
             string operation
         ) { }
-
-        public static EntityShape Shape =>
-            EntityShape.Create(
-                TableName.From("entities"),
-                Graph<TEntity>.Columns,
-                Graph<TEntity>.Key,
-                Graph<TEntity>.Version,
-                Graph<TEntity>.Tenant,
-                Graph<TEntity>.Tenant is null ? null : typeof(Guid),
-                Graph<TEntity>.VersionGenerated
-            );
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;

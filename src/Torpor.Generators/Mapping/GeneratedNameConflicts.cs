@@ -223,7 +223,8 @@ internal static class GeneratedNameConflicts
     public static IEnumerable<AccessorConflict> Accessors(
         IEnumerable<MemberMap> members,
         IEnumerable<CollectionMap> collections,
-        IEnumerable<ElementBagMap>? elementCollections = null
+        IEnumerable<ElementBagMap> elementCollections,
+        IEnumerable<ManyToManyMap> manyToMany
     ) =>
         members
             .SelectMany(member =>
@@ -235,9 +236,12 @@ internal static class GeneratedNameConflicts
                 )
             )
             .Concat(
-                (elementCollections ?? []).SelectMany(bag =>
+                elementCollections.SelectMany(bag =>
                     bag.AccessorNames.Select(name => (Name: name, Member: (MemberMap?)null))
                 )
+            )
+            .Concat(
+                manyToMany.Select(collection => (Name: collection.Name, Member: (MemberMap?)null))
             )
             .GroupBy(pair => pair.Name, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() > 1)

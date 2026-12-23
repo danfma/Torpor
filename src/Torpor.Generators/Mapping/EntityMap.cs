@@ -42,6 +42,7 @@ internal sealed record EntityMap(
     EquatableArray<string> HierarchyUnlentColumns = default,
     EquatableArray<string> HierarchyReferences = default,
     EquatableArray<ElementBagMap> ElementCollections = default,
+    EquatableArray<ManyToManyMap> ManyToMany = default,
     HierarchyModel? Hierarchy = null,
     bool IsHierarchyComplete = false
 )
@@ -87,13 +88,14 @@ internal sealed record EntityMap(
     public string AssociationsType => GeneratedCodeNames.AssociationsTypeOf(TypeStem);
 
     /// <summary>The persistence type with its namespace, as other generated code names it.</summary>
-    public string QualifiedPersistenceType => $"global::{NamespacePrefix}{PersistenceType}";
+    public string QualifiedPersistenceType =>
+        GeneratedCodeNames.Qualified(Namespace, PersistenceType);
 
     /// <summary>The criteria columns type with its namespace, as other generated code names it.</summary>
-    public string QualifiedCriteriaType => $"global::{NamespacePrefix}{CriteriaType}";
+    public string QualifiedCriteriaType => GeneratedCodeNames.Qualified(Namespace, CriteriaType);
 
     /// <summary>The snapshot type with its namespace, as other generated code names it.</summary>
-    public string QualifiedSnapshotType => $"global::{NamespacePrefix}{SnapshotType}";
+    public string QualifiedSnapshotType => GeneratedCodeNames.Qualified(Namespace, SnapshotType);
 
     /// <summary>The identifier member; the reader requires exactly one (TORP0004).</summary>
     public MemberMap Identity => Members.First(member => member.IsIdentity);
@@ -117,6 +119,7 @@ internal sealed record EntityMap(
         && EntityIsPublic
         && Collections.All(collection => collection.ChildIsPublic)
         && ElementCollections.All(collection => collection.ElementIsPublic)
+        && ManyToMany.All(collection => collection.TargetIsPublic)
         && LoadableReferences.All(member => member.Reference!.TargetIsPublic);
 
     /// <summary>
@@ -688,7 +691,8 @@ internal enum TypedGetter
 /// <summary>
 /// One database column and the field it is read into. <see cref="Getter"/> reads the type the
 /// provider returns: the converter's provider type when there is a conversion, else
-/// <see cref="ReadType"/>.
+/// <see cref="ReadType"/>. <see cref="EnumMembers"/> holds the constants of the enum the field is,
+/// which a query written as text may name; null for any other type.
 /// </summary>
 internal sealed record MappedColumn(
     ColumnSource Source,
@@ -703,6 +707,7 @@ internal sealed record MappedColumn(
     TypedGetter Getter,
     bool ValueIsPublic,
     bool ProviderIsText,
+    EquatableArray<EnumConstant>? EnumMembers,
     bool ProviderIsReference = false,
     bool SupportsColumnSlice = true
 )

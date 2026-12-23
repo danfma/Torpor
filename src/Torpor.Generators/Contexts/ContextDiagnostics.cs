@@ -18,8 +18,8 @@ internal static class ContextDiagnostics
 
     public static readonly DiagnosticDescriptor UnmappedAggregate = new(
         "TORP0073",
-        "The aggregate has no mapping in this assembly",
-        "'{0}' is listed as an aggregate of '{1}' but has no ClassMapping in this assembly; the context must live in the assembly of its mappings",
+        "The aggregate cannot have a repository",
+        "'{0}' is listed as an aggregate of '{1}' but {2}",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -55,7 +55,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor NotARepositoryQuery = new(
         "TORP0077",
         "The method cannot be a repository query",
-        "'{0}' cannot be a repository query: {1}; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name) or [Sql]; write anything else by hand over Query()",
+        "'{0}' cannot be a repository query: {1}; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name), [Query] or [Sql]; write anything else by hand over Query()",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -73,7 +73,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor ResultOfAnotherEntity = new(
         "TORP0079",
         "The query returns another entity than the one it reads",
-        "'{0}' returns '{1}' rows, but its query reads '{2}'",
+        "{0}",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -82,7 +82,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor ParameterMatchesNoMember = new(
         "TORP0080",
         "The parameter matches no mapped member, or not exactly one",
-        "Parameter '{0}' of '{1}' {2}, so it cannot be an equality filter; the members are: {3}; use [Sql] for anything else, or write it by hand over Query()",
+        "Parameter '{0}' of '{1}' {2}, so it cannot be an equality filter; the members are: {3}; use [Query] or [Sql] for anything else, or write it by hand over Query()",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -91,7 +91,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor ParameterTypeDoesNotCompare = new(
         "TORP0081",
         "The parameter's type does not compare with the member",
-        "Parameter '{0}' is '{1}', but '{2}.{3}' compares with '{4}' or a numeric type C# converts to it implicitly",
+        "Parameter '{0}' is '{1}', but {2}",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -160,6 +160,51 @@ internal static class ContextDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor QuerySyntaxError = new(
+        "TORP0089",
+        "The query has a syntax error",
+        "Query: {0}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnknownQuerySource = new(
+        "TORP0090",
+        "The query reads no repository of the context",
+        "Query: '{0}' is not a repository of '{1}'; known: {2}; write 'from {3} in {4}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnknownQueryName = new(
+        "TORP0091",
+        "The query names neither its range variable nor a parameter",
+        "Query: '{0}' is neither the range variable '{1}' nor a parameter of '{2}'{3}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnsupportedInQuery = new(
+        "TORP0092",
+        "The query uses a construct [Query] does not support",
+        "Query: {0} is not supported yet{1}; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor QueryDropsNullRows = new(
+        "TORP0230",
+        "SQL drops the null rows that C# would keep",
+        "Query: '{0}' can be null, and SQL drops its null rows from this test, where C# would keep them; {1}",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor UnusableAggregateName = new(
         "TORP0096",
         "The name given to an aggregate's repository cannot be used",
@@ -171,8 +216,8 @@ internal static class ContextDiagnostics
 
     public static readonly DiagnosticDescriptor MethodSetAside = new(
         "TORP0097",
-        "The partial method is not read as a signature query",
-        "'{0}' carries [{1}], so Torpor does not read it as a signature query; another generator must implement it, or the attribute must be removed",
+        "The partial method is not written as a repository query",
+        "'{0}' carries [{1}], so Torpor does not write it as a repository query; another generator must implement it, or the attribute must be removed",
         Category,
         DiagnosticSeverity.Info,
         isEnabledByDefault: true

@@ -20,7 +20,10 @@ public static class EnumDdlScript
     /// <summary>Plans the DDL of <paramref name="columns"/>, written by <paramref name="dialect"/>.</summary>
     /// <param name="columns">The enum columns, as <c>MappingCatalog.EnumColumns</c> lists them.</param>
     /// <param name="dialect">The dialect that writes the statements.</param>
-    /// <returns>The statements, types first, each once, in a stable order.</returns>
+    /// <returns>
+    /// The statements, each once, in a stable order: the types first, those without a schema before
+    /// the others, then by schema and name; then the constraints, by table in the same way.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="columns"/> or <paramref name="dialect"/> is null.</exception>
     /// <exception cref="InvalidOperationException">Two columns declare one native type or constraint differently.</exception>
     public static IReadOnlyList<EnumDdlStatement> For(
@@ -38,6 +41,8 @@ public static class EnumDdlScript
             column.AddTo(plan);
         }
 
-        return plan.Statements();
+        return plan.Conflicts is [var conflict, ..]
+            ? throw new InvalidOperationException(conflict)
+            : plan.Statements();
     }
 }

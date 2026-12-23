@@ -21,3 +21,12 @@ internal sealed record ExpectedForeignKey(
 /// <param name="Name">The index name, unquoted.</param>
 /// <param name="Columns">The indexed columns, in order.</param>
 internal sealed record ExpectedIndex(string Name, KeyColumns Columns);
+
+/// <summary>The primary key an entity declares for its table.</summary>
+internal sealed record DeclaredKey(string Entity, KeyColumns Columns);
+
+/// <summary>
+/// A key-owning collection of a tenant-owned owner over a global child, whose table has no tenant
+/// column to reference the owner with.
+/// </summary>
+internal sealed record UnreferenceableOwner(string Collection, string Owner, string Child);

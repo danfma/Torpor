@@ -50,7 +50,19 @@ internal sealed class SqlQueryBinder
             refusals.Add(declaration);
         }
 
-        var values = method.Parameters.Where(parameter => !parameter.IsCancellationToken).ToList();
+        var values = method.Parameters.Where(parameter => !parameter.IsControl).ToList();
+
+        refusals.AddRange(
+            method
+                .Parameters.Where(parameter => parameter.Fetched is not null)
+                .Select(parameter =>
+                    DeclarationRules.NotAQuery(
+                        method,
+                        $"parameter '{parameter.Name}' is an association, which [Sql] does not fetch; fetch it in a signature or [Query] query"
+                    )
+                )
+        );
+
         var result = ResultOf(method, source, refusals, warnings);
 
         if (result is not null && RefreshRefusalOf(method, source.Refresh, result) is { } refresh)
@@ -190,6 +202,13 @@ internal sealed class SqlQueryBinder
                 true,
                 null
             );
+        }
+
+        if (rows.RowIdentity is { } row && _selection.RowlessRows.Contains(row))
+        {
+            refusals.Add(RowlessResult.RefusalOf(method, "a [Sql] query"));
+
+            return null;
         }
 
         var kind = KindOf(rows);

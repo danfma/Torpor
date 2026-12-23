@@ -168,6 +168,11 @@ public abstract class ContextScenarios(ScenarioDatabase database)
             await Assert.That(titled.Single().Id).IsEqualTo(folders[tenant]);
             await Assert.That(titled.Single().Tenant).IsEqualTo(tenant);
             await Assert.That(await library.Folders.CountTitled(title)).IsEqualTo(1L);
+
+            // A query written as text joins its own '||' under the tenant predicate.
+            var among = await library.Folders.Among(title, [title]);
+
+            await Assert.That(among.Single().Id).IsEqualTo(folders[tenant]);
             await Assert.That(await library.Folders.GetAsync(foreign)).IsNull();
 
             library.Folders.Delete(titled.Single());

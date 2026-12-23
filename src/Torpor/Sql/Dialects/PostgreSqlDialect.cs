@@ -10,7 +10,10 @@ namespace Torpor.Sql.Dialects;
 /// The PostgreSQL dialect. It always quotes identifiers, which is safe because column names follow
 /// the snake_case schema contract and quoting can never change their meaning.
 /// </summary>
-public sealed class PostgreSqlDialect : ISqlDialect, IColumnArrayUpdateDialect, IJsonSqlDialect
+public sealed partial class PostgreSqlDialect
+    : ISqlDialect,
+        IColumnArrayUpdateDialect,
+        IJsonSqlDialect
 {
     private const string UnnestTargetAlias = "t";
     private const string UnnestValuesAlias = "v";

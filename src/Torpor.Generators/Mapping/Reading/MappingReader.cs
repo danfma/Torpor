@@ -50,6 +50,7 @@ internal sealed class MappingReader
     private readonly CancellationToken _cancellation;
     private readonly EnumStorageReader _enums;
     private readonly ElementBagReader _elementBags;
+    private readonly ManyToManyReader _manyToMany;
     private readonly EnumStorageReader _discriminatorEnums;
     private readonly JsonbStorageReader _documents;
     private readonly List<PipelineDiagnostic> _diagnostics = [];
@@ -127,6 +128,23 @@ internal sealed class MappingReader
         _documents = new JsonbStorageReader(
             model,
             (descriptor, node, arguments) => Report(descriptor, node, arguments),
+            cancellation
+        );
+
+        _manyToMany = new ManyToManyReader(
+            model,
+            _memberNames,
+            (call, method) =>
+                ConstantName(
+                    new DslCall(call, method),
+                    method.Name == TorporNames.Inverse
+                        ? TorporNames.TargetFieldParameter
+                        : TorporNames.FieldParameter
+                ),
+            RequireVisible,
+            PublicType,
+            (descriptor, node, arguments) => Report(descriptor, node, arguments),
+            UseCollectionField,
             cancellation
         );
 
@@ -213,7 +231,8 @@ internal sealed class MappingReader
                 _members.FirstOrDefault(member => member.IsVersion),
                 _mutable,
                 _members,
-                _collections
+                _collections,
+                _manyToMany.Maps.Select(collection => collection.Name)
             );
         }
         else
@@ -272,7 +291,8 @@ internal sealed class MappingReader
             _mutable,
             _discriminator,
             _discriminatorValue,
-            ElementCollections: _elementBags.Maps
+            ElementCollections: _elementBags.Maps,
+            ManyToMany: _manyToMany.Maps
         );
 
     private SubclassMap SubclassOf(INamedTypeSymbol mapping, string typeStem) =>
@@ -443,6 +463,21 @@ internal sealed class MappingReader
 
                 break;
 
+            case TorporNames.ManyToMany:
+                ReportRepeatedSettings(chain.Modifiers);
+
+                _manyToMany.Add(
+                    new ManyToManyReader.Call(root.Call, root.Method),
+                    [
+                        .. chain.Modifiers.Select(modifier => new ManyToManyReader.Call(
+                            modifier.Call,
+                            modifier.Method
+                        )),
+                    ]
+                );
+
+                break;
+
             case TorporNames.Bag:
                 AddBag(root, chain.Modifiers);
 
@@ -594,6 +629,7 @@ internal sealed class MappingReader
             TypeDisplay.Readable(type),
             storage.ProviderType,
             storage.Getter,
+            EnumConstant.Of(type),
             storage.EnumStorage
         );
     }
@@ -1729,6 +1765,11 @@ internal sealed class MappingReader
             )
         );
 
+        UseCollectionField(fieldName, child);
+    }
+
+    private void UseCollectionField(string fieldName, ITypeSymbol member)
+    {
         if (ReadsFieldUse)
         {
             UseField(
@@ -1736,7 +1777,7 @@ internal sealed class MappingReader
                 fieldName,
                 _model
                     .Compilation.GetTypeByMetadataName(CollectionFieldType.MetadataName)
-                    ?.Construct(child)
+                    ?.Construct(member)
             );
         }
     }
@@ -1888,7 +1929,8 @@ internal sealed class MappingReader
             null,
             TypedGetter.None,
             PublicType(id),
-            id.SpecialType == SpecialType.System_String
+            id.SpecialType == SpecialType.System_String,
+            EnumConstant.Of(id)
         );
 
     /// <summary>
@@ -3179,6 +3221,7 @@ internal sealed class MappingReader
         var collisions = _members
             .SelectMany(member => member.AccessorNames)
             .Concat(_collections.SelectMany(collection => collection.AccessorNames))
+            .Concat(_manyToMany.Maps.Select(collection => collection.Name))
             .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() > 1);
 
@@ -3266,6 +3309,7 @@ internal sealed class MappingReader
             && (
                 _collections.Count > 0
                 || _elementBags.Maps.Count > 0
+                || _manyToMany.Maps.Count > 0
                 || _members.Any(member => member.IsReference && !member.Reference!.IsKeyOnly)
             )
             ? [.. generated, GeneratedCodeNames.AssociationsTypeOf(typeStem)]
@@ -3490,6 +3534,7 @@ internal sealed class MappingReader
             settings.ValueIsPublic ?? PublicType(ReadValueType(target.FieldType)),
             settings.ProviderIsText
                 ?? ReadValueType(target.FieldType).SpecialType == SpecialType.System_String,
+            EnumConstant.Of(ReadValueType(target.FieldType)),
             providerIsReference,
             supportsColumnSlice
         );

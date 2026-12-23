@@ -36,7 +36,9 @@ internal sealed class HierarchyAssociationWriter(
             layout.AssociationMembers,
             contract,
             layout.Collections.Select(collection => collection.Writer).ToList(),
-            layout.ElementCollections.Select(element => element.Writer).ToList()
+            layout.ElementCollections.Select(element => element.Writer).ToList(),
+            // A many-to-many in a hierarchy is refused (ADR-0035).
+            manyToMany: []
         );
 
     public void WriteField() => Edges.WriteField();
@@ -183,7 +185,9 @@ internal sealed class HierarchyAssociationWriter(
         new(
             code,
             collections.Select(collection => collection.Writer).ToList(),
-            elementCollections.Select(element => element.Writer).ToList()
+            elementCollections.Select(element => element.Writer).ToList(),
+            // A many-to-many in a hierarchy is refused (ADR-0035).
+            manyToMany: []
         );
 }
 

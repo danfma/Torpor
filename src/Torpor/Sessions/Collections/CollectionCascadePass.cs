@@ -35,6 +35,8 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
     public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
 
+    public bool DecidesWrites => true;
+
     /// <summary>
     /// Runs the pass: rounds over the entities of every type that owns collections, repeating while
     /// a round changed something or loaded a collection, because a cascaded child can own
