@@ -1,4 +1,3 @@
-using System.Linq;
 using Torpor.Sql;
 using Torpor.Sql.Syntax;
 
@@ -27,7 +26,12 @@ internal sealed class SelectShape<TEntity>(
         ParameterReference? offset
     )
     {
-        var columns = ShapeColumns.Of(_shape, [.. Enumerable.Range(0, _shape.ColumnCount)]);
+        var columns = new ColumnReference[_shape.ColumnCount];
+
+        for (var i = 0; i < columns.Length; i++)
+        {
+            columns[i] = ColumnReference.Named(_shape.ColumnAt(i));
+        }
 
         var select = SelectStatement.From(table, columns, where, orders, limit, offset);
 
