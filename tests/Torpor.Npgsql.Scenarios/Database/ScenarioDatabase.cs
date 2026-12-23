@@ -30,6 +30,7 @@ public abstract class ScenarioDatabase : IAsyncInitializer, IAsyncDisposable
         _connectionString = await StartAsync();
         _dataSource = new NpgsqlSlimDataSourceBuilder(_connectionString).Build();
 
+        await CreateBeforeScenarioSchemaAsync(_dataSource);
         await ScenarioSchema.CreateAsync(_dataSource);
     }
 
@@ -48,6 +49,13 @@ public abstract class ScenarioDatabase : IAsyncInitializer, IAsyncDisposable
     /// <summary>Makes the database available.</summary>
     /// <returns>Its connection string.</returns>
     protected abstract Task<string> StartAsync();
+
+    /// <summary>
+    /// Creates what a suite wants in place before the scenario tables, which are only created where
+    /// missing: a table made here is the one the scenarios then use.
+    /// </summary>
+    protected virtual Task CreateBeforeScenarioSchemaAsync(NpgsqlDataSource dataSource) =>
+        Task.CompletedTask;
 
     /// <summary>Releases the database, if the suite owns it.</summary>
     /// <returns>A task that completes when it is released.</returns>

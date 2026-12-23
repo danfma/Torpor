@@ -36,6 +36,9 @@
 7. **Delivery is one runtime method, `SessionFactory.GenerateSchemaCreationScript()`,** NHibernate's
    name. No MSBuild target and no `dotnet` tool. *Cost:* about three lines of user code, and two naming
    styles beside `EnumDdl()`.
+8. **The script refuses a database type it does not create** (an extension type such as `citext`, or
+   a domain), decided on 2026-12-22. Allowing such types by explicit opt-in is approved and not built.
+   *Cost:* until then, one such column blocks the whole script.
 
 **What it is worth.** It saves typing at the start of a project, and it prevents a wrong type, a
 forgotten `NOT NULL` or a missing enum constraint. It does nothing for an existing database, and it
@@ -231,16 +234,52 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Shared table, a column with another type or nullability | `Entities '{a}' and '{b}' map table '{table}' and disagree about column '{column}'.` |
 | Shared table, another key | `Entities '{a}' and '{b}' map table '{table}' and disagree about its primary key.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
+| Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
+| A foreign key over two column types, in any reference, collection or element table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
+| A foreign key over a column the script does not create | `Column '{column}' of table '{table}' is in foreign key '{name}', and the script does not create it.` |
+| A database type the script does not create | `Column '{column}' of table '{table}' has the database type '{type}'. The script creates only the types that the mappings register, and one other type refuses the whole script: generate it from a factory without the mapping that declares '{entity}' and the mappings that reference it, and write their tables by hand.` |
+| An enum column, native or not, on a table no mapping uses | `The enum column '{column}' is on table '{table}', which no mapping uses.` |
+| An enum column, native or not, that the script does not create on a mapped table | `The enum column '{column}' of table '{table}' is a column that the script does not create.` |
+| A table without a schema, named like a relation of the catalog | `Table '{table}' has no schema and has the name of a relation of the database's catalog, which a statement finds first: give the table a schema.` |
+| A native enum without a schema, named like a type of the catalog | `The enum type '{type}' has no schema and has the name of a type of the database's catalog, which its columns would get: name it with its schema, as in 'public.{type}'.` |
+| A schema with a name the database keeps for itself (`pg_` and `information_schema` in PostgreSQL) | `Schema '{schema}' has a name that the database keeps for itself: name another.` |
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
-| One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`src/Torpor/Sql/Enums/EnumDdlPlan.cs:69`) |
-| A mapped schema, table, column or type name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
+| One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
+| A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
+| A many-to-many collection, until slice 3 creates join tables | `The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet.` |
 | Class hierarchy, until slice 3 | `Entity '{root}' is the root of a class hierarchy, which the script does not support yet.` |
 
 - A dialect without `ISchemaDdlDialect` is checked first and alone:
   `The dialect '{type}' cannot write a schema creation script.`
-- **What shares names.** In one schema: tables, indexes, primary keys and enum types (PostgreSQL gives
-  every table a type of its own name). In one table: foreign keys, checks and the primary key. Table
-  `a_b` with column `c` and table `a` with column `b_c` give the same index name.
+- **Names of the catalog** (found in review of slice 2). PostgreSQL searches `pg_catalog` first, so
+  a name without a schema reaches the catalog's object, quoted or not. `CREATE TYPE "circle"` puts
+  the type in `public`, and a column of `"circle"` is then the geometric type, with no error. A table
+  `"pg_class"` is created in `public`, and a read of it answers from the catalog. Both are refused.
+  The dialect answers: `ISchemaDdlDialect.IsCatalogTypeName` and `IsCatalogRelationName`.
+  `IsBuiltInType` cannot: it says which types a script may use without creating them (`jsonb`), and
+  `circle` is a type of the catalog that it may not. In PostgreSQL the types are those of
+  `pg_catalog` in version 18, their array types, and every name that starts with `pg_`. So are
+  `smallserial`, `serial`, `bigserial` and their aliases `serial2`, `serial4` and `serial8`, which are
+  in no catalog: without a schema the parser makes such a column an integer with a sequence. The relations
+  are the names that start with `pg_`. A table may have the name of a catalog type, such as `date`.
+- **What shares names.** In one schema, tables, indexes and primary keys share names. Tables and enum
+  types share names too (PostgreSQL gives every table a type of its own name), but an enum type may
+  have the name of an index or of a primary key. In one table: foreign keys, checks and the primary
+  key. Table `a_b` with column `c` and table `a` with column `b_c` give the same index name.
+- A name without a schema and the same name in `public` are taken as two tables (or two types), though
+  a default `search_path` makes them one. The script does not know the `search_path` it runs with.
+- **Database types** (decided by the implementation in slice 2, confirmed by the owner on
+  2026-12-22; owner decision 8).
+  The script names the native enum types that are registered with `CREATE TYPE`, and the types the
+  dialect accepts without creating (`ISchemaDdlDialect.IsBuiltInType`: `jsonb` in PostgreSQL), and
+  no other. An extension type or a domain, which only a hand-written persistence can name, is refused.
+  One such column refuses the whole script; the way out is a factory without that mapping and the
+  ones that reference it. Schema validation still accepts it. An opt-in for external types is
+  approved and not built.
+- **One column type** is what two columns need, in a shared table or in a foreign key: the type the
+  script would write, not the CLR type, so `string` and `char`, or `short` and `byte`, agree. The
+  script requires one type even where PostgreSQL takes two, such as `integer` and `bigint`. A column
+  reported for having two types is not reported again by its foreign keys.
 - Mapped names are refused, not shortened: validation compares them as written.
 - A `NOT NULL` column that only one entity of a shared table maps is **not** a problem. It stays
   `NOT NULL`, as validation expects (`src/Torpor/Sql/Schema/SchemaComparer.cs:283`).
@@ -293,9 +332,13 @@ CREATE INDEX "order_lines_order_id_idx" ON "order_lines" ("order_id");
   `SchemaCreationScript` are here too; the naming rule is in `src/Shared` (Decision 5).
 - `Torpor.Sql.Syntax`: `CreateSchemaStatement`, `CreateTableStatement`, `AddForeignKeyStatement` and
   `CreateIndexStatement`, written by an optional `ISchemaDdlDialect`. It has one `Write` per node and
-  `string? DefaultTypeOf(Type providerType)`. It is separate from `ISqlDialect` for the reason
-  `IJsonSqlDialect` is (`src/Torpor/Sql/Syntax/IJsonSqlDialect.cs:27`): other dialects still compile.
-  `PostgreSqlDialect` implements it.
+  `string? DefaultTypeOf(Type providerType)`, `bool IsBuiltInType(DatabaseTypeName type)`,
+  `bool IsCatalogTypeName(string name)`, `bool IsCatalogRelationName(string name)` and
+  `bool IsReservedSchemaName(string name)`. The interface has one implementation and is not settled:
+  a second dialect may split the judging of names from the writing. It is
+  separate from `ISqlDialect` for the reason `IJsonSqlDialect` is
+  (`src/Torpor/Sql/Syntax/IJsonSqlDialect.cs:27`): other dialects still compile. `PostgreSqlDialect`
+  implements it.
 - No reflection and no runtime code generation. Nothing runs on a session path.
 
 ### 9. Use
@@ -346,25 +389,50 @@ if (args is ["schema"])
      building a factory does none of this work.
    - The naming rule is `src/Shared/DerivedIdentifier.cs`, with `StableHash` beside it.
    - Entities that share a table and declare different keys: the model keeps the key of the first
-     entity by ordinal full name. Slice 2 refuses the mapping (Decision 6); the model does not yet
-     record the disagreement.
+     entity by ordinal full name. Slice 2 refuses the mapping (Decision 6).
    - A key-owning collection of a global child of a tenant-owned owner gets its index and no foreign
-     key. Slice 2 refuses it; the model does not yet record it.
-   - For both refusals slice 2 has `ImpliedKeysAndIndexes` record the conflict in the model, as data,
-     and `Torpor.Sql.Schema` writes the message.
+     key. Slice 2 refuses it.
    - The root of a class hierarchy gets its primary key, foreign keys and indexes; only the subclass
      models are skipped. A reference, a collection or an element collection that names a subtype, or
      is declared on one (ADR-0034, Slice 5), gets no foreign key and no index until slice 3 resolves
      it to the root's table.
-   - What the model still lacks for slice 2:
-     - a column that two entities of a shared table define differently is dropped: the first one
-       wins, and the disagreement is not recorded;
-     - columns are in the order of the catalog slots (`CompiledCatalog.cs:154-176`), not in the
-       ordinal entity order of Decision 7;
-     - the generated version column (`xmin`) and the root of a hierarchy are not marked;
-     - the column count of a many-to-one is not compared with that of its target's key.
-2. **The script.** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7 below.
-   A class hierarchy is refused.
+2. **The script (built).** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7
+   below. A class hierarchy is refused.
+
+   *As built:*
+   - `EnumDdl()` now lists the types without a schema first, then by schema and name, where it
+     ordered them by their printed name. A user's snapshot of it can change.
+   - `ExpectedTable` records as data every declaration of every column, every declared primary key, a
+     key-owning collection it cannot hold a foreign key for, and a hierarchy it stores. Validation
+     still takes the first declaration. `Torpor.Sql.Schema` reads that data: `SchemaRefusals` writes
+     the messages and `SchemaCreationPlan` orders the statements.
+   - A hierarchy is recognized by the root's discriminator, not by missing keys: the root has them.
+   - `CompiledCatalog.Compile` now refuses a many-to-one that names another number of columns than
+     its target's key, as it does for collections and element tables. The generator refuses it at
+     build time; this guards a hand-built catalog.
+   - What Decision 6 and 7 left open:
+     - the dialect message names the dialect type without its namespace;
+     - the object in a name message is `schema 's'`, `table 't'`, `column of table 't'`, `type 'x'`,
+       `enum type 'x'`, or `primary key of`, `foreign key of`, `index of` or `check of table 't'`;
+       with three or more objects of one name, each is reported against the first;
+     - the columns that entities map themselves are compared with each other; a column that a
+       collection adds is compared by type alone with the column of that name, mapped or added,
+       since the script writes one type for it;
+     - an array of a nullable type has the column type of the array of that type;
+     - the 63-byte limit, the shared names and the messages that name PostgreSQL are in the core
+       (`ScriptedNames`), not behind `ISchemaDdlDialect`: a second dialect has to move them, with the
+       limit of `src/Shared/DerivedIdentifier.cs`, which the generator compiles too, and the
+       `public` schema that a message of `SchemaRefusals` suggests;
+     - a column is left out when any entity of its table says the database generates it;
+     - columns that key-owning collections add are ordered by the owner's full name;
+     - a column with a named database type needs no default. A native enum type is created only
+       when its enum column is registered, as generated registries do; a catalog that omits it is
+       refused (Decision 6);
+     - `ISchemaDdlDialect` was validated with PostgreSQL only. A second dialect needs the 63-byte
+       rule moved out of `ScriptedNames`, `DefaultTypeOf` may need to know whether a column is part
+       of a key, and SQLite has no `ALTER TABLE ... ADD CONSTRAINT`.
+   - Test 1's "all scenario mappings" leaves out the class hierarchies, and one more scenario shows
+     that the whole registry is refused for them alone. Under Native AOT the tests run in CI only.
 3. **Inheritance and join tables.** *Exit:* tests 1 and 2 with a hierarchy and a join table, a subtype
    reference, and a key-owning collection on a subtype, whose key column must be nullable.
 4. **Guide.** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Torpor.Layout;
 
 namespace Torpor.Sql.Schema;
@@ -15,8 +16,10 @@ internal sealed class ExpectedTable(TableName table, string entity)
     private readonly List<ExpectedColumn> _columns = [];
     private readonly List<ExpectedForeignKey> _foreignKeys = [];
     private readonly List<ExpectedIndex> _indexes = [];
-
-    private string? _keyOwner;
+    private readonly List<DeclaredColumn> _declarations = [];
+    private readonly List<DeclaredKey> _keys = [];
+    private readonly List<string> _hierarchies = [];
+    private readonly List<UnreferenceableOwner> _unreferenceable = [];
 
     /// <summary>Gets the table as the mapping names it.</summary>
     public TableName Table { get; } = table;
@@ -26,6 +29,18 @@ internal sealed class ExpectedTable(TableName table, string entity)
 
     /// <summary>Gets the expected columns, in the order they were added.</summary>
     public IReadOnlyList<ExpectedColumn> Columns => _columns;
+
+    /// <summary>Gets every declaration of every column, those validation ignores included.</summary>
+    public IReadOnlyList<DeclaredColumn> Declarations => _declarations;
+
+    /// <summary>Gets the primary key each entity of the table declares.</summary>
+    public IReadOnlyList<DeclaredKey> DeclaredKeys => _keys;
+
+    /// <summary>Gets the key-owning collections whose foreign key this table cannot hold.</summary>
+    public IReadOnlyList<UnreferenceableOwner> UnreferenceableOwners => _unreferenceable;
+
+    /// <summary>Gets the roots of the class hierarchies the table stores.</summary>
+    public IReadOnlyList<string> HierarchyRoots => _hierarchies;
 
     /// <summary>Gets the primary key; <see langword="null"/> for an element table, which has none.</summary>
     public ExpectedPrimaryKey? PrimaryKey { get; private set; }
@@ -41,7 +56,7 @@ internal sealed class ExpectedTable(TableName table, string entity)
         _indexes.FindAll(index => !PrimaryKeyStartsWith(index.Columns));
 
     /// <summary>
-    /// Sets the primary key as <paramref name="entity"/> declares it. Of the entities of a shared
+    /// Records the primary key as <paramref name="entity"/> declares it. Of the entities of a shared
     /// table, the first by ordinal name wins, so the key does not depend on the order entity types
     /// were first used in.
     /// </summary>
@@ -49,16 +64,24 @@ internal sealed class ExpectedTable(TableName table, string entity)
     /// <param name="columns">The columns, in key order.</param>
     public void ClaimPrimaryKey(string entity, KeyColumns columns)
     {
-        // The other key is dropped unrecorded. Refusing it (ADR-0040, Decision 6, "another key") is
-        // slice 2's, which has the model record the disagreement.
-        if (_keyOwner is not null && string.CompareOrdinal(_keyOwner, entity) <= 0)
-        {
-            return;
-        }
+        _keys.Add(new DeclaredKey(entity, columns));
 
-        _keyOwner = entity;
-        PrimaryKey = new ExpectedPrimaryKey(DerivedIdentifier.For(Table.Name, "_pkey"), columns);
+        var winner = _keys.MinBy(key => key.Entity, StringComparer.Ordinal)!;
+
+        PrimaryKey = new ExpectedPrimaryKey(
+            DerivedIdentifier.For(Table.Name, "_pkey"),
+            winner.Columns
+        );
     }
+
+    /// <summary>Records that a foreign key to a tenant-owned owner cannot be written here.</summary>
+    /// <param name="conflict">The collection, its owner and its child.</param>
+    public void AddUnreferenceableOwner(UnreferenceableOwner conflict) =>
+        _unreferenceable.Add(conflict);
+
+    /// <summary>Records that the table stores a class hierarchy.</summary>
+    /// <param name="root">The root entity.</param>
+    public void StoreHierarchy(string root) => _hierarchies.Add(root);
 
     /// <summary>Adds a foreign key, unless an identical one is expected already.</summary>
     /// <param name="columns">The referencing columns.</param>
@@ -91,10 +114,17 @@ internal sealed class ExpectedTable(TableName table, string entity)
         }
     }
 
-    /// <summary>Adds a column, unless a column of that name is expected already.</summary>
+    /// <summary>
+    /// Records a declaration of a column and expects the column, unless a column of that name is
+    /// expected already: the first declaration is the one validation compares.
+    /// </summary>
+    /// <param name="entity">The entity, or the collection, that declares it.</param>
     /// <param name="column">The column.</param>
-    public void Add(ExpectedColumn column)
+    /// <param name="origin">Why it declares it.</param>
+    public void Add(string entity, ExpectedColumn column, ColumnOrigin origin)
     {
+        _declarations.Add(new DeclaredColumn(entity, column, origin));
+
         if (!Contains(column.Name))
         {
             _columns.Add(column);

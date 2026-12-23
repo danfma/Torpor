@@ -21,7 +21,9 @@ for measured numbers against EF Core, Dapper and NHibernate.
 
 Enum columns work without a converter: an integer by default, text by name or a native PostgreSQL
 enum on request, with a naming policy and the `CHECK` constraint and `CREATE TYPE` text for your
-migrations (`factory.EnumDdl()`, ADR-0021).
+migrations (`factory.EnumDdl()`, ADR-0021). For an empty schema,
+[the create script](https://github.com/danfma/Torpor/blob/main/docs/guide/migrations.md#a-create-script-for-an-empty-schema) writes the tables
+too.
 
 Every statement a session sends (transaction control and tenant route verification aside) can be
 logged through `Microsoft.Extensions.Logging` (text, duration, rows, session and transaction;
