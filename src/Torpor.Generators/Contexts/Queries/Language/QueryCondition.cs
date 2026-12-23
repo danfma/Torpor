@@ -29,6 +29,9 @@ internal sealed record ComparisonCondition(
 internal sealed record MembershipCondition(NameOperand Values, MemberOperand Item, TextRange Range)
     : QueryCondition(Range);
 
+/// <summary>A call that is a condition by itself.</summary>
+internal sealed record FunctionCondition(CallOperand Call, TextRange Range) : QueryCondition(Range);
+
 internal enum ComparisonOperator
 {
     Equal,

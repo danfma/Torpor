@@ -27,6 +27,9 @@ internal class DelegatingDialect : ISqlDialect, IJsonSqlDialect
     public virtual void Write(FlagsEnumCheck check, SqlTextWriter writer) =>
         Inner.Write(check, writer);
 
+    public virtual void Write(FunctionCall expression, SqlTextWriter writer) =>
+        Inner.Write(expression, writer);
+
     public virtual string QuoteIdentifier(string identifier) => Inner.QuoteIdentifier(identifier);
 
     public virtual void Write(SelectStatement statement, SqlTextWriter writer) =>

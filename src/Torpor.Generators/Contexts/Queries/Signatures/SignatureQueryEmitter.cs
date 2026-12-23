@@ -26,7 +26,8 @@ internal static class SignatureQueryEmitter
                 ),
                 [],
                 plan.Fetches,
-                []
+                [],
+                plan.Page
             ),
             name,
             modifiers

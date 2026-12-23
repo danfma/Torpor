@@ -132,7 +132,16 @@ internal sealed record ContextEntity(
                 column.Member.IsComponent ? column.Column.Name : null,
                 column.NonComparabilityReason(columnsType),
                 column.Column.NullHandling == NullHandling.ReadAsNull,
-                column.Column.EnumMembers
+                column.Column.EnumMembers,
+                StorageOf(column.Column.Conversion)
             ))
         );
+
+    private static ColumnStorage StorageOf(ColumnConversion? conversion) =>
+        conversion switch
+        {
+            null => ColumnStorage.AsIs,
+            EnumConversion => ColumnStorage.EnumMapping,
+            _ => ColumnStorage.Converter,
+        };
 }

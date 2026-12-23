@@ -26,6 +26,27 @@ internal static class ContextHarness
     public static CSharpCompilation Compilation(params string[] sources) =>
         GeneratorHarness.CompilationAgainst(Domain.Value, [ContextSources.Mappings, .. sources]);
 
+    /// <summary>One run over other mappings than <see cref="ContextSources.Mappings"/>.</summary>
+    public static (GeneratorDriverRunResult Run, Compilation Output) RunMapped(
+        string mappings,
+        params string[] sources
+    )
+    {
+        var driver = GeneratorHarness
+            .Driver()
+            .RunGeneratorsAndUpdateCompilation(
+                GeneratorHarness.CompilationAgainst(Domain.Value, [mappings, .. sources]),
+                out var output,
+                out _
+            );
+
+        var run = driver.GetRunResult();
+
+        ThrowIfTheGeneratorThrew(run.Results.Single());
+
+        return (run, output);
+    }
+
     /// <summary>
     /// Runs the generator once. A generator that throws gives the build CS8785 and no generated
     /// file at all, the mappings' included, so a run with an exception fails the test.

@@ -8,7 +8,7 @@ namespace Torpor.Generators.Tests.Contexts;
 public sealed class TextQueryRefusalTests
 {
     private const string Supported =
-        "; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member with a parameter, an enum constant or a literal of the member's own type, '== null' and '!= null', &&, ||, ! and parentheses, and values.Contains(o.Member); use [Sql] for anything else";
+        "; [Query] supports 'from', 'where', 'orderby' and 'select' of the range variable, comparisons (==, !=, <, <=, >, >=) of a member or a function with a parameter, an enum constant or a literal of its own type, '== null' and '!= null', &&, ||, ! and parentheses, values.Contains(o.Member), ToLower, ToUpper, StartsWith, EndsWith, Contains and ?? on a string member, and the functions lower, upper, trim, length, coalesce, starts_with, like and those [SqlFunction] declares; use [Sql] for anything else";
 
     private const string Rows = "public partial ValueTask<IList<Order>> Find";
 
@@ -61,12 +61,17 @@ public sealed class TextQueryRefusalTests
     [Arguments(
         "from o in Orders where o.Notes.Trim() == null select o",
         "Trim",
-        "'o.Notes.Trim()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+        "'o.Notes.Trim()' is not supported yet; write 'trim(o.Notes)', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space, and which takes no column with a converter"
     )]
     [Arguments(
-        "from o in Orders where o.Notes.StartsWith(prefix) select o",
-        "StartsWith",
-        "'o.Notes.StartsWith(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
+        "from o in Orders where (o.Notes!).Trim() == null select o",
+        "Trim",
+        "'(o.Notes!).Trim()' is not supported yet; write 'trim(o.Notes)', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space, and which takes no column with a converter"
+    )]
+    [Arguments(
+        "from o in Orders where o.Notes!.ToLower().Trim() == null select o",
+        "Trim",
+        "'o.Notes!.ToLower().Trim()' is not supported yet; write 'trim(o.Notes.ToLower())', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space, and which takes no column with a converter"
     )]
     [Arguments(
         "from o in Orders where o.Notes.Contains(prefix, comparison) select o",
@@ -117,11 +122,6 @@ public sealed class TextQueryRefusalTests
         "from o in Orders where o.Notes is null select o",
         "is",
         "'is' is not supported yet; write '== null' or '!= null', and '==' for a value"
-    )]
-    [Arguments(
-        "from o in Orders where (o.Notes ?? o.Notes) == null select o",
-        "??",
-        "'??' is not supported yet; test for null with '||' instead"
     )]
     [Arguments(
         "from o in Orders where o.Priority == 'c' select o",
@@ -179,11 +179,6 @@ public sealed class TextQueryRefusalTests
         "'false' as a condition is not supported yet; compare it, as in 'o.Member == value'"
     )]
     [Arguments(
-        "from o in Orders where (o.Notes).Contains(prefix) select o",
-        "Contains",
-        "'(o.Notes).Contains(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
-    )]
-    [Arguments(
         "from o in Orders where o.Notes!.Contains(prefix) select o",
         "Contains",
         "'o.Notes!.Contains(prefix)' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"
@@ -231,7 +226,7 @@ public sealed class TextQueryRefusalTests
     [Arguments(
         "from o in Orders where o.Notes.Length == null select o",
         "o.Notes.Length",
-        "'o.Notes.Length', which reads inside 'o.Notes', is not supported yet; compare the member itself, or read inside it in [Sql]"
+        "'o.Notes.Length', which reads inside 'o.Notes', is not supported yet; write 'length(o.Notes)', which counts a character outside the Basic Multilingual Plane, such as an emoji, as one, while C# Length counts two"
     )]
     public async Task AnUnsupportedConstructIsTorp0092OnItsTokenAndSaysWhatToWrite(
         string query,
@@ -439,7 +434,7 @@ public sealed class TextQueryRefusalTests
     [Test]
     [Arguments("NOT o.Priority == 1", "write '!' instead of 'NOT'")]
     [Arguments("o.Notes IS null", "write '== null' or '!= null'")]
-    [Arguments("o.Notes LIKE o.Notes", "write the pattern match in [Sql]")]
+    [Arguments("o.Notes LIKE o.Notes", "write 'like(member, pattern)'")]
     public async Task ASpellingOfSqlIsToldTheOneOfCSharp(string condition, string hint)
     {
         var (diagnostic, _) = Single(
@@ -448,6 +443,21 @@ public sealed class TextQueryRefusalTests
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0089");
         await Assert.That(TextQueryLocations.MessageOf(diagnostic)).Contains(hint);
+    }
+
+    /// <summary><c>??</c> binds looser than a comparison, which is what the text got wrong.</summary>
+    [Test]
+    public async Task ACoalescingWithoutParenthesesIsToldWhereTheyGo()
+    {
+        var (diagnostic, _) = Single(
+            $"[Query(\"from o in Orders where o.Notes ?? p == p select o\")] {Rows}(string p);"
+        );
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0092");
+
+        await Assert
+            .That(TextQueryLocations.MessageOf(diagnostic))
+            .Contains("write '(a ?? b) == value'");
     }
 
     [Test]

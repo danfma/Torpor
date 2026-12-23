@@ -10,10 +10,10 @@ namespace Torpor.Generators.Contexts.Queries.Translation;
 /// </summary>
 internal sealed class ConditionBinder(
     ContextEntity entity,
-    IEnumerable<QueryParameter> parameters,
     MemberResolver members,
     ValueResolver values,
     ConstantResolver constants,
+    FunctionBinder functions,
     QueryBinding binding
 )
 {
@@ -44,6 +44,7 @@ internal sealed class ConditionBinder(
                 : null,
             MembershipCondition membership => Membership(membership, negations),
             ComparisonCondition comparison => Comparison(comparison, negations),
+            FunctionCondition function => Function(function, negations),
             _ => null,
         };
 
@@ -61,45 +62,84 @@ internal sealed class ConditionBinder(
             : null;
     }
 
-    private string? Comparison(ComparisonCondition comparison, int negations) =>
-        (comparison.Left, comparison.Right) switch
+    private string? Function(FunctionCondition function, int negations)
+    {
+        if (functions.Bind(function.Call) is not { } subject)
         {
-            (NameOperand value, _) when values.IsVariable(value) => Entity(value),
-            (_, NameOperand value) when values.IsVariable(value) => Entity(value),
-            (MemberOperand member, NameOperand value) => Value(
-                comparison,
-                member,
-                comparison.Operator,
-                value,
+            return null;
+        }
+
+        if (!function.Call.ReadsTheRow)
+        {
+            return Stop(
+                function.Range,
+                $"'{function.Call.Text}', a condition that reads no member,",
+                "give it a member of the range variable"
+            );
+        }
+
+        // What a converter stores is no condition, though its domain type is bool.
+        if (
+            !subject.IsCondition
+            && (subject.Column.ComparedType != "bool" || subject.Column.IsConverted)
+        )
+        {
+            return Stop(
+                function.Range,
+                $"'{function.Call.Text}' as a condition",
+                "compare it with a value"
+            );
+        }
+
+        if (subject.NullColumn is { } nullable)
+        {
+            _nulls.Compared(
+                function,
+                nullable,
+                members.Written(nullable),
+                passesNull: false,
                 negations
-            ),
-            (NameOperand value, MemberOperand member) => Value(
-                comparison,
-                member,
-                Mirrored(comparison.Operator),
-                value,
-                negations
-            ),
-            (MemberOperand member, LiteralOperand literal) => Value(
-                comparison,
-                member,
-                comparison.Operator,
-                literal,
-                negations
-            ),
-            (LiteralOperand literal, MemberOperand member) => Value(
-                comparison,
-                member,
-                Mirrored(comparison.Operator),
-                literal,
-                negations
-            ),
-            (MemberOperand member, NullOperand) => Null(comparison, member),
-            (NullOperand, MemberOperand member) => Null(comparison, member),
-            (MemberOperand, MemberOperand) => Stop(
+            );
+        }
+
+        return subject.IsCondition ? subject.Code : CriteriaCalls.IsTrue(subject.Code);
+    }
+
+    private string? Comparison(ComparisonCondition comparison, int negations)
+    {
+        var (left, right) = (comparison.Left, comparison.Right);
+
+        if ((Variable(left) ?? Variable(right)) is { } variable)
+        {
+            return Entity(variable);
+        }
+
+        // A call that is no function says so before anything is said of the comparison.
+        foreach (var call in new[] { left, right }.OfType<CallOperand>())
+        {
+            if (!call.ReadsTheRow && functions.Bind(call) is null)
+            {
+                values.MarkUsed(left);
+                values.MarkUsed(right);
+
+                return null;
+            }
+        }
+
+        return (left.ReadsTheRow, right.ReadsTheRow) switch
+        {
+            (true, true) => Stop(
                 comparison.Range,
                 "a comparison of two members",
                 "compare a member with a parameter"
+            ),
+            (true, false) => Value(comparison, left, comparison.Operator, right, negations),
+            (false, true) => Value(
+                comparison,
+                right,
+                Mirrored(comparison.Operator),
+                left,
+                negations
             ),
             _ => Stop(
                 comparison.Range,
@@ -107,6 +147,10 @@ internal sealed class ConditionBinder(
                 "write a member of the range variable on one side"
             ),
         };
+    }
+
+    private NameOperand? Variable(QueryOperand operand) =>
+        operand is NameOperand name && values.IsVariable(name) ? name : null;
 
     private string? Entity(NameOperand value) =>
         Stop(
@@ -115,88 +159,143 @@ internal sealed class ConditionBinder(
             $"compare one of its members, such as '{value.Text}.Id'"
         );
 
+    private Subject? SubjectOf(QueryOperand operand)
+    {
+        if (operand is CallOperand call)
+        {
+            return functions.Bind(call);
+        }
+
+        var member = (MemberOperand)operand;
+
+        return members.Resolve(member) is { } column
+            ? Subject.Of(entity, column, members.Written(column))
+            : null;
+    }
+
     private string? Value(
         ComparisonCondition comparison,
-        MemberOperand member,
+        QueryOperand row,
         ComparisonOperator op,
         QueryOperand value,
         int negations
     )
     {
-        if (members.Resolve(member) is not { } column)
+        if (value is CallOperand other)
         {
-            MarkUsed(value);
+            return Stop(
+                other.Range,
+                $"'{other.Text}' compared with a member",
+                "compute the value before the call and pass it as a parameter"
+            );
+        }
+
+        if (value is NullOperand)
+        {
+            return Null(comparison, row);
+        }
+
+        if (SubjectOf(row) is not { } subject)
+        {
+            values.MarkUsed(value);
 
             return null;
         }
 
-        var isOrderTest = op is not (ComparisonOperator.Equal or ComparisonOperator.NotEqual);
-
-        if (isOrderTest && column.IsEnum)
+        if (IsRefused(comparison, subject, op))
         {
-            MarkUsed(value);
+            values.MarkUsed(value);
 
-            return Stop(
-                comparison.Range,
-                $"ordering the enum '{members.Written(column)}'",
-                "an enum stored as text would be compared by its text; test its values with '==' or 'Contains'"
-            );
+            return null;
         }
 
-        if (isOrderTest && column.ComparedType == "bool")
-        {
-            MarkUsed(value);
-
-            return Stop(
-                comparison.Range,
-                $"ordering the bool '{members.Written(column)}'",
-                "write '==' or '!='"
-            );
-        }
+        var column = subject.Column;
 
         var argument = value is LiteralOperand literal
-            ? constants.Literal(literal, column)
-            : values.Compared((NameOperand)value, column);
+            ? constants.Literal(literal, column, subject.Written)
+            : values.Compared((NameOperand)value, subject);
 
         if (argument is not { } bound)
         {
             return null;
         }
 
-        _nulls.Compared(
-            comparison,
-            column,
-            members.Written(column),
-            passesNull: op == ComparisonOperator.NotEqual,
-            negations
-        );
-
-        return _calls.Compare(column, op, bound);
-    }
-
-    private void MarkUsed(QueryOperand value)
-    {
-        if (value is NameOperand named)
+        if (subject.NullColumn is { } nullable)
         {
-            values.MarkUsed(named);
+            _nulls.Compared(
+                comparison,
+                nullable,
+                members.Written(nullable),
+                passesNull: op == ComparisonOperator.NotEqual,
+                negations
+            );
         }
+
+        return CriteriaCalls.Compare(subject.Code, op, bound);
     }
 
-    private string? Null(ComparisonCondition comparison, MemberOperand member)
+    /// <summary>A condition is compared with nothing, and an enum or a bool has no order.</summary>
+    private bool IsRefused(ComparisonCondition comparison, Subject subject, ComparisonOperator op)
+    {
+        var isOrderTest = op is not (ComparisonOperator.Equal or ComparisonOperator.NotEqual);
+
+        var refusal = subject switch
+        {
+            { IsCondition: true } => (
+                $"'{subject.Written}' compared with a value",
+                "write the condition alone, or '!' before it"
+            ),
+            { Column.IsEnum: true } when isOrderTest => (
+                $"ordering the enum '{subject.Written}'",
+                "an enum stored as text would be compared by its text; test its values with '==' or 'Contains'"
+            ),
+            { Column.ComparedType: "bool" } when isOrderTest => (
+                $"ordering the bool '{subject.Written}'",
+                "write '==' or '!='"
+            ),
+            _ => ((string Construct, string Instead)?)null,
+        };
+
+        if (refusal is not { } found)
+        {
+            return false;
+        }
+
+        Stop(comparison.Range, found.Construct, found.Instead);
+
+        return true;
+    }
+
+    private string? Null(ComparisonCondition comparison, QueryOperand row)
     {
         if (comparison.Operator is not (ComparisonOperator.Equal or ComparisonOperator.NotEqual))
         {
             return Stop(comparison.Range, "ordering against null", "write '== null' or '!= null'");
         }
 
-        if (members.Resolve(member) is not { } column)
+        if (SubjectOf(row) is not { } subject)
         {
             return null;
         }
 
-        _nulls.Tested(comparison, column);
+        if (subject.IsCondition)
+        {
+            return Stop(
+                comparison.Range,
+                $"'{subject.Written}' compared with null",
+                "test its member with '== null'"
+            );
+        }
 
-        return _calls.IsNull(column, comparison.Operator == ComparisonOperator.NotEqual);
+        if (subject.NullColumn is { } nullable)
+        {
+            _nulls.Tested(comparison, nullable);
+        }
+
+        return CriteriaCalls.IsNull(
+            subject.Code,
+            comparison.Operator == ComparisonOperator.NotEqual
+        );
     }
 
     private string? Membership(MembershipCondition membership, int negations)
@@ -217,7 +316,7 @@ internal sealed class ConditionBinder(
 
         binding.TakenByContains(collection);
 
-        return _calls.In(column, collection, parameters);
+        return _calls.In(column, collection, values.LocalOf(collection));
     }
 
     private string? Stop(TextRange range, string construct, string instead)
