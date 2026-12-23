@@ -81,14 +81,14 @@ if (args is ["schema"])
   default or query index. Add those to your copy.
 - It uses plain `CREATE TABLE`, so it stops on a database that already has a table. It does not
   change an existing schema.
-- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. The
-  join table of a many-to-many collection is refused for now: map the join table as an entity
-  instead, as [the mapping guide](mapping.md) describes.
+- What it cannot say it refuses, with one `InvalidOperationException` that lists every problem. A
+  many-to-many collection is refused for now, because its join table is not created yet: map the
+  join table as an entity instead, as [the mapping guide](mapping.md) describes.
 - A class hierarchy gets one table. The discriminator is `NOT NULL`, the columns of subtypes are
   nullable, and the table holds the foreign keys and indexes of every type. A reference to a subtype
   is a foreign key to that table, so the database does not check the type of the row.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
-  like a built-in type (`date`, `circle`, `money`), or a type or table whose name starts with `pg_`.
+  like a built-in type (`date`, `circle`, `money`, and `serial`, which would become an integer column), or a type or table whose name starts with `pg_`.
   Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_`, or is
   `information_schema`, is refused too.
 - Two entities that share a table and do not map the same columns still get one table. A required

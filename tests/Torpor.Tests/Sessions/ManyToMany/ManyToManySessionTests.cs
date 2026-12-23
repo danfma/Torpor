@@ -485,18 +485,16 @@ public sealed class ManyToManySessionTests
     }
 
     [Test]
-    public async Task TheCreationScriptRefusesAJoinTableItCannotCreate()
+    public async Task TheCreationScriptRefusesACatalogWithAManyToMany()
     {
         var factory = CreateFactory(out _);
 
-        var refusal = Assert.Throws<InvalidOperationException>(() =>
-            factory.GenerateSchemaCreationScript()
-        );
-
         await Assert
-            .That(refusal!.Message)
-            .Contains(
-                $"- The script does not create the join table 'article_labels' of the many-to-many collection '_labels' of '{typeof(Article).FullName}' yet."
+            .That(() => factory.GenerateSchemaCreationScript())
+            .Throws<InvalidOperationException>()
+            .WithMessage(
+                "The schema creation script cannot be written (1 problem):\n"
+                    + $"- The collection '{typeof(Article).FullName}._labels' is a many-to-many over the join table 'article_labels', and join tables are not created yet."
             );
     }
 

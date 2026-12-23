@@ -246,7 +246,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
 | One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
 | A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
-| Class hierarchy, until slice 3 | `Entity '{root}' is the root of a class hierarchy, which the script does not support yet.` |
+| A many-to-many collection, until slice 3 creates join tables | `The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet.` |
 
 - A dialect without `ISchemaDdlDialect` is checked first and alone:
   `The dialect '{type}' cannot write a schema creation script.`
@@ -257,7 +257,9 @@ The method throws one `InvalidOperationException`. Its message starts with
   The dialect answers: `ISchemaDdlDialect.IsCatalogTypeName` and `IsCatalogRelationName`.
   `IsBuiltInType` cannot: it says which types a script may use without creating them (`jsonb`), and
   `circle` is a type of the catalog that it may not. In PostgreSQL the types are those of
-  `pg_catalog` in version 18, their array types, and every name that starts with `pg_`. The relations
+  `pg_catalog` in version 18, their array types, and every name that starts with `pg_`. So are
+  `smallserial`, `serial`, `bigserial` and their aliases `serial2`, `serial4` and `serial8`, which are
+  in no catalog: without a schema the parser makes such a column an integer with a sequence. The relations
   are the names that start with `pg_`. A table may have the name of a catalog type, such as `date`.
 - **What shares names.** In one schema, tables, indexes and primary keys share names. Tables and enum
   types share names too (PostgreSQL gives every table a type of its own name), but an enum type may
@@ -394,13 +396,13 @@ if (args is ["schema"])
      is declared on one (ADR-0034, Slice 5), gets no foreign key and no index until slice 3 resolves
      it to the root's table.
 2. **The script (built).** Decisions 2, 3, 6 and 7. *Exit:* golden text for the sample, and tests 1 to 7
-   below. A class hierarchy is refused.
+   below. A class hierarchy was refused until slice 3.
 
    *As built:*
    - `EnumDdl()` now lists the types without a schema first, then by schema and name, where it
      ordered them by their printed name. A user's snapshot of it can change.
    - `ExpectedTable` records as data every declaration of every column, every declared primary key, a
-     key-owning collection it cannot hold a foreign key for, and a hierarchy it stores. Validation
+     key-owning collection it cannot hold a foreign key for. Validation
      still takes the first declaration. `Torpor.Sql.Schema` reads that data: `SchemaRefusals` writes
      the messages and `SchemaCreationPlan` orders the statements.
    - A hierarchy is recognized by the root's discriminator, not by missing keys: the root has them.
@@ -443,11 +445,8 @@ if (args is ["schema"])
    - No `CHECK` ties the discriminator to the columns of its type (ADR-0034, §4).
    - The table assembly moved from `CompiledCatalog` to `Torpor.Sessions.Schema.MappedTables`, and
      the refusals are split by what they judge.
-   - Since #179 a mapping can declare a many-to-many collection, whose join table is described by no
-     expected table yet. The script refuses it, with `The script does not create the join table
-     '{table}' of the many-to-many collection '{collection}' of '{owner}' yet.` ADR-0035 slice 4
-     describes the table; the keys of Decision 4 must land with it, or the refusal stays.
-     *Decided by the implementation, not confirmed.*
+   - A many-to-many collection stays refused (Decision 6). ADR-0035 slice 4 describes its join
+     table; the keys of Decision 4 must land with it, or the refusal stays.
    - Round trip: all mappings of `Torpor.Npgsql.Scenarios`, hierarchies included, script and
      validate. A scenario pins the columns and keys of a generated hierarchy, and saves and reads it.
 4. **Guide.** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column

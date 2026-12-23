@@ -19,7 +19,6 @@ internal sealed class ExpectedTable(TableName table, string entity)
     private readonly List<DeclaredColumn> _declarations = [];
     private readonly List<DeclaredKey> _keys = [];
     private readonly List<UnreferenceableOwner> _unreferenceable = [];
-    private readonly List<UnscriptedJoinTable> _joinTables = [];
 
     /// <summary>Gets the table as the mapping names it.</summary>
     public TableName Table { get; } = table;
@@ -38,9 +37,6 @@ internal sealed class ExpectedTable(TableName table, string entity)
 
     /// <summary>Gets the key-owning collections whose foreign key this table cannot hold.</summary>
     public IReadOnlyList<UnreferenceableOwner> UnreferenceableOwners => _unreferenceable;
-
-    /// <summary>Gets the join tables of the entity's collections, which no expected table describes.</summary>
-    public IReadOnlyList<UnscriptedJoinTable> JoinTables => _joinTables;
 
     /// <summary>Gets the primary key; <see langword="null"/> for an element table, which has none.</summary>
     public ExpectedPrimaryKey? PrimaryKey { get; private set; }
@@ -78,10 +74,6 @@ internal sealed class ExpectedTable(TableName table, string entity)
     /// <param name="conflict">The collection, its owner and its child.</param>
     public void AddUnreferenceableOwner(UnreferenceableOwner conflict) =>
         _unreferenceable.Add(conflict);
-
-    /// <summary>Records a join table that the entity of this table owns.</summary>
-    /// <param name="joinTable">The join table, its collection and its owner.</param>
-    public void AddJoinTable(UnscriptedJoinTable joinTable) => _joinTables.Add(joinTable);
 
     /// <summary>Adds a foreign key, unless an identical one is expected already.</summary>
     /// <param name="columns">The referencing columns.</param>

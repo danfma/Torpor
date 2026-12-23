@@ -73,7 +73,7 @@ TORP0069 | Torpor.Mapping | Error | The reference type does not have the shape T
 TORP0070 | Torpor.Mapping | Error | The reference type cannot be closed over the target and its key
 TORP0071 | Torpor.Mapping | Warning | The union's constructors take states that are not nullable
 TORP0072 | Torpor.Context | Error | The class cannot be a session context
-TORP0073 | Torpor.Context | Error | The aggregate has no mapping in this assembly
+TORP0073 | Torpor.Context | Error | The aggregate cannot have a repository
 TORP0074 | Torpor.Context | Error | Two aggregates produce the same member or are the same entity
 TORP0075 | Torpor.Context | Warning | The aggregate is a child of a cascading collection
 TORP0076 | Torpor.Context | Error | The repository is of an entity that is not an aggregate
@@ -131,7 +131,7 @@ TORP0162 | Torpor.Mapping | Error | TPH hierarchy has no concrete mapped type
 TORP0163 | Torpor.Mapping | Error | TPH hierarchy exceeds 255 concrete types
 TORP0164 | Torpor.Mapping | Error | Repeated discriminator setting
 TORP0165 | Torpor.Mapping | Error | Invalid discriminator enum storage
-TORP0166 | Torpor.Mapping | Error | Session context or many-to-many over a hierarchy not supported yet
+TORP0166 | Torpor.Mapping | Error | Many-to-many over a hierarchy not supported yet
 TORP0167 | Torpor.Mapping | Error | Hierarchy columns that no concrete type stores
 TORP0168 | Torpor.Mapping | Warning | Abstract subclass with no concrete type below it
 TORP0169 | Torpor.Mapping | Error | Discriminator value the column cannot store

@@ -336,6 +336,7 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     public async Task ASessionSavesAndReadsAHierarchyInTheScriptedTables(SessionApi api)
     {
         await using var created = await CreatedAsync(TorporMappings.AddTo);
+
         await using var dataSource = new NpgsqlSlimDataSourceBuilder(
             created.Database.ConnectionString
         ).Build();

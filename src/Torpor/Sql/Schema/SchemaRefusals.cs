@@ -32,13 +32,6 @@ internal sealed class SchemaRefusals
         CheckColumns(table);
         _agreement.Check(table);
 
-        foreach (var join in table.JoinTables)
-        {
-            _problems.Add(
-                $"The script does not create the join table '{join.Table}' of the many-to-many collection '{join.Collection}' of '{join.Owner}' yet."
-            );
-        }
-
         foreach (var conflict in table.UnreferenceableOwners)
         {
             _problems.Add(
@@ -109,13 +102,24 @@ internal sealed class SchemaRefusals
         _problems.UnionWith(_names.Problems());
     }
 
+    private void CheckJoinTables(IEnumerable<(string Collection, TableName Table)> joinTables)
+    {
+        foreach (var (collection, table) in joinTables)
+        {
+            _problems.Add(
+                $"The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet."
+            );
+        }
+    }
+
     /// <summary>Refuses the mappings, listing every problem in ordinal order.</summary>
     /// <exception cref="InvalidOperationException">There is a problem.</exception>
     public static void ThrowIfAny(
         ISchemaDdlDialect dialect,
         IReadOnlyList<ExpectedTable> tables,
         EnumDdlPlan enums,
-        IReadOnlyList<EnumColumnDefinition> enumColumns
+        IReadOnlyList<EnumColumnDefinition> enumColumns,
+        IEnumerable<(string Collection, TableName Table)> joinTables
     )
     {
         var refusals = new SchemaRefusals(dialect, enums);
@@ -126,6 +130,7 @@ internal sealed class SchemaRefusals
         }
 
         refusals.CheckAcrossTables(tables, enums, enumColumns);
+        refusals.CheckJoinTables(joinTables);
 
         var count = refusals._problems.Count;
 

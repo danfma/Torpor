@@ -57,24 +57,6 @@ internal sealed class MappedTables
         }
     }
 
-    /// <summary>
-    /// Records the join table of each collection this side writes: it is not described yet, and the
-    /// creation script refuses it rather than leave it out.
-    /// </summary>
-    private void AddJoinTables(EntityModel owner)
-    {
-        foreach (var edge in owner.Associations.ManyToMany)
-        {
-            if (!edge.IsInverse)
-            {
-                TableOf(owner)
-                    .AddJoinTable(
-                        new UnscriptedJoinTable(edge.JoinTable, edge.Collection, owner.EntityName)
-                    );
-            }
-        }
-    }
-
     private void AddOwnerKeys(EntityModel owner)
     {
         foreach (var edge in owner.Associations.OneToMany)
@@ -226,7 +208,6 @@ internal sealed class MappedTables
         {
             if (entity?.Model is { } owner && owner is not SubclassModel)
             {
-                mapped.AddJoinTables(owner);
                 mapped.AddOwnerKeys(owner);
                 mapped.AddElementTables(owner, entity.Statements.ElementTables);
             }

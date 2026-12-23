@@ -87,7 +87,36 @@ internal sealed class CompiledCatalog
     /// <returns>The script.</returns>
     /// <exception cref="InvalidOperationException">The script cannot be written (Decision 6).</exception>
     public SchemaCreationScript CreationScript(ISqlDialect dialect) =>
-        SchemaCreationPlan.Write(dialect, ExpectedTables(), EnumColumns, NamedSchemas());
+        SchemaCreationPlan.Write(
+            dialect,
+            ExpectedTables(),
+            EnumColumns,
+            NamedSchemas(),
+            JoinTables()
+        );
+
+    /// <summary>
+    /// The join table of every owning many-to-many collection, which <see cref="ExpectedTables"/>
+    /// does not describe yet (ADR-0035, Slice 4). An inverse side shares its owner's table.
+    /// </summary>
+    private IEnumerable<(string Collection, TableName Table)> JoinTables()
+    {
+        foreach (var entity in _entities)
+        {
+            if (entity?.Model is not { } model)
+            {
+                continue;
+            }
+
+            foreach (var edge in model.Associations.ManyToMany.ToArray())
+            {
+                if (!edge.IsInverse)
+                {
+                    yield return ($"{model.EntityName}.{edge.Collection}", edge.JoinTable);
+                }
+            }
+        }
+    }
 
     /// <summary>
     /// The schemas the mappings name explicitly: of a qualified table, and of a qualified native

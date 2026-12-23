@@ -6,8 +6,8 @@ using TUnit.Assertions.Enums;
 namespace Torpor.Generators.Tests.Mapping;
 
 /// <summary>
-/// What a table-per-hierarchy mapping is refused for, never code left out in silence: TORP0166, for
-/// what a session context cannot do with one yet, and TORP0167, for columns nothing stores.
+/// What a table-per-hierarchy mapping is refused for, never code left out in silence: TORP0167, for
+/// columns nothing stores.
 /// </summary>
 public sealed class TphUnsupportedFeatureTests
 {
@@ -15,33 +15,8 @@ public sealed class TphUnsupportedFeatureTests
         #pragma warning disable CS0169, CS0414, CS0649
 
         using System;
-        using System.Collections.Generic;
 
         namespace Shop;
-
-        public sealed class Customer
-        {
-            private Guid _id;
-        }
-
-        public class Payment
-        {
-            private Guid _id;
-            private Customer _payer = null!;
-            private IList<Line> _history = [];
-        }
-
-        public sealed class CardPayment : Payment
-        {
-            private Customer _issuer = null!;
-            private IList<Line> _lines = [];
-        }
-
-        public sealed class Line
-        {
-            private Guid _id;
-            private Payment _payment = null!;
-        }
 
         public abstract class Voucher
         {
@@ -54,33 +29,6 @@ public sealed class TphUnsupportedFeatureTests
         }
 
         public sealed class Gift : Voucher { }
-        """;
-
-    private const string Hierarchy = """
-        using System;
-        using Shop;
-        using Torpor.Mapping;
-
-        namespace Shop.Persistence;
-
-        public sealed class PaymentMapping : ClassMapping<Payment>
-        {
-            public PaymentMapping()
-            {
-                Table("payments");
-                Id<Guid>("_id");
-                Discriminator<string>("kind");
-                DiscriminatorValue("payment");
-            }
-        }
-
-        public sealed class CardPaymentMapping : SubclassMapping<CardPayment>
-        {
-            public CardPaymentMapping()
-            {
-                DiscriminatorValue("card");
-            }
-        }
         """;
 
     [Test]
@@ -131,110 +79,6 @@ public sealed class TphUnsupportedFeatureTests
         await Assert.That(Messages(run)).Contains("Shop.Coupon");
         await Assert.That(run.GeneratedTrees).IsEmpty();
     }
-
-    /// <summary>An aggregate is refused, and its queries throw, so no other error follows.</summary>
-    [Test]
-    public async Task AContextAggregateOfAHierarchyTypeIsRefused()
-    {
-        var (run, output) = RunContext(
-            """
-            [Aggregate(typeof(Payment))]
-            public sealed partial class Ledger
-            {
-                public sealed partial class PaymentRepository
-                {
-                    [Sql("SELECT 1")]
-                    public partial ValueTask<long> Count();
-                }
-            }
-            """
-        );
-
-        await Assert.That(run.Results.Single().Exception).IsNull();
-
-        await Assert
-            .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
-            .IsEquivalentTo(["TORP0166"], CollectionOrdering.Any);
-
-        await Assert.That(Messages(run)).Contains("The aggregate of 'Payment'");
-        await Assert.That(ErrorsOf(output)).IsEqualTo("");
-    }
-
-    [Test]
-    [Arguments("[Sql(\"SELECT count(*) FROM {Payment}\")] public partial ValueTask<long> Count();")]
-    [Arguments("[Sql(\"SELECT 1\")] public partial ValueTask<IList<CardPayment>> Cards();")]
-    [Arguments("[Sql(\"SELECT 1\")] public partial ValueTask<long> CountOf(Payment payment);")]
-    public async Task AQueryThatUsesAHierarchyTypeIsRefused(string method)
-    {
-        var (run, output) = RunContext(
-            $$"""
-            [Aggregate(typeof(Line))]
-            public sealed partial class Ledger
-            {
-                public sealed partial class LineRepository
-                {
-                    {{method}}
-                }
-            }
-            """
-        );
-
-        await Assert.That(run.Results.Single().Exception).IsNull();
-
-        await Assert
-            .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
-            .IsEquivalentTo(["TORP0166"], CollectionOrdering.Any);
-
-        await Assert.That(Messages(run)).Contains("The query '");
-        await Assert.That(ErrorsOf(output)).IsEqualTo("");
-    }
-
-    /// <summary>The flat <c>Line</c> and a hierarchy, with a context declared in a file of its own.</summary>
-    private static (GeneratorDriverRunResult Run, Compilation Output) RunContext(string context)
-    {
-        const string line = """
-
-            public sealed class LineMapping : ClassMapping<Line>
-            {
-                public LineMapping()
-                {
-                    Table("lines");
-                    Id<Guid>("_id");
-                }
-            }
-            """;
-
-        var declarations = $"""
-            using System.Collections.Generic;
-            using System.Threading.Tasks;
-            using Shop;
-            using Torpor.Contexts;
-
-            namespace Shop.Persistence;
-
-            {context}
-            """;
-
-        var compilation = GeneratorHarness.CompilationAgainst(
-            GeneratorHarness.CompileReferenceAssembly(Domain),
-            Hierarchy + line,
-            declarations
-        );
-
-        var driver = GeneratorHarness
-            .Driver()
-            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
-
-        return (driver.GetRunResult(), output);
-    }
-
-    private static string ErrorsOf(Compilation output) =>
-        string.Join(
-            "\n",
-            output
-                .GetDiagnostics()
-                .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
-        );
 
     private static string Messages(GeneratorDriverRunResult run) =>
         string.Join("\n", run.Diagnostics.Select(diagnostic => diagnostic.ToString()));

@@ -885,7 +885,7 @@ derived schema model (ADR-0040 slice 1) does not describe join tables either: `E
 holds the entity and element tables only, with no table, key, foreign key or index for a
 many-to-many. It neither fails on a mapped one nor invents a table. A schema creation script derived
 from that model (ADR-0040 slice 2) has to add the join table (its slice 3) or refuse the mapping,
-or it leaves the table out without saying so. It refuses it (ADR-0040, slice 3).
+or it leaves the table out without saying so. It refuses it (ADR-0040, Decision 6).
 
 ### Limits of Slice 1 with table-per-hierarchy (ADR-0034)
 
