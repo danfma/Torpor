@@ -230,6 +230,7 @@ public sealed class FunctionCriteriaTests
         await Assert
             .That(Named(() => Restrictions.Contains(name, (string)null!)))
             .IsEqualTo("part");
+
         await Assert.That(Named(() => Restrictions.Like(name, (string)null!))).IsEqualTo("pattern");
         await Assert.That(Named(() => Functions.Lower<Customer>(null!))).IsEqualTo("value");
         await Assert.That(Named(() => Functions.Length<Customer>(null!))).IsEqualTo("value");
