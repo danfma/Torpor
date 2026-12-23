@@ -16,10 +16,12 @@ internal static class ManyToManyEdges
     /// <summary>Verifies every many-to-many edge of the registered models.</summary>
     /// <param name="models">The registered models by slot index.</param>
     /// <param name="byType">The same models by entity type.</param>
+    /// <param name="roots">The hierarchies; a subtype's rows are its root's (ADR-0034, §4.2).</param>
     /// <exception cref="InvalidOperationException">An edge is not usable.</exception>
     public static void Verify(
         ReadOnlySpan<EntityModel?> models,
-        Dictionary<Type, EntityModel> byType
+        Dictionary<Type, EntityModel> byType,
+        HierarchyRoots roots
     )
     {
         var tables = TablesOf(models);
@@ -35,7 +37,7 @@ internal static class ManyToManyEdges
 
             foreach (var edge in owner.Associations.ManyToMany)
             {
-                var target = TargetOf(owner, edge, byType);
+                var target = TargetOf(owner, edge, byType, roots);
 
                 if (!edge.IsInverse)
                 {
@@ -62,10 +64,11 @@ internal static class ManyToManyEdges
     private static EntityModel TargetOf(
         EntityModel owner,
         ManyToManyEdge edge,
-        Dictionary<Type, EntityModel> byType
+        Dictionary<Type, EntityModel> byType,
+        HierarchyRoots roots
     )
     {
-        if (!byType.TryGetValue(edge.Target, out var target))
+        if (!byType.TryGetValue(roots.RootOf(edge.Target), out var target))
         {
             throw Fail(
                 owner,
@@ -123,7 +126,8 @@ internal static class ManyToManyEdges
     /// </summary>
     public static ChildSelection[] Selections(
         EntityModel owner,
-        Dictionary<Type, EntityModel> byType
+        Dictionary<Type, EntityModel> byType,
+        HierarchyRoots roots
     )
     {
         var edges = owner.Associations.ManyToMany;
@@ -138,13 +142,16 @@ internal static class ManyToManyEdges
         for (var index = 0; index < edges.Length; index++)
         {
             var edge = edges[index];
-            var target = byType[edge.Target];
+            var target = byType[roots.RootOf(edge.Target)];
             var tenantColumn = edge.TenantColumn ?? InheritedTenantColumn(owner, edge, target);
+
+            var filter = roots.FilterOf(edge.Target);
 
             selections[index] = new ChildSelection(
                 target.Shape,
                 edge.TargetKey,
-                Join: JoinOf(owner, edge, target, tenantColumn)
+                filter,
+                JoinOf(owner, edge, target, tenantColumn, filter)
             );
         }
 
@@ -193,7 +200,8 @@ internal static class ManyToManyEdges
         EntityModel owner,
         ManyToManyEdge edge,
         EntityModel target,
-        string? tenantColumn
+        string? tenantColumn,
+        DiscriminatorFilter? filter = null
     )
     {
         // A shared column's types are compared only when both sides describe their columns.
@@ -207,7 +215,8 @@ internal static class ManyToManyEdges
             edge.TargetKey,
             tenantColumn,
             described ? owner.ColumnDefinitions : null,
-            described ? target.ColumnDefinitions : null
+            described ? target.ColumnDefinitions : null,
+            filter
         );
     }
 

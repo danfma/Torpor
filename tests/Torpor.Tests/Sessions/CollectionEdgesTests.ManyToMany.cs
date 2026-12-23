@@ -203,7 +203,12 @@ public sealed partial class CollectionEdgesTests
 
         var selections = ManyToManyEdges.Selections(
             member,
-            new Dictionary<Type, EntityModel> { [typeof(Guild)] = guild, [typeof(Member)] = member }
+            new Dictionary<Type, EntityModel>
+            {
+                [typeof(Guild)] = guild,
+                [typeof(Member)] = member,
+            },
+            HierarchyRoots.Of([], [])
         );
 
         await Assert.That(selections.Single().Join!.JoinTenantColumn).IsEqualTo("tenant_id");

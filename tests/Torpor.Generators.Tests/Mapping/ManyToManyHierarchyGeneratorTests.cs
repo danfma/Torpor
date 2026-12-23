@@ -1,5 +1,5 @@
 using System;
-using System.Globalization;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -8,8 +8,8 @@ using TUnit.Assertions.Enums;
 namespace Torpor.Generators.Tests.Mapping;
 
 /// <summary>
-/// Many-to-many collections next to table-per-hierarchy mappings (ADR-0035, limits of Slice 1):
-/// every shape where the declaring side or the target is in a hierarchy is refused, never dropped.
+/// Many-to-many collections next to table-per-hierarchy mappings (ADR-0035, Slice 3): a root may
+/// declare one, and a root or one of its subtypes may be the target.
 /// </summary>
 public sealed class ManyToManyHierarchyGeneratorTests
 {
@@ -58,73 +58,39 @@ public sealed class ManyToManyHierarchyGeneratorTests
     [Test]
     [Arguments("_tags")]
     [Arguments("_inherited")]
-    public async Task AManyToManyOnAHierarchyRootIsRefused(string field)
+    public async Task AManyToManyOnAHierarchyRootIsEmitted(string field)
     {
-        var run = Run(Mappings(root: $"ManyToMany<Tag>(\"{field}\"){Table};"));
+        var (run, output) = Compile(Mappings(root: $"ManyToMany<Tag>(\"{field}\"){Table};"));
 
-        await Refused(run, $"The many-to-many collection '{field}' of 'Sample.Payment'");
-        await Assert.That(Emitted(run, "PaymentMapping.g.cs")).IsFalse();
-        await Assert.That(Emitted(run, "TagMapping.g.cs")).IsTrue();
+        await Assert.That(Errors(run, output)).IsEmpty();
+        await Assert.That(Emitted(run, "PaymentMapping.g.cs")).IsTrue();
     }
 
     [Test]
     [Arguments("Payment", "_payments")]
     [Arguments("CardPayment", "_cards")]
-    public async Task AManyToManyToATypeOfAHierarchyIsRefused(string target, string field)
+    public async Task AManyToManyToATypeOfAHierarchyIsEmitted(string target, string field)
     {
-        var run = Run(Mappings(invoice: $"ManyToMany<{target}>(\"{field}\"){Table};"));
-
-        await Refused(
-            run,
-            $"A many-to-many collection of 'Sample.{target}', a type of a hierarchy,"
+        var (run, output) = Compile(
+            Mappings(invoice: $"ManyToMany<{target}>(\"{field}\"){Table};")
         );
 
-        await Assert.That(Emitted(run, "InvoiceMapping.g.cs")).IsFalse();
-        await Assert.That(Emitted(run, "PaymentMapping.g.cs")).IsTrue();
+        await Assert.That(Errors(run, output)).IsEmpty();
+        await Assert.That(Emitted(run, "InvoiceMapping.g.cs")).IsTrue();
     }
 
     [Test]
-    public async Task AnInverseSideOfAHierarchyTypeIsRefusedForTheHierarchyNotForItsInverse()
+    public async Task BothSidesAcrossAHierarchyAreEmitted()
     {
-        var run = Run(Mappings(invoice: "ManyToMany<CardPayment>(\"_cards\").Inverse(\"_x\");"));
-
-        await Refused(run, "'Sample.CardPayment', a type of a hierarchy,");
-
-        await Assert
-            .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
-            .DoesNotContain("TORP0177");
-    }
-
-    [Test]
-    public async Task BothSidesAcrossAHierarchyAreRefused()
-    {
-        var run = Run(
+        var (run, output) = Compile(
             Mappings(
                 root: $"ManyToMany<Tag>(\"_tags\"){Table};",
                 tag: "ManyToMany<Payment>(\"_payments\").Inverse(\"_tags\");"
             )
         );
 
-        await Refused(run, "The many-to-many collection '_tags' of 'Sample.Payment'");
-        await Refused(run, "A many-to-many collection of 'Sample.Payment', a type of a hierarchy,");
-        await Assert.That(Emitted(run, "TagMapping.g.cs")).IsFalse();
-    }
-
-    [Test]
-    public async Task AReferenceIntoTheRefusedHierarchyAddsNoDiagnosticOfItsOwn()
-    {
-        var run = Run(
-            Mappings(
-                root: $"ManyToMany<Tag>(\"_tags\"){Table};",
-                invoice: "OneToMany<Payment>(\"_payments\").Key(\"invoice_id\").Cascade(Cascade.All | Cascade.DeleteOrphans);"
-            )
-        );
-
-        await Refused(run, "The many-to-many collection '_tags' of 'Sample.Payment'");
-
-        await Assert
-            .That(run.Diagnostics.Select(diagnostic => diagnostic.Id).Distinct())
-            .IsEquivalentTo(["TORP0166"], CollectionOrdering.Any);
+        await Assert.That(Errors(run, output)).IsEmpty();
+        await Assert.That(Emitted(run, "TagMapping.g.cs")).IsTrue();
     }
 
     [Test]
@@ -209,21 +175,11 @@ public sealed class ManyToManyHierarchyGeneratorTests
         }
         """;
 
-    private static async Task Refused(GeneratorDriverRunResult run, string feature)
-    {
-        await Assert.That(run.Results.Single().Exception).IsNull();
-
-        await Assert
-            .That(
-                run.Diagnostics.Any(diagnostic =>
-                    diagnostic.Id == "TORP0166"
-                    && diagnostic
-                        .GetMessage(CultureInfo.InvariantCulture)
-                        .Contains(feature, StringComparison.Ordinal)
-                )
-            )
-            .IsTrue();
-    }
+    private static IEnumerable<string> Errors(GeneratorDriverRunResult run, Compilation output) =>
+        run
+            .Diagnostics.Concat(output.GetDiagnostics())
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Select(diagnostic => diagnostic.ToString());
 
     private static bool Emitted(GeneratorDriverRunResult run, string suffix) =>
         run.Results[0]

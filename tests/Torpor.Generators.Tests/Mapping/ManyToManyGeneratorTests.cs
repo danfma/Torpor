@@ -99,10 +99,10 @@ public sealed class ManyToManyGeneratorTests
             .That(course)
             .Contains("var join1 = loaders.ManyToMany<global::Sample.Tag>(1);");
 
-        await Assert.That(course).Contains("entity, join0, \"_tags\", origin);");
-        await Assert.That(course).Contains("entity, join1, \"_more\", origin);");
-        await Assert.That(course).Contains("in cascade, entity, 0, \"_tags\", owning: true);");
-        await Assert.That(course).Contains("in cascade, entity, 1, \"_more\", owning: true);");
+        await Assert.That(course).Contains("entity, join0, origin);");
+        await Assert.That(course).Contains("entity, join1, origin);");
+        await Assert.That(course).Contains("cascade.VisitManyToMany<global::Sample.Tag>(0, ref ");
+        await Assert.That(course).Contains("cascade.VisitManyToMany<global::Sample.Tag>(1, ref ");
     }
 
     [Test]

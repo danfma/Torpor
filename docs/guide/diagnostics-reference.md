@@ -978,21 +978,6 @@ combining `ConvertedBy`).
 
 **Fix.** Use `AsInteger()`, `AsString(...)`, or `AsNativeEnum(...)` alone on a supported enum.
 
-### TORP0166: Many-to-many over a hierarchy not supported yet
-
-Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).
-Temporary: it goes away when many-to-many collections support hierarchies. It is reported for a
-many-to-many only; session contexts take the types of a hierarchy.
-
-> `{0} is not supported yet by table-per-hierarchy inheritance`
-
-**Cause.** One of the following:
-
-- a root mapping declares a `ManyToMany` (`SubclassMapping` has none);
-- another mapping declares a `ManyToMany` of a type of a hierarchy.
-
-**Fix.** Map the join table as an entity of its own, with a `ManyToOne` to each side.
-
 ### TORP0167: Hierarchy columns that no concrete type stores
 
 Error, `Torpor.Mapping`. See [ADR-0034](../adr/0034-table-per-hierarchy-inheritance.md).

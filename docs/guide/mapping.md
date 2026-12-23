@@ -532,8 +532,9 @@ public sealed class WirePaymentMapping : SubclassMapping<WirePayment>
   its own over one identity map ([queries](queries.md#repositories-and-signature-queries)). An
   abstract subclass with no concrete type below it is the exception (`TORP0073`, beside
   [`TORP0168`](diagnostics-reference.md#torp0168-abstract-subclass-with-no-concrete-type-below-it)).
-- **Many-to-many does not take a hierarchy yet.** A `ManyToMany` on a root, or of one of its
-  classes, is TORP0166: map the join table as an entity of its own.
+- **Many-to-many takes a hierarchy on either side.** A root declares it for every row, and a root
+  or one of its classes is a target; the select of a subclass target narrows to its rows. A
+  subclass declares none.
 
 ## Composite keys
 

@@ -22,7 +22,7 @@ internal sealed class SessionJoinCollectionLoader<TTarget>(
 ) : SessionCollectionLoader<TTarget>(source, ownerType, edge, support, slot, join, owners)
     where TTarget : class
 {
-    private readonly OwnerTenantScope _scope = new(support.OwnerTenant);
+    private readonly OwnerTenantScope _scope = new(support.OwnerTenant, support.JoinFilters[join]);
     private readonly ICollectionSource _session = source;
 
     private OwningJoin<TTarget>? _join;

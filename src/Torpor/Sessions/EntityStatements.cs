@@ -74,6 +74,7 @@ internal sealed class EntityStatements
         Insert = _renderer.Render(_syntax.Insert());
         Delete = _renderer.Render(_syntax.Delete());
         JoinReadKeys = ReadKeysOf(collections);
+        JoinFilters = FiltersOf(collections);
         Joins = RenderJoins(collections);
         CollectionSelects = RenderCollections(collections, array: false);
         CollectionArraySelects = RenderCollections(collections, array: true);
@@ -105,6 +106,12 @@ internal sealed class EntityStatements
     /// owner's key, in declaration order.
     /// </summary>
     public KeyColumns[] JoinReadKeys { get; }
+
+    /// <summary>
+    /// Gets, for each many-to-many collection, the discriminator values its select binds when the
+    /// target is a subtype of a hierarchy (ADR-0034).
+    /// </summary>
+    public DiscriminatorFilter?[] JoinFilters { get; }
 
     /// <summary>Gets the writes of each many-to-many collection's join table, in declaration order.</summary>
     public JoinStatements[] Joins { get; }
@@ -434,6 +441,21 @@ internal sealed class EntityStatements
 
     // The many-to-many selections follow the one-to-many ones; a batch or a fetch reads each
     // row's owner back from the join table's aliased columns.
+    private static DiscriminatorFilter?[] FiltersOf(ReadOnlySpan<ChildSelection> collections)
+    {
+        var filters = new List<DiscriminatorFilter?>();
+
+        foreach (var selection in collections)
+        {
+            if (selection.Join is not null)
+            {
+                filters.Add(selection.Filter);
+            }
+        }
+
+        return [.. filters];
+    }
+
     private static KeyColumns[] ReadKeysOf(ReadOnlySpan<ChildSelection> collections)
     {
         var keys = new List<KeyColumns>();

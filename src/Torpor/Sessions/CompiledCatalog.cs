@@ -364,7 +364,6 @@ internal sealed class CompiledCatalog
         var roots = HierarchyRoots.Of(registrations, subclasses);
 
         VerifyAssociationOwnership(registrations, roots);
-        ManyToManyHierarchyLimit.Verify(registrations, roots);
 
         var ranks = FlushRanks.Of(registrations, roots);
         var edges = CollectionEdges.Of(registrations, roots);

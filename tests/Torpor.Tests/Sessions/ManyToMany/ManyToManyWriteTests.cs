@@ -216,6 +216,57 @@ public sealed class ManyToManyWriteTests
     }
 
     [Test]
+    public async Task TheSameListAssignedBackIsNotAReplacement()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var managed = article.Labels;
+
+        article.Replace(managed);
+        session.Flush();
+        article.Replace([]);
+        article.Replace(managed);
+        session.Flush();
+
+        await Assert.That(database.Statements).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnEmptyReplacementDeletesEveryLink()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+
+        article.Replace([]);
+        session.Flush();
+
+        await Assert
+            .That(database.Statements)
+            .IsEquivalentTo([$"{DeleteLinks} [1]"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task AReplacementThatRepeatsATargetIsRefusedBeforeAnyWrite()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+
+        article.Replace([new Label(4), new Label(4)]);
+
+        await Assert.That(() => session.Flush()).Throws<InvalidOperationException>();
+        await Assert.That(database.Statements).IsEmpty();
+    }
+
+    [Test]
     public async Task AnUnlinkAnotherSessionDidFirstIsStaleAndCanBeRetried()
     {
         var database = new JoinDatabase((1, 2))
