@@ -327,4 +327,46 @@ public sealed partial class ManyToManyWriteTests
             .That(database.Statements)
             .IsEquivalentTo([$"{InsertLink} [1,4]"], CollectionOrdering.Matching);
     }
+
+    [Test]
+    public async Task AnOwnerCannotBeEvictedWhileItsLinksAreWritten()
+    {
+        var database = new JoinDatabase();
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+
+        article.Labels.Add(new Label(7));
+
+        database.RowsOf = _ =>
+        {
+            session.Evict(article);
+
+            return 1;
+        };
+
+        await Assert.That(() => session.Flush()).Throws<InvalidOperationException>();
+    }
+
+    // The session does not edit the lists that held a deleted target: its row's links go with it
+    // only if the database cascades, and unlinking it afterwards finds no row.
+    [Test]
+    public async Task UnlinkingATargetTheDatabaseAlreadyUnlinkedIsStale()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var two = article.Labels[0];
+
+        session.Delete(two);
+        session.Flush();
+
+        database.RowsOf = static _ => 0;
+        article.Labels.Remove(two);
+
+        await Assert.That(() => session.Flush()).Throws<StaleObjectStateException>();
+    }
 }

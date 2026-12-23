@@ -108,6 +108,12 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     {
         get
         {
+            // Links are written from the session's lists, which no tracker holds (ADR-0035).
+            if (_flushOrder.Joins?.HasWrites == true)
+            {
+                return true;
+            }
+
             foreach (var tracker in _flushOrder)
             {
                 if (tracker.IsWriting)

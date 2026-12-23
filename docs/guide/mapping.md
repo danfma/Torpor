@@ -419,9 +419,12 @@ One side owns the join table; the other names it with `.Inverse` and writes noth
 compares the owning list with the links it was read with, by the targets' identifiers, and sends
 one statement per link that changed:
 
-- an add to a list that was never loaded inserts its link without loading it;
+- an add to a list that was never loaded inserts its link without loading it, so adding a link the
+  table already holds fails on the table's unique key; load the list first if it may be there;
 - deleting an owner deletes all its links first, without loading them;
-- a link that another transaction removed fails the flush with `StaleObjectStateException`;
+- a link that another transaction removed fails the flush with `StaleObjectStateException`. So
+  does removing a target that was deleted earlier in the session, if the foreign key cascades: the
+  session does not edit the loaded lists that held it;
 - a changed list that holds one target twice, or a target deleted in the session, fails the flush
   (an unchanged list is not inspected, so deleting a target it holds is the foreign key's to refuse);
 - a change to the list of a loaded, versioned owner, loaded or not, increments and checks its

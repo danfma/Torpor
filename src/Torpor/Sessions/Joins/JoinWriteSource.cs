@@ -45,6 +45,10 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
         return false;
     }
 
+    /// <summary>Gets whether a flush holds join writes it has not accepted or rejected.</summary>
+    public bool HasWrites =>
+        _ownerDeletes.Count > 0 || _pairDeletes.Count > 0 || _pairInserts.Count > 0;
+
     public void Clear()
     {
         _ownerDeletes.Clear();
