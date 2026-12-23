@@ -113,24 +113,15 @@ internal sealed class MappedTables
                         column,
                         key?.For(column, isNullable: child is SubclassModel),
                         ComparesNullability: false,
-                        OnlyWriter: IsRootColumn(child.Shape, column) ? null : subtypeMembers
+                        OnlyWriter: child
+                            .Shape.Columns[..child.Shape.RootColumnCount]
+                            .Contains(column)
+                            ? null
+                            : subtypeMembers
                     ),
                     ColumnOrigin.OwnerKey
                 );
         }
-    }
-
-    private static bool IsRootColumn(EntityShape shape, string column)
-    {
-        for (var ordinal = 0; ordinal < shape.RootColumnCount; ordinal++)
-        {
-            if (string.Equals(shape.ColumnAt(ordinal), column, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private void AddElementTables(EntityModel owner, ReadOnlySpan<ElementTable> elementTables)

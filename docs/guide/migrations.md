@@ -89,7 +89,8 @@ if (args is ["schema"])
   is a foreign key to that table, so the database does not check the type of the row. An entity that
   shares the table without mapping the discriminator is refused, because it could not insert a row.
   So is a required column that another entity maps and that is the key of a collection of a subtype:
-  the other rows are inserted without it.
+  the other rows are inserted without it. Make that member nullable, or give the collection another
+  key column; a database default does not lift the refusal.
 - A name without a schema that PostgreSQL reads as one of its own is refused: a native enum named
   like a built-in type (`date`, `circle`, `money`, and `serial`, which would become an integer column), or a type or table whose name starts with `pg_`.
   Give it a schema, as in `AsNativeEnum("public.circle")`. A schema whose name starts with `pg_`, or is

@@ -132,7 +132,7 @@ internal sealed class ExpectedTable(TableName table, string entity)
         {
             _columns.Add(column);
         }
-        else if (column.OnlyWriter is { } writer)
+        else if (column.OnlyWriter is { } writer && ComesBefore(writer, _columns[position]))
         {
             _columns[position] = _columns[position] with { OnlyWriter = writer };
         }
@@ -149,6 +149,10 @@ internal sealed class ExpectedTable(TableName table, string entity)
     private bool PrimaryKeyStartsWith(KeyColumns columns) =>
         PrimaryKey is { } key
         && key.Columns.Names.StartsWith(columns.Names, StringComparer.Ordinal);
+
+    // Of several partial writers the first by ordinal text is named, whatever order they came in.
+    private static bool ComesBefore(string writer, ExpectedColumn kept) =>
+        kept.OnlyWriter is null || string.CompareOrdinal(writer, kept.OnlyWriter) < 0;
 
     private string NameOf(KeyColumns columns, string suffix)
     {

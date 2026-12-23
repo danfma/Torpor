@@ -173,7 +173,8 @@ public sealed record CreateIndexDdl(TableName Table, string IndexName, string Sq
 - Any other provider type is refused, `uint` outside `xmin` included.
 - A column is `NOT NULL` unless its `ColumnDefinition.IsNullable` is true. Nothing is written for a
   nullable column. A column that a key-owning collection adds is `NOT NULL`, unless the child is a
-  subtype of a class hierarchy: the other rows leave it out, so it is nullable.
+  subtype of a class hierarchy: the other rows leave it out, so it is nullable, also when the key
+  of another collection adds the same column and no entity maps it.
 
 ### 4. Keys, foreign keys and indexes
 
@@ -236,7 +237,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Shared table, a column the script creates with another type or nullability | `Entities '{a}' and '{b}' map table '{table}' and disagree about column '{column}'.` |
 | Shared table, another key | `Entities '{a}' and '{b}' map table '{table}' and disagree about its primary key.` |
 | Shared table, a hierarchy's discriminator not mapped | `Entity '{entity}' maps table '{table}' of a class hierarchy and not its discriminator column '{column}', so it cannot insert a row. Map that column in the entity.` |
-| Shared table, a required column that only a subtype collection's key is left to write | `Column '{column}' of table '{table}' is NOT NULL as '{entity}' maps it, but in the class hierarchy only the '{subtype}' members of {owner}.{collection} write it, so the insert of any other row would fail.` |
+| Shared table, a required column that only a subtype collection's key is left to write | `Column '{column}' of table '{table}' is NOT NULL as '{entity}' maps it, but in the class hierarchy only the '{subtype}' members of {owner}.{collection} write it, so the insert of any other row would fail. Make that member nullable, or give the collection another key column.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
 | Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
 | A foreign key over two column types, in any reference, collection or element table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
@@ -291,7 +292,9 @@ The method throws one `InvalidOperationException`. Its message starts with
   confirmed*), and a mapped `NOT NULL` column that is also the key of a collection of a subtype,
   which the other rows are inserted without. Validation reports the second one too, unless the
   column has a default.
-- Validation keeps accepting what the script refuses. Today it takes the first definition of a shared
+- Validation keeps accepting what the script refuses, with the one exception above: since #101 it
+  also reports that column when the database requires it and has no default, so a database that
+  passed before can now fail at start-up. It takes the first definition of a shared
   column (`src/Torpor/Sql/Schema/ExpectedTable.cs:26-32`), and that must not change.
 
 ### 7. Order, determinism and safety

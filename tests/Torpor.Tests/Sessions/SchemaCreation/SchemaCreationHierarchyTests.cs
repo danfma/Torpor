@@ -125,7 +125,7 @@ public class SchemaCreationHierarchyTests
         await Assert
             .That(refusal)
             .Contains(
-                $"- Column 'harbour_id' of table 'cargos' is NOT NULL as '{typeof(CargoSlip).FullName}' maps it, but in the class hierarchy only the 'Barrel' members of Harbour._members write it, so the insert of any other row would fail."
+                $"- Column 'harbour_id' of table 'cargos' is NOT NULL as '{typeof(CargoSlip).FullName}' maps it, but in the class hierarchy only the 'Barrel' members of Harbour._members write it, so the insert of any other row would fail. Make that member nullable, or give the collection another key column."
             );
     }
 
@@ -170,6 +170,50 @@ public class SchemaCreationHierarchyTests
                 [(SchemaMismatchKind.UnmappedRequiredColumn, (string?)"jetty_id")],
                 CollectionOrdering.Matching
             );
+
+        await Assert
+            .That(mismatches[0].Message)
+            .Contains("in the class hierarchy only the 'Keg' members of Jetty._members write it");
+    }
+
+    [Test]
+    public async Task AColumnThatOnlyCollectionKeysAddIsNullableWhicheverCollectionComesFirst()
+    {
+        Declare<Yard>(
+            "yards",
+            [Column<Guid>("id")],
+            associations: DeclaredSchema.Collections(
+                DeclaredSchema.Collection<Yard, YardSlip>("yard_id", ownsKey: true),
+                DeclaredSchema.Collection<Yard, Bale>("yard_id", ownsKey: true)
+            )
+        );
+
+        Declare<Stock>(
+            "stocks",
+            [Column<Guid>("id"), Column<string>("kind")],
+            discriminator: "kind"
+        );
+
+        Declare<YardSlip>("stocks", [Column<Guid>("id"), Column<string>("kind")]);
+
+        Declare<Dock>(
+            "docks",
+            [Column<Guid>("id")],
+            associations: DeclaredSchema.Collections(
+                DeclaredSchema.Collection<Dock, Crock>("dock_id", ownsKey: true),
+                DeclaredSchema.Collection<Dock, DockSlip>("dock_id", ownsKey: true)
+            )
+        );
+
+        Declare<Ware>("wares", [Column<Guid>("id"), Column<string>("kind")], discriminator: "kind");
+
+        Declare<DockSlip>("wares", [Column<Guid>("id"), Column<string>("kind")]);
+
+        var flatFirst = Script(Register<Yard>, Register<Stock>, Baled, Register<YardSlip>);
+        var subtypeFirst = Script(Register<Dock>, Register<Ware>, Fired, Register<DockSlip>);
+
+        await Assert.That(flatFirst.ToString()).Contains("\"yard_id\" uuid,\n");
+        await Assert.That(subtypeFirst.ToString()).Contains("\"dock_id\" uuid,\n");
     }
 
     [Test]
@@ -282,6 +326,12 @@ public class SchemaCreationHierarchyTests
     private static void Rolled(MappingCatalog catalog) =>
         catalog.AddSubclass<Cargo, Barrel>(DiscriminatorFilter.Of("barrel"));
 
+    private static void Baled(MappingCatalog catalog) =>
+        catalog.AddSubclass<Stock, Bale>(DiscriminatorFilter.Of("bale"));
+
+    private static void Fired(MappingCatalog catalog) =>
+        catalog.AddSubclass<Ware, Crock>(DiscriminatorFilter.Of("crock"));
+
     private static void Poured(MappingCatalog catalog) =>
         catalog.AddSubclass<Haul, Keg>(DiscriminatorFilter.Of("keg"));
 
@@ -332,6 +382,22 @@ public class SchemaCreationHierarchyTests
     private sealed class Barrel : Cargo;
 
     private sealed class CargoSlip;
+
+    private sealed class Yard;
+
+    private class Stock;
+
+    private sealed class Bale : Stock;
+
+    private sealed class YardSlip;
+
+    private sealed class Dock;
+
+    private class Ware;
+
+    private sealed class Crock : Ware;
+
+    private sealed class DockSlip;
 
     private sealed class Jetty;
 

@@ -14,7 +14,9 @@
 - **Amended by [ADR-0040](0040-schema-ddl-generation.md) (2026-12-22):** besides the enum DDL,
   Torpor now writes a create script for an empty schema, as text. It still runs no DDL, and
   validation is unchanged: it does not compare the primary keys, foreign keys and indexes the script
-  writes (Decision 9).
+  writes (Decision 9). One case was added to validation with it: in a class hierarchy, a required
+  column without a default that only the key of a subtype's collection is left to write is reported
+  even when another entity maps the column.
 - **Builds on:** ADR-0004 (dialects and providers), ADR-0010 and ADR-0016 (version columns,
   `xmin`), ADR-0013 (tenancy), ADR-0019 (key-owning collections), ADR-0021 (enum storage and its
   DDL), ADR-0027 (`jsonb`). Designed to take ADR-0026 (composite keys) without rework
