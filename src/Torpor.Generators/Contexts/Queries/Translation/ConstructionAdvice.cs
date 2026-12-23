@@ -10,12 +10,21 @@ namespace Torpor.Generators.Contexts.Queries.Translation;
 /// <param name="type">The class it creates.</param>
 internal sealed class ConstructionAdvice(ConstructionSelection construction, ProjectedType type)
 {
-    /// <summary>The names of the constructor's parameters, with what they cannot fill.</summary>
+    /// <summary>
+    /// The names of the constructor's parameters, with the way out: what to write for a member
+    /// outside the constructor, or else to drop the arguments past the last parameter.
+    /// </summary>
     public string Taken(IReadOnlyList<ProjectedMember> parameters)
     {
         var names = string.Join(", ", parameters.Select(member => member.Name));
+        var remedy = OutsideTheConstructor();
 
-        return OutsideTheConstructor() is { } unfilled ? $"{names}; {unfilled}" : names;
+        if (remedy is null && construction.Arguments.Count > parameters.Count)
+        {
+            remedy = "pass only those";
+        }
+
+        return remedy is null ? names : $"{names}; {remedy}";
     }
 
     /// <summary>
@@ -83,13 +92,16 @@ internal sealed class ConstructionAdvice(ConstructionSelection construction, Pro
     }
 
     /// <summary>
-    /// The initializer to write instead, with the members in use, or else every member.
+    /// The initializer to write instead, for a class with a member, which both callers make sure
+    /// of. It names the members in use; every member when none is, or when the <c>new</c> passes
+    /// more values by position than those, so that no value is left without a member.
     /// </summary>
     private string Initializer()
     {
         var used = type.Members.Where(IsInUse).ToList();
+        var holdsEveryValue = construction.IsNamed || used.Count >= construction.Arguments.Count;
 
-        var members = used.Count > 0 ? used : type.Members.ToList();
+        var members = used.Count > 0 && holdsEveryValue ? used : type.Members.ToList();
         var assignments = string.Join(", ", members.Select(member => $"{member.Name} = ..."));
 
         return $"'new {type.SimpleName} {{ {assignments} }}'";
@@ -97,7 +109,8 @@ internal sealed class ConstructionAdvice(ConstructionSelection construction, Pro
 
     /// <summary>
     /// Whether the member is needed, or the construction as written gives it a value: by its name,
-    /// or by its position among the parameters.
+    /// or by its position among the parameters. A value past the last parameter may be meant for
+    /// any member outside the constructor, so each of those is in use then.
     /// </summary>
     private bool IsInUse(ProjectedMember member)
     {
@@ -111,9 +124,15 @@ internal sealed class ConstructionAdvice(ConstructionSelection construction, Pro
             return construction.Arguments.Any(argument => argument.Member!.Text == member.Name);
         }
 
+        var parameterCount = type.Members.Count(other => other.Role.IsParameter);
+
+        if (!member.Role.IsParameter)
+        {
+            return parameterCount > 0 && construction.Arguments.Count > parameterCount;
+        }
+
         // Parameters come first in the members, in their own order.
-        return member.Role.IsParameter
-            && type.Members.TakeWhile(other => other != member).Count()
-                < construction.Arguments.Count;
+        return type.Members.TakeWhile(other => other != member).Count()
+            < construction.Arguments.Count;
     }
 }
