@@ -2,6 +2,7 @@ using System;
 using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
+using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sessions.Collections;
 using Torpor.Sql;
@@ -234,6 +235,44 @@ public sealed class ManyToManySessionTests
         await Assert.That(session.IsDirty()).IsTrue();
         await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
         await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ACollectionReplacedByNullAnswersDirtyAndFailsTheFlush()
+    {
+        using var session = Open(out var driver);
+
+        var article = session.Get<Article, int>(1)!;
+
+        article.Replace(null!);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(() => session.Flush()).Throws<NotSupportedException>();
+        await Assert.That(driver.NonQueryCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task TheDirtyCheckDoesNotRefuseTheDeleteOfAnOwningSide()
+    {
+        var inspection = new CollectionWriteInspection(new InspectionMembers());
+        var article = new Article(5);
+
+        var visit = new CollectionCascade(
+            inspection,
+            article,
+            CascadeMode.Removed,
+            new InspectionLoaders(new InspectionLoader(Cascade.None, new InspectionOwnerKey()))
+        );
+
+        ManyToManyAttachment.EnsureUnchanged(
+            article.Labels,
+            in visit,
+            article,
+            "_labels",
+            owning: true
+        );
+
+        await Assert.That(inspection.HasWrites).IsTrue();
     }
 
     [Test]

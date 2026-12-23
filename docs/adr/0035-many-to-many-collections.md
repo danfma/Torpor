@@ -871,7 +871,8 @@ Hand-built catalogs bypass the generator, so `CollectionEdges.Of` and `CompiledC
 mirror the semantic rules of `TORP0170`–`TORP0182` with `InvalidOperationException` guards.
 Compile-time constant checks (`TORP0178`, `TORP0179`, `TORP0181` non-constant arguments) have no
 runtime equivalent, and `TORP0183` is enforced via `BatchSize.IsValid` in
-`EntityAssociations.Create` (`src/Torpor/Sessions/Associations/EntityAssociations.cs:L78`).
+`EntityAssociations.Create` (`src/Torpor/Sessions/Associations/EntityAssociations.cs:L78`), and for
+a many-to-many in the constructor of `ManyToManyEdge`.
 
 ## Implementation slices
 
@@ -901,8 +902,8 @@ A many-to-many with a type of a hierarchy on either side is refused. The generat
 **ADR-0034 Slice 5** (associations in hierarchies) is the slice that should lift these limits,
 together with this ADR's Slices 2 and 3, which build the loading and writing. The runtime half of
 ADR-0034 Slice 5 is built for the other associations and does not include many-to-many: whoever
-lifts the limit resolves both sides through `HierarchyRoots`, as those do. ADR-0034's text does not
-name many-to-many yet.
+lifts the limit resolves both sides through `HierarchyRoots`, as those do. ADR-0034's Slice 5 text
+records the same.
 
 A flat entity whose collection field is declared on an abstract CLR base is not in a hierarchy and
 gets no diagnostic of its own: `ManyToMany` has no `DeclaredOn`, the field is not found on the

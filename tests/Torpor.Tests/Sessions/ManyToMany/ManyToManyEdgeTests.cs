@@ -20,6 +20,13 @@ public sealed class ManyToManyEdgeTests
     }
 
     [Test]
+    public async Task ANullEdgeIsRefused() =>
+        await Assert
+            .That(() => EntityAssociations.Create([], [], [], [null!]))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("cannot be null");
+
+    [Test]
     [Arguments(Cascade.Remove)]
     [Arguments(Cascade.DeleteOrphans)]
     [Arguments(Cascade.All)]
