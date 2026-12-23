@@ -1,4 +1,3 @@
-using System;
 using System.Data.Common;
 using System.Threading.Tasks;
 using Torpor.Sql;
@@ -11,8 +10,7 @@ public sealed class ProjectionColumnReadersTests
     [Test]
     public async Task AReaderIsGivenForTheExactTypeOfItsColumnOnly()
     {
-        Func<DbDataReader, int, string> read = static (reader, ordinal) =>
-            reader.GetString(ordinal);
+        var read = static (DbDataReader reader, int ordinal) => reader.GetString(ordinal);
 
         var readers = new ProjectionColumnReaders(
             ProjectionShape.Create("Row", ProjectionMember.Needed("Name", "name")),

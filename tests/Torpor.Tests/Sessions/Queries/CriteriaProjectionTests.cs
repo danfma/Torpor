@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
@@ -323,6 +324,31 @@ public sealed class CriteriaProjectionTests
         await Assert
             .That(() => world.Query().SetProjection(Projections.Property(foreign)))
             .Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ATerminalCancelledBeforeItRunsSendsNothing(bool stateless)
+    {
+        using var world = new ProjectionWorld(stateless, "a");
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        var criteria = world.Query().SetProjection(Projections.Property(Name));
+
+        await Assert
+            .That(async () => await criteria.ListAsync(cancelled.Token))
+            .Throws<OperationCanceledException>();
+
+        await Assert
+            .That(async () => await criteria.UniqueResultAsync(cancelled.Token))
+            .Throws<OperationCanceledException>();
+
+        await Assert
+            .That(async () => await criteria.CountAsync(cancelled.Token))
+            .Throws<OperationCanceledException>();
+
+        await Assert.That(world.Commands).IsEqualTo(0);
     }
 
     private sealed class ProjectionWorld : IDisposable

@@ -53,6 +53,15 @@ public sealed class ProjectionAllocationTests
         await Assert.That(bytes).IsEqualTo(2_480L).Within(64L);
     }
 
+    /// <summary>As the query of one value, for a list of one column read into a result.</summary>
+    [Test]
+    public async Task AListQueryAllocatesThisMoreThanReadingItsRowsByHand()
+    {
+        var bytes = ListQuery(0) - HandWrittenResults(0);
+
+        await Assert.That(bytes).IsEqualTo(2_980L).Within(64L);
+    }
+
     [Test]
     public async Task ARowOfAListAllocatesWhatAHandWrittenReaderOfItAllocates()
     {
