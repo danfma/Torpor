@@ -514,6 +514,8 @@ public sealed class ElementCollectionSessionTests
 
         public bool Holds(int index, object other) => false;
 
+        public bool HoldsManyToMany(int index, object loader) => false;
+
         public ElementCollectionLoader<TElement> ElementCollection<TElement>(int index) =>
             (ElementCollectionLoader<TElement>)(object)loader;
 

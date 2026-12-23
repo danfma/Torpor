@@ -16,6 +16,8 @@ internal sealed class ElementBagDetacher : ICollectionVisitor
 
     public bool DecidesWrites => false;
 
+    public bool Detaches => false;
+
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
         int index,

@@ -42,7 +42,8 @@ internal sealed class NoLoaderSession : ILoaderSession
     public List<TChild> ReadChildren<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
-        object owner
+        object owner,
+        ICollectionScopeBinder? scope
     )
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
@@ -82,6 +83,7 @@ internal sealed class NoLoaderSession : ILoaderSession
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,
+        ICollectionScopeBinder? scope,
         CancellationToken cancellationToken
     )
         where TChild : class =>
