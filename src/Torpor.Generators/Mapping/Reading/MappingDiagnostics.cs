@@ -854,12 +854,11 @@ internal static partial class MappingDiagnostics
     );
 
     /// <summary>
-    /// Temporary: removed when ADR-0034 Slice 7 supports session contexts over a hierarchy and
-    /// ADR-0035 many-to-many with one.
+    /// Temporary: a many-to-many with a hierarchy (#94), removed when ADR-0035 supports one.
     /// </summary>
     public static readonly DiagnosticDescriptor HierarchyFeatureNotSupported = new(
         "TORP0166",
-        "Session context or many-to-many over a hierarchy not supported yet",
+        "Many-to-many over a hierarchy not supported yet",
         "{0} is not supported yet by table-per-hierarchy inheritance",
         Category,
         DiagnosticSeverity.Error,

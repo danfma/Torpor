@@ -204,6 +204,13 @@ internal sealed class SqlQueryBinder
             );
         }
 
+        if (rows.RowIdentity is { } row && _selection.RowlessRows.Contains(row))
+        {
+            refusals.Add(RowlessResult.RefusalOf(method, "a [Sql] query"));
+
+            return null;
+        }
+
         var kind = KindOf(rows);
 
         if (kind == SqlResultKind.Dto && source.Dto.Type is null)

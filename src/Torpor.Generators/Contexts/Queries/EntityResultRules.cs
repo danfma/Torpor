@@ -50,6 +50,15 @@ internal static class EntityResultRules
             );
         }
 
+        if (
+            returnsRows
+            && result.RowIdentity is { } subtype
+            && selection.RowlessRows.Contains(subtype)
+        )
+        {
+            return RowlessResult.RefusalOf(method, "a repository query");
+        }
+
         var returnsAnotherEntity =
             returnsRows && result.RowIdentity is { } row && selection.MappedRows.Contains(row);
 

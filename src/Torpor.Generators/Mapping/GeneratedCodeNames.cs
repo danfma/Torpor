@@ -187,4 +187,8 @@ internal static class GeneratedCodeNames
 
         return needsPrefix ? "_" + identifier : identifier;
     }
+
+    /// <summary>A generated type with its namespace, as other generated code names it.</summary>
+    public static string Qualified(string? @namespace, string type) =>
+        @namespace is null ? $"global::{type}" : $"global::{@namespace}.{type}";
 }

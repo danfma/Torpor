@@ -8,12 +8,11 @@ namespace Torpor.Generators.Contexts;
 /// <summary>
 /// A context with the part of the mapped model it depends on, and nothing more: the entities it
 /// lists; which of the types its queries return rows of or take are mapped entities
-/// (<see cref="MappedRows"/>), which are stored by a column (<see cref="StoredTypes"/>) and which
+/// (<see cref="MappedRows"/>, among them those no row can be of, <see cref="RowlessRows"/>), which are stored by a column (<see cref="StoredTypes"/>) and which
 /// are components (<see cref="Components"/>), and which of the entities they return rows of have no
 /// version (<see cref="UnversionedRows"/>); and, when a query names entities in its text, those
 /// entities (<see cref="Referenced"/>) and the names of every mapped entity, for the message that
-/// lists them (<see cref="MappedEntities"/>); and the types of hierarchies it uses, which it is
-/// refused (<see cref="HierarchyTypes"/>). An edit of an entity the context does not use leaves
+/// lists them (<see cref="MappedEntities"/>). An edit of an entity the context does not use leaves
 /// this value equal, so nothing of the context is emitted again (ADR-0023, Decision 14).
 /// </summary>
 internal sealed record ContextSelection(
@@ -25,7 +24,7 @@ internal sealed record ContextSelection(
     EquatableArray<string> StoredTypes,
     EquatableArray<string> Components,
     EquatableArray<string> UnversionedRows,
-    EquatableArray<MappedEntityName> HierarchyTypes
+    EquatableArray<string> RowlessRows
 )
 {
     public static ContextSelection Of(
@@ -56,6 +55,8 @@ internal sealed record ContextSelection(
             .Where(byIdentity.ContainsKey)
             .Distinct()
             .OrderBy(identity => identity, StringComparer.Ordinal);
+
+        var rowless = mappedRows.Where(identity => byIdentity[identity].HasNoRows);
 
         var names = methods.SelectMany(method => method.Source.EntityNames).Distinct().ToList();
 
@@ -103,19 +104,6 @@ internal sealed record ContextSelection(
             .Distinct()
             .OrderBy(identity => identity, StringComparer.Ordinal);
 
-        var used = declaration
-            .Aggregates.Select(aggregate => aggregate.EntityIdentity)
-            .Concat(mappedRows)
-            .Concat(names);
-
-        var usedSet = new HashSet<string>(used, StringComparer.Ordinal);
-
-        var hierarchyTypes = known
-            .Select(entity => entity.Hierarchy)
-            .OfType<MappedEntityName>()
-            .Where(type => usedSet.Contains(type.Identity) || usedSet.Contains(type.Name))
-            .OrderBy(type => type.Identity, StringComparer.Ordinal);
-
         return new ContextSelection(
             declaration,
             EquatableArray.From(aggregates),
@@ -125,7 +113,7 @@ internal sealed record ContextSelection(
             EquatableArray.From(storedTypes),
             EquatableArray.From(components),
             EquatableArray.From(unversioned),
-            EquatableArray.From(hierarchyTypes)
+            EquatableArray.From(rowless)
         );
     }
 
@@ -145,15 +133,40 @@ internal sealed record ContextSelection(
             return SelectedAggregate.Unmapped(aggregate);
         }
 
-        var owner = known
+        if (entity.HasNoRows)
+        {
+            return SelectedAggregate.WithoutRows(aggregate);
+        }
+
+        var owner = OwnerOf(aggregate.EntityIdentity, entity.Entity, known);
+
+        return new SelectedAggregate(aggregate, true, entity.Entity, owner);
+    }
+
+    /// <summary>
+    /// The collection that owns the most of the entity of <paramref name="identity"/>: one whose
+    /// child is it or a class <paramref name="child"/> derives from in its hierarchy, so a
+    /// subtree's collection leaves its siblings alone (ADR-0034, Slice 7).
+    /// </summary>
+    private static ChildOwner? OwnerOf(
+        string identity,
+        ContextEntity? child,
+        EquatableArray<KnownEntity> known
+    ) =>
+        known
+            .Select(candidate => candidate.Owner)
+            .OfType<CollectionOwner>()
             .SelectMany(candidate =>
                 candidate
                     .Collections.Where(collection =>
                         collection.Ownership != ChildOwnership.None
-                        && collection.ChildIdentity == aggregate.EntityIdentity
+                        && (
+                            collection.ChildIdentity == identity
+                            || child?.DerivesFrom(collection.ChildIdentity) == true
+                        )
                     )
                     .Select(collection => new ChildOwner(
-                        candidate.Name!,
+                        candidate.Name,
                         collection.Name,
                         collection.Ownership
                     ))
@@ -162,7 +175,4 @@ internal sealed record ContextSelection(
             .ThenBy(owner => owner.OwnerEntity, StringComparer.Ordinal)
             .ThenBy(owner => owner.Collection, StringComparer.Ordinal)
             .FirstOrDefault();
-
-        return new SelectedAggregate(aggregate, true, entity.Entity, owner);
-    }
 }
