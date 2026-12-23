@@ -30,6 +30,7 @@ public sealed class ManyToManyLoadingTests
         var article = session.Get<Article, int>(1)!;
 
         await Assert.That(LazyCollections.IsInitialized(article.Labels)).IsFalse();
+
         await Assert
             .That(article.Labels.Select(label => label.Id))
             .IsEquivalentTo([2, 3], CollectionOrdering.Matching);

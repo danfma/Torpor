@@ -56,6 +56,7 @@ internal sealed class CollectionChildrenReader
         _origin.Connection.Guard.ThrowIfReading();
 
         var tracker = _trackers.For<TChild>();
+
         var command = CollectionBatchQuery.PrepareSingle(
             _origin.Connection,
             _binder,
@@ -64,6 +65,7 @@ internal sealed class CollectionChildrenReader
             owner,
             scope ?? tracker
         );
+
         var staged = EntityQueryRun.Stages(_origin);
 
         var children = EntityQueryRun.Run<List<TChild>, EntityRowList<TChild, EntityRows<TChild>>>(
@@ -93,6 +95,7 @@ internal sealed class CollectionChildrenReader
         cancellationToken.ThrowIfCancellationRequested();
 
         var tracker = _trackers.For<TChild>();
+
         var command = CollectionBatchQuery.PrepareSingle(
             _origin.Connection,
             _binder,
@@ -101,6 +104,7 @@ internal sealed class CollectionChildrenReader
             owner,
             scope ?? tracker
         );
+
         var staged = EntityQueryRun.Stages(_origin);
 
         var children = await EntityQueryRun

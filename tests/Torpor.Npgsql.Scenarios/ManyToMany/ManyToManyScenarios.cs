@@ -152,6 +152,7 @@ public abstract class ManyToManyScenarios(ScenarioDatabase database)
         await Assert.That(Statements(log, start)).IsEqualTo(1);
         await Assert.That(LazyCollections.IsInitialized(two.Tags)).IsTrue();
         await Assert.That(none.Tags.Count).IsEqualTo(0);
+
         await Assert
             .That(two.Tags.Single())
             .IsSameReferenceAs(one.Tags.Single(t => t.Id == shared));
@@ -179,6 +180,7 @@ public abstract class ManyToManyScenarios(ScenarioDatabase database)
         await Assert.That(Titles(one.Tags)).IsEqualTo("only,shared");
         await Assert.That(Titles(two.Tags)).IsEqualTo("shared");
         await Assert.That(all.Single(c => c.Id == empty).Tags.Count).IsEqualTo(0);
+
         await Assert
             .That(two.Tags.Single())
             .IsSameReferenceAs(one.Tags.Single(t => t.Id == shared));
@@ -383,6 +385,7 @@ public abstract class ManyToManyScenarios(ScenarioDatabase database)
             null,
             log
         );
+
         var factory = CreateFactory(source.DataSource);
 
         await using (var alone = factory.OpenSession())
