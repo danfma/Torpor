@@ -53,7 +53,7 @@ internal static class HierarchyContextHarness
 
         if (start < 0)
         {
-            return "";
+            throw new InvalidOperationException($"'{context}' has no class '{repository}'.");
         }
 
         var next = source.IndexOf("sealed partial class ", start, StringComparison.Ordinal);

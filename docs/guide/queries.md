@@ -168,7 +168,9 @@ may be listed. Their repositories share one identity map, and a subtype's `Query
 queries read its own rows only. A `[Sql]` query is not filtered by the discriminator: one that
 returns a subtype filters the rows itself, or a row of another type throws `WrongClassException`.
 When a collection owns the key of its children, the repositories of its child type and of what
-derives from it have no `Add`.
+derives from it have no `Add`. The `Add` of the root repository, and of any other repository above
+such a type, still accepts an instance of it: the session refuses it at the flush with
+`InvalidOperationException`, before it writes anything, unless an owner's collection holds it.
 
 A partial method declared without a body in the repository is a query the generator writes from
 its signature:

@@ -15,33 +15,8 @@ public sealed class TphUnsupportedFeatureTests
         #pragma warning disable CS0169, CS0414, CS0649
 
         using System;
-        using System.Collections.Generic;
 
         namespace Shop;
-
-        public sealed class Customer
-        {
-            private Guid _id;
-        }
-
-        public class Payment
-        {
-            private Guid _id;
-            private Customer _payer = null!;
-            private IList<Line> _history = [];
-        }
-
-        public sealed class CardPayment : Payment
-        {
-            private Customer _issuer = null!;
-            private IList<Line> _lines = [];
-        }
-
-        public sealed class Line
-        {
-            private Guid _id;
-            private Payment _payment = null!;
-        }
 
         public abstract class Voucher
         {

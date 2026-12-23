@@ -106,6 +106,37 @@ public abstract class TphContextScenarios(ScenarioDatabase database)
         await Assert.That(campaigns.Any(campaign => campaign.Id == added.Id)).IsTrue();
     }
 
+    /// <summary>
+    /// The SMS repository has no <c>Add</c>, but that of the root takes its entities too: the
+    /// session is what refuses one that no folder holds, before it writes anything.
+    /// </summary>
+    [Test]
+    public async Task TheRootRepositoryTakesAnOwnedSubtypeThatTheFlushRefusesWithoutAnOwner()
+    {
+        await using var dataSource = await CampaignDatabase.OpenAsync(database);
+        var factory = Factory(dataSource);
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+
+        await using (var session = factory.OpenSession(tenant))
+        {
+            var context = new CampaignContext(session);
+
+            context.Campaigns.Add(new EmailCampaign(CampaignKey.From("eu", Guid.NewGuid())));
+            context.Campaigns.Add(new SmsCampaign(CampaignKey.From("us", Guid.NewGuid())));
+
+            await Assert
+                .That(async () => await session.FlushAsync())
+                .Throws<InvalidOperationException>()
+                .WithMessageContaining("which owns its key 'folder_id', but it is in no");
+        }
+
+        await using var reader = factory.OpenSession(tenant);
+
+        var campaigns = await new CampaignContext(reader).Campaigns.Query().ListAsync();
+
+        await Assert.That(campaigns).IsEmpty();
+    }
+
     private static SessionFactory Factory(NpgsqlDataSource dataSource) =>
         SessionFactory.Create(NpgsqlProvider.Create(dataSource), TorporMappings.AddTo);
 
