@@ -493,6 +493,14 @@ a settable property). A column no member accepts, two columns for one member, or
 without a column throws `InvalidOperationException` before the first row is read. Value objects and enums of a mapped entity are read through their
 converters and storages.
 
+A converter whose domain type is itself a provider type, such as a `string` to `string`
+converter that encrypts or normalizes a text, is not applied by these reads. Native SQL read
+through `AliasToBean<T>()`, and a scalar or a scalar list (`UniqueResult<T>`, `List<T>`), converts
+by the CLR type alone, and such a converter is not registered for its type: it applies to the
+column of its mapping only, or it would rewrite every `string` any query reads. The stored value is
+returned. Reading the entity applies the converter; a DTO or a scalar that needs the domain value
+has to call `FromProvider` itself, or the member can be given a type of its own.
+
 ## Fetch strategies
 
 A loaded entity holds the key of each reference and an unloaded list for each collection. Nothing
