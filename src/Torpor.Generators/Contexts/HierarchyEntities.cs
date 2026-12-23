@@ -46,9 +46,7 @@ internal static class HierarchyEntities
             }
         }
 
-        return EquatableArray.From(
-            read.SelectMany(entity => Completed(entity, layouts, owners))
-        );
+        return EquatableArray.From(read.SelectMany(entity => Completed(entity, layouts, owners)));
     }
 
     private static IEnumerable<KnownEntity> Completed(

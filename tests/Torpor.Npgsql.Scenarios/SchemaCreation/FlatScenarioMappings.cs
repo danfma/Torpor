@@ -335,6 +335,13 @@ public static class FlatScenarioMappings
         catalog.Add<Parcels.ParcelPersistence, Parcels.Parcel, Guid, Parcels.ParcelSnapshot>();
 
         catalog.Add<
+            QueryTexts.ErrandPersistence,
+            QueryTexts.Errand,
+            Guid,
+            QueryTexts.ErrandSnapshot
+        >();
+
+        catalog.Add<
             ReadOnly.BulletinPersistence,
             ReadOnly.Bulletin,
             Guid,
