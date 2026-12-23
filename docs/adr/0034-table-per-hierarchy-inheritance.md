@@ -972,7 +972,8 @@ is spare.
   attribution), and mixed `InsertMultiple`. Gate: stale-row attribution tests and
   BenchmarkDotNet comparison vs flat entities in `docs/benchmarks/` covering `Get`, `Query`,
   `Flush`, and `UpdateMultiple` (recording zero regression on flat entities).
-  **Runtime built (see §3.4); the BenchmarkDotNet comparison is not.**
+  **Runtime built (see §3.4). The benchmarks are built (`benchmarks/Torpor.Benchmarks/Hierarchy`,
+  also `InsertMultiple`); they are not measured yet, so `docs/benchmarks/` has no comparison.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`

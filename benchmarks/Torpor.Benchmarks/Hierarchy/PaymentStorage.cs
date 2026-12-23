@@ -10,15 +10,12 @@ namespace Torpor.Benchmarks.Hierarchy;
 
 /// <summary>
 /// The two tables of the hierarchy benchmarks, of the same shape and with the same rows:
-/// <see cref="RowCount"/> card rows and as many wire rows each, inserted alternately.
+/// <see cref="RowsPerKind"/> card rows and as many wire rows each, inserted alternately.
 /// </summary>
 internal sealed class PaymentStorage : IDisposable
 {
     /// <summary>How many card rows and how many wire rows each table holds.</summary>
-    public const int RowCount = 100;
-
-    /// <summary>The reference of every row a benchmark inserts, so it can be deleted again.</summary>
-    public const string InsertedReference = "inserted";
+    public const int RowsPerKind = 100;
 
     private const string Columns = """
         id uuid PRIMARY KEY,
@@ -59,8 +56,8 @@ internal sealed class PaymentStorage : IDisposable
         storage.Execute(
             $"""
             DROP TABLE IF EXISTS hierarchy_bench_payments, hierarchy_bench_flat;
-            CREATE TABLE hierarchy_bench_payments ({Columns});
-            CREATE TABLE hierarchy_bench_flat ({Columns});
+            CREATE TABLE hierarchy_bench_payments ({Columns}) WITH (autovacuum_enabled = false);
+            CREATE TABLE hierarchy_bench_flat ({Columns}) WITH (autovacuum_enabled = false);
             """
         );
 
@@ -70,88 +67,33 @@ internal sealed class PaymentStorage : IDisposable
         return storage;
     }
 
-    /// <summary>A new card payment, as one row of the hierarchy.</summary>
-    public static CardPayment NewCard(Guid id, string reference) =>
-        new(id, reference, 100m, "4242", 3);
-
-    /// <summary>A new wire payment.</summary>
-    public static WirePayment NewWire(Guid id, string reference) =>
-        new(id, reference, 100m, "PT50000201231234567890154", "torpor");
-
-    /// <summary>A new flat payment with the values of <see cref="NewCard"/>.</summary>
-    public static FlatPayment NewFlat(Guid id, string reference) =>
-        new(id, reference, 100m, "4242", 3);
-
-    /// <summary>A new flat payment with the values of <see cref="NewWire"/>.</summary>
-    public static FlatPayment NewFlatWire(Guid id, string reference) =>
-        FlatPayment.Wire(id, reference, 100m, "PT50000201231234567890154", "torpor");
-
-    /// <summary>Card payments to insert.</summary>
-    public static List<Payment> NewCards(int count) =>
-        [
-            .. Enumerable
-                .Range(0, count)
-                .Select(static _ => NewCard(Guid.NewGuid(), InsertedReference)),
-        ];
-
-    /// <summary>Payments to insert, every other one a wire.</summary>
-    public static List<Payment> NewCardsAndWires(int count) =>
-        [
-            .. Enumerable
-                .Range(0, count)
-                .Select(static index =>
-                    index % 2 == 0
-                        ? (Payment)NewCard(Guid.NewGuid(), InsertedReference)
-                        : NewWire(Guid.NewGuid(), InsertedReference)
-                ),
-        ];
-
-    /// <summary>Flat payments to insert.</summary>
-    public static List<FlatPayment> NewFlatPayments(int count) =>
-        [
-            .. Enumerable
-                .Range(0, count)
-                .Select(static _ => NewFlat(Guid.NewGuid(), InsertedReference)),
-        ];
-
     /// <summary>Deletes what a benchmark inserted and vacuums, so every iteration starts alike.</summary>
     public void DeleteInserted()
     {
         Execute(
             $"""
-            DELETE FROM hierarchy_bench_payments WHERE reference = '{InsertedReference}';
-            DELETE FROM hierarchy_bench_flat WHERE reference = '{InsertedReference}';
+            DELETE FROM hierarchy_bench_payments WHERE reference = '{NewPayments.InsertedReference}';
+            DELETE FROM hierarchy_bench_flat WHERE reference = '{NewPayments.InsertedReference}';
             """
         );
 
         Vacuum();
     }
 
+    /// <summary>
+    /// Vacuums and analyzes both tables. Autovacuum is off on them, so the benchmarks that write
+    /// call it where no measurement runs.
+    /// </summary>
+    public void Vacuum() =>
+        Execute("VACUUM ANALYZE hierarchy_bench_payments, hierarchy_bench_flat");
+
     /// <inheritdoc/>
     public void Dispose() => _dataSource.Dispose();
-
-    /// <summary>Fails a setup whose benchmark would not measure what it names.</summary>
-    public static void Ensure(bool holds, string expectation)
-    {
-        if (!holds)
-        {
-            throw new InvalidOperationException($"Expected {expectation}.");
-        }
-    }
-
-    /// <summary>Fails a setup whose benchmark would measure fewer rows than it names.</summary>
-    public static void EnsureCount(int actual, int expected)
-    {
-        if (actual != expected)
-        {
-            throw new InvalidOperationException($"Expected {expected} rows, read {actual}.");
-        }
-    }
 
     private static Guid[] IdsOf(int kind) =>
         [
             .. Enumerable
-                .Range(1, RowCount)
+                .Range(1, RowsPerKind)
                 .Select(index => new Guid(index, (short)kind, 0, new byte[8])),
         ];
 
@@ -161,21 +103,18 @@ internal sealed class PaymentStorage : IDisposable
 
         var wireIds = IdsOf(2);
 
-        for (var index = 0; index < RowCount; index++)
+        for (var index = 0; index < RowsPerKind; index++)
         {
             var reference = $"payment-{index:D4}";
 
-            session.Add<Payment>(NewCard(CardIds[index], reference));
-            session.Add<Payment>(NewWire(wireIds[index], reference));
-            session.Add(NewFlat(CardIds[index], reference));
-            session.Add(NewFlatWire(wireIds[index], reference));
+            session.Add<Payment>(NewPayments.Card(CardIds[index], reference));
+            session.Add<Payment>(NewPayments.Wire(wireIds[index], reference));
+            session.Add(NewPayments.FlatCard(CardIds[index], reference));
+            session.Add(NewPayments.FlatWire(wireIds[index], reference));
         }
 
         session.Flush();
     }
-
-    private void Vacuum() =>
-        Execute("VACUUM ANALYZE hierarchy_bench_payments, hierarchy_bench_flat");
 
     private void Execute(string sql)
     {

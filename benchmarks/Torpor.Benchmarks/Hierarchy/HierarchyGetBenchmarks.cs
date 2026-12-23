@@ -6,8 +6,9 @@ namespace Torpor.Benchmarks.Hierarchy;
 
 /// <summary>One row by identifier: a flat entity, then the hierarchy by its root and by its subtype.</summary>
 /// <remarks>
-/// All three read the same card row from a table of the same size. Only the subtype's statement
-/// adds the discriminator predicate, on the one row the primary key found.
+/// All three read the same card row from a table of the same size. The root and the subtype send the
+/// same statement, filtered by the identifier alone: the subtype adds only its adapter and the check
+/// of the row's type, in the client.
 /// <para>
 /// Read the allocations from a warm run. A Dry run measures the first call, and an asynchronous call
 /// allocates a few hundred bytes more or less with how often it waits for the socket.
@@ -78,16 +79,10 @@ public class HierarchyGetBenchmarks : HierarchyBenchmarks
 
         var id = Storage.CardIds[0];
 
-        PaymentStorage.Ensure(
-            await session.GetAsync<FlatPayment, Guid>(id) is not null,
-            "the flat row"
-        );
+        Ensure(await session.GetAsync<FlatPayment, Guid>(id) is not null, "the flat row");
 
-        PaymentStorage.Ensure(
-            await session.GetAsync<CardPayment, Guid>(id) is not null,
-            "the card row"
-        );
+        Ensure(await session.GetAsync<CardPayment, Guid>(id) is not null, "the card row");
     }
 
-    private Guid NextId() => Storage.CardIds[++_operation % PaymentStorage.RowCount];
+    private Guid NextId() => Storage.CardIds[++_operation % PaymentStorage.RowsPerKind];
 }

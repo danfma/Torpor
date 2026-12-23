@@ -6,8 +6,8 @@ using BenchmarkDotNet.Attributes;
 namespace Torpor.Benchmarks.Hierarchy;
 
 /// <summary>
-/// <see cref="PaymentStorage.RowCount"/> rows of one criteria query, each hierarchy query next to the
-/// flat one that returns the same rows from a table of the same size. <c>Root</c> and <c>Flat</c>
+/// <see cref="PaymentStorage.RowsPerKind"/> rows of one criteria query, each hierarchy query next to the
+/// flat one that returns the same rows from a table of the same size. <c>Root</c> and <c>FlatMixed</c>
 /// read without a predicate and get cards and wires alternately. <c>Subtype</c> and
 /// <c>FlatCards</c> get cards only.
 /// </summary>
@@ -15,7 +15,7 @@ namespace Torpor.Benchmarks.Hierarchy;
 /// A subtype query carries the discriminator predicate: with no index on the column, the server
 /// reads past the wire rows, about twice the rows it returns. <c>FlatCards</c> filters on the same
 /// column, so the ratio of <c>Subtype</c> to it leaves that cost out. <c>FlatCards</c> against
-/// <c>Flat</c> shows it, together with building the criterion and reading other values.
+/// <c>FlatMixed</c> shows it, together with building the criterion and reading other values.
 /// </remarks>
 public class HierarchyQueryBenchmarks : HierarchyBenchmarks
 {
@@ -26,11 +26,11 @@ public class HierarchyQueryBenchmarks : HierarchyBenchmarks
 
     [Benchmark(Baseline = true)]
     [BenchmarkCategory(StatefulRootRows)]
-    public async Task<IList<FlatPayment>> Flat()
+    public async Task<IList<FlatPayment>> FlatMixed()
     {
         await using var session = Storage.Sessions.OpenSession();
 
-        return await session.Query<FlatPayment>().Take(PaymentStorage.RowCount).ListAsync();
+        return await session.Query<FlatPayment>().Take(PaymentStorage.RowsPerKind).ListAsync();
     }
 
     [Benchmark]
@@ -39,7 +39,7 @@ public class HierarchyQueryBenchmarks : HierarchyBenchmarks
     {
         await using var session = Storage.Sessions.OpenSession();
 
-        return await session.Query<Payment>().Take(PaymentStorage.RowCount).ListAsync();
+        return await session.Query<Payment>().Take(PaymentStorage.RowsPerKind).ListAsync();
     }
 
     [Benchmark(Baseline = true)]
@@ -50,8 +50,8 @@ public class HierarchyQueryBenchmarks : HierarchyBenchmarks
 
         return await session
             .Query<FlatPayment>()
-            .Where(FlatPaymentColumns.Kind.Eq("card"))
-            .Take(PaymentStorage.RowCount)
+            .Where(FlatPaymentColumns.Kind.Eq(PaymentKinds.Card))
+            .Take(PaymentStorage.RowsPerKind)
             .ListAsync();
     }
 
@@ -61,16 +61,16 @@ public class HierarchyQueryBenchmarks : HierarchyBenchmarks
     {
         await using var session = Storage.Sessions.OpenSession();
 
-        return await session.Query<CardPayment>().Take(PaymentStorage.RowCount).ListAsync();
+        return await session.Query<CardPayment>().Take(PaymentStorage.RowsPerKind).ListAsync();
     }
 
     [Benchmark(Baseline = true)]
     [BenchmarkCategory(StatelessRootRows)]
-    public async Task<IList<FlatPayment>> StatelessFlat()
+    public async Task<IList<FlatPayment>> StatelessFlatMixed()
     {
         await using var session = Storage.Sessions.OpenStatelessSession();
 
-        return await session.Query<FlatPayment>().Take(PaymentStorage.RowCount).ListAsync();
+        return await session.Query<FlatPayment>().Take(PaymentStorage.RowsPerKind).ListAsync();
     }
 
     [Benchmark]
@@ -79,7 +79,7 @@ public class HierarchyQueryBenchmarks : HierarchyBenchmarks
     {
         await using var session = Storage.Sessions.OpenStatelessSession();
 
-        return await session.Query<Payment>().Take(PaymentStorage.RowCount).ListAsync();
+        return await session.Query<Payment>().Take(PaymentStorage.RowsPerKind).ListAsync();
     }
 
     [Benchmark(Baseline = true)]
@@ -90,8 +90,8 @@ public class HierarchyQueryBenchmarks : HierarchyBenchmarks
 
         return await session
             .Query<FlatPayment>()
-            .Where(FlatPaymentColumns.Kind.Eq("card"))
-            .Take(PaymentStorage.RowCount)
+            .Where(FlatPaymentColumns.Kind.Eq(PaymentKinds.Card))
+            .Take(PaymentStorage.RowsPerKind)
             .ListAsync();
     }
 
@@ -101,34 +101,34 @@ public class HierarchyQueryBenchmarks : HierarchyBenchmarks
     {
         await using var session = Storage.Sessions.OpenStatelessSession();
 
-        return await session.Query<CardPayment>().Take(PaymentStorage.RowCount).ListAsync();
+        return await session.Query<CardPayment>().Take(PaymentStorage.RowsPerKind).ListAsync();
     }
 
     /// <summary>Checks that each query returns the rows its baseline or its case is compared by.</summary>
     protected override async Task PrepareArgumentsAsync()
     {
-        var flat = await Flat();
+        var flat = await FlatMixed();
         var root = await StatelessRoot();
         var flatCards = await FlatCards();
         var cards = await Subtype();
 
-        PaymentStorage.EnsureCount(flat.Count, PaymentStorage.RowCount);
-        PaymentStorage.EnsureCount(root.Count, PaymentStorage.RowCount);
-        PaymentStorage.EnsureCount(flatCards.Count, PaymentStorage.RowCount);
-        PaymentStorage.EnsureCount(cards.Count, PaymentStorage.RowCount);
+        EnsureCount(flat.Count, PaymentStorage.RowsPerKind);
+        EnsureCount(root.Count, PaymentStorage.RowsPerKind);
+        EnsureCount(flatCards.Count, PaymentStorage.RowsPerKind);
+        EnsureCount(cards.Count, PaymentStorage.RowsPerKind);
 
-        PaymentStorage.EnsureCount(
+        EnsureCount(
             root.OfType<WirePayment>().Count(),
-            flat.Count(static payment => payment.Kind == "wire")
+            flat.Count(static payment => payment.Kind == PaymentKinds.Wire)
         );
 
-        PaymentStorage.Ensure(
+        Ensure(
             root.OfType<CardPayment>().Any() && root.OfType<WirePayment>().Any(),
             "rows of both subtypes from the root"
         );
 
-        PaymentStorage.Ensure(
-            flatCards.All(static payment => payment.Kind == "card"),
+        Ensure(
+            flatCards.All(static payment => payment.Kind == PaymentKinds.Card),
             "only card rows from the filtered flat query"
         );
     }

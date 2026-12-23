@@ -6,44 +6,57 @@ namespace Torpor.Benchmarks.Hierarchy;
 
 /// <summary>
 /// Inserts <see cref="Count"/> new rows, built before the invocation: the unit of work
-/// (<c>Add</c> of each and one flush) and a stateless <c>InsertMultiple</c>. The mixed batch holds as
-/// many cards as wires.
+/// (<c>Add</c> of each and one flush) and a stateless <c>InsertMultiple</c>. <c>Subtype</c> writes
+/// cards only and <c>Mixed</c> as many cards as wires, both through the root's type, each next to
+/// the flat rows with the same values.
 /// </summary>
 /// <remarks>
 /// The writes are not of equal width: the flat entity binds every column of its table, and a subtype
-/// leaves out the two columns of its sibling, so a ratio below one does not say the hierarchy's
-/// dispatch is free.
+/// leaves out the two columns of its sibling.
 /// </remarks>
 public class HierarchyInsertBenchmarks : HierarchyBenchmarks
 {
     private const int Count = 1_000;
+    private const string StatefulCards = "StatefulCards";
+    private const string StatefulMixed = "StatefulMixed";
+    private const string StatelessCards = "StatelessCards";
+    private const string StatelessBoth = "StatelessMixed";
 
-    private List<FlatPayment> _flat = [];
+    private List<FlatPayment> _flatCards = [];
+    private List<FlatPayment> _flatMixed = [];
     private List<Payment> _cards = [];
     private List<Payment> _mixed = [];
 
     [Benchmark(Baseline = true)]
-    [BenchmarkCategory(Stateful)]
-    public Task Flat() => AddAndFlushAsync(_flat);
+    [BenchmarkCategory(StatefulCards)]
+    public Task FlatCards() => AddAndFlushAsync(_flatCards);
 
     [Benchmark]
-    [BenchmarkCategory(Stateful)]
+    [BenchmarkCategory(StatefulCards)]
     public Task Subtype() => AddAndFlushAsync(_cards);
 
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory(StatefulMixed)]
+    public Task FlatMixed() => AddAndFlushAsync(_flatMixed);
+
     [Benchmark]
-    [BenchmarkCategory(Stateful)]
+    [BenchmarkCategory(StatefulMixed)]
     public Task Mixed() => AddAndFlushAsync(_mixed);
 
     [Benchmark(Baseline = true)]
-    [BenchmarkCategory(Stateless)]
-    public Task StatelessFlat() => InsertMultipleAsync(_flat);
+    [BenchmarkCategory(StatelessCards)]
+    public Task StatelessFlatCards() => InsertMultipleAsync(_flatCards);
 
     [Benchmark]
-    [BenchmarkCategory(Stateless)]
+    [BenchmarkCategory(StatelessCards)]
     public Task StatelessSubtype() => InsertMultipleAsync(_cards);
 
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory(StatelessBoth)]
+    public Task StatelessFlatMixed() => InsertMultipleAsync(_flatMixed);
+
     [Benchmark]
-    [BenchmarkCategory(Stateless)]
+    [BenchmarkCategory(StatelessBoth)]
     public Task StatelessMixed() => InsertMultipleAsync(_mixed);
 
     /// <summary>Removes the last invocation's rows and builds new ones.</summary>
@@ -51,9 +64,10 @@ public class HierarchyInsertBenchmarks : HierarchyBenchmarks
     public void BuildPayments()
     {
         Storage.DeleteInserted();
-        _flat = PaymentStorage.NewFlatPayments(Count);
-        _cards = PaymentStorage.NewCards(Count);
-        _mixed = PaymentStorage.NewCardsAndWires(Count);
+        _flatCards = NewPayments.FlatCards(Count);
+        _flatMixed = NewPayments.FlatCardsAndWires(Count);
+        _cards = NewPayments.Cards(Count);
+        _mixed = NewPayments.CardsAndWires(Count);
     }
 
     private async Task AddAndFlushAsync<TEntity>(List<TEntity> payments)
