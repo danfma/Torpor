@@ -13,7 +13,11 @@ namespace Torpor.Sql.Schema;
 internal static class ScriptedColumns
 {
     public static IReadOnlyList<DeclaredColumn> Of(ExpectedTable table) =>
-        [.. Created(table).DistinctBy(declared => declared.Column.Name, StringComparer.Ordinal)];
+        [
+            .. Created(table)
+                .GroupBy(declared => declared.Column.Name, StringComparer.Ordinal)
+                .Select(DefinitionOf),
+        ];
 
     /// <summary>
     /// Every declaration of a column the script creates, in the order of <see cref="InOrder"/>: a
@@ -35,4 +39,18 @@ internal static class ScriptedColumns
         table
             .Declarations.OrderBy(declared => declared.Origin)
             .ThenBy(declared => declared.Entity, StringComparer.Ordinal);
+
+    /// <summary>
+    /// The declaration a column is created from: the first one, except that of the collection keys
+    /// alone, the key of a collection of a subtype wins, whose nullable column every row accepts.
+    /// </summary>
+    private static DeclaredColumn DefinitionOf(IEnumerable<DeclaredColumn> declarations)
+    {
+        var first = declarations.First();
+
+        return first.Origin == ColumnOrigin.Mapped
+            ? first
+            : declarations.FirstOrDefault(declared => declared.Column.OnlyWriter is not null)
+                ?? first;
+    }
 }

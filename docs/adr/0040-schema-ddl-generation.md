@@ -68,7 +68,7 @@ the user to add to the script. In the mapping it would change no statement that 
 | Missing | The script writes | The user adds by hand |
 |---|---|---|
 | Length, precision, scale | `text`, `numeric` | A limit, if wanted; validation accepts any |
-| Unique constraints, other checks, defaults | Nothing | All of them. Torpor needs no default: it writes every column |
+| Unique constraints, other checks, defaults | Nothing | All of them. Torpor needs no default, except in a table that two entities share |
 | Query indexes, GIN indexes on `jsonb` | Collection keys only | All of them |
 | A key mapped as a plain field, such as `parent_id` of a tree | A column | Its foreign key |
 | A tenant mapped as a plain field, with row-level security | A column | The tenant in keys, and the policies |
@@ -113,8 +113,9 @@ the whole database: views, triggers, partitions, indexes. Torpor knows only its 
 
 After the first schema, the user commits the script as `schema.sql`, and a test compares it with a new
 one. A mapping change shows as a diff in review, a person writes the `ALTER`, and `ValidateSchemaAsync`
-checks the result. Atlas documents a source (`external_schema`) that takes such SQL as the desired
-state; we did not run it, and we did not verify which edition or login it needs.
+checks the result. Atlas can draft the `ALTER` from a folder of SQL files that starts with the script
+(slice 4). Atlas also documents a source (`external_schema`) that takes SQL from a program as the
+desired state; we did not run it, and we did not verify which edition or login it needs.
 
 ### 2. API
 
@@ -171,7 +172,9 @@ public sealed record CreateIndexDdl(TableName Table, string IndexName, string Sq
 - The type is that of the **provider** value: a converter's output, or an enum's stored form.
 - Any other provider type is refused, `uint` outside `xmin` included.
 - A column is `NOT NULL` unless its `ColumnDefinition.IsNullable` is true. Nothing is written for a
-  nullable column. A column that a key-owning collection adds is `NOT NULL`.
+  nullable column. A column that a key-owning collection adds is `NOT NULL`, unless the child is a
+  subtype of a class hierarchy: the other rows leave it out, so it is nullable, also when the key
+  of another collection adds the same column and no entity maps it.
 
 ### 4. Keys, foreign keys and indexes
 
@@ -231,9 +234,10 @@ The method throws one `InvalidOperationException`. Its message starts with
 |---|---|
 | Provider type with no default | `Column '{column}' of table '{table}' ('{entity}') stores '{type}', which has no default database type.` |
 | No column definitions (a hand-written persistence, ADR-0029 Decision 3) | `Entity '{entity}' has no column definitions, so the column types of table '{table}' are unknown.` |
-| Shared table, a column with another type or nullability | `Entities '{a}' and '{b}' map table '{table}' and disagree about column '{column}'.` |
+| Shared table, a column the script creates with another type or nullability | `Entities '{a}' and '{b}' map table '{table}' and disagree about column '{column}'.` |
 | Shared table, another key | `Entities '{a}' and '{b}' map table '{table}' and disagree about its primary key.` |
-| Shared table, a hierarchy's discriminator not mapped | `Entity '{entity}' maps table '{table}' of a class hierarchy and not its discriminator column '{column}', so it cannot insert a row.` |
+| Shared table, a hierarchy's discriminator not mapped | `Entity '{entity}' maps table '{table}' of a class hierarchy and not its discriminator column '{column}', so it cannot insert a row. Map that column in the entity.` |
+| Shared table, a required column that only a subtype collection's key is left to write | `Column '{column}' of table '{table}' is NOT NULL as '{entity}' maps it, and in the class hierarchy the '{subtype}' members of {owner}.{collection} write it but not every insert does, so an insert that leaves it out would fail. Make that member nullable.` |
 | Tenant-owned owner, key-owning collection, global child | `The collection '{collection}' of tenant-owned '{owner}' needs a tenant column on table '{table}' of global '{child}' for its foreign key.` |
 | Shared table, a column a key-owning collection adds has another type | `Column '{column}' of table '{table}' has one type for '{a}' and another for the key of a collection of '{b}'.` |
 | A foreign key over two column types, in any reference, collection or element table | `Column '{column}' of table '{table}' is '{type}' and column '{other}' of table '{target}' is '{other type}', so foreign key '{name}' cannot reference it: the script requires one type on both sides.` |
@@ -247,7 +251,7 @@ The method throws one `InvalidOperationException`. Its message starts with
 | Two objects with one name | `{first} and {second} have the same name '{name}'.` where each is `table 'x'`, `index of table 'x'`, `enum type 'x'` and so on |
 | One native enum type or enum check declared in two ways | The message `EnumDdl()` throws today (`EnumDdlPlan.AddOnce`) |
 | A mapped schema, table, column, type or enum check name over 63 bytes | `The name '{name}' of {object} has {n} bytes; PostgreSQL keeps 63.` |
-| A many-to-many collection, until slice 3 creates join tables | `The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet.` |
+| A many-to-many collection, until join tables are created (#94) | `The collection '{collection}' is a many-to-many over the join table '{table}', and join tables are not created yet.` |
 
 - A dialect without `ISchemaDdlDialect` is checked first and alone:
   `The dialect '{type}' cannot write a schema creation script.`
@@ -282,9 +286,16 @@ The method throws one `InvalidOperationException`. Its message starts with
   reported for having two types is not reported again by its foreign keys.
 - Mapped names are refused, not shortened: validation compares them as written.
 - A `NOT NULL` column that only one entity of a shared table maps is **not** a problem. It stays
-  `NOT NULL`, as validation expects (`src/Torpor/Sql/Schema/SchemaComparer.cs:283`).
-- Validation keeps accepting what the script refuses. Today it takes the first definition of a shared
-  column (`src/Torpor/Sql/Schema/ExpectedTable.cs:26-32`), and that must not change.
+  `NOT NULL`, as validation expects (`SchemaComparer.CompareColumn`). Two
+  exceptions, both in the table of a class hierarchy, are refused: an entity that does not map the
+  discriminator, which is required and has no default (*decided by the implementation, not
+  confirmed*), and a mapped `NOT NULL` column that is also the key of a collection of a subtype,
+  which the other rows are inserted without. Validation reports the second one too, unless the
+  column has a default.
+- Validation keeps accepting what the script refuses, with the one exception above: since #101 it
+  also reports that column when the database requires it and has no default, so a database that
+  passed before can now fail at start-up. It takes the first definition of a shared
+  column (`ExpectedTable.Add`), and that must not change.
 
 ### 7. Order, determinism and safety
 
@@ -385,8 +396,8 @@ if (args is ["schema"])
    *As built:*
    - `ExpectedTable` holds `PrimaryKey`, `ForeignKeys` and `Indexes` and names them;
      `Torpor.Sessions.Schema.ImpliedKeysAndIndexes` fills them from the compiled mappings, so `Torpor.Sql.Schema` keeps
-     not knowing the session. It runs inside `ExpectedTables()`, which only validation calls:
-     building a factory does none of this work.
+     not knowing the session. It runs inside `ExpectedTables()`, which only validation and the
+     create script call: building a factory does none of this work.
    - The naming rule is `src/Shared/DerivedIdentifier.cs`, with `StableHash` beside it.
    - Entities that share a table and declare different keys: the model keeps the key of the first
      entity by ordinal full name. Slice 2 refuses the mapping (Decision 6).
@@ -414,9 +425,9 @@ if (args is ["schema"])
      - the object in a name message is `schema 's'`, `table 't'`, `column of table 't'`, `type 'x'`,
        `enum type 'x'`, or `primary key of`, `foreign key of`, `index of` or `check of table 't'`;
        with three or more objects of one name, each is reported against the first;
-     - the columns that entities map themselves are compared with each other; a column that a
-       collection adds is compared by type alone with the column of that name, mapped or added,
-       since the script writes one type for it;
+     - the columns that entities map themselves, those the script creates, are compared with each
+       other; a column that a collection adds is compared by type alone with the column of that
+       name, mapped or added, since the script writes one type for it;
      - an array of a nullable type has the column type of the array of that type;
      - the 63-byte limit, the shared names and the messages that name PostgreSQL are in the core
        (`ScriptedNames`), not behind `ISchemaDdlDialect`: a second dialect has to move them, with the
@@ -455,9 +466,33 @@ if (args is ["schema"])
      table; the keys of Decision 4 must land with it, or the refusal stays.
    - Round trip: all mappings of `Torpor.Npgsql.Scenarios`, hierarchies included, script and
      validate. A scenario pins the columns and keys of a generated hierarchy, and saves and reads it.
-4. **Guide.** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column
+4. **Guide (built).** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column
    of the table in Context), the `23502` and `23503` cases, and recipes for Flyway, DbUp and Atlas.
    `docs/specification.md:409` and ADR-0029 are updated. *Exit:* each recipe we print was run once.
+
+   *As built:*
+   - The snapshot test is `tests/Torpor.Samples.Tests/Schema/OrderingSchemaSnapshotTests.cs`, and the
+     script it pins is `samples/Ordering/Ordering.Persistence/Schema/schema.sql`. It covers the
+     mappings of the persistence assembly, not the `order_notes` mapping of the app.
+   - The `23502` fix the guide gives is a column default. Dropping the `NOT NULL` makes validation
+     report `ColumnAllowsNull`.
+   - Without join tables, the `23503` case the guide gives is a delete of a row that another row
+     references. The join rows of Decision 4 wait for the join tables (#94).
+   - A many-to-many collection is refused (Decision 6), so the guide tells the reader to map the join
+     table as an entity.
+   - The recipes were run on 2026-12-23 against PostgreSQL 18.7, from the text of the guide: Flyway
+     Community 13.15.0, `dbup-postgresql` 7.0.1 on .NET SDK 11.0.100, and Atlas 1.4.8 without a
+     login. None is a dependency of the repository, so CI does not run them.
+   - The Atlas recipe gives it a schema directory (the script, then what is added by hand) as the
+     desired state, so Atlas drafts each `ALTER` and a person reviews it. A rename came out as a drop
+     and an add; the guide replaces it with `RENAME COLUMN` and `atlas migrate hash`.
+   - The Atlas variant for mappings that name schemas, without `search_path` in either URL, was run
+     once on a script with `CREATE SCHEMA` and an enum type in that schema.
+   - A table written by hand belongs in the Atlas desired state: on 2026-12-23, Atlas 1.4.8 drafted
+     `DROP TABLE` for a table that only a migration created, and no change once a file of the desired
+     state held it.
+   - The guide says that a named schema, `public` included, needs `CREATE` on the database (`42501`
+     without it, on PostgreSQL 18), and what to do without that privilege.
 
 **Conflicts.** ADR-0035 slice 4 (#94) adds join tables to `CompiledCatalog.ExpectedTables()`, and
 ADR-0034 slice 5 (#93) changes the same class. Merge slice 1 before them, or rebase it after.

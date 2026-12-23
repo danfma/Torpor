@@ -692,8 +692,9 @@ it differs from the text above as follows:
 - `ExpectedTables` needed no change for tables: they are keyed by name, and a subtype shares the
   root shape. It changed for one column: the owner key of a key-owning `OneToMany<TSub>` has to be
   nullable or have a default, and schema validation reports one that is not
-  (`UnmappedRequiredColumn`). The keys and indexes of an edge to a subtype, or declared on one, are
-  those of the root's table (ADR-0040, slice 3).
+  (`UnmappedRequiredColumn`, or `ColumnRejectsNull` when a nullable member maps the column too:
+  ADR-0029, Decision 2). The keys and indexes of an edge to a subtype, or declared on one, are those
+  of the root's table (ADR-0040, slice 3).
   The rule is deliberately conservative: it applies to every edge whose child is a subtype, even
   when all concrete types are under that subtype and so no insert omits the column. The catalog
   cannot tell, because it does not know which concrete type a type tag stands for.
