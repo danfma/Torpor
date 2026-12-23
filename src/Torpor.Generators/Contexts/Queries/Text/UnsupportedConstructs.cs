@@ -177,13 +177,27 @@ internal static class UnsupportedConstructs
 
         if (method == "Trim" && arguments.Count == 0 && Reads(access!.Expression, variable))
         {
-            return $"write 'trim({access.Expression})', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space";
+            return $"write 'trim({WithoutForgiveness(access.Expression)})', which removes only spaces, while C# Trim() also removes tabs, line breaks and other white space, and which takes no column with a converter";
         }
 
         return Reads(call, variable)
             ? "a call that reads the row is not translated; write the test in [Sql]"
             : "compute the value before the call and pass it as a parameter";
     }
+
+    /// <summary>The expression without C#'s <c>!</c> and its parentheses, which no query takes.</summary>
+    private static ExpressionSyntax WithoutForgiveness(ExpressionSyntax expression) =>
+        expression switch
+        {
+            ParenthesizedExpressionSyntax parenthesized => WithoutForgiveness(
+                parenthesized.Expression
+            ),
+            PostfixUnaryExpressionSyntax
+            {
+                RawKind: (int)SyntaxKind.SuppressNullableWarningExpression
+            } forgiving => WithoutForgiveness(forgiving.Operand),
+            _ => expression,
+        };
 
     public static bool Reads(SyntaxNode node, string variable) =>
         node.DescendantNodesAndSelf()

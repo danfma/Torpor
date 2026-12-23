@@ -11,7 +11,10 @@ public sealed partial class OrderingSession
 {
     public sealed partial class CustomerRepository
     {
-        /// <summary>The customers with a name, whatever the case it was written or searched in.</summary>
+        /// <summary>
+        /// The customers with a name, in any case. The database lowers the stored name by its locale
+        /// and C# the argument by the invariant culture, which agree for ASCII and may not beyond it.
+        /// </summary>
         public ValueTask<IList<Customer>> Named(
             string name,
             CancellationToken cancellationToken = default

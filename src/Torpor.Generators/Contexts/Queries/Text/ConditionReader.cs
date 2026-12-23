@@ -321,16 +321,18 @@ internal sealed class ConditionReader(string variable)
     /// </summary>
     private static bool IsTranslatedReceiver(ExpressionSyntax receiver)
     {
-        while (receiver is ParenthesizedExpressionSyntax parenthesized)
-        {
-            receiver = parenthesized.Expression;
-        }
+        var inner = Unparenthesized(receiver);
 
-        return receiver
+        return inner
                 is InvocationExpressionSyntax
                     or BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression }
-            || NamesOf(receiver) is not null;
+            || NamesOf(inner) is not null;
     }
+
+    private static ExpressionSyntax Unparenthesized(ExpressionSyntax expression) =>
+        expression is ParenthesizedExpressionSyntax parenthesized
+            ? Unparenthesized(parenthesized.Expression)
+            : expression;
 
     /// <summary>The names of <c>a.b.c</c>; <see langword="null"/> for anything else.</summary>
     private static List<QueryName>? NamesOf(ExpressionSyntax expression)

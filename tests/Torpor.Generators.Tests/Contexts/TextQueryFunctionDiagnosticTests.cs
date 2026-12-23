@@ -296,6 +296,7 @@ public sealed class TextQueryFunctionDiagnosticTests
     [Test]
     [Arguments("o.Missing == p && bad(o.Notes) == p", "TORP0085 TORP0095")]
     [Arguments("bad(o.Notes) == p && o.Missing == p", "TORP0095")]
+    [Arguments("bad(o.Notes) == o.Notes && o.Notes == p", "TORP0092 TORP0095")]
     public async Task AMistakeAheadOfTheRefusedCallIsReportedToo(string condition, string ids)
     {
         var diagnostics = ContextHarness.Reported(
@@ -485,6 +486,22 @@ public sealed class TextQueryFunctionDiagnosticTests
     }
 
     /// <summary>The markers are there to be read by C# and by an editor, so they match the table.</summary>
+    [Test]
+    public async Task TheUnsupportedMessageNamesEveryFunctionOfTheTable()
+    {
+        var message =
+            Torpor.Generators.Contexts.ContextDiagnostics.UnsupportedInQuery.MessageFormat.ToString(
+                System.Globalization.CultureInfo.InvariantCulture
+            );
+
+        var missing = FunctionTable
+            .SqlStyle.Concat(FunctionTable.Members)
+            .Select(function => function.Name)
+            .Where(name => !Regex.IsMatch(message, $@"\b{name}\b"));
+
+        await Assert.That(string.Join(" ", missing)).IsEmpty();
+    }
+
     [Test]
     public async Task TheMarkerMethodsHaveTheSignaturesOfTheTable()
     {
