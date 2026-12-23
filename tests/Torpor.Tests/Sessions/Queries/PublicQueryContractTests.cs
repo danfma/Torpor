@@ -100,6 +100,7 @@ public sealed class PublicQueryContractTests
                     + "IProjection`1.static TResult Read(DbDataReader, ProjectionColumnMap, ProjectionColumnReaders, ValueConversions) | "
                     + "IProjection`1.static Void Validate(ValueConversions, ProjectionColumnReaders)"
             );
+
         await Assert
             .That(SurfaceOf(typeof(ProjectionShape)))
             .IsEqualTo(
@@ -109,6 +110,7 @@ public sealed class PublicQueryContractTests
                     + "ProjectionShape.String ResultName { get; } | "
                     + "ProjectionShape.static ProjectionShape Create(String, ProjectionMember[])"
             );
+
         await Assert
             .That(SurfaceOf(typeof(ProjectionMember)))
             .IsEqualTo(

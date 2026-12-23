@@ -241,6 +241,7 @@ public sealed class ConvertedVersionMappingTests
 
         const string rowFromProvider =
             "__FromProvider<global::Shop.Persistence.RowVersionConverter, global::Shop.RowVersion, uint>";
+
         const string rowToProvider =
             "__ToProvider<global::Shop.Persistence.RowVersionConverter, global::Shop.RowVersion, uint>";
 
@@ -321,6 +322,7 @@ public sealed class ConvertedVersionMappingTests
 
         const string revFromProvider =
             "__FromProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+
         const string revToProvider =
             "__ToProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
 
@@ -417,6 +419,7 @@ public sealed class ConvertedVersionMappingTests
 
         const string revFromProvider =
             "__FromProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+
         const string revToProvider =
             "__ToProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
 

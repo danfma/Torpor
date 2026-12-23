@@ -239,6 +239,7 @@ public sealed class CriteriaProjectionTests
 
         await Assert.That(names.Single()).IsNull();
         await Assert.That(ids.Single()).IsNull();
+
         await Assert
             .That(world.Text.Contains("DISTINCT", StringComparison.Ordinal))
             .IsEqualTo(distinct);
