@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Npgsql;
@@ -22,38 +23,6 @@ namespace Torpor.Npgsql.Scenarios.SchemaCreation;
 /// </summary>
 public abstract class SchemaCreationScenarios(ScenarioDatabase database)
 {
-    private const string SampleScript = """
-        CREATE TABLE "customers" (
-            "id" uuid NOT NULL,
-            "name" text NOT NULL,
-            CONSTRAINT "customers_pkey" PRIMARY KEY ("id")
-        );
-        CREATE TABLE "order_lines" (
-            "id" uuid NOT NULL,
-            "description" text NOT NULL,
-            "quantity" integer NOT NULL,
-            "order_id" uuid NOT NULL,
-            CONSTRAINT "order_lines_pkey" PRIMARY KEY ("id")
-        );
-        CREATE TABLE "orders" (
-            "id" uuid NOT NULL,
-            "number" text NOT NULL,
-            "status" text NOT NULL,
-            "notes" text,
-            "placed_at" timestamp with time zone,
-            "version" integer NOT NULL,
-            "total_amount" numeric NOT NULL,
-            "total_currency" text NOT NULL,
-            "customer_id" uuid,
-            CONSTRAINT "orders_pkey" PRIMARY KEY ("id")
-        );
-        ALTER TABLE "orders" ADD CONSTRAINT "orders_status_enum_check" CHECK ("status" IN ('draft', 'placed'));
-        ALTER TABLE "order_lines" ADD CONSTRAINT "order_lines_order_id_fkey" FOREIGN KEY ("order_id") REFERENCES "orders" ("id");
-        ALTER TABLE "orders" ADD CONSTRAINT "orders_customer_id_fkey" FOREIGN KEY ("customer_id") REFERENCES "customers" ("id");
-        CREATE INDEX "order_lines_order_id_idx" ON "order_lines" ("order_id");
-
-        """;
-
     private const string ConstraintsQuery = """
         SELECT conrelid::regclass::text, conname::text, pg_get_constraintdef(oid)
         FROM pg_constraint
@@ -81,7 +50,7 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
             .Create(NpgsqlProvider.Create(unreachable), OrderingMappings.AddTo)
             .GenerateSchemaCreationScript();
 
-        await Assert.That(script.ToString()).IsEqualTo(SampleScript.ReplaceLineEndings("\n"));
+        await Assert.That(script.ToString()).IsEqualTo(await CommittedSampleScriptAsync());
     }
 
     [Test]
@@ -214,6 +183,28 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     }
 
     [Test]
+    public async Task ADefaultLetsTheEntityThatLeavesARequiredColumnOutInsert()
+    {
+        const string insertWithoutName =
+            """INSERT INTO "folders" ("id") VALUES (gen_random_uuid());""";
+
+        await using var created = await CreatedAsync(ScriptedMappings.SharedTable);
+
+        var refused = await Assert
+            .That(() => created.Database.ExecuteAsync(insertWithoutName))
+            .Throws<PostgresException>();
+
+        await Assert.That(refused!.SqlState).IsEqualTo(PostgresErrorCodes.NotNullViolation);
+
+        await created.Database.ExecuteAsync(
+            """ALTER TABLE "folders" ALTER COLUMN "name" SET DEFAULT '';"""
+        );
+
+        await created.Database.ExecuteAsync(insertWithoutName);
+        await created.Factory.ValidateSchemaAsync();
+    }
+
+    [Test]
     public async Task EveryMappingOfTheScenariosButTheHierarchiesValidates()
     {
         var registry = new MappingCatalog();
@@ -323,6 +314,18 @@ public abstract class SchemaCreationScenarios(ScenarioDatabase database)
     }
 
     private static string Lines(params IEnumerable<string> lines) => string.Join('\n', lines);
+
+    private static async Task<string> CommittedSampleScriptAsync()
+    {
+        await using var resource =
+            typeof(SchemaCreationScenarios).Assembly.GetManifestResourceStream(
+                "Ordering.schema.sql"
+            )!;
+
+        using var reader = new StreamReader(resource);
+
+        return await reader.ReadToEndAsync();
+    }
 
     private sealed record CreatedSchema(EmptyDatabase Database, SessionFactory Factory)
         : IAsyncDisposable

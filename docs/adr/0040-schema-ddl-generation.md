@@ -364,8 +364,8 @@ if (args is ["schema"])
    *As built:*
    - `ExpectedTable` holds `PrimaryKey`, `ForeignKeys` and `Indexes` and names them;
      `Torpor.Sessions.Schema.ImpliedKeysAndIndexes` fills them from the compiled mappings, so `Torpor.Sql.Schema` keeps
-     not knowing the session. It runs inside `ExpectedTables()`, which only validation calls:
-     building a factory does none of this work.
+     not knowing the session. It runs inside `ExpectedTables()`, which only validation and the
+     create script call: building a factory does none of this work.
    - The naming rule is `src/Shared/DerivedIdentifier.cs`, with `StableHash` beside it.
    - Entities that share a table and declare different keys: the model keeps the key of the first
      entity by ordinal full name. Slice 2 refuses the mapping (Decision 6).

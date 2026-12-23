@@ -25,8 +25,8 @@ Write the tables to match the mappings. The defaults:
   [element collection](mapping.md#element-collections-values-in-a-child-table) has no primary key.
 
 The sample's schema shows most of them; here are its `orders` and `order_lines` tables and their
-index (the script also creates `customers` and `order_notes`, adds `customer_id` to an older
-`orders` table, and adds the enum check constraint of `Order.Status`):
+index (the sample's hand-written script also creates `customers` and `order_notes`, adds
+`customer_id` to an older `orders` table, and adds the enum check constraint of `Order.Status`):
 
 ```sql
 -- samples/Ordering/Ordering.Persistence/Schema/orders.postgresql.sql

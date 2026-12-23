@@ -12,6 +12,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The script the sample commits, which its snapshot test keeps current. -->
+    <EmbeddedResource
+      Include="..\..\samples\Ordering\Ordering.Persistence\Schema\schema.sql"
+      LogicalName="Ordering.schema.sql"
+    />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="TUnit.Core" />
     <PackageReference Include="TUnit.Assertions" />
   </ItemGroup>

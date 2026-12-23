@@ -35,9 +35,10 @@ from in its first line:
   (`tests/Torpor.Npgsql.Scenarios`) also run as a Native AOT binary.
 - `benchmarks/...` is a benchmark program the solution builds.
 
-The exceptions are the commands and programs that call other tools, such as the
-[migration recipes](migrations.md#using-a-migration-tool): they are not part of the build, and the
-page says which versions they were run with.
+The exceptions are short examples that are not part of the build: a line of your own program, SQL
+you add by hand, and the commands of other tools, such as the
+[migration recipes](migrations.md#using-a-migration-tool), where the page says which versions they
+were run with.
 
 Snippets are excerpts: their indentation is reduced, and a `// ...` line marks lines left out.
 Nothing else is changed.
