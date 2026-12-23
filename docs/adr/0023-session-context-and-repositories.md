@@ -294,7 +294,7 @@ Each is outside the first four slices, has an obvious place in this design, and 
 | **Projections in `[Query]`** | `select new OrderSummary(o.Number, o.Total.Amount)` or an object initializer; the method returns the DTO | A projection in criteria or a select list in the syntax tree |
 | **Joins in `[Query]`** | `join c in Customers on o.CustomerId equals c.Id`: both sides and the key equality are explicit, checked against the mapped reference | A join model in criteria |
 | **Aggregates** | `group … by …` with `Count`, `Sum`, `Min`, `Max`, `Average` as a closed set | Aggregates in criteria |
-| **Paging** | A paging value recognized by type (Open question 3) | The owner's answer; about 40 generator lines |
+| **Paging** | A paging value recognized by type (Open question 3; approved, not built) | A branch of its own; about 40 generator lines |
 | **Provider overrides** | Decision 10 | A second dialect |
 | **Synchronous queries** | The return type without `ValueTask` (Open question 5) | A synchronous caller |
 | **Lock and initialize** | `LockMode` as a control parameter and forwarders (Decisions 3 and 4) | ADR-0020, ADR-0022 |
@@ -432,7 +432,7 @@ Conventions for every slice (the plan's): each test first and seen failing for t
 
 ### Then, the reserved extensions (Decision 11), each a slice of its own when its dependency exists
 
-Paging and DI registration wait only for the owner's answers (Open questions 3 and 4) and are small. The `LockMode` and `Initialize` forwarders ship with ADR-0020 and ADR-0022. Provider overrides wait for a second dialect; `jsonb` paths for `jsonb` mapping; projections, joins and aggregates in `[Query]` for the same features in criteria.
+Paging is approved and not built (Open question 3); DI registration waits only for the owner's answer (Open question 4). Both are small. The `LockMode` and `Initialize` forwarders ship with ADR-0020 and ADR-0022. Provider overrides wait for a second dialect; `jsonb` paths for `jsonb` mapping; projections, joins and aggregates in `[Query]` for the same features in criteria.
 
 ## Amendment 1 (2026-12-08, implementation): what slice 1 shipped and what it settled
 
@@ -577,7 +577,7 @@ These follow from what shipped since, or from two places of this ADR that disagr
 
 ### Still open
 
-Each has a recommendation. Until the owner answers, slice 3 builds the default.
+Each has a recommendation. Until the owner answers, slice 3 builds the default. The owner accepted the recommendations on 2026-12-22 (Amendment 4).
 
 | # | Question | Default | Recommendation |
 |---|---|---|---|
@@ -595,9 +595,9 @@ For c to g, "not said" means the implementer has no default: the recommendation 
 
 Built as Decision 8 and Amendment 3 say. This amendment records what was built where they were silent or could not be followed.
 
-### Recommendations built without an answer
+### Recommendations the owner confirmed
 
-The owner has not answered the questions of Amendment 3's table. The following are **built as recommended, not confirmed by the owner**:
+On 2026-12-22 the owner accepted the recommendations of Amendment 3's table. The following are built and **confirmed by the owner**:
 
 - **a (Open question 6), literals.** `null`, a constant of the compared column's own enum type, and a `bool`, number or string literal whose C# type is exactly the column's. An enum constant is written into the generated call as its value, so that an attribute on it reaches no generated file. A value object takes no literal, and an `int` literal is refused against a `decimal`, with the suffix to write. The model carries the names and values of the enum's constants.
 - **c.** An `Association<TEntity>` parameter on a count or exists query is TORP0077.
@@ -606,7 +606,7 @@ The owner has not answered the questions of Amendment 3's table. The following a
 - **f.** A range variable with the name of a parameter is TORP0092.
 - **g.** A count or exists query over another repository's root is TORP0079, whose message now has a second form.
 
-Question b (paging) is **not built**. For that reason the paged draft-orders query of the sample stays criteria, and the sample's `[Query]` methods are `OrderRepository.InStatus` and `LargestOfCustomer`, in place of Slices' "the ordered part of the draft-orders query".
+Question b (paging) is **approved as recommended (owner, 2026-12-22) and not built**: a `Page` value object, `Page.Of(skip, take)`, recognized by type as a control parameter in signature and `[Query]` queries, in a branch of its own. For that reason the paged draft-orders query of the sample stays criteria, and the sample's `[Query]` methods are `OrderRepository.InStatus` and `LargestOfCustomer`, in place of Slices' "the ordered part of the draft-orders query".
 
 ### What shipped
 
@@ -680,10 +680,10 @@ The default is what the slices build if the question is not answered. Where a ch
 
 1. **The attribute's name and shape.** `[Aggregate(typeof(T))]` repeated; a single `[SessionContext(typeof(A), typeof(B))]`; or a generic `[Aggregate<T>]`. **Recommendation:** the repeated `typeof` form, the `JsonSerializable` analogy he named, with `Property` and `Repository` as its named arguments. **Default:** that.
 2. **Repository and property names.** Nested `Context.OrderRepository` and a property made of the entity's name and `s`, with `Property = "People"` and `Repository = "…"` to override; or top-level repository names; or an inflector. **Recommendation:** nested, one suffix rule, the overrides, no inflector. **Default:** that.
-3. **Paging.** A small `Page` value object (`Page.Of(skip, take)`) recognized by type as a control parameter, in signature and `[Query]` queries; `[Sql]` writes its own `LIMIT :take OFFSET :skip`. **Recommendation:** yes, by type and never by parameter name. **Default:** not built until answered: a generated query has no paging, and a hand-written `Query().Skip(…).Take(…)` covers it.
+3. **Paging.** A small `Page` value object (`Page.Of(skip, take)`) recognized by type as a control parameter, in signature and `[Query]` queries; `[Sql]` writes its own `LIMIT :take OFFSET :skip`. **Recommendation:** yes, by type and never by parameter name. **Approved as recommended (owner, 2026-12-22); not built.** Until it is, a generated query has no paging, and a hand-written `Query().Skip(…).Take(…)` covers it.
 4. **DI registration.** Generate `services.AddOrderingSession()` (the context and each of its repositories, scoped, over the scope's `ISession`) when the compilation can see `IServiceCollection`. **Recommendation:** yes; about ten generated lines. **Default:** not generated; the documentation shows `services.AddScoped(sp => new OrderingSession(sp.GetRequiredService<ISession>()))`.
 5. **Synchronous twins of generated queries.** **Recommendation:** asynchronous only, with `Get` in both forms as the session has it; a return type without `ValueTask` stays TORP0078 and is free to mean "synchronous" later. **Default:** asynchronous only.
-6. **Literals in `[Query]` comparisons** (`o.Total.Amount > 100m`, `o.IsActive == true`, `o.Status == OrderStatus.Placed`). **Recommendation:** accept `null`, a constant of the compared column's own enum type, and a `bool`, numeric or string literal against a column of exactly that primitive type; refuse a literal against a value object. **Default:** `null` only, as the approved spike; literals as function arguments (Decision 9) are not affected.
+6. **Literals in `[Query]` comparisons** (`o.Total.Amount > 100m`, `o.IsActive == true`, `o.Status == OrderStatus.Placed`). **Recommendation:** accept `null`, a constant of the compared column's own enum type, and a `bool`, numeric or string literal against a column of exactly that primitive type; refuse a literal against a value object. **Accepted as recommended (owner, 2026-12-22) and built.** **Default** before that answer: `null` only, as the approved spike; literals as function arguments (Decision 9) are not affected.
 7. **Parameter types.** Exactly the column's type, or also C#'s built-in implicit numeric conversions (Decision 4). **Recommendation and default:** with the numeric conversions; user-defined and nullable conversions stay refused.
 8. **`[Sql]` statements without a result.** `ValueTask` runs `ExecuteUpdateAsync` and discards the count. Returning the affected rows needs a way to tell it from a scalar `SELECT`, for example `[Sql("…", Returns = SqlResult.AffectedRows)]`. **Recommendation:** ship `ValueTask` now and decide the count when a method needs it. **Default:** `ValueTask` only; `ValueTask<int>` is a scalar read.
 9. **The repository of a key-owning child without `Add`** (Decision 2), or with an `Add` that fails at flush as the session's does. **Recommendation and default:** without `Add`; it applies only once ADR-0019 has shipped.
