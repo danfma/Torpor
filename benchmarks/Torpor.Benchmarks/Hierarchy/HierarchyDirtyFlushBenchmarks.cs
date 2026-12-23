@@ -1,3 +1,4 @@
+using System;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 
@@ -80,5 +81,48 @@ public class HierarchyDirtyFlushBenchmarks : HierarchyFlushBenchmarks
     [IterationCleanup]
     public void Vacuum() => Storage.Vacuum();
 
+    /// <summary>
+    /// Loads the entities and checks that each benchmark stores its change, since a flush that
+    /// stored nothing would still be measured. The sessions share rows, so each check starts from
+    /// newly loaded ones.
+    /// </summary>
+    protected override async Task PrepareArgumentsAsync()
+    {
+        await base.PrepareArgumentsAsync();
+
+        await EnsureStoredAsync<FlatPayment>(DirtyFlatCards, () => FlatCardRows[0].Id);
+        await EnsureStoredAsync<Payment>(DirtySubtype, () => CardRows[0].Id);
+        await EnsureStoredAsync<FlatPayment>(DirtyFlatMixed, () => FlatMixedRows[0].Id);
+        await EnsureStoredAsync<Payment>(DirtyMixed, () => MixedRows[0].Id);
+
+        Storage.Vacuum();
+    }
+
+    private async Task EnsureStoredAsync<TPayment>(Func<Task> flush, Func<Guid> firstId)
+        where TPayment : class
+    {
+        var id = firstId();
+
+        await flush();
+
+        await using (var session = Storage.Sessions.OpenStatelessSession())
+        {
+            var stored = await session.GetAsync<TPayment, Guid>(id);
+
+            Ensure(AmountOf(stored) == _operation, "the change of a flush to be stored");
+        }
+
+        Release();
+        await base.PrepareArgumentsAsync();
+    }
+
     private decimal NextAmount() => ++_operation;
+
+    private static decimal? AmountOf(object? payment) =>
+        payment switch
+        {
+            FlatPayment flat => flat.Amount,
+            Payment mapped => mapped.Amount,
+            _ => null,
+        };
 }

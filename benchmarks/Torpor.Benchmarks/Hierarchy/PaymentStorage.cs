@@ -16,6 +16,10 @@ internal sealed class PaymentStorage : IDisposable
     /// <summary>How many card rows and how many wire rows each table holds.</summary>
     public const int RowsPerKind = 100;
 
+    // The part of an identifier that tells a seeded card row from a seeded wire row.
+    private const int CardSequence = 1;
+    private const int WireSequence = 2;
+
     private const string Columns = """
         id uuid PRIMARY KEY,
         payment_kind text NOT NULL,
@@ -40,7 +44,7 @@ internal sealed class PaymentStorage : IDisposable
     public SessionFactory Sessions { get; }
 
     /// <summary>Gets the identifiers of the card rows, the same in both tables.</summary>
-    public Guid[] CardIds { get; } = IdsOf(1);
+    public Guid[] CardIds { get; } = IdsOf(CardSequence);
 
     /// <summary>Recreates and seeds the tables.</summary>
     public static PaymentStorage Create()
@@ -79,6 +83,19 @@ internal sealed class PaymentStorage : IDisposable
         Vacuum();
     }
 
+    /// <summary>Counts the rows a benchmark inserted, in both tables.</summary>
+    public long CountInserted()
+    {
+        using var command = _dataSource.CreateCommand(
+            $"""
+            SELECT (SELECT count(*) FROM hierarchy_bench_payments WHERE reference = '{NewPayments.InsertedReference}')
+                + (SELECT count(*) FROM hierarchy_bench_flat WHERE reference = '{NewPayments.InsertedReference}')
+            """
+        );
+
+        return (long)command.ExecuteScalar()!;
+    }
+
     /// <summary>
     /// Vacuums and analyzes both tables. Autovacuum is off on them, so the benchmarks that write
     /// call it where no measurement runs.
@@ -93,7 +110,7 @@ internal sealed class PaymentStorage : IDisposable
     {
         using var session = Sessions.OpenSession();
 
-        var wireIds = IdsOf(2);
+        var wireIds = IdsOf(WireSequence);
 
         for (var index = 0; index < RowsPerKind; index++)
         {

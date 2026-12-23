@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
@@ -68,6 +69,33 @@ public class HierarchyInsertBenchmarks : HierarchyBenchmarks
         _flatMixed = NewPayments.FlatCardsAndWires(Count);
         _cards = NewPayments.Cards(Count);
         _mixed = NewPayments.CardsAndWires(Count);
+    }
+
+    /// <summary>
+    /// Checks that each benchmark stores its rows, since an insert that stored nothing would still
+    /// be measured.
+    /// </summary>
+    protected override async Task PrepareArgumentsAsync()
+    {
+        Func<Task>[] inserts =
+        [
+            FlatCards,
+            Subtype,
+            FlatMixed,
+            Mixed,
+            StatelessFlatCards,
+            StatelessSubtype,
+            StatelessFlatMixed,
+            StatelessMixed,
+        ];
+
+        foreach (var insert in inserts)
+        {
+            BuildPayments();
+            await insert();
+
+            EnsureCount(checked((int)Storage.CountInserted()), Count);
+        }
     }
 
     private async Task AddAndFlushAsync<TEntity>(List<TEntity> payments)

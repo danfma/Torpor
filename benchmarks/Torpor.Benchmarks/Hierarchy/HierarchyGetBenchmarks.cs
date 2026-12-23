@@ -85,6 +85,14 @@ public class HierarchyGetBenchmarks : HierarchyBenchmarks
         Ensure(await session.GetAsync<FlatPayment, Guid>(id) is not null, "the flat row");
 
         Ensure(await session.GetAsync<CardPayment, Guid>(id) is not null, "the card row");
+
+        // A new session, or the root would be answered by the card already tracked.
+        await using var rootSession = Storage.Sessions.OpenSession();
+
+        Ensure(
+            await rootSession.GetAsync<Payment, Guid>(id) is CardPayment,
+            "the card row by the root"
+        );
     }
 
     private Guid NextId() => Storage.CardIds[++_operation % PaymentStorage.RowsPerKind];
