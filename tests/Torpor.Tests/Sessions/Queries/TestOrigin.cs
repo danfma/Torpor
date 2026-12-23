@@ -1,4 +1,5 @@
 using System;
+using Torpor.Conversion;
 using Torpor.Sessions;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
@@ -26,6 +27,8 @@ internal sealed class TestOrigin(
     public ReadMode ImplicitReadMode => ReadMode.Implicit(false);
 
     public ReadMode ExplicitReadMode(bool? readOnly) => ReadMode.Explicit(readOnly ?? false);
+
+    public ValueConversions Conversions => throw new NotSupportedException();
 
     public void ThrowIfUnusable() { }
 

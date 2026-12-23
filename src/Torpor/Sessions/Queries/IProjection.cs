@@ -5,7 +5,8 @@ using Torpor.Sql;
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
-/// How the rows of a native query become <typeparamref name="TResult"/> (ADR-0006, Decision 7):
+/// How the rows of a native query, or of a criteria that reads columns, become
+/// <typeparamref name="TResult"/> (ADR-0006, Decision 7):
 /// the port the generator implements for each <c>Transformers.AliasToBean&lt;T&gt;()</c> call, as
 /// <see cref="IEntityPersistence{TEntity, TId, TSnapshot}"/> is for an entity. A projection written
 /// by hand is used through <see cref="ResultTransformer{TResult}.Generated{TProjection}"/>.
@@ -34,12 +35,26 @@ public interface IProjection<TResult>
     static abstract ProjectionShape Shape { get; }
 
     /// <summary>
+    /// Gets whether <see cref="Read"/> takes each value from
+    /// <see cref="ProjectionColumnReaders.TryGet{TMember}"/> when a column reader is there. A
+    /// criteria refuses a projection that does not say so, because it would return values as the
+    /// database stores them. This is the implementer's promise, which Torpor cannot check; the
+    /// generated projections keep it.
+    /// </summary>
+    static virtual bool UsesColumnReaders => false;
+
+    /// <summary>
     /// Checks, before any I/O, that every member read through <paramref name="conversions"/> can be
     /// read (<see cref="ValueConversions.EnsureReadable{T}"/>), so a member the factory cannot read
     /// fails on every execution, even one that returns no row, and never after a flush wrote.
     /// </summary>
     /// <param name="conversions">The value conversions of the session's factory.</param>
-    static abstract void Validate(ValueConversions conversions);
+    /// <param name="readers">
+    /// The column readers of a criteria, checked here with
+    /// <see cref="ProjectionColumnReaders.EnsureMember{TMember}"/>;
+    /// <see cref="ProjectionColumnReaders.None"/> for native SQL.
+    /// </param>
+    static abstract void Validate(ValueConversions conversions, ProjectionColumnReaders readers);
 
     /// <summary>Reads the current row.</summary>
     /// <param name="reader">The reader, positioned on a row.</param>
@@ -47,11 +62,13 @@ public interface IProjection<TResult>
     /// The reader ordinal of each member of <see cref="Shape"/>; a member that is not needed may
     /// have none (<see cref="ProjectionColumnMap.Has"/>).
     /// </param>
+    /// <param name="readers">The column readers of a criteria; <see cref="ProjectionColumnReaders.None"/> for native SQL.</param>
     /// <param name="conversions">The value conversions of the session's factory.</param>
     /// <returns>A new instance.</returns>
     static abstract TResult Read(
         DbDataReader reader,
         ProjectionColumnMap columns,
+        ProjectionColumnReaders readers,
         ValueConversions conversions
     );
 }

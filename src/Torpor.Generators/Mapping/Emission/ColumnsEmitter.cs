@@ -53,14 +53,9 @@ internal static class ColumnsEmitter
             code.Line($"/// <summary>The {column.ColumnName} column.</summary>");
             code.Line($"public static readonly {descriptor} {criteria.Name} =");
 
-            var read = ColumnReadExpression.ValueOf(
-                column,
-                "ordinal",
-                target.Table,
-                GeneratedCodeNames.ColumnReadHelper
-            );
+            var read = ColumnReadExpression.ValueOf(column, "ordinal", target.Table);
 
-            var member = GeneratedSyntax.Literal(criteria.Name.TrimStart('@'));
+            var member = GeneratedSyntax.Literal(criteria.Name);
 
             code.Line(
                 $"    {descriptor}.Generated({target.Persistence}.CriteriaShape, {criteria.Ordinal}, {member}, static (value, sink) => {bind}, static ({GeneratedCodeNames.ReaderParameter}, ordinal) => {read});"
@@ -75,7 +70,7 @@ internal static class ColumnsEmitter
             emitClass(code);
         }
 
-        ConversionHelperWriter.Write(code, GeneratedCodeNames.ColumnReadHelper);
+        ConversionHelperWriter.Write(code);
 
         code.Close();
         return code.ToString();

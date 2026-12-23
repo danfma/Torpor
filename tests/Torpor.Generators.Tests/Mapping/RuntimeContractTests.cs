@@ -331,7 +331,7 @@ public sealed class RuntimeContractTests
             .That(Lines(readId))
             .IsEqualTo(
                 "var ordinal0 = columns[0]; | "
-                    + "return FromProvider<global::Shop.Persistence.GuidConverter, global::System.Guid, string>(reader.GetString(ordinal0));"
+                    + "return __FromProvider<global::Shop.Persistence.GuidConverter, global::System.Guid, string>(reader.GetString(ordinal0));"
             );
     }
 
@@ -426,13 +426,13 @@ public sealed class RuntimeContractTests
         await Assert
             .That(source)
             .Contains(
-                "sink.Add<string>(ToProvider<global::Shop.Persistence.GuidConverter, global::System.Guid, string>(id));"
+                "sink.Add<string>(__ToProvider<global::Shop.Persistence.GuidConverter, global::System.Guid, string>(id));"
             );
 
         await Assert
             .That(source)
             .Contains(
-                "sink.Add<string>(ToProvider<global::Shop.Persistence.NotesConverter, string, string>(value2));"
+                "sink.Add<string>(__ToProvider<global::Shop.Persistence.NotesConverter, string, string>(value2));"
             );
     }
 

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted in direction by the owner on 2026-12-08; details below are proposed where marked. **Partially implemented:** slice 1 (the context, typed repositories, signature queries) shipped (Amendment 1); slice 2 (`[Sql]`, the mapped-name hole, the refresh of tracked rows) shipped (Amendment 2); slice 3 (`[Query]` over what criteria run) shipped (Amendment 4), read with Amendment 3; paging (`Page`) shipped (Amendment 5); slice 4 (functions) shipped (Amendment 6).
 - **Date:** 2026-12-08
+- **Amended by [ADR-0041](0041-projections-in-criteria.md) (2026-12-23):** Decisions 4 and 8: `[Query]` may select and return a DTO or a column value.
 - **Note** ([ADR-0022](0022-explicit-reference-state.md), 2026-12-10): `LazyRef` and `Torpor.Domain`, named in item 13 below, no longer exist; `CascadeFlags` still sits in the namespace `Torpor.Layout`, whose rename is a follow-up.
 - **Closes** specification §8 item 7 (typed entity accessors) and item 8 (mapped identifiers in native SQL). **Amends** [ADR-0006](0006-query-runtime-contract.md) (Decision 3: the interpolated handler gains a mapped-name hole, slice 2; Decision 1: one more public AST node and one more required `ISqlDialect` overload, slice 4) and [ADR-0011](0011-criteria-queries.md) (Exclusions: criteria gain function expressions, slice 4). [ADR-0014](0014-compiled-linq.md) stays deferred; Decision 12 says what of its goal this route meets. Slice 4 adds a required dialect overload: its commit is marked `!`.
 - **Why now:** the owner (2026-12-08): "Assembly Domain: define as entidades. Assembly Infra (persistence): criamos uma class parcial Session ou SessionConfig, com uma lista de entidades referenciadas por um atributo (assim como o JsonSerializer faz). Isso seria o suficiente para que o gerador entendesse que aquela classe deve ser aumentada para suportar todas aquelas entidades. Criaríamos vários sub-repositórios, um para cada entidade root, deixando toda a API tipada e gerando queries, etc. Cada sub-repositório seria uma classe abstrata parcial também, a qual poderia ser estendida com funcionalidade do usuário (ou através de uma interface definida pelo usuário), etc. Assim como o Spring Boot faz." After the spike: "Aprovado, transforme em ADR e fatias de implementação."
@@ -432,7 +433,7 @@ Conventions for every slice (the plan's): each test first and seen failing for t
 
 ### Then, the reserved extensions (Decision 11), each a slice of its own when its dependency exists
 
-Paging is built (Amendment 5); DI registration waits only for the owner's answer (Open question 4), and is small. The `LockMode` and `Initialize` forwarders ship with ADR-0020 and ADR-0022. Provider overrides wait for a second dialect; `jsonb` paths for `jsonb` mapping; projections, joins and aggregates in `[Query]` for the same features in criteria.
+Paging is built (Amendment 5); DI registration waits only for the owner's answer (Open question 4), and is small. The `LockMode` and `Initialize` forwarders ship with ADR-0020 and ADR-0022. Provider overrides wait for a second dialect; `jsonb` paths for `jsonb` mapping; projections in `[Query]` are built (ADR-0041); joins and aggregates in `[Query]` wait for the same features in criteria.
 
 ## Amendment 1 (2026-12-08, implementation): what slice 1 shipped and what it settled
 

@@ -34,6 +34,8 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
 {
     public IQueryOrigin Origin => origin;
 
+    public ProjectingSession Projecting => new(origin, dialect, binder, reader);
+
     public UntrackedEntities<TEntity> Reader => reader;
 
     public void EnsureRunnable() => CriteriaCommandBuilder.EnsureRunnable(origin);
@@ -117,7 +119,7 @@ internal readonly struct StatelessCriteriaCommands<TEntity>(
     }
 
     public long Count(CriteriaDefinition<TEntity> definition) =>
-        CriteriaCommandBuilder.Count(origin, dialect, binder, reader, definition);
+        CriteriaCommandBuilder.Count(origin, dialect, binder, reader, definition, definition.Count);
 
     public ValueTask<long> CountAsync(
         CriteriaDefinition<TEntity> definition,

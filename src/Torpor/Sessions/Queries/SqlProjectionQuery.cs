@@ -40,7 +40,7 @@ internal sealed class SqlProjectionQuery<TResult> : ISQLQuery<TResult>
     }
 
     public IList<TResult> List() =>
-        QueryRun.Run<IList<TResult>, MaterializedRows<IList<TResult>, ProjectionList<TResult>>>(
+        QueryRun.Run<IList<TResult>, MaterializedRows<IList<TResult>, ProjectionRows<TResult>>>(
             _origin,
             Start(),
             ListRows(),
@@ -55,7 +55,7 @@ internal sealed class SqlProjectionQuery<TResult> : ISQLQuery<TResult>
             ? ValueTask.FromCanceled<IList<TResult>>(cancellationToken)
             : QueryRun.RunAsync<
                 IList<TResult>,
-                MaterializedRows<IList<TResult>, ProjectionList<TResult>>
+                MaterializedRows<IList<TResult>, ProjectionRows<TResult>>
             >(_origin, Take(), ListRows(), StatementKind.Query, cancellationToken);
     }
 
@@ -82,8 +82,8 @@ internal sealed class SqlProjectionQuery<TResult> : ISQLQuery<TResult>
             );
     }
 
-    private MaterializedRows<IList<TResult>, ProjectionList<TResult>> ListRows() =>
-        new(new ProjectionList<TResult>(_rows), CommandBehavior.Default);
+    private MaterializedRows<IList<TResult>, ProjectionRows<TResult>> ListRows() =>
+        new(new ProjectionRows<TResult>(_rows), CommandBehavior.Default);
 
     private MaterializedRows<TResult?, UniqueProjection<TResult>> UniqueRows() =>
         new(new UniqueProjection<TResult>(_rows), CommandBehavior.Default);

@@ -51,6 +51,12 @@ internal sealed class SessionCriteria<TEntity>(
 
     public ICriteria<TEntity> SetReadOnly(bool readOnly) => Bind(definition.SetReadOnly(readOnly));
 
+    public IProjectedCriteria<TRow> SetProjection<TRow>(Projection<TEntity, TRow> projection) =>
+        ProjectedCriteriaFactory.Of(commands.Projecting, definition, projection);
+
+    public IProjectionListCriteria SetProjection(ProjectionList<TEntity> projections) =>
+        ProjectedCriteriaFactory.Of(commands.Projecting, definition, projections);
+
     public IList<TEntity> List()
     {
         commands.EnsureRunnable();

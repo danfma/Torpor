@@ -8,13 +8,13 @@ namespace Torpor.Sessions.Queries;
 /// Decisions 6 and 7): a new instance per row, in order.
 /// </summary>
 /// <typeparam name="TResult">The type each row is read as.</typeparam>
-internal readonly struct ProjectionList<TResult> : IMaterializer<IList<TResult>>
+internal readonly struct ProjectionRows<TResult> : IMaterializer<IList<TResult>>
     where TResult : class
 {
     private readonly RowReader<TResult> _rows;
     private readonly List<TResult> _results;
 
-    public ProjectionList(RowReader<TResult> rows)
+    public ProjectionRows(RowReader<TResult> rows)
     {
         _rows = rows;
         _results = [];

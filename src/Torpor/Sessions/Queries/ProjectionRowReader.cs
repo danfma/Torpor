@@ -36,11 +36,12 @@ internal sealed class ProjectionRowReader<TResult, TProjection> : RowReader<TRes
         _commandText = commandText;
     }
 
-    public override void Validate() => TProjection.Validate(_conversions);
+    public override void Validate() =>
+        TProjection.Validate(_conversions, ProjectionColumnReaders.None);
 
     public override void Begin(DbDataReader reader) =>
         _columns = _columnMaps.For(_commandText, reader);
 
     public override TResult Read(DbDataReader reader) =>
-        TProjection.Read(reader, _columns, _conversions);
+        TProjection.Read(reader, _columns, ProjectionColumnReaders.None, _conversions);
 }

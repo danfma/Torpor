@@ -15,11 +15,12 @@ internal readonly struct NullReadingProjection : IProjection<NumberOnly>
 
     public static ProjectionShape Shape => NumberShape;
 
-    public static void Validate(ValueConversions conversions) { }
+    public static void Validate(ValueConversions conversions, ProjectionColumnReaders readers) { }
 
     public static NumberOnly Read(
         DbDataReader reader,
         ProjectionColumnMap columns,
+        ProjectionColumnReaders readers,
         ValueConversions conversions
     ) => null!;
 }

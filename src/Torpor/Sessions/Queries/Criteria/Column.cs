@@ -17,6 +17,8 @@ public class Column<TEntity, TValue> : Operand<TEntity, TValue>
 {
     private readonly Action<TValue, ParameterSink> _bind;
 
+    private Projection<TEntity, TValue>? _projection;
+
     /// <summary>Initializes generated metadata against the persistence's cached shape.</summary>
     private protected Column(
         EntityShape shape,
@@ -53,6 +55,21 @@ public class Column<TEntity, TValue> : Operand<TEntity, TValue>
     /// the caller decides NULL first (ADR-0041, Decision 2).
     /// </summary>
     internal Func<DbDataReader, int, TValue> Read { get; }
+
+    /// <summary>
+    /// Gets the column as a projection, made on first use and kept, since a generated query takes it
+    /// on every execution. Two threads may each make one; either serves.
+    /// </summary>
+    internal Projection<TEntity, TValue> Projected =>
+        _projection ??= new(
+            Shape,
+            Ordinal,
+            MemberName,
+            Read,
+            allowsNull: false,
+            isDistinct: false,
+            underlying: null
+        );
 
     /// <summary>
     /// Gets the column as a hole of a native query, quoted by the session's dialect and never

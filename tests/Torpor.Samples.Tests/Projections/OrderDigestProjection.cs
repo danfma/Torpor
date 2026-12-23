@@ -27,12 +27,13 @@ internal readonly struct OrderDigestProjection : IProjection<OrderDigest>
 
     public static ProjectionShape Shape => Members;
 
-    public static void Validate(ValueConversions conversions) =>
+    public static void Validate(ValueConversions conversions, ProjectionColumnReaders readers) =>
         conversions.EnsureReadable<OrderId>("Id");
 
     public static OrderDigest Read(
         DbDataReader reader,
         ProjectionColumnMap columns,
+        ProjectionColumnReaders readers,
         ValueConversions conversions
     )
     {

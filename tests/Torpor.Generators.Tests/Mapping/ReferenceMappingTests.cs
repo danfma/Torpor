@@ -157,13 +157,13 @@ public sealed class ReferenceMappingTests
         await Assert
             .That(source)
             .Contains(
-                "FromProvider<global::Shop.Persistence.CustomerIdConverter, global::Shop.CustomerId, global::System.Guid>"
+                "__FromProvider<global::Shop.Persistence.CustomerIdConverter, global::Shop.CustomerId, global::System.Guid>"
             );
 
         await Assert
             .That(source)
             .Contains(
-                "ToProvider<global::Shop.Persistence.CustomerIdConverter, global::Shop.CustomerId, global::System.Guid>"
+                "__ToProvider<global::Shop.Persistence.CustomerIdConverter, global::Shop.CustomerId, global::System.Guid>"
             );
     }
 

@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Text.Json.Serialization.Metadata;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Conversion;

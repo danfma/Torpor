@@ -126,6 +126,49 @@ public sealed class CriteriaColumnsTests
             );
     }
 
+    /// <summary>A keyword names a component field; its column member takes the name without the <c>@</c>.</summary>
+    [Test]
+    public async Task AColumnOfAComponentFieldNamedAfterAKeywordIsNamedWithoutTheAt()
+    {
+        var source = """
+            using Torpor.Mapping;
+            namespace Probe;
+            public readonly record struct Grade(string @class);
+            public sealed class Widget { private int _id; private Grade _grade; }
+            public sealed class WidgetMapping : ClassMapping<Widget>
+            {
+                public WidgetMapping()
+                {
+                    Table("widgets"); Id<int>("_id");
+                    Component<Grade>("_grade", grade => grade.Property(value => value.@class));
+                }
+            }
+            """;
+
+        var driver = GeneratorHarness
+            .Driver()
+            .RunGeneratorsAndUpdateCompilation(
+                GeneratorHarness.CompilationWithDomainSources(source),
+                out var output,
+                out _
+            );
+
+        var text = driver
+            .GetRunResult()
+            .Results.Single()
+            .GeneratedSources.Single(generated =>
+                generated.HintName.EndsWith(".Columns.g.cs", StringComparison.Ordinal)
+            )
+            .SourceText.ToString();
+
+        await Assert
+            .That(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error))
+            .IsEmpty();
+
+        await Assert.That(text).Contains("GradeClass =");
+        await Assert.That(text).Contains(", \"GradeClass\", ");
+    }
+
     [Test]
     public async Task InternalEntityMakesContainerInternal()
     {
@@ -225,11 +268,13 @@ public sealed class CriteriaColumnsTests
         await Assert.That(driver.GetRunResult().Diagnostics.Any(d => d.Id == "TORP0012")).IsTrue();
     }
 
-    /// <summary>The helper the readers call takes no name that a mapped member can have.</summary>
+    /// <summary>A member named after a converter helper, without its underscores, collides with nothing.</summary>
     [Test]
-    public async Task AMemberNamedAfterTheReadHelperStillCompiles()
+    [Arguments("_fromProvider")]
+    [Arguments("_toProvider")]
+    public async Task AMemberNamedAfterAConversionHelperStillCompiles(string field)
     {
-        var source = Source.Replace("_name", "_fromProvider", StringComparison.Ordinal);
+        var source = Source.Replace("_name", field, StringComparison.Ordinal);
 
         GeneratorHarness
             .Driver()
@@ -248,7 +293,6 @@ public sealed class CriteriaColumnsTests
 
     [Test]
     [Arguments("_widgetColumns")]
-    [Arguments("_toProvider")]
     [Arguments("_table")]
     [Arguments("_all")]
     public async Task ReportsContainerMemberCollisionAsTorp0040(string field)
@@ -264,17 +308,19 @@ public sealed class CriteriaColumnsTests
 
     /// <summary>A field mapped by the backing-field name of a property keeps its underscores.</summary>
     [Test]
-    public async Task AMemberWhoseNameIsTheReadHelperIsTorp0040()
+    [Arguments("__FromProvider")]
+    [Arguments("__ToProvider")]
+    public async Task AMemberWhoseNameIsAConversionHelperIsTorp0040(string name)
     {
         var source = Source
             .Replace(
                 "private string? _name;",
-                "public string? __FromProvider { get; set; }",
+                $"public string? {name} {{ get; set; }}",
                 StringComparison.Ordinal
             )
             .Replace(
                 "Field<string?>(\"_name\")",
-                "Field<string?>(\"<__FromProvider>k__BackingField\")",
+                $"Field<string?>(\"<{name}>k__BackingField\")",
                 StringComparison.Ordinal
             );
 
@@ -282,7 +328,6 @@ public sealed class CriteriaColumnsTests
             .Driver()
             .RunGenerators(GeneratorHarness.CompilationWithDomainSources(source));
 
-        await Assert.That(driver.GetRunResult().Diagnostics.Any(d => d.Id == "TORP0040")).IsTrue();
         await Assert.That(driver.GetRunResult().Diagnostics.Any(d => d.Id == "TORP0040")).IsTrue();
     }
 

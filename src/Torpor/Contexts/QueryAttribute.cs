@@ -17,6 +17,10 @@ namespace Torpor.Contexts;
 /// <c>Page</c>, which is the page of the list, are not values.
 /// </para>
 /// <para>
+/// <c>select</c> takes the range variable, a member of it (<c>o.Number</c>), or a <c>new</c> of
+/// members, by position or by initializer (ADR-0041, Decision 6).
+/// </para>
+/// <para>
 /// A query calls the functions of <see cref="QueryFunctions"/>, the calls of C# that stand for them
 /// and those <see cref="SqlFunctionAttribute"/> declares on the context.
 /// </para>

@@ -31,6 +31,15 @@ internal sealed partial class LedgerBook
         [Query("from l in Ledgers where l.Id == id select l")]
         public partial ValueTask<Ledger> Single(Guid id);
 
+        [Query("from l in Ledgers where l.Id == id select l.Id")]
+        public partial ValueTask<Guid> IdOf(Guid id);
+
+        [Query("from l in Ledgers where l.Id == id select l.Name")]
+        public partial ValueTask<string> NameOf(Guid id);
+
+        [Query("from l in Ledgers where l.Id == id select l.Id")]
+        public partial ValueTask<IList<Guid>> IdsOf(Guid id);
+
         [Query("from l in Ledgers where l.Id != id orderby l.Id select l")]
         public partial ValueTask<long> CountOthers(Guid id);
 
