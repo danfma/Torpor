@@ -9,12 +9,12 @@ using Torpor.Sessions;
 namespace Torpor.Benchmarks.Hierarchy;
 
 /// <summary>
-/// The two tables of the hierarchy benchmarks, of the same shape: <see cref="RowCount"/> flat rows,
-/// and as many card as wire rows in the hierarchy's, <see cref="RowCount"/> of each.
+/// The two tables of the hierarchy benchmarks, of the same shape and with the same rows:
+/// <see cref="RowCount"/> card rows and as many wire rows each, inserted alternately.
 /// </summary>
 internal sealed class PaymentStorage : IDisposable
 {
-    /// <summary>How many flat rows, card rows and wire rows the tables hold.</summary>
+    /// <summary>How many card rows and how many wire rows each table holds.</summary>
     public const int RowCount = 100;
 
     /// <summary>The reference of every row a benchmark inserts, so it can be deleted again.</summary>
@@ -43,7 +43,7 @@ internal sealed class PaymentStorage : IDisposable
     /// <summary>Gets the session factory.</summary>
     public SessionFactory Sessions { get; }
 
-    /// <summary>Gets the identifiers of the card rows; the flat rows have the same ones.</summary>
+    /// <summary>Gets the identifiers of the card rows, the same in both tables.</summary>
     public Guid[] CardIds { get; } = IdsOf(1);
 
     /// <summary>Recreates and seeds the tables.</summary>
@@ -81,6 +81,10 @@ internal sealed class PaymentStorage : IDisposable
     /// <summary>A new flat payment with the values of <see cref="NewCard"/>.</summary>
     public static FlatPayment NewFlat(Guid id, string reference) =>
         new(id, reference, 100m, "4242", 3);
+
+    /// <summary>A new flat payment with the values of <see cref="NewWire"/>.</summary>
+    public static FlatPayment NewFlatWire(Guid id, string reference) =>
+        FlatPayment.Wire(id, reference, 100m, "PT50000201231234567890154", "torpor");
 
     /// <summary>Card payments to insert.</summary>
     public static List<Payment> NewCards(int count) =>
@@ -164,6 +168,7 @@ internal sealed class PaymentStorage : IDisposable
             session.Add<Payment>(NewCard(CardIds[index], reference));
             session.Add<Payment>(NewWire(wireIds[index], reference));
             session.Add(NewFlat(CardIds[index], reference));
+            session.Add(NewFlatWire(wireIds[index], reference));
         }
 
         session.Flush();

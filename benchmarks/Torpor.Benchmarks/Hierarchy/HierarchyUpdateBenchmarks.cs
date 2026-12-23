@@ -8,13 +8,14 @@ namespace Torpor.Benchmarks.Hierarchy;
 
 /// <summary>
 /// A stateless <c>UpdateMultiple</c> of <see cref="PaymentStorage.RowCount"/> detached rows with a
-/// new amount. The mixed batch holds as many cards as wires, one column-array statement per subtype.
+/// new amount. The flat batch holds the flat card rows. The mixed batch holds as many cards as wires, one column-array statement per subtype.
 /// The unit of work's update of many rows is <see cref="HierarchyFlushBenchmarks"/>.
 /// </summary>
 /// <remarks>
 /// The writes are not of equal width: the flat entity updates every column of its table but the key,
 /// and a subtype only its own and the root's, so a ratio below one does not say the hierarchy's
 /// dispatch is free.
+/// <para>Nothing vacuums between updates, for the reason <see cref="HierarchyFlushBenchmarks"/> gives.</para>
 /// </remarks>
 public class HierarchyUpdateBenchmarks : HierarchyBenchmarks
 {
@@ -48,14 +49,21 @@ public class HierarchyUpdateBenchmarks : HierarchyBenchmarks
     public Task StatelessMixed() => UpdateAsync(_mixed);
 
     /// <summary>Reads the detached rows, whose versions each update advances.</summary>
-    protected override void PrepareArguments()
+    protected override async Task PrepareArgumentsAsync()
     {
-        using var session = Storage.Sessions.OpenStatelessSession();
+        await using var session = Storage.Sessions.OpenStatelessSession();
 
-        _flat = [.. session.Query<FlatPayment>().List()];
-        _cards = [.. session.Query<CardPayment>().List()];
+        _flat =
+        [
+            .. await session
+                .Query<FlatPayment>()
+                .Where(FlatPaymentColumns.Kind.Eq("card"))
+                .ListAsync(),
+        ];
 
-        var wires = session.Query<WirePayment>().List();
+        _cards = [.. await session.Query<CardPayment>().ListAsync()];
+
+        var wires = await session.Query<WirePayment>().ListAsync();
 
         _mixed =
         [
@@ -69,12 +77,12 @@ public class HierarchyUpdateBenchmarks : HierarchyBenchmarks
         PaymentStorage.EnsureCount(_mixed.Count, PaymentStorage.RowCount);
 
         // An update that stored nothing would still be measured, so one is read back.
-        UpdateAsync(_mixed).GetAwaiter().GetResult();
+        await UpdateAsync(_mixed);
 
         var amount = _mixed[0].Amount;
 
         PaymentStorage.Ensure(
-            session.Get<Payment, Guid>(_mixed[0].Id)?.Amount == amount,
+            (await session.GetAsync<Payment, Guid>(_mixed[0].Id))?.Amount == amount,
             "the update of a mixed batch to be stored"
         );
     }

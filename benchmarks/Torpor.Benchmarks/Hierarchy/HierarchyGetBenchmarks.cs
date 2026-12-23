@@ -5,6 +5,14 @@ using BenchmarkDotNet.Attributes;
 namespace Torpor.Benchmarks.Hierarchy;
 
 /// <summary>One row by identifier: a flat entity, then the hierarchy by its root and by its subtype.</summary>
+/// <remarks>
+/// All three read the same card row from a table of the same size. Only the subtype's statement
+/// adds the discriminator predicate, on the one row the primary key found.
+/// <para>
+/// Read the allocations from a warm run. A Dry run measures the first call, and an asynchronous call
+/// allocates a few hundred bytes more or less with how often it waits for the socket.
+/// </para>
+/// </remarks>
 public class HierarchyGetBenchmarks : HierarchyBenchmarks
 {
     private int _operation;
@@ -64,14 +72,20 @@ public class HierarchyGetBenchmarks : HierarchyBenchmarks
     }
 
     /// <summary>Checks that the identifiers find a row, since a miss would be measured as fast.</summary>
-    protected override void PrepareArguments()
+    protected override async Task PrepareArgumentsAsync()
     {
-        using var session = Storage.Sessions.OpenSession();
+        await using var session = Storage.Sessions.OpenSession();
 
         var id = Storage.CardIds[0];
 
-        PaymentStorage.Ensure(session.Get<FlatPayment, Guid>(id) is not null, "the flat row");
-        PaymentStorage.Ensure(session.Get<CardPayment, Guid>(id) is not null, "the card row");
+        PaymentStorage.Ensure(
+            await session.GetAsync<FlatPayment, Guid>(id) is not null,
+            "the flat row"
+        );
+        PaymentStorage.Ensure(
+            await session.GetAsync<CardPayment, Guid>(id) is not null,
+            "the card row"
+        );
     }
 
     private Guid NextId() => Storage.CardIds[++_operation % PaymentStorage.RowCount];

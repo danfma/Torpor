@@ -9,8 +9,15 @@ namespace Torpor.Benchmarks.Hierarchy;
 /// <summary>
 /// A flush of <see cref="PaymentStorage.RowCount"/> tracked entities: with nothing changed, and with
 /// the amount of every one changed (the unit of work's update of many rows). The mixed flush holds
-/// as many cards as wires. A session stays open for the whole run.
+/// as many cards as wires. The flat session holds the flat card rows. A session stays open for the
+/// whole run.
 /// </summary>
+/// <remarks>
+/// Nothing vacuums between the dirty flushes. They change no indexed column, so PostgreSQL updates
+/// the rows as heap-only tuples and prunes the old versions as it goes: after about 190,000 updated
+/// rows, 99.9% of them heap-only, a table had grown from 24 kB to 48 kB, and no autovacuum had run.
+/// Each benchmark runs in its own process over recreated tables, so none inherits it.
+/// </remarks>
 public class HierarchyFlushBenchmarks : HierarchyBenchmarks
 {
     private const string Clean = nameof(Clean);
@@ -79,23 +86,25 @@ public class HierarchyFlushBenchmarks : HierarchyBenchmarks
     }
 
     /// <summary>Loads each session's entities.</summary>
-    protected override void PrepareArguments()
+    protected override async Task PrepareArgumentsAsync()
     {
         _flatSession = Storage.Sessions.OpenSession();
-        _flat = _flatSession.Query<FlatPayment>().List();
+
+        _flat = await _flatSession
+            .Query<FlatPayment>()
+            .Where(FlatPaymentColumns.Kind.Eq("card"))
+            .ListAsync();
+
         _cardSession = Storage.Sessions.OpenSession();
-        _cards = _cardSession.Query<CardPayment>().List();
+        _cards = await _cardSession.Query<CardPayment>().ListAsync();
         _mixedSession = Storage.Sessions.OpenSession();
 
         // Both kinds: the first cards and the first wires by reference.
-        _mixed =
-        [
-            .. _mixedSession
-                .Query<Payment>()
-                .OrderBy(PaymentColumns.Reference.Asc())
-                .Take(PaymentStorage.RowCount)
-                .List(),
-        ];
+        _mixed = await _mixedSession
+            .Query<Payment>()
+            .OrderBy(PaymentColumns.Reference.Asc())
+            .Take(PaymentStorage.RowCount)
+            .ListAsync();
 
         PaymentStorage.Ensure(
             !_flatSession.IsDirty() && !_cardSession.IsDirty() && !_mixedSession.IsDirty(),

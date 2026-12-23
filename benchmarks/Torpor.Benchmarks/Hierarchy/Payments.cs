@@ -94,7 +94,8 @@ public sealed class WirePayment : Payment
 
 /// <summary>
 /// The control: one flat class over a table as wide as the hierarchy's, the kind and the columns of
-/// both subtypes included.
+/// both subtypes included. Its table holds the same rows as the hierarchy's, so it has a row of
+/// each kind.
 /// </summary>
 public sealed class FlatPayment
 {
@@ -120,12 +121,32 @@ public sealed class FlatPayment
         _version = 1;
     }
 
+    private FlatPayment(Guid id, string reference, decimal amount, string iban, string bank)
+    {
+        _id = id;
+        _kind = "wire";
+        _reference = reference;
+        _amount = amount;
+        _iban = iban;
+        _bank = bank;
+        _version = 1;
+    }
+
     // Used only by hydration.
     private FlatPayment()
     {
         _kind = "";
         _reference = "";
     }
+
+    /// <summary>A new wire row, with the columns <see cref="WirePayment"/> writes.</summary>
+    public static FlatPayment Wire(
+        Guid id,
+        string reference,
+        decimal amount,
+        string iban,
+        string bank
+    ) => new(id, reference, amount, iban, bank);
 
     /// <summary>Gets the identifier.</summary>
     public Guid Id => _id;
