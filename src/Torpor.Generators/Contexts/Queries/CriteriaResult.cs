@@ -1,19 +1,21 @@
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Contexts.Queries.Translation;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Contexts.Queries;
 
 /// <summary>
 /// What composes a query over criteria: the criterion of each <c>Where</c>, the key of each
-/// <c>OrderBy</c>, the association parameters to fetch, the collections refused as absent before
-/// any of it is built and the <c>Page</c> parameter, if there is one.
+/// <c>OrderBy</c>, the association parameters to fetch, the collections <c>Contains</c> takes,
+/// which are checked and read before any of it is built, and the <c>Page</c> parameter, if there is
+/// one.
 /// </summary>
 internal sealed record CriteriaClauses(
     IEnumerable<string> Filters,
     IEnumerable<string> Orderings,
     IEnumerable<string> Fetches,
-    IReadOnlyList<QueryParameter> Guarded,
+    IReadOnlyList<QueryParameter> Contained,
     string? Page
 );
 
@@ -51,7 +53,7 @@ internal static class CriteriaResult
         var header = $"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature}";
         var result = BodyOf(shape, criteria, token, name).ToList();
 
-        if (clauses.Guarded.Count == 0)
+        if (clauses.Contained.Count == 0)
         {
             code.Line(header + " =>");
             code.Lines(result.Select(line => "    " + line));
@@ -61,9 +63,10 @@ internal static class CriteriaResult
 
         code.Open(header);
 
-        foreach (var parameter in clauses.Guarded)
+        foreach (var collection in clauses.Contained)
         {
-            Guard(code, parameter);
+            Guard(code, collection);
+            Read(code, collection);
         }
 
         code.Line();
@@ -72,8 +75,18 @@ internal static class CriteriaResult
         code.Close();
     }
 
+    /// <summary>
+    /// A null array is an empty span to <c>In</c>, and so is a default <c>ImmutableArray</c>, so
+    /// <c>!Contains</c> of one would read every row; a null collection would throw without naming
+    /// the parameter. A struct of any other type is never null, and testing it would box it.
+    /// </summary>
     private static void Guard(CodeWriter code, QueryParameter parameter)
     {
+        if (parameter.Element is { Collection: CollectionKind.Value })
+        {
+            return;
+        }
+
         var name = "@" + parameter.Name;
 
         if (parameter.Element is { Collection: CollectionKind.ImmutableArray })
@@ -86,6 +99,27 @@ internal static class CriteriaResult
         }
 
         code.Line($"{GeneratedSyntax.ArgumentNullException}.ThrowIfNull({name}, nameof({name}));");
+    }
+
+    /// <summary>
+    /// Reads a collection that is no array once, since it may give its elements only once and
+    /// several tests may take it. A reference type is read through the interface it declares its
+    /// elements by, as a spread takes the type's own <c>GetEnumerator</c>; a struct is spread,
+    /// which does not box it.
+    /// </summary>
+    private static void Read(CodeWriter code, QueryParameter parameter)
+    {
+        if (parameter.Element is not { Collection: not CollectionKind.Array } element)
+        {
+            return;
+        }
+
+        var values =
+            element.Collection == CollectionKind.Reference
+                ? $"global::System.Linq.Enumerable.ToArray<{element.Type}>(@{parameter.Name})"
+                : $"[.. @{parameter.Name}]";
+
+        code.Line($"{element.Type}[] {CriteriaCalls.LocalOf(parameter)} = {values};");
     }
 
     private static IEnumerable<string> BodyOf(

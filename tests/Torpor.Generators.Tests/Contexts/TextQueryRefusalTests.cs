@@ -54,6 +54,11 @@ public sealed class TextQueryRefusalTests
         "a typed range variable is not supported yet; write 'from o in Orders'"
     )]
     [Arguments(
+        "from o in Orders where o.Priority == p == true select o",
+        "==",
+        "'==' is not supported yet; a comparison is no operand of another; join conditions with '&&', '||' or '!'"
+    )]
+    [Arguments(
         "from o in Orders where o.Notes.Trim() == null select o",
         "Trim",
         "'o.Notes.Trim()' is not supported yet; a call that reads the row is not translated; write the test in [Sql]"

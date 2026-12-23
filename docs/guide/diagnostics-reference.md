@@ -1688,11 +1688,11 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 **Fix.** Set `Property = "..."` or `Repository = "..."` on the `[Aggregate]` to a name the context can declare.
 
-### TORP0097: The partial method is not read as a signature query
+### TORP0097: The partial method is not written as a repository query
 
 Info, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `'{0}' carries [{1}], so Torpor does not read it as a signature query; another generator must implement it, or the attribute must be removed`
+> `'{0}' carries [{1}], so Torpor does not write it as a repository query; another generator must implement it, or the attribute must be removed`
 
 **Cause.** A partial method in a repository carries an attribute that is not Torpor's (for example `[GeneratedRegex]`), so Torpor leaves it to another generator. Information only.
 

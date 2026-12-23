@@ -17,19 +17,14 @@ internal sealed class CriteriaCalls(ContextEntity entity)
     public static string IsNull(string subject, bool negated) =>
         $"{subject}.{(negated ? "IsNotNull" : "IsNull")}()";
 
-    /// <summary>
-    /// An array is passed as it is. A collection of a reference type is read through the interface
-    /// it declares its elements by, since a spread takes the type's own <c>GetEnumerator</c>; a
-    /// struct is spread, which does not box it.
-    /// </summary>
+    /// <summary>An array is passed as it is, and any other collection as the array it was read into.</summary>
     public string In(ContextColumn column, QueryParameter values) =>
-        values.Element switch
-        {
-            { Collection: CollectionKind.Array } => $"{Column(column)}.In(@{values.Name})",
-            { Collection: CollectionKind.Reference } =>
-                $"{Column(column)}.In(global::System.Linq.Enumerable.ToArray<{column.ComparedType}>(@{values.Name}))",
-            _ => $"{Column(column)}.In([.. @{values.Name}])",
-        };
+        values.Element is { Collection: CollectionKind.Array }
+            ? $"{Column(column)}.In(@{values.Name})"
+            : $"{Column(column)}.In({LocalOf(values)})";
+
+    /// <summary>The local that holds the elements of a collection that is no array.</summary>
+    public static string LocalOf(QueryParameter values) => "__" + values.Name;
 
     public static string Junction(bool isOr, IReadOnlyList<string> terms) =>
         $"{Restrictions}.{(isOr ? "Or" : "And")}({string.Join(", ", terms)})";

@@ -97,7 +97,7 @@ TORP0093 | Torpor.Context | Error | The query names no known SQL function
 TORP0094 | Torpor.Context | Error | A function of the query takes other arguments
 TORP0095 | Torpor.Context | Error | A [SqlFunction] declaration cannot be used
 TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used
-TORP0097 | Torpor.Context | Info | The partial method is not read as a signature query
+TORP0097 | Torpor.Context | Info | The partial method is not written as a repository query
 TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes
 TORP0099 | Torpor.Context | Error | The repository part cannot be generated
 TORP0100 | Torpor.Context | Error | The member cannot replace a public instance generated member

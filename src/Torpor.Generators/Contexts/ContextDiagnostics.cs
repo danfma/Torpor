@@ -243,8 +243,8 @@ internal static class ContextDiagnostics
 
     public static readonly DiagnosticDescriptor MethodSetAside = new(
         "TORP0097",
-        "The partial method is not read as a signature query",
-        "'{0}' carries [{1}], so Torpor does not read it as a signature query; another generator must implement it, or the attribute must be removed",
+        "The partial method is not written as a repository query",
+        "'{0}' carries [{1}], so Torpor does not write it as a repository query; another generator must implement it, or the attribute must be removed",
         Category,
         DiagnosticSeverity.Info,
         isEnabledByDefault: true

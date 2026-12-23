@@ -91,7 +91,7 @@ internal sealed class QueryBinder(
                 filters,
                 orderings,
                 FetchRules.Of(method),
-                binding.Guarded,
+                binding.Contained,
                 PageRules.Of(method)
             )
         );

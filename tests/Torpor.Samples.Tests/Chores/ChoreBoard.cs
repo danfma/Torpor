@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Threading.Tasks;
 using Torpor.Contexts;
 
@@ -53,6 +54,14 @@ internal sealed partial class ChoreBoard
 
         [Query("from c in Chores where codes.Contains(c.Code) select c")]
         public partial ValueTask<IList<Chore>> AmongList(IReadOnlyList<ChoreCode> codes);
+
+        [Query(
+            "from c in Chores where !codes.Contains(c.Code) && !codes.Contains(c.Code) select c"
+        )]
+        public partial ValueTask<IList<Chore>> OutsideTwice(IEnumerable<ChoreCode> codes);
+
+        [Query("from c in Chores where !codes.Contains(c.Code) select c")]
+        public partial ValueTask<IList<Chore>> OutsideImmutable(ImmutableArray<ChoreCode> codes);
 
         [Query("from c in Chores where c.Priority > low where c.Priority < high select c")]
         public partial ValueTask<IList<Chore>> Between(int low, int high);

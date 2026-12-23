@@ -196,6 +196,13 @@ internal static class UnsupportedConstructs
             or SyntaxKind.ModuloExpression =>
                 "compute the value before the call and pass it as a parameter",
             SyntaxKind.CoalesceExpression => "test for null with '||' instead",
+            SyntaxKind.EqualsExpression
+            or SyntaxKind.NotEqualsExpression
+            or SyntaxKind.LessThanExpression
+            or SyntaxKind.LessThanOrEqualExpression
+            or SyntaxKind.GreaterThanExpression
+            or SyntaxKind.GreaterThanOrEqualExpression =>
+                "a comparison is no operand of another; join conditions with '&&', '||' or '!'",
             _ => null,
         };
 }

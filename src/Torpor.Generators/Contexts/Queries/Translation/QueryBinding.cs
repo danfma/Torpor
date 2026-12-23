@@ -14,14 +14,14 @@ internal sealed class QueryBinding(SourceTextMap map)
     private readonly List<PipelineDiagnostic> _refusals = [];
     private readonly List<PipelineDiagnostic> _warnings = [];
     private readonly HashSet<string> _used = [];
-    private readonly List<QueryParameter> _guarded = [];
+    private readonly List<QueryParameter> _contained = [];
 
     public IReadOnlyList<PipelineDiagnostic> Refusals => _refusals;
 
     public IReadOnlyList<PipelineDiagnostic> Warnings => _warnings;
 
-    /// <summary>The arrays and collections the generated method refuses as absent before it builds the query.</summary>
-    public IReadOnlyList<QueryParameter> Guarded => _guarded;
+    /// <summary>The arrays and collections <c>Contains</c> takes, each once.</summary>
+    public IReadOnlyList<QueryParameter> Contained => _contained;
 
     public bool IsStopped { get; private set; }
 
@@ -29,16 +29,11 @@ internal sealed class QueryBinding(SourceTextMap map)
 
     public void Use(QueryParameter parameter) => _used.Add(parameter.Name);
 
-    /// <summary>
-    /// A null array is an empty span to <c>In</c>, so <c>!Contains</c> of one reads every row; a
-    /// default <c>ImmutableArray</c> is one too, and a null collection would throw without naming
-    /// the parameter.
-    /// </summary>
-    public void Guard(QueryParameter collection)
+    public void TakenByContains(QueryParameter collection)
     {
-        if (!_guarded.Contains(collection))
+        if (!_contained.Contains(collection))
         {
-            _guarded.Add(collection);
+            _contained.Add(collection);
         }
     }
 
