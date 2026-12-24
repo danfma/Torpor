@@ -1046,8 +1046,16 @@ Where the built code differs from, or completes, the text above:
        positions returned name the owner of the first missing link in write order, as a command per
        link does. A position returned twice is the error a row count above 1 was. A flush with such
        a delete runs in a transaction, also when it is its only write, so no part of it is committed.
-       When links are missing from more than one join table, the owner named is one of the table
-       whose command ran first.
+       One case differs from a command per link: see the behaviour note below.
+     - **Behaviour note: the owner named when two join tables are stale.** A command takes the
+       place of its first link, so it runs before later writes of other join tables. When links are
+       already gone in more than one join table in one flush,
+       `StaleObjectStateException` can name the owner from the table whose command ran first, not
+       the first in write order. The owner named always has a link that is really gone, the flush
+       still fails and nothing of it is kept; with one stale table the owner is the first in write
+       order. Below the thresholds nothing differs. Keeping today's order would mean grouping a
+       table only when no other join table deletes between its links, which loses grouping whenever
+       several owners each change two collections.
      - **Order.** The command takes the place of its first link among the writes of its kind.
      - **Which tables.** Every pair column must be described, with a provider type on an allow list
        (`long`, `int`, `short`, `Guid`, `string`, `decimal`, `bool`, `DateOnly`); a native enum is
@@ -1059,7 +1067,11 @@ Where the built code differs from, or completes, the text above:
        which Npgsql refuses while it prepares the parameters; a second such command with a type no
        driver writes checks that the driver still looks at the parameters in that order. Nothing
        reaches the database. The answer is kept per data source, or per connection when the
-       application supplied it. No public member was added.
+       application supplied it, since its data source is not known. Asking costs two refused
+       commands, about 0.25 ms, and an application may supply a new connection for each unit of
+       work, so a supplied connection not yet asked is asked only from 50 links
+       (`JoinArrayThresholds.WorthAsking`); below that it keeps a command per link. No public
+       member was added.
      - **Dialect.** `PostgreSqlDialect` implements the internal `IJoinArrayDialect`; no public AST
        node was added.
      - **Buffers.** The key arrays and the delete's tally are rented. The command and the positions

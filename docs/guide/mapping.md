@@ -428,7 +428,8 @@ the links that changed, one statement per link. On PostgreSQL, many links of one
 owner or of several, go as one statement over arrays: from 7 removed, and from 10 added. It needs
 `EnableArrays()` on the data source ([getting started](getting-started.md#the-data-source)) and key
 columns of type `long`, `int`, `short`, `Guid`, `string`, `decimal`, `bool` or `DateOnly` in the
-database, native enums included; otherwise each link keeps its own statement. In both forms:
+database, native enums included; otherwise each link keeps its own statement. A connection your
+application supplies is first used this way by a flush with 50 such links or more. In both forms:
 
 - an add to a list that was never loaded inserts its link without loading it, so adding a link the
   table already holds fails on the table's unique key; load the list first if it may be there;
