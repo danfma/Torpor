@@ -56,11 +56,11 @@ public sealed class ManyToManyGeneratorTests
 
         await Assert.That(course).Contains("ManyToManyEdge.Owning(typeof(");
         await Assert.That(course).Contains("KeyColumns.Of(\"course_id\"), ");
-        await Assert.That(course).Contains("ManyToManyAttachment.EnsureAdoptable(");
-        await Assert.That(course).Contains("ManyToManyAttachment.Attach(ref ");
-        await Assert.That(course).Contains("owning: true);");
+        await Assert.That(course).Contains("CollectionAttachment.EnsureAdoptable(");
+        await Assert.That(course).Contains("CollectionAttachment.Attach(ref ");
+        await Assert.That(course).Contains("cascade.VisitManyToMany<global::Sample.Tag>(0, ref ");
         await Assert.That(tag).Contains("ManyToManyEdge.Inverse(typeof(");
-        await Assert.That(tag).Contains("owning: false);");
+        await Assert.That(tag).Contains("cascade.VisitManyToMany<global::Sample.Course>(0, ref ");
 
         // The inverse side takes the table with the key columns swapped.
         await Assert
@@ -99,10 +99,10 @@ public sealed class ManyToManyGeneratorTests
             .That(course)
             .Contains("var join1 = loaders.ManyToMany<global::Sample.Tag>(1);");
 
-        await Assert.That(course).Contains("entity, join0, \"_tags\", origin);");
-        await Assert.That(course).Contains("entity, join1, \"_more\", origin);");
-        await Assert.That(course).Contains("in cascade, entity, 0, \"_tags\", owning: true);");
-        await Assert.That(course).Contains("in cascade, entity, 1, \"_more\", owning: true);");
+        await Assert.That(course).Contains("entity, join0, origin);");
+        await Assert.That(course).Contains("entity, join1, origin);");
+        await Assert.That(course).Contains("cascade.VisitManyToMany<global::Sample.Tag>(0, ref ");
+        await Assert.That(course).Contains("cascade.VisitManyToMany<global::Sample.Tag>(1, ref ");
     }
 
     [Test]
@@ -326,6 +326,73 @@ public sealed class ManyToManyGeneratorTests
         var (run, _) = Run(Mappings("ManyToMany<Tag>(\"_tags\").Inverse(\"_courses\");", Courses));
 
         await Assert.That(Ids(run).Distinct()).IsEquivalentTo(["TORP0177"], CollectionOrdering.Any);
+    }
+
+    [Test]
+    public async Task RunWithAnInverseOnTheRootOfASubclassTargetReportsTORP0177()
+    {
+        var domain = """
+            using System.Collections.Generic;
+
+            namespace Sample;
+
+            public class Payment
+            {
+                private long _id;
+                private IList<Invoice> _invoices;
+            }
+
+            public sealed class CardPayment : Payment { }
+
+            public sealed class Invoice
+            {
+                private long _id;
+                private IList<CardPayment> _cards;
+            }
+            """;
+
+        var mappings = """
+            using Torpor.Mapping;
+
+            namespace Sample;
+
+            internal sealed class PaymentMapping : ClassMapping<Payment>
+            {
+                public PaymentMapping()
+                {
+                    Table("payments");
+                    Id<long>("_id").Column("id");
+                    Discriminator<int>("kind");
+                    DiscriminatorValue(1);
+                    ManyToMany<Invoice>("_invoices").Inverse("_cards");
+                }
+            }
+
+            internal sealed class CardPaymentMapping : SubclassMapping<CardPayment>
+            {
+                public CardPaymentMapping()
+                {
+                    DiscriminatorValue(2);
+                }
+            }
+
+            internal sealed class InvoiceMapping : ClassMapping<Invoice>
+            {
+                public InvoiceMapping()
+                {
+                    Table("invoices");
+                    Id<long>("_id").Column("id");
+                    ManyToMany<CardPayment>("_cards")
+                        .Table("invoice_cards")
+                        .Key("invoice_id")
+                        .ManyToMany("payment_id");
+                }
+            }
+            """;
+
+        var (run, _) = RunRaw(domain, mappings);
+
+        await Assert.That(Ids(run)).Contains("TORP0177");
     }
 
     [Test]

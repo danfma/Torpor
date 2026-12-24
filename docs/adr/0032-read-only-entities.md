@@ -7,6 +7,7 @@
   reference tests at `0eb28fd` (see *Evidence*). Where the implementation departs from the text, an
   *Implementation note* says so.
 - **Date:** 2026-12-11
+- **Amended by** [ADR-0035, Decision 2](0035-many-to-many-collections.md#decision-2-runtime-collection-joinkeystatettargetid-and-queue-lifecycle) (2026-12-23): a promotion is refused while an owning many-to-many holds a list Torpor wrapped whose join rows the session does not know (confirmed by the owner on 2026-12-23).
 - **Issue:** [#88](https://github.com/danfma/torpor/issues/88) (milestone "MVP 2 — Session
   usability").
 - **Depends on:** [#87](https://github.com/danfma/torpor/issues/87) (`Evict`, `Clear`, `Contains`,
@@ -456,6 +457,10 @@ The cost is one integer read on an identity-map hit of a type that has read-only
   unmodified, and its members become its snapshot, so that change is not written, as for the
   owner's own members. A change made after the promotion is compared with that membership. The
   flush's refusal of a changed collection of a read-only owner says so.
+- *Amended by [ADR-0035, Decision 2](0035-many-to-many-collections.md#decision-2-runtime-collection-joinkeystatettargetid-and-queue-lifecycle):*
+  a promotion is refused, before it changes anything, while an owning many-to-many holds a list
+  Torpor wrapped whose join rows the session does not know. A plain list put in such a field is not
+  refused, and the next flush writes it as a replacement.
 - `SetReadOnly(entity, true)` on a new entity is allowed: the flush inserts it, and it is read-only
   afterwards.
 - A member added to a collection while its owner was read-only, that no row holds, is not cascaded

@@ -29,8 +29,6 @@ public partial class AssociationLoaders
 
         internal override ElementCollectionWriteSource? ElementWrites => _elementWrites;
 
-        internal override ICollectionOwnerKey? ElementOwnerKey => _support?.OwnerKey;
-
         internal override void AttachElementWrites(ElementCollectionWriteSource source) =>
             _elementWrites = source;
 

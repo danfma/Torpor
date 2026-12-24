@@ -12,44 +12,42 @@ using Torpor.Tests.Sql.Providers;
 namespace Torpor.Tests.Sessions;
 
 /// <summary>
-/// A hand-built many-to-many that meets a table-per-hierarchy is refused, as the generator refuses it
-/// (ADR-0035, limits of Slice 1).
+/// A hand-built many-to-many that meets a table-per-hierarchy resolves through the hierarchy's root
+/// (ADR-0035, Slice 3).
 /// </summary>
 public sealed partial class CollectionEdgesTests
 {
-    private const string HierarchyRefusal = "not supported yet with table-per-hierarchy";
-
     [Test]
-    public async Task AManyToManyDeclaredOnAHierarchyRootFails()
+    public async Task AManyToManyDeclaredOnAHierarchyRootCompiles()
     {
         Graph<Vehicle>.Columns = ["id", "kind"];
         Graph<Vehicle>.DiscriminatorOrdinal = 1;
 
         Graph<Vehicle>.Associations = Joined(
-            Owns<Vehicle, Depot>("vehicle_depots", "vehicle_id", "depot_id")
+            Owns<Vehicle, Garage>("vehicle_depots", "vehicle_id", "depot_id")
         );
 
-        await Refused(() => Compile<Vehicle, Depot>(), HierarchyRefusal);
+        await Assert.That(() => Compile<Vehicle, Garage>()).ThrowsNothing();
     }
 
     [Test]
-    public async Task AManyToManyToAHierarchyRootFails()
+    public async Task AManyToManyToAHierarchyRootCompiles()
     {
         Graph<Invoice>.Associations = Joined(
             Owns<Invoice, Payment>("invoice_payments", "invoice_id", "payment_id")
         );
 
-        await Refused(() => CompileWithPayments<Invoice>(), HierarchyRefusal);
+        await Assert.That(() => CompileWithPayments<Invoice>()).ThrowsNothing();
     }
 
     [Test]
-    public async Task AManyToManyToARegisteredSubclassFails()
+    public async Task AManyToManyToARegisteredSubclassCompiles()
     {
         Graph<Receipt>.Associations = Joined(
             Owns<Receipt, CardPayment>("receipt_cards", "receipt_id", "payment_id")
         );
 
-        await Refused(() => CompileWithPayments<Receipt>(), HierarchyRefusal);
+        await Assert.That(() => CompileWithPayments<Receipt>()).ThrowsNothing();
     }
 
     // A subtype's associations are its root's to declare (ADR-0034, §4.2), except a many-to-many.
@@ -83,6 +81,8 @@ public sealed partial class CollectionEdgesTests
     }
 
     private sealed class Vehicle;
+
+    private sealed class Garage;
 
     private sealed class Invoice;
 

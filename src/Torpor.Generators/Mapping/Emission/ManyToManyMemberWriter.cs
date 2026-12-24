@@ -5,8 +5,8 @@ using static Torpor.Generators.Mapping.GeneratedCodeNames;
 namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>
-/// A <c>ManyToMany</c> member (ADR-0035): its edge, its loader, and the calls that keep its field
-/// from being changed until Torpor writes join tables.
+/// A <c>ManyToMany</c> member (ADR-0035): its edge, its loader, and the calls that attach its
+/// field and hand it to the cascade pass.
 /// </summary>
 internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap owner)
     : ICollectionWriter
@@ -14,8 +14,6 @@ internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap
     private string Target => collection.TargetType;
 
     private string Accessor => $"{AccessorsClass}.{collection.Name}";
-
-    private string Named => $"entity, {GeneratedSyntax.Literal(collection.FieldName)}";
 
     public int Index => collection.Index;
 
@@ -68,20 +66,16 @@ internal sealed class ManyToManyMemberWriter(ManyToManyMap collection, EntityMap
 
     public void WriteAdoptionCheck(CodeWriter code) =>
         code.Line(
-            $"{TorporRuntime.ManyToManyAttachment}.EnsureAdoptable({Accessor}(entity), {Named}, origin);"
+            $"{TorporRuntime.CollectionAttachment}.EnsureAdoptable({Accessor}(entity), entity, {LoaderName}, origin);"
         );
 
     public void WriteLoaderAttachment(CodeWriter code) =>
         code.Line(
-            $"{TorporRuntime.ManyToManyAttachment}.Attach(ref {Accessor}(entity), entity, {LoaderName}, "
-                + $"{GeneratedSyntax.Literal(collection.FieldName)}, origin);"
+            $"{TorporRuntime.CollectionAttachment}.Attach(ref {Accessor}(entity), entity, {LoaderName}, origin);"
         );
 
     public void WriteCascade(CodeWriter code) =>
-        code.Line(
-            $"{TorporRuntime.ManyToManyAttachment}.EnsureUnchanged({Accessor}(entity), in cascade, entity, {Index}, "
-                + $"{GeneratedSyntax.Literal(collection.FieldName)}, owning: {(collection.IsInverse ? "false" : "true")});"
-        );
+        code.Line($"cascade.VisitManyToMany<{Target}>({Index}, ref {Accessor}(entity));");
 
     public void WriteVerification(CodeWriter code)
     {

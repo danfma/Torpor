@@ -9,18 +9,6 @@ internal interface ICollectionVisitor
     /// <summary>Stops the walk when no further owners or trackers are needed.</summary>
     bool IsComplete => false;
 
-    /// <summary>
-    /// Whether the visit decides what gets written, as the flush and its dry run do. No default:
-    /// a guard on a field relies on every visitor answering.
-    /// </summary>
-    bool DecidesWrites { get; }
-
-    /// <summary>
-    /// Whether the visit evicts the entity, so its many-to-many fields detach the session's bags.
-    /// No default, for the same reason as <see cref="DecidesWrites"/>.
-    /// </summary>
-    bool Detaches { get; }
-
     void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
         int index,
@@ -30,6 +18,9 @@ internal interface ICollectionVisitor
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>;
+
+    void VisitManyToMany<TTarget>(in CollectionCascade visit, int index, ref IList<TTarget> field)
+        where TTarget : class;
 
     void VisitElement<TElement, TOwnerId>(
         in CollectionCascade visit,

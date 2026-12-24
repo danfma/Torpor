@@ -94,6 +94,11 @@ internal sealed class HierarchyRoots
             VerifyDeclaringType(model, edge.Field.EntityType);
         }
 
+        foreach (var edge in model.Associations.ManyToMany)
+        {
+            VerifyDeclaringType(model, edge.Field.EntityType);
+        }
+
         foreach (var edge in model.Associations.ElementCollections)
         {
             VerifyDeclaringType(model, edge.OwnerType);

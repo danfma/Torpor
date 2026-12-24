@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Sessions.Joins;
 using Torpor.Sessions.Writes;
 
 namespace Torpor.Sessions.Tracking;
@@ -37,6 +38,9 @@ internal sealed class FlushOrder
         WriteKind.VersionOnly,
         WriteKind.Insert,
         WriteKind.Update,
+        WriteKind.JoinDeleteByOwner,
+        WriteKind.JoinDelete,
+        WriteKind.JoinInsert,
         WriteKind.ElementDelete,
         WriteKind.ElementInsert,
         WriteKind.Delete,
@@ -69,14 +73,21 @@ internal sealed class FlushOrder
     public int OwnedChildCount => _ownedChildren?.Count ?? 0;
 
     /// <summary>
-    /// Gets the number of trackers to visit to settle the rows of collection tables (ADR-0036): the
+    /// Gets the number of trackers to visit to settle the rows of element tables (ADR-0036): the
     /// <see cref="CollectionOwnerCount"/> when a tracked type can write such rows, and none
-    /// otherwise, so a session that cannot write them pays nothing for them.
+    /// otherwise, so a session that cannot write them pays nothing for them. Join rows are not
+    /// settled by the trackers: <see cref="Joins"/> holds them.
     /// </summary>
     public int ElementWriteOwnerCount => _writesElementRows ? CollectionOwnerCount : 0;
 
     /// <summary>Gets whether any tracker has a database-generated version (ADR-0016), so a flush reads the versions its writes return.</summary>
     public bool HasGeneratedVersions { get; private set; }
+
+    /// <summary>
+    /// Gets the session's join writes (ADR-0035): flat lists written between the entity writes,
+    /// <see langword="null"/> until a flush changes an owning many-to-many collection or deletes its owner.
+    /// </summary>
+    public JoinWriteSource? Joins { get; private set; }
 
     /// <summary>
     /// Gets the step a flush starts at when the cascade pass found no guard due, which skips the
@@ -143,19 +154,26 @@ internal sealed class FlushOrder
     /// <returns>The enumerator.</returns>
     public List<EntityTracker>.Enumerator GetEnumerator() => _trackers.GetEnumerator();
 
+    /// <summary>Gets the session's join writes, creating them the first time.</summary>
+    /// <returns>The join writes.</returns>
+    public JoinWriteSource EnsureJoins() => Joins ??= new JoinWriteSource();
+
     /// <summary>
     /// Gets the write kind at a step of the whole order. A flush walks <see cref="WalkOf"/>, which can
     /// leave some out; <see cref="KindCount"/> and this give them all.
     /// </summary>
     /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
-    /// <returns>The write kind: owner guards first (ADR-0024), then inserts, updates, the element rows (ADR-0036) and deletes.</returns>
+    /// <returns>
+    /// The write kind: owner guards first (ADR-0024), then inserts, updates, the writes of join rows
+    /// (ADR-0035) and element rows (ADR-0036), and deletes.
+    /// </returns>
     public static WriteKind KindAt(int step) => Kinds[step];
 
     /// <summary>
     /// Gets the kinds of a set in <see cref="KindAt"/> order, from an array built once and never
     /// changed. A walk asks with the set it started with, so its steps do not shift when a tracker
-    /// is placed while it runs: the rows of a collection table are recorded by the cascade pass,
-    /// which runs before the walk starts.
+    /// is placed while it runs: the rows of a collection or join table are recorded by the cascade
+    /// pass, which runs before the walk starts.
     /// </summary>
     /// <param name="possible">The set.</param>
     /// <returns>The kinds.</returns>

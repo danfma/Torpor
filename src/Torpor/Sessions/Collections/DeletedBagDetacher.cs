@@ -4,19 +4,15 @@ using System.Collections.Generic;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>
-/// Detaches a deleted entity's own element collection bags when its delete flush is accepted
-/// (ADR-0036), so re-adding the same instance in the same session re-wraps it with
-/// <see cref="StoredRowsState.Empty"/> and <c>Modified = true</c>.
+/// Detaches a deleted entity's own element collection and many-to-many bags when its delete flush
+/// is accepted (ADR-0036, ADR-0035), so re-adding the same instance in the same session wraps them
+/// again and writes their rows.
 /// </summary>
-internal sealed class ElementBagDetacher : ICollectionVisitor
+internal sealed class DeletedBagDetacher : ICollectionVisitor
 {
-    public static ElementBagDetacher Instance { get; } = new();
+    public static DeletedBagDetacher Instance { get; } = new();
 
-    private ElementBagDetacher() { }
-
-    public bool DecidesWrites => false;
-
-    public bool Detaches => false;
+    private DeletedBagDetacher() { }
 
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
@@ -27,6 +23,13 @@ internal sealed class ElementBagDetacher : ICollectionVisitor
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId> { }
+
+    public void VisitManyToMany<TTarget>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TTarget> field
+    )
+        where TTarget : class => visit.DetachManyToMany(index, field);
 
     public void VisitElement<TElement, TOwnerId>(
         in CollectionCascade visit,

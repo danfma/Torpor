@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
+using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Writes;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions;
 
@@ -20,36 +23,49 @@ public sealed class ElementCollectionWriteTests
     }
 
     [Test]
-    public async Task FlushOrderPlacesElementDeleteAndInsertBetweenUpdateAndDelete()
+    public async Task FlushOrderWalksTheJoinKindsOnlyForASetThatHasThem()
     {
-        var order = new Torpor.Sessions.Tracking.FlushOrder();
+        var elements = WriteKindSet.EntityRows | WriteKindSet.ElementRows;
 
-        await Assert.That(Torpor.Sessions.Tracking.FlushOrder.KindCount).IsEqualTo(6);
+        var without = FlushOrder.WalkOf(elements);
+        var with = FlushOrder.WalkOf(elements | WriteKindSet.JoinRows);
+
         await Assert
-            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(0))
-            .IsEqualTo(WriteKind.VersionOnly);
+            .That(with.Except(without))
+            .IsEquivalentTo(
+                [WriteKind.JoinDeleteByOwner, WriteKind.JoinDelete, WriteKind.JoinInsert],
+                CollectionOrdering.Matching
+            );
+
         await Assert
-            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(1))
+            .That(FlushOrder.WalkOf(WriteKindSet.EntityRows | WriteKindSet.JoinRows))
+            .DoesNotContain(WriteKind.ElementInsert);
+    }
+
+    [Test]
+    public async Task FlushOrderPlacesJoinAndElementRowsBetweenUpdateAndDelete()
+    {
+        var all = WriteKindSet.EntityRows | WriteKindSet.ElementRows | WriteKindSet.JoinRows;
+
+        await Assert
+            .That(FlushOrder.WalkOf(all))
+            .IsEquivalentTo(
+                [
+                    WriteKind.VersionOnly,
+                    WriteKind.Insert,
+                    WriteKind.Update,
+                    WriteKind.JoinDeleteByOwner,
+                    WriteKind.JoinDelete,
+                    WriteKind.JoinInsert,
+                    WriteKind.ElementDelete,
+                    WriteKind.ElementInsert,
+                    WriteKind.Delete,
+                ],
+                CollectionOrdering.Matching
+            );
+
+        await Assert
+            .That(FlushOrder.KindAt(FlushOrder.StepAfterGuards))
             .IsEqualTo(WriteKind.Insert);
-        await Assert
-            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(2))
-            .IsEqualTo(WriteKind.Update);
-        await Assert
-            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(3))
-            .IsEqualTo(WriteKind.ElementDelete);
-        await Assert
-            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(4))
-            .IsEqualTo(WriteKind.ElementInsert);
-        await Assert
-            .That(Torpor.Sessions.Tracking.FlushOrder.KindAt(5))
-            .IsEqualTo(WriteKind.Delete);
-        await Assert
-            .That(
-                Torpor.Sessions.Tracking.FlushOrder.KindAt(
-                    Torpor.Sessions.Tracking.FlushOrder.StepAfterGuards
-                )
-            )
-            .IsEqualTo(WriteKind.Insert);
-        await Assert.That(order.Count).IsEqualTo(0);
     }
 }

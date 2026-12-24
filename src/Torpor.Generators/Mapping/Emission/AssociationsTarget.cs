@@ -64,6 +64,9 @@ internal sealed record AssociationsTarget(
             .Select(element => element.Declaration)
             .ToList();
 
+        // Only the root declares a many-to-many (ADR-0035), and every subclass inherits it.
+        var manyToMany = root.ManyToMany.ToList();
+
         return new AssociationsTarget(
             subtype.Mapping.Namespace,
             subtype.Mapping.MappingMetadataName,
@@ -72,13 +75,13 @@ internal sealed record AssociationsTarget(
             subtype.Mapping.IsPublic
                 && references.All(member => member.Reference!.TargetIsPublic)
                 && collections.All(collection => collection.ChildIsPublic)
-                && elementCollections.All(element => element.ElementIsPublic),
+                && elementCollections.All(element => element.ElementIsPublic)
+                && manyToMany.All(collection => collection.TargetIsPublic),
             root.QualifiedPersistenceType,
             references,
             collections,
             elementCollections,
-            // A many-to-many in a hierarchy is refused (ADR-0035), so a subclass has none.
-            []
+            manyToMany
         );
     }
 }

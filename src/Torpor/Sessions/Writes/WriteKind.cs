@@ -35,4 +35,16 @@ internal enum WriteKind : byte
     /// (ADR-0036); checked to affect exactly one row.
     /// </summary>
     ElementInsert = 6,
+
+    /// <summary>
+    /// A set-based <c>DELETE</c> of every join row of an owner (ADR-0035): the owner is deleted, or
+    /// its list was replaced. Unchecked because it may affect zero rows.
+    /// </summary>
+    JoinDeleteByOwner = 7,
+
+    /// <summary>A <c>DELETE</c> of one join row (ADR-0035); checked to affect exactly one row.</summary>
+    JoinDelete = 8,
+
+    /// <summary>An <c>INSERT</c> of one join row (ADR-0035).</summary>
+    JoinInsert = 9,
 }

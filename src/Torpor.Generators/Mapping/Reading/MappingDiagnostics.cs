@@ -853,18 +853,6 @@ internal static partial class MappingDiagnostics
         isEnabledByDefault: true
     );
 
-    /// <summary>
-    /// Temporary: a many-to-many with a hierarchy (#94), removed when ADR-0035 supports one.
-    /// </summary>
-    public static readonly DiagnosticDescriptor HierarchyFeatureNotSupported = new(
-        "TORP0166",
-        "Many-to-many over a hierarchy not supported yet",
-        "{0} is not supported yet by table-per-hierarchy inheritance",
-        Category,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true
-    );
-
     public static readonly DiagnosticDescriptor HierarchyColumnsNeverStored = new(
         "TORP0167",
         "Hierarchy columns that no concrete type stores",

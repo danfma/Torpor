@@ -268,6 +268,8 @@ public sealed class GuardPhaseExecutionTests
         public override bool ReturnsVersion(WriteKind kind) =>
             _returnsVersions && kind != WriteKind.Delete;
 
+        public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows;
+
         public override PendingWrite NextWrite(WriteKind kind, int start)
         {
             for (var index = start; index < _kinds.Length; index++)

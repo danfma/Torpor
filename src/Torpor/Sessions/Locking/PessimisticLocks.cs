@@ -257,6 +257,7 @@ internal readonly struct PessimisticLocks
         }
 
         _connection.Guard.ThrowIfReading();
+        EnsurePromotable(tracker, index, mode);
 
         var answered = Verification(tracker, index, rowLock)
             .Read<bool, LockedRowAnswer>(default, CommandBehavior.SingleRow);
@@ -280,10 +281,25 @@ internal readonly struct PessimisticLocks
     )
         where TEntity : class
     {
+        EnsurePromotable(tracker, index, mode);
         await VerifyAsync(tracker, index, rowLock, cancellationToken).ConfigureAwait(false);
         PromoteVerified(tracker, index, mode);
 
         return entity;
+    }
+
+    /// <summary>Refuses, before the row is locked, a call that would promote an entry it cannot promote.</summary>
+    private static void EnsurePromotable<TEntity>(
+        EntityTracker<TEntity> tracker,
+        int index,
+        ReadMode mode
+    )
+        where TEntity : class
+    {
+        if (tracker.Promotes(index, mode))
+        {
+            tracker.EnsurePromotable(index);
+        }
     }
 
     /// <summary>Promotes an entry whose row the lock verified, when the call's mode promotes it (ADR-0032, Decision 5).</summary>

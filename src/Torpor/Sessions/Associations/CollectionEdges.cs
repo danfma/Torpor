@@ -38,7 +38,7 @@ internal static class CollectionEdges
         }
 
         VerifyKeyOwningChildren(models, roots);
-        ManyToManyEdges.Verify(models, byType);
+        ManyToManyEdges.Verify(models, byType, roots);
 
         var selections = new ChildSelection[models.Length][];
 
@@ -48,7 +48,7 @@ internal static class CollectionEdges
                 ?
                 [
                     .. Resolve(owner, byType, ownerKeys, roots),
-                    .. ManyToManyEdges.Selections(owner, byType),
+                    .. ManyToManyEdges.Selections(owner, byType, roots),
                 ]
                 : [];
         }
