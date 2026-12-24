@@ -13,6 +13,7 @@ namespace Torpor.Benchmarks.Queries.ColumnMaps;
 /// Taking the column map of a result from a full cache (ADR-0042, slice 2), against a reader with
 /// the real header: a text that is cached, and one that is not and so is resolved every time.
 /// </summary>
+[MemoryDiagnoser]
 public class ColumnMapCacheBenchmarks
 {
     private const int Rows = 1;
