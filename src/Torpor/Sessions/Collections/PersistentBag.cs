@@ -3,9 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Threading;
-using System.Threading.Tasks;
-using Torpor.Mapping;
 
 namespace Torpor.Sessions.Collections;
 
@@ -53,10 +50,6 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <summary>Gets the entity that owns the bag.</summary>
     internal object Owner => _owner;
 
-    object IQueuedRowBag.Owner => _owner;
-
-    Type IQueuedRowBag.ChildType => typeof(T);
-
     /// <summary>Gets the loader of the session the bag belongs to: a bag loads through one session only.</summary>
     internal CollectionLoader<T> Loader => _loader;
 
@@ -65,9 +58,6 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
     /// <inheritdoc />
     public bool IsDetached => _detached;
-
-    /// <inheritdoc />
-    bool IPersistentCollection.Modified => _modified;
 
     /// <summary>Gets whether the bag changed since it was loaded or last flushed.</summary>
     internal bool Modified => _modified;
@@ -227,18 +217,6 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
         }
     }
 
-    void IPersistentCollection.Initialize() => Initialize();
-
-    async ValueTask IPersistentCollection.InitializeAsync(CancellationToken cancellationToken)
-    {
-        if (_items is null)
-        {
-            ThrowIfDetached();
-            _loader.EnsurePending(_queued);
-            Fill(await _loader.LoadAsync(_owner, cancellationToken).ConfigureAwait(false));
-        }
-    }
-
     /// <summary>
     /// Gets the members the bag held when it was loaded or last flushed, to find orphans: the ones
     /// the database is known to hold, without the unwritten ones.
@@ -250,9 +228,6 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <summary>Gets the members no row holds, which the owner's promotion found in the bag.</summary>
     internal ReadOnlySpan<T> Unwritten() =>
         _snapshot is { } all ? all.AsSpan(all.Length - _unwrittenCount) : default;
-
-    bool IPersistentCollection.IsLoadedBy(object session) =>
-        !_detached && _loader.IsLoadedBy(session);
 
     /// <summary>
     /// Marks a loaded many-to-many bag whose rows a flush of another list of its owner changed, so
@@ -283,69 +258,11 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
         _loader.CreatedJoin?.Forget(this);
     }
 
-    void IQueuedRowBag.DetachFromRegistry()
-    {
-        _detached = true;
-        _loader.CreatedJoin?.Forget(this);
-    }
-
     private void UntrackQueuedWithRow()
     {
         if (FoundByEviction(_queued is { HasAnyWithRow: true }))
         {
             _loader.UntrackQueuedWithRow(this);
-        }
-    }
-
-    void IPersistentCollection.Accepted()
-    {
-        // The unwritten members are the tail of a snapshot, and an unloaded bag keeps nothing else
-        // in it: the queue rebuilt below is made of them alone.
-        Debug.Assert(
-            _unwrittenCount <= (_snapshot?.Length ?? 0)
-                && (_items is not null || _unwrittenCount == (_snapshot?.Length ?? 0)),
-            "The unwritten members are the tail of the snapshot, and an unloaded bag holds nothing else in it."
-        );
-
-        Debug.Assert(
-            _queued is null || (_items is null && _queued.Count > 0),
-            "Only an unloaded bag holds a non-empty queue."
-        );
-
-        _modified = false;
-
-        // A member the session wrote or deleted since is no longer unwritten.
-        var unwritten =
-            _unwrittenCount > 0 ? BagBaseline<T>.StillUnwritten(Unwritten(), _loader) : null;
-
-        UntrackQueuedWithRow();
-
-        // With Persist, only unwritten additions from a read-only promotion stay queued.
-        // Without Persist, untracked additions stay queued until load, while tracked and deleted
-        // rows belong to the database query.
-        if (_loader.Join is { } join)
-        {
-            KeepUnlinkedQueued(join);
-        }
-        else if ((_loader.Cascade & Cascade.Persist) != 0)
-        {
-            _queued =
-                _items is null && unwritten is not null
-                    ? new QueuedItems<T>(unwritten, QueuedEntryFlags.None)
-                    : null;
-        }
-        else
-        {
-            KeepUntrackedQueued();
-        }
-
-        if (_loader.KeepsSnapshot && _items is { } items)
-        {
-            Keep(BagBaseline<T>.Compose(items, unwritten), unwritten);
-        }
-        else if (_unwrittenCount > 0)
-        {
-            Keep(unwritten, unwritten);
         }
     }
 
@@ -433,49 +350,6 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
         _loader.CreatedJoin is { } join
             ? join.IsUnwritten(this, member)
             : _unwrittenCount > 0 && BagMembers<T>.HoldsInstance(Unwritten(), member);
-
-    /// <summary>
-    /// Removes every pre-eviction occurrence of <paramref name="member"/> marked as having a row
-    /// from an unloaded queue, updating registration and <see cref="Modified"/> (ADR-0031,
-    /// Decision 3).
-    /// </summary>
-    /// <param name="member">The evicted entity that had a row.</param>
-    void IQueuedRowBag.RemoveEvictedWithRow(object member)
-    {
-        var row = (T)member;
-
-        if (_loader.Join is { } join)
-        {
-            RemoveEvictedLink(join, row);
-
-            return;
-        }
-
-        if (
-            _detached
-            || _items is not null
-            || _queued is not { } queued
-            || !queued.RemoveWithRow(row)
-        )
-        {
-            return;
-        }
-
-        if (!queued.HasAnyWithRow)
-        {
-            _loader.UntrackQueuedWithRow(this);
-        }
-
-        if (queued.Count == 0)
-        {
-            _queued = null;
-        }
-
-        if (!_holdsDomainMembers && (_queued is null || !_queued.HasAnyPostBaseline))
-        {
-            _modified = false;
-        }
-    }
 
     private bool HasRow(T? item) =>
         item is not null && BagMembers<T>.IsRowStanding(_loader.StandingOf(item));
