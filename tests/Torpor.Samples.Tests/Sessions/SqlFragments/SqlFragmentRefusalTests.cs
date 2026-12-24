@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -60,6 +61,42 @@ public sealed class SqlFragmentRefusalTests
 
         await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(1);
         await Assert.That(scenario.Database.Commands).IsEmpty();
+    }
+
+    /// <summary>
+    /// The pool hands the buffer it was last given back to the same thread, so renting it again
+    /// after the failure shows the handler returned it.
+    /// </summary>
+    [Test]
+    public async Task AHoleThatCannotBindReturnsTheBuffer()
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        await Assert.That(ReturnsTheBufferOnFailure(session)).IsTrue();
+    }
+
+    private static bool ReturnsTheBufferOnFailure(ISession session)
+    {
+        var filter = SqlFragment.Of($"a = {SessionScenario.NewOrder(Guid.NewGuid())}");
+        var buffer = ArrayPool<char>.Shared.Rent(256);
+
+        ArrayPool<char>.Shared.Return(buffer);
+
+        try
+        {
+            _ = session.CreateSQLQuery($"SELECT {filter}");
+        }
+        catch (InvalidOperationException)
+        {
+            var rented = ArrayPool<char>.Shared.Rent(256);
+
+            ArrayPool<char>.Shared.Return(rented);
+
+            return ReferenceEquals(rented, buffer);
+        }
+
+        return false;
     }
 
     private static ISQLQuery Query(ISession session, RefusedHole hole, bool insideAFragment) =>
