@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sql.Binding;
 
@@ -61,6 +62,51 @@ internal struct OwnerLinks
         {
             owners[index] = null;
         }
+    }
+
+    /// <summary>
+    /// Forgets the owner of every new entry, so the next cascade pass links again the children that
+    /// are still in a collection.
+    /// </summary>
+    public readonly void ClearNew<TEntity, TId, TSnapshot>(
+        EntityEntryTable<TEntity, TId, TSnapshot> entries
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+        where TSnapshot : struct
+    {
+        for (var index = 0; index < entries.Count; index++)
+        {
+            if (entries.StateAt(index) is EntryState.New)
+            {
+                Clear(index);
+            }
+        }
+    }
+
+    /// <summary>Finds the first new entry that no owner's collection holds, though the edge says one must.</summary>
+    /// <returns>The entry, or -1 when every such child has its owner.</returns>
+    public readonly int FindUnownedNew<TEntity, TId, TSnapshot>(
+        EntityEntryTable<TEntity, TId, TSnapshot> entries,
+        OwnerKeyEdge edge
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+        where TSnapshot : struct
+    {
+        for (var index = 0; index < entries.Count; index++)
+        {
+            if (
+                entries.StateAt(index) is EntryState.New
+                && OwnerOf(index) is null
+                && edge.Owns(entries.EntityAt(index))
+            )
+            {
+                return index;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>
