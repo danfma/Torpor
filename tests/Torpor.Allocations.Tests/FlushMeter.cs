@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using Torpor.Tests.Sessions.Fakes;
 
 namespace Torpor.Allocations.Tests;
@@ -113,6 +114,30 @@ internal static class FlushMeter
 
         return smallest;
     }
+
+    /// <summary>
+    /// The fewest bytes an asynchronous call allocates once warmed up. The call must complete before
+    /// it returns: one that suspends goes on in another thread, whose bytes this thread's count
+    /// misses, and races that thread for the state machines of its callers, so the count varies.
+    /// </summary>
+    /// <typeparam name="TResult">The result of <paramref name="call"/>.</typeparam>
+    /// <param name="call">The call, over a driver that answers at once.</param>
+    /// <returns>The bytes.</returns>
+    /// <exception cref="InvalidOperationException">The call did not complete before returning.</exception>
+    public static long SmallestBytesAllocatedByACompletedCall<TResult>(
+        Func<ValueTask<TResult>> call
+    ) =>
+        SmallestBytesAllocatedBy(() =>
+        {
+            var pending = call();
+
+            if (!pending.IsCompletedSuccessfully)
+            {
+                throw new InvalidOperationException("The measured call did not complete at once.");
+            }
+
+            _ = pending.Result;
+        });
 
     /// <summary>Runs one step and returns both the bytes the calling thread allocated and its result.</summary>
     /// <typeparam name="TResult">The result of <paramref name="step"/>.</typeparam>

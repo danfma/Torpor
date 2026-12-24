@@ -216,63 +216,6 @@ public sealed class TextQueryTests
         await Assert.That(command.ParameterText).Contains($"Guid:{First}");
     }
 
-    [Test]
-    [NotInParallel]
-    public async Task AGeneratedQueryAllocatesNoMoreThanTheCriteriaWrittenByHand()
-    {
-        var ids = new[] { OrderId.From(First), OrderId.From(Second) };
-
-        var generated = await Allocated(context => context.Orders.InStatus(ids, OrderStatus.Draft));
-
-        var written = await Allocated(context =>
-            context
-                .Session.Query<Order>()
-                .Where(
-                    Restrictions.And(
-                        OrderColumns.Id.In(ids),
-                        OrderColumns.Status.Eq(OrderStatus.Draft)
-                    )
-                )
-                .OrderBy(OrderColumns.Number)
-                .OrderBy(OrderColumns.Id.Desc())
-                .ListAsync()
-        );
-
-        await Assert.That(generated).IsLessThanOrEqualTo(written);
-    }
-
-    /// <summary>The least bytes one call allocates on this thread, over several calls after a warm-up.</summary>
-    private static async Task<long> Allocated(Func<OrderingSession, ValueTask<IList<Order>>> call)
-    {
-        const int Warmup = 50;
-        const int Measured = 50;
-
-        var scenario = new SessionScenario();
-        await using var session = scenario.Factory.OpenSession();
-        var context = new OrderingSession(session);
-        var least = long.MaxValue;
-
-        for (var i = 0; i < Warmup + Measured; i++)
-        {
-            scenario.Database.ReturnsNoRow();
-
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            var pending = call(context);
-
-            // The fake database answers at once, so the whole call ran on this thread.
-            var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            await pending;
-
-            if (i >= Warmup)
-            {
-                least = Math.Min(least, bytes);
-            }
-        }
-
-        return least;
-    }
-
     /// <summary>The statements of a call whose database answers with two orders and no line.</summary>
     private static async Task<List<string>> Fetched(
         Func<OrderingSession, ValueTask<IList<Order>>> call

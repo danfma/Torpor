@@ -1248,7 +1248,8 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
     and their member order may differ (source order in one, metadata order in the other). Each
     keeps its own maps.
 - **Key.** `CommandText`. Holes are always parameters, so a call site always produces the same
-  text, and shapes grow with call sites, not with values.
+  text, and shapes grow with call sites, not with values. A query composed from `SqlFragment` parts
+  has one text per combination of parts instead ([ADR-0042](0042-native-sql-parts.md), Decision 6).
 - **Bound.** 64 entries per cache, like the `UPDATE` cache. Past it, a map is resolved per
   execution and not cached. The bound guards conditional or future composed text.
 - **Validation.** An entry stores the full header: every name, `FieldCount` long. Each execution
