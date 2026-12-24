@@ -93,8 +93,8 @@ internal sealed class JoinArrayGrouping
 
             var members = MembersOf(writes, first, arrays, count);
 
-            JoinArrayCommand command = delete
-                ? new JoinArrayDelete(writes, members, statements)
+            var command = delete
+                ? (JoinArrayCommand)new JoinArrayDelete(writes, members, statements)
                 : new JoinArrayInsert(writes, members, statements);
 
             _commands.Add(command);

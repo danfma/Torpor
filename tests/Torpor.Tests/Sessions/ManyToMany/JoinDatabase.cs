@@ -27,6 +27,7 @@ internal sealed class JoinDatabase
     public JoinDatabase(params (int Article, int Label)[] links)
     {
         _links = links;
+
         _driver = new ScriptedDriver
         {
             ReaderFor = Read,

@@ -87,6 +87,7 @@ internal sealed partial class JoinTable
         TargetKey = targetKey;
         JoinTenantColumn = resolvedTenant;
         _sharedOwnerIndexForTarget = sharedOwnerIndexForTarget;
+
         _pairDefinitions = PairDefinitions(
             ownerShape,
             targetShape,

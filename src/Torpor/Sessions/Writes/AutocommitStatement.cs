@@ -52,6 +52,7 @@ internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
                     returned = first.Source.ReadsOwnRows
                         ? ReturnedVersion.ReadRowsFrom(command, first.Source)
                         : ReturnedVersion.ReadFrom(command);
+
                     affected = returned.Affected;
                 }
                 else
