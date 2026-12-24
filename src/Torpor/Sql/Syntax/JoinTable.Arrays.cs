@@ -36,7 +36,7 @@ internal sealed partial class JoinTable
 
     // An allow list: each is an array Npgsql writes whatever its values. A date and time is left
     // out, because its array type depends on the values, and a byte because its array is bytea.
-    private static bool SendsAsArray(Type type) =>
+    internal static bool SendsAsArray(Type type) =>
         type == typeof(long)
         || type == typeof(int)
         || type == typeof(short)

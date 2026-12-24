@@ -27,13 +27,16 @@ internal struct BatchWriteChecks
     private CheckedWrite[]? _writes;
     private int _count;
     private bool _checksRows;
-    private bool _returnsVersions;
+    private bool _returnsRows;
 
     /// <summary>Gets whether any write added to the batch must have its affected rows checked.</summary>
     public readonly bool HasAffectedRowChecks => _checksRows;
 
-    /// <summary>Gets whether any write added to the batch returns a version the execution must read.</summary>
-    public readonly bool ReadsVersions => _returnsVersions;
+    /// <summary>
+    /// Gets whether any write added to the batch returns rows the execution must read: a version,
+    /// or rows its source reads itself.
+    /// </summary>
+    public readonly bool ReadsVersions => _returnsRows;
 
     /// <summary>Remembers a write added to the batch at a position, when its outcome must be looked at.</summary>
     /// <param name="position">The position of the write's command in the batch.</param>
@@ -43,15 +46,16 @@ internal struct BatchWriteChecks
     {
         var checksRows = write.Kind.ChecksRows();
         var returnsVersion = readsVersions && write.Source.ReturnsVersion(write.Kind);
+        var returnsRows = returnsVersion || write.Source is IReturnedRowsReader;
 
-        if (!checksRows && !returnsVersion)
+        if (!checksRows && !returnsRows)
         {
             return;
         }
 
-        Append(new CheckedWrite(position, write, checksRows, returnsVersion));
+        Append(new CheckedWrite(position, write, checksRows, returnsVersion, returnsRows));
         _checksRows |= checksRows;
-        _returnsVersions |= returnsVersion;
+        _returnsRows |= returnsRows;
     }
 
     /// <summary>
@@ -71,11 +75,11 @@ internal struct BatchWriteChecks
         _writes = null;
         _count = 0;
         _checksRows = false;
-        _returnsVersions = false;
+        _returnsRows = false;
     }
 
     /// <summary>
-    /// Reads the result set of each remembered write that returns a version, in batch order: the
+    /// Reads the result set of each remembered write that returns rows, in batch order: the
     /// first from the current result set, each later one after <c>NextResult</c>. Once the reader has
     /// no more result sets, that write and every later one are recorded as not returned.
     /// </summary>
@@ -86,7 +90,7 @@ internal struct BatchWriteChecks
 
         for (var index = 0; index < _count; index++)
         {
-            if (!_writes![index].ReturnsVersion)
+            if (!_writes![index].ReturnsRows)
             {
                 continue;
             }
@@ -100,9 +104,9 @@ internal struct BatchWriteChecks
 
             var source = _writes[index].Write.Source;
 
-            if (source.ReadsOwnRows)
+            if (source is IReturnedRowsReader rows)
             {
-                source.ReadRows(reader);
+                rows.ReadRows(reader);
                 _writes[index] = _writes[index] with { Returned = true };
 
                 continue;
@@ -131,7 +135,7 @@ internal struct BatchWriteChecks
 
         for (var index = 0; index < _count; index++)
         {
-            if (!_writes![index].ReturnsVersion)
+            if (!_writes![index].ReturnsRows)
             {
                 continue;
             }
@@ -145,9 +149,9 @@ internal struct BatchWriteChecks
 
             var source = _writes[index].Write.Source;
 
-            if (source.ReadsOwnRows)
+            if (source is IReturnedRowsReader rows)
             {
-                await source.ReadRowsAsync(reader, cancellationToken).ConfigureAwait(false);
+                await rows.ReadRowsAsync(reader, cancellationToken).ConfigureAwait(false);
                 _writes[index] = _writes[index] with { Returned = true };
 
                 continue;
@@ -234,7 +238,8 @@ internal struct BatchWriteChecks
         int Position,
         PendingWrite Write,
         bool ChecksRows,
-        bool ReturnsVersion
+        bool ReturnsVersion,
+        bool ReturnsRows
     )
     {
         public int Affected { get; set; }

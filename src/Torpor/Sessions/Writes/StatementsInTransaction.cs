@@ -44,7 +44,7 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
             target.BeforeSend();
             target.Connection.BeginStatement(command);
 
-            if (_readsVersions && write.Source.ReturnsVersion(write.Kind))
+            if (ReturnsRows(write))
             {
                 VerifyReturned(write, ReadReturned(target, command, write.Source));
             }
@@ -57,7 +57,11 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
         } while (write.Exists);
     }
 
-    /// <summary>Runs a write that returns its version, observed as one statement.</summary>
+    private bool ReturnsRows(in PendingWrite write) =>
+        write.Source is IReturnedRowsReader
+        || (_readsVersions && write.Source.ReturnsVersion(write.Kind));
+
+    /// <summary>Runs a write that returns rows, observed as one statement.</summary>
     private static ReturnedVersion ReadReturned(
         IWriteTarget target,
         DbCommand command,
@@ -66,9 +70,7 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
     {
         try
         {
-            var returned = source.ReadsOwnRows
-                ? ReturnedVersion.ReadRowsFrom(command, source)
-                : ReturnedVersion.ReadFrom(command);
+            var returned = ReturnedVersion.ReadFrom(command, source);
 
             target.Connection.EndStatement(returned.Affected);
 
@@ -127,19 +129,15 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
                 target.BeforeSend();
                 target.Connection.BeginStatement(command);
 
-                if (_readsVersions && write.Source.ReturnsVersion(write.Kind))
+                if (ReturnsRows(write))
                 {
                     ReturnedVersion returned;
 
                     try
                     {
-                        returned = write.Source.ReadsOwnRows
-                            ? await ReturnedVersion
-                                .ReadRowsFromAsync(command, write.Source, cancellationToken)
-                                .ConfigureAwait(false)
-                            : await ReturnedVersion
-                                .ReadFromAsync(command, cancellationToken)
-                                .ConfigureAwait(false);
+                        returned = await ReturnedVersion
+                            .ReadFromAsync(command, write.Source, cancellationToken)
+                            .ConfigureAwait(false);
 
                         target.Connection.EndStatement(returned.Affected);
                     }

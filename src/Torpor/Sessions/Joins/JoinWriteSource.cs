@@ -19,15 +19,19 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
     // Read where there is no delete by owner, and never written.
     private static readonly List<JoinWrite> NoWrites = [];
 
-    // Made on the first delete by owner: most flushes have none.
-    private List<JoinWrite>? _ownerDeletes;
     private readonly List<JoinWrite> _pairDeletes = [];
     private readonly List<JoinWrite> _pairInserts = [];
+
+    // Made on the first delete by owner: most flushes have none.
+    private List<JoinWrite>? _ownerDeletes;
     private JoinArrayGrouping? _grouping;
 
     /// <summary>Gets whether a flush holds join writes it has not accepted or rejected.</summary>
     public bool HasWrites =>
         _ownerDeletes is { Count: > 0 } || _pairDeletes.Count > 0 || _pairInserts.Count > 0;
+
+    /// <summary>Gets whether one command deletes several links.</summary>
+    public bool HasGroupedDelete => _grouping?.Deletes == true;
 
     public void DeleteByOwner(in JoinOwner owner) =>
         (_ownerDeletes ??= []).Add(new JoinWrite(owner, Keys: null, Position: 0));
@@ -57,29 +61,14 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
         return false;
     }
 
-    /// <summary>Gets whether a delete of several links is grouped, so the flush reads its rows.</summary>
-    public bool ReadsLinks => _grouping?.Deletes == true;
-
-    /// <summary>Groups the links that can go together, when the binder writes columns as arrays.</summary>
+    /// <summary>Groups the links that can go together.</summary>
+    /// <param name="atLeast">The fewest links a group may have, above its threshold.</param>
     /// <returns>Whether there is a group.</returns>
-    public bool Group(bool bindsArrays)
+    public bool Group(int atLeast)
     {
-        // Below both thresholds nothing is made.
-        if (
-            !bindsArrays
-            || (
-                _pairDeletes.Count < JoinArrayThresholds.Delete
-                && _pairInserts.Count < JoinArrayThresholds.Insert
-            )
-        )
-        {
-            return false;
-        }
+        _grouping = JoinArrayGrouping.Of(_grouping, _pairDeletes, _pairInserts, atLeast);
 
-        _grouping ??= new JoinArrayGrouping();
-        _grouping.Group(_pairDeletes, _pairInserts);
-
-        return _grouping.HasCommands;
+        return _grouping?.HasCommands == true;
     }
 
     /// <summary>Drops the groups: the data source writes no arrays.</summary>
@@ -164,7 +153,7 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
             return statements.DeleteByOwner;
         }
 
-        BindPair(in item, write.Kind, entity, statements, parameters, binder);
+        LinkPairBinding.Bind(in item, write.Kind, entity, statements, parameters, binder);
         host.BindTenant(sink);
 
         return write.Kind == WriteKind.JoinDelete ? statements.Delete : statements.Insert;
@@ -207,42 +196,6 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
         bool returned,
         uint version
     ) => throw new InvalidOperationException("A join write never returns a generated version.");
-
-    // A column both keys map is written once, and both must hold the same value (ADR-0035).
-    internal static void BindPair(
-        in JoinWrite item,
-        WriteKind kind,
-        object entity,
-        JoinStatements statements,
-        DbParameterCollection parameters,
-        IParameterBinder binder
-    )
-    {
-        var check = statements.SharedOwnerLeaves is { } shared
-            ? new SharedOwnerKeyCheck(shared).Start(binder)
-            : null;
-
-        var sink = new ParameterSink(parameters, check ?? binder);
-
-        item.Owner.Host.OwnerKey.BindForInsert(entity, sink);
-        check?.BeginCompared();
-
-        if (kind == WriteKind.JoinDelete)
-        {
-            item.Keys!.BindDelete(item.Position, sink);
-        }
-        else
-        {
-            item.Keys!.BindInsert(item.Position, sink);
-        }
-
-        if (check is { Matches: false })
-        {
-            throw new InvalidOperationException(
-                $"A link of '{item.Owner.OwnerType.FullName}' with identifier '{item.Owner.Host.OwnerKey.Identify(entity)}' has a target whose key holds another value in a join column both keys share. A shared column holds one value (ADR-0026)."
-            );
-        }
-    }
 
     private List<JoinWrite> ListFor(WriteKind kind) =>
         kind switch

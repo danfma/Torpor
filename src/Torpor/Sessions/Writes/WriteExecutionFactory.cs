@@ -13,7 +13,8 @@ namespace Torpor.Sessions.Writes;
 /// </summary>
 /// <remarks>
 /// A flush that has a write whose affected rows are checked (ADR-0010, Decision 3) must be able to
-/// roll back together, so with several writes it is treated as if inside a transaction.
+/// roll back together, so with several writes it is treated as if inside a transaction. A flush
+/// with a delete of several links (ADR-0035, Slice 5) is treated so whatever the number of writes.
 /// <list type="table">
 /// <listheader>
 /// <term>Profile</term>
@@ -108,7 +109,7 @@ internal sealed class WriteExecutionFactory
 
     private WriteExecution<TWrites> Pick<TWrites>(FlushProfile flush)
         where TWrites : struct, IPendingWrites =>
-        (flush.Several, flush.InTransaction) switch
+        (flush.Several, flush.InTransaction || flush.HasGroupedDelete) switch
         {
             (false, false) => AutocommitStatement<TWrites>.Instance,
             (false, true) => StatementsInTransaction<TWrites>.Instance,

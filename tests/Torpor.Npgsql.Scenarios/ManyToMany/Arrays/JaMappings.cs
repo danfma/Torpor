@@ -8,7 +8,7 @@ public sealed class JaTicketIdConverter : IValueConverter<JaTicketId, Guid>
 {
     public static Guid ToProvider(JaTicketId value) => value.Value;
 
-    public static JaTicketId FromProvider(Guid value) => new(value);
+    public static JaTicketId FromProvider(Guid value) => JaTicketId.From(value);
 }
 
 internal sealed class JaBoardMapping : ClassMapping<JaBoard>

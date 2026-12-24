@@ -17,17 +17,12 @@ internal sealed class JoinArrayDelete(
     List<JoinWrite> writes,
     int[] members,
     JoinStatements statements
-) : JoinArrayCommand(writes, members, statements)
+) : JoinArrayCommand(writes, members, statements), IReturnedRowsReader
 {
     // How many rows the statement removed for each link, counted up to two.
     private byte[]? _removed;
 
-    // The statement returns rows, so a flush with one must read its results.
-    public override bool ReturnsVersion(WriteKind kind) => true;
-
-    public override bool ReadsOwnRows => true;
-
-    public override void ReadRows(DbDataReader reader)
+    public void ReadRows(DbDataReader reader)
     {
         var removed = Clean();
 
@@ -37,10 +32,7 @@ internal sealed class JoinArrayDelete(
         }
     }
 
-    public override async Task<bool> ReadRowsAsync(
-        DbDataReader reader,
-        CancellationToken cancellationToken
-    )
+    public async Task<bool> ReadRowsAsync(DbDataReader reader, CancellationToken cancellationToken)
     {
         var removed = Clean();
 

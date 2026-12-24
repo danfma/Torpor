@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Joins.Coalescing;
+using Torpor.Sql.Syntax;
 using Torpor.Testing.Sessions;
 using TUnit.Assertions.Enums;
 
@@ -253,6 +254,19 @@ public sealed class JoinArrayWriteTests
         // Two statements ask: the array and the control.
         await Assert.That(database.Probes).IsEqualTo(2);
     }
+
+    // A type outside the list keeps a command per link: Npgsql writes a byte array as bytea, and
+    // the array type of a date and time depends on its values.
+    [Test]
+    [Arguments(typeof(long), true)]
+    [Arguments(typeof(Guid), true)]
+    [Arguments(typeof(string), true)]
+    [Arguments(typeof(byte), false)]
+    [Arguments(typeof(DateTime), false)]
+    [Arguments(typeof(DateTimeOffset), false)]
+    [Arguments(typeof(object), false)]
+    public async Task OnlyTheListedTypesAreSentAsArrays(Type type, bool sends) =>
+        await Assert.That(JoinTable.SendsAsArray(type)).IsEqualTo(sends);
 
     private static JoinDatabase DatabaseOf(int links) =>
         new([.. Enumerable.Range(1, links).Select(label => (1, label))]);

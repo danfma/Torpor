@@ -1232,11 +1232,9 @@ internal sealed class Session
     )
     {
         var several = writes.HasNext();
-        var readsLinks = _trackers.Joins?.ReadsLinks == true;
+        var groupedDelete = _trackers.Joins?.HasGroupedDelete == true;
 
-        // A delete of several links with one statement must be able to take them all back, even as
-        // the only write (ADR-0035).
-        var inTransaction = intoImplicitTransaction || InUserTransaction || readsLinks;
+        var inTransaction = intoImplicitTransaction || InUserTransaction;
 
         var mayHaveCheckedWrite =
             several && !inTransaction && _writeExecutions.NeedsCheckedWriteLookahead;
@@ -1245,7 +1243,8 @@ internal sealed class Session
             Several: several,
             InTransaction: inTransaction,
             HasCheckedWrite: mayHaveCheckedWrite && HasCheckedWrite(writes, first),
-            ReadsVersions: _trackers.HasGeneratedVersions || readsLinks
+            ReadsVersions: _trackers.HasGeneratedVersions,
+            HasGroupedDelete: groupedDelete
         );
     }
 

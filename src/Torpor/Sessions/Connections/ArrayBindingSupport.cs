@@ -5,10 +5,9 @@ using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Sessions.Connections;
 using Torpor.Sql.Binding;
 
-namespace Torpor.Sessions.Joins.Coalescing;
+namespace Torpor.Sessions.Connections;
 
 /// <summary>
 /// Tells whether a data source writes array parameters, before anything is sent. A driver does not
@@ -37,6 +36,35 @@ internal static class ArrayBindingSupport
 
     public static bool Ask(SessionConnection connection, IParameterBinder binder)
     {
+        try
+        {
+            return Probing(connection, binder);
+        }
+        catch (Exception failure) when (IsRefusal(failure))
+        {
+            // The binder refused a probe when it was added: it writes no array Torpor can rely on.
+            return Remember(connection, supported: false);
+        }
+    }
+
+    public static async ValueTask<bool> AskAsync(
+        SessionConnection connection,
+        IParameterBinder binder,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            return await ProbingAsync(connection, binder, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception failure) when (IsRefusal(failure))
+        {
+            return Remember(connection, supported: false);
+        }
+    }
+
+    private static bool Probing(SessionConnection connection, IParameterBinder binder)
+    {
         using var array = ProbeOf(connection, binder, unwritable: false);
         using var control = ProbeOf(connection, binder, unwritable: true);
 
@@ -46,7 +74,7 @@ internal static class ArrayBindingSupport
         return Remember(connection, Verdict(Run(array), Run(control)));
     }
 
-    public static async ValueTask<bool> AskAsync(
+    private static async ValueTask<bool> ProbingAsync(
         SessionConnection connection,
         IParameterBinder binder,
         CancellationToken cancellationToken
@@ -118,7 +146,7 @@ internal static class ArrayBindingSupport
 
             return null;
         }
-        catch (Exception failure) when (failure is InvalidCastException or NotSupportedException)
+        catch (Exception failure) when (IsRefusal(failure))
         {
             return failure;
         }
@@ -135,11 +163,14 @@ internal static class ArrayBindingSupport
 
             return null;
         }
-        catch (Exception failure) when (failure is InvalidCastException or NotSupportedException)
+        catch (Exception failure) when (IsRefusal(failure))
         {
             return failure;
         }
     }
+
+    private static bool IsRefusal(Exception failure) =>
+        failure is InvalidCastException or NotSupportedException;
 
     private readonly record struct Unwritable;
 }

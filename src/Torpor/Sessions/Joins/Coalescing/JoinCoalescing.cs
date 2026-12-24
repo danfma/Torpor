@@ -1,5 +1,6 @@
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
 
@@ -13,18 +14,14 @@ internal static class JoinCoalescing
 {
     public static void Apply(JoinWriteSource? joins, IWriteTarget target)
     {
-        if (joins is null || !joins.Group(target.Binder is IColumnArrayBinder))
+        if (!Group(joins, target, out var ask))
         {
             return;
         }
 
-        var supported = ArrayBindingSupport.TryKnown(target.Connection, out var known)
-            ? known
-            : ArrayBindingSupport.Ask(target.Connection, target.Binder);
-
-        if (!supported)
+        if (ask && !ArrayBindingSupport.Ask(target.Connection, target.Binder))
         {
-            joins.Ungroup();
+            joins!.Ungroup();
         }
     }
 
@@ -35,20 +32,46 @@ internal static class JoinCoalescing
         CancellationToken cancellationToken
     )
     {
-        if (joins is null || !joins.Group(target.Binder is IColumnArrayBinder))
+        if (!Group(joins, target, out var ask))
         {
             return;
         }
 
-        var supported = ArrayBindingSupport.TryKnown(target.Connection, out var known)
-            ? known
-            : await ArrayBindingSupport
+        if (
+            ask
+            && !await ArrayBindingSupport
                 .AskAsync(target.Connection, target.Binder, cancellationToken)
-                .ConfigureAwait(false);
-
-        if (!supported)
+                .ConfigureAwait(false)
+        )
         {
-            joins.Ungroup();
+            joins!.Ungroup();
         }
+    }
+
+    // Whether there is a group, and whether the data source still has to be asked about arrays.
+    private static bool Group(JoinWriteSource? joins, IWriteTarget target, out bool ask)
+    {
+        ask = false;
+
+        if (joins is null || target.Binder is not IColumnArrayBinder)
+        {
+            return false;
+        }
+
+        var known = ArrayBindingSupport.TryKnown(target.Connection, out var supported);
+
+        if (known && !supported)
+        {
+            return false;
+        }
+
+        ask = !known;
+
+        // What a supplied connection answers is remembered for that connection only, and an
+        // application may open one for each unit of work: asking it must pay for itself.
+        var atLeast =
+            ask && target.Connection is SuppliedConnection ? JoinArrayThresholds.WorthAsking : 0;
+
+        return joins.Group(atLeast);
     }
 }

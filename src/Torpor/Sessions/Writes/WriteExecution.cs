@@ -145,7 +145,7 @@ internal abstract class WriteExecution<TWrites>
     /// <summary>
     /// Runs a batch whose writes return versions and reads them. A failed read is the outcome and a
     /// failed dispose must not replace it; a failed dispose after a good read propagates, as the
-    /// batch's own outcome (the same rule as <see cref="ReturnedVersion.ReadFrom"/>).
+    /// batch's own outcome (the same rule as <see cref="ReturnedVersion.ReadFrom(DbCommand)"/>).
     /// </summary>
     protected static void ReadBatchVersions(DbBatch batch, in BatchWriteChecks checks)
     {
@@ -195,6 +195,12 @@ internal abstract class WriteExecution<TWrites>
     protected static void VerifyReturned(in PendingWrite write, in ReturnedVersion outcome)
     {
         write.Source.VerifyAffected(write, outcome.Affected);
+
+        // Rows a source reads itself hold no version.
+        if (write.Source is IReturnedRowsReader)
+        {
+            return;
+        }
 
         write.Source.VerifyReturnedVersion(
             write,

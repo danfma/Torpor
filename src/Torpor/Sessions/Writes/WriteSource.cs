@@ -1,7 +1,5 @@
 using System;
 using System.Data.Common;
-using System.Threading;
-using System.Threading.Tasks;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Sessions.Writes;
@@ -66,24 +64,4 @@ internal abstract class WriteSource
         bool returned,
         uint version
     );
-
-    /// <summary>
-    /// Gets whether the statements that return rows are read by this source and not as a generated
-    /// version: the source reads them, and checks what it read in <see cref="VerifyAffected"/>.
-    /// </summary>
-    public virtual bool ReadsOwnRows => false;
-
-    /// <summary>Reads the result set of a write, when <see cref="ReadsOwnRows"/> holds.</summary>
-    /// <param name="reader">The reader, at the write's result set.</param>
-    public virtual void ReadRows(DbDataReader reader) =>
-        throw new InvalidOperationException("This write source reads no rows of its own.");
-
-    /// <summary>Asynchronous <see cref="ReadRows"/>.</summary>
-    /// <param name="reader">The reader, at the write's result set.</param>
-    /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns><see langword="true"/> once the rows are read.</returns>
-    public virtual Task<bool> ReadRowsAsync(
-        DbDataReader reader,
-        CancellationToken cancellationToken
-    ) => throw new InvalidOperationException("This write source reads no rows of its own.");
 }

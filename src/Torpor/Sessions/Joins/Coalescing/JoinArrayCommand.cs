@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions.Joins.Coalescing;
 
@@ -55,7 +56,7 @@ internal abstract class JoinArrayCommand(
             owner.Host.EnsureOwnership(owner.EntryIndex);
             collector.BeginRow();
 
-            JoinWriteSource.BindPair(
+            LinkPairBinding.Bind(
                 in item,
                 write.Kind,
                 owner.Host.EntityAt(owner.EntryIndex),
@@ -79,15 +80,14 @@ internal abstract class JoinArrayCommand(
         _collector = null;
     }
 
+    public override bool ReturnsVersion(WriteKind kind) => false;
+
     public override void VerifyReturnedVersion(
         in PendingWrite write,
         int affected,
         bool returned,
         uint version
-    )
-    {
-        // What the command returns is read by ReadReturned; it holds no version.
-    }
+    ) => throw new InvalidOperationException("A join write never returns a generated version.");
 
     /// <summary>Gets the owner of a link by its position in the command.</summary>
     protected JoinOwner OwnerAt(int row) => writes[members[row]].Owner;

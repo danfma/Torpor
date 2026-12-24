@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Torpor.Sessions.Writes;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions.Joins.Coalescing;
 
@@ -13,7 +14,7 @@ namespace Torpor.Sessions.Joins.Coalescing;
 internal sealed class JoinArrayGrouping
 {
     private readonly List<JoinArrayCommand> _commands = [];
-    private readonly List<string> _seen = [];
+    private readonly List<JoinArraySql> _seen = [];
 
     // By the position of the write; empty for a kind with no group.
     private readonly List<JoinArrayCommand?> _ofDelete = [];
@@ -37,10 +38,35 @@ internal sealed class JoinArrayGrouping
     }
 
     /// <summary>Gives the writes of each large enough group one command.</summary>
-    public void Group(List<JoinWrite> deletes, List<JoinWrite> inserts)
+    /// <param name="reused">The grouping of an earlier flush, released, if there was one.</param>
+    /// <param name="deletes">The deletes of links of the flush.</param>
+    /// <param name="inserts">The inserts of links of the flush.</param>
+    /// <param name="atLeast">The fewest links a group may have, above its threshold.</param>
+    /// <returns>
+    /// The grouping; <paramref name="reused"/>, with no command, when no join table has enough
+    /// links, so such a flush makes nothing.
+    /// </returns>
+    public static JoinArrayGrouping? Of(
+        JoinArrayGrouping? reused,
+        List<JoinWrite> deletes,
+        List<JoinWrite> inserts,
+        int atLeast
+    )
     {
-        Group(deletes, _ofDelete, delete: true, JoinArrayThresholds.Delete);
-        Group(inserts, _ofInsert, delete: false, JoinArrayThresholds.Insert);
+        var fewestDeletes = Math.Max(JoinArrayThresholds.Delete, atLeast);
+        var fewestInserts = Math.Max(JoinArrayThresholds.Insert, atLeast);
+
+        if (!HasGroup(deletes, fewestDeletes) && !HasGroup(inserts, fewestInserts))
+        {
+            return reused;
+        }
+
+        var grouping = reused ?? new JoinArrayGrouping();
+
+        grouping.Group(deletes, grouping._ofDelete, delete: true, fewestDeletes);
+        grouping.Group(inserts, grouping._ofInsert, delete: false, fewestInserts);
+
+        return grouping;
     }
 
     /// <summary>Gives the rented arrays back and forgets the commands.</summary>
@@ -75,14 +101,14 @@ internal sealed class JoinArrayGrouping
         {
             var statements = StatementsOf(writes[first]);
 
-            if (statements.Arrays is not { } arrays || _seen.Contains(arrays.Delete))
+            if (statements.Arrays is not { } arrays || _seen.Contains(arrays))
             {
                 continue;
             }
 
-            // The text names the table and its columns, so it stands for the join table, also
-            // across the types of a hierarchy, which each render their own.
-            _seen.Add(arrays.Delete);
+            // A join table has one owning collection (TORP0176) and a hierarchy one set of
+            // statements, so the statements stand for the join table.
+            _seen.Add(arrays);
 
             var count = CountOf(writes, first, arrays);
 
@@ -111,6 +137,23 @@ internal sealed class JoinArrayGrouping
                 commands[member] = command;
             }
         }
+    }
+
+    // Allocates nothing: a flush with many writes and no large enough group must cost what it did.
+    private static bool HasGroup(List<JoinWrite> writes, int threshold)
+    {
+        for (var first = 0; first <= writes.Count - threshold; first++)
+        {
+            if (
+                StatementsOf(writes[first]).Arrays is { } arrays
+                && CountOf(writes, first, arrays) >= threshold
+            )
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static int CountOf(List<JoinWrite> writes, int first, JoinArraySql arrays)
@@ -150,8 +193,7 @@ internal sealed class JoinArrayGrouping
     }
 
     private static bool IsOfTable(in JoinWrite write, JoinArraySql arrays) =>
-        StatementsOf(write).Arrays is { } other
-        && string.Equals(other.Delete, arrays.Delete, StringComparison.Ordinal);
+        ReferenceEquals(StatementsOf(write).Arrays, arrays);
 
     private static JoinStatements StatementsOf(in JoinWrite write) =>
         write.Owner.Host.Statements.Joins[write.Owner.JoinIndex];

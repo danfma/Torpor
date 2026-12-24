@@ -1,4 +1,4 @@
-using Torpor.Sessions.Joins.Coalescing;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions.Joins;
 

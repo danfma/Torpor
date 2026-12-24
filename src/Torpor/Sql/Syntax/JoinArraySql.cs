@@ -1,4 +1,4 @@
-namespace Torpor.Sessions.Joins.Coalescing;
+namespace Torpor.Sql.Syntax;
 
 /// <summary>The statements that write many links of one join table at once (ADR-0035, Slice 5).</summary>
 /// <param name="Insert">Inserts the links of the arrays.</param>

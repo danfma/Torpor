@@ -19,9 +19,14 @@ namespace Torpor.Sessions.Writes;
 /// Whether the session has an entity type with a database-generated version (ADR-0016), so the
 /// execution must read the versions its writes return.
 /// </param>
+/// <param name="HasGroupedDelete">
+/// Whether one command deletes several links (ADR-0035, Slice 5), whose returned rows are checked,
+/// so it must run in a transaction even as the flush's only write.
+/// </param>
 internal readonly record struct FlushProfile(
     bool Several,
     bool InTransaction,
     bool HasCheckedWrite,
-    bool ReadsVersions
+    bool ReadsVersions,
+    bool HasGroupedDelete = false
 );

@@ -64,7 +64,7 @@ public abstract partial class ManyToManyScenarios
             api,
             CreateArrayFactory,
             board,
-            tickets.Select(id => new JaTicketId(id)),
+            tickets.Select(JaTicketId.From),
             static owner => owner.Tickets,
             "ja_board_tickets",
             $"board_id = '{board}'"
@@ -359,6 +359,20 @@ public abstract partial class ManyToManyScenarios
         );
 
         return numbers;
+    }
+
+    private async Task<string[]> SeedWordLinksAsync(Guid board, int count)
+    {
+        var words = Enumerable.Range(1, count).Select(_ => $"{Guid.NewGuid():N}").ToArray();
+
+        await ExecuteAsync(
+            $"""
+            INSERT INTO ja_words VALUES {Rows(words, w => $"'{w}'")};
+            INSERT INTO ja_board_words VALUES {Rows(words, w => $"'{board}', '{w}'")};
+            """
+        );
+
+        return words;
     }
 
     private async Task<int> LinksAsync(string table, string rows)

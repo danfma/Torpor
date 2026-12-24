@@ -10,8 +10,6 @@ internal sealed class JoinArrayInsert(
     JoinStatements statements
 ) : JoinArrayCommand(writes, members, statements)
 {
-    public override bool ReturnsVersion(WriteKind kind) => false;
-
     public override void VerifyAffected(in PendingWrite write, int affected) { }
 
     private protected override string TextFor(WriteKind kind) => Sql.Insert;

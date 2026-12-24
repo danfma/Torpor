@@ -35,7 +35,7 @@ public abstract partial class ManyToManyScenarios
         await EnsureSchemaAsync();
 
         var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
-        var tags = Guids(8);
+        var tags = Guids(30);
 
         await ExecuteAsync(
             $"""
@@ -94,7 +94,173 @@ public abstract partial class ManyToManyScenarios
 
         await Assert
             .That(await LinksAsync("m2m_course_tags", $"id IN ('{first}', '{second}')"))
-            .IsEqualTo(15);
+            .IsEqualTo(59);
+    }
+
+    // Two join tables of two owners, each with a link already gone: the numbers of the second
+    // board and the words of the first, which comes first in write order.
+    [Test]
+    [MatrixDataSource]
+    public async Task LinksGoneInTwoJoinTablesNameAStaleOwnerAndKeepNothing(
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
+        [Matrix(3, 8)] int links
+    )
+    {
+        await EnsureSchemaAsync();
+
+        var (first, second) = (await SeedBoardAsync(), await SeedBoardAsync());
+
+        await SeedNumberLinksAsync(first, links);
+
+        var numbers = await SeedNumberLinksAsync(second, links);
+        var words = await SeedWordLinksAsync(first, links);
+
+        await SeedWordLinksAsync(second, links);
+
+        await using var source = OpenSource();
+        await using var session = CreateArrayFactory(source.DataSource).OpenSession();
+
+        foreach (var board in new[] { first, second })
+        {
+            var owner = (await session.Get<JaBoard, Guid>(api, board))!;
+
+            await session.Initialize(api, owner.Numbers);
+            await session.Initialize(api, owner.Words);
+
+            owner.Numbers.Clear();
+            owner.Words.Clear();
+        }
+
+        await ExecuteAsync(
+            $"""
+            DELETE FROM ja_board_numbers WHERE board_id = '{second}' AND number_id = {numbers[1]};
+            DELETE FROM ja_board_words WHERE board_id = '{first}' AND word_id = '{words[1]}';
+            """
+        );
+
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<StaleObjectStateException>();
+
+        // Below the threshold each link keeps its command, and the first in write order is named.
+        // With one command a table, either stale owner may be (ADR-0035, Slice 5).
+        if (links < 7)
+        {
+            await Assert.That(failure!.Identifier).IsEqualTo(first);
+        }
+        else
+        {
+            await Assert.That(new object[] { first, second }).Contains(failure!.Identifier!);
+        }
+
+        var boards = $"board_id IN ('{first}', '{second}')";
+
+        await Assert.That(await LinksAsync("ja_board_numbers", boards)).IsEqualTo((2 * links) - 1);
+
+        await Assert.That(await LinksAsync("ja_board_words", boards)).IsEqualTo((2 * links) - 1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ASuppliedConnectionIsAskedOnlyForManyLinksAndThenRemembers(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var log = new CommandLog();
+        var builder = new NpgsqlDataSourceBuilder(database.ConnectionString);
+
+        builder.UseLoggerFactory(log);
+
+        await using var source = builder.Build();
+        var factory = CreateArrayFactory(source);
+        await using var connection = await source.OpenConnectionAsync();
+
+        await ClearNumbersAsync(8);
+
+        await Assert.That(log.Statements).DoesNotContain("unnest");
+
+        await ClearNumbersAsync(50);
+
+        await Assert.That(Occurrences(log.Statements, "USING unnest")).IsEqualTo(1);
+
+        await ClearNumbersAsync(8);
+
+        await Assert.That(Occurrences(log.Statements, "USING unnest")).IsEqualTo(2);
+
+        async Task ClearNumbersAsync(int links)
+        {
+            var board = await SeedBoardAsync();
+
+            await SeedNumberLinksAsync(board, links);
+
+            await using var transaction = await connection.BeginTransactionAsync();
+
+            await using var session = factory
+                .WithOptions()
+                .Connection(connection)
+                .Transaction(transaction)
+                .OpenSession();
+
+            var owner = (await session.Get<JaBoard, Guid>(api, board))!;
+
+            await session.Initialize(api, owner.Numbers);
+
+            owner.Numbers.Clear();
+
+            await session.Flush(api);
+            await transaction.CommitAsync();
+
+            await Assert
+                .That(await LinksAsync("ja_board_numbers", $"board_id = '{board}'"))
+                .IsEqualTo(0);
+        }
+    }
+
+    // The root and the subtype load the same join table: their links are one group.
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task LinksOwnedAcrossAHierarchyAreOneStatement(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var (asset, laptop) = (Guid.NewGuid(), Guid.NewGuid());
+        var tags = Guids(4);
+        var log = new CommandLog();
+
+        await ExecuteAsync(
+            $"""
+            INSERT INTO m2m_assets VALUES ('{asset}', 'asset'), ('{laptop}', 'laptop');
+            INSERT INTO m2m_tags VALUES {Rows(tags, id => $"'{id}', 't', 0")};
+            INSERT INTO m2m_asset_tags VALUES {Rows(tags, id => $"'{asset}', '{id}'")};
+            INSERT INTO m2m_asset_tags VALUES {Rows(tags, id => $"'{laptop}', '{id}'")};
+            """
+        );
+
+        var builder = new NpgsqlDataSourceBuilder(database.ConnectionString);
+
+        builder.UseLoggerFactory(log);
+
+        await using var source = builder.Build();
+        await using var session = CreateWriteFactory(source).OpenSession();
+
+        var root = (await session.Get<M2mAsset, Guid>(api, asset))!;
+        var subtype = (await session.Get<M2mLaptop, Guid>(api, laptop))!;
+
+        await session.Initialize(api, root.Tags);
+        await session.Initialize(api, subtype.Tags);
+
+        root.Tags.Clear();
+        subtype.Tags.Clear();
+
+        await session.Flush(api);
+
+        await Assert
+            .That(await LinksAsync("m2m_asset_tags", $"asset_id IN ('{asset}', '{laptop}')"))
+            .IsEqualTo(0);
+
+        await Assert.That(Occurrences(log.Statements, "USING unnest")).IsEqualTo(1);
     }
 
     [Test]

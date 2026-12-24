@@ -31,7 +31,7 @@ public sealed partial class PostgreSqlDialect : IJoinArrayDialect
         for (var i = 0; i < shape.Columns.Length; i++)
         {
             WriteSeparator(i, writer);
-            WriteArrayValue(shape, i, writer);
+            WriteCastSliceReference(i, shape.Casts[i], writer);
         }
 
         if (shape.TenantColumn is not null)
@@ -41,7 +41,7 @@ public sealed partial class PostgreSqlDialect : IJoinArrayDialect
         }
 
         writer.Write(" FROM ");
-        WriteArraySource(shape, ordinality: false, writer);
+        WriteUnnestSource(shape.Columns.Length, ordinality: false, writer);
     }
 
     /// <inheritdoc />
@@ -52,7 +52,7 @@ public sealed partial class PostgreSqlDialect : IJoinArrayDialect
         writer.Write(" AS ");
         writer.WriteIdentifier(JoinArrayTargetAlias);
         writer.Write(" USING ");
-        WriteArraySource(shape, ordinality: true, writer);
+        WriteUnnestSource(shape.Columns.Length, ordinality: true, writer);
         writer.Write(" WHERE ");
 
         for (var i = 0; i < shape.Columns.Length; i++)
@@ -64,7 +64,7 @@ public sealed partial class PostgreSqlDialect : IJoinArrayDialect
 
             WriteQualifiedColumn(JoinArrayTargetAlias, shape.Columns[i], writer);
             writer.Write(" = ");
-            WriteArrayValue(shape, i, writer);
+            WriteCastSliceReference(i, shape.Casts[i], writer);
         }
 
         if (shape.TenantColumn is { } tenant)
@@ -77,50 +77,5 @@ public sealed partial class PostgreSqlDialect : IJoinArrayDialect
 
         writer.Write(" RETURNING ");
         WriteQualifiedColumn(UnnestValuesAlias, UnnestOrdinalAlias, writer);
-    }
-
-    private static void WriteArrayValue(JoinArrayShape shape, int column, SqlTextWriter writer)
-    {
-        WriteQualifiedColumn(UnnestValuesAlias, SliceAlias(column), writer);
-
-        if (shape.Casts[column] is { } cast)
-        {
-            writer.Write("::");
-            WriteDatabaseType(cast, writer);
-        }
-    }
-
-    /// <summary>Writes <c>unnest($1, ...) [WITH ORDINALITY] AS "v"("c0", ...[, "ord"])</c>.</summary>
-    private static void WriteArraySource(
-        JoinArrayShape shape,
-        bool ordinality,
-        SqlTextWriter writer
-    )
-    {
-        writer.Write("unnest(");
-
-        for (var i = 0; i < shape.Columns.Length; i++)
-        {
-            WriteSeparator(i, writer);
-            writer.WriteParameter(i);
-        }
-
-        writer.Write(ordinality ? ") WITH ORDINALITY AS " : ") AS ");
-        writer.WriteIdentifier(UnnestValuesAlias);
-        writer.Write('(');
-
-        for (var i = 0; i < shape.Columns.Length; i++)
-        {
-            WriteSeparator(i, writer);
-            writer.WriteIdentifier(SliceAlias(i));
-        }
-
-        if (ordinality)
-        {
-            writer.Write(", ");
-            writer.WriteIdentifier(UnnestOrdinalAlias);
-        }
-
-        writer.Write(')');
     }
 }

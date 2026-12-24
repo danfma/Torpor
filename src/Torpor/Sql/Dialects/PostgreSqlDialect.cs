@@ -853,7 +853,14 @@ public sealed partial class PostgreSqlDialect
 
     private static void WriteUnnestFromClause(int sliceCount, SqlTextWriter writer)
     {
-        writer.Write(" FROM unnest(");
+        writer.Write(" FROM ");
+        WriteUnnestSource(sliceCount, ordinality: true, writer);
+    }
+
+    /// <summary>Writes <c>unnest($1, ...) [WITH ORDINALITY] AS "v"("c0", ...[, "ord"])</c>.</summary>
+    private static void WriteUnnestSource(int sliceCount, bool ordinality, SqlTextWriter writer)
+    {
+        writer.Write("unnest(");
 
         for (var i = 0; i < sliceCount; i++)
         {
@@ -861,7 +868,7 @@ public sealed partial class PostgreSqlDialect
             ParameterReference.At(i).Accept(writer);
         }
 
-        writer.Write(") WITH ORDINALITY AS ");
+        writer.Write(ordinality ? ") WITH ORDINALITY AS " : ") AS ");
         writer.WriteIdentifier(UnnestValuesAlias);
         writer.Write('(');
 
@@ -871,8 +878,12 @@ public sealed partial class PostgreSqlDialect
             writer.WriteIdentifier(SliceAlias(i));
         }
 
-        writer.Write(", ");
-        writer.WriteIdentifier(UnnestOrdinalAlias);
+        if (ordinality)
+        {
+            writer.Write(", ");
+            writer.WriteIdentifier(UnnestOrdinalAlias);
+        }
+
         writer.Write(')');
     }
 

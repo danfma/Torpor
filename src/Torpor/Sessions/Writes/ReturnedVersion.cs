@@ -48,7 +48,7 @@ internal readonly record struct ReturnedVersion(int Affected, bool Returned, uin
         return new ReturnedVersion(reader.RecordsAffected, returned, version);
     }
 
-    /// <summary>Asynchronous <see cref="ReadFrom"/>.</summary>
+    /// <summary>Asynchronous <see cref="ReadFrom(DbCommand)"/>.</summary>
     /// <param name="command">The prepared command.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>What the write reported.</returns>
@@ -85,12 +85,36 @@ internal readonly record struct ReturnedVersion(int Affected, bool Returned, uin
     }
 
     /// <summary>
-    /// Runs a write whose source reads the rows it returns (<see cref="WriteSource.ReadsOwnRows"/>).
+    /// Runs a write that returns rows: the source's own, when it reads them, and otherwise the
+    /// generated version.
+    /// </summary>
+    /// <param name="command">The prepared command.</param>
+    /// <param name="source">The source of the command's write.</param>
+    /// <returns>What the write reported.</returns>
+    public static ReturnedVersion ReadFrom(DbCommand command, WriteSource source) =>
+        source is IReturnedRowsReader rows ? ReadRowsFrom(command, rows) : ReadFrom(command);
+
+    /// <summary>Asynchronous <see cref="ReadFrom(DbCommand, WriteSource)"/>.</summary>
+    /// <param name="command">The prepared command.</param>
+    /// <param name="source">The source of the command's write.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>What the write reported.</returns>
+    public static ValueTask<ReturnedVersion> ReadFromAsync(
+        DbCommand command,
+        WriteSource source,
+        CancellationToken cancellationToken
+    ) =>
+        source is IReturnedRowsReader rows
+            ? ReadRowsFromAsync(command, rows, cancellationToken)
+            : ReadFromAsync(command, cancellationToken);
+
+    /// <summary>
+    /// Runs a write whose source reads the rows it returns.
     /// </summary>
     /// <param name="command">The prepared command.</param>
     /// <param name="source">The source of the command's write.</param>
     /// <returns>The rows affected; the rows count as returned and hold no version.</returns>
-    public static ReturnedVersion ReadRowsFrom(DbCommand command, WriteSource source)
+    private static ReturnedVersion ReadRowsFrom(DbCommand command, IReturnedRowsReader source)
     {
         var reader = command.ExecuteReader();
 
@@ -115,9 +139,9 @@ internal readonly record struct ReturnedVersion(int Affected, bool Returned, uin
     /// <param name="source">The source of the command's write.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The rows affected; the rows count as returned and hold no version.</returns>
-    public static async ValueTask<ReturnedVersion> ReadRowsFromAsync(
+    private static async ValueTask<ReturnedVersion> ReadRowsFromAsync(
         DbCommand command,
-        WriteSource source,
+        IReturnedRowsReader source,
         CancellationToken cancellationToken
     )
     {
