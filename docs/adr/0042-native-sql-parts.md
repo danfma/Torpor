@@ -308,9 +308,9 @@ A generic `T` is refused rather than spliced: code that takes a `T value` expect
   on every execution. Results stay right. Slice 2 measured the cost
   ([benchmark 0026](../benchmarks/0026-full-column-map-cache.md)): 60 to 811 ns and 144 to 384 B for
   each execution of a text that is not cached, with entities of 5 and 25 columns and a projection of
-  5. It
-  did not show end to end, so the cache does not change. Scalars and `ExecuteUpdate` do not use the
-  cache.
+  5. It did not show end to end, so the cache does not change. A shape of many more than 25 columns
+  was not measured: measure again before relying on this for one. Scalars and `ExecuteUpdate` do not
+  use the cache.
 - **Npgsql's automatic preparation**, when enabled, is keyed by text and evicts the least recently
   used
   ([source](https://github.com/npgsql/npgsql/blob/main/src/Npgsql/PreparedStatementManager.cs)).
@@ -480,7 +480,7 @@ the decisions did not say, and what was measured or run since:
 
 ## As built, slice 2
 
-Measured, and nothing under `src/` changed ([benchmark
+Measured, and no behaviour under `src/` changed ([benchmark
 0026](../benchmarks/0026-full-column-map-cache.md), which also has the method and its limits).
 
 - **The rule** was fixed before the end-to-end rounds. The cost shows if a query of one row is, on a
@@ -490,7 +490,7 @@ Measured, and nothing under `src/` changed ([benchmark
   chose both numbers; this ADR did not set them.
 - **It did not show.** No one-row case was distinguishably slower, and the most extra allocation was
   5.5%. The end-to-end timing was too noisy to resolve 2% by itself; the isolated cost of resolving a
-  header is at most 1.26% of the shortest one-row P50 measured with that shape.
+  header is at most 0.66% of the cached side's one-row P50, and 1.18% with automatic preparation on.
 - **No bound that evicts, and no reuse of a resolved header.** Both stay possible; neither is
   decided. A shape of many more columns than 25 was not measured.
 

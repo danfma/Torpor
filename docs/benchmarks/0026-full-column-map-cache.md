@@ -8,7 +8,7 @@ Measured on 2026-12-24. **Development notes, not a public claim.**
 
 ## Result: the cost does not show
 
-The cache is left as it is. Nothing under `src/` changed.
+The cache is left as it is. No behaviour under `src/` changed; only a comment was corrected.
 
 - **(a) Time:** no one-row row is "slower". With one text, the largest difference in favour of the
   cached side was +2.18% (projection, preparation off): B was slower in 6 of the 8 rounds and the
@@ -19,10 +19,12 @@ The cache is left as it is. Nothing under `src/` changed.
 - **The end-to-end timing is too noisy to see a 2% effect.** The control, two builds of the same code,
   differed by more than 2% in 62 of the 120 round pairs (-20.3 to +26.9%). Some whole runs were about
   a quarter slower than the others. So (a) alone would not rule out a small cost.
-- **The isolated figure does bound it.** Resolving a header adds 60 to 811 ns. As a share of the cached
+- **The isolated figure estimates it, well below the 2%.** Resolving a header adds 60 to 811 ns. As a share of the cached
   side's P50 for a one-row query, that is 0.07 to 0.66% with preparation off and 0.08 to 1.18% with it
   on, the most for the entity of 25 columns. This comparison is not part of the rule; it is why the
-  noise does not leave the question open.
+  noise does not leave the question open. It comes from a hot loop, so it is an estimate, not an upper
+  bound: the projection's extra bytes are 176 isolated and 278 end to end, and the cause was not looked
+  for.
 
 ## The rule, fixed before the end-to-end rounds
 
@@ -52,7 +54,7 @@ control's and every round has the same sign; otherwise "not distinguishable".
 cost in an operation is therefore the largest it can be.** Over a real network it is smaller.
 
 The harness is `benchmarks/Torpor.Benchmarks/Queries/ColumnMaps`. Nothing under `src/` differs from
-`main` except in the benchmark-only build named below.
+`main` in behaviour, except in the benchmark-only build named below.
 
 - **One operation:** open a session, compose the `WHERE` with `SqlFragment.Where` over seven
   optional filters, `CreateSQLQuery`, `ORDER BY id LIMIT` 1 or 100, and `ListAsync`. Every filter is
