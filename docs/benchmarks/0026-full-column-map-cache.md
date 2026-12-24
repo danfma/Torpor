@@ -133,9 +133,10 @@ and the harness makes now.
 
 <!-- end tables -->
 
-One figure does not match the isolated one. The one-row projection with preparation off allocates 278 B
-more on a full cache, not 176 B (with 100 rows it is 176 B). Its bytes move between runs of one build
-(side A 5,034 to 5,225 B, side B 5,216 to 5,432 B); the cause was not looked for. It is the 5.5% of (b).
+Two figures do not match the isolated 176 B. The one-row projection allocates 278 B more on a full
+cache with preparation off and 107 B more with it on (with 100 rows and preparation off it is 176 B).
+Its bytes move between runs of one build (preparation off: side A 5,034 to 5,225 B, side B 5,216 to
+5,432 B); the cause was not looked for. The first of the two is the 5.5% of (b).
 
 ## What this does not measure
 

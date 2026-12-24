@@ -41,7 +41,9 @@ internal abstract class MeasuredShape
     /// </summary>
     public abstract Action<string, DbDataReader> ColumnMapsIn(SessionFactory factory);
 
-    public static MeasuredShape Named(string name) => All.Single(shape => shape.Name == name);
+    public static MeasuredShape Named(string name) =>
+        All.SingleOrDefault(shape => shape.Name == name)
+        ?? throw new ArgumentException($"Unknown shape '{name}'.", nameof(name));
 
     private sealed class NarrowShape : EntityShapeOf<NarrowItem>
     {

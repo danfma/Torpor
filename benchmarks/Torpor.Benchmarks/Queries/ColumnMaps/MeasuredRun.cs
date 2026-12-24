@@ -46,6 +46,7 @@ internal static class MeasuredRun
     private static async Task<string> RunAsync(string connectionString, MeasuredCase measured)
     {
         var (shape, rows) = (measured.Shape, measured.Rows);
+
         var preparation =
             measured.Preparation == Preparation.On
                 ? ";Max Auto Prepare=200;Auto Prepare Min Usages=5"

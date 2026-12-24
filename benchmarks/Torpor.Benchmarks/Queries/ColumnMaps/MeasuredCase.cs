@@ -24,6 +24,7 @@ internal sealed record MeasuredCase
 
     /// <summary>Reads <c>&lt;shape&gt; &lt;rows&gt; &lt;hit|full|mix&gt; &lt;off|on&gt;</c>.</summary>
     /// <exception cref="ArgumentException">An argument is missing or unknown.</exception>
+    /// <exception cref="FormatException">The rows are not a number.</exception>
     public static MeasuredCase Parse(string[] args)
     {
         if (args is not [var shape, var rows, var side, var preparation])
