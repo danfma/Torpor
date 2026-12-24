@@ -59,6 +59,7 @@ public sealed class TextQueryAllocationTests
             ),
             OrderingMappings.AddTo
         );
+
         using var session = factory.OpenSession();
         var context = new OrderingSession(session);
 

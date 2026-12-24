@@ -10,8 +10,8 @@ namespace Torpor.Tests.Sessions.Fakes;
 /// <summary>
 /// A reader of <see cref="ScriptedDriver.Rows"/> rows without columns, whose reads and close follow
 /// the driver's script. Its async read and dispose yield first, so they complete asynchronously, as
-/// a driver waiting for the network does; its async read honours the token, as a driver that
-/// cancels the statement does.
+/// a driver waiting for the network does, unless <see cref="ScriptedDriver.AnswersAtOnce"/> is set;
+/// its async read honours the token, as a driver that cancels the statement does.
 /// </summary>
 internal sealed class ScriptedReader(ScriptedDriver driver) : DbDataReader
 {

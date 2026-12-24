@@ -4,7 +4,8 @@
   <!--
     The allocation pins read GC.GetAllocatedBytesForCurrentThread. While a background GC runs, that
     count can jump by up to an allocation context (about 8 KB) on a thread that allocated nothing,
-    so the tests run without concurrent GC.
+    so the tests run without concurrent GC. Every test
+    project gets the setting, so that a new pin in any of them is exact too.
   -->
   <PropertyGroup>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
