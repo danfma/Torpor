@@ -42,7 +42,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
     private int _verifiedEntries;
-    private uint?[]? _returnedVersions;
+    private ReturnedVersions _returnedVersions;
 
     /// <summary>
     /// Whether the type is mutable; <see langword="false"/> for a type mapped
@@ -161,15 +161,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         TPersistence.VerifyGeneratedVersion(version);
 
-        var versions = _returnedVersions;
-
-        if (versions is null || write.Index >= versions.Length)
-        {
-            Array.Resize(ref versions, Math.Max(write.Index + 1, _entries.Count));
-            _returnedVersions = versions;
-        }
-
-        versions[write.Index] = version;
+        _returnedVersions.Record(write.Index, version, _entries.Count);
     }
 
     public override bool TryFind(TId id, ReadMode mode, out TEntity? entity)
@@ -610,7 +602,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         // Forgotten before its collections are visited, so a cycle back to it finds nothing to evict.
         _entries.Forget(index);
         _links.Clear(index);
-        ForgetReturnedVersion(index);
+        _returnedVersions.Forget(index);
 
         if (_hasCollections)
         {
@@ -647,7 +639,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         _entries.Clear();
         _links.ClearAll();
-        ClearReturnedVersions();
+        _returnedVersions.Clear();
         _loaders.ResetMarks();
         _loaders.SessionCleared();
         _verifiedEntries = 0;
@@ -663,40 +655,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         var map = _entries.Compact();
 
         _links.Remap(map);
-        RemapReturnedVersions(map);
+        _returnedVersions.Remap(map);
         _loaders.RemapMarks(map, _entries.Count);
         _verifiedEntries = 0;
-    }
-
-    private void ClearReturnedVersions()
-    {
-        if (_returnedVersions is { } versions)
-        {
-            Array.Clear(versions);
-        }
-    }
-
-    /// <summary>Moves each returned version with its entry; outside a flush every slot is empty, so this only keeps the arrays parallel.</summary>
-    private void RemapReturnedVersions(int[] map)
-    {
-        if (_returnedVersions is not { } versions)
-        {
-            return;
-        }
-
-        var bound = Math.Min(map.Length, versions.Length);
-
-        for (var index = 0; index < bound; index++)
-        {
-            var version = versions[index];
-
-            versions[index] = null;
-
-            if (map[index] is var moved and >= 0)
-            {
-                versions[moved] = version;
-            }
-        }
     }
 
     public override EntityStanding StandingOf(TEntity entity)
@@ -1469,7 +1430,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 (
                     _entries.StateAt(index) is EntryState.Inserting or EntryState.Updating
                     || _guards.RequiresReturnedVersion(index)
-                ) && !HasReturnedVersion(index)
+                ) && !_returnedVersions.Has(index)
             )
             {
                 throw new InvalidOperationException(
@@ -1478,9 +1439,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             }
         }
     }
-
-    private bool HasReturnedVersion(int index) =>
-        _returnedVersions is { } versions && index < versions.Length && versions[index] is not null;
 
     /// <summary>
     /// A generated version moves to the value its accepted write returned, before the snapshot, and
@@ -1493,19 +1451,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             return;
         }
 
-        var versions = _returnedVersions!;
-
-        TPersistence.AcceptGeneratedVersion(_entries.EntityAt(index), versions[index]!.Value);
-        versions[index] = null;
-    }
-
-    /// <summary>Empties the slot of a write that was returned to pending: its value belongs to a flush that failed.</summary>
-    private void ForgetReturnedVersion(int index)
-    {
-        if (_returnedVersions is { } versions && index < versions.Length)
-        {
-            versions[index] = null;
-        }
+        TPersistence.AcceptGeneratedVersion(_entries.EntityAt(index), _returnedVersions.Of(index));
+        _returnedVersions.Forget(index);
     }
 
     public override void RejectWrites()
@@ -1522,14 +1469,14 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
             if (_guards.Reject(index))
             {
-                ForgetReturnedVersion(index);
+                _returnedVersions.Forget(index);
                 _pendingWrites--;
             }
 
             if (state is EntryState.Inserting or EntryState.Updating or EntryState.Deleting)
             {
                 _entries.SetState(index, StateBefore(state));
-                ForgetReturnedVersion(index);
+                _returnedVersions.Forget(index);
                 _pendingWrites--;
             }
         }
