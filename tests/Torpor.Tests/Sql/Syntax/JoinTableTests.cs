@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Torpor.Sessions;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Syntax;
@@ -195,6 +196,54 @@ public sealed class JoinTableTests
             .IsEqualTo(
                 "INSERT INTO \"catalog\".\"course_tags\" (\"tenant_id\", \"region\", \"course_id\", \"tag_id\") "
                     + "VALUES ($1, $2, $3, $4)"
+            );
+    }
+
+    // The parameters are the owner key, the discriminator values, then the tenant.
+    [Test]
+    public async Task ASubtypeTargetNarrowsTheSelectBeforeTheTenant()
+    {
+        var owners = EntityShape.Create(
+            TableName.From("receipts"),
+            ["id", "tenant_id"],
+            ["id"],
+            versionColumn: null,
+            tenantColumn: "tenant_id",
+            tenantProviderType: typeof(Guid),
+            versionGenerated: false,
+            mutable: true,
+            rootColumnCount: 2,
+            discriminatorOrdinal: -1
+        );
+
+        var payments = EntityShape.Create(
+            TableName.From("payments"),
+            ["id", "tenant_id", "kind"],
+            ["id"],
+            versionColumn: null,
+            tenantColumn: "tenant_id",
+            tenantProviderType: typeof(Guid),
+            versionGenerated: false,
+            mutable: true,
+            rootColumnCount: 2,
+            discriminatorOrdinal: 2
+        );
+
+        var join = new JoinTable(
+            TableName.From("receipt_cards"),
+            owners,
+            payments,
+            KeyColumns.Of("receipt_id"),
+            KeyColumns.Of("payment_id"),
+            joinTenantColumn: "tenant_id",
+            targetFilter: DiscriminatorFilter.Of("card", "credit_card")
+        );
+
+        await Assert
+            .That(Positional.Render(join.SelectByOwner()))
+            .EndsWith(
+                "WHERE \"j\".\"receipt_id\" = $1 AND \"t\".\"kind\" IN ($2, $3) "
+                    + "AND \"j\".\"tenant_id\" = $4 AND \"t\".\"tenant_id\" = $4"
             );
     }
 

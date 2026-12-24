@@ -470,7 +470,7 @@ internal enum StoredRowsState : byte
 
 ### 4. Flush order, concurrency, and lifecycle
 
-**Flush order (`FlushOrder.cs:L32-L42`, `WriteKind.cs:L7-L38`):**
+**Flush order (`FlushOrder`, `WriteKind`; the join kinds of ADR-0035 go between 3 and 4):**
 
 1. `WriteKind.VersionOnly` (index `0`, `StepAfterGuards = 1` unchanged) — owner guards for both
    entity collections and element collections (`OptimisticLock(true)` default, ADR-0024). Sent
@@ -503,11 +503,12 @@ collection ([benchmark 0024](../benchmarks/0024-clean-flush-write-kinds.md)).
   only when a tracked type can write collection rows (`FlushOrder.ElementWriteOwnerCount`).
 - A session allocates nothing more than before the kinds were added: the choice is a value and a
   flag, not a list per session.
-- The join rows of ADR-0035 take a set of their own, never `ElementRows`: a session with only
-  element collections must not walk the join kinds, nor the reverse. The tracker of the owning side
-  declares that set, the tracker of an `.Inverse` side does not, the join write source only
-  executes, and their settlement is skipped unless a tracked type declares the set. ADR-0035 numbers
-  its join kinds from 5, values that `ElementDelete` and `ElementInsert` now hold.
+- The join rows of ADR-0035 take a set of their own, `WriteKindSet.JoinRows`, never `ElementRows`:
+  a session with only element collections does not walk the join kinds, nor the reverse. The
+  tracker of a type that owns a many-to-many declares it, the tracker of an `.Inverse` side does
+  not, and the join write source only executes. The two sets compose for a type with both. The
+  join lists are settled by the source itself, not by the trackers, and an empty source costs a
+  flush one check. Join kinds are numbered `7` to `9`.
 
 The order and the statements of a flush did not change. `FlushOrderWriteKindsTests` counts what a
 clean flush asks each tracker for, so a kind walked by every session fails a test without timing.
@@ -596,7 +597,7 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
   (`FlushOrder.cs:L85`) registers element-only owners and `EntityTracker.Evict`/`Clear` detach
   their `PersistentElementBag<TElement>` instances (`_detached = true`), those that lost their place
   in the field included (Decision 2). Delete acceptance on `EntryState.Deleting` also runs
-  `ElementBagDetacher.Instance` so re-adding a previously deleted owner re-wraps its list with
+  `DeletedBagDetacher.Instance` so re-adding a previously deleted owner re-wraps its list with
   `StoredRowsState.Unknown` and `Modified = true`. `Evict` and delete acceptance record the owner in
   its loaders; `Clear` records all of them at once.
 - An initialized detached bag remains readable in memory as an ordinary list; an uninitialized
@@ -722,7 +723,7 @@ Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch.
   `Fetch`, `Get` and `Initialize` take, and `ElementCollectionEdge` (plus typed read/bind
   descriptors).
 - `Torpor.Sessions.Collections`: `PersistentElementBag<TElement>`,
-  `ElementCollectionLoader<TElement>`, `StoredRowsState`, `ElementBagDetacher`,
+  `ElementCollectionLoader<TElement>`, `StoredRowsState`, `DeletedBagDetacher`,
   `ElementOwnerChange`,
   `OwnerVersionChange.IsElementDue`, and internal layer-cycle interfaces
   `IElementCollectionBag`, `IElementList<out TElement>`, `IElementCollectionLoaders`, and
@@ -732,7 +733,7 @@ Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch.
   `IElementCollectionFetchSource`, `IElementCollectionSource`.
 - `Torpor.Sessions.Queries`: `ElementCollectionReader`, `ElementCollectionQuery`.
 - `Torpor.Sessions.Stateless`: `StatelessElementCollectionSource`.
-- `Torpor.Sessions.Tracking`: `ElementCollectionWriteSource`, `IElementWriteHost`.
+- `Torpor.Sessions.Tracking`: `ElementCollectionWriteSource`, `ICollectionWriteHost`.
 - Zero reflection, zero `MakeGenericType`, zero runtime expression trees, and zero boxing for
   value-type elements.
 

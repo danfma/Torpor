@@ -30,6 +30,18 @@ public abstract partial class ManyToManyScenarios(ScenarioDatabase database)
             END IF;
         END $$;
 
+        CREATE TABLE IF NOT EXISTS m2m_people (id uuid PRIMARY KEY, version integer NOT NULL);
+        CREATE TABLE IF NOT EXISTS m2m_friendships (
+            person_id uuid NOT NULL REFERENCES m2m_people (id),
+            friend_id uuid NOT NULL REFERENCES m2m_people (id),
+            PRIMARY KEY (person_id, friend_id)
+        );
+        CREATE TABLE IF NOT EXISTS m2m_assets (id uuid PRIMARY KEY, kind text NOT NULL);
+        CREATE TABLE IF NOT EXISTS m2m_asset_tags (asset_id uuid NOT NULL, tag_id uuid NOT NULL);
+        CREATE TABLE IF NOT EXISTS m2m_playlists (id uuid PRIMARY KEY, version integer NOT NULL);
+        CREATE TABLE IF NOT EXISTS m2m_playlist_tags (playlist_id uuid NOT NULL, tag_id uuid NOT NULL);
+        CREATE TABLE IF NOT EXISTS m2m_kits (id uuid PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS m2m_kit_laptops (kit_id uuid NOT NULL, laptop_id uuid NOT NULL);
         CREATE TABLE IF NOT EXISTS m2m_courses (id uuid PRIMARY KEY, title text NOT NULL);
         CREATE TABLE IF NOT EXISTS m2m_tags (
             id uuid PRIMARY KEY,
@@ -129,7 +141,6 @@ public abstract partial class ManyToManyScenarios(ScenarioDatabase database)
 
         await Assert.That(tag.Courses.Count).IsEqualTo(2);
         await Assert.That(tag.Courses.Any(c => ReferenceEquals(c, course))).IsTrue();
-        await Assert.That(() => course.Tags.Clear()).Throws<NotSupportedException>();
         await Assert.That(session.IsDirty()).IsFalse();
 
         await session.Flush(api);

@@ -497,8 +497,9 @@ if (args is ["schema"])
      included when they have it (Decision 4).
    - `GenerateSchemaCreationScript()` still refuses what the other rules refuse, in a join table as
      in any other: a column over 63 bytes, a name two objects share, a type it does not create.
-   - A many-to-many with a type of a class hierarchy is still refused when the factory is built
-     (ADR-0035), so no script sees one yet.
+   - A many-to-many with a type of a class hierarchy was refused when this slice was built.
+     ADR-0035 slice 3 lifted it: the join table's foreign key references the hierarchy's table, for
+     an owner and for a target.
 4. **Guide (built).** `docs/guide/migrations.md` shows the snapshot test, what to edit by hand (the last column
    of the table in Context), the `23502` and `23503` cases, and recipes for Flyway, DbUp and Atlas.
    `docs/specification.md:409` and ADR-0029 are updated. *Exit:* each recipe we print was run once.

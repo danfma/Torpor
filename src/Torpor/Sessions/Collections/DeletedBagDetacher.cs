@@ -4,19 +4,16 @@ using System.Collections.Generic;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>
-/// Records that the session stops tracking an entity, because it was evicted or its delete flush
-/// was accepted (ADR-0036): every element list it had is then detached, the one in the field and
-/// any it held before, so giving one to the instance again adopts it as a new list.
+/// Lets go of a deleted entity's own element collection and many-to-many bags when its delete flush
+/// is accepted (ADR-0036, ADR-0035), so re-adding the same instance in the same session wraps them
+/// again and writes their rows: a many-to-many bag is detached, and the loader of an element
+/// collection records the owner as gone, which also covers the eviction of an entity.
 /// </summary>
-internal sealed class ElementBagDetacher : ICollectionVisitor
+internal sealed class DeletedBagDetacher : ICollectionVisitor
 {
-    public static ElementBagDetacher Instance { get; } = new();
+    public static DeletedBagDetacher Instance { get; } = new();
 
-    private ElementBagDetacher() { }
-
-    public bool DecidesWrites => false;
-
-    public bool Detaches => false;
+    private DeletedBagDetacher() { }
 
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
@@ -27,6 +24,13 @@ internal sealed class ElementBagDetacher : ICollectionVisitor
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId> { }
+
+    public void VisitManyToMany<TTarget>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TTarget> field
+    )
+        where TTarget : class => visit.DetachManyToMany(index, field);
 
     public void VisitElement<TElement, TOwnerId>(
         in CollectionCascade visit,

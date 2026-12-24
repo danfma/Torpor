@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
+using Torpor.Sessions.Joins;
 
 namespace Torpor.Sessions.Collections;
 
@@ -69,6 +70,18 @@ public abstract class CollectionLoader<TChild>
     /// <param name="members">The loaded children.</param>
     /// <param name="owner">The entity that owns the collection.</param>
     internal virtual void LinkLoaded(IList<TChild> members, object owner) { }
+
+    /// <summary>
+    /// Gets the join rows the collection's bags write, for the owning side of a many-to-many
+    /// (ADR-0035); <see langword="null"/> for any other collection.
+    /// </summary>
+    internal virtual OwningJoin<TChild>? Join => null;
+
+    /// <summary>Gets <see cref="Join"/> if anything has needed it yet, without creating it.</summary>
+    internal virtual OwningJoin<TChild>? CreatedJoin => null;
+
+    /// <summary>Gets whether the collection's bags write join rows; creates nothing.</summary>
+    internal virtual bool WritesJoin => false;
 
     /// <summary>Gets whether a loaded collection keeps a snapshot of its members, to find orphans.</summary>
     // Read-only bags refuse mutations, so they never produce orphans to diff against a snapshot.

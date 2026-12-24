@@ -103,7 +103,7 @@ public sealed class MappedFieldSuppressorTests
     }
 
     [Test]
-    public async Task AMappingRefusedForItsHierarchyHasNoMappedFields()
+    public async Task AManyToManyOfAHierarchyRootIsAMappedField()
     {
         const string domain = """
             public class Payment
@@ -144,7 +144,7 @@ public sealed class MappedFieldSuppressorTests
 
         var diagnostics = await Analyze(domain, mapping);
 
-        await Assert.That(On(diagnostics, "CS0649", "_tags").IsSuppressed).IsFalse();
+        await Assert.That(On(diagnostics, "CS0649", "_tags").IsSuppressed).IsTrue();
     }
 
     [Test]

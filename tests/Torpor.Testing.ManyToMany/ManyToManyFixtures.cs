@@ -28,6 +28,12 @@ public sealed class M2mTag
 
     private M2mTag() { }
 
+    public M2mTag(Guid id, string title)
+    {
+        _id = id;
+        _title = title;
+    }
+
     public Guid Id => _id;
 
     public string Title
@@ -54,6 +60,8 @@ public sealed class M2mAccount
     public Guid Tenant { get; private set; }
 
     public IList<M2mTag> Tags => _tags;
+
+    public void Replace(IList<M2mTag> tags) => _tags = tags;
 }
 
 public sealed class M2mProject

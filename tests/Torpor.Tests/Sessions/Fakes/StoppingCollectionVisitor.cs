@@ -10,10 +10,6 @@ namespace Torpor.Tests.Sessions.Fakes;
 
 internal sealed class StoppingCollectionVisitor(bool stopsAfterFirst = true) : ICollectionVisitor
 {
-    public bool DecidesWrites => false;
-
-    public bool Detaches => false;
-
     public int Owners { get; private set; }
 
     public bool IsComplete => stopsAfterFirst && Owners != 0;
@@ -46,4 +42,11 @@ internal sealed class StoppingCollectionVisitor(bool stopsAfterFirst = true) : I
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_trackers")]
     private static extern ref EntityTrackers Trackers(Session session);
+
+    public void VisitManyToMany<TTarget>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TTarget> field
+    )
+        where TTarget : class { }
 }

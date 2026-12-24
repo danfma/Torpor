@@ -30,7 +30,11 @@ internal sealed class StatelessJoinCollectionLoader<TTarget>(
     )
     where TTarget : class
 {
-    internal override ICollectionScopeBinder? Scope => new OwnerTenantScope(Support.OwnerTenant);
+    internal override ICollectionScopeBinder? Scope =>
+        new OwnerTenantScope(
+            Support.OwnerTenant,
+            Support.JoinFilters[Associations.JoinIndexOf(Slot)]
+        );
 
     internal override void LinkLoaded(IList<TTarget> members, object owner) { }
 

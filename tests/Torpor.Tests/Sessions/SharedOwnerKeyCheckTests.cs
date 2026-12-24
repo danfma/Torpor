@@ -41,8 +41,9 @@ public sealed class SharedOwnerKeyCheckTests
         BindInsert(check, sink, child: Tenant, owner: Other);
 
         await Assert.That(check.Matches).IsFalse();
+
         await Assert
-            .That(check.Refusal("the link").Message)
+            .That(check.Refusal(Edge(0), "the link").Message)
             .Contains("'tenant_id'")
             .And.Contains("Group._links");
     }
@@ -91,7 +92,7 @@ public sealed class SharedOwnerKeyCheckTests
         BindInsert(check, sink, child: Tenant, owner: Other);
 
         await Assert.That(check.Matches).IsFalse();
-        await Assert.That(check.Refusal("the link").Message).Contains($"'{Tenant}'");
+        await Assert.That(check.Refusal(Edge(1), "the link").Message).Contains($"'{Tenant}'");
     }
 
     [Test]
@@ -117,25 +118,25 @@ public sealed class SharedOwnerKeyCheckTests
     {
         sink.Add(child);
         sink.Add("tutor");
-        check.BeginOwnerKey();
+        check.BeginCompared();
         sink.Add(owner);
         sink.Add(7);
     }
 
-    private static SharedOwnerKeyCheck Check()
+    private static SharedOwnerKeyCheck Check() => new(Edge(0));
+
+    private static OwnerKeyEdge Edge(int shared)
     {
         var shape = EntityShape
             .Create(TableName.From("links"), ["tenant_id", "role"], ["tenant_id"])
             .WithOwnerKey("group_id");
 
-        return new SharedOwnerKeyCheck(
-            new OwnerKeyEdge(
-                KeyColumns.Of("tenant_id", "group_id"),
-                "Group",
-                "_links",
-                shape,
-                [0, -1]
-            )
+        return new OwnerKeyEdge(
+            KeyColumns.Of("tenant_id", "group_id"),
+            "Group",
+            "_links",
+            shape,
+            [shared, -1]
         );
     }
 }

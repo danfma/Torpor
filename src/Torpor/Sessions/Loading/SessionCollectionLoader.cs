@@ -67,7 +67,7 @@ internal class SessionCollectionLoader<TChild> : CollectionLoader<TChild>, IBatc
         int join,
         ICollectionOwners? owners
     )
-        : base(ownerType, edge.Collection, edge.Cascade, edge.OptimisticLock, readOnly: true)
+        : base(ownerType, edge.Collection, edge.Cascade, edge.OptimisticLock)
     {
         _source = source;
         _select = support.Selects[slot];
@@ -245,9 +245,17 @@ internal class SessionCollectionLoader<TChild> : CollectionLoader<TChild>, IBatc
 
         var next = _owners.Collect(_field, this, touched, _mark, _batchSize.Value - 1, owners);
 
-        // A candidate whose queued members fail the ownership check is left out, never an error.
+        // A candidate whose queued members fail the ownership check, or with a link a load could hide,
+        // is left out, never an error.
         for (var i = owners.Count - 1; i >= 0; i--)
         {
+            if (BagOf(owners[i]).HasKeptLinks)
+            {
+                owners.RemoveAt(i);
+
+                continue;
+            }
+
             try
             {
                 BagOf(owners[i]).EnsureQueuedPending();

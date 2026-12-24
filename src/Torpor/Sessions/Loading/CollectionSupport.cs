@@ -23,6 +23,8 @@ internal record CollectionSupport(
     /// <summary>Gets, for each many-to-many collection, the columns that hold the owner's key in its array select.</summary>
     public virtual KeyColumns[] JoinReadKeys => [];
 
+    public virtual DiscriminatorFilter?[] JoinFilters => [];
+
     /// <summary>Gets the single-owner element collection selects, in declaration order.</summary>
     public virtual string[] ElementSelects => [];
 
@@ -52,7 +54,8 @@ internal record CollectionSupport(
         string[] elementSelects,
         string[] elementArraySelects,
         ITenantBinder ownerTenant,
-        KeyColumns[] joinReadKeys
+        KeyColumns[] joinReadKeys,
+        DiscriminatorFilter?[] joinFilters
     ) =>
         new OwnerScopedCollectionSupport(
             selects,
@@ -62,7 +65,8 @@ internal record CollectionSupport(
             elementSelects,
             elementArraySelects,
             ownerTenant,
-            joinReadKeys
+            joinReadKeys,
+            joinFilters
         );
 }
 
@@ -83,7 +87,8 @@ internal sealed record OwnerScopedCollectionSupport(
     string[] Elements,
     string[] ElementArrays,
     ITenantBinder Tenant,
-    KeyColumns[] JoinKeys
+    KeyColumns[] JoinKeys,
+    DiscriminatorFilter?[] Filters
 ) : CollectionSupport(Selects, ArraySelects, OwnerKey)
 {
     public override bool HasDatabaseTypedKeys => DatabaseTypedKeys;
@@ -95,4 +100,6 @@ internal sealed record OwnerScopedCollectionSupport(
     public override ITenantBinder OwnerTenant => Tenant;
 
     public override KeyColumns[] JoinReadKeys => JoinKeys;
+
+    public override DiscriminatorFilter?[] JoinFilters => Filters;
 }

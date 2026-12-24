@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Emission;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
@@ -162,7 +163,12 @@ internal sealed class HierarchyPersistenceEmitter
         var associations = Associations;
         var members = _layout.Members.Select(member => member.Writer).ToList();
 
-        var collections = _layout.Collections.Select(collection => collection.Writer).ToList();
+        List<ICollectionWriter> collections =
+        [
+            .. _layout.Collections.Select(collection => collection.Writer),
+            .. _layout.ManyToMany,
+        ];
+
         var elements = _layout.ElementCollections.Select(element => element.Writer).ToList();
 
         associations.WriteLoaderAttachment();

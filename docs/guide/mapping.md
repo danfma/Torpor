@@ -411,27 +411,60 @@ document, and reading the owner with its values about 1.4 times. An unchanged ba
 almost nothing, while a document is serialized to be compared
 ([benchmark 0022](../benchmarks/0022-element-collections.md)).
 
-## Many-to-many collections: loaded, not written yet
+## Many-to-many collections
 
 `ManyToMany<TTarget>` maps a private `IList<TTarget>` field held through a join table that has no
-columns of its own ([ADR-0035](../adr/0035-many-to-many-collections.md)). Torpor loads it as it
-loads a `OneToMany`: on first use, in batches with `BatchSize`, with `Initialize`, with
+columns of its own ([ADR-0035](../adr/0035-many-to-many-collections.md)). Torpor writes its join
+rows at flush and loads it as it loads a `OneToMany`: on first use, in batches with `BatchSize`, with `Initialize`, with
 `Get(id, association)` and with `Query().Fetch`, also in a stateless session. Owners that link the
 same target hold the same instance in a session, and one instance each in a stateless session. A
-tenant's owner reads only the join rows of its tenant.
+tenant's owner reads and writes only the join rows of its tenant.
 
-Torpor does not write join rows yet, so it refuses, with `NotSupportedException`, what would need
-one written by an `ISession`:
+One side owns the join table; the other names it with `.Inverse` and writes nothing. A flush
+compares the owning list with the links it was read with, by the targets' identifiers, and sends
+one statement per link that changed:
 
-- a loaded list is read-only: `Add`, `Insert`, `Remove`, `Clear` and assigning a member throw,
-  also before the list was loaded;
-- adding an entity whose list has members throws at `Add`;
-- a flush throws when the list of an entity was replaced, or when an owning side is deleted.
+- an add to a list that was never loaded inserts its link without loading it, so adding a link the
+  table already holds fails on the table's unique key; load the list first if it may be there;
+- deleting an owner deletes all its links first, without loading them;
+- a link that another transaction removed fails the flush with `StaleObjectStateException`. So
+  does removing a target that was deleted earlier in the session, if the foreign key cascades: the
+  session does not edit the loaded lists that held it;
+- a changed list that holds one target twice, or a target deleted in the session, fails the flush
+  (an unchanged list is not inspected, so deleting a target it holds is the foreign key's to refuse);
+- a change to the list of a loaded, versioned owner, loaded or not, increments and checks its
+  version, unless the collection says `OptimisticLock(false)`;
+- `Cascade.Persist` also saves new targets; without it, a new target is linked by its identifier,
+  and the database refuses it through the foreign key if it has no row.
 
-Deleting an inverse side deletes its own row only: what happens to its join rows is up to the
-database, through its foreign keys. An `IStatelessSession` write ignores the collection, as for any
-collection: an insert writes no join row, and a delete of an owner leaves the join rows to the
-database.
+**Replacing the list** of a loaded owner with another one deletes every link of the owner and
+inserts the current ones.
+
+> **Warning:** a replaced list loses the values the database keeps in extra columns of a join row,
+> such as a column with a default or one a trigger fills. Edit the list Torpor gave instead: that
+> writes only what changed.
+
+Assigning the same list back before a flush is not a replacement, and the list of another entity is
+refused. A list you had read when a flush replaced it replaces again if you assign it back. One you
+had not read shows the links the database holds when you read it. Do not assign back a list that you
+added to without reading it: if the list that replaced it wrote the same link, the next flush
+inserts it again and the database refuses it.
+
+A read-only owner cannot be made writable while its field holds a list that Torpor already wrapped
+and whose join rows the session does not know: `SetReadOnly(owner, false)`, or a writable read that
+would promote it, throws `InvalidOperationException`, and the owner stays read-only. Such a list is
+one you had read before it was replaced, assigned back, or one you assigned that a flush wrapped and
+then refused. Put back the list Torpor gave, the last one it read or wrote, or evict the owner and
+load it again.
+
+A plain list of your own, such as a new `List<T>`, is not refused: the owner is made writable, and the
+next flush writes the list as a replacement, although you assigned it while the owner was read-only.
+Nor is `null`, which stands for an empty list, so that flush deletes every link of the owner.
+
+A read-only entity's collection is not written: a change to it fails the flush. An
+`IStatelessSession` write ignores the collection, as for any collection: an insert writes no join
+row, and a delete of an owner leaves the join rows to the database. Deleting an inverse side
+deletes its own row only, so give the join table foreign keys that say what happens to its links.
 
 `ValidateSchemaAsync` compares the join table of the owning side: it must exist, and hold the owner
 key, the target key and the tenant column, a shared column once, each with the type of the column it
@@ -441,11 +474,6 @@ column of the table that is `NOT NULL` without a default, so an application with
 keys. The
 [create script](migrations.md#a-create-script-for-an-empty-schema) writes the table with both, and with an
 index on the columns of the foreign key to the target.
-
-The list of an added entity cannot be read in the session that added it: every use throws, as does
-`Get(id, association)` for it, while `Fetch` and `Initialize(owner, association)` load nothing. Load
-the entity in another session to read it. Until Torpor writes join tables, map the join table as an
-entity of its own when you have to write links.
 
 ## Hierarchies: one table for a class and its subclasses
 
@@ -546,8 +574,10 @@ public sealed class WirePaymentMapping : SubclassMapping<WirePayment>
   its own over one identity map ([queries](queries.md#repositories-and-signature-queries)). An
   abstract subclass with no concrete type below it is the exception (`TORP0073`, beside
   [`TORP0168`](diagnostics-reference.md#torp0168-abstract-subclass-with-no-concrete-type-below-it)).
-- **Many-to-many does not take a hierarchy yet.** A `ManyToMany` on a root, or of one of its
-  classes, is TORP0166: map the join table as an entity of its own.
+- **Many-to-many takes a hierarchy on either side.** A root declares it for every row, and a root
+  or one of its classes is a target; the select of a subclass target narrows to its rows. A
+  subclass declares none, so a many-to-many that targets a subclass cannot have an inverse side
+  (`TORP0177`).
 
 ## Composite keys
 
