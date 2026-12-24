@@ -289,7 +289,7 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     public void ResetElementWrites()
     {
-        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        for (var position = 0; position < _flushOrder.ElementWriteOwnerCount; position++)
         {
             _flushOrder.CollectionOwnerAt(position).ResetElementWrites();
         }
@@ -297,7 +297,7 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     public void AcceptElementWrites()
     {
-        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        for (var position = 0; position < _flushOrder.ElementWriteOwnerCount; position++)
         {
             _flushOrder.CollectionOwnerAt(position).AcceptElementWrites();
         }
@@ -305,7 +305,7 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     public void RejectElementWrites()
     {
-        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        for (var position = 0; position < _flushOrder.ElementWriteOwnerCount; position++)
         {
             _flushOrder.CollectionOwnerAt(position).RejectElementWrites();
         }

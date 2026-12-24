@@ -505,6 +505,9 @@ adds:
 - `JoinDelete = 6` (checked, expects `affected == 1`)
 - `JoinInsert = 7` (unchecked)
 
+5 and 6 are now taken by `ElementDelete` and `ElementInsert`;
+[ADR-0036](0036-element-collections.md) section 4 rules the join set.
+
 **No `FlushRanks` edges are added.** Because join writes run after all entity `Insert`s and
 before all entity `Delete`s, mutual many-to-many associations (`Student` <-> `Course`) and
 self-references (`User` <-> `User`) never trigger `TORP0031`.
