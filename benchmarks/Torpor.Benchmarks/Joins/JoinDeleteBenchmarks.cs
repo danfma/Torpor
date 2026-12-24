@@ -43,10 +43,10 @@ public class JoinDeleteBenchmarks : JoinBenchmarks
     [IterationCleanup(Target = nameof(Torpor))]
     public void CloseSessions() => _torpor!.Close();
 
-    [Benchmark]
+    [Benchmark(OperationsPerInvoke = LinkSets.Operations)]
     public Task Torpor() => _torpor!.FlushAsync();
 
-    [Benchmark]
+    [Benchmark(OperationsPerInvoke = LinkSets.Operations)]
     public async Task Batch()
     {
         foreach (var links in Sets)
@@ -55,7 +55,7 @@ public class JoinDeleteBenchmarks : JoinBenchmarks
         }
     }
 
-    [Benchmark]
+    [Benchmark(OperationsPerInvoke = LinkSets.Operations)]
     public async Task Unnest()
     {
         foreach (var links in Sets)
@@ -64,7 +64,7 @@ public class JoinDeleteBenchmarks : JoinBenchmarks
         }
     }
 
-    [Benchmark]
+    [Benchmark(OperationsPerInvoke = LinkSets.Operations)]
     public async Task UnnestCounted()
     {
         foreach (var links in Sets)

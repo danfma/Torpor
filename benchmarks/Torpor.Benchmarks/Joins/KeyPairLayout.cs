@@ -9,21 +9,21 @@ internal sealed class KeyPairLayout<TKey> : JoinLayout
 {
     private readonly string _name;
     private readonly string _type;
-    private readonly string _keyOfNumber;
+    private readonly Func<string, string> _keyOf;
     private readonly TKey[] _owners;
     private readonly TKey[] _targets;
 
     private KeyPairLayout(
         string name,
         string type,
-        string keyOfNumber,
+        Func<string, string> keyOf,
         Func<int, TKey> owner,
         Func<int, TKey> target
     )
     {
         _name = name;
         _type = type;
-        _keyOfNumber = keyOfNumber;
+        _keyOf = keyOf;
         _owners = new TKey[Owners];
         _targets = new TKey[Targets];
 
@@ -39,13 +39,19 @@ internal sealed class KeyPairLayout<TKey> : JoinLayout
     }
 
     public static KeyPairLayout<long> Longs { get; } =
-        new("long", "bigint", "n", static number => number, static number => number);
+        new(
+            "long",
+            "bigint",
+            static number => number,
+            static number => number,
+            static number => number
+        );
 
     public static KeyPairLayout<Guid> Guids { get; } =
         new(
             "guid",
             "uuid",
-            "('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid",
+            static number => $"('00000000-0000-4000-8000-' || lpad({number}::text, 12, '0'))::uuid",
             GuidOf,
             GuidOf
         );
@@ -68,26 +74,18 @@ internal sealed class KeyPairLayout<TKey> : JoinLayout
         """;
 
     public override string Seed => $"""
-        INSERT INTO {OwnerTable} SELECT {_keyOfNumber} FROM generate_series(0, {Owners - 1}) AS n;
-        INSERT INTO {TargetTable} SELECT {_keyOfNumber} FROM generate_series(0, {Targets - 1}) AS n;
+        INSERT INTO {OwnerTable} SELECT {_keyOf("n")} FROM generate_series(0, {Owners - 1}) AS n;
+        INSERT INTO {TargetTable} SELECT {_keyOf("n")} FROM generate_series(0, {Targets - 1}) AS n;
         """;
 
     public override string Refill => $"""
         TRUNCATE {LinkTable};
         INSERT INTO {LinkTable} (owner_id, target_id)
         SELECT o.id, t.id
-        FROM (SELECT {_keyOfNumber} AS id
+        FROM (SELECT {_keyOf("n")} AS id
               FROM generate_series({WrittenOwners}, {Owners - 1}) AS n) AS o
-        CROSS JOIN (SELECT {_keyOfNumber} AS id
+        CROSS JOIN (SELECT {_keyOf("n")} AS id
               FROM generate_series(0, {FillerLinks - 1}) AS n) AS t;
-        """;
-
-    /// <summary>Gets the statement that adds more owners, numbered from a first one, with their links.</summary>
-    public string Fill(int firstOwner, int owners) => $"""
-        INSERT INTO {OwnerTable} SELECT generate_series({firstOwner}, {firstOwner + owners - 1});
-        INSERT INTO {LinkTable} (owner_id, target_id)
-        SELECT o, t FROM generate_series({firstOwner}, {firstOwner + owners - 1}) AS o
-        CROSS JOIN generate_series(0, {FillerLinks - 1}) AS t;
         """;
 
     public override string Vacuum => $"VACUUM ANALYZE {LinkTable}";
@@ -127,6 +125,18 @@ internal sealed class KeyPairLayout<TKey> : JoinLayout
 
         parameters.Add(new NpgsqlParameter<TKey[]> { TypedValue = owners });
         parameters.Add(new NpgsqlParameter<TKey[]> { TypedValue = targets });
+    }
+
+    public override string Fill(int firstOwner, int owners)
+    {
+        var added = $"generate_series({firstOwner}, {firstOwner + owners - 1})";
+
+        return $"""
+            INSERT INTO {OwnerTable} SELECT {_keyOf(added)};
+            INSERT INTO {LinkTable} (owner_id, target_id)
+            SELECT {_keyOf("o")}, {_keyOf("t")} FROM {added} AS o
+            CROSS JOIN generate_series(0, {FillerLinks - 1}) AS t;
+            """;
     }
 
     // The same value the SQL of the seed builds from the number.

@@ -93,4 +93,16 @@ internal sealed class TenantLayout : JoinLayout
         parameters.Add(new NpgsqlParameter<long[]> { TypedValue = owners });
         parameters.Add(new NpgsqlParameter<long[]> { TypedValue = targets });
     }
+
+    public override string Fill(int firstOwner, int owners)
+    {
+        var added = $"generate_series({firstOwner}, {firstOwner + owners - 1})";
+
+        return $"""
+            INSERT INTO join_bench_tenant_owners SELECT '{Tenant}', {added};
+            INSERT INTO join_bench_tenant_links (tenant_id, owner_id, target_id)
+            SELECT '{Tenant}', o, t FROM {added} AS o
+            CROSS JOIN generate_series(0, {FillerLinks - 1}) AS t;
+            """;
+    }
 }

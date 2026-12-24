@@ -5,8 +5,8 @@ namespace Torpor.Benchmarks.Joins;
 
 /// <summary>
 /// One join table of two foreign keys and a composite primary key: its DDL, the statements both ways
-/// of writing send, and how a link is bound to each. The single-row statements are the ones a Torpor
-/// flush sends (ADR-0035).
+/// of writing send, and how a link is bound to each. The single-row statements are one command per link,
+/// as a flush sent them when benchmark 0025 was measured (ADR-0035).
 /// </summary>
 internal abstract class JoinLayout
 {
@@ -22,15 +22,6 @@ internal abstract class JoinLayout
     public const int Targets = 1_000;
 
     public const int Owners = WrittenOwners + FillerOwners;
-
-    public static JoinLayout Of(JoinKeyShape shape) =>
-        shape switch
-        {
-            JoinKeyShape.LongKeys or JoinKeyShape.ManyOwners => KeyPairLayout<long>.Longs,
-            JoinKeyShape.GuidKeys => KeyPairLayout<Guid>.Guids,
-            JoinKeyShape.Tenant => TenantLayout.Instance,
-            _ => throw new ArgumentOutOfRangeException(nameof(shape), shape, "Unknown shape."),
-        };
 
     public abstract string LinkTable { get; }
 
@@ -59,4 +50,16 @@ internal abstract class JoinLayout
     public abstract void BindRow(NpgsqlParameterCollection parameters, Link link);
 
     public abstract void BindArrays(NpgsqlParameterCollection parameters, Link[] links);
+
+    /// <summary>Gets the statement that adds more owners, numbered from a first one, with their links.</summary>
+    public abstract string Fill(int firstOwner, int owners);
+
+    public static JoinLayout Of(JoinKeyShape shape) =>
+        shape switch
+        {
+            JoinKeyShape.LongKeys or JoinKeyShape.ManyOwners => KeyPairLayout<long>.Longs,
+            JoinKeyShape.GuidKeys => KeyPairLayout<Guid>.Guids,
+            JoinKeyShape.Tenant => TenantLayout.Instance,
+            _ => throw new ArgumentOutOfRangeException(nameof(shape), shape, "Unknown shape."),
+        };
 }

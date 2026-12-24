@@ -20,7 +20,7 @@ public class JoinShapeDeleteBenchmarks : JoinBenchmarks
     [IterationSetup]
     public void Store() => Restore(Sets);
 
-    [Benchmark]
+    [Benchmark(OperationsPerInvoke = LinkSets.Operations)]
     public async Task Batch()
     {
         foreach (var links in Sets)
@@ -29,7 +29,7 @@ public class JoinShapeDeleteBenchmarks : JoinBenchmarks
         }
     }
 
-    [Benchmark]
+    [Benchmark(OperationsPerInvoke = LinkSets.Operations)]
     public async Task Unnest()
     {
         foreach (var links in Sets)

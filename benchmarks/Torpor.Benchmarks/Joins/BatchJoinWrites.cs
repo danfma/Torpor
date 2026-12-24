@@ -4,8 +4,9 @@ using Npgsql;
 namespace Torpor.Benchmarks.Joins;
 
 /// <summary>
-/// The join writes as a Torpor flush sends them, by hand: one command for one link; otherwise one
-/// batch, atomic by itself for inserts, and in a transaction for deletes because each is checked.
+/// The join writes by hand, one command per link, as a flush sent them when benchmark 0025 was
+/// measured: alone for one link; otherwise in one batch, atomic by itself for inserts, and in a
+/// transaction for deletes because each is checked.
 /// </summary>
 internal static class BatchJoinWrites
 {

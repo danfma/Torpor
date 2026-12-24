@@ -5,8 +5,9 @@ using Npgsql;
 namespace Torpor.Benchmarks.Joins;
 
 /// <summary>
-/// Prints whether the one-statement insert works, and how it fails, for a native enum key and for a
-/// data source without <c>EnableArrays</c>. Nothing here is measured.
+/// Checks whether the one-statement writes work, and how they fail, for a native enum key and for a
+/// data source without <c>EnableArrays</c>, prints it, and throws when a probe does not end as
+/// expected. Nothing here is measured.
 /// </summary>
 internal static class JoinWriteProbes
 {
@@ -32,6 +33,17 @@ internal static class JoinWriteProbes
         "DELETE FROM join_bench_enum_links AS j USING unnest($1, $2) WITH ORDINALITY AS v(owner_id, color, ord) "
         + "WHERE j.owner_id = v.owner_id AND j.color = v.color RETURNING v.ord";
 
+    private const string StoreBoth =
+        "INSERT INTO join_bench_enum_links VALUES (1, 'red'), (1, 'green')";
+
+    private enum Outcome
+    {
+        Works,
+        DatatypeMismatch,
+        ArraysNotSupported,
+        Other,
+    }
+
     public static async Task RunAsync(string connectionString)
     {
         await using (var setup = NpgsqlDataSource.Create(connectionString))
@@ -48,33 +60,38 @@ internal static class JoinWriteProbes
 
         await using var plain = new NpgsqlSlimDataSourceBuilder(connectionString).Build();
 
-        await ReportAsync(arrays, "enum, text[] parameter", Insert, Colors(typeName: null));
-
         await ReportAsync(
             arrays,
-            "enum, text[] parameter and a cast",
-            CastInsert,
+            new Probe("enum, text[] parameter", Insert, Outcome.DatatypeMismatch),
             Colors(typeName: null)
         );
 
         await ReportAsync(
             arrays,
-            "enum, parameter named join_bench_color[], insert",
-            Insert,
+            new Probe("enum, text[] parameter and a cast", CastInsert, Outcome.Works),
+            Colors(typeName: null)
+        );
+
+        await ReportAsync(
+            arrays,
+            new Probe("enum, parameter named join_bench_color[], insert", Insert, Outcome.Works),
             Colors("join_bench_color[]")
         );
 
         await ReportAsync(
             arrays,
-            "enum, parameter named join_bench_color[], checked delete",
-            CheckedDelete,
+            new Probe(
+                "enum, parameter named join_bench_color[], checked delete",
+                CheckedDelete,
+                Outcome.Works,
+                Preparation: StoreBoth
+            ),
             Colors("join_bench_color[]")
         );
 
         await ReportAsync(
             plain,
-            "no EnableArrays, one statement",
-            CastInsert,
+            new Probe("no EnableArrays, one statement", CastInsert, Outcome.ArraysNotSupported),
             Colors(typeName: null)
         );
     }
@@ -91,30 +108,41 @@ internal static class JoinWriteProbes
         return colors;
     }
 
+    /// <summary>Runs a probe, prints what happened and throws when it is not what was expected.</summary>
     private static async Task ReportAsync(
         NpgsqlDataSource source,
-        string probe,
+        Probe probe,
+        NpgsqlParameter colors
+    )
+    {
+        // Each probe starts from an empty table.
+        await ExecuteAsync(source, "TRUNCATE join_bench_enum_links");
+
+        if (probe.Preparation is not null)
+        {
+            await ExecuteAsync(source, probe.Preparation);
+        }
+
+        var (outcome, detail) = await AttemptAsync(source, probe.Sql, colors);
+
+        Console.WriteLine($"// Probe: {probe.Name}: {detail}");
+
+        if (outcome != probe.Expected)
+        {
+            throw new InvalidOperationException(
+                $"Probe {probe.Name}: expected {probe.Expected}, got {outcome} ({detail})."
+            );
+        }
+    }
+
+    private static async Task<(Outcome Outcome, string Detail)> AttemptAsync(
+        NpgsqlDataSource source,
         string sql,
         NpgsqlParameter colors
     )
     {
         try
         {
-            // Each probe starts from an empty table.
-            await using (var empty = source.CreateCommand("TRUNCATE join_bench_enum_links"))
-            {
-                await empty.ExecuteNonQueryAsync();
-            }
-
-            if (sql == CheckedDelete)
-            {
-                await using var store = source.CreateCommand(
-                    "INSERT INTO join_bench_enum_links VALUES (1, 'red'), (1, 'green')"
-                );
-
-                await store.ExecuteNonQueryAsync();
-            }
-
             await using var command = source.CreateCommand(sql);
 
             command.Parameters.Add(new NpgsqlParameter<long[]> { TypedValue = [1, 1] });
@@ -122,13 +150,38 @@ internal static class JoinWriteProbes
 
             var rows = await command.ExecuteNonQueryAsync();
 
-            Console.WriteLine($"// Probe: {probe}: works, {rows} rows");
+            // Every probe writes the two colors.
+            return (rows == 2 ? Outcome.Works : Outcome.Other, $"works, {rows} rows");
         }
         catch (Exception failure) when (failure is NpgsqlException or InvalidCastException)
         {
-            Console.WriteLine(
-                $"// Probe: {probe}: fails, {failure.GetType().Name}: {failure.Message.ReplaceLineEndings(" ")}"
+            return (
+                OutcomeOf(failure),
+                $"fails, {failure.GetType().Name}: {failure.Message.ReplaceLineEndings(" ")}"
             );
         }
     }
+
+    private static async Task ExecuteAsync(NpgsqlDataSource source, string sql)
+    {
+        await using var command = source.CreateCommand(sql);
+
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static Outcome OutcomeOf(Exception failure) =>
+        failure switch
+        {
+            PostgresException { SqlState: PostgresErrorCodes.DatatypeMismatch } =>
+                Outcome.DatatypeMismatch,
+            InvalidCastException => Outcome.ArraysNotSupported,
+            _ => Outcome.Other,
+        };
+
+    private sealed record Probe(
+        string Name,
+        string Sql,
+        Outcome Expected,
+        string? Preparation = null
+    );
 }

@@ -23,14 +23,14 @@ public class JoinLargeTableDeleteBenchmarks : JoinBenchmarks
         Open(JoinKeyShape.LongKeys, Rows);
         Restore([]);
 
-        // Numbered keys beyond the owners the other rows use: only the long layout can be filled.
-        Storage.Execute(KeyPairLayout<long>.Longs.Fill(JoinLayout.Owners, OtherOwners));
+        // Numbered beyond the owners the other rows use.
+        Storage.Execute(Layout.Fill(JoinLayout.Owners, OtherOwners));
     }
 
     [IterationSetup]
     public void Store() => Storage.Add(Sets);
 
-    [Benchmark]
+    [Benchmark(OperationsPerInvoke = LinkSets.Operations)]
     public async Task Batch()
     {
         foreach (var links in Sets)
@@ -39,7 +39,7 @@ public class JoinLargeTableDeleteBenchmarks : JoinBenchmarks
         }
     }
 
-    [Benchmark]
+    [Benchmark(OperationsPerInvoke = LinkSets.Operations)]
     public async Task Unnest()
     {
         foreach (var links in Sets)
@@ -48,7 +48,7 @@ public class JoinLargeTableDeleteBenchmarks : JoinBenchmarks
         }
     }
 
-    [Benchmark]
+    [Benchmark(OperationsPerInvoke = LinkSets.Operations)]
     public async Task UnnestCounted()
     {
         foreach (var links in Sets)
