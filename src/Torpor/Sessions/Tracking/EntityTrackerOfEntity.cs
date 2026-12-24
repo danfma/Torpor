@@ -12,7 +12,7 @@ namespace Torpor.Sessions.Tracking;
 
 /// <summary>The per-session state of one entity type, as <c>Add</c> sees it.</summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal abstract partial class EntityTracker<TEntity>
+internal abstract class EntityTracker<TEntity>
     : EntityTracker,
         IEntityStaging,
         ICascadeMembers<TEntity>,
@@ -347,4 +347,74 @@ internal abstract partial class EntityTracker<TEntity>
 
     /// <inheritdoc cref="IEntityStaging.PublishValidated"/>
     public abstract void PublishValidated();
+
+    /// <summary>Tells whether a tracked instance is read-only (ADR-0032, Decision 1).</summary>
+    /// <param name="entity">The instance, tracked by this tracker, marked for deletion or not.</param>
+    /// <returns><see langword="true"/> if the instance keeps no snapshot.</returns>
+    /// <exception cref="InvalidOperationException">The instance is not tracked.</exception>
+    public abstract bool IsReadOnly(TEntity entity);
+
+    /// <summary>
+    /// Changes the mode of a tracked instance (ADR-0032, Decision 5): read-only drops its snapshot;
+    /// writable verifies its tenant, then captures its current state as the snapshot, so a change
+    /// made while it was read-only is not written. Setting the mode it has does nothing.
+    /// </summary>
+    /// <param name="entity">The instance, tracked by this tracker, marked for deletion or not.</param>
+    /// <param name="readOnly"><see langword="true"/> for read-only.</param>
+    /// <exception cref="InvalidOperationException">The instance is not tracked, or a flush is writing it, its owner guard included (ADR-0024).</exception>
+    public abstract void SetReadOnly(TEntity entity, bool readOnly);
+
+    /// <summary>
+    /// Gets whether the type can be written: <see langword="false"/> for a type mapped
+    /// <c>Mutable(false)</c>, whose every instance is read-only (ADR-0032, Decision 7).
+    /// </summary>
+    public abstract bool IsMutableType { get; }
+
+    /// <summary>Tells whether an entry is read-only; one integer read for a type that has none.</summary>
+    /// <param name="index">The entry.</param>
+    /// <returns><see langword="true"/> if the entry keeps no snapshot.</returns>
+    public abstract bool ReadOnlyAt(int index);
+
+    /// <summary>
+    /// Tells whether a hit of a call promotes its entry: the call is an explicit writable read and
+    /// the entry is loaded read-only, of a type that is not mapped <c>Mutable(false)</c>, which is
+    /// never promoted (ADR-0032, Decisions 5 and 7). One integer read for a type that has no
+    /// read-only entry.
+    /// </summary>
+    /// <param name="index">The entry the call found.</param>
+    /// <param name="mode">How the call reads.</param>
+    /// <returns><see langword="true"/> if the call makes the entry writable.</returns>
+    public abstract bool Promotes(int index, ReadMode mode);
+
+    /// <summary>
+    /// Verifies that an entry can be promoted, before anything changes and, for a call that will
+    /// promote it once its statement succeeded, before that statement is sent (ADR-0032, Decision 5,
+    /// step 1): a locked <c>Get</c> promotes only after its statement, <c>LockMode.Force</c> after
+    /// its increment, but must not lock or write a row for an instance it cannot promote. Its tenant is verified, and its owning many-to-many fields
+    /// (ADR-0035).
+    /// </summary>
+    /// <param name="index">The entry.</param>
+    /// <exception cref="TenantMismatchException">The instance belongs to another tenant; it stays read-only.</exception>
+    /// <exception cref="InvalidOperationException">An owning many-to-many field holds a replaced list; the instance stays read-only.</exception>
+    public abstract void EnsurePromotable(int index);
+
+    /// <summary>
+    /// Makes a read-only loaded entry writable, refreshing nothing (ADR-0032, Decision 5): a locked
+    /// <c>Get</c> calls it once its lock has verified the row, so a stale row promotes nothing.
+    /// </summary>
+    /// <param name="index">The entry, which <see cref="Promotes"/> answered for.</param>
+    /// <exception cref="TenantMismatchException">The instance belongs to another tenant; it stays read-only.</exception>
+    public abstract void Promote(int index);
+
+    /// <summary>
+    /// The refusal of <c>IsReadOnly</c> and <c>SetReadOnly</c> for an instance the session does not
+    /// track (ADR-0032, Decision 1), the one message of both the session and the tracker.
+    /// </summary>
+    /// <param name="id">The instance's identifier, when the tracker can read it.</param>
+    /// <returns>The exception to throw.</returns>
+    public static InvalidOperationException HasNoMode(object? id) =>
+        new(
+            $"The instance of '{typeof(TEntity).FullName}'{(id is null ? null : $" with identifier '{id}'")} is not tracked by this session, so it has no read-only mode. "
+                + "Load it or add it first."
+        );
 }

@@ -438,23 +438,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         {
             _staged?.ThrowIfReserved(id, "add");
 
-            // The targets it holds may be new entities that wait for their own Add (ADR-0013,
-            // Decision 6); the flush ownership scan verifies them.
-            Admission.Admit(
-                entity,
-                EntityOrigin.Added,
-                TenantAssignment.AcceptUnset | TenantAssignment.AcceptPendingTargets,
-                TenantOperations.Add
-            );
-
-            if (IsMutable)
-            {
-                _entries.AddNew(id, entity);
-            }
-            else
-            {
-                _entries.AddNewReadOnly(id, entity);
-            }
+            Admission.TrackAdded(id, entity);
 
             return;
         }
@@ -988,41 +972,27 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         }
 
         if (
-            !PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.MayNeed(
-                kind,
+            !PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.Find(
+                this,
                 _entries,
-                _guards
+                _guards,
+                kind,
+                start,
+                out var found
             )
         )
         {
             return default;
         }
 
-        for (var index = start; index < _entries.Count; index++)
+        if (kind != WriteKind.Insert)
         {
-            if (
-                PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.NeedsWrite(
-                    this,
-                    _entries,
-                    _guards,
-                    kind,
-                    index,
-                    out var write
-                )
-            )
-            {
-                if (kind != WriteKind.Insert)
-                {
-                    ThrowIfIdentifierAltered(index);
-                }
-
-                MarkWriting(kind, index);
-
-                return write;
-            }
+            ThrowIfIdentifierAltered(found.Index);
         }
 
-        return default;
+        MarkWriting(kind, found.Index);
+
+        return found;
     }
 
     public override bool HasWrite(WriteKind kind, int start)
@@ -1042,35 +1012,14 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             return _loaders.ElementWrites is { } elements && elements.HasWrite(kind, start);
         }
 
-        if (
-            !PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.MayNeed(
-                kind,
-                _entries,
-                _guards
-            )
-        )
-        {
-            return false;
-        }
-
-        for (var index = start; index < _entries.Count; index++)
-        {
-            if (
-                PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.NeedsWrite(
-                    this,
-                    _entries,
-                    _guards,
-                    kind,
-                    index,
-                    out _
-                )
-            )
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.Find(
+            this,
+            _entries,
+            _guards,
+            kind,
+            start,
+            out _
+        );
     }
 
     public override string PrepareWrite(

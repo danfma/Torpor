@@ -32,7 +32,7 @@ internal readonly struct EntityAdmission<TEntity, TId, TSnapshot, TPersistence, 
     /// <param name="origin">How the instance reaches the session: added, or deleted unseen.</param>
     /// <param name="accepted">What the check accepts as not owned yet; it includes an unset tenant on the instance.</param>
     /// <param name="operation">The operation, for ownership diagnostics.</param>
-    public void Admit(
+    private void Admit(
         TEntity entity,
         EntityOrigin origin,
         TenantAssignment accepted,
@@ -42,6 +42,28 @@ internal readonly struct EntityAdmission<TEntity, TId, TSnapshot, TPersistence, 
         ownership.Ensure(entity, accepted, operation);
         TPersistence.AttachLoaders(entity, loaders, origin);
         ownership.Fill(entity);
+    }
+
+    /// <summary>Admits an instance <c>Add</c> gave and tracks it as new.</summary>
+    public void TrackAdded(TId id, TEntity entity)
+    {
+        // The targets it holds may be new entities that wait for their own Add (ADR-0013,
+        // Decision 6); the flush ownership scan verifies them.
+        Admit(
+            entity,
+            EntityOrigin.Added,
+            TenantAssignment.AcceptUnset | TenantAssignment.AcceptPendingTargets,
+            TenantOperations.Add
+        );
+
+        if (TPersistence.Shape.IsMutable)
+        {
+            entries.AddNew(id, entity);
+        }
+        else
+        {
+            entries.AddNewReadOnly(id, entity);
+        }
     }
 
     /// <summary>

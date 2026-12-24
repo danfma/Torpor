@@ -77,7 +77,7 @@ internal struct OwnershipScan<TEntity, TId, TSnapshot, TOwnership>
         entries.StateAt(index) switch
         {
             EntryState.New or EntryState.Removed => true,
-            EntryState.Loaded => entries.ReadOnlyCount == 0 || !entries.IsReadOnly(index),
+            EntryState.Loaded => !entries.ReadOnlyAt(index),
             _ => false,
         } && !ownership.IsOwned(entries.EntityAt(index));
 }

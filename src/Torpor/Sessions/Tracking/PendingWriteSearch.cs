@@ -15,11 +15,40 @@ internal static class PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
 {
     /// <summary>
+    /// Finds the next entry that needs a write of a kind of the entity's rows other than an update,
+    /// which <see cref="FindUpdate"/> finds. A kind no entry can need is not scanned for.
+    /// </summary>
+    public static bool Find(
+        WriteSource source,
+        EntityEntryTable<TEntity, TId, TSnapshot> entries,
+        OwnerGuards<TEntity, TId, TSnapshot> guards,
+        WriteKind kind,
+        int start,
+        out PendingWrite write
+    )
+    {
+        if (MayNeed(kind, entries, guards))
+        {
+            for (var index = start; index < entries.Count; index++)
+            {
+                if (NeedsWrite(source, entries, guards, kind, index, out write))
+                {
+                    return true;
+                }
+            }
+        }
+
+        write = default;
+
+        return false;
+    }
+
+    /// <summary>
     /// Whether a step of the flush cursor can find a write here: the insert and delete steps skip a
     /// tracker with no new or removed entry, which the entry table counts on every state change, so
     /// a clean flush scans the entries once, for the updates (benchmark note 0013).
     /// </summary>
-    public static bool MayNeed(
+    private static bool MayNeed(
         WriteKind kind,
         EntityEntryTable<TEntity, TId, TSnapshot> entries,
         OwnerGuards<TEntity, TId, TSnapshot> guards
@@ -126,7 +155,7 @@ internal static class PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>
     /// decision behind both <see cref="EntityTracker.NextWrite"/> and the lookahead of <see cref="EntityTracker.HasWrite"/>, so
     /// they cannot diverge. Updates use <see cref="FindUpdate"/> directly.
     /// </summary>
-    public static bool NeedsWrite(
+    private static bool NeedsWrite(
         WriteSource source,
         EntityEntryTable<TEntity, TId, TSnapshot> entries,
         OwnerGuards<TEntity, TId, TSnapshot> guards,

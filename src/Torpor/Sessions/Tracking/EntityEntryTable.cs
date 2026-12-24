@@ -346,6 +346,9 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <returns><see langword="true"/> if the session knows the instance only by its delete.</returns>
     public bool IsUnseen(int index) => (_flags[index] & EntryFlags.Unseen) != 0;
 
+    /// <summary>Tells whether an entry is read-only; one integer read for a table that has none.</summary>
+    public bool ReadOnlyAt(int index) => _readOnlyCount != 0 && IsReadOnly(index);
+
     /// <summary>
     /// Tells whether an entry is read-only: tracked without a snapshot, never dirty-checked and never
     /// updated (ADR-0032, Decision 2).
