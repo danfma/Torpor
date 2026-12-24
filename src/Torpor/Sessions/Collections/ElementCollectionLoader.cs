@@ -15,9 +15,6 @@ namespace Torpor.Sessions.Collections;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public abstract class ElementCollectionLoader<TElement>
 {
-    /// <summary>What was written to, or removed from, the owners whose lists this loader reads.</summary>
-    internal ElementOwnerChanges OwnerChanges { get; }
-
     internal ElementCollectionLoader(
         Type ownerType,
         string collection,
@@ -40,6 +37,9 @@ public abstract class ElementCollectionLoader<TElement>
     internal bool OptimisticLock { get; }
 
     internal bool IsReadOnly { get; }
+
+    /// <summary>What was written to, or removed from, the owners whose lists this loader reads.</summary>
+    internal ElementOwnerChanges OwnerChanges { get; }
 
     internal virtual bool AllowDatabaseTypes => false;
 

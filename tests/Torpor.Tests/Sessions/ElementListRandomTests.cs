@@ -39,7 +39,7 @@ public sealed class ElementListRandomTests
     {
         var table = new Table();
         var factory = table.CreateFactory();
-        string? failure = null;
+        var failure = default(string);
 
         for (var seed = part; seed < Seeds && failure is null; seed += Parts)
         {
@@ -152,8 +152,7 @@ public sealed class ElementListRandomTests
             switch (_random.Next(114))
             {
                 case < 12:
-                    holder.Entity.Tags = Chance(1, 4) ? [] : [Value()];
-                    _log.Add($"assign {id} a new list {Field(holder)}");
+                    Assign(id, holder);
 
                     break;
                 case >= 12 and < 30:
@@ -173,12 +172,7 @@ public sealed class ElementListRandomTests
 
                     break;
                 case >= 57 and < 75:
-                    if (holder.Standing == Standing.Loaded)
-                    {
-                        holder.ReadOnly = !holder.ReadOnly;
-                        _session.SetReadOnly(holder.Entity, holder.ReadOnly);
-                        _log.Add($"read-only {id} {holder.ReadOnly}");
-                    }
+                    ToggleReadOnly(id, holder);
 
                     break;
                 case >= 75 and < 99:
@@ -198,11 +192,7 @@ public sealed class ElementListRandomTests
 
                     break;
                 case >= 107 and < 110:
-                    if (holder.Standing == Standing.Untracked && Chance(1, 2))
-                    {
-                        _holders[id] = await LoadedAsync(id);
-                        _log.Add($"get a new instance of {id}");
-                    }
+                    await GetNewInstanceAsync(id, holder);
 
                     break;
                 case >= 110 and < 113:
@@ -214,6 +204,35 @@ public sealed class ElementListRandomTests
 
                     break;
             }
+        }
+
+        private void Assign(int id, Holder holder)
+        {
+            holder.Entity.Tags = Chance(1, 4) ? [] : [Value()];
+            _log.Add($"assign {id} a new list {Field(holder)}");
+        }
+
+        private void ToggleReadOnly(int id, Holder holder)
+        {
+            if (holder.Standing != Standing.Loaded)
+            {
+                return;
+            }
+
+            holder.ReadOnly = !holder.ReadOnly;
+            _session.SetReadOnly(holder.Entity, holder.ReadOnly);
+            _log.Add($"read-only {id} {holder.ReadOnly}");
+        }
+
+        private async Task GetNewInstanceAsync(int id, Holder holder)
+        {
+            if (holder.Standing != Standing.Untracked || !Chance(1, 2))
+            {
+                return;
+            }
+
+            _holders[id] = await LoadedAsync(id);
+            _log.Add($"get a new instance of {id}");
         }
 
         private void GiveBack(int id, Holder holder)
@@ -322,7 +341,7 @@ public sealed class ElementListRandomTests
             var wanted = _holders.Select((holder, id) => Wanted(id, holder)).ToArray();
 
             // Asking first brings every list up to date, so it is left out half the time.
-            bool? dirty = Chance(1, 2) ? _session.IsDirty() : null;
+            var dirty = Chance(1, 2) ? (bool?)_session.IsDirty() : null;
             var rejects = Chance(1, 5);
 
             table.FailsAfter = rejects ? _random.Next(4) : -1;

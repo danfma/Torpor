@@ -367,7 +367,8 @@ internal enum StoredRowsState : byte
     its last written list and that of its last removal. **Every accepted write of a list is
     recorded**, the insert of a new owner included, and so is every deletion or eviction of an owner.
     `Clear()` sets one loader-wide number and drops the table. A written owner costs one entry per
-    collection written.
+    collection written, and so does an evicted or deleted owner, one per element collection, even
+    if nothing was written for it.
   - A bag keeps the counter it saw when it was created, filled or accepted. When it is looked at and
     the counter has moved, it looks its owner up. A clean flush compares `int`s and allocates
     nothing; after a write or a removal in the collection, each bag looks its owner up once.
