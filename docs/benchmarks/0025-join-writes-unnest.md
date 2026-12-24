@@ -1,7 +1,10 @@
 # Benchmark 0025: join writes in one unnest statement against the batch (#202)
 
 Is one statement with typed arrays measurably faster than the batch a flush sends for the links of a
-many-to-many, with no regression on 1 to 5 rows? Only measurements: nothing under `src/` changed.
+many-to-many ([ADR-0035](../adr/0035-many-to-many-collections.md)), with no regression on 1 to 5
+rows? Only measurements: nothing under `src/` changed.
+
+Measured on 2026-12-24. **Development notes, not a public claim.**
 
 ## Recommendation
 
@@ -48,19 +51,50 @@ positions form needs no second statement, and no savepoint inside a transaction 
 
 ## The plan depends on the size of the join table
 
-`EXPLAIN` of both unnest deletes with bound arrays, on a temporary table of 100 links per owner:
+`EXPLAIN` of both unnest deletes with bound arrays, on the `long` tables in the sizes of the
+benchmark:
 
-| Links in the statement | About 10,000 other rows | About 200,000 other rows |
-|---:|---|---|
-| 10 | nested loop, primary key index | nested loop, primary key index |
-| 100 | hash join, sequential scan of the join table | nested loop, primary key index |
-| 1,000 | hash join, sequential scan of the join table | nested loop, primary key index |
+| Links in the statement | Rows in the small table | Small table, positions | Small table, count | About 200,000 rows, both forms |
+|---:|---:|---|---|---|
+| 10 | 10,320 | nested loop, primary key index | nested loop, primary key index | nested loop, primary key index |
+| 100 | 13,200 | hash join, sequential scan, hashes the array | hash semi join, sequential scan, hashes the array | nested loop, primary key index |
+| 1,000 | 42,000 | hash join, sequential scan, hashes the join table | hash join, sequential scan, hashes the array | nested loop, primary key index |
 
-The count form also hashes the array to remove duplicates first. So the delete figures at 100 and 1,000
-rows in the main tables read the whole of a small table, and the large-table case was added for the other
-plan: -82.1% at 100 rows and -90.7% at 1,000, against
--57.7% and -78.6% on the small one. A join table larger than 200,000
-rows was not timed.
+The count form removes duplicates from the array with a `HashAggregate` in every one of these plans
+but one: at 100 links on the small table it runs a semi join and needs none. At 1,000 links on the
+small table the positions form builds its hash over the 42,000 rows of the join table and the count
+form over the array. That is the likely reason for the +45.7% above; it was not proven.
+
+So the delete figures at 100 and 1,000 rows in the main tables read the whole of a small table, and
+the large-table case was added for the other plan: -82.1% at 100 rows and -90.7% at 1,000, against
+-57.7% and -78.6% on the small one. A join table larger than about 242,000 rows was not timed.
+
+The plans were taken apart from the timed runs, on PostgreSQL 17.11 (`postgres:17-alpine`, default
+settings), with `psql`. The tables are the ones `KeyPairLayout<long>` creates and seeds. For each
+size (`rows` is 10, 100 or 1000; `large` is 0 or 1):
+
+```sql
+TRUNCATE join_bench_long_links;
+INSERT INTO join_bench_long_links
+SELECT o, t FROM generate_series(2000, 2099) AS o CROSS JOIN generate_series(0, 99) AS t;
+INSERT INTO join_bench_long_links
+SELECT o, t FROM generate_series(2100, 4099) AS o CROSS JOIN generate_series(0, 99) AS t
+WHERE :large = 1;
+INSERT INTO join_bench_long_links
+SELECT o, t FROM generate_series(0, 31) AS o CROSS JOIN generate_series(0, :rows - 1) AS t;
+VACUUM ANALYZE join_bench_long_links;
+
+PREPARE positions(bigint[], bigint[]) AS
+DELETE FROM join_bench_long_links AS j USING unnest($1, $2) WITH ORDINALITY AS v(owner_id, target_id, ord)
+WHERE j.owner_id = v.owner_id AND j.target_id = v.target_id RETURNING v.ord;
+PREPARE counted(bigint[], bigint[]) AS
+DELETE FROM join_bench_long_links WHERE (owner_id, target_id) IN (SELECT * FROM unnest($1, $2));
+
+SELECT array_agg(0::bigint) AS owners, array_agg(n::bigint) AS targets
+FROM generate_series(0, :rows - 1) AS n \gset
+EXPLAIN (COSTS OFF) EXECUTE positions(:'owners', :'targets');
+EXPLAIN (COSTS OFF) EXECUTE counted(:'owners', :'targets');
+```
 
 ## Other shapes
 
@@ -81,7 +115,7 @@ Checked for working only, not timed.
 
 ## Method
 
-- **One machine, PostgreSQL beside the benchmark**, so there is almost no network latency. Neon
+- **One machine, PostgreSQL beside the benchmark**, so there is almost no network latency.
   Neoverse-V2, 4 CPUs, 7 GB of RAM; PostgreSQL 17.12 in a container (`postgres:17-alpine`, 2 CPUs, 2 GB,
   `max_wal_size=4GB`, `checkpoint_timeout=30min`, `fsync` on); .NET 10.0.16; Npgsql 11.0.0;
   BenchmarkDotNet 0.15.8, 10 warmup and 40 measured iterations, one invocation per iteration, 32
@@ -92,9 +126,11 @@ Checked for working only, not timed.
   more as one batch with no explicit transaction (no write is checked, and the batch is atomic); deletes
   of 2 rows or more as `BEGIN`, the batch, `COMMIT`; one row as one autocommit command. Nothing is
   prepared, on either side. The unnest contenders use the same rules.
-- The hand-written contenders take a connection from the pool for each operation. The Torpor flush is a
-  real flush of a session that added or cleared that many tags of one course; loading the entities is
-  outside the measured time, and the session holds its connection.
+- The hand-written contenders rent one pooled connection for each operation and return it, inside the
+  measured time, the reset of the connection included. The Torpor contender is a real flush of a
+  session that added or cleared that many tags of one course. It prepares 32 sessions before the
+  measured time, each holding its own connection for the iteration; loading the entities and
+  releasing the connections are outside it.
 - **Table state.** Before each iteration, outside the measured time and the same way for every
   contender: the join table is truncated, 10,000 filler rows are put back, the links to delete are
   added (none for inserts), and the table is vacuumed and analyzed. Autovacuum is off on these tables.
@@ -107,15 +143,17 @@ Checked for working only, not timed.
   the same sign. The control's medians stay within a few percent; single rounds of it moved much more
   (see "Control per round"), so "not distinguishable" at a small gain does not mean no gain.
 - Table sizes during the deletes: 10,000 filler rows plus 32 times `Rows` links (13,200 at 100 rows,
-  42,000 at 1,000), which is also the state the `EXPLAIN` above used.
+  42,000 at 1,000), the sizes the `EXPLAIN` above used.
 - The benchmark host now also registers the two join mappings of the Torpor contender beside those of
   the other benchmarks; the effect on their figures was not measured.
 - Reproduce, per round: with `TORPOR_BENCH_PG` set, run
   `dotnet run --project benchmarks/Torpor.Benchmarks -c Release -- --filter <contender> --artifacts <dir>`
   once per side, one after the other: the Torpor methods, the batch methods, the unnest methods, and
   the batch methods again in a second worktree (the control). Reverse the order on every even round, do
-  8 rounds, divide by 32, and apply the verdict rule above to the medians and the per-round ratios.
-  Measured at `6c4d222`; later commits change no measured path.
+  8 rounds, and apply the verdict rule above to the medians and the per-round ratios. The
+  `OperationsPerInvoke` attribute that makes BenchmarkDotNet print figures per operation was added
+  after the measurement; the published figures were divided by 32 by hand, which is the same figure.
+  Measured at `6c4d222` (a commit of the branch of #202, not in main after the squash).
 
 ## Design questions for an implementation
 
@@ -218,7 +256,10 @@ Rounds: 8. Times and allocations are per operation (the measured invocation divi
 
 ### The Torpor flush
 
-"Difference" is the batch by hand minus unnest, medians, set against the whole flush.
+"Difference" is the batch by hand minus unnest, medians, set against the whole flush. The share is an
+estimate: the flush runs on a session that already holds its connection, while each operation by
+hand rents and returns one (see "Method"). The pair that decides, batch against unnest, is not
+affected.
 
 | Operation | Rows | Flush P50 | Flush allocated | Batch by hand P50 | Batch by hand allocated | Difference (batch - unnest) | Share of the flush |
 |---|---:|---:|---:|---:|---:|---:|---:|
