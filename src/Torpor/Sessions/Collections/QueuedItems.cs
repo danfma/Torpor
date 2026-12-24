@@ -108,8 +108,7 @@ internal sealed class QueuedItems<T> : IList<T>
         for (var index = 0; index < _items.Count; index++)
         {
             var item = _items[index];
-            var withRow =
-                item is not null && PersistentBag<T>.IsRowStanding(loader.StandingOf(item));
+            var withRow = item is not null && BagMembers<T>.IsRowStanding(loader.StandingOf(item));
 
             _flags[index] = withRow ? QueuedEntryFlags.WithRow : QueuedEntryFlags.None;
             hasAnyWithRow |= withRow;
@@ -239,7 +238,7 @@ internal sealed class QueuedItems<T> : IList<T>
             var withRow =
                 loader is not null
                 && item is not null
-                && PersistentBag<T>.IsRowStanding(loader.StandingOf(item));
+                && BagMembers<T>.IsRowStanding(loader.StandingOf(item));
 
             if (withRow)
             {

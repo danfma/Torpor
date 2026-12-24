@@ -315,7 +315,8 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
         _modified = false;
 
         // A member the session wrote or deleted since is no longer unwritten.
-        var unwritten = _unwrittenCount > 0 ? StillUnwritten() : null;
+        var unwritten =
+            _unwrittenCount > 0 ? BagBaseline<T>.StillUnwritten(Unwritten(), _loader) : null;
 
         UntrackQueuedWithRow();
 
@@ -340,7 +341,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
         if (_loader.KeepsSnapshot && _items is { } items)
         {
-            Keep(Baseline(items, unwritten), unwritten);
+            Keep(BagBaseline<T>.Compose(items, unwritten), unwritten);
         }
         else if (_unwrittenCount > 0)
         {
@@ -407,13 +408,13 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
         }
 
         var members = Members;
-        var unwritten = WithoutRow(members);
+        var unwritten = BagBaseline<T>.WithoutRow(members, Snapshot(), _loader);
 
         // An unloaded bag has no seen members before it loads, and one that keeps no snapshot keeps
         // none: either holds the unwritten members alone.
         if (_loader.KeepsSnapshot && _items is { } items)
         {
-            Keep(Baseline(items, unwritten), unwritten);
+            Keep(BagBaseline<T>.Compose(items, unwritten), unwritten);
         }
         else
         {
@@ -431,7 +432,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
     internal bool IsUnwritten(T member) =>
         _loader.CreatedJoin is { } join
             ? join.IsUnwritten(this, member)
-            : _unwrittenCount > 0 && HoldsInstance(Unwritten(), member);
+            : _unwrittenCount > 0 && BagMembers<T>.HoldsInstance(Unwritten(), member);
 
     /// <summary>
     /// Removes every pre-eviction occurrence of <paramref name="member"/> marked as having a row
@@ -476,7 +477,8 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
         }
     }
 
-    private bool HasRow(T? item) => item is not null && IsRowStanding(_loader.StandingOf(item));
+    private bool HasRow(T? item) =>
+        item is not null && BagMembers<T>.IsRowStanding(_loader.StandingOf(item));
 
     /// <summary>
     /// Records the removal of a member: a change of the membership, unless no row held the member
@@ -514,18 +516,18 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
         var hasRow = HasRow(item);
 
-        if (ContainsInstance(items, item))
+        if (BagMembers<T>.ContainsInstance(items, item))
         {
             return !hasRow;
         }
 
-        var remaining = Without(Unwritten(), item);
+        var remaining = BagMembers<T>.Without(Unwritten(), item);
         var seen = Snapshot();
         ReadOnlySpan<T> tail = remaining;
 
         // Only a bag that keeps its seen members has an orphan to find: the member now has a row, and
         // is in them already when the rows loaded after its insert held it.
-        var joinsSeen = hasRow && _loader.KeepsSnapshot && !HoldsInstance(seen, item);
+        var joinsSeen = hasRow && _loader.KeepsSnapshot && !BagMembers<T>.HoldsInstance(seen, item);
 
         Keep(joinsSeen ? [.. seen, item, .. tail] : [.. seen, .. tail], remaining);
 
@@ -537,81 +539,6 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         _snapshot = snapshot;
         _unwrittenCount = unwritten?.Length ?? 0;
-    }
-
-    /// <summary>The unwritten members the session still does not write, in order; <see langword="null"/> when none.</summary>
-    private T[]? StillUnwritten()
-    {
-        List<T>? kept = null;
-
-        foreach (var member in Unwritten())
-        {
-            if (member is not null && _loader.StandingOf(member) is EntityStanding.Untracked)
-            {
-                (kept ??= []).Add(member);
-            }
-        }
-
-        return kept?.ToArray();
-    }
-
-    /// <summary>
-    /// The snapshot of a loaded bag: its members the database holds, then <paramref name="unwritten"/>.
-    /// </summary>
-    private static T[] Baseline(IList<T> items, T[]? unwritten)
-    {
-        if (unwritten is null)
-        {
-            return Copy(items);
-        }
-
-        var baseline = new List<T>(items.Count);
-
-        foreach (var item in items)
-        {
-            if (!HoldsInstance(unwritten, item))
-            {
-                baseline.Add(item);
-            }
-        }
-
-        baseline.AddRange(unwritten);
-
-        return baseline.ToArray();
-    }
-
-    /// <summary>
-    /// The members of <paramref name="members"/> that no row holds: not in the snapshot already, and
-    /// untracked or tracked as new by the session; <see langword="null"/> when none.
-    /// </summary>
-    private T[]? WithoutRow(IList<T>? members)
-    {
-        if (members is null)
-        {
-            return null;
-        }
-
-        List<T>? withoutRow = null;
-
-        foreach (var member in members)
-        {
-            if (member is null)
-            {
-                continue;
-            }
-
-            var standing = _loader.StandingOf(member);
-
-            if (
-                standing is EntityStanding.Untracked or EntityStanding.New
-                && !HoldsInstance(Snapshot(), member)
-            )
-            {
-                (withoutRow ??= []).Add(member);
-            }
-        }
-
-        return withoutRow?.ToArray();
     }
 
     // A read-only bag refuses a change before it loads: a refusal is no reason to send a select.
@@ -693,11 +620,11 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
         // The unwritten members queued before the load stay unwritten, unless the rows hold them now:
         // the session wrote them since.
-        var unwritten = _unwrittenCount > 0 ? NotIn(Unwritten(), rows) : null;
+        var unwritten = _unwrittenCount > 0 ? BagMembers<T>.NotIn(Unwritten(), rows) : null;
 
         if (_loader.KeepsSnapshot)
         {
-            Keep(unwritten is null ? Copy(rows) : [.. rows, .. unwritten], unwritten);
+            Keep(unwritten is null ? BagMembers<T>.Copy(rows) : [.. rows, .. unwritten], unwritten);
         }
         else if (_unwrittenCount > 0)
         {
@@ -715,7 +642,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
                     !(
                         _loader.Join is { } join
                             ? join.Holds(rows, added)
-                            : ContainsInstance(rows, added)
+                            : BagMembers<T>.ContainsInstance(rows, added)
                     )
                 )
                 {
@@ -789,7 +716,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
         foreach (var member in Unwritten())
         {
-            if (!ContainsInstance(promotedWithRow, member))
+            if (!BagMembers<T>.ContainsInstance(promotedWithRow, member))
             {
                 (remaining ??= []).Add(member);
             }
@@ -974,99 +901,6 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
             throw SharedCollection(bag, owner, loader);
         }
     }
-
-    private static bool HoldsInstance(ReadOnlySpan<T> items, T candidate)
-    {
-        foreach (var item in items)
-        {
-            if (ReferenceEquals(item, candidate))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>The members of <paramref name="items"/> that are not <paramref name="removed"/>; <see langword="null"/> when none.</summary>
-    private static T[]? Without(ReadOnlySpan<T> items, T removed)
-    {
-        var kept = items.Length;
-
-        foreach (var item in items)
-        {
-            if (ReferenceEquals(item, removed))
-            {
-                kept--;
-            }
-        }
-
-        if (kept == 0)
-        {
-            return null;
-        }
-
-        var copy = new T[kept];
-        var position = 0;
-
-        foreach (var item in items)
-        {
-            if (!ReferenceEquals(item, removed))
-            {
-                copy[position++] = item;
-            }
-        }
-
-        return copy;
-    }
-
-    /// <summary>The members of <paramref name="members"/> that <paramref name="rows"/> does not hold; <see langword="null"/> when none.</summary>
-    private static T[]? NotIn(ReadOnlySpan<T> members, IList<T> rows)
-    {
-        List<T>? absent = null;
-
-        foreach (var member in members)
-        {
-            if (!ContainsInstance(rows, member))
-            {
-                (absent ??= []).Add(member);
-            }
-        }
-
-        return absent?.ToArray();
-    }
-
-    private static bool ContainsInstance(IList<T> items, T candidate)
-    {
-        foreach (var item in items)
-        {
-            if (ReferenceEquals(item, candidate))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static T[] Copy(ICollection<T> source)
-    {
-        // An empty collection, the usual one of a new owner, shares the empty array instead of
-        // allocating a zero-length one per accepted owner.
-        if (source.Count == 0)
-        {
-            return [];
-        }
-
-        var copy = new T[source.Count];
-
-        source.CopyTo(copy, 0);
-
-        return copy;
-    }
-
-    internal static bool IsRowStanding(EntityStanding standing) =>
-        standing is EntityStanding.Loaded or EntityStanding.Removed;
 
     internal static InvalidOperationException SharedCollection(
         PersistentBag<T> other,
