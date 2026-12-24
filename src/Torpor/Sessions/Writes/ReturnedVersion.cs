@@ -5,8 +5,9 @@ using System.Threading.Tasks;
 namespace Torpor.Sessions.Writes;
 
 /// <summary>
-/// What a write that returns its version reported (ADR-0016, Decision 4): the rows it affected,
-/// whether a row with exactly one field came back, and the version in it.
+/// What a write that returns rows reported: the rows it affected, and, for a write that returns its
+/// version (ADR-0016, Decision 4), whether a row with exactly one field came back and the version in
+/// it. A source that reads its own rows (<see cref="IReturnedRowsReader"/>) gives no version.
 /// </summary>
 /// <param name="Affected">The rows the statement affected.</param>
 /// <param name="Returned">Whether a row came back with exactly one field.</param>
@@ -83,6 +84,14 @@ internal readonly record struct ReturnedVersion(int Affected, bool Returned, uin
 
         return new ReturnedVersion(reader.RecordsAffected, returned, version);
     }
+
+    /// <summary>Tells whether the execution must read rows from a write.</summary>
+    /// <param name="write">The write.</param>
+    /// <param name="readsVersions">Whether the execution reads the versions writes return.</param>
+    /// <returns>Whether its source reads its rows, or it returns a version to read.</returns>
+    public static bool ReturnsRows(in PendingWrite write, bool readsVersions) =>
+        write.Source is IReturnedRowsReader
+        || (readsVersions && write.Source.ReturnsVersion(write.Kind));
 
     /// <summary>
     /// Runs a write that returns rows: the source's own, when it reads them, and otherwise the

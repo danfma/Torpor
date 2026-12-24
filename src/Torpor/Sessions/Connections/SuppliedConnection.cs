@@ -31,6 +31,8 @@ internal sealed class SuppliedConnection : SessionConnection
     // The application's data source is not known, so the connection stands for it.
     public override object ArraySupportKey => _supplied;
 
+    public override bool SharesArraySupport => false;
+
     public override void Dispose() => _ = Detached();
 
     public override ValueTask DisposeAsync()

@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Diagnostics;
 using Torpor.Sessions.Writes;
 
 namespace Torpor.Sessions.Joins.Coalescing;
@@ -62,12 +61,7 @@ internal sealed class JoinArrayDelete(
 
             if (removed[row] == 0)
             {
-                var id = owner.Host.OwnerKey.Identify(owner.Host.EntityAt(owner.EntryIndex));
-
-                throw TorporTelemetry.Raised(
-                    new StaleObjectStateException(owner.OwnerType, id),
-                    owner.OwnerType
-                );
+                throw owner.LinkGone();
             }
 
             throw new InvalidOperationException(

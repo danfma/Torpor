@@ -8,9 +8,10 @@ namespace Torpor.Sessions.Writes;
 
 /// <summary>
 /// The writes of one batch that need a look at their outcome, by their position in the batch: those
-/// whose affected rows are checked (ADR-0010, Decision 3) and, when the execution reads versions,
-/// those that return a database-generated version (ADR-0016, Decision 4). A batch with neither
-/// allocates nothing. A mutable struct local to one execution.
+/// whose affected rows are checked (ADR-0010, Decision 3), those that return a database-generated
+/// version when the execution reads versions (ADR-0016, Decision 4), and those whose source reads
+/// its own rows (<see cref="IReturnedRowsReader"/>). A batch with none of them allocates nothing. A
+/// mutable struct local to one execution.
 /// </summary>
 /// <remarks>
 /// The remembered writes live in an array rented from the shared pool, which the execution gives
@@ -36,7 +37,7 @@ internal struct BatchWriteChecks
     /// Gets whether any write added to the batch returns rows the execution must read: a version,
     /// or rows its source reads itself.
     /// </summary>
-    public readonly bool ReadsVersions => _returnsRows;
+    public readonly bool ReadsRows => _returnsRows;
 
     /// <summary>Remembers a write added to the batch at a position, when its outcome must be looked at.</summary>
     /// <param name="position">The position of the write's command in the batch.</param>
@@ -46,7 +47,7 @@ internal struct BatchWriteChecks
     {
         var checksRows = write.Kind.ChecksRows();
         var returnsVersion = readsVersions && write.Source.ReturnsVersion(write.Kind);
-        var returnsRows = returnsVersion || write.Source is IReturnedRowsReader;
+        var returnsRows = ReturnedVersion.ReturnsRows(write, readsVersions);
 
         if (!checksRows && !returnsRows)
         {
@@ -84,7 +85,7 @@ internal struct BatchWriteChecks
     /// no more result sets, that write and every later one are recorded as not returned.
     /// </summary>
     /// <param name="reader">The reader of the executed batch.</param>
-    public readonly void ReadVersions(DbDataReader reader)
+    public readonly void ReadResults(DbDataReader reader)
     {
         var reading = false;
 
@@ -122,11 +123,11 @@ internal struct BatchWriteChecks
         }
     }
 
-    /// <summary>Reads the returned versions asynchronously; see <see cref="ReadVersions"/>.</summary>
+    /// <summary>Reads the returned rows asynchronously; see <see cref="ReadResults"/>.</summary>
     /// <param name="reader">The reader of the executed batch.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>A task that completes when every returning write is read.</returns>
-    public readonly async ValueTask ReadVersionsAsync(
+    public readonly async ValueTask ReadResultsAsync(
         DbDataReader reader,
         CancellationToken cancellationToken
     )

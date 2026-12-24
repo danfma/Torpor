@@ -1,4 +1,5 @@
 using System;
+using Torpor.Diagnostics;
 using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Joins;
@@ -15,4 +16,15 @@ internal readonly record struct JoinOwner(
     int JoinIndex,
     Type OwnerType,
     bool IsAdded
-);
+)
+{
+    /// <summary>The failure of a delete whose link of this owner was already gone.</summary>
+    public Exception LinkGone() =>
+        TorporTelemetry.Raised(
+            new StaleObjectStateException(
+                OwnerType,
+                Host.OwnerKey.Identify(Host.EntityAt(EntryIndex))
+            ),
+            OwnerType
+        );
+}

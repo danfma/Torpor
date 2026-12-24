@@ -44,7 +44,7 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
             target.BeforeSend();
             target.Connection.BeginStatement(command);
 
-            if (ReturnsRows(write))
+            if (ReturnedVersion.ReturnsRows(write, _readsVersions))
             {
                 VerifyReturned(write, ReadReturned(target, command, write.Source));
             }
@@ -56,10 +56,6 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
             write = writes.Next();
         } while (write.Exists);
     }
-
-    private bool ReturnsRows(in PendingWrite write) =>
-        write.Source is IReturnedRowsReader
-        || (_readsVersions && write.Source.ReturnsVersion(write.Kind));
 
     /// <summary>Runs a write that returns rows, observed as one statement.</summary>
     private static ReturnedVersion ReadReturned(
@@ -129,7 +125,7 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
                 target.BeforeSend();
                 target.Connection.BeginStatement(command);
 
-                if (ReturnsRows(write))
+                if (ReturnedVersion.ReturnsRows(write, _readsVersions))
                 {
                     ReturnedVersion returned;
 

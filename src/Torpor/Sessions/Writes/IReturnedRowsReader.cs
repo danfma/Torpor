@@ -18,6 +18,9 @@ internal interface IReturnedRowsReader
     /// <summary>Asynchronous <see cref="ReadRows"/>.</summary>
     /// <param name="reader">The reader, at the write's result set.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns><see langword="true"/> once the rows are read.</returns>
+    /// <returns>
+    /// <see langword="true"/> once the rows are read. The value keeps the awaiter the type of a
+    /// row read, so the batch read that entity flushes share does not grow.
+    /// </returns>
     Task<bool> ReadRowsAsync(DbDataReader reader, CancellationToken cancellationToken);
 }

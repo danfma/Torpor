@@ -70,7 +70,7 @@ internal static class JoinCoalescing
         // What a supplied connection answers is remembered for that connection only, and an
         // application may open one for each unit of work: asking it must pay for itself.
         var atLeast =
-            ask && target.Connection is SuppliedConnection ? JoinArrayThresholds.WorthAsking : 0;
+            ask && !target.Connection.SharesArraySupport ? JoinArrayThresholds.WorthAsking : 0;
 
         return joins.Group(atLeast);
     }

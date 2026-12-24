@@ -20,9 +20,9 @@ public readonly record struct JaTicketId
             ? throw new ArgumentException("A ticket needs a uuid.", nameof(value))
             : new JaTicketId(value);
 
-    /// <summary>Wraps a uuid.</summary>
-    /// <param name="value">The uuid, not empty.</param>
-    public static implicit operator JaTicketId(Guid value) => From(value);
+    /// <summary>Unwraps the uuid.</summary>
+    /// <param name="id">The identifier.</param>
+    public static implicit operator Guid(JaTicketId id) => id.Value;
 }
 
 /// <summary>Links a target of each key type, and reads back its own version.</summary>

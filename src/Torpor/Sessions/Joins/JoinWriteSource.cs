@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
-using Torpor.Diagnostics;
 using Torpor.Sessions.Joins.Coalescing;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Writes;
@@ -175,12 +174,7 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
 
         if (affected == 0)
         {
-            var id = owner.Host.OwnerKey.Identify(owner.Host.EntityAt(owner.EntryIndex));
-
-            throw TorporTelemetry.Raised(
-                new StaleObjectStateException(owner.OwnerType, id),
-                owner.OwnerType
-            );
+            throw owner.LinkGone();
         }
 
         throw new InvalidOperationException(
