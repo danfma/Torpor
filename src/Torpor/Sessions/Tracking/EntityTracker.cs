@@ -1047,6 +1047,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                     parameters,
                     binder
                 );
+
             case WriteKind.VersionOnly:
                 return writer.Update(entity, default, VersionWrite.Checked, sink);
 
@@ -1223,9 +1224,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     }
 
     /// <summary>
-    /// Finds the next dirty loaded entry without dispatching on write kind or calling
-    /// <c>IsReadOnly</c> per entry in the writable-only case, since a clean flush scans only
-    /// updates.
+    /// Takes the next update that <see cref="PendingWriteSearch{TEntity,TId,TSnapshot,TPersistence}"/>
+    /// finds: refuses an entry whose identifier was altered, then marks it as being updated. Gives a
+    /// default write when no update is left.
     /// </summary>
     private PendingWrite NextUpdate(int start)
     {

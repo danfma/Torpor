@@ -4,8 +4,9 @@ using Torpor.Sessions.Associations;
 namespace Torpor.Sessions.Tracking;
 
 /// <summary>
-/// The exceptions a tracker's refusals raise, one message each, for one entity type and its
-/// identifier. They are built, not thrown: the caller throws.
+/// Refusals of a tracker, one message each, for one entity type and its identifier; those that other
+/// types of the tracking code raise too are shared from here. Not every refusal is here: some are
+/// built where they are raised. They are built, not thrown: the caller throws.
 /// </summary>
 internal static class TrackingRefusals<TEntity, TId>
     where TEntity : class

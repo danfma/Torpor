@@ -14,14 +14,14 @@ internal struct ReturnedVersions
     /// <summary>Keeps the version the write of an entry returned.</summary>
     /// <param name="index">The entry.</param>
     /// <param name="version">The version.</param>
-    /// <param name="entries">How many entries the table holds, the least the array grows to.</param>
-    public void Record(int index, uint version, int entries)
+    /// <param name="entryCount">How many entries the table holds, the least the array grows to.</param>
+    public void Record(int index, uint version, int entryCount)
     {
         var versions = _versions;
 
         if (versions is null || index >= versions.Length)
         {
-            Array.Resize(ref versions, Math.Max(index + 1, entries));
+            Array.Resize(ref versions, Math.Max(index + 1, entryCount));
             _versions = versions;
         }
 

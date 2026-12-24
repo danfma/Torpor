@@ -346,12 +346,18 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <returns><see langword="true"/> if the session knows the instance only by its delete.</returns>
     public bool IsUnseen(int index) => (_flags[index] & EntryFlags.Unseen) != 0;
 
-    /// <summary>Tells whether an entry is read-only; one integer read for a table that has none.</summary>
+    /// <summary>
+    /// Tells whether an entry is read-only; one integer read for a table that has none. Use it in
+    /// scans and other per-entry paths of a flush, where usually no entry is read-only; see
+    /// <see cref="IsReadOnly"/> for the rest.
+    /// </summary>
     public bool ReadOnlyAt(int index) => _readOnlyCount != 0 && IsReadOnly(index);
 
     /// <summary>
     /// Tells whether an entry is read-only: tracked without a snapshot, never dirty-checked and never
-    /// updated (ADR-0032, Decision 2).
+    /// updated (ADR-0032, Decision 2). Use it where the caller already knows that the table has a
+    /// read-only entry, or for a single entry; elsewhere use <see cref="ReadOnlyAt"/>, which tests
+    /// the read-only count first.
     /// </summary>
     /// <param name="index">The entry index.</param>
     /// <returns><see langword="true"/> if the entry is read-only.</returns>
