@@ -18,21 +18,16 @@ internal readonly record struct ReturnedVersion(int Affected, bool Returned, uin
     /// the statement affected are read after the reader is disposed, where the driver has them.
     /// </summary>
     /// <param name="command">The prepared command.</param>
+    /// <param name="write">The write of the command, whose source reads the rows.</param>
     /// <returns>What the write reported.</returns>
-    public static ReturnedVersion ReadFrom(DbCommand command)
+    public static ReturnedVersion ReadFrom(DbCommand command, in PendingWrite write)
     {
         var reader = command.ExecuteReader();
-        var returned = false;
-        var version = 0u;
+        var row = default(ReturnedRow);
 
         try
         {
-            returned = reader.FieldCount == 1 && reader.Read();
-
-            if (returned)
-            {
-                version = reader.GetFieldValue<uint>(0);
-            }
+            row = write.Source.ReadReturned(write, reader);
         }
         catch
         {
@@ -45,32 +40,28 @@ internal readonly record struct ReturnedVersion(int Affected, bool Returned, uin
         // A failed dispose after a good read propagates: it is the statement's own outcome.
         reader.Dispose();
 
-        return new ReturnedVersion(reader.RecordsAffected, returned, version);
+        return new ReturnedVersion(reader.RecordsAffected, row.Returned, row.Version);
     }
 
     /// <summary>Asynchronous <see cref="ReadFrom"/>.</summary>
     /// <param name="command">The prepared command.</param>
+    /// <param name="write">The write of the command, whose source reads the rows.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>What the write reported.</returns>
     public static async ValueTask<ReturnedVersion> ReadFromAsync(
         DbCommand command,
+        PendingWrite write,
         CancellationToken cancellationToken
     )
     {
         var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        var returned = false;
-        var version = 0u;
+        var row = default(ReturnedRow);
 
         try
         {
-            returned =
-                reader.FieldCount == 1
-                && await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-
-            if (returned)
-            {
-                version = reader.GetFieldValue<uint>(0);
-            }
+            row = await write
+                .Source.ReadReturnedAsync(write, reader, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch
         {
@@ -81,7 +72,7 @@ internal readonly record struct ReturnedVersion(int Affected, bool Returned, uin
 
         await reader.DisposeAsync().ConfigureAwait(false);
 
-        return new ReturnedVersion(reader.RecordsAffected, returned, version);
+        return new ReturnedVersion(reader.RecordsAffected, row.Returned, row.Version);
     }
 
     private static void DisposeQuietly(DbDataReader reader)

@@ -98,13 +98,10 @@ internal struct BatchWriteChecks
 
             reading = true;
 
-            var returned = reader.FieldCount == 1 && reader.Read();
+            var write = _writes[index].Write;
+            var row = write.Source.ReadReturned(write, reader);
 
-            _writes[index] = _writes[index] with
-            {
-                Returned = returned,
-                Version = returned ? reader.GetFieldValue<uint>(0) : 0,
-            };
+            _writes[index] = _writes[index] with { Returned = row.Returned, Version = row.Version };
         }
     }
 
@@ -133,15 +130,13 @@ internal struct BatchWriteChecks
 
             reading = true;
 
-            var returned =
-                reader.FieldCount == 1
-                && await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            var write = _writes[index].Write;
 
-            _writes[index] = _writes[index] with
-            {
-                Returned = returned,
-                Version = returned ? reader.GetFieldValue<uint>(0) : 0,
-            };
+            var row = await write
+                .Source.ReadReturnedAsync(write, reader, cancellationToken)
+                .ConfigureAwait(false);
+
+            _writes[index] = _writes[index] with { Returned = row.Returned, Version = row.Version };
         }
     }
 

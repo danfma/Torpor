@@ -106,6 +106,9 @@ internal sealed class ScriptedDriver
     /// </summary>
     public Func<DbParameterCollection>? CreateParameters { get; set; }
 
+    /// <summary>Gets or sets what creates a command's parameter; by default it cannot.</summary>
+    public Func<DbParameter>? CreateParameter { get; set; }
+
     public int Commits { get; private set; }
 
     public int Rollbacks { get; private set; }

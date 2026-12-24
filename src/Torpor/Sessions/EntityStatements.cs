@@ -495,7 +495,8 @@ internal sealed class EntityStatements
                     _renderer.Render(join.Insert()),
                     _renderer.Render(join.DeletePair()),
                     _renderer.Render(join.DeleteByOwner()),
-                    join.HasSharedColumns ? join.SharedOwnerIndices.ToArray() : null
+                    join.HasSharedColumns ? join.SharedOwnerIndices.ToArray() : null,
+                    join.ArrayShape() is { } shape ? _renderer.RenderJoinArrays(shape) : null
                 )
             );
         }

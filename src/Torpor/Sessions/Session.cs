@@ -12,6 +12,7 @@ using Torpor.Sessions.Collections;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Joins;
+using Torpor.Sessions.Joins.Coalescing;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Locking;
 using Torpor.Sessions.MultiTenancy;
@@ -1088,6 +1089,7 @@ internal sealed class Session
             {
                 _trackers.VerifyOwnership();
 
+                var readsLinks = JoinCoalescing.Apply(_trackers.Joins, this);
                 var first = writes.Next();
 
                 if (!first.Exists)
@@ -1103,7 +1105,7 @@ internal sealed class Session
                 }
 
                 var execution = _writeExecutions.For<PendingWriteCursor>(
-                    ProfileOf(writes, first, intoImplicitTransaction)
+                    ProfileOf(writes, first, intoImplicitTransaction, readsLinks)
                 );
 
                 _connection.BeginFlush();
@@ -1152,6 +1154,10 @@ internal sealed class Session
             {
                 _trackers.VerifyOwnership();
 
+                var readsLinks = await JoinCoalescing
+                    .ApplyAsync(_trackers.Joins, this, cancellationToken)
+                    .ConfigureAwait(false);
+
                 var first = writes.Next();
 
                 if (!first.Exists)
@@ -1169,7 +1175,7 @@ internal sealed class Session
                 }
 
                 var execution = _writeExecutions.For<PendingWriteCursor>(
-                    ProfileOf(writes, first, intoImplicitTransaction)
+                    ProfileOf(writes, first, intoImplicitTransaction, readsLinks)
                 );
 
                 _connection.BeginFlush();
@@ -1221,11 +1227,15 @@ internal sealed class Session
     private FlushProfile ProfileOf(
         in PendingWriteCursor writes,
         in PendingWrite first,
-        bool intoImplicitTransaction
+        bool intoImplicitTransaction,
+        bool readsLinks
     )
     {
         var several = writes.HasNext();
-        var inTransaction = intoImplicitTransaction || InUserTransaction;
+
+        // A delete of several links with one statement must be able to take them all back, even as
+        // the only write (ADR-0035).
+        var inTransaction = intoImplicitTransaction || InUserTransaction || readsLinks;
 
         var mayHaveCheckedWrite =
             several && !inTransaction && _writeExecutions.NeedsCheckedWriteLookahead;
@@ -1234,7 +1244,7 @@ internal sealed class Session
             Several: several,
             InTransaction: inTransaction,
             HasCheckedWrite: mayHaveCheckedWrite && HasCheckedWrite(writes, first),
-            ReadsVersions: _trackers.HasGeneratedVersions
+            ReadsVersions: _trackers.HasGeneratedVersions || readsLinks
         );
     }
 

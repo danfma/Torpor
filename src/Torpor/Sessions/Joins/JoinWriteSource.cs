@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using Torpor.Diagnostics;
+using Torpor.Sessions.Joins.Coalescing;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
@@ -18,6 +19,7 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
     private readonly List<JoinWrite> _ownerDeletes = [];
     private readonly List<JoinWrite> _pairDeletes = [];
     private readonly List<JoinWrite> _pairInserts = [];
+    private JoinArrayGrouping? _grouping;
 
     /// <summary>Gets whether a flush holds join writes it has not accepted or rejected.</summary>
     public bool HasWrites =>
@@ -49,8 +51,43 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
         return false;
     }
 
+    /// <summary>Groups the links that can go together, when the binder writes columns as arrays.</summary>
+    /// <returns>Whether there is a group.</returns>
+    public bool Group(bool bindsArrays)
+    {
+        // Below both thresholds nothing is made.
+        if (
+            !bindsArrays
+            || (
+                _pairDeletes.Count < JoinArrayThresholds.Delete
+                && _pairInserts.Count < JoinArrayThresholds.Insert
+            )
+        )
+        {
+            return false;
+        }
+
+        _grouping ??= new JoinArrayGrouping();
+        _grouping.Group(_pairDeletes, _pairInserts);
+
+        return _grouping.HasCommands;
+    }
+
+    /// <summary>Keeps the groups, or drops them when the data source writes no arrays.</summary>
+    /// <returns>Whether a delete is grouped.</returns>
+    public bool Confirm(bool supported)
+    {
+        if (!supported)
+        {
+            _grouping!.Ungroup(_pairDeletes, _pairInserts);
+        }
+
+        return _grouping!.Deletes;
+    }
+
     public void Clear()
     {
+        _grouping?.Release();
         _ownerDeletes.Clear();
         _pairDeletes.Clear();
         _pairInserts.Clear();
@@ -59,23 +96,40 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
     public PendingWrite NextWrite(WriteKind kind, int start)
     {
         var list = ListFor(kind);
+        var index = NextWithACommand(list, start);
 
-        if (start >= list.Count)
+        if (index >= list.Count)
         {
             return default;
         }
 
-        var owner = list[start].Owner;
+        var owner = list[index].Owner;
 
         if (!owner.IsAdded)
         {
             owner.Host.ThrowIfIdentifierAltered(owner.EntryIndex);
         }
 
-        return new PendingWrite(this, start, kind, default);
+        return new PendingWrite((WriteSource?)list[index].Command ?? this, index, kind, default);
     }
 
-    public bool HasWrite(WriteKind kind, int start) => start < ListFor(kind).Count;
+    public bool HasWrite(WriteKind kind, int start)
+    {
+        var list = ListFor(kind);
+
+        return NextWithACommand(list, start) < list.Count;
+    }
+
+    // A link that goes with an earlier one has no command of its own.
+    private static int NextWithACommand(List<JoinWrite> list, int start)
+    {
+        while (start < list.Count && list[start].Command is { } command && command.First != start)
+        {
+            start++;
+        }
+
+        return start;
+    }
 
     public override string PrepareWrite(
         in PendingWrite write,
@@ -146,7 +200,7 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
     ) => throw new InvalidOperationException("A join write never returns a generated version.");
 
     // A column both keys map is written once, and both must hold the same value (ADR-0035).
-    private static void BindPair(
+    internal static void BindPair(
         in JoinWrite item,
         WriteKind kind,
         object entity,
@@ -193,6 +247,4 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
                 "Not a join write kind."
             ),
         };
-
-    private readonly record struct JoinWrite(JoinOwner Owner, IJoinKeys? Keys, int Position);
 }

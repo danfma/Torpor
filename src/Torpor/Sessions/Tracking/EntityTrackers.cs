@@ -155,6 +155,9 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
 
+    /// <summary>Gets the join writes of the flush, if the session ever had one.</summary>
+    public JoinWriteSource? Joins => _flushOrder.Joins;
+
     IJoinWriteRecorder ICascadeTrackers.EnsureJoins() => _flushOrder.EnsureJoins();
 
     /// <summary>
