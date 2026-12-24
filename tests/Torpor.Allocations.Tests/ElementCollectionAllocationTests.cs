@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
 using System.Threading.Tasks;
 using Torpor.Sessions;
@@ -57,6 +58,72 @@ public sealed class ElementCollectionAllocationTests
         var allocated = FlushMeter.BytesAllocatedBy(session.Flush);
 
         await Assert.That(allocated).IsEqualTo(0);
+    }
+
+    /// <summary>
+    /// What a lazy read of one element list allocates, the driver's command and reader included:
+    /// a bag records nothing when it loads, so the figure is the one from before a replaced list
+    /// could be given back (ADR-0036, Decision 2).
+    /// </summary>
+    [Test]
+    public async Task LoadingAnElementListAllocatesNoRecordOfIt()
+    {
+        BytesPerLoad();
+
+        var perLoad = Math.Min(BytesPerLoad(), BytesPerLoad());
+
+        // Within less than the smallest record a load could add, a weak table entry of about 40 B.
+        await Assert.That(perLoad).IsEqualTo(BytesPerElementListLoad).Within(16L);
+    }
+
+#if NET11_0_OR_GREATER
+    private const long BytesPerElementListLoad = 960;
+#else
+    private const long BytesPerElementListLoad = 1040;
+#endif
+
+    private static long BytesPerLoad()
+    {
+        var driver = new ScriptedDriver { RecordsEvents = false };
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new NoopBinder(),
+            new ScriptedDataSource(driver)
+        );
+        var factory = SessionFactory.Create(provider, static catalog =>
+            catalog.Add<OwnerPersistence, Owner, int, OwnerSnapshot>()
+        );
+        using var owners = new DataTable();
+
+        owners.Columns.Add("id", typeof(int));
+        owners.Columns.Add("name", typeof(string));
+        owners.Rows.Add(0, "item");
+
+        using var session = factory.OpenSession();
+        var loaded = new Owner[OwnerCount];
+
+        for (var id = 0; id < OwnerCount; id++)
+        {
+            owners.Rows[0][0] = id;
+            driver.ReaderFor = _ => owners.CreateDataReader();
+            loaded[id] = session.Get<Owner, int>(id)!;
+        }
+
+        using var tags = new DataTable();
+
+        tags.Columns.Add("tag", typeof(string));
+        tags.Rows.Add("a");
+        driver.ReaderFor = _ => tags.CreateDataReader();
+
+        var bytes = FlushMeter.BytesAllocatedBy(() =>
+        {
+            foreach (var owner in loaded)
+            {
+                _ = owner.Tags.Count;
+            }
+        });
+
+        return bytes / OwnerCount;
     }
 
     private sealed class Owner(int id, string name)

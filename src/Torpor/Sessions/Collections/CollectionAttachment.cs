@@ -122,8 +122,8 @@ public static class CollectionAttachment
     /// <summary>
     /// Wires an element collection field to a <see cref="PersistentElementBag{TElement}"/> according
     /// to <paramref name="origin"/> (ADR-0036): <see cref="EntityOrigin.Loaded"/> starts unloaded
-    /// with <c>Unknown</c> stored rows; <see cref="EntityOrigin.Added"/> starts initialized with
-    /// <c>Empty</c> stored rows (copying fixed/read-only arrays); <see cref="EntityOrigin.Unseen"/>
+    /// with <c>Unknown</c> stored rows; <see cref="EntityOrigin.Added"/> starts initialized and
+    /// modified, also with <c>Unknown</c> stored rows (copying fixed/read-only arrays); <see cref="EntityOrigin.Unseen"/>
     /// leaves the field untouched so delete never loads or inserts.
     /// </summary>
     /// <typeparam name="TElement">The scalar, converted, enum, or component element type.</typeparam>

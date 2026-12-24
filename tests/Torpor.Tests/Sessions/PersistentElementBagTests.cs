@@ -10,7 +10,7 @@ namespace Torpor.Tests.Sessions;
 public sealed class PersistentElementBagTests
 {
     [Test]
-    public async Task AddedBagCopiesFixedArrayAndStartsModifiedWithEmptyBaseline()
+    public async Task AddedBagCopiesFixedArrayAndStartsModifiedWithUnknownBaseline()
     {
         var owner = new object();
         var loader = new FakeLoader(typeof(object), "_tags", optimisticLock: true);
@@ -21,7 +21,7 @@ public sealed class PersistentElementBagTests
 
         await Assert.That(bag.IsInitialized).IsTrue();
         await Assert.That(bag.Modified).IsTrue();
-        await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.Empty);
+        await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.Unknown);
         await Assert.That(loader.Loads).IsEqualTo(0);
 
         bag.Add("gamma");
@@ -170,6 +170,20 @@ public sealed class PersistentElementBagTests
     }
 
     [Test]
+    public async Task RowsFilledAfterAReplacementAreNotTakenAsStale()
+    {
+        var owner = new object();
+        var loader = new FakeLoader(typeof(object), "_tags", optimisticLock: true);
+        var bag = PersistentElementBag<string>.Hydrated(owner, loader);
+
+        loader.OwnerChanges.Written(owner);
+        bag.FillLoaded(["a"]);
+
+        await Assert.That(bag.Modified).IsFalse();
+        await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.NonEmpty);
+    }
+
+    [Test]
     public async Task DetachKeepsInitializedBagReadableAndRefusesUninitializedBag()
     {
         var owner = new object();
@@ -181,13 +195,13 @@ public sealed class PersistentElementBagTests
         var loaded = PersistentElementBag<string>.Hydrated(owner, loader);
 
         _ = loaded.Count;
-        loaded.Detach();
+        loader.OwnerChanges.OwnerGone(owner);
 
         await Assert.That(loaded[0]).IsEqualTo("kept");
 
         var unloaded = PersistentElementBag<string>.Hydrated(owner, loader);
 
-        unloaded.Detach();
+        loader.OwnerChanges.OwnerGone(owner);
 
         await Assert.That(() => unloaded.Count).Throws<LazyInitializationException>();
     }
@@ -268,7 +282,7 @@ public sealed class PersistentElementBagTests
         string collection,
         bool optimisticLock,
         bool readOnly = false
-    ) : ElementCollectionLoader<string>(ownerType, collection, optimisticLock, readOnly)
+    ) : ElementCollectionLoader<string>(ownerType, collection, optimisticLock, new(), readOnly)
     {
         public int Loads { get; private set; }
 

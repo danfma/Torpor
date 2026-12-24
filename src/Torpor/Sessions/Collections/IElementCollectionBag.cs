@@ -23,6 +23,4 @@ internal interface IElementCollectionBag
     void Accept();
 
     void Rebaseline();
-
-    void Detach();
 }

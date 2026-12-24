@@ -7,11 +7,14 @@ namespace Torpor.Sessions.Collections;
 
 /// <summary>
 /// The collection visit of an eviction (ADR-0031, Decision 2, items 3 and 4): each bag of this
-/// session that an evicted entity holds is detached, and the members of a collection whose cascade
+/// session that an evicted entity holds is detached (the element lists of a <c>Clear</c> excepted,
+/// see below), and the members of a collection whose cascade
 /// includes both <see cref="Cascade.Persist"/> and <see cref="Cascade.Remove"/> are evicted too,
 /// recursively, as NHibernate cascades evict along <c>all</c>, together with the members the bag
 /// was read with and that were removed from it since (its orphans). Only members in memory are
-/// visited: an uninitialized bag is never loaded to find more.
+/// visited: an uninitialized bag is never loaded to find more. For <c>Clear</c> the visit leaves
+/// element lists alone: they are detached by the <c>SessionCleared</c> call that
+/// <c>EntityTracker.Clear</c> makes on the loaders, so the visit must not be used without that call.
 /// </summary>
 internal sealed class EntityEviction : ICollectionVisitor
 {
@@ -24,7 +27,9 @@ internal sealed class EntityEviction : ICollectionVisitor
     /// <param name="trackers">The session's trackers, where the members are found.</param>
     /// <param name="cascadesMembers">
     /// Whether the members of <c>Cascade.All</c> collections are evicted; <see langword="false"/> for
-    /// <c>Clear</c>, which forgets every entry anyway and only needs the bags detached.
+    /// <c>Clear</c>, which forgets every entry anyway and only needs the bags detached: this visit
+    /// detaches the collection and many-to-many bags, and <c>SessionCleared</c> on the loaders, which
+    /// the caller must call, detaches the element lists.
     /// </param>
     /// <param name="queuedRows">
     /// The session's registry of unloaded bags whose queues hold members with rows, if any.
@@ -132,17 +137,10 @@ internal sealed class EntityEviction : ICollectionVisitor
     )
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
-        if (field is not PersistentElementBag<TElement> bag)
+        // A Clear forgets the lists of every owner at once, in the loaders, not one by one here.
+        if (_cascadesMembers)
         {
-            return;
-        }
-
-        if (
-            visit.Loaders is IElementCollectionLoaders elementLoaders
-            && elementLoaders.HoldsElement(index, bag.Loader)
-        )
-        {
-            bag.Detach();
+            UntrackedOwnerCollections.Instance.VisitElement(in visit, index, ref field, ownerId);
         }
     }
 }

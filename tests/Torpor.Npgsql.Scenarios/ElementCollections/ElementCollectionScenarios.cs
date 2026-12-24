@@ -711,6 +711,38 @@ public abstract class ElementCollectionScenarios(ScenarioDatabase database)
     }
 
     [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GivingBackAReplacedListWritesItsRowsAgain(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var factory = CreateFactory(database.DataSource);
+        var id = Guid.NewGuid();
+
+        await using (var session = factory.OpenSession())
+        {
+            var ticket = new Ticket(id, "given back") { Tags = ["first"] };
+
+            session.Add(ticket);
+            await session.Flush(api);
+
+            var first = ticket.Tags;
+
+            ticket.Tags = ["second"];
+            await session.Flush(api);
+
+            ticket.Tags = first;
+            await session.Flush(api);
+        }
+
+        await using var verify = factory.OpenSession();
+        var loaded = (await verify.Get<Ticket, Guid>(api, id))!;
+
+        await Assert.That(Joined(loaded.Tags)).IsEqualTo("first");
+    }
+
+    [Test]
     public async Task GeneratedClassMappingRoundTripsScalarNativeEnumAndComponentBags()
     {
         await EnsureSchemaAsync();
