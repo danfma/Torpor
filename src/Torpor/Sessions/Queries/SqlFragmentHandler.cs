@@ -42,6 +42,7 @@ public ref struct SqlFragmentHandler
     /// <exception cref="InvalidOperationException">The handler is <c>default</c> or consumed.</exception>
     public void AppendLiteral([ConstantExpected] string value)
     {
+        _ = Collecting();
         _hasComment |= value.Contains("--", StringComparison.Ordinal);
 
         if (value.Length > 0)
@@ -75,6 +76,8 @@ public ref struct SqlFragmentHandler
     /// </exception>
     public void AppendFormatted(SqlFragment fragment)
     {
+        _ = Collecting();
+
         foreach (var part in fragment.Content.Parts)
         {
             Add(part);
@@ -102,9 +105,12 @@ public ref struct SqlFragmentHandler
         return content;
     }
 
+    private readonly object[] Collecting() =>
+        _parts ?? throw new InvalidOperationException(Consumed);
+
     private void Add(object part)
     {
-        var parts = _parts ?? throw new InvalidOperationException(Consumed);
+        var parts = Collecting();
 
         if (_count == parts.Length)
         {

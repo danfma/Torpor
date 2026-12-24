@@ -90,6 +90,7 @@ internal sealed class SqlQuery : ISQLQuery
     public void Bind<T>(T value)
     {
         // A constant per instantiation: the one hole type that would hide a fragment from its entry.
+        // It throws because MappingCatalog registered the fragment as SQL text in every registry.
         if (typeof(T) == typeof(object) && value is SqlFragment)
         {
             _conversions.EnsureScalar<SqlFragment>();

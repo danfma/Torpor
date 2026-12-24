@@ -31,6 +31,19 @@ public sealed class SqlFragmentHandlerTests
         await Assert.That(OfAConsumedHandler).Throws<ArgumentException>();
     }
 
+    /// <summary>Appending nothing to a consumed handler is refused too.</summary>
+    [Test]
+    public async Task AnEmptyAppendToAConsumedHandlerThrows()
+    {
+        await Assert.That(AppendNoText).Throws<InvalidOperationException>();
+        await Assert.That(AppendNoFragment).Throws<InvalidOperationException>();
+    }
+
+    private static void AppendNoText() => default(SqlFragmentHandler).AppendLiteral("");
+
+    private static void AppendNoFragment() =>
+        default(SqlFragmentHandler).AppendFormatted(SqlFragment.Empty);
+
     private static (SqlFragment Fragment, Exception? Refused) AppendedAfterOf()
     {
         var sql = new SqlFragmentHandler(1, 1);
