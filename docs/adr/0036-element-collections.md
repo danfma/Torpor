@@ -317,8 +317,8 @@ Rather than loosening `where T : class` on `PersistentBag<T>` and `CollectionLoa
 - `PersistentElementBag<TElement> : IList<TElement>, IPersistentCollection` — no
   `where TElement : class`, no `IQueuedRowBag<T>`, no `QueuedItems`, no `StandingOf`, no
   `_unwrittenCount`, and no `TElement[]` snapshot copy. Its state is `_owner`, `_loader`,
-  `_items` (`IList<TElement>?`), `_storedRows` (`StoredRowsState`), `_modified`, `_detached` and the
-  `Touched` flag; it also implements the internal `IElementCollectionBag` and
+  `_items` (`IList<TElement>?`), `_storedRows` (`StoredRowsState`), `_modified`, `_detached`, the
+  loader's number it last saw (`_seen`) and the `Touched` flag; it also implements the internal `IElementCollectionBag` and
   `IElementList<TElement>`.
 - `ElementCollectionLoader<TElement>` (abstract), with `SessionElementCollectionLoader<TElement>`
   and `StatelessElementCollectionLoader<TElement>`.
@@ -359,22 +359,33 @@ internal enum StoredRowsState : byte
     so `_modified` and `_storedRows` keep their values and the next flush retries.
 
 - **A list that lost its place in the field (amended 2026-12-23).** A bag that loaded or wrote the
-  rows of an owner still describes them after the field takes another list. An accepted write of
-  one bag therefore **supersedes** every other initialized bag of that owner and collection:
-  `_modified = true`, `_storedRows = Unknown`. Giving it back to the owner is then a replacement
-  like any other: `DELETE`, then the inserts, and the owner's version is incremented as ADR-0024
-  says. Without this, the flush saw a clean bag, `IsDirty()` answered `false` and the database kept
-  the other list's rows. Rules that follow:
-  - Only an accepted write supersedes: after a rejected flush, the older list is still what the
-    database holds, and giving it back writes nothing.
-  - An unread lazy list knows no rows. Given back, it stands for the stored ones and reads them.
-  - Deleting or evicting the owner (also `Clear()`) detaches all of its bags, not only the one in
-    the field, so a list given to the instance before it is added again is written.
-  - A superseded bag given to a read-only owner is a change of a read-only collection: the flush
-    refuses it, and a promotion unloads it, as any modified bag (below).
-  - The bags of an owner are found through `ElementBagSnapshots<TElement>`, one per loader: an
-    owner-keyed weak table, the bags chained through themselves. A bag enters it when it loads or
-    is written, so a clean flush does not touch it.
+  rows of an owner still describes them after the field takes another list. Without more, the flush
+  saw a clean bag when it was given back, `IsDirty()` answered `false` and the database kept the
+  other list's rows. The record is kept by the loader, not by the bags, so that a load records
+  nothing:
+  - The loader has a counter and a weak table from owner to two numbers: that of its last
+    replacement and that of its last removal (`ElementOwnerChange`). An owner enters the table when
+    an accepted write replaces rows the bag did not know (`Unknown`, on an owner that was not
+    added), or when it is deleted or evicted. From then on, each accepted write of it advances the
+    number. `Clear()` sets one loader-wide number and drops the table.
+  - A bag keeps the counter it saw when it was created, filled or accepted. When it is looked at and
+    the counter has moved, it looks its owner up. A clean flush compares one `int` per element list
+    and allocates nothing; after a replacement or removal anywhere in the collection, each bag looks
+    its owner up once.
+  - **Replaced since it looked:** a loaded bag becomes `_modified = true`, `_storedRows = Unknown`.
+    Giving it back is a replacement like any other: `DELETE`, then the inserts, and the owner's
+    version is incremented as ADR-0024 says. An unread bag knows no rows and reads them when used.
+  - **Removed since it looked:** every bag of the owner counts as detached, the one in the field and
+    any it held before, read or not. An unread one throws `LazyInitializationException`; a loaded one
+    stays readable, and given to the instance before it is added again is adopted as a new list.
+    A new owner has no rows, so `AdoptAdded` keeps only a bag that is modified.
+  - Only an accepted write counts: after a rejected flush, the older list is still what the database
+    holds, and giving it back writes nothing.
+  - **Read-only owner:** a superseded bag given back is a change of a read-only collection, which the
+    flush refuses. A promotion unloads it, as any modified bag (below): the old list is discarded and
+    the next read comes from the database. A plain list put in while the owner was read-only is not
+    a bag, and the next flush writes it. Many-to-many refuses to promote an owner whose list was
+    replaced (ADR-0035, Decision 2); here the bag can be unloaded and no state diverges.
 
 **Bag semantics and mutation rules:**
 
@@ -586,7 +597,8 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
   their `PersistentElementBag<TElement>` instances (`_detached = true`), those that lost their place
   in the field included (Decision 2). Delete acceptance on `EntryState.Deleting` also runs
   `ElementBagDetacher.Instance` so re-adding a previously deleted owner re-wraps its list with
-  `StoredRowsState.Unknown` and `Modified = true`.
+  `StoredRowsState.Unknown` and `Modified = true`. `Evict` and delete acceptance record the owner in
+  its loaders; `Clear` records all of them at once.
 - An initialized detached bag remains readable in memory as an ordinary list; an uninitialized
   detached bag throws `LazyInitializationException` on read or mutation.
 - No recursive element eviction occurs (elements are values) and `QueuedRowRegistry` receives zero
@@ -711,6 +723,7 @@ Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch.
   descriptors).
 - `Torpor.Sessions.Collections`: `PersistentElementBag<TElement>`,
   `ElementCollectionLoader<TElement>`, `StoredRowsState`, `ElementBagDetacher`,
+  `ElementOwnerChange`,
   `OwnerVersionChange.IsElementDue`, and internal layer-cycle interfaces
   `IElementCollectionBag`, `IElementList<out TElement>`, `IElementCollectionLoaders`, and
   `IElementWriteRecorder`.

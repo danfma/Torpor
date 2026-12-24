@@ -365,7 +365,8 @@ Bag<GeneratedAllocation>("_allocations")
 - **Assigning another list replaces the rows:** the next flush deletes them and inserts the new
   ones, also when you assign back a list the owner had before. A list that was never read holds
   nothing yet: assigned back, it reads the stored rows. While the owner is read-only, a flush
-  refuses the assignment.
+  refuses the change. Making the owner writable again then discards an old list you gave back, and
+  the next read comes from the database; a new list you assigned is written by the next flush.
 
 The child table has no primary key. Index its key columns, since every load and delete filters on
 them:

@@ -149,13 +149,13 @@ public sealed class PersistentElementBagTests
         IList<string> field = ["a"];
         var bag = PersistentElementBag<string>.AdoptAdded(ref field, owner, loader);
 
-        bag.Accept();
+        bag.Accept(ownerIsAdded: false);
 
         await Assert.That(bag.Modified).IsFalse();
         await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.NonEmpty);
 
         bag.Clear();
-        bag.Accept();
+        bag.Accept(ownerIsAdded: false);
 
         await Assert.That(bag.Modified).IsFalse();
         await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.Empty);
@@ -163,10 +163,24 @@ public sealed class PersistentElementBagTests
         var unloadedLoader = new FakeLoader(typeof(object), "_tags", optimisticLock: true);
         var unloaded = PersistentElementBag<string>.Hydrated(owner, unloadedLoader);
 
-        unloaded.Accept();
+        unloaded.Accept(ownerIsAdded: false);
 
         await Assert.That(unloaded.Modified).IsFalse();
         await Assert.That(unloaded.StoredRows).IsEqualTo(StoredRowsState.Unknown);
+    }
+
+    [Test]
+    public async Task RowsFilledAfterAReplacementAreNotTakenAsStale()
+    {
+        var owner = new object();
+        var loader = new FakeLoader(typeof(object), "_tags", optimisticLock: true);
+        var bag = PersistentElementBag<string>.Hydrated(owner, loader);
+
+        loader.Written(owner, replaced: true);
+        bag.FillLoaded(["a"]);
+
+        await Assert.That(bag.Modified).IsFalse();
+        await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.NonEmpty);
     }
 
     [Test]
@@ -181,13 +195,13 @@ public sealed class PersistentElementBagTests
         var loaded = PersistentElementBag<string>.Hydrated(owner, loader);
 
         _ = loaded.Count;
-        loaded.Detach();
+        loader.OwnerGone(owner);
 
         await Assert.That(loaded[0]).IsEqualTo("kept");
 
         var unloaded = PersistentElementBag<string>.Hydrated(owner, loader);
 
-        unloaded.Detach();
+        loader.OwnerGone(owner);
 
         await Assert.That(() => unloaded.Count).Throws<LazyInitializationException>();
     }

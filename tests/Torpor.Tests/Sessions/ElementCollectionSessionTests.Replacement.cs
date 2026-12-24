@@ -4,6 +4,7 @@ using System.Data;
 using System.Data.Common;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Collections;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
@@ -254,6 +255,186 @@ public sealed partial class ElementCollectionSessionTests
         session.Flush();
 
         await AssertStored(session, table, "a");
+    }
+
+    [Test]
+    [Arguments(Removal.Evict)]
+    [Arguments(Removal.Clear)]
+    [Arguments(Removal.Delete)]
+    public async Task AnUnreadListOfARemovedOwnerThrowsAndGivenBackIsAnEmptyList(Removal removal)
+    {
+        var table = new TagTable("a");
+        using var session = table.OpenSession();
+        var owner = session.Get<Ticket, int>(9)!;
+        var unread = owner.Tags;
+
+        owner.Tags = ["b"];
+        session.Flush();
+        Remove(session, table, owner, removal);
+
+        await Assert.That(() => unread.Count).Throws<LazyInitializationException>();
+
+        owner.Tags = unread;
+        session.Add(owner);
+        session.Flush();
+
+        await Assert.That(owner.Tags).IsEmpty();
+        await Assert.That(table.Rows).IsEmpty();
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    [Test]
+    [Arguments(Removal.Evict)]
+    [Arguments(Removal.Clear)]
+    [Arguments(Removal.Delete)]
+    public async Task AnUnreadListNeverTouchedIsNotTakenAsTheRowsOfAReAddedOwner(Removal removal)
+    {
+        var table = new TagTable("a");
+        using var session = table.OpenSession();
+        var owner = session.Get<Ticket, int>(9)!;
+        var unread = owner.Tags;
+
+        owner.Tags = ["b"];
+        Remove(session, table, owner, removal);
+        owner.Tags = unread;
+        session.Add(owner);
+        session.Flush();
+
+        await Assert.That(((IPersistentCollection)owner.Tags).IsInitialized).IsTrue();
+        await Assert.That(owner.Tags).IsEmpty();
+        await Assert.That(table.Rows).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(Removal.Evict)]
+    [Arguments(Removal.Clear)]
+    [Arguments(Removal.Delete)]
+    public async Task ASupersededListOfARemovedOwnerStaysReadableAndIsWritten(Removal removal)
+    {
+        var table = new TagTable();
+        using var session = table.OpenSession();
+        var owner = await Added(session, "a");
+        var first = owner.Tags;
+
+        owner.Tags = ["b"];
+        session.Flush();
+        Remove(session, table, owner, removal);
+
+        await Assert.That(first).IsEquivalentTo(["a"], CollectionOrdering.Matching);
+
+        owner.Tags = first;
+        session.Add(owner);
+        session.Flush();
+
+        await AssertStored(session, table, "a");
+    }
+
+    [Test]
+    public async Task AnUnreadListFromBeforeAClearDoesNotHideALaterWriteFromAnOlderList()
+    {
+        var table = new TagTable("a");
+        using var session = table.OpenSession();
+        var owner = session.Get<Ticket, int>(9)!;
+        var unread = owner.Tags;
+
+        session.Clear();
+        table.Rows.Clear();
+        owner.Tags = ["b"];
+        session.Add(owner);
+        session.Flush();
+        var older = owner.Tags;
+
+        owner.Tags = unread;
+        session.Flush();
+        owner.Tags.Add("c");
+        session.Flush();
+        owner.Tags = older;
+        session.Flush();
+
+        await AssertStored(session, table, "b");
+    }
+
+    [Test]
+    public async Task AListEditedWhileReadOnlyAndReadAgainIsReplacedByTheNextOne()
+    {
+        var table = new TagTable("a");
+        using var session = table.OpenSession();
+        var owner = session.Get<Ticket, int>(9)!;
+        var first = owner.Tags;
+
+        session.SetReadOnly(owner, true);
+        first.Add("x");
+        session.SetReadOnly(owner, false);
+
+        await Assert.That(first).IsEquivalentTo(["a"], CollectionOrdering.Matching);
+
+        owner.Tags = ["b"];
+        session.Flush();
+        owner.Tags = first;
+        session.Flush();
+
+        await AssertStored(session, table, "a");
+    }
+
+    [Test]
+    public async Task APlainListPutInWhileReadOnlyIsWrittenAfterThePromotion()
+    {
+        var table = new TagTable("a");
+        using var session = table.OpenSession();
+        var owner = session.Get<Ticket, int>(9)!;
+
+        session.SetReadOnly(owner, true);
+        owner.Tags = ["b"];
+        session.SetReadOnly(owner, false);
+        session.Flush();
+
+        await AssertStored(session, table, "b");
+    }
+
+    [Test]
+    public async Task ReplacingOneOwnersListLeavesAnotherOwnersListClean()
+    {
+        var table = new TagTable();
+        using var session = table.OpenSession();
+        var owner = await Added(session, "a");
+        var other = new Ticket(10, "t10");
+
+        session.Add(other);
+        session.Flush();
+        var otherList = other.Tags;
+        owner.Tags = ["b"];
+        session.Flush();
+
+        await Assert.That(session.IsDirty()).IsFalse();
+        await Assert.That(other.Tags).IsSameReferenceAs(otherList);
+    }
+
+    public enum Removal
+    {
+        Evict,
+        Clear,
+        Delete,
+    }
+
+    // The script has no owner rows, so the insert of the same identifier stands for a re-add, and
+    // the rows of an owner that was not deleted are removed here, as from outside the session.
+    private static void Remove(ISession session, TagTable table, Ticket owner, Removal removal)
+    {
+        switch (removal)
+        {
+            case Removal.Evict:
+                session.Evict(owner);
+                break;
+            case Removal.Clear:
+                session.Clear();
+                break;
+            default:
+                session.Delete(owner);
+                session.Flush();
+                break;
+        }
+
+        table.Rows.Clear();
     }
 
     private static async Task<Ticket> Added(ISession session, string tag)

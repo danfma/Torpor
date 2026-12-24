@@ -11,6 +11,9 @@ internal interface IBatchMark
     /// <param name="count">The number of entries after the compaction.</param>
     void Remap(int[] map, int count);
 
-    /// <summary>Moves the mark back to the first entry, after the session cleared.</summary>
+    /// <summary>
+    /// Moves the mark back to the first entry, after the session cleared; a loader that numbers
+    /// what happens to its owners records that all of them are gone.
+    /// </summary>
     void Reset();
 }

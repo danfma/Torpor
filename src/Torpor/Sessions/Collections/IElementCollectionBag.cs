@@ -20,9 +20,7 @@ internal interface IElementCollectionBag
 
     int LoadedCount { get; }
 
-    void Accept();
+    void Accept(bool ownerIsAdded);
 
     void Rebaseline();
-
-    void Detach();
 }

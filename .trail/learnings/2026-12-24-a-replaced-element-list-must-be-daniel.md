@@ -11,6 +11,7 @@ touches:
   - docs/adr/0036-element-collections.md
   - docs/guide/mapping.md
   - src/Torpor/Sessions/Collections/ElementBagDetacher.cs
+  - src/Torpor/Sessions/Collections/ElementOwnerChange.cs
   - src/Torpor/Sessions/Collections/ElementCollectionLoader.cs
   - src/Torpor/Sessions/Collections/EntityEviction.cs
   - src/Torpor/Sessions/Collections/PersistentElementBag.cs
@@ -20,11 +21,11 @@ touches:
 ---
 
 ## Decided
-An accepted write of one element bag supersedes every other initialized bag of that owner (ElementBagSnapshots): marked modified with unknown stored rows, so giving it back is an ordinary replacement. Owner deletion or eviction detaches all of them.
+The element collection loader numbers what happens to an owner (replacement or removal) in a weak table that only those owners enter; each bag compares the loader's counter with the one it saw, and looks its owner up only when the counter moved. A load records nothing.
 
 ## Tried and ruled out
-Checking staleness when the field is visited: a check per entity on every clean flush, in two visitors.
-Detaching the superseded bag instead: an unread old list would start throwing on read.
+Recording every loaded bag per owner and marking the others on a write: a weak table entry per load (about 41 to 328 B), and an unread bag was in no record, so one from before an Evict passed as clean for a re-added owner and nothing was inserted.
+Detaching a superseded bag: an unread old list would start throwing on read while its owner is still tracked.
 
 ## Watch out
-A bag may claim StoredRowsState.Empty only if it is in the registry. AdoptAdded used to claim it for a new owner; such a list, replaced before the first flush and given back, sent INSERTs without the DELETE and duplicated rows.
+Every path that fills a bag must bring it up to date first, or rows just read pass as stale and are rewritten. A bag may claim StoredRowsState.Empty only from a load or an accepted write: a list adopted for a new owner once did, and duplicated rows when replaced before the first flush and given back.

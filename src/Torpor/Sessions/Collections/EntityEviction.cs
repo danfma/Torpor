@@ -127,6 +127,10 @@ internal sealed class EntityEviction : ICollectionVisitor
     )
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
-        ElementBagDetacher.Instance.VisitElement(in visit, index, ref field, ownerId);
+        // A Clear forgets the lists of every owner at once, in the loaders, not one by one here.
+        if (_cascadesMembers)
+        {
+            ElementBagDetacher.Instance.VisitElement(in visit, index, ref field, ownerId);
+        }
     }
 }

@@ -309,7 +309,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                 ? PersistentElementBag<TElement>.AdoptAdded(ref field, visit.Owner, loader)
                 : PersistentElementBag<TElement>.Adopt(ref field, visit.Owner, loader);
 
-        if (!bag.Modified)
+        if (!bag.AdoptedModified)
         {
             return;
         }

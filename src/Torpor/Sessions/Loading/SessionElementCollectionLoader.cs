@@ -223,7 +223,11 @@ internal sealed class SessionElementCollectionLoader<TElement>
         _mark = mark;
     }
 
-    void IBatchMark.Reset() => _mark = 0;
+    void IBatchMark.Reset()
+    {
+        _mark = 0;
+        Cleared();
+    }
 
     private PersistentElementBag<TElement> BagOf(object owner) =>
         (PersistentElementBag<TElement>)_edge.ReadField(owner)!;

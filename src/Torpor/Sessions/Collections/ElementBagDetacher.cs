@@ -4,9 +4,9 @@ using System.Collections.Generic;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>
-/// Detaches the element collection bags of an entity the session stops tracking, because it was
-/// evicted or its delete flush was accepted (ADR-0036): the one in each field and every other one
-/// that knows its rows, so giving any of them to the instance again adopts it as a new list.
+/// Records that the session stops tracking an entity, because it was evicted or its delete flush
+/// was accepted (ADR-0036): every element list it had is then detached, the one in the field and
+/// any it held before, so giving one to the instance again adopts it as a new list.
 /// </summary>
 internal sealed class ElementBagDetacher : ICollectionVisitor
 {
@@ -36,19 +36,9 @@ internal sealed class ElementBagDetacher : ICollectionVisitor
     )
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
-        if (visit.Loaders is not IElementCollectionLoaders elementLoaders)
+        if (visit.Loaders is IElementCollectionLoaders elementLoaders)
         {
-            return;
-        }
-
-        var loader = elementLoaders.ElementCollection<TElement>(index);
-
-        loader.Snapshots.OwnerGone(visit.Owner);
-
-        // The bag in the field may know no rows yet: unread, or adopted and not written.
-        if (field is PersistentElementBag<TElement> bag && ReferenceEquals(bag.Loader, loader))
-        {
-            bag.Detach();
+            elementLoaders.ElementCollection<TElement>(index).OwnerGone(visit.Owner);
         }
     }
 }

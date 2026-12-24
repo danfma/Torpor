@@ -27,6 +27,9 @@ internal sealed class PersistentElementBag<TElement>
     private bool _modified;
     private bool _detached;
 
+    // The loader's number when the bag was created, written or last brought up to date.
+    private int _seen;
+
     private PersistentElementBag(
         object owner,
         ElementCollectionLoader<TElement> loader,
@@ -40,6 +43,7 @@ internal sealed class PersistentElementBag<TElement>
         _items = items;
         _storedRows = storedRows;
         _modified = modified;
+        _seen = loader.Generation;
     }
 
     public object Owner => _owner;
@@ -50,18 +54,45 @@ internal sealed class PersistentElementBag<TElement>
 
     public bool IsInitialized => _items is not null;
 
-    public bool IsDetached => _detached;
+    public bool IsDetached
+    {
+        get
+        {
+            Sync();
 
-    public bool Modified => _modified;
+            return _detached;
+        }
+    }
 
-    public StoredRowsState StoredRows => _storedRows;
+    public bool Modified
+    {
+        get
+        {
+            Sync();
+
+            return _modified;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Modified"/> of a bag <see cref="Adopt"/> or <see cref="AdoptAdded"/> just
+    /// returned, which they brought up to date: the write pass compares the loader's number once.
+    /// </summary>
+    internal bool AdoptedModified => _modified;
+
+    public StoredRowsState StoredRows
+    {
+        get
+        {
+            Sync();
+
+            return _storedRows;
+        }
+    }
 
     public int LoadedCount => _items?.Count ?? 0;
 
     public bool Touched { get; set; }
-
-    /// <summary>The next bag that knows the rows of the same owner; only <see cref="ElementBagSnapshots{TElement}"/> sets it.</summary>
-    internal PersistentElementBag<TElement>? NextKnown { get; set; }
 
     public int Count => Loaded().Count;
 
@@ -156,12 +187,15 @@ internal sealed class PersistentElementBag<TElement>
     }
 
     bool IPersistentCollection.IsLoadedBy(object session) =>
-        !_detached && _loader.IsLoadedBy(session);
+        !IsDetached && _loader.IsLoadedBy(session);
 
-    void IPersistentCollection.Accepted() => Accept();
+    void IPersistentCollection.Accepted() => Accept(ownerIsAdded: false);
 
-    public void Accept()
+    public void Accept(bool ownerIsAdded)
     {
+        // Rows it did not know were replaced, unless the owner is new and had none.
+        var replaced = !ownerIsAdded && _storedRows == StoredRowsState.Unknown;
+
         _modified = false;
 
         if (_items is { } items)
@@ -169,22 +203,8 @@ internal sealed class PersistentElementBag<TElement>
             _storedRows = items.Count > 0 ? StoredRowsState.NonEmpty : StoredRowsState.Empty;
         }
 
-        _loader.Snapshots.Written(this);
-    }
-
-    /// <summary>
-    /// Another list of the owner was written over the rows this one knew, so this one, given back to
-    /// the owner, replaces them. An unloaded bag knows none, and reads them when used.
-    /// </summary>
-    internal void Supersede()
-    {
-        if (_items is null)
-        {
-            return;
-        }
-
-        _storedRows = StoredRowsState.Unknown;
-        _modified = true;
+        _loader.Written(_owner, replaced);
+        _seen = _loader.Generation;
     }
 
     /// <summary>
@@ -193,7 +213,7 @@ internal sealed class PersistentElementBag<TElement>
     /// </summary>
     public void Rebaseline()
     {
-        if (!_modified || _detached)
+        if (!Modified || _detached)
         {
             return;
         }
@@ -202,8 +222,6 @@ internal sealed class PersistentElementBag<TElement>
         _items = null;
         _storedRows = StoredRowsState.Unknown;
     }
-
-    public void Detach() => _detached = true;
 
     internal void FillLoaded(List<TElement> rows)
     {
@@ -228,7 +246,7 @@ internal sealed class PersistentElementBag<TElement>
         {
             EnsureNotShared(existing, owner, loader);
 
-            if (ReferenceEquals(existing._loader, loader) && !existing._detached)
+            if (ReferenceEquals(existing._loader, loader) && !existing.IsDetached)
             {
                 return existing;
             }
@@ -238,8 +256,13 @@ internal sealed class PersistentElementBag<TElement>
                 loader,
                 existing._items is null ? null : new List<TElement>(existing._items),
                 StoredRowsState.Unknown,
-                modified: existing._items is not null || existing._modified
+                modified: existing._items is not null || existing.Modified
             );
+
+            if (!rebound._modified)
+            {
+                loader.Watch(owner);
+            }
 
             field = rebound;
 
@@ -269,7 +292,12 @@ internal sealed class PersistentElementBag<TElement>
         {
             EnsureNotShared(existing, owner, loader);
 
-            if (ReferenceEquals(existing._loader, loader) && !existing._detached)
+            // A new owner has no rows, so a list that would write none is not the one it holds.
+            if (
+                ReferenceEquals(existing._loader, loader)
+                && !existing.IsDetached
+                && existing._modified
+            )
             {
                 return existing;
             }
@@ -371,18 +399,42 @@ internal sealed class PersistentElementBag<TElement>
 
     private void Fill(List<TElement> rows)
     {
+        // Rows read now are the stored ones: what happened before is not about them.
+        Sync();
         _items = rows;
         _storedRows = rows.Count > 0 ? StoredRowsState.NonEmpty : StoredRowsState.Empty;
+    }
 
-        if (!_loader.IsReadOnly)
+    private void Sync()
+    {
+        if (_seen != _loader.Generation)
         {
-            _loader.Snapshots.Remember(this);
+            CatchUp();
+        }
+    }
+
+    // A bag of a removed owner is detached. One whose rows another list was written over knows
+    // none of them: given back to the owner, it replaces them. An unloaded one reads them when used.
+    private void CatchUp()
+    {
+        var seen = _seen;
+
+        _seen = _loader.Generation;
+
+        if (_loader.RemovedSince(_owner, seen))
+        {
+            _detached = true;
+        }
+        else if (_items is not null && _loader.ReplacedSince(_owner, seen))
+        {
+            _storedRows = StoredRowsState.Unknown;
+            _modified = true;
         }
     }
 
     private void ThrowIfDetached()
     {
-        if (_detached)
+        if (IsDetached)
         {
             throw _loader.Evicted(_owner);
         }
