@@ -33,7 +33,12 @@ internal sealed class JoinStorage : IDisposable
     public void Restore(Link[][] stored)
     {
         Execute(_layout.Refill);
+        Add(stored);
+    }
 
+    /// <summary>Adds the links of each operation to the join table, then vacuums and analyzes it.</summary>
+    public void Add(Link[][] stored)
+    {
         foreach (var links in stored)
         {
             using var command = DataSource.CreateCommand(_layout.InsertUnnest);
@@ -47,10 +52,12 @@ internal sealed class JoinStorage : IDisposable
 
     public void Dispose() => DataSource.Dispose();
 
-    private void Execute(string sql)
+    public void Execute(string sql)
     {
         using var command = DataSource.CreateCommand(sql);
 
+        // Loading a large join table takes longer than the default 30 seconds.
+        command.CommandTimeout = 600;
         command.ExecuteNonQuery();
     }
 }

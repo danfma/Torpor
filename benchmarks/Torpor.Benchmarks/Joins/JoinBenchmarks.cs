@@ -30,6 +30,8 @@ public abstract class JoinBenchmarks : IDisposable
 
     private protected void Restore(Link[][] stored) => _storage.Restore(stored);
 
+    private protected JoinStorage Storage => _storage;
+
     [GlobalCleanup]
     public void Dispose()
     {

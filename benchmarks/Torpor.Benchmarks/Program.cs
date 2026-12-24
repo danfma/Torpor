@@ -55,6 +55,7 @@ public static class Program
                     typeof(JoinDeleteBenchmarks),
                     typeof(JoinShapeInsertBenchmarks),
                     typeof(JoinShapeDeleteBenchmarks),
+                    typeof(JoinLargeTableDeleteBenchmarks),
                 ]
             )
         )
