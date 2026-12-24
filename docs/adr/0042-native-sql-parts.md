@@ -1,6 +1,7 @@
 # ADR-0042: Native SQL from parts
 
-- **Status:** Proposed (2026-12-23). Nothing here is built
+- **Status:** Accepted (2026-12-23; the owner took every recommended answer,
+  [below](#owners-answers-2026-12-23)). Nothing here is built yet
 - **Date:** 2026-12-23
 - **Diagnostics:** none new. TORP0088 is extended (Decision 7)
 - **Builds on:** [ADR-0006](0006-query-runtime-contract.md), Decisions 2 to 7 (native SQL, the
@@ -408,7 +409,7 @@ helpers that drop empty parts. The decision keeps it, and changes or corrects th
 | 2 | `perf(sql)`: measure a full column map cache, and change its bound only if the cost shows | A recorded number |
 
 The helpers ship with the splice. The splice alone invites `WHERE {filter} AND tenant_id = {t}`, with a
-loose `OR` in `filter`. #196 is on `main`, so slice 1 can start once the owner accepts.
+loose `OR` in `filter`. #196 is on `main`, so slice 1 can start.
 
 ## Spike
 
@@ -444,9 +445,11 @@ run; NHibernate behaviour, read in its source and not executed.
 - Bulk `VALUES` lists, and splitting a fragment or reading its text.
 - Expanding a component in a hole. It stays refused (ADR-0006, Decision 5).
 
-## Questions for the owner
+## Owner's answers (2026-12-23)
 
-| # | Question | Recommended answer |
+The owner accepted the recommended answer to all six questions.
+
+| # | Question | Accepted answer |
 |---|---|---|
 | 1 | Build it, knowing that `IS NULL OR` usually keeps its index? | **Yes**, two small slices. The gain is optional joins and orders, values bound once, and no reason to call `AppendLiteral` by hand. The honest alternative is to document `IS NULL OR` and wait for a user who needs more |
 | 2 | The name: `SqlFragment.Of`, or NHibernate's `SqlString`? | **`SqlFragment.Of`**. `SqlString` suggests that any text goes in |
