@@ -50,12 +50,6 @@ public abstract partial class NpgsqlScenarios
     private const string UpdateNotes =
         "UPDATE \"orders\" SET \"notes\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4";
 
-    /// <summary>
-    /// The constraint key of every scenario that creates a login role: granting it access updates
-    /// the tables' catalog rows, which concurrent grants would update at the same time.
-    /// </summary>
-    private const string LoginRoles = "login-roles";
-
     private const string SelectParcel =
         "SELECT \"id\", \"order_id\" FROM \"parcels\" WHERE \"id\" = $1";
 
@@ -688,7 +682,6 @@ public abstract partial class NpgsqlScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    [NotInParallel(LoginRoles)]
     public async Task AFirstOpenTheServerRefusedIsRetriedByTheNextOperation(SessionApi api)
     {
         await using var role = await LoginRole.CreateAsync(_database.DataSource);

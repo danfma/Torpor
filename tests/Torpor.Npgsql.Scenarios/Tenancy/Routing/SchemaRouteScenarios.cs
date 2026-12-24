@@ -180,7 +180,8 @@ public abstract class SchemaRouteScenarios(ScenarioDatabase database)
 
         await SeedPublicDecoyAsync(code);
 
-        // A role of this scenario alone, with no grant at all: LoginRole always grants something.
+        // A role of this scenario alone, with no grant at all. It is not a LoginRole, which grants
+        // as it creates (by default on orders): this scenario needs a role that has nothing.
         var role = $"torpor_{Guid.NewGuid():N}";
         var password = Guid.NewGuid().ToString("N");
 
