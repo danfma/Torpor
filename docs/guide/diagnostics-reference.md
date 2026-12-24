@@ -1734,11 +1734,14 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
 
-> `Parameter '{0}' is '{1}', a mapped {2}, which SQL cannot bind; pass its identifier or one of its members`
+> `Parameter '{0}' is '{1}', {2}`
 
-**Cause.** A `[Sql]` parameter is a mapped entity or a component, which SQL cannot bind.
+**Cause.** A `[Sql]` parameter has a type that SQL cannot bind. The message ends in one of two ways:
 
-**Fix.** Pass its identifier, or one of its members.
+- `a mapped entity` or `a mapped component`, `which SQL cannot bind; pass its identifier or one of its members`;
+- `which is SQL text, not a value; a [Sql] method takes values only, so write this query by hand with CreateSQLQuery`, for a `SqlFragment`, `SqlFragment?`, `SqlFragment[]` or `List<SqlFragment>` ([ADR-0042](../adr/0042-native-sql-parts.md)).
+
+**Fix.** Pass the identifier of the entity, or one of its members. A method that composes SQL is written by hand, with [`CreateSQLQuery`](queries.md#native-sql).
 
 ### TORP0089: The query has a syntax error
 

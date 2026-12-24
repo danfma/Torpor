@@ -805,7 +805,8 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// Builds a native SQL query or command from an interpolated string, NHibernate's
     /// <c>CreateSQLQuery</c>: the literal text is SQL, and every hole is a typed parameter, so
     /// <c>session.CreateSQLQuery($"SELECT count(*) FROM orders WHERE status = {status}")</c> binds
-    /// <c>status</c>, never splices it into the text. Nothing runs until a result method of the
+    /// <c>status</c>, never splices it into the text. Two hole types are text instead:
+    /// <see cref="Sql.MappedName"/> and <see cref="SqlFragment"/>. Nothing runs until a result method of the
     /// query is called.
     /// </summary>
     /// <remarks>

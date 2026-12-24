@@ -1,13 +1,14 @@
 # ADR-0042: Native SQL from parts
 
 - **Status:** Accepted (2026-12-23; the owner took every recommended answer,
-  [below](#owners-answers-2026-12-23)). Nothing here is built yet
+  [below](#owners-answers-2026-12-23)). **Slice 1 is built** (2026-12-24, [as
+  built](#as-built-slice-1)); slice 2 is not
 - **Date:** 2026-12-23
 - **Diagnostics:** none new. TORP0088 is extended (Decision 7)
 - **Builds on:** [ADR-0006](0006-query-runtime-contract.md), Decisions 2 to 7 (native SQL, the
   handler, conversions), and [ADR-0023](0023-session-context-and-repositories.md), Decisions 6 and 7
   (`[Sql]`, the mapped-name hole)
-- **Would amend:** ADR-0006, Decision 3, which defers fragments, when the first slice is built
+- **Amends:** ADR-0006, Decision 3, which deferred fragments
 - **Reviewed** independently on 2026-12-23. The findings are applied in the text below
 - **Evidence:** code read at `dc8787cd`, which has the array conversions of #196; a throwaway spike
   over the branch of #196 at `5835c426` ([Spike](#spike)); the sources linked below
@@ -444,6 +445,33 @@ run; NHibernate behaviour, read in its source and not executed.
 - A cache bound that evicts (Decision 6).
 - Bulk `VALUES` lists, and splitting a fragment or reading its text.
 - Expanding a component in a hole. It stays refused (ADR-0006, Decision 5).
+
+## As built, slice 1
+
+Slice 1 is built as Decisions 1 to 8 say, with the public API of Decision 1 and nothing else. What
+the decisions did not say, and what was measured or run since:
+
+- **A fragment with no text and no value is empty.** `Of($"")` has `IsEmpty` true and the helpers
+  drop it, as they drop `Empty`.
+- **The result of `And` or `Or` keeps its mark only as itself.** A fragment made with `Of` around it
+  (`Of($"{either} AND c")`) is wrapped again, since it may hold anything.
+- **TORP0088 has one message format, `Parameter '{0}' is '{1}', {2}`,** and two endings: the old one
+  for a mapped entity or component, and `which is SQL text, not a value; a [Sql] method takes values
+  only, so write this query by hand with CreateSQLQuery`. One id has one descriptor.
+- **Decision 7's run-time failure was run before the refusal existed:** a `[Sql]` method with
+  `SqlFragment[]` or `List<SqlFragment>` built with no diagnostic and threw from `CreateSQLQuery`.
+- **`SqlFragment?[]` and `List<SqlFragment?>`** are in neither table: they get no entry and no
+  TORP0088, so the driver refuses them at execution, as for an interface of fragments. The same
+  holds for a `SqlFragment[]` held in an `object`: the `object` test looks for a fragment only.
+- **A `--` formed by two texts** of a fragment (`a -` then `- why`, around an empty or a nested
+  part) also ends it with a line break. A `-` before a *direct* splice stays the case of Decision 5.
+- **Allocation**, building the query over a scripted driver and a binder that binds nothing
+  (`SqlFragmentAllocationTests`, the same on .NET 10 and 11): 320 bytes for three holes and 272 for
+  none, both the same on the base of the branch; 1,352 for the three holes as three fragments and
+  `Where`; 272 with a shared constant fragment. The spike's figures of Decision 8 came from another
+  setup and are not comparable.
+- **Verified since the spike:** enums and native enums in a fragment, a stateless session, a named
+  placeholder style, and PostgreSQL under JIT. The Native AOT scenarios run in CI.
 
 ## Owner's answers (2026-12-23)
 

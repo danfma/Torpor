@@ -38,8 +38,8 @@ namespace Torpor.Conversion;
 /// <see cref="NotSupportedException"/>, because Native AOT cannot unwrap it without reflection.
 /// </para>
 /// <para>
-/// <b>Rejected types.</b> A mapped entity, a component, or a type that two registrations claim,
-/// cannot be read or bound: every use throws <see cref="InvalidOperationException"/>. Callers check first with
+/// <b>Rejected types.</b> A mapped entity, a component, a type that two registrations claim, and a
+/// type registered as SQL text (ADR-0042, Decision 4), cannot be read or bound: every use throws <see cref="InvalidOperationException"/>. Callers check first with
 /// <see cref="EnsureReadable{T}"/>, so the error comes before any I/O.
 /// </para>
 /// </remarks>

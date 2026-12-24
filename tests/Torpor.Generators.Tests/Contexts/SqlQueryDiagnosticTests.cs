@@ -189,6 +189,34 @@ public sealed class SqlQueryDiagnosticTests
             .Contains(Refusal("Find"));
     }
 
+    /// <summary>
+    /// ADR-0042, Decision 7: a <c>:name</c> value is never text. Without the refusal the first type
+    /// would be spliced by the overload of the handler, and the others would fail at run time.
+    /// </summary>
+    [Test]
+    [Arguments("Torpor.Sessions.Queries.SqlFragment")]
+    [Arguments("Torpor.Sessions.Queries.SqlFragment?")]
+    [Arguments("Torpor.Sessions.Queries.SqlFragment[]")]
+    [Arguments("System.Collections.Generic.List<Torpor.Sessions.Queries.SqlFragment>")]
+    public async Task AFragmentParameterIsTorp0088OnTheParameter(string type)
+    {
+        var declaration =
+            $"[Sql(\"SELECT :parts\")] public partial ValueTask<long?> Find({type} parts);";
+
+        var (diagnostics, _) = Run(declaration);
+        var diagnostic = diagnostics.Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0088");
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                $"Parameter 'parts' is '{type}', which is SQL text, not a value; a [Sql] method takes values only, so write this query by hand with CreateSQLQuery"
+            );
+
+        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo($"{type} parts");
+    }
+
     [Test]
     [Arguments("Order order", "Shop.Order", "entity")]
     [Arguments("Money total", "Shop.Money", "component")]

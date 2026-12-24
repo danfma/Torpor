@@ -1,14 +1,17 @@
 using System;
 using System.Buffers;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using Torpor.Sessions.Queries.Fragments;
 using Torpor.Sql;
 
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
 /// Builds a native query from an interpolated string: the literal text is SQL, and every hole is a
-/// parameter, whatever its type (ADR-0006, Decision 3). The compiler creates it for
+/// parameter, whatever its type (ADR-0006, Decision 3), except a <see cref="MappedName"/> and a
+/// <see cref="SqlFragment"/>, which are text. The compiler creates it for
 /// <see cref="ISession.CreateSQLQuery"/>; user code never names it.
 /// </summary>
 /// <remarks>
@@ -125,9 +128,12 @@ public ref struct SqlQueryHandler
     /// </summary>
     internal readonly bool IsPrepared => _query is not null;
 
-    /// <summary>Appends literal SQL text.</summary>
+    /// <summary>
+    /// Appends literal SQL text. Calling it by hand is unsupported and gives up injection safety; the
+    /// analyzers report CA1857 for a text that is no constant.
+    /// </summary>
     /// <param name="value">The text.</param>
-    public void AppendLiteral(string value) => Write(value);
+    public void AppendLiteral([ConstantExpected] string value) => Write(value);
 
     /// <summary>Appends a hole: binds <paramref name="value"/> as the next parameter.</summary>
     /// <typeparam name="T">The type of the value.</typeparam>
@@ -201,6 +207,45 @@ public ref struct SqlQueryHandler
         try
         {
             WriteMappedName(query.Names, name);
+        }
+        catch
+        {
+            Abandon();
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Splices a fragment: writes its text, and appends each of its holes as a direct hole, so the
+    /// numbering and the value conversions are those of this query (ADR-0042, Decision 2). The
+    /// compiler prefers this overload to <c>AppendFormatted&lt;T&gt;</c> for an argument of this type.
+    /// </summary>
+    /// <param name="fragment">The fragment.</param>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="fragment"/> is <c>default</c>, or one of its holes cannot bind, as a direct
+    /// hole of its type could not.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// A hole of the fragment is a <see cref="Nullable{T}"/> that no value object registers.
+    /// </exception>
+    public void AppendFormatted(SqlFragment fragment)
+    {
+        _ = Building();
+
+        try
+        {
+            foreach (var part in fragment.Content.Parts)
+            {
+                if (part is string text)
+                {
+                    Write(text);
+                }
+                else
+                {
+                    ((FragmentHole)part).AppendTo(ref this);
+                }
+            }
         }
         catch
         {
