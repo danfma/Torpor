@@ -1025,6 +1025,19 @@ Where the built code differs from, or completes, the text above:
    - Benchmark `DbBatch` vs `INSERT ... SELECT FROM unnest` / `DELETE ... IN (SELECT ... FROM
      unnest)` on 10 / 100 / 1,000 join rows in `Torpor.Benchmarks`; ship only if measurably
      faster with zero regression on 1–5 rows.
+   - **Measured** ([benchmark 0025](../benchmarks/0025-join-writes-unnest.md), one machine with
+     PostgreSQL beside it). One statement against the batch by hand, `long` keys, median P50: at 1 and
+     2 rows it is slower (insert +19.5% and +11.1%, delete +51.5% and +9.4%). Delete is faster from 5
+     rows (-14.4% at 5, -57.7% at 100, -78.6% at 1,000). Insert is faster at 1,000 rows (-28.9%) and
+     not distinguishable at 5, 10 (-12.8%) and 100 (-25.0%); at 100 rows it is faster for `Guid` keys,
+     many owners and a tenant column. So coalescing would need a threshold: the figures support 5 rows
+     of the same kind for delete and, on weaker evidence, 10 for insert.
+   - The delete measured keeps the check: `DELETE ... USING unnest($1, $2) WITH ORDINALITY ... RETURNING`
+     the position, not the `IN` form above. Returning positions shows no cost up to 100 rows against
+     comparing the count. On a join table of about 10,000 rows PostgreSQL reads the whole table for 100
+     and 1,000 links; on about 200,000 it uses the primary key (-82.1% and -90.7%).
+   - A native enum key needs a cast or a `DataTypeName` on the array parameter, and a data source
+     without `EnableArrays` cannot send the arrays.
 
 ## Consequences and not built
 

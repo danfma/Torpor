@@ -1,6 +1,129 @@
 # Benchmark 0025: join writes in one unnest statement against the batch (#202)
 
-The rounds are still running; only the tables below are written so far.
+Is one statement with typed arrays measurably faster than the batch a flush sends for the links of a
+many-to-many, with no regression on 1 to 5 rows? Only measurements: nothing under `src/` changed.
+
+## Recommendation
+
+The rule of the issue: build it only if it is measurably faster at the larger sizes and shows no
+regression on 1 to 5 rows.
+
+**Not as a replacement at every size.** One statement is slower at 1 and 2 rows: insert +19.5%
+and +11.1%, delete +51.5% and +9.4%.
+
+**Yes with a threshold**, counted in rows of the same kind for one join table. Below it the flush keeps
+the batch, so small flushes do not change.
+
+- **Delete: from 5 rows.** Faster at 5 (-14.4%), 10 (-37.9%), 100
+  (-57.7%) and 1,000 (-78.6%), and on every other shape measured. 3 and
+  4 rows were not measured.
+- **Insert: from 10 rows, on weaker evidence.** With `long` keys the only size that counts as faster is
+  1,000 (-28.9%). 10 (-12.8%) and 100 (-25.0%) are not
+  distinguishable, because single rounds went the other way (-21.2% to +2.5% and
+  -32.4% to +7.8%). At 100 the three other shapes are faster (-26.6%,
+  -28.9%, -32.2%), and at 10 the tenant shape is (-19.3%).
+- If one number is wanted for both, 10 gives up only the delete gain between 5 and 9 rows.
+
+The gain in a whole flush is smaller than between the hand-written pair. As an estimate (the difference
+by hand against the Torpor flush), at 1,000 rows it is +28.5% of an insert flush and
++78.0% of a delete flush; at 100 rows +24.1% and
++56.0%. An implementation also has to build the arrays from its queued writes, which
+was not measured.
+
+## What the check of deleted rows costs
+
+A pairwise delete that finds no row must name its owner. Two forms keep that:
+
+- **Positions**: `DELETE ... USING unnest($1, $2) WITH ORDINALITY AS v(...) ... RETURNING v.ord`. The
+  missing position gives the owner.
+- **Count**: `DELETE ... WHERE (...) IN (SELECT * FROM unnest($1, $2))`, compare the affected rows, and
+  only on a mismatch roll back and run the positions form to find the owner.
+
+On the normal path, returning positions shows no cost up to 100 rows (against the count: from
+-3.5% at 2 rows to +3.7% at 100, medians). At 1,000 rows on the small
+table it is +45.7% (4.17 ms against 6.07 ms); on the
+large table the two are 2.72 ms (positions) and 2.81 ms (count). The
+positions form needs no second statement, and no savepoint inside a transaction the caller opened.
+
+## The plan depends on the size of the join table
+
+`EXPLAIN` of both unnest deletes with bound arrays, on a temporary table of 100 links per owner:
+
+| Links in the statement | About 10,000 other rows | About 200,000 other rows |
+|---:|---|---|
+| 10 | nested loop, primary key index | nested loop, primary key index |
+| 100 | hash join, sequential scan of the join table | nested loop, primary key index |
+| 1,000 | hash join, sequential scan of the join table | nested loop, primary key index |
+
+The count form also hashes the array to remove duplicates first. So the delete figures at 100 and 1,000
+rows in the main tables read the whole of a small table, and the large-table case was added for the other
+plan: -82.1% at 100 rows and -90.7% at 1,000, against
+-57.7% and -78.6% on the small one. A join table larger than 200,000
+rows was not timed.
+
+## Other shapes
+
+Measured at 10 and 100 rows: `Guid` keys; many owners with 2 links each; a composite key with a shared
+tenant column, primary key `(tenant_id, owner_id, target_id)`. Deletes are faster in all six cases.
+Inserts are faster in four and not distinguishable for `Guid` keys and many owners at 10 rows.
+
+## Native enum keys and a data source without arrays
+
+Checked for working only, not timed.
+
+| Case | Result |
+|---|---|
+| Native enum key column, `text[]` parameter | fails, `42804` (column is of the enum type, expression is `text`) |
+| `text[]` parameter with a cast to the enum array type in the SQL | works |
+| Parameter with `DataTypeName` set to `<enum>[]` | works, for insert and for the checked delete |
+| Data source built without `EnableArrays()` | fails, `InvalidCastException` (writing `long[]` is not supported) |
+
+## Method
+
+- **One machine, PostgreSQL beside the benchmark**, so there is almost no network latency. Neon
+  Neoverse-V2, 4 CPUs, 7 GB of RAM; PostgreSQL 17.12 in a container (`postgres:17-alpine`, 2 CPUs, 2 GB,
+  `max_wal_size=4GB`, `checkpoint_timeout=30min`, `fsync` on); .NET 10.0.16; Npgsql 11.0.0;
+  BenchmarkDotNet 0.15.8, 10 warmup and 40 measured iterations, one invocation per iteration, 32
+  operations per invocation, each on owners of its own.
+- **No gain from fewer round trips is claimed.** Both sides make the same trips: one for an insert, and
+  the same transaction handling around a delete.
+- **Today**, by hand, is what the PostgreSQL statement log shows a flush sending: inserts of 2 rows or
+  more as one batch with no explicit transaction (no write is checked, and the batch is atomic); deletes
+  of 2 rows or more as `BEGIN`, the batch, `COMMIT`; one row as one autocommit command. Nothing is
+  prepared, on either side. The unnest contenders use the same rules.
+- The hand-written contenders take a connection from the pool for each operation. The Torpor flush is a
+  real flush of a session that added or cleared that many tags of one course; loading the entities is
+  outside the measured time, and the session holds its connection.
+- **Table state.** Before each iteration, outside the measured time and the same way for every
+  contender: the join table is truncated, 10,000 filler rows are put back, the links to delete are
+  added (none for inserts), and the table is vacuumed and analyzed. Autovacuum is off on these tables.
+  The large-table case loads about 200,000 rows once and only adds the links to delete and vacuums.
+- The rows in the database, and the detection of a missing link with the right owner, were verified
+  before measuring (`JoinWriteVerification`).
+- **Noise.** 8 rounds in ABBA order, one process per side: Torpor, batch, unnest, and the control, which
+  is the batch built a second time in its own worktree. Nothing else ran on the machine. A row counts as
+  faster or slower only if the difference of the medians is larger than the control's and every round has
+  the same sign. The control's medians stay within a few percent; single rounds of it moved much more
+  (see "Control per round"), so "not distinguishable" at a small gain does not mean no gain.
+- Reproduce: `TORPOR_BENCH_PG=... dotnet run --project benchmarks/Torpor.Benchmarks -c Release --
+  --filter '*Join*Benchmarks*'`. Measured at `6c4d222`.
+
+## Design questions for an implementation
+
+Named here, not designed.
+
+1. **Order of statements against the other writes of the flush.** Which join writes may be merged into
+   one statement without passing a write that depends on them.
+2. **Grouping.** Per collection, or per join table and write kind across owners; what the threshold
+   counts.
+3. **The check of deleted rows.** From a returned position to the owner; the same pair twice in one
+   statement; the order in which one statement locks rows against the order of the commands today.
+4. **Telemetry.** A statement event today is one link; a merged statement is many.
+5. **Fallback.** A data source without arrays, native enum keys, and key types that cannot be array
+   elements or that `unnest` would flatten (not measured here). Also not measured: automatic preparation,
+   where a generic plan may differ.
+
+## Tables
 
 Rounds: 8. Times and allocations are per operation (the measured invocation divided by 32).
 
