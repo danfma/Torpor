@@ -1,6 +1,15 @@
 <Project>
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
+  <!--
+    The allocation pins read GC.GetAllocatedBytesForCurrentThread. While a background GC runs, that
+    count can jump by up to an allocation context (about 8 KB) on a thread that allocated nothing,
+    so the tests run without concurrent GC.
+  -->
+  <PropertyGroup>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(MSBuildProjectName)' != 'Torpor.Testing.Analyzers'">
     <ProjectReference
       Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'Torpor.Testing.Analyzers', 'Torpor.Testing.Analyzers.csproj'))"

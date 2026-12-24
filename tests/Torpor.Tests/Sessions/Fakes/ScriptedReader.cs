@@ -42,7 +42,11 @@ internal sealed class ScriptedReader(ScriptedDriver driver) : DbDataReader
 
     public override async Task<bool> ReadAsync(CancellationToken cancellationToken)
     {
-        await Task.Yield();
+        if (!driver.AnswersAtOnce)
+        {
+            await Task.Yield();
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
 
         return Read();
@@ -113,7 +117,11 @@ internal sealed class ScriptedReader(ScriptedDriver driver) : DbDataReader
 
     public override async ValueTask DisposeAsync()
     {
-        await Task.Yield();
+        if (!driver.AnswersAtOnce)
+        {
+            await Task.Yield();
+        }
+
         await base.DisposeAsync();
     }
 
