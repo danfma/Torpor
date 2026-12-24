@@ -996,8 +996,10 @@ is spare.
   A longer comparison of the read half, at `0ed9d8b1` against
   `e783039d` with a second build of the base as noise control, distinguished none of its 12 rows from
   noise, and the clean flush of an order, which owns a collection, was 8.9% slower in 2 rounds. The
-  write half (`InsertMany`, `UpdateMany`, `LoadModifyFlush`) was not compared again, so the gate stays
-  open.**
+  write half (`InsertMany`, `UpdateMany`, `LoadModifyFlush`) was compared the same way in 8 rounds,
+  and none of its 5 rows was distinguished from noise; the control alone differed from the base by
+  up to 12%, so this does not show that they are within 3%. That clean flush was 10.3% slower in 4
+  rounds, so the gate stays open.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`
