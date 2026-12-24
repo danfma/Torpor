@@ -6,6 +6,24 @@ new text resolves its header on each execution. This note measures what that cos
 
 Measured on 2026-12-24. **Development notes, not a public claim.**
 
+## Result: the cost does not show
+
+The cache is left as it is. Nothing under `src/` changed.
+
+- **(a) Time:** no one-row row is "slower". With one text, the largest difference in favour of the
+  cached side was +2.18% (projection, preparation off): B was slower in 6 of the 8 rounds and the
+  control moved +1.16%, so the verdict is "not distinguishable". In the mix it was +3.54%, with the
+  control at +10.99%.
+- **(b) Bytes:** a one-row query on a full cache allocates at most 5.5% more per operation
+  (preparation off; 4.2% with it on), below the 10% of the rule.
+- **The end-to-end timing is too noisy to see a 2% effect.** The control, two builds of the same code,
+  differed by more than 2% in 62 of the 120 round pairs (-20.3 to +26.9%). Some whole runs were about
+  a quarter slower than the others. So (a) alone would not rule out a small cost.
+- **The isolated figure does bound it.** Resolving a header adds 60 to 811 ns. Of a one-row query here
+  that is 0.07 to 0.66% with preparation off and 0.08 to 1.18% with it on, the most for the entity of
+  25 columns. This comparison is not part of the rule; it is why the noise does not leave the
+  question open.
+
 ## The rule, fixed before the end-to-end rounds
 
 The cost shows if, for a query that returns one row, end to end, the full cache is
@@ -26,7 +44,7 @@ control's and every round has the same sign; otherwise "not distinguishable".
 |---|---|
 | Machine | Cloud VM, 4 vCPU (Arm Neoverse-V2), Debian GNU/Linux 13 (trixie) |
 | .NET | SDK 11.0.100, runtime 10.0.16 (Arm64 RyuJIT) |
-| PostgreSQL | 17.12 (`postgres:17-alpine`) in Docker 29.10.2, `--cpus 2 --memory 2g`, pinned to CPU 2 |
+| PostgreSQL | 17.12 (`postgres:17-alpine`) in Docker 29.10.2, `--memory 2g`, pinned to one CPU (CPU 2) |
 | Client | `taskset -c 0,1`, connected to the container's address (no `docker-proxy` in the path) |
 | Npgsql | 11.0.0. Automatic preparation off (`Max Auto Prepare=0`, the default), except where a table says on (`Max Auto Prepare=200`, `Auto Prepare Min Usages=5`) |
 
@@ -57,7 +75,8 @@ The harness is `benchmarks/Torpor.Benchmarks/Queries/ColumnMaps`. Nothing under 
 - **Rounds:** 8. Each round runs every case, its three builds together, in the order A, B, control in
   rounds 1, 4, 5 and 8 and the reverse in rounds 2, 3, 6 and 7 (ABBA).
 - Nothing else was started on the machine during the rounds: no build server and no code map build.
-  The agent that drove the run stayed idle, and its editor processes stayed resident.
+  The agent that drove the run stayed idle, and its editor processes stayed resident. The run
+  script committed and pushed the tables after every second round, between two runs.
 
 ## Taking the column map, isolated
 
@@ -104,6 +123,29 @@ The harness is `benchmarks/Torpor.Benchmarks/Queries/ColumnMaps`. Nothing under 
 | wide | 1 | 68.6 µs | 64.2 µs | -6.31% | -17.4 to +7.0% | +5.50% | -17.5 to +25.5% | 8,964 | 9,340 | +377 (+4.2%) | not distinguishable |
 | projection | 1 | 63.7 µs | 64.9 µs | +1.91% | -17.9 to +10.7% | +2.86% | -4.4 to +14.6% | 5,076 | 5,183 | +107 (+2.1%) | not distinguishable |
 
-In the mix, 49.7 to 49.7% of side B's measured operations had a cached text; sides A and control had every one cached. Every run passed the state check.
+In the mix, 49.7% of side B's measured operations had a cached text; sides A and control had every one cached. Every run passed the state check.
 
 <!-- end tables -->
+
+## What this does not measure
+
+- Many sessions at once. A miss on a full cache takes no lock and writes nothing shared, but no
+  concurrent run was made.
+- A network between the client and PostgreSQL, which would make the share smaller.
+- Entities of more than 25 columns. The resolver compares each column with each result name, so a
+  miss grows faster than the number of columns.
+- .NET 11, x64 and Native AOT.
+
+## Run it again
+
+```bash
+# PostgreSQL in TORPOR_BENCH_PG
+dotnet run --project benchmarks/Torpor.Benchmarks -c Release -- --filter '*ColumnMapCacheBenchmarks*' --launchCount 3
+dotnet <Torpor.Benchmarks.dll> column-map-cache setup
+dotnet <Torpor.Benchmarks.dll> column-map-cache <narrow|wide|projection> <rows> <hit|full|mix> <off|on>
+```
+
+One `column-map-cache` run prints one line: shape, rows, side, preparation, P50 µs, mean µs, bytes per
+operation, `Count` before and after, cached texts of the 128 before and after, and the share of
+measured operations whose text was cached. The script that ordered the runs and built the tables is
+not in the repository.

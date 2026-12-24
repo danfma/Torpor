@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (2026-12-23; the owner took every recommended answer,
   [below](#owners-answers-2026-12-23)). **Slice 1 is built** (2026-12-24, [as
-  built](#as-built-slice-1)); slice 2 is not
+  built](#as-built-slice-1)); **slice 2 is done** (2026-12-24, [as built](#as-built-slice-2)): the
+  cost did not show, and the cache is unchanged
 - **Date:** 2026-12-23
 - **Diagnostics:** none new. TORP0088 is extended (Decision 7)
 - **Builds on:** [ADR-0006](0006-query-runtime-contract.md), Decisions 2 to 7 (native SQL, the
@@ -304,9 +305,11 @@ A generic `T` is refused rather than spliced: code that takes a `T value` expect
 - **Torpor's column map cache** holds 64 texts per result shape and never evicts
   (`src/Torpor/Sql/ColumnMapCache.cs:40`). Its premise, "the entries grow with call sites", weakens:
   one call site with six filters can fill it. After that, a new text of that shape resolves its header
-  on every execution. Results stay right. The cost was **not measured**. No change is proposed;
-  slice 2 measures it, and a bound that evicts is the follow-up if it shows. Scalars and
-  `ExecuteUpdate` do not use the cache.
+  on every execution. Results stay right. Slice 2 measured the cost
+  ([benchmark 0026](../benchmarks/0026-full-column-map-cache.md)): 60 to 811 ns and 144 to 384 B for
+  each execution of a text that is not cached, with entities and projections of 5 and 25 columns. It
+  did not show end to end, so the cache does not change. Scalars and `ExecuteUpdate` do not use the
+  cache.
 - **Npgsql's automatic preparation**, when enabled, is keyed by text and evicts the least recently
   used
   ([source](https://github.com/npgsql/npgsql/blob/main/src/Npgsql/PreparedStatementManager.cs)).
@@ -407,7 +410,7 @@ helpers that drop empty parts. The decision keeps it, and changes or corrects th
 | # | Work | Exit test |
 |---|---|---|
 | 1 | `feat(sql)`: `SqlFragment` with `Of`, `Empty`, `IsEmpty`, `And`, `Or` and `Where`, its handler, the splice, the refusals, `[ConstantExpected]` on both handlers, TORP0088 for `[Sql]`; the guide section on optional filters, with its warnings | Everything in the test plan |
-| 2 | `perf(sql)`: measure a full column map cache, and change its bound only if the cost shows | A recorded number |
+| 2 | `perf(sql)`: measure a full column map cache, and change its bound only if the cost shows. **Done:** it did not show ([as built](#as-built-slice-2)) | A recorded number |
 
 The helpers ship with the splice. The splice alone invites `WHERE {filter} AND tenant_id = {t}`, with a
 loose `OR` in `filter`. #196 is on `main`, so slice 1 can start.
@@ -472,6 +475,20 @@ the decisions did not say, and what was measured or run since:
   setup and are not comparable.
 - **Verified since the spike:** enums and native enums in a fragment, a stateless session, a named
   placeholder style, and PostgreSQL under JIT. The Native AOT scenarios run in CI.
+
+## As built, slice 2
+
+Measured, and nothing under `src/` changed ([benchmark
+0026](../benchmarks/0026-full-column-map-cache.md), which also has the method and its limits).
+
+- **The rule** was fixed before the end-to-end rounds. The cost shows if a query of one row is, on a
+  full cache, slower by 2% or more, or allocates 10% or more extra bytes. The coordinator of the
+  task chose both numbers; this ADR did not set them.
+- **It did not show.** No one-row case was distinguishably slower, and the most extra allocation was
+  5.5%. The end-to-end timing was too noisy to resolve 2% by itself; the isolated cost of resolving a
+  header is at most 1.18% of the fastest one-row query measured with that shape.
+- **No bound that evicts, and no reuse of a resolved header.** Both stay possible; neither is
+  decided. A shape of many more columns than 25 was not measured.
 
 ## Owner's answers (2026-12-23)
 
