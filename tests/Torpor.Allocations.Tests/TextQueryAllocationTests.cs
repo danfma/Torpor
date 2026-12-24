@@ -51,6 +51,7 @@ public sealed class TextQueryAllocationTests
     private static long Bytes(Func<OrderingSession, ValueTask<IList<Order>>> call)
     {
         var driver = new ScriptedDriver { RecordsEvents = false, AnswersAtOnce = true };
+
         var factory = SessionFactory.Create(
             new DatabaseProvider(
                 PostgreSqlDialect.Instance,
