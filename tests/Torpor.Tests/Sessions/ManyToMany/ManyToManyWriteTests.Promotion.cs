@@ -180,6 +180,7 @@ public sealed partial class ManyToManyWriteTests
         Assert.Throws<InvalidOperationException>(() =>
             session.Get<Article, int>(1, LockMode.Upgrade)
         );
+
         await Assert
             .That(async () => await session.GetAsync<Article, int>(1, LockMode.Upgrade))
             .Throws<InvalidOperationException>();

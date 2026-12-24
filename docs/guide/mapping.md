@@ -454,6 +454,7 @@ load it again.
 
 A plain list of your own, such as a new `List<T>`, is not refused: the owner is made writable, and the
 next flush writes the list as a replacement, although you assigned it while the owner was read-only.
+Nor is `null`, which stands for an empty list, so that flush deletes every link of the owner.
 
 A read-only entity's collection is not written: a change to it fails the flush. An
 `IStatelessSession` write ignores the collection, as for any collection: an insert writes no join

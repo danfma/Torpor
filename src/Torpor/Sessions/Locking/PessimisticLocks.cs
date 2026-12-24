@@ -256,8 +256,8 @@ internal readonly struct PessimisticLocks
             return;
         }
 
-        EnsurePromotable(tracker, index, mode);
         _connection.Guard.ThrowIfReading();
+        EnsurePromotable(tracker, index, mode);
 
         var answered = Verification(tracker, index, rowLock)
             .Read<bool, LockedRowAnswer>(default, CommandBehavior.SingleRow);
