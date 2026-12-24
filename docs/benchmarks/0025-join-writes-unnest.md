@@ -94,6 +94,7 @@ SELECT array_agg(0::bigint) AS owners, array_agg(n::bigint) AS targets
 FROM generate_series(0, :rows - 1) AS n \gset
 EXPLAIN (COSTS OFF) EXECUTE positions(:'owners', :'targets');
 EXPLAIN (COSTS OFF) EXECUTE counted(:'owners', :'targets');
+DEALLOCATE ALL;
 ```
 
 ## Other shapes
