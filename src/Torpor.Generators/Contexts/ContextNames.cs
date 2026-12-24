@@ -30,6 +30,9 @@ internal static class ContextNames
     /// <summary>The mapped table and columns that fill a hole of a native query.</summary>
     public const string MappedName = "global::Torpor.Sql.MappedName";
 
+    /// <summary>A part of a native query, which a <c>[Sql]</c> method cannot take (ADR-0042, Decision 7).</summary>
+    public const string SqlFragment = "global::Torpor.Sessions.Queries.SqlFragment";
+
     /// <summary>Named argument of <c>[Aggregate]</c> that renames the repository property.</summary>
     public const string PropertyArgument = "Property";
 

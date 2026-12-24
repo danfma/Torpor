@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization.Metadata;
 using Torpor.Conversion;
+using Torpor.Sessions.Queries.Fragments;
 using Torpor.Sql.Enums;
 
 namespace Torpor.Sessions;
@@ -44,7 +45,11 @@ public sealed class MappingCatalog
     public MappingCatalog()
         : this([]) { }
 
-    private MappingCatalog(EntityModel?[] models) => _models = models;
+    private MappingCatalog(EntityModel?[] models)
+    {
+        _models = models;
+        FragmentRejections.AddTo(_conversions);
+    }
 
     /// <summary>Gets the registered models by slot index; unused slots are null.</summary>
     internal ReadOnlySpan<EntityModel?> Models => _models;

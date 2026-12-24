@@ -181,7 +181,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor ParameterCannotBeBound = new(
         "TORP0088",
         "The parameter is a type SQL cannot bind",
-        "Parameter '{0}' is '{1}', a mapped {2}, which SQL cannot bind; pass its identifier or one of its members",
+        "Parameter '{0}' is '{1}', {2}",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

@@ -116,6 +116,8 @@ internal static class ScenarioSchema
                 + SchemaValidation.SchemaValidationScenarios.RegistryDdl
                 + "\n"
                 + ProjectedReads.CriteriaProjectionScenarios.Ddl
+                + "\n"
+                + NativeSql.SqlFragmentScenarios.Ddl
         );
 
         await command.ExecuteNonQueryAsync();
