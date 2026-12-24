@@ -27,6 +27,17 @@ public class TrackerRowDispatchTests
 
     private static readonly Type StatelessReader = typeof(UntrackedEntities<,,,,>);
 
+    // The other tracking types that take the persistence; add a new one here. EntityReader is not
+    // one: its generic methods are among those the guard restricts the callers of.
+    private static readonly Type[] TrackingCollaborators =
+    [
+        typeof(EntityAdmission<,,,,>),
+        typeof(ColumnOwnership<,,,>),
+        typeof(EntityWriter<,,,,>),
+        typeof(EntryInsert<,,,,>),
+        typeof(PendingWriteSearch<,,,>),
+    ];
+
     private static readonly Dictionary<short, OpCode> OpCodesByValue = typeof(OpCodes)
         .GetFields(BindingFlags.Public | BindingFlags.Static)
         .Select(field => (OpCode)field.GetValue(null)!)
@@ -47,6 +58,18 @@ public class TrackerRowDispatchTests
 
         // Without a match in the non-generic methods, the scan itself would be broken.
         await Assert.That(callers.Any(call => !IsGeneric(Tracker, call.method))).IsTrue();
+    }
+
+    [Test]
+    public async Task GenericMethodsOfTheTrackingCollaboratorsCallNoRowReads()
+    {
+        var calls = TrackingCollaborators.SelectMany(type =>
+            RowCallersOf(type)
+                .Where(call => IsGeneric(type, call.method))
+                .Select(call => $"{type.Name}.{call.method.Name} calls {call.called.Name}")
+        );
+
+        await Assert.That(calls).IsEmpty();
     }
 
     [Test]
