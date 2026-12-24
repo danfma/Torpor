@@ -29,6 +29,7 @@ public sealed class SqlFragmentRefusalTests
         var scenario = new SessionScenario();
         await using var session = scenario.Factory.OpenSession();
         await using var statelessSession = scenario.Factory.OpenStatelessSession();
+
         var expected = hole
             is RefusedHole.Array
                 or RefusedHole.NullArray
