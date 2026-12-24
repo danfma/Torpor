@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace Torpor.Sessions.Collections;
@@ -14,7 +15,7 @@ internal sealed class ElementOwnerChanges
     /// The record of the loaders that never write one, those of stateless sessions: shared, and
     /// only ever read.
     /// </summary>
-    internal static ElementOwnerChanges Unwritten { get; } = new();
+    internal static readonly ElementOwnerChanges None = new();
 
     private ConditionalWeakTable<object, OwnerChange>? _owners;
     private int _clearedAt;
@@ -23,15 +24,15 @@ internal sealed class ElementOwnerChanges
     public int Generation { get; private set; }
 
     /// <summary>Records an accepted write of an owner's list.</summary>
-    public void Written(object owner) => ChangeOf(owner).WrittenAt = ++Generation;
+    public void Written(object owner) => ChangeOf(owner).WrittenAt = Next();
 
     /// <summary>Records that the session no longer tracks an owner: it was deleted or evicted.</summary>
-    public void OwnerGone(object owner) => ChangeOf(owner).RemovedAt = ++Generation;
+    public void OwnerGone(object owner) => ChangeOf(owner).RemovedAt = Next();
 
     /// <summary>Records, for every owner at once, that the session was cleared.</summary>
     public void SessionCleared()
     {
-        _clearedAt = ++Generation;
+        _clearedAt = Next();
         _owners = null;
     }
 
@@ -54,6 +55,13 @@ internal sealed class ElementOwnerChanges
         }
 
         return change.WrittenAt > seen ? ElementOwnerState.Written : ElementOwnerState.Unchanged;
+    }
+
+    private int Next()
+    {
+        Debug.Assert(this != None, "The record shared by the stateless loaders is never written.");
+
+        return ++Generation;
     }
 
     private OwnerChange ChangeOf(object owner) =>

@@ -366,7 +366,8 @@ internal enum StoredRowsState : byte
   - Each loader has an `ElementOwnerChanges`: a counter and a weak table from owner to the number of
     its last written list and that of its last removal. **Every accepted write of a list is
     recorded**, the insert of a new owner included, and so is every deletion or eviction of an owner.
-    `Clear()` sets one loader-wide number and drops the table. A written owner costs one entry per
+    `Clear()` sets one loader-wide number and drops the table. Stateless loaders, whose lists are
+    read-only, share one that is never written. A written owner costs one entry per
     collection written, and so does an evicted or deleted owner, one per element collection, even
     if nothing was written for it.
   - A bag keeps the counter it saw when it was created, filled or accepted. When it is looked at and
