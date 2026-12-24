@@ -10,6 +10,7 @@ branch that built Slice 5 of ADR-0035, and sets the two thresholds.
   (10, 20, 50, 100).
 - **Deletes: one statement from 7 links.** At 5 rows it was 12% to 17% slower than a command per
   link, and at 6 still 5% slower with a composite key. At 7 no shape is slower; at 8 all are faster.
+- **A supplied connection** not yet asked about arrays groups only from 50 links.
 - **Below the thresholds there is no regression** at 1, 2 or 5 rows: time is within the control and
   a flush allocates less than on `main`. A flat update with a generated version allocates the same.
 
@@ -26,33 +27,54 @@ branch that built Slice 5 of ADR-0035, and sets the two thresholds.
   control.
 - PostgreSQL 18 in Docker on a 4 vCPU cloud VM, `fsync=off`, pinned to one CPU; the client pinned to
   two others and connected to the container's address. .NET 10.
+- The harness is not in the repository: the join benchmark project of note 0025 was not on `main`.
 - Shapes: `long` keys and one owner; `uuid` keys; `many` owners with two links each; composite keys
   that share a tenant column (`tenant` in the tables).
 
 ## The flush as built
 
+The branch at `257ebba`, after review. In one round of `long` deletes of 2 rows a `main` run was an
+outlier, which widens that row's ranges; its verdict is that of the other five.
+
 | Shape | Op | Rows | main P50 (us) | branch P50 (us) | Difference | Per round | Control | Control per round | main B | branch B | Verdict |
 |---|---|---:|---:|---:|---:|---|---:|---|---:|---:|---|
-| guid | delete | 8 | 394.1 | 350.4 | -10.8% | -11.8% to -9.5% | +1.5% | -1.4% to +3.1% | 9,816 | 5,264 | faster |
-| long | delete | 1 | 137.8 | 138.4 | +0.7% | -11.3% to +3.0% | +1.2% | -3.3% to +5.0% | 2,816 | 2,792 | not distinguishable |
-| long | delete | 2 | 213.8 | 215.9 | +0.3% | -8.0% to +2.4% | +0.3% | -1.6% to +1.1% | 4,896 | 4,872 | not distinguishable |
-| long | delete | 5 | 297.4 | 299.1 | +0.6% | -5.9% to +2.2% | -0.2% | -3.1% to +2.2% | 7,416 | 7,392 | not distinguishable |
-| long | delete | 10 | 449.9 | 348.9 | -22.6% | -28.9% to -21.4% | +1.1% | -0.7% to +2.2% | 11,784 | 6,088 | faster |
-| long | delete | 100 | 3,067.2 | 515.1 | -83.3% | -83.5% to -82.5% | +0.0% | -0.6% to +2.2% | 87,208 | 21,776 | faster |
-| long | delete | 1000 | 28,141.8 | 1,866.1 | -93.4% | -93.6% to -93.2% | -0.4% | -1.1% to +0.6% | 808,816 | 153,088 | faster |
-| many | delete | 8 | 395.4 | 349.7 | -11.5% | -12.5% to -9.6% | +1.4% | -1.0% to +2.6% | 10,688 | 6,264 | faster |
-| tenant | delete | 8 | 424.7 | 384.5 | -10.0% | -10.5% to -7.5% | +0.6% | +0.5% to +3.9% | 12,064 | 6,472 | faster |
-| guid | insert | 10 | 272.9 | 204.1 | -25.3% | -29.5% to -23.1% | +0.8% | -2.6% to +8.6% | 12,920 | 7,296 | faster |
-| long | insert | 1 | 152.0 | 152.0 | -0.2% | -5.2% to +3.1% | -1.6% | -8.9% to +5.0% | 3,344 | 3,320 | not distinguishable |
-| long | insert | 2 | 144.3 | 144.0 | -0.7% | -6.0% to +3.0% | -0.1% | -2.7% to +0.9% | 4,200 | 4,176 | not distinguishable |
-| long | insert | 5 | 189.5 | 187.8 | -1.2% | -3.6% to +1.9% | +1.1% | -3.1% to +1.7% | 7,024 | 7,000 | not distinguishable |
-| long | insert | 10 | 264.4 | 195.3 | -25.9% | -31.7% to -22.3% | +0.8% | -4.0% to +5.9% | 12,096 | 6,632 | faster |
-| long | insert | 100 | 1,339.5 | 434.1 | -67.8% | -70.5% to -66.0% | +1.6% | -2.3% to +5.6% | 98,832 | 33,632 | faster |
-| long | insert | 1000 | 11,309.5 | 2,250.2 | -80.1% | -80.9% to -78.9% | +0.8% | -0.8% to +1.9% | 932,072 | 276,480 | faster |
-| many | insert | 10 | 262.8 | 197.4 | -25.2% | -28.8% to -20.6% | +1.4% | -3.7% to +5.0% | 13,424 | 7,960 | faster |
-| tenant | insert | 10 | 279.5 | 209.1 | -25.1% | -29.1% to -23.4% | +3.0% | -2.9% to +4.7% | 15,296 | 8,264 | faster |
-| flat | update | 1 | 162.9 | 166.1 | +2.8% | -11.0% to +4.9% | +1.6% | -21.8% to +15.9% | 1,968 | 1,968 | not distinguishable |
-| flat | update | 5 | 396.1 | 401.6 | +1.2% | -0.7% to +2.5% | +0.4% | -4.3% to +5.1% | 6,920 | 6,920 | not distinguishable |
+| guid | delete | 8 | 392.4 | 350.8 | -10.5% | -14.3% to -9.4% | +0.6% | -1.9% to +3.5% | 9,816 | 5,264 | faster |
+| long | delete | 1 | 139.2 | 140.7 | +0.7% | -7.2% to +2.5% | +1.1% | -2.6% to +5.8% | 2,816 | 2,792 | not distinguishable |
+| long | delete | 2 | 215.8 | 216.1 | +0.7% | -62.8% to +2.3% | +0.9% | -75.1% to +6.7% | 4,896 | 4,872 | not distinguishable |
+| long | delete | 5 | 297.9 | 299.9 | +0.9% | -4.4% to +1.6% | +0.0% | -2.5% to +4.6% | 7,416 | 7,392 | not distinguishable |
+| long | delete | 10 | 448.7 | 350.7 | -21.9% | -26.3% to -20.5% | +0.8% | -1.8% to +3.0% | 11,784 | 6,088 | faster |
+| long | delete | 100 | 3,104.1 | 513.4 | -83.4% | -84.7% to -83.1% | -0.4% | -11.7% to +5.4% | 87,208 | 21,776 | faster |
+| long | delete | 1000 | 28,372.0 | 1,864.2 | -93.5% | -93.7% to -93.4% | -1.0% | -3.3% to +4.6% | 808,816 | 153,088 | faster |
+| many | delete | 8 | 396.2 | 352.7 | -10.9% | -15.5% to -10.4% | +0.4% | -1.4% to +2.6% | 10,688 | 6,264 | faster |
+| tenant | delete | 8 | 422.5 | 388.3 | -8.0% | -14.3% to -7.8% | +0.4% | -1.7% to +3.8% | 12,064 | 6,472 | faster |
+| guid | insert | 10 | 274.4 | 207.2 | -24.6% | -28.2% to -21.2% | +3.2% | -3.9% to +8.4% | 12,920 | 7,296 | faster |
+| long | insert | 1 | 153.4 | 153.1 | -0.3% | -2.2% to +2.0% | +3.6% | -7.0% to +6.8% | 3,344 | 3,320 | not distinguishable |
+| long | insert | 2 | 145.9 | 146.5 | +0.3% | -3.7% to +2.5% | -1.8% | -4.3% to +4.7% | 4,200 | 4,176 | not distinguishable |
+| long | insert | 5 | 188.5 | 188.1 | -0.2% | -4.2% to +0.4% | -1.2% | -2.2% to +4.0% | 7,024 | 7,000 | not distinguishable |
+| long | insert | 10 | 261.0 | 197.1 | -25.1% | -27.1% to -20.5% | +2.5% | -5.5% to +6.6% | 12,096 | 6,632 | faster |
+| long | insert | 100 | 1,328.8 | 437.4 | -66.9% | -69.1% to -64.5% | +1.8% | -2.6% to +3.4% | 98,832 | 33,632 | faster |
+| long | insert | 1000 | 11,198.7 | 2,367.6 | -78.9% | -80.7% to -77.9% | +0.7% | -1.1% to +2.8% | 932,072 | 276,480 | faster |
+| many | insert | 10 | 265.1 | 200.6 | -24.4% | -28.2% to -21.5% | +3.7% | -3.9% to +6.9% | 13,424 | 7,960 | faster |
+| tenant | insert | 10 | 285.1 | 214.7 | -24.7% | -28.6% to -20.0% | +1.5% | -2.9% to +5.7% | 15,296 | 8,264 | faster |
+| flat | update | 1 | 171.8 | 171.7 | -0.1% | -10.7% to +4.5% | +0.4% | -19.2% to +18.5% | 1,968 | 1,968 | not distinguishable |
+| flat | update | 5 | 403.1 | 405.3 | +0.3% | -1.0% to +0.5% | +0.8% | -3.7% to +3.9% | 6,920 | 6,920 | not distinguishable |
+
+## Connections the application supplies
+
+Every flush on a new `NpgsqlConnection` and its transaction, as an application with one of each for
+a unit of work does. Such a connection is asked about arrays only from 50 links
+(`JoinArrayThresholds.WorthAsking`), and each one is asked again.
+
+| Shape | Op | Rows | main P50 (us) | branch P50 (us) | Difference | Per round | Control | Control per round | main B | branch B | Verdict |
+|---|---|---:|---:|---:|---:|---|---:|---|---:|---:|---|
+| long | delete | 8 | 473.3 | 476.4 | +0.7% | -4.3% to +2.0% | +2.5% | -4.4% to +5.2% | 9,448 | 9,424 | not distinguishable |
+| long | delete | 50 | 1,625.1 | 556.5 | -65.7% | -67.3% to -64.7% | +1.4% | -2.9% to +6.5% | 44,856 | 20,720 | faster |
+| long | delete | 100 | 3,086.9 | 543.7 | -82.5% | -83.1% to -81.4% | +1.4% | -5.5% to +9.2% | 86,736 | 29,240 | faster |
+| long | insert | 10 | 268.0 | 271.4 | +1.6% | -3.1% to +7.8% | +4.4% | -4.6% to +7.1% | 12,552 | 12,528 | not distinguishable |
+| long | insert | 50 | 783.7 | 401.5 | -48.8% | -55.3% to -44.1% | +3.1% | -4.4% to +7.7% | 50,384 | 25,816 | faster |
+
+An earlier build asked at every size. Its cold reviewer measured 8 deletes at 544 to 571 us on a new
+connection each time, against 454 to 492 us with grouping off.
 
 ## Insert threshold
 
@@ -104,7 +126,7 @@ At 6, 7 and 8 rows, on the same build:
 
 ## 100,000 links
 
-One flush, one owner, `long` keys, 3 iterations, one run each (not an ABBA comparison).
+Measured on the build before review. One flush, one owner, `long` keys, 3 iterations, one run each (not an ABBA comparison).
 
 | Operation | main | branch | main allocated | branch allocated |
 |---|---:|---:|---:|---:|
