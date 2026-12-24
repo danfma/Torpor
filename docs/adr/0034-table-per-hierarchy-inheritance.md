@@ -985,7 +985,7 @@ is spare.
   **Flat entities were also compared before and after the hierarchy work, from `e783039d` to
   `dfb27dc9`
   ([benchmark 0023](../benchmarks/0023-table-per-hierarchy.md#flat-tables-before-and-after-the-hierarchy-work)).
-  The gate of zero regression on flat entities stays open. It was measured, and no regression was
+  The gate of zero regression on flat entities was measured, and no regression was
   traced to this ADR's code, but a clean flush of flat entities is 24% slower because of #159 of
   [ADR-0036](0036-element-collections.md): 74.9 ns at #158, the commit before it, and 91.3 ns at
   #159. Every other row was within 3%; 16 of those 18 were slower, by 0.19% to 2.59%, which this
@@ -999,7 +999,8 @@ is spare.
   write half (`InsertMany`, `UpdateMany`, `LoadModifyFlush`) was compared the same way in 8 rounds,
   and none of its 5 rows was distinguished from noise; the control alone differed from the base by
   up to 12%, so this does not show that they are within 3%. That clean flush was 10.3% slower in 4
-  rounds, so the gate stays open.**
+  rounds: 7.6 ns per flush, 0 B. The owner accepted that cost on 2026-12-24, which closes the gate:
+  it is the price of ADR-0036 for a type that owns a collection, not of this ADR.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`
