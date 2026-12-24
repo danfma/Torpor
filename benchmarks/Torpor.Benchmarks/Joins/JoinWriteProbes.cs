@@ -49,24 +49,28 @@ internal static class JoinWriteProbes
         await using var plain = new NpgsqlSlimDataSourceBuilder(connectionString).Build();
 
         await ReportAsync(arrays, "enum, text[] parameter", Insert, Colors(typeName: null));
+
         await ReportAsync(
             arrays,
             "enum, text[] parameter and a cast",
             CastInsert,
             Colors(typeName: null)
         );
+
         await ReportAsync(
             arrays,
             "enum, parameter named join_bench_color[], insert",
             Insert,
             Colors("join_bench_color[]")
         );
+
         await ReportAsync(
             arrays,
             "enum, parameter named join_bench_color[], checked delete",
             CheckedDelete,
             Colors("join_bench_color[]")
         );
+
         await ReportAsync(
             plain,
             "no EnableArrays, one statement",

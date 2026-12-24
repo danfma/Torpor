@@ -23,17 +23,8 @@ public class JoinLargeTableDeleteBenchmarks : JoinBenchmarks
         Open(JoinKeyShape.LongKeys, Rows);
         Restore([]);
 
-        var first = JoinLayout.Owners;
-        var last = first + OtherOwners - 1;
-
-        Storage.Execute(
-            $"""
-            INSERT INTO join_bench_long_owners SELECT generate_series({first}, {last});
-            INSERT INTO join_bench_long_links (owner_id, target_id)
-            SELECT o, t FROM generate_series({first}, {last}) AS o
-            CROSS JOIN generate_series(0, {JoinLayout.FillerLinks - 1}) AS t;
-            """
-        );
+        // Numbered keys beyond the owners the other rows use: only the long layout can be filled.
+        Storage.Execute(KeyPairLayout<long>.Longs.Fill(JoinLayout.Owners, OtherOwners));
     }
 
     [IterationSetup]

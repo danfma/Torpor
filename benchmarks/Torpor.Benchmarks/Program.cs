@@ -47,20 +47,10 @@ public static class Program
 
         await LoadingVerification.RunAsync(connectionString);
 
-        if (
-            BenchmarkSelection.Includes(
-                args,
-                [
-                    typeof(JoinInsertBenchmarks),
-                    typeof(JoinDeleteBenchmarks),
-                    typeof(JoinShapeInsertBenchmarks),
-                    typeof(JoinShapeDeleteBenchmarks),
-                    typeof(JoinLargeTableDeleteBenchmarks),
-                ]
-            )
-        )
+        if (BenchmarkSelection.Includes(args, JoinBenchmarks.ClassesOf(typeof(Program).Assembly)))
         {
             await JoinWriteVerification.RunAsync(connectionString);
+            await JoinWriteProbes.RunAsync(connectionString);
         }
 
         var summaries = BenchmarkSwitcher

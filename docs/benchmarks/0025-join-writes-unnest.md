@@ -17,12 +17,13 @@ the batch, so small flushes do not change.
 - **Delete: from 5 rows.** Faster at 5 (-14.4%), 10 (-37.9%), 100
   (-57.7%) and 1,000 (-78.6%), and on every other shape measured. 3 and
   4 rows were not measured.
-- **Insert: from 10 rows, on weaker evidence.** With `long` keys the only size that counts as faster is
+- **Insert: the rule does not fix a number.** With `long` keys the only size that counts as faster is
   1,000 (-28.9%). 10 (-12.8%) and 100 (-25.0%) are not
   distinguishable, because single rounds went the other way (-21.2% to +2.5% and
   -32.4% to +7.8%). At 100 the three other shapes are faster (-26.6%,
   -28.9%, -32.2%), and at 10 the tenant shape is (-19.3%).
-- If one number is wanted for both, 10 gives up only the delete gain between 5 and 9 rows.
+  A threshold of 10 rows would be a judgement from the medians: no slowdown was measured from 5 rows
+  up, but the gain between 10 and 1,000 rows is not established for `long` keys.
 
 The gain in a whole flush is smaller than between the hand-written pair. As an estimate (the difference
 by hand against the Torpor flush), at 1,000 rows it is +28.5% of an insert flush and
@@ -74,7 +75,7 @@ Checked for working only, not timed.
 | Case | Result |
 |---|---|
 | Native enum key column, `text[]` parameter | fails, `42804` (column is of the enum type, expression is `text`) |
-| `text[]` parameter with a cast to the enum array type in the SQL | works |
+| `text[]` parameter, each element cast to the enum in the `SELECT` (insert only) | works |
 | Parameter with `DataTypeName` set to `<enum>[]` | works, for insert and for the checked delete |
 | Data source built without `EnableArrays()` | fails, `InvalidCastException` (writing `long[]` is not supported) |
 
@@ -105,8 +106,16 @@ Checked for working only, not timed.
   faster or slower only if the difference of the medians is larger than the control's and every round has
   the same sign. The control's medians stay within a few percent; single rounds of it moved much more
   (see "Control per round"), so "not distinguishable" at a small gain does not mean no gain.
-- Reproduce: `TORPOR_BENCH_PG=... dotnet run --project benchmarks/Torpor.Benchmarks -c Release --
-  --filter '*Join*Benchmarks*'`. Measured at `6c4d222`.
+- Table sizes during the deletes: 10,000 filler rows plus 32 times `Rows` links (13,200 at 100 rows,
+  42,000 at 1,000), which is also the state the `EXPLAIN` above used.
+- The benchmark host now also registers the two join mappings of the Torpor contender beside those of
+  the other benchmarks; the effect on their figures was not measured.
+- Reproduce, per round: with `TORPOR_BENCH_PG` set, run
+  `dotnet run --project benchmarks/Torpor.Benchmarks -c Release -- --filter <contender> --artifacts <dir>`
+  once per side, one after the other: the Torpor methods, the batch methods, the unnest methods, and
+  the batch methods again in a second worktree (the control). Reverse the order on every even round, do
+  8 rounds, divide by 32, and apply the verdict rule above to the medians and the per-round ratios.
+  Measured at `6c4d222`; later commits change no measured path.
 
 ## Design questions for an implementation
 

@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using BenchmarkDotNet.Attributes;
 using Npgsql;
 using Torpor.Benchmarks.Database;
@@ -12,25 +15,31 @@ namespace Torpor.Benchmarks.Joins;
 /// </summary>
 public abstract class JoinBenchmarks : IDisposable
 {
-    private JoinStorage _storage = null!;
-
     private protected JoinLayout Layout { get; private set; } = null!;
 
     private protected Link[][] Sets { get; private set; } = [];
 
-    private protected NpgsqlDataSource DataSource => _storage.DataSource;
+    private protected JoinStorage Storage { get; private set; } = null!;
+
+    private protected NpgsqlDataSource DataSource => Storage.DataSource;
+
+    /// <summary>The benchmark classes of <paramref name="assembly"/> that derive from this one.</summary>
+    /// <param name="assembly">The benchmark assembly.</param>
+    /// <returns>The classes, which the host's check of the join writes runs for.</returns>
+    public static IEnumerable<Type> ClassesOf(Assembly assembly) =>
+        assembly
+            .GetTypes()
+            .Where(type => !type.IsAbstract && type.IsSubclassOf(typeof(JoinBenchmarks)));
 
     private protected void Open(JoinKeyShape shape, int rows)
     {
         Layout = JoinLayout.Of(shape);
         Sets = LinkSets.Of(shape, rows);
-        _storage = new JoinStorage(BenchmarkDatabase.ConnectionString, Layout);
-        _storage.Create();
+        Storage = new JoinStorage(BenchmarkDatabase.ConnectionString, Layout);
+        Storage.Create();
     }
 
-    private protected void Restore(Link[][] stored) => _storage.Restore(stored);
-
-    private protected JoinStorage Storage => _storage;
+    private protected void Restore(Link[][] stored) => Storage.Restore(stored);
 
     [GlobalCleanup]
     public void Dispose()
@@ -43,7 +52,7 @@ public abstract class JoinBenchmarks : IDisposable
     {
         if (disposing)
         {
-            _storage.Dispose();
+            Storage.Dispose();
         }
     }
 }

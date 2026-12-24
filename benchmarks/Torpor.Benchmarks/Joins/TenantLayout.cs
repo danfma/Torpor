@@ -17,6 +17,8 @@ internal sealed class TenantLayout : JoinLayout
 
     public static TenantLayout Instance { get; } = new();
 
+    public override string LinkTable => "join_bench_tenant_links";
+
     public override string Schema => """
         DROP TABLE IF EXISTS join_bench_tenant_links, join_bench_tenant_owners,
             join_bench_tenant_targets;

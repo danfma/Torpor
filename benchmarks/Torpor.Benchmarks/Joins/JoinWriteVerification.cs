@@ -8,8 +8,9 @@ namespace Torpor.Benchmarks.Joins;
 
 /// <summary>
 /// Checks once, before anything is measured, that every join write contender stores and removes
-/// exactly its links, and that a delete with a link already gone fails, names that link's owner and
-/// removes nothing.
+/// exactly its links, and that a delete with a link already gone fails. By hand, the failure names
+/// that link's owner and removes nothing, which only the many owners shape can tell apart. For a
+/// Torpor flush only the failure itself is checked, with every link gone.
 /// </summary>
 public static class JoinWriteVerification
 {
@@ -41,6 +42,7 @@ public static class JoinWriteVerification
                     BatchJoinWrites.InsertAsync,
                     BatchJoinWrites.DeleteAsync
                 );
+
                 await VerifyAsync(
                     storage,
                     layout,
@@ -49,6 +51,7 @@ public static class JoinWriteVerification
                     UnnestJoinWrites.InsertAsync,
                     UnnestJoinWrites.DeleteReturningAsync
                 );
+
                 await VerifyAsync(
                     storage,
                     layout,
@@ -63,7 +66,6 @@ public static class JoinWriteVerification
         }
 
         await VerifyTorporAsync(connectionString);
-        await JoinWriteProbes.RunAsync(connectionString);
     }
 
     private static async Task VerifyAsync(
@@ -124,39 +126,56 @@ public static class JoinWriteVerification
             var sets = LinkSets.Of(JoinKeyShape.LongKeys, rows);
             var torpor = new TorporJoinWrites(storage.DataSource);
 
-            storage.Restore([]);
-
-            var filler = await CountAsync(storage.DataSource, layout);
-            var written = sets.Sum(links => links.Length);
-
-            torpor.PrepareInserts(sets);
-            await torpor.FlushAsync();
-            torpor.Close();
-            await ExpectAsync(storage.DataSource, layout, filler + written, "Torpor", "insert");
-            await ExpectStoredAsync(storage.DataSource, layout, sets[^1], "Torpor");
-
-            torpor.PrepareDeletes(sets);
-            await torpor.FlushAsync();
-            torpor.Close();
-            await ExpectAsync(storage.DataSource, layout, filler, "Torpor", "delete");
-
-            storage.Restore(sets);
-            torpor.PrepareDeletes(sets);
-            storage.Restore([]);
-
             try
             {
-                await torpor.FlushAsync();
+                await VerifyFlushAsync(storage, layout, sets, torpor);
             }
-            catch (StaleObjectStateException)
+            finally
             {
-                continue;
+                torpor.Close();
             }
-
-            throw new InvalidOperationException("Torpor did not report the missing links.");
         }
 
         Console.WriteLine("// Verified: join writes of a Torpor flush");
+    }
+
+    private static async Task VerifyFlushAsync(
+        JoinStorage storage,
+        JoinLayout layout,
+        Link[][] sets,
+        TorporJoinWrites torpor
+    )
+    {
+        storage.Restore([]);
+
+        var filler = await CountAsync(storage.DataSource, layout);
+        var written = sets.Sum(links => links.Length);
+
+        torpor.PrepareInserts(sets);
+        await torpor.FlushAsync();
+        torpor.Close();
+        await ExpectAsync(storage.DataSource, layout, filler + written, "Torpor", "insert");
+        await ExpectStoredAsync(storage.DataSource, layout, sets[^1], "Torpor");
+
+        torpor.PrepareDeletes(sets);
+        await torpor.FlushAsync();
+        torpor.Close();
+        await ExpectAsync(storage.DataSource, layout, filler, "Torpor", "delete");
+
+        storage.Restore(sets);
+        torpor.PrepareDeletes(sets);
+        storage.Restore([]);
+
+        try
+        {
+            await torpor.FlushAsync();
+        }
+        catch (StaleObjectStateException)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException("Torpor did not report the missing links.");
     }
 
     private static async Task ExpectStoredAsync(
@@ -184,9 +203,7 @@ public static class JoinWriteVerification
 
     private static async Task<long> CountAsync(NpgsqlDataSource source, JoinLayout layout)
     {
-        var table = layout.DeleteRow.Split('"')[1];
-
-        await using var command = source.CreateCommand($"SELECT count(*) FROM {table}");
+        await using var command = source.CreateCommand($"SELECT count(*) FROM {layout.LinkTable}");
 
         return (long)(await command.ExecuteScalarAsync())!;
     }

@@ -28,6 +28,7 @@ internal static class UnnestJoinWrites
     )
     {
         await using var connection = await source.OpenConnectionAsync();
+
         await using var transaction =
             links.Length == 1 ? null : await connection.BeginTransactionAsync();
 
@@ -56,6 +57,7 @@ internal static class UnnestJoinWrites
     )
     {
         await using var connection = await source.OpenConnectionAsync();
+
         await using var transaction =
             links.Length == 1 ? null : await connection.BeginTransactionAsync();
 
@@ -84,7 +86,14 @@ internal static class UnnestJoinWrites
 
         var missing = await FirstMissingAsync(connection, search, layout, links);
 
-        throw new MissingLinkException(links[Math.Max(missing, 0)].Owner);
+        if (missing < 0)
+        {
+            throw new InvalidOperationException(
+                "The second delete found every link the first one did not."
+            );
+        }
+
+        throw new MissingLinkException(links[missing].Owner);
     }
 
     /// <returns>The position of the first link the statement did not remove, or -1.</returns>

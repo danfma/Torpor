@@ -1,6 +1,6 @@
 namespace Torpor.Benchmarks.Joins;
 
-/// <summary>The join table shapes measured besides one owner with <see cref="long"/> keys.</summary>
+/// <summary>The join table shapes measured: the key type, and how many owners the links belong to.</summary>
 public enum JoinKeyShape
 {
     /// <summary>One owner, <see cref="long"/> keys.</summary>

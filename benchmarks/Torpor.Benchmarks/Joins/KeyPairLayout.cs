@@ -54,7 +54,7 @@ internal sealed class KeyPairLayout<TKey> : JoinLayout
 
     private string TargetTable => $"join_bench_{_name}_targets";
 
-    private string LinkTable => $"join_bench_{_name}_links";
+    public override string LinkTable => $"join_bench_{_name}_links";
 
     public override string Schema => $"""
         DROP TABLE IF EXISTS {LinkTable}, {OwnerTable}, {TargetTable};
@@ -80,6 +80,14 @@ internal sealed class KeyPairLayout<TKey> : JoinLayout
               FROM generate_series({WrittenOwners}, {Owners - 1}) AS n) AS o
         CROSS JOIN (SELECT {_keyOfNumber} AS id
               FROM generate_series(0, {FillerLinks - 1}) AS n) AS t;
+        """;
+
+    /// <summary>Gets the statement that adds more owners, numbered from a first one, with their links.</summary>
+    public string Fill(int firstOwner, int owners) => $"""
+        INSERT INTO {OwnerTable} SELECT generate_series({firstOwner}, {firstOwner + owners - 1});
+        INSERT INTO {LinkTable} (owner_id, target_id)
+        SELECT o, t FROM generate_series({firstOwner}, {firstOwner + owners - 1}) AS o
+        CROSS JOIN generate_series(0, {FillerLinks - 1}) AS t;
         """;
 
     public override string Vacuum => $"VACUUM ANALYZE {LinkTable}";

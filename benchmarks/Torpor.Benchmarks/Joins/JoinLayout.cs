@@ -32,6 +32,8 @@ internal abstract class JoinLayout
             _ => throw new ArgumentOutOfRangeException(nameof(shape), shape, "Unknown shape."),
         };
 
+    public abstract string LinkTable { get; }
+
     public abstract string Schema { get; }
 
     /// <summary>Gets the statement that puts the owners and targets in their tables.</summary>
