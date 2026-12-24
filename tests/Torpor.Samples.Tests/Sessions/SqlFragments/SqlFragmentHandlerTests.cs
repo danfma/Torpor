@@ -39,10 +39,21 @@ public sealed class SqlFragmentHandlerTests
         await Assert.That(AppendNoFragment).Throws<InvalidOperationException>();
     }
 
-    private static void AppendNoText() => default(SqlFragmentHandler).AppendLiteral("");
+    private static void AppendNoText()
+    {
+        var sql = new SqlFragmentHandler(0, 0);
+        _ = SqlFragment.Of(ref sql);
 
-    private static void AppendNoFragment() =>
-        default(SqlFragmentHandler).AppendFormatted(SqlFragment.Empty);
+        sql.AppendLiteral("");
+    }
+
+    private static void AppendNoFragment()
+    {
+        var sql = new SqlFragmentHandler(0, 0);
+        _ = SqlFragment.Of(ref sql);
+
+        sql.AppendFormatted(SqlFragment.Empty);
+    }
 
     private static (SqlFragment Fragment, Exception? Refused) AppendedAfterOf()
     {
