@@ -15,6 +15,7 @@ internal sealed class LoginRole : IAsyncDisposable
     /// Held to the end of the implicit transaction of the statements it starts. Two scenarios that
     /// grant on one table, or drop such grants, update the same catalog row, and PostgreSQL fails the
     /// second with "tuple concurrently updated" (XX000) instead of making it wait.
+    /// An <c>ALTER TABLE</c> outside this class races the same way, so it belongs in the one-time DDL.
     /// </summary>
     private const string OneAtATime =
         "SELECT pg_advisory_xact_lock(hashtext('torpor-login-role-grants')); ";
