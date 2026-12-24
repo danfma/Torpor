@@ -1,0 +1,34 @@
+---
+title: "Ask a data source whether it writes arrays with a command that cannot be sent, so nothing reaches the database"
+author: Agent
+date: 2026-12-24
+branch: perf/202-unnest-join-writes-build
+cost: { minutes: 33, tokens: 704863 }
+id: l-5b2612a9
+scope: repo
+status: active
+src: agent
+touches:
+  - tests/Torpor.Npgsql.Scenarios/ManyToMany/Arrays/JaMappings.cs
+  - tests/Torpor.Npgsql.Scenarios/ManyToMany/Arrays/JaModel.cs
+  - tests/Torpor.Npgsql.Scenarios/ManyToMany/ManyToManyScenarios.Arrays.cs
+  - tests/Torpor.Npgsql.Scenarios/ManyToMany/ManyToManyScenarios.cs
+  - src/Torpor/Sessions/Connections/OwnedConnection.cs
+  - src/Torpor/Sessions/Connections/SessionConnection.cs
+  - src/Torpor/Sessions/Connections/SuppliedConnection.cs
+  - src/Torpor/Sessions/EntityStatements.cs
+  - src/Torpor/Sessions/Joins/Coalescing/ArrayBindingSupport.cs
+  - src/Torpor/Sessions/Joins/Coalescing/JoinArrayCommand.cs
+---
+
+## Decided
+Before a flush groups join writes into array parameters, Torpor asks the driver with a SELECT holding an empty array parameter and then an output parameter, which Npgsql refuses in a positional statement. Both refusals happen while parameters are prepared, so nothing is sent and the caller's transaction stays usable. A second command with a type no driver writes proves the driver still checks in that order; if not, the answer is "no arrays". The answer is cached per data source (per connection when the application supplied it). No new public member.
+
+## Tried and ruled out
+Try the array statement and fall back on failure: ruled out by the task inside the user's transaction. A public option or provider member declaring array support: not needed, and it would need the owner's decision.
+
+## Watch out
+Npgsql resolves the array parameter before it looks at the output one, which is the whole trick: a driver upgrade that reorders this silently turns grouping off (the scenarios that expect one unnest statement then fail). Checked on Npgsql 11.0.0, JIT and Native AOT. A fake driver must answer the two probes by their order, not by the last value bound, because both commands are built before either runs.
+
+In the code:
+src/Torpor/Sessions/Joins/Coalescing/ArrayBindingSupport.cs; SessionConnection.ArraySupportKey.
