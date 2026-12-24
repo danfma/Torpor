@@ -1,4 +1,3 @@
-using System.Data;
 using System.Threading.Tasks;
 using Npgsql;
 
@@ -9,7 +8,7 @@ internal static class MeasuredDatabase
 {
     public const int Rows = 100;
 
-    private const string Schema = """
+    private static readonly string Schema = $"""
         DROP TABLE IF EXISTS cmc_narrow_items, cmc_wide_items;
         CREATE TABLE cmc_wide_items AS
         SELECT ('00000000-0000-0000-0000-' || lpad(i::text, 12, '0'))::uuid AS id,
@@ -22,7 +21,7 @@ internal static class MeasuredDatabase
                timestamptz '2026-03-01' AS published_at, timestamptz '2027-01-01' AS expires_at,
                timestamptz '2026-04-01' AS reviewed_at,
                true AS is_active, true AS is_taxable, false AS is_archived, i % 2 = 0 AS is_featured
-        FROM generate_series(1, 100) AS i;
+        FROM generate_series(1, {Rows}) AS i;
         ALTER TABLE cmc_wide_items ADD PRIMARY KEY (id);
         CREATE TABLE cmc_narrow_items AS SELECT id, name, quantity, unit_price, created_at FROM cmc_wide_items;
         ALTER TABLE cmc_narrow_items ADD PRIMARY KEY (id);
@@ -35,16 +34,5 @@ internal static class MeasuredDatabase
         await using var command = source.CreateCommand(Schema);
 
         await command.ExecuteNonQueryAsync();
-    }
-
-    /// <summary>A reader with the header of a shape's results and no row, not positioned.</summary>
-    public static async Task<NpgsqlDataReader> OpenHeaderAsync(
-        NpgsqlDataSource source,
-        MeasuredShape shape
-    )
-    {
-        var command = source.CreateCommand($"SELECT {shape.SelectList} FROM {shape.Table} LIMIT 0");
-
-        return await command.ExecuteReaderAsync(CommandBehavior.Default);
     }
 }

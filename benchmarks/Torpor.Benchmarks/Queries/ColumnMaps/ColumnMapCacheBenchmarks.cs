@@ -19,7 +19,7 @@ public class ColumnMapCacheBenchmarks
     private const int Rows = 1;
 
     private NpgsqlDataSource _source = null!;
-    private NpgsqlDataReader _header = null!;
+    private ResultHeader _header = null!;
     private Action<string, DbDataReader> _holdingTheText = null!;
     private Action<string, DbDataReader> _fullOfOthers = null!;
     private string _text = null!;
@@ -36,8 +36,8 @@ public class ColumnMapCacheBenchmarks
         await MeasuredDatabase.CreateAsync(connectionString);
 
         _source = NpgsqlDataSource.Create(connectionString);
-        _header = await MeasuredDatabase.OpenHeaderAsync(_source, shape);
-        _text = (await CommandTexts.OfAsync(_source, shape, Rows))[CacheFill.MeasuredMask];
+        _header = await ResultHeader.OpenAsync(_source, shape);
+        _text = (await CommandTexts.OfAsync(_source, shape, Rows))[CacheFill.MeasuredFilters];
 
         var holding = Factory();
         var others = Factory();
@@ -57,10 +57,10 @@ public class ColumnMapCacheBenchmarks
     }
 
     [Benchmark(Baseline = true)]
-    public void Hit() => _holdingTheText(_text, _header);
+    public void Hit() => _holdingTheText(_text, _header.Reader);
 
     [Benchmark]
-    public void MissOnAFullCache() => _fullOfOthers(_text, _header);
+    public void MissOnAFullCache() => _fullOfOthers(_text, _header.Reader);
 
     private SessionFactory Factory() =>
         SessionFactory.Create(NpgsqlProvider.Create(_source), TorporMappings.AddTo);

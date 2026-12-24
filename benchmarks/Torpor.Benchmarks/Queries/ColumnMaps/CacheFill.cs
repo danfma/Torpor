@@ -13,7 +13,7 @@ namespace Torpor.Benchmarks.Queries.ColumnMaps;
 internal static class CacheFill
 {
     /// <summary>The filters of the measured text: three of the seven.</summary>
-    public const int MeasuredMask = 0b010_1010;
+    public static readonly FilterCombination MeasuredFilters = FilterCombination.From(0b010_1010);
 
     private const int Bound = ColumnMapCache<ColumnMap>.MaxEntries;
 
@@ -21,30 +21,31 @@ internal static class CacheFill
         SessionFactory factory,
         MeasuredShape shape,
         int rows
-    ) => RunAsync(factory, shape, rows, OtherMasks(Bound - 1).Append(MeasuredMask));
+    ) => RunAsync(factory, shape, rows, Others(Bound - 1).Append(MeasuredFilters));
 
     public static Task WithoutMeasuredTextAsync(
         SessionFactory factory,
         MeasuredShape shape,
         int rows
-    ) => RunAsync(factory, shape, rows, OtherMasks(Bound));
+    ) => RunAsync(factory, shape, rows, Others(Bound));
 
-    private static IEnumerable<int> OtherMasks(int count) =>
+    private static IEnumerable<FilterCombination> Others(int count) =>
         Enumerable
-            .Range(0, OptionalFilters.Combinations)
-            .Where(mask => mask != MeasuredMask)
+            .Range(0, FilterCombination.Count)
+            .Select(FilterCombination.From)
+            .Where(filters => filters != MeasuredFilters)
             .Take(count);
 
     private static async Task RunAsync(
         SessionFactory factory,
         MeasuredShape shape,
         int rows,
-        IEnumerable<int> masks
+        IEnumerable<FilterCombination> combinations
     )
     {
-        foreach (var mask in masks)
+        foreach (var filters in combinations)
         {
-            await shape.RunAsync(factory, mask, rows);
+            await shape.RunAsync(factory, filters, rows);
         }
     }
 }

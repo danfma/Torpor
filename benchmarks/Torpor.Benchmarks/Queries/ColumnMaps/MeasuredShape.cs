@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Queries;
@@ -30,10 +29,8 @@ internal abstract class MeasuredShape
 
     public abstract string Table { get; }
 
-    public static MeasuredShape Named(string name) => All.Single(shape => shape.Name == name);
-
     /// <summary>Runs one query in a session of its own and returns the number of rows read.</summary>
-    public abstract Task<int> RunAsync(SessionFactory factory, int mask, int rows);
+    public abstract Task<int> RunAsync(SessionFactory factory, FilterCombination filters, int rows);
 
     /// <summary>Gets the number of texts in the cache this shape's query uses.</summary>
     public abstract int CachedTexts(SessionFactory factory);
@@ -44,6 +41,8 @@ internal abstract class MeasuredShape
     /// </summary>
     public abstract Action<string, DbDataReader> ColumnMapsIn(SessionFactory factory);
 
+    public static MeasuredShape Named(string name) => All.Single(shape => shape.Name == name);
+
     private sealed class NarrowShape : EntityShapeOf<NarrowItem>
     {
         public override string Name => "narrow";
@@ -52,10 +51,14 @@ internal abstract class MeasuredShape
 
         public override string Table => "cmc_narrow_items";
 
-        public override async Task<int> RunAsync(SessionFactory factory, int mask, int rows)
+        public override async Task<int> RunAsync(
+            SessionFactory factory,
+            FilterCombination filters,
+            int rows
+        )
         {
             await using var session = factory.OpenSession();
-            var where = OptionalFilters.Where(mask);
+            var where = OptionalFilters.Where(filters);
 
             var items = await session
                 .CreateSQLQuery(
@@ -80,10 +83,14 @@ internal abstract class MeasuredShape
 
         public override string Table => "cmc_wide_items";
 
-        public override async Task<int> RunAsync(SessionFactory factory, int mask, int rows)
+        public override async Task<int> RunAsync(
+            SessionFactory factory,
+            FilterCombination filters,
+            int rows
+        )
         {
             await using var session = factory.OpenSession();
-            var where = OptionalFilters.Where(mask);
+            var where = OptionalFilters.Where(filters);
 
             var items = await session
                 .CreateSQLQuery(
@@ -107,10 +114,14 @@ internal abstract class MeasuredShape
 
         public override string Table => "cmc_wide_items";
 
-        public override async Task<int> RunAsync(SessionFactory factory, int mask, int rows)
+        public override async Task<int> RunAsync(
+            SessionFactory factory,
+            FilterCombination filters,
+            int rows
+        )
         {
             await using var session = factory.OpenSession();
-            var where = OptionalFilters.Where(mask);
+            var where = OptionalFilters.Where(filters);
 
             var items = await session
                 .CreateSQLQuery(
@@ -133,14 +144,10 @@ internal abstract class MeasuredShape
 
         /// <summary>The one projection cache of the factory: this run uses one projection.</summary>
         private static ColumnMapCache<ProjectionColumnMap> Cache(SessionFactory factory) =>
-            CachesOf(FactoryInternals.CatalogOf(factory).ProjectionColumnMaps)
+            FactoryInternals
+                .CachesOf(FactoryInternals.CatalogOf(factory).ProjectionColumnMaps)
                 .OfType<ColumnMapCache<ProjectionColumnMap>>()
                 .Single();
-
-        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_caches")]
-        private static extern ref ColumnMapCache<ProjectionColumnMap>?[] CachesOf(
-            ProjectionColumnMaps maps
-        );
     }
 
     private abstract class EntityShapeOf<TEntity> : MeasuredShape

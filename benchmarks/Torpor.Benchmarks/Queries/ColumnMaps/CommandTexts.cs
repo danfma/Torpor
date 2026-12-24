@@ -24,6 +24,7 @@ internal static class CommandTexts
     )
     {
         var texts = new List<string>();
+
         var factory = SessionFactory.Create(
             NpgsqlProvider.Create(source),
             TorporMappings.AddTo,
@@ -48,17 +49,17 @@ internal static class CommandTexts
 
         ActivitySource.AddActivityListener(listener);
 
-        foreach (var mask in Enumerable.Range(0, OptionalFilters.Combinations))
+        foreach (var bits in Enumerable.Range(0, FilterCombination.Count))
         {
-            await shape.RunAsync(factory, mask, rows);
+            await shape.RunAsync(factory, FilterCombination.From(bits), rows);
         }
 
         return
-            texts.Count == OptionalFilters.Combinations
+            texts.Count == FilterCombination.Count
             && texts.Distinct(StringComparer.Ordinal).Count() == texts.Count
             ? texts
             : throw new InvalidOperationException(
-                $"Expected {OptionalFilters.Combinations} distinct texts, traced {texts.Count}."
+                $"Expected {FilterCombination.Count} distinct texts, traced {texts.Count}."
             );
     }
 }

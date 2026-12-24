@@ -33,12 +33,3 @@ public sealed class NarrowItemMapping : ClassMapping<NarrowItem>
         Field<DateTime>("_createdAt");
     }
 }
-
-/// <summary>The five-member projection of the column map cache measurement.</summary>
-public sealed record ItemSummary(
-    Guid Id,
-    string Name,
-    int Quantity,
-    decimal UnitPrice,
-    DateTime CreatedAt
-);

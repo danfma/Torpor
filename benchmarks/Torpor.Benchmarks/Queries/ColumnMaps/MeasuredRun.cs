@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Npgsql;
+using Torpor.Benchmarks.Database;
 using Torpor.Npgsql;
 using Torpor.Sessions;
 
@@ -13,18 +14,19 @@ namespace Torpor.Benchmarks.Queries.ColumnMaps;
 /// <summary>
 /// One measurement in a process of its own, printed as one CSV line:
 /// <c>column-map-cache setup</c>, or <c>column-map-cache &lt;shape&gt; &lt;rows&gt;
-/// &lt;hit|full|mix&gt; &lt;prepare: off|on&gt;</c>. <c>mix</c> draws the filters of each
-/// operation from a fixed sequence; the build decides how many of its texts the cache holds.
+/// &lt;hit|full|mix&gt; &lt;off|on&gt;</c>, the last argument being Npgsql's automatic
+/// preparation. <c>mix</c> draws the filters of each operation from a fixed sequence; the build
+/// decides how many of its texts the cache holds.
 /// </summary>
 internal static class MeasuredRun
 {
     private const int WarmUpOperations = 6_000;
+    private const int SettlingOperations = 1_000;
     private const int MeasuredOperations = 20_000;
 
     public static async Task<int> MainAsync(string[] args)
     {
-        var connectionString = Environment.GetEnvironmentVariable("TORPOR_BENCH_PG")
-            ?? throw new InvalidOperationException("TORPOR_BENCH_PG is not set.");
+        var connectionString = BenchmarkDatabase.ConnectionString;
 
         if (args is ["setup"])
         {
@@ -33,43 +35,54 @@ internal static class MeasuredRun
             return 0;
         }
 
-        var shape = MeasuredShape.Named(args[0]);
-        var rows = int.Parse(args[1], CultureInfo.InvariantCulture);
-        var side = args[2];
-        var prepare = args[3] == "on" ? ";Max Auto Prepare=200;Auto Prepare Min Usages=5" : "";
+        var measured = MeasuredCase.Parse(args);
+        var line = await RunAsync(connectionString, measured);
 
-        await using var source = NpgsqlDataSource.Create(connectionString + prepare);
-        await using var header = await MeasuredDatabase.OpenHeaderAsync(source, shape);
+        Console.WriteLine(line);
+
+        return 0;
+    }
+
+    private static async Task<string> RunAsync(string connectionString, MeasuredCase measured)
+    {
+        var (shape, rows) = (measured.Shape, measured.Rows);
+        var preparation =
+            measured.Preparation == Preparation.On
+                ? ";Max Auto Prepare=200;Auto Prepare Min Usages=5"
+                : "";
+
+        await using var source = NpgsqlDataSource.Create(connectionString + preparation);
+        await using var header = await ResultHeader.OpenAsync(source, shape);
 
         var texts = await TextsAsync(connectionString, shape, rows);
         var factory = SessionFactory.Create(NpgsqlProvider.Create(source), TorporMappings.AddTo);
-        var masks = await MasksAsync(factory, shape, rows, side);
+        var filters = await FiltersAsync(factory, measured);
 
-        await MeasureAsync(factory, shape, rows, masks, 0, WarmUpOperations);
+        await MeasureAsync(factory, measured, filters, 0, WarmUpOperations);
         await Task.Delay(500);
-        await MeasureAsync(factory, shape, rows, masks, WarmUpOperations, WarmUpOperations / 6);
+        await MeasureAsync(factory, measured, filters, WarmUpOperations, SettlingOperations);
 
         var countBefore = shape.CachedTexts(factory);
         var columnMaps = shape.ColumnMapsIn(factory);
-        var cachedBefore = CacheState.CachedTexts(columnMaps, texts, header);
-        var first = WarmUpOperations + (WarmUpOperations / 6);
-        var sample = await MeasureAsync(factory, shape, rows, masks, first, MeasuredOperations);
-        var cachedAfter = CacheState.CachedTexts(columnMaps, texts, header);
+        var cachedBefore = CacheState.CachedTexts(columnMaps, texts, header.Reader);
+        var first = WarmUpOperations + SettlingOperations;
+        var sample = await MeasureAsync(factory, measured, filters, first, MeasuredOperations);
+        var cachedAfter = CacheState.CachedTexts(columnMaps, texts, header.Reader);
 
-        var cachedShare =
+        var proof = new CacheStateProof(
+            countBefore,
+            shape.CachedTexts(factory),
+            cachedBefore.Count(cached => cached),
+            cachedAfter.Count(cached => cached),
             Enumerable
                 .Range(first, MeasuredOperations)
-                .Count(operation => cachedAfter[masks[operation % masks.Length]])
-            / (double)MeasuredOperations;
-
-        Console.WriteLine(
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"{shape.Name},{rows},{side},{args[3]},{sample.MedianMicroseconds:F3},{sample.MeanMicroseconds:F3},{sample.BytesPerOperation:F1},{countBefore},{shape.CachedTexts(factory)},{cachedBefore.Count(cached => cached)},{cachedAfter.Count(cached => cached)},{cachedShare:F4}"
-            )
+                .Count(operation => cachedAfter[filters[operation % filters.Length]])
+                / (double)MeasuredOperations
         );
 
-        return 0;
+        proof.Require(measured.Side);
+
+        return Line(measured, sample, proof);
     }
 
     /// <summary>Traced over a data source of its own, so it prepares nothing for the measured one.</summary>
@@ -84,35 +97,31 @@ internal static class MeasuredRun
         return await CommandTexts.OfAsync(source, shape, rows);
     }
 
-    private static async Task<int[]> MasksAsync(
+    /// <summary>Puts the cache in the side's state and gives the filters of its operations.</summary>
+    private static async Task<FilterCombination[]> FiltersAsync(
         SessionFactory factory,
-        MeasuredShape shape,
-        int rows,
-        string side
+        MeasuredCase measured
     )
     {
-        switch (side)
+        switch (measured.Side)
         {
-            case "hit":
-                await CacheFill.WithMeasuredTextAsync(factory, shape, rows);
+            case CacheSide.Hit:
+                await CacheFill.WithMeasuredTextAsync(factory, measured.Shape, measured.Rows);
 
-                return [CacheFill.MeasuredMask];
-            case "full":
-                await CacheFill.WithoutMeasuredTextAsync(factory, shape, rows);
+                return [CacheFill.MeasuredFilters];
+            case CacheSide.Full:
+                await CacheFill.WithoutMeasuredTextAsync(factory, measured.Shape, measured.Rows);
 
-                return [CacheFill.MeasuredMask];
-            case "mix":
-                return FilterSequence.Create();
+                return [CacheFill.MeasuredFilters];
             default:
-                throw new ArgumentException($"Unknown side '{side}'.", nameof(side));
+                return FilterSequence.Create();
         }
     }
 
     private static async Task<OperationSample> MeasureAsync(
         SessionFactory factory,
-        MeasuredShape shape,
-        int rows,
-        int[] masks,
+        MeasuredCase measured,
+        FilterCombination[] filters,
         int first,
         int operations
     )
@@ -125,15 +134,17 @@ internal static class MeasuredRun
 
         for (var operation = 0; operation < operations; operation++)
         {
-            var mask = masks[(first + operation) % masks.Length];
+            var chosen = filters[(first + operation) % filters.Length];
             var started = Stopwatch.GetTimestamp();
-            var read = await shape.RunAsync(factory, mask, rows);
+            var read = await measured.Shape.RunAsync(factory, chosen, measured.Rows);
 
             ticks[operation] = Stopwatch.GetTimestamp() - started;
 
-            if (read != rows)
+            if (read != measured.Rows)
             {
-                throw new InvalidOperationException($"Read {read} rows instead of {rows}.");
+                throw new InvalidOperationException(
+                    $"Read {read} rows instead of {measured.Rows}."
+                );
             }
         }
 
@@ -141,4 +152,17 @@ internal static class MeasuredRun
 
         return OperationSample.Of(ticks, allocated);
     }
+
+    private static string Line(
+        MeasuredCase measured,
+        OperationSample sample,
+        CacheStateProof proof
+    ) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"{measured.Shape.Name},{measured.Rows},{Lower(measured.Side)},{Lower(measured.Preparation)},{sample.MedianMicroseconds:F3},{sample.MeanMicroseconds:F3},{sample.BytesPerOperation:F1},{proof.CountBefore},{proof.CountAfter},{proof.CachedBefore},{proof.CachedAfter},{proof.CachedShare:F4}"
+        );
+
+    private static string Lower<TEnum>(TEnum value)
+        where TEnum : struct, Enum => Enum.GetName(value)!.ToLowerInvariant();
 }
