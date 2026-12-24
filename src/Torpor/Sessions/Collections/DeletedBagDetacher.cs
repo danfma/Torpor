@@ -29,21 +29,7 @@ internal sealed class DeletedBagDetacher : ICollectionVisitor
         int index,
         ref IList<TTarget> field
     )
-        where TTarget : class
-    {
-        visit.Loaders.ManyToMany<TTarget>(index).CreatedJoin?.OwnerGone(visit.Owner);
-
-        // The delete refuses another owner's list before this runs; the owner test keeps the
-        // detach to the entity's own list all the same.
-        if (
-            field is PersistentBag<TTarget> bag
-            && ReferenceEquals(bag.Owner, visit.Owner)
-            && visit.Loaders.HoldsManyToMany(index, bag.Loader)
-        )
-        {
-            bag.Detach();
-        }
-    }
+        where TTarget : class => visit.DetachManyToMany(index, field);
 
     public void VisitElement<TElement, TOwnerId>(
         in CollectionCascade visit,

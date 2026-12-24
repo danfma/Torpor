@@ -445,6 +445,10 @@ had not read shows the links the database holds when you read it. Do not assign 
 added to without reading it: if the list that replaced it wrote the same link, the next flush
 inserts it again and the database refuses it.
 
+A list you had read before it was replaced, assigned back while its owner is read-only, is not
+written when you make the owner writable again: the database keeps the links of the list that
+replaced it. A later change to the list, or assigning another one back, replaces every link.
+
 A read-only entity's collection is not written: a change to it fails the flush. An
 `IStatelessSession` write ignores the collection, as for any collection: an insert writes no join
 row, and a delete of an owner leaves the join rows to the database. Deleting an inverse side

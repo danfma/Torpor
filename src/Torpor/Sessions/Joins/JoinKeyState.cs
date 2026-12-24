@@ -27,11 +27,14 @@ internal sealed class JoinKeyState<TTargetId>(Action<TTargetId, ParameterSink> b
     /// <summary>Whether this flush writes a link of the collection.</summary>
     public bool Writes;
 
-    public List<TTargetId> Inserting { get; } = [];
+    /// <summary>The links a flush inserts; <see langword="null"/> until there is one.</summary>
+    public List<TTargetId>? Inserting;
 
-    public List<TTargetId> Deleting { get; } = [];
+    /// <summary>The links a flush deletes; <see langword="null"/> until there is one.</summary>
+    public List<TTargetId>? Deleting;
 
-    public void BindInsert(int position, ParameterSink sink) => bind(Inserting[position], sink);
+    // A position is bound only for a write recorded from these lists.
+    public void BindInsert(int position, ParameterSink sink) => bind(Inserting![position], sink);
 
-    public void BindDelete(int position, ParameterSink sink) => bind(Deleting[position], sink);
+    public void BindDelete(int position, ParameterSink sink) => bind(Deleting![position], sink);
 }

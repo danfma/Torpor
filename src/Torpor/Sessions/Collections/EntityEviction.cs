@@ -120,20 +120,9 @@ internal sealed class EntityEviction : ICollectionVisitor
         int index,
         ref IList<TTarget> field
     )
-        where TTarget : class
-    {
-        visit.Loaders.ManyToMany<TTarget>(index).CreatedJoin?.OwnerGone(visit.Owner);
-
-        // Another session's bag is not this session's to touch. A many-to-many cascades no evict.
-        if (
-            field is PersistentBag<TTarget> bag
-            && ReferenceEquals(bag.Owner, visit.Owner)
-            && visit.Loaders.HoldsManyToMany(index, bag.Loader)
-        )
-        {
-            bag.Detach();
-        }
-    }
+        where TTarget : class =>
+        // A many-to-many cascades no evict.
+        visit.DetachManyToMany(index, field);
 
     public void VisitElement<TElement, TOwnerId>(
         in CollectionCascade visit,

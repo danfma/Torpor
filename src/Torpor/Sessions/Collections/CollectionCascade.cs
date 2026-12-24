@@ -113,6 +113,26 @@ public readonly struct CollectionCascade
     }
 
     /// <summary>
+    /// Lets go of what the session holds of an owning side's join rows, and detaches the owner's own
+    /// bag, for an owner that was evicted or whose delete was accepted. Another session's bag, or
+    /// another owner's, is left as it is.
+    /// </summary>
+    internal void DetachManyToMany<TTarget>(int index, IList<TTarget> field)
+        where TTarget : class
+    {
+        Loaders.ManyToMany<TTarget>(index).CreatedJoin?.OwnerGone(Owner);
+
+        if (
+            field is PersistentBag<TTarget> bag
+            && ReferenceEquals(bag.Owner, Owner)
+            && Loaders.HoldsManyToMany(index, bag.Loader)
+        )
+        {
+            bag.Detach();
+        }
+    }
+
+    /// <summary>
     /// Visits an element collection field of the owner (ADR-0036). Called by generated persistence
     /// for each <c>Bag&lt;TElement&gt;</c> field.
     /// </summary>

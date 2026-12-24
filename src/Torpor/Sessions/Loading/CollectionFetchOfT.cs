@@ -65,10 +65,14 @@ internal sealed class CollectionFetch<TChild> : FetchedAssociation
 
     public override void Fill()
     {
-        // Every bag is checked before the first takes its rows.
-        for (var i = 0; i < _owners.Count; i++)
+        // Every bag is checked before the first takes its rows. Only an owning many-to-many has a
+        // check, so no other association walks its owners twice.
+        if (_loader.CreatedJoin is not null)
         {
-            BagOf(_owners[i]).EnsureFillable(_children[i]);
+            for (var i = 0; i < _owners.Count; i++)
+            {
+                BagOf(_owners[i]).EnsureFillable(_children[i]);
+            }
         }
 
         for (var i = 0; i < _owners.Count; i++)

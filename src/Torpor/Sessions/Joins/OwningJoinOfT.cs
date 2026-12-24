@@ -47,16 +47,17 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         Remember(bag);
     }
 
-    // What the other lists knew of the rows is no longer what the database holds, so one of them
-    // given back replaces again. An unloaded one is left as it is, with the links it still has to
-    // write: it knows no rows, and loads them when read.
-    private void Supersede(PersistentBag<TTarget> written)
+    // What the other lists knew of the rows is no longer to be trusted, so one of them given back
+    // replaces again: the flush of this one changed them, or this one, which has no snapshot, took
+    // their place as the owner's list in a promotion. An unloaded one is left as it is, with the
+    // links it still has to write: it knows no rows, and loads them when read.
+    private void Supersede(PersistentBag<TTarget> current)
     {
-        var known = KnownOf(written.Owner);
+        var known = KnownOf(current.Owner);
 
         foreach (var other in known)
         {
-            if (ReferenceEquals(other, written) || !other.IsInitialized)
+            if (ReferenceEquals(other, current) || !other.IsInitialized)
             {
                 continue;
             }
@@ -66,7 +67,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         }
 
         known.Clear();
-        known.Add(written);
+        known.Add(current);
     }
 
     private void Remember(PersistentBag<TTarget> bag)
@@ -179,11 +180,12 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
             return;
         }
 
-        // A replaced list has no snapshot: it stays so, and a later change rewrites every link. It
-        // is kept among the owner's lists, so it is still made stale or dropped with the others.
+        // A replaced list has no snapshot: it stays so, and a later change rewrites every link. The
+        // promotion leaves it unmodified, so the other lists are made stale here: one given back
+        // writes its links again, and so does this one after that.
         if (state.Snapshot is not { } snapshot)
         {
-            Remember(bag);
+            Supersede(bag);
 
             return;
         }
@@ -251,12 +253,13 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
             return true;
         }
 
-        var inserts = new List<TTargetId>();
-        var deletes = new List<TTargetId>();
+        List<TTargetId>? inserts = null;
+        List<TTargetId>? deletes = null;
+        var snapshot = Compared(bag, state, ownerIsAdded);
 
-        Diff(state, current, Compared(bag, state, ownerIsAdded), ownerIsAdded, inserts, deletes);
+        Diff(state, current, snapshot, ownerIsAdded, ref inserts, ref deletes);
 
-        return inserts.Count > 0 || deletes.Count > 0;
+        return inserts is not null || deletes is not null;
     }
 
     public override void Collect(
@@ -269,8 +272,8 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         var current = new HashSet<TTargetId>();
 
         state.Next = null;
-        state.Inserting.Clear();
-        state.Deleting.Clear();
+        state.Inserting?.Clear();
+        state.Deleting?.Clear();
 
         if (FirstRepeated(bag, state, current, out var repeated))
         {
@@ -282,29 +285,32 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         var replaced = IsReplaced(bag, state, owner.IsAdded);
         var snapshot = Compared(bag, state, owner.IsAdded);
 
-        Diff(state, current, snapshot, owner.IsAdded, state.Inserting, state.Deleting);
+        Diff(state, current, snapshot, owner.IsAdded, ref state.Inserting, ref state.Deleting);
+
+        var inserts = state.Inserting?.Count ?? 0;
+        var deletes = state.Deleting?.Count ?? 0;
 
         if (replaced)
         {
             writes.DeleteByOwner(owner);
         }
 
-        for (var position = 0; position < state.Inserting.Count; position++)
+        for (var position = 0; position < inserts; position++)
         {
             writes.Insert(owner, state, position);
         }
 
-        for (var position = 0; position < state.Deleting.Count; position++)
+        for (var position = 0; position < deletes; position++)
         {
             writes.Delete(owner, state, position);
         }
 
         var next = new HashSet<TTargetId>(snapshot ?? []);
 
-        next.UnionWith(state.Inserting);
-        next.ExceptWith(state.Deleting);
+        next.UnionWith(state.Inserting ?? []);
+        next.ExceptWith(state.Deleting ?? []);
         state.Next = next;
-        state.Writes = replaced || state.Inserting.Count > 0 || state.Deleting.Count > 0;
+        state.Writes = replaced || inserts > 0 || deletes > 0;
     }
 
     // A loaded list with no snapshot replaced the one the rows were read into: every link of the
@@ -328,8 +334,8 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         HashSet<TTargetId> current,
         HashSet<TTargetId>? snapshot,
         bool ownerIsAdded,
-        List<TTargetId> inserts,
-        List<TTargetId> deletes
+        ref List<TTargetId>? inserts,
+        ref List<TTargetId>? deletes
     )
     {
         foreach (var id in current)
@@ -338,7 +344,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
 
             if (!unwritten && snapshot?.Contains(id) != true)
             {
-                inserts.Add(id);
+                (inserts ??= []).Add(id);
             }
         }
 
@@ -351,15 +357,15 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         {
             if (!current.Contains(id) && state.UnlinkedIds?.Contains(id) != true)
             {
-                deletes.Add(id);
+                (deletes ??= []).Add(id);
             }
         }
     }
 
     private JoinKeyState<TTargetId> StateOf(PersistentBag<TTarget> bag) =>
-        _states.TryGetValue(bag, out var state) ? state : Added(bag);
+        _states.TryGetValue(bag, out var state) ? state : CreateState(bag);
 
-    private JoinKeyState<TTargetId> Added(PersistentBag<TTarget> bag)
+    private JoinKeyState<TTargetId> CreateState(PersistentBag<TTarget> bag)
     {
         var state = new JoinKeyState<TTargetId>(bind);
 

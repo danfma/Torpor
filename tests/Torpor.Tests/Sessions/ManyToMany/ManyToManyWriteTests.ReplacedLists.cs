@@ -277,6 +277,42 @@ public sealed partial class ManyToManyWriteTests
     }
 
     [Test]
+    public async Task AListGivenBackThroughAPromotionLeavesItsReplacementToBeWrittenAgain()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var original = article.Labels;
+
+        _ = original.Count;
+        article.Replace([session.Get<Label, int>(4)!]);
+        session.Flush();
+
+        var replacement = article.Labels;
+
+        session.SetReadOnly(article, true);
+        article.Replace(original);
+        session.SetReadOnly(article, false);
+        article.Replace(replacement);
+        session.Flush();
+        database.Statements.Clear();
+        article.Replace(original);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+
+        session.Flush();
+
+        await Assert
+            .That(database.Statements)
+            .IsEquivalentTo(
+                [$"{DeleteLinks} [1]", $"{InsertLink} [1,2]"],
+                CollectionOrdering.Matching
+            );
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task AListReadBeforeItsOwnerWasForgottenIsWrittenWhenAddedBack(bool cleared)

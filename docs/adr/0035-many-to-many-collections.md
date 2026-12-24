@@ -322,18 +322,22 @@ only `IList<TTarget>` / `IEnumerable<TTarget>` with zero Torpor references.
 
 Do **not** overload `PersistentBag<T>._snapshot` (`T[]?`), which stores object references solely
 for `Cascade.DeleteOrphans`. Do **not** add fields to `PersistentBag<T>` for `OneToMany` or
-`.Inverse` bags. Instead, each owning many-to-many loader owns a typed
-`ConditionalWeakTable<IPersistentCollection, JoinKeyState<TTargetId>>` (zero extra bytes on
+`.Inverse` bags. Instead, each owning many-to-many loader has an `OwningJoin<TTarget, TTargetId>`
+with a `ConditionalWeakTable<PersistentBag<TTarget>, JoinKeyState<TTargetId>>` (zero extra bytes on
 non-owning bags, zero boxing even for composite `readonly record struct` keys):
 
 ```csharp
-internal sealed class JoinKeyState<TTargetId>
+internal sealed class JoinKeyState<TTargetId>(Action<TTargetId, ParameterSink> bind) : IJoinKeys
     where TTargetId : notnull, IEquatable<TTargetId>
 {
-    public HashSet<TTargetId>? Snapshot;          // DB-read ids; null when unloaded
-    public HashSet<TTargetId>? PendingInsertIds;  // queued adds whose ref may be evicted
+    public HashSet<TTargetId>? Snapshot;          // the links the database holds; null when unknown
+    public HashSet<TTargetId>? PendingInsertIds;  // queued links of targets evicted since
     public HashSet<TTargetId>? UnwrittenIds;      // added while read-only, no DB row yet
     public HashSet<TTargetId>? UnlinkedIds;       // removed while read-only, DB row remains
+    public HashSet<TTargetId>? Next;              // the Snapshot once this flush is accepted
+    public bool Writes;                           // whether this flush writes a link
+    public List<TTargetId>? Inserting;            // this flush's inserts, created with the first
+    public List<TTargetId>? Deleting;             // this flush's deletes, created with the first
 }
 ```
 
@@ -347,8 +351,9 @@ internal sealed class JoinKeyState<TTargetId>
   (If an id in `UnlinkedIds` is present in `currentIds` again, it is removed from `UnlinkedIds`
   with no `INSERT` and no `23505`. If an id in `UnwrittenIds` is absent from `currentIds`, it is
   removed from `UnwrittenIds` with no `DELETE` and no false `StaleObjectStateException`.)
-- On a modified **unloaded** owning bag, `toInsert` comes from `PendingInsertIds` (plus any
-  queued item ids) and `toDelete` is empty (`Snapshot` is `null`).
+- On a modified **unloaded** owning bag, `toInsert` comes from the queued items' ids plus
+  `PendingInsertIds` (the queued links of targets evicted since) and `toDelete` is empty (`Snapshot`
+  is `null`).
 - An `.Inverse(...)` bag allocates **no** `JoinKeyState<TTargetId>`.
 - On `AcceptWrites` after a successful flush:
   - `Snapshot` advances by adding `toInsert` and removing `toDelete` (when loaded).
@@ -380,7 +385,8 @@ of scope (see Open question 4).
 ### Queued additions, `Removed` checks, `Accepted()`, and `QueuedRowRegistry` (`#132`)
 
 Just like ADR-0009, calling `Add(target)` on an **uninitialized** owning bag queues `target`
-(and records its `TTargetId` in `PendingInsertIds`) without issuing a `SELECT`:
+without issuing a `SELECT`. `PendingInsertIds` takes its `TTargetId` only if it is evicted before
+the flush:
 
 - **Target standing check runs regardless of `Cascade.Persist`:** for **every** modified owning
   many-to-many bag (loaded or unloaded), `CollectionCascadePass` checks `EntityStanding.Removed`
@@ -430,9 +436,8 @@ many-to-many bag:
       (`Loaded`/`Removed`, `PersistentBag.cs:L151-L159`). **For owning many-to-many bags,
       register the bag in `QueuedRowRegistry` whenever any `Untracked`, `New`, `Loaded`, or
       `Removed` item is queued** (keeping it registered while `_queued` or `PendingInsertIds`
-      is non-empty). On `Evict(target)`, remove the `New` target from `_queued` and from
-      `PendingInsertIds`; if dropping the last queued item leaves no post-baseline entries and
-      `!_holdsDomainMembers`, reset `_modified = false` so ADR-0024 emits no spurious owner
+      is non-empty). On `Evict(target)`, remove the `New` target from `_queued`; if dropping the
+      last queued item leaves no post-baseline entries and `!_holdsDomainMembers`, reset `_modified = false` so ADR-0024 emits no spurious owner
       version guard (no row will exist, avoiding `23503`).
     - If `target` already has a row (**`Loaded`**): drop the evicted object reference from
       `_queued` so a later lazy load returns a fresh tracked instance rather than the evicted
@@ -470,16 +475,21 @@ many-to-many bag:
   owner-wide `JoinDeleteByOwner` (Decision 3); it does **not** load existing join rows.
 - **`Adopt` of an existing owner (`!forcePostBaseline`) from a loaded read-only or
   stateless-fetched bag** (`PersistentBag.cs:L671-L716`, `fromLoadedReadOnly`): such a bag
-  carries no snapshot, so deleting links cannot be diffed safely. **`Adopt` (not `Rebound`
-  with `forcePostBaseline: true`, which `AdoptAdded` legitimately uses for new owners)**
-  refuses it with `InvalidOperationException`, instructing the caller to re-load or use `Add`
-  for a new owner (see Open question 7).
+  carries no snapshot. The decision was to refuse it with `InvalidOperationException` (see Open
+  question 7). **The refusal was not built, and this deviation waits for the owner's
+  confirmation:** the code treats the bag as a replacement, deleting every link of the owner and
+  inserting the current members. A session builds its own instances, so a loaded owner cannot hold
+  the bag another reader gave the same instance; assigned by hand, it is another owner's bag
+  (refused) or a replacement, which needs no links to compare with.
 - **`Rebaseline()` (ADR-0032 Decision 5, promoting a read-only owner; mirroring
   `PersistentBag.cs:L350-L397`, method `L363-L397`)**: does **not** overwrite `Snapshot` with
   current in-memory ids. Instead, it keeps `Snapshot` strictly as DB-read ids and updates deltas
   in `JoinKeyState<TTargetId>`:
   - Loaded bag: `UnwrittenIds = currentIds \ Snapshot` and
     `UnlinkedIds = Snapshot \ currentIds`; clears `_modified`.
+  - Loaded bag without a `Snapshot` (a replaced list): it stays without one, so a later change
+    rewrites every link, and the other loaded lists of the owner are made stale, as a flush that
+    writes a link does. One assigned back afterwards writes its links again.
   - Unloaded queued bag: clears `PostBaseline`, recomputes row flags (including `New` and
     `Untracked` targets for owning M:N), moves queued ids not known to be in DB into
     `UnwrittenIds`, and updates `QueuedRowRegistry` registration (mirroring
@@ -513,9 +523,6 @@ rows have a set of their own, `WriteKindSet.JoinRows`, declared by
 declare it. A type with element collections and an owning many-to-many declares both sets.
 `PossibleWrites` is abstract, so no tracker takes a default: the writes of a kind nobody declares
 would never be sent.
-
-5 and 6 are now taken by `ElementDelete` and `ElementInsert`;
-[ADR-0036](0036-element-collections.md) section 4 rules the join set.
 
 **No `FlushRanks` edges are added.** Because join writes run after all entity `Insert`s and
 before all entity `Delete`s, mutual many-to-many associations (`Student` <-> `Course`) and
@@ -944,13 +951,12 @@ Where the built code differs from, or completes, the text above:
    - `JoinWriteSource` and `ElementCollectionWriteSource` share no contract of their own beyond
      `WriteSource`, and are settled by separate code. Open.
    - `JoinKeyState<TTargetId>`, duplicate refusal (incl. re-added distinct instance),
-     `WriteKind.JoinDeleteByOwner` / `JoinDelete` / `JoinInsert`, exhaustive allow-lists for
-     `ChecksRows` / `ReturnsVersion` / `MayNeed`, `JoinWriteSource` + `PendingWriteCursor`
-     sub-cursor, `CascadeMode.Removed` hook, `Removed` check independent of `Cascade.Persist`,
+     `WriteKind.JoinDeleteByOwner` / `JoinDelete` / `JoinInsert`, an exhaustive switch for
+     `ChecksRows`, `ReturnsVersion`, `JoinWriteSource` +
+     `PendingWriteCursor` sub-cursor, `CascadeMode.Removed` hook, `Removed` check independent of `Cascade.Persist`,
      `Accepted()` removing committed `Untracked` items + `Fill` dedup by `TTargetId`,
      `QueuedRowRegistry` tracking `New` targets + `Evict(owner)` / `Evict(target)` rules,
-     `Rebaseline()` deltas, `Adopt` read-only refusal (`!forcePostBaseline`), ADR-0024 owner
-     guard, `TenantIsolation.Column`/`Database`, ADR-0028 observability.
+     `Rebaseline()` deltas, ADR-0024 owner guard, `TenantIsolation.Column`/`Database`, ADR-0028 observability.
    - Gate: `Torpor.Npgsql.Scenarios` (cycles, self-ref delete/add, deadlock-preventing guard,
      concurrent unlink `StaleObjectStateException`, `Evict(owner)` initialized/uninitialized,
      `Evict(target)` `Loaded`/`New`, `Clear`, `Rebaseline` add+promote+remove and
@@ -973,7 +979,7 @@ Where the built code differs from, or completes, the text above:
    - No refusal for `Adopt` of a loaded read-only or stateless-fetched bag: a session builds its
      own instances, so a loaded owner cannot hold the bag another reader gave the same instance.
      Assigned by hand, it is another owner's bag (refused) or a replacement (above), which needs no
-     links to compare with.
+     links to compare with. This departs from Open question 7 and waits for the owner's confirmation.
    - The read-only marks (`UnwrittenIds`, `UnlinkedIds`) are voided by the change that undoes them,
      in the bag, not at flush: an id leaves `UnwrittenIds` with its last occurrence and leaves
      `UnlinkedIds` when it comes back. A null member is refused by the flush.
@@ -1017,7 +1023,9 @@ Where the built code differs from, or completes, the text above:
   - `IAssociationVisitor<TEntity, out TResult>` gains `ManyToMany`;
   - `WriteKind` gains `JoinDeleteByOwner`, `JoinDelete`, `JoinInsert`; `FlushOrder` orders nine
     kinds, ADR-0036's two included;
-  - `WriteKindExtensions.ChecksRows` becomes an exhaustive switch.
+  - `WriteKindExtensions.ChecksRows` becomes an exhaustive switch;
+  - `CollectionCascade` gains `VisitManyToMany`, which generated persistence calls for each
+    many-to-many field, and `ManyToManyAttachment` is removed (`CollectionAttachment` attaches).
 
 **Explicitly not built in this ADR:**
 
@@ -1054,6 +1062,8 @@ Where the built code differs from, or completes, the text above:
 7. **`Adopt` of an existing owner (`!forcePostBaseline`) from a loaded read-only / stateless
    bag:** refuse until re-loaded because it carries no snapshot (recommended), or treat it as
    insert-only?
+   *Slice 3 did not build the refusal (Decision 2); that deviation waits for the owner's
+   confirmation.*
 8. **Deleting an `.Inverse(...)` target while join rows exist:** match NHibernate (inverse never
    writes join rows; require unlink or `ON DELETE CASCADE`) (recommended), or have the owning
    metadata register a reverse bulk delete on the target?
@@ -1077,11 +1087,12 @@ Open notes of the Slice 3 review:
   assigning the first one back inserts the link again and the database refuses it on the primary
   key. After the owner is deleted and added again, such a list writes only
   the links added to it, not the ones the database held.
-- Known gap: whether a list is stale is kept per list, so one path still writes nothing. A read
-  list is replaced and flushed, assigned back while its owner is read-only, made part of the
-  baseline by the promotion, swapped for the written list, and assigned again. A record of each
-  owner's current list would close it, at the price of a check on the clean flush.
+- A promotion from read-only can leave a replaced list as the owner's: a list read before it was
+  replaced, assigned back while the owner is read-only. It is not written, and the owner's other
+  loaded lists count as replaced, so one assigned back afterwards writes its links again, even when
+  the database already holds them.
 
 A second weak table, by owner, holds the lists that know its rows. A load, an accepted flush and a
-promotion from read-only add to it. A flush that writes a link, and the deletion or eviction of the
-owner, empty it. Until then it keeps a replaced list alive as long as its owner.
+promotion from read-only add to it. A flush that writes a link, a promotion that keeps a replaced
+list, and the deletion or eviction of the owner drop the other lists from it. Until then it keeps a
+replaced list alive as long as its owner.
