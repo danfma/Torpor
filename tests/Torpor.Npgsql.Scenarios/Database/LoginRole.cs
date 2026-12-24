@@ -11,6 +11,15 @@ namespace Torpor.Npgsql.Scenarios.Database;
 /// </summary>
 internal sealed class LoginRole : IAsyncDisposable
 {
+    /// <summary>
+    /// Held to the end of the implicit transaction of the statements it starts. Two scenarios that
+    /// grant on one table, or drop such grants, update the same catalog row, and PostgreSQL fails the
+    /// second with "tuple concurrently updated" (XX000) instead of making it wait.
+    /// An <c>ALTER TABLE</c> outside this class races the same way, so it belongs in the one-time DDL.
+    /// </summary>
+    private const string OneAtATime =
+        "SELECT pg_advisory_xact_lock(hashtext('torpor-login-role-grants')); ";
+
     private readonly NpgsqlDataSource _dataSource;
 
     private LoginRole(NpgsqlDataSource dataSource, string name, string password)
@@ -53,7 +62,7 @@ internal sealed class LoginRole : IAsyncDisposable
         );
 
         await role.ExecuteAsync(
-            $"CREATE ROLE {role.Name} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{role.Password}'; "
+            $"{OneAtATime}CREATE ROLE {role.Name} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{role.Password}'; "
                 + grants(role.Name)
         );
 
@@ -69,7 +78,7 @@ internal sealed class LoginRole : IAsyncDisposable
     public Task AllowLoginAsync() => ExecuteAsync($"ALTER ROLE {Name} LOGIN");
 
     public async ValueTask DisposeAsync() =>
-        await ExecuteAsync($"DROP OWNED BY {Name}; DROP ROLE {Name}");
+        await ExecuteAsync($"{OneAtATime}DROP OWNED BY {Name}; DROP ROLE {Name}");
 
     private async Task ExecuteAsync(string sql)
     {
