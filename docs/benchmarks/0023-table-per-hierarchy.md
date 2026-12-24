@@ -261,7 +261,8 @@ and every round has the same sign.
 - **`CleanFlushBenchmarks.TorporFlush` is slower: 73.9 ns to 80.5 ns (+8.9%)**, +8.8% and +9.1% per
   round, against +2.0% for the control. It had only 2 rounds, of the 4 planned, for lack of time.
   [Benchmark 0024](0024-clean-flush-write-kinds.md) measured +8% for this flush after its fix, and
-  puts it on types that own a collection. This run did not look for a cause.
+  puts it on types that own a collection. This run did not look for a cause. It was run again in 4
+  rounds with the [write half](#the-write-half-with-a-noise-control).
 - **None of the 12 rows of the read half is distinguishable.** Their differences of medians run from
   -3.99% to +1.08%, and 11 of the 12 are below zero, as is the control in most of them. No row shows
   the 1% to 2% cost of the earlier run. This does not show that the cost is zero: single rounds of
@@ -269,8 +270,51 @@ and every round has the same sign.
 - **Allocations** differ by at most about 0.1 KB per operation. On `TorporFetch` and on
   `StatelessList.Stateless` the head's figures are slightly above both base builds (up to about
   0.1 KB of 727 KB). This was not investigated.
-- **The write half stays open:** `InsertMany`, `UpdateMany` and `LoadModifyFlush` were not measured
-  again.
+- `InsertMany`, `UpdateMany` and `LoadModifyFlush` were measured later, in
+  [the write half](#the-write-half-with-a-noise-control).
 
 Every row, with its per-round figures and the control's, is in
 [the rounds of this comparison](0023-flat-long-rounds.md).
+
+### The write half, with a noise control
+
+The same base (`e783039d`), head (`0ed9d8b1`) and control, built the same way, on another 4 vCPU Arm
+cloud VM of the same shape. The 16 benchmark files added since the base were removed from the head,
+and its `NoLoaderSession` was kept, so that is the only difference under `benchmarks/`. There were 8
+rounds, the control in all of them, in the order base, head, control in odd rounds and control,
+head, base in even rounds, each with the default launch count. Build servers were off and no build
+or other benchmark was started during a run; idle tool processes stayed on the VM.
+
+```bash
+scripts/run-benchmarks.sh --filter '*.InsertManyBenchmarks.Torpor' '*.UpdateManyBenchmarks.Torpor' '*.LoadModifyFlushBenchmarks.Torpor'
+```
+
+The verdicts follow the rule of the read half.
+
+| Row | Rounds | Base P50 | Head P50 | Difference | Per round | Control (rounds) | Control per round | Allocated base / head / control | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| InsertManyBenchmarks.Torpor Count=10 | 8 | 533.6 μs | 533 μs | -0.12% | -15.02% to +24.06% | +5.00% (8) | -18.31% to +36.94% | 33.19 KB to 33.31 KB / 33.15 KB to 33.31 KB / 33.27 KB to 33.30 KB | not distinguishable |
+| InsertManyBenchmarks.Torpor Count=100 | 8 | 2.737 ms | 2.729 ms | -0.28% | -8.17% to +10.87% | +1.70% (8) | -10.44% to +16.10% | 293.59 KB to 293.63 KB / 293.59 KB to 293.64 KB / 293.60 KB to 293.66 KB | not distinguishable |
+| LoadModifyFlushBenchmarks.Torpor | 8 | 421.5 μs | 425.2 μs | +0.87% | -22.56% to +56.02% | +12.18% (8) | -13.51% to +47.26% | 7.26 KB to 7.29 KB / 7.26 KB to 7.30 KB / 7.26 KB to 7.30 KB | not distinguishable |
+| UpdateManyBenchmarks.Torpor Count=10 | 8 | 2.065 ms | 2.083 ms | +0.83% | -27.68% to +20.79% | -3.67% (8) | -29.79% to +35.58% | 38.33 KB to 38.36 KB / 38.34 KB to 38.37 KB / 38.33 KB to 38.35 KB | not distinguishable |
+| UpdateManyBenchmarks.Torpor Count=100 | 8 | 16.62 ms | 16.29 ms | -1.98% | -14.62% to +15.82% | -1.84% (8) | -11.39% to +20.54% | 333.15 KB to 333.23 KB / 333.18 KB to 333.25 KB / 333.16 KB to 333.21 KB | not distinguishable |
+
+- **None of the 5 rows of the write half is distinguishable.** Their differences of medians run from
+  -1.98% to +0.87%, and each has rounds of both signs. No row is slower, so no commit was searched
+  for.
+- **This does not show that the cost is zero, or below 3%.** The control, a second build of the base,
+  differed from it by +12.18% in `LoadModifyFlush`, +5.00% in `InsertMany` of 10 and -3.67% in
+  `UpdateMany` of 10, and by up to 47.26% in a single round.
+- **Allocations:** the median per operation differs between base and head by at most 25 bytes.
+
+The clean flush was run again in 4 rounds, with the control in all of them:
+
+| Row | Rounds | Base P50 | Head P50 | Difference | Per round | Control (rounds) | Control per round | Allocated base / head / control | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| CleanFlushBenchmarks.TorporFlush | 4 | 74.1 ns | 81.73 ns | +10.29% | +5.02% to +15.90% | +1.39% (4) | -3.29% to +2.05% | 0 B / 0 B / 0 B | slower |
+
+`CleanFlushBenchmarks.TorporFlush` is **slower, by 10.29%** (74.1 ns to 81.73 ns), 0 B on every side.
+It is the flush of an order, which owns a collection. This run did not look for a cause;
+[benchmark 0024](0024-clean-flush-write-kinds.md) is where the cost of such types is examined.
+
+The rounds of both are in [the rounds of this comparison](0023-flat-long-rounds.md#write-half).

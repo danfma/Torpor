@@ -4,7 +4,8 @@ Generated from the BenchmarkDotNet reports of each round. Base and control are t
 `e783039d`, head is `0ed9d8b1`. A row is called slower or faster when the difference of the
 median P50s is larger than the control's and every round has the same sign. The head was built with
 the base's benchmarks. The control ran in read rounds 1 to 4, and its difference is against the base
-of those rounds. The summary of these tables is in
+of those rounds. The write half and a second clean flush were measured later, on another VM of the
+same shape, with the control in every round. The summaries of these tables are in
 [benchmark 0023](0023-table-per-hierarchy.md#the-read-half-again-with-a-noise-control).
 
 ## Read half
@@ -78,3 +79,51 @@ P50 of each round:
 | CleanFlushBenchmarks.TorporFlush | base | 74.32 ns | 73.48 ns | - |
 | CleanFlushBenchmarks.TorporFlush | head | 81.09 ns | 79.93 ns | - |
 | CleanFlushBenchmarks.TorporFlush | ctrl | 74.46 ns | 76.34 ns | - |
+
+## Write half
+
+8 rounds, with the control in every one. A verdict follows the rule above.
+
+| Row | Rounds | Base P50 | Head P50 | Difference | Per round | Control (rounds) | Control per round | Allocated base / head / control | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| InsertManyBenchmarks.Torpor Count=10 | 8 | 533.6 μs | 533 μs | -0.12% | -15.02% to +24.06% | +5.00% (8) | -18.31% to +36.94% | 33.19 KB to 33.31 KB / 33.15 KB to 33.31 KB / 33.27 KB to 33.30 KB | not distinguishable |
+| InsertManyBenchmarks.Torpor Count=100 | 8 | 2.737 ms | 2.729 ms | -0.28% | -8.17% to +10.87% | +1.70% (8) | -10.44% to +16.10% | 293.59 KB to 293.63 KB / 293.59 KB to 293.64 KB / 293.60 KB to 293.66 KB | not distinguishable |
+| LoadModifyFlushBenchmarks.Torpor | 8 | 421.5 μs | 425.2 μs | +0.87% | -22.56% to +56.02% | +12.18% (8) | -13.51% to +47.26% | 7.26 KB to 7.29 KB / 7.26 KB to 7.30 KB / 7.26 KB to 7.30 KB | not distinguishable |
+| UpdateManyBenchmarks.Torpor Count=10 | 8 | 2.065 ms | 2.083 ms | +0.83% | -27.68% to +20.79% | -3.67% (8) | -29.79% to +35.58% | 38.33 KB to 38.36 KB / 38.34 KB to 38.37 KB / 38.33 KB to 38.35 KB | not distinguishable |
+| UpdateManyBenchmarks.Torpor Count=100 | 8 | 16.62 ms | 16.29 ms | -1.98% | -14.62% to +15.82% | -1.84% (8) | -11.39% to +20.54% | 333.15 KB to 333.23 KB / 333.18 KB to 333.25 KB / 333.16 KB to 333.21 KB | not distinguishable |
+
+P50 of each round:
+
+| Row | Side | R1 | R2 | R3 | R4 | R5 | R6 | R7 | R8 | Allocated |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| InsertManyBenchmarks.Torpor Count=10 | base | 503.2 μs | 536.9 μs | 529.4 μs | 530.4 μs | 651.2 μs | 503.6 μs | 557.7 μs | 628.1 μs | 33.19 KB, 33.24 KB, 33.27 KB, 33.29 KB, 33.30 KB, 33.31 KB |
+| InsertManyBenchmarks.Torpor Count=10 | head | 521.9 μs | 532.2 μs | 530 μs | 552.8 μs | 707.4 μs | 624.8 μs | 525.3 μs | 533.8 μs | 33.15 KB, 33.23 KB, 33.25 KB, 33.28 KB, 33.29 KB, 33.30 KB, 33.31 KB |
+| InsertManyBenchmarks.Torpor Count=10 | ctrl | 560.7 μs | 604.6 μs | 506.2 μs | 643.4 μs | 559.9 μs | 689.7 μs | 494.9 μs | 513.1 μs | 33.27 KB, 33.28 KB, 33.29 KB, 33.30 KB |
+| InsertManyBenchmarks.Torpor Count=100 | base | 2.664 ms | 2.769 ms | 2.714 ms | 2.711 ms | 2.989 ms | 2.694 ms | 2.76 ms | 2.942 ms | 293.59 KB, 293.61 KB, 293.62 KB, 293.63 KB |
+| InsertManyBenchmarks.Torpor Count=100 | head | 2.697 ms | 2.624 ms | 2.649 ms | 2.757 ms | 2.815 ms | 2.987 ms | 2.774 ms | 2.701 ms | 293.59 KB, 293.61 KB, 293.62 KB, 293.63 KB, 293.64 KB |
+| InsertManyBenchmarks.Torpor Count=100 | ctrl | 2.808 ms | 2.917 ms | 2.664 ms | 2.891 ms | 2.759 ms | 3.128 ms | 2.691 ms | 2.635 ms | 293.60 KB, 293.61 KB, 293.62 KB, 293.64 KB, 293.65 KB, 293.66 KB |
+| LoadModifyFlushBenchmarks.Torpor | base | 471.9 μs | 428.3 μs | 415.1 μs | 401.5 μs | 418.3 μs | 419.4 μs | 423.6 μs | 520 μs | 7.26 KB, 7.27 KB, 7.28 KB, 7.29 KB |
+| LoadModifyFlushBenchmarks.Torpor | head | 416.5 μs | 422.7 μs | 406.7 μs | 626.5 μs | 451.3 μs | 436.5 μs | 427.7 μs | 402.7 μs | 7.26 KB, 7.28 KB, 7.29 KB, 7.30 KB |
+| LoadModifyFlushBenchmarks.Torpor | ctrl | 408.2 μs | 553.1 μs | 404 μs | 577.1 μs | 446.8 μs | 617.6 μs | 440.6 μs | 498.8 μs | 7.26 KB, 7.27 KB, 7.28 KB, 7.29 KB, 7.30 KB |
+| UpdateManyBenchmarks.Torpor Count=10 | base | 2.854 ms | 2.121 ms | 2.02 ms | 1.984 ms | 2.111 ms | 1.967 ms | 2.007 ms | 2.445 ms | 38.33 KB, 38.34 KB, 38.35 KB, 38.36 KB |
+| UpdateManyBenchmarks.Torpor Count=10 | head | 2.064 ms | 2.144 ms | 1.977 ms | 2.041 ms | 2.101 ms | 2.377 ms | 2.149 ms | 1.962 ms | 38.34 KB, 38.35 KB, 38.36 KB, 38.37 KB |
+| UpdateManyBenchmarks.Torpor Count=10 | ctrl | 2.004 ms | 1.968 ms | 1.969 ms | 1.974 ms | 2.061 ms | 2.667 ms | 1.976 ms | 2.417 ms | 38.33 KB, 38.34 KB, 38.35 KB |
+| UpdateManyBenchmarks.Torpor Count=100 | base | 18.57 ms | 17.09 ms | 15.86 ms | 15.69 ms | 16.15 ms | 18.95 ms | 15.72 ms | 18.47 ms | 333.15 KB, 333.18 KB, 333.21 KB, 333.22 KB, 333.23 KB |
+| UpdateManyBenchmarks.Torpor Count=100 | head | 17.75 ms | 17.72 ms | 15.83 ms | 15.84 ms | 16.4 ms | 16.19 ms | 18.2 ms | 15.77 ms | 333.18 KB, 333.19 KB, 333.21 KB, 333.23 KB, 333.24 KB, 333.25 KB |
+| UpdateManyBenchmarks.Torpor Count=100 | ctrl | 16.45 ms | 15.63 ms | 16.18 ms | 18.91 ms | 15.71 ms | 20.85 ms | 15.48 ms | 18.67 ms | 333.16 KB, 333.17 KB, 333.18 KB, 333.19 KB, 333.20 KB, 333.21 KB |
+
+## Clean flush, 4 rounds
+
+Measured with the write half; not pooled with the 2 rounds above.
+
+| Row | Rounds | Base P50 | Head P50 | Difference | Per round | Control (rounds) | Control per round | Allocated base / head / control | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| CleanFlushBenchmarks.TorporFlush | 4 | 74.1 ns | 81.73 ns | +10.29% | +5.02% to +15.90% | +1.39% (4) | -3.29% to +2.05% | 0 B / 0 B / 0 B | slower |
+
+P50 of each round:
+
+| Row | Side | R1 | R2 | R3 | R4 | Allocated |
+|---|---|---:|---:|---:|---:|---:|
+| CleanFlushBenchmarks.TorporFlush | base | 74.49 ns | 73.66 ns | 75.95 ns | 73.72 ns | 0 B |
+| CleanFlushBenchmarks.TorporFlush | head | 81.35 ns | 82.1 ns | 79.77 ns | 85.44 ns | 0 B |
+| CleanFlushBenchmarks.TorporFlush | ctrl | 75.28 ns | 75.17 ns | 73.45 ns | 75.1 ns | 0 B |
