@@ -59,4 +59,15 @@ The harness is `benchmarks/Torpor.Benchmarks/Queries/ColumnMaps`. Nothing under 
 - Nothing else was started on the machine during the rounds: no build server and no code map build.
   The agent that drove the run stayed idle, and its editor processes stayed resident.
 
+## Taking the column map, isolated
+
+`ColumnMapCacheBenchmarks` (BenchmarkDotNet 0.15.8, 3 launches, `MemoryDiagnoser`, client on CPUs 0 and 1):
+`For` against an `NpgsqlDataReader` with the shape's real header, on a full cache.
+
+| Shape | Columns | Hit P50 | Miss P50 | Miss − hit | Hit bytes | Miss bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| narrow | 5 | 93 ns | 153 ns | +60 ns | 0 B | 144 B |
+| wide | 25 | 258 ns | 1069 ns | +811 ns | 0 B | 384 B |
+| projection | 5 | 91 ns | 157 ns | +66 ns | 0 B | 176 B |
+
 <!-- tables -->
