@@ -739,13 +739,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         _ownerLinkWalks++;
 
-        for (var index = 0; index < _entries.Count; index++)
-        {
-            if (_entries.StateAt(index) is EntryState.New)
-            {
-                _links.Clear(index);
-            }
-        }
+        _links.ClearNew(_entries);
     }
 
     public override void VerifyOwnerLinks()
@@ -757,16 +751,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         _ownerLinkWalks++;
 
-        for (var index = 0; index < _entries.Count; index++)
+        if (_links.FindUnownedNew(_entries, edge) is var unowned and >= 0)
         {
-            if (
-                _entries.StateAt(index) is EntryState.New
-                && _links.OwnerOf(index) is null
-                && edge.Owns(_entries.EntityAt(index))
-            )
-            {
-                throw Unowned(index, edge);
-            }
+            throw Unowned(unowned, edge);
         }
     }
 
@@ -1179,7 +1166,15 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         switch (write.Kind)
         {
             case WriteKind.Insert:
-                return PrepareInsert(writer, write.Index, entity, parameters, binder);
+                return EntryInsert<TEntity, TId, TSnapshot, TPersistence, TOwnership>.Prepare(
+                    writer,
+                    _statements.OwnerKey,
+                    in _links,
+                    _entries,
+                    write.Index,
+                    parameters,
+                    binder
+                );
             case WriteKind.VersionOnly:
                 return writer.Update(entity, default, VersionWrite.Checked, sink);
 
@@ -1202,69 +1197,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                     write.Kind,
                     "Unknown write kind."
                 );
-        }
-    }
-
-    /// <summary>
-    /// Binds the insert of an entity, and appends its owner's key after every mapped column when it is
-    /// the child of a key-owning collection (ADR-0019). A key that shares columns with the child is
-    /// bound through <see cref="SharedOwnerKeyCheck"/>, which refuses a child whose shared column
-    /// holds another value than its owner's key (ADR-0026, Decision 4).
-    /// </summary>
-    /// <returns>The statement of the insert.</returns>
-    private string PrepareInsert(
-        EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOwnership> writer,
-        int index,
-        TEntity entity,
-        DbParameterCollection parameters,
-        IParameterBinder binder
-    )
-    {
-        if (_statements.OwnerKey is not { } edge)
-        {
-            return writer.Insert(entity, new ParameterSink(parameters, binder));
-        }
-
-        if (!edge.Owns(entity))
-        {
-            return writer.InsertUnowned(entity, new ParameterSink(parameters, binder));
-        }
-
-        if (edge.SharedOrdinals is null)
-        {
-            var sink = new ParameterSink(parameters, binder);
-            var statement = writer.Insert(entity, sink);
-
-            BindOwnerKey(index, edge, sink);
-
-            return statement;
-        }
-
-        // One per insert, so only a composite owner key that shares a column pays for it.
-        var check = new SharedOwnerKeyCheck(edge).Start(binder);
-        var checkedSink = new ParameterSink(parameters, check);
-        var checkedStatement = writer.Insert(entity, checkedSink);
-
-        check.BeginCompared();
-        BindOwnerKey(index, edge, checkedSink);
-
-        if (!check.Matches)
-        {
-            throw check.Refusal(
-                edge,
-                $"'{entity.GetType().Name}' with identifier '{_entries.IdAt(index)}'"
-            );
-        }
-
-        return checkedStatement;
-    }
-
-    /// <summary>Appends the owner's key to the insert of a key-owning collection's child (ADR-0019), after every mapped column.</summary>
-    private void BindOwnerKey(int index, OwnerKeyEdge edge, ParameterSink sink)
-    {
-        if (!_links.TryBind(index, sink))
-        {
-            throw Unowned(index, edge);
         }
     }
 
