@@ -163,7 +163,7 @@ public abstract class SqlFragmentScenarios
     {
         await using var scenario = NpgsqlScenario.Open(_database);
         await using var session = scenario.Factory.OpenSession();
-        IEnumerable<SqlFragment> parts = [SqlFragment.Of($"a")];
+        var parts = Enumerable.Repeat(SqlFragment.Of($"a"), 1);
         var query = session.CreateSQLQuery($"SELECT {parts}");
 
         await Assert
@@ -209,6 +209,7 @@ public abstract class SqlFragmentScenarios
         command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = status });
         command.Parameters.Add(new NpgsqlParameter<decimal> { TypedValue = total });
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = customerId });
+
         command.Parameters.Add(
             new NpgsqlParameter<DateTimeOffset> { TypedValue = Day.AddDays(day) }
         );

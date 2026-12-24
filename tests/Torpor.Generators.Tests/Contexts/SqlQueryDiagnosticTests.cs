@@ -202,6 +202,7 @@ public sealed class SqlQueryDiagnosticTests
     {
         var declaration =
             $"[Sql(\"SELECT :parts\")] public partial ValueTask<long?> Find({type} parts);";
+
         var (diagnostics, _) = Run(declaration);
         var diagnostic = diagnostics.Single();
 

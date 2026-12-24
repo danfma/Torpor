@@ -131,6 +131,7 @@ public sealed class SqlFragmentBindingTests
             AppointmentMappings.AddTo(catalog);
             catalog.AddClassConversion<TrackingMark, string, TrackingMarkConverter>();
         });
+
         await using var session = scenario.Factory.OpenSession();
 
         try

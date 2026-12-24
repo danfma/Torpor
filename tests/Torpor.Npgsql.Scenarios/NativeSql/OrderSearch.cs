@@ -19,9 +19,11 @@ internal sealed record OrderSearch(
         var status = Status is { } wanted
             ? SqlFragment.Of($"o.status = {wanted}")
             : SqlFragment.Empty;
+
         var total = MinimumTotal is { } minimum
             ? SqlFragment.Of($"o.total_amount >= {minimum}")
             : SqlFragment.Empty;
+
         var customers =
             CustomerIds.Length > 0
                 ? SqlFragment.Of($"o.customer_id = ANY({CustomerIds})")

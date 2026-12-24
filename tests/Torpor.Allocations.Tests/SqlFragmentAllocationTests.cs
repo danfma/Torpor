@@ -36,6 +36,7 @@ public sealed class SqlFragmentAllocationTests
         var threeHoles = Measured(() =>
             session.CreateSQLQuery($"SELECT 1 WHERE a = {number} AND b = {id} AND c = {text}")
         );
+
         var noHole = Measured(() => session.CreateSQLQuery($"SELECT 1 WHERE x = 1"));
 
         await Assert.That(threeHoles).IsEqualTo(ThreeHolesBytes);
@@ -55,6 +56,7 @@ public sealed class SqlFragmentAllocationTests
                 $"SELECT 1 {SqlFragment.Where(SqlFragment.Of($"a = {number}"), SqlFragment.Of($"b = {id}"), SqlFragment.Of($"c = {text}"))}"
             )
         );
+
         var constant = Measured(() => session.CreateSQLQuery($"SELECT 1 WHERE {Constant}"));
 
         await Assert.That(composed).IsEqualTo(ThreeFragmentsBytes);

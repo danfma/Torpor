@@ -86,6 +86,7 @@ public sealed class SqlFragmentRenderingTests
         var last = 4;
 
         var filter = SqlFragment.Of($"y = {inside} AND {SqlFragment.Of($"z = {nested}")}");
+
         var command = Run(session =>
             session.CreateSQLQuery($"x = {first} AND {filter} AND w = {last}")
         );
@@ -155,6 +156,7 @@ public sealed class SqlFragmentRenderingTests
         var term = "x";
 
         var direct = Run(session => session.CreateSQLQuery($"name LIKE {$"%{term}%"}"));
+
         var spliced = Run(session =>
             session.CreateSQLQuery($"{SqlFragment.Of($"name LIKE {$"%{term}%"}")}")
         );
@@ -169,7 +171,7 @@ public sealed class SqlFragmentRenderingTests
     {
         var scenario = new SessionScenario(register: AppointmentMappings.AddTo);
         await using var session = scenario.Factory.OpenSession();
-        Mood[] moods = [Mood.Happy];
+        var moods = new[] { Mood.Happy };
         var filter = SqlFragment.Of($"x = ANY({moods})");
 
         moods[0] = Mood.Sad;
