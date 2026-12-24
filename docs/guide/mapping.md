@@ -362,6 +362,10 @@ Bag<GeneratedAllocation>("_allocations")
   inside it would be lost (TORP0194).
 - **A bag has no order and allows duplicates.** Do not rely on the order the rows come back in, and
   do not put a `UNIQUE` constraint on the key and the element columns.
+- **Assigning another list replaces the rows:** the next flush deletes them and inserts the new
+  ones, also when you assign back a list the owner had before. A list that was never read holds
+  nothing yet: assigned back, it reads the stored rows. While the owner is read-only, a flush
+  refuses the assignment.
 
 The child table has no primary key. Index its key columns, since every load and delete filters on
 them:

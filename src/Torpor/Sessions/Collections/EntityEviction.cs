@@ -127,17 +127,6 @@ internal sealed class EntityEviction : ICollectionVisitor
     )
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
-        if (field is not PersistentElementBag<TElement> bag)
-        {
-            return;
-        }
-
-        if (
-            visit.Loaders is IElementCollectionLoaders elementLoaders
-            && elementLoaders.HoldsElement(index, bag.Loader)
-        )
-        {
-            bag.Detach();
-        }
+        ElementBagDetacher.Instance.VisitElement(in visit, index, ref field, ownerId);
     }
 }

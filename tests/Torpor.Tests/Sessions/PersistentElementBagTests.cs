@@ -10,7 +10,7 @@ namespace Torpor.Tests.Sessions;
 public sealed class PersistentElementBagTests
 {
     [Test]
-    public async Task AddedBagCopiesFixedArrayAndStartsModifiedWithEmptyBaseline()
+    public async Task AddedBagCopiesFixedArrayAndStartsModifiedWithUnknownBaseline()
     {
         var owner = new object();
         var loader = new FakeLoader(typeof(object), "_tags", optimisticLock: true);
@@ -21,7 +21,7 @@ public sealed class PersistentElementBagTests
 
         await Assert.That(bag.IsInitialized).IsTrue();
         await Assert.That(bag.Modified).IsTrue();
-        await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.Empty);
+        await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.Unknown);
         await Assert.That(loader.Loads).IsEqualTo(0);
 
         bag.Add("gamma");

@@ -60,6 +60,9 @@ internal sealed class PersistentElementBag<TElement>
 
     public bool Touched { get; set; }
 
+    /// <summary>The next bag that knows the rows of the same owner; only <see cref="ElementBagSnapshots{TElement}"/> sets it.</summary>
+    internal PersistentElementBag<TElement>? NextKnown { get; set; }
+
     public int Count => Loaded().Count;
 
     public bool IsReadOnly => _loader.IsReadOnly;
@@ -165,6 +168,23 @@ internal sealed class PersistentElementBag<TElement>
         {
             _storedRows = items.Count > 0 ? StoredRowsState.NonEmpty : StoredRowsState.Empty;
         }
+
+        _loader.Snapshots.Written(this);
+    }
+
+    /// <summary>
+    /// Another list of the owner was written over the rows this one knew, so this one, given back to
+    /// the owner, replaces them. An unloaded bag knows none, and reads them when used.
+    /// </summary>
+    internal void Supersede()
+    {
+        if (_items is null)
+        {
+            return;
+        }
+
+        _storedRows = StoredRowsState.Unknown;
+        _modified = true;
     }
 
     /// <summary>
@@ -260,7 +280,7 @@ internal sealed class PersistentElementBag<TElement>
                 existing._items is null
                     ? new List<TElement>()
                     : new List<TElement>(existing._items),
-                StoredRowsState.Empty,
+                StoredRowsState.Unknown,
                 modified: true
             );
 
@@ -273,7 +293,7 @@ internal sealed class PersistentElementBag<TElement>
             owner,
             loader,
             CopyAndValidate(field, loader),
-            StoredRowsState.Empty,
+            StoredRowsState.Unknown,
             modified: true
         );
 
@@ -353,6 +373,11 @@ internal sealed class PersistentElementBag<TElement>
     {
         _items = rows;
         _storedRows = rows.Count > 0 ? StoredRowsState.NonEmpty : StoredRowsState.Empty;
+
+        if (!_loader.IsReadOnly)
+        {
+            _loader.Snapshots.Remember(this);
+        }
     }
 
     private void ThrowIfDetached()

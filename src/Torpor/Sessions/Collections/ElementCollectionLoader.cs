@@ -28,7 +28,12 @@ public abstract class ElementCollectionLoader<TElement>
         IsReadOnly = readOnly;
     }
 
+    private ElementBagSnapshots<TElement>? _snapshots;
+
     internal Type OwnerType { get; }
+
+    /// <summary>The bags that know the rows of each owner; a stateless loader writes none and keeps none.</summary>
+    internal ElementBagSnapshots<TElement> Snapshots => _snapshots ??= new();
 
     internal string Collection { get; }
 
