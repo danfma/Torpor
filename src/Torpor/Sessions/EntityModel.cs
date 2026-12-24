@@ -401,7 +401,8 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
             statements.ElementSelects,
             statements.ElementArraySelects,
             ownerTenant,
-            statements.JoinReadKeys
+            statements.JoinReadKeys,
+            statements.JoinFilters
         );
     }
 

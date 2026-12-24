@@ -100,6 +100,7 @@ public sealed class PendingWriteCursorTests
         await Assert
             .That(FlushOrder.KindAt(FlushOrder.StepAfterGuards - 1))
             .IsEqualTo(WriteKind.VersionOnly);
+
         await Assert
             .That(FlushOrder.KindAt(FlushOrder.StepAfterGuards))
             .IsEqualTo(WriteKind.Insert);
@@ -235,6 +236,8 @@ public sealed class PendingWriteCursorTests
             : this(name, 0, kinds) { }
 
         public string Name => name;
+
+        public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows;
 
         public override PendingWrite NextWrite(WriteKind kind, int start)
         {

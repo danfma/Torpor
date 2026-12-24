@@ -10,8 +10,9 @@ namespace Torpor.Sessions.Tracking;
 /// <remarks>
 /// <para>
 /// The order is owned by <see cref="FlushOrder"/> (ADR-0007, Decision 4, which ADR-0024 prefixes with
-/// the owner guards): every guard, then every insert, then every update, then every delete, each kind
-/// across the trackers in the direction the order gives it.
+/// the owner guards): every guard, then every insert, then every update, then the writes of join and
+/// element rows, then every delete, each kind across the trackers in the direction the order gives it.
+/// The join writes are the session's lists, not entries of the trackers (ADR-0035).
 /// The cursor only navigates through it.
 /// </para>
 /// <para>
@@ -58,6 +59,21 @@ internal struct PendingWriteCursor : IPendingWrites
         {
             var kind = walk[_step];
 
+            // The join writes are flat lists of the session, not entries of its trackers.
+            if (IsJoin(kind))
+            {
+                if (_order.Joins?.NextWrite(kind, _nextEntry) is { Exists: true } join)
+                {
+                    _nextEntry = join.Index + 1;
+
+                    return join;
+                }
+
+                _nextEntry = 0;
+
+                continue;
+            }
+
             for (; _position < _order.Count; _position++)
             {
                 var write = _order.TrackerAt(kind, _position).NextWrite(kind, _nextEntry);
@@ -100,6 +116,21 @@ internal struct PendingWriteCursor : IPendingWrites
         {
             var kind = walk[step];
 
+            if (IsJoin(kind))
+            {
+                if (
+                    (!checkedOnly || kind.ChecksRows())
+                    && _order.Joins?.HasWrite(kind, start) == true
+                )
+                {
+                    return true;
+                }
+
+                start = 0;
+
+                continue;
+            }
+
             for (; position < _order.Count; position++)
             {
                 var tracker = _order.TrackerAt(kind, position);
@@ -118,4 +149,11 @@ internal struct PendingWriteCursor : IPendingWrites
 
         return false;
     }
+
+    /// <summary>
+    /// Tells whether the session's join writes answer for a kind. A pattern, not a set lookup,
+    /// because a clean flush asks it; a unit test keeps it equal to <see cref="WriteKindSet.JoinRows"/>.
+    /// </summary>
+    internal static bool IsJoin(WriteKind kind) =>
+        kind is WriteKind.JoinDeleteByOwner or WriteKind.JoinDelete or WriteKind.JoinInsert;
 }

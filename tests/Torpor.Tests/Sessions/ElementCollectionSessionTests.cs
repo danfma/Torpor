@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Joins;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql;
@@ -521,6 +522,9 @@ public sealed partial class ElementCollectionSessionTests
 
         public bool HoldsElement(int index, object other) =>
             index == 0 && ReferenceEquals(loader, other);
+
+        public CollectionLoader<TTarget> ManyToMany<TTarget>(int index)
+            where TTarget : class => throw new NotSupportedException();
     }
 
     private sealed class NoopCascadeTrackers : ICascadeTrackers
@@ -557,6 +561,8 @@ public sealed partial class ElementCollectionSessionTests
         public void AcceptElementWrites() { }
 
         public void RejectElementWrites() { }
+
+        public IJoinWriteRecorder EnsureJoins() => throw new NotSupportedException();
     }
 
     private sealed class ImmutableTicket(int id, string title)

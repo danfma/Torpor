@@ -1,6 +1,7 @@
 using System;
 using Torpor.Conversion;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Joins;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 
@@ -107,6 +108,12 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     {
         get
         {
+            // Links are written from the session's lists, which no tracker holds (ADR-0035).
+            if (_flushOrder.Joins?.HasWrites == true)
+            {
+                return true;
+            }
+
             foreach (var tracker in _flushOrder)
             {
                 if (tracker.IsWriting)
@@ -147,6 +154,8 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <summary>Starts walking the pending writes of a flush, in flush order.</summary>
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
+
+    IJoinWriteRecorder ICascadeTrackers.EnsureJoins() => _flushOrder.EnsureJoins();
 
     /// <summary>
     /// Starts walking the pending writes of a flush whose cascade pass has run. It must run after the
@@ -287,8 +296,13 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         }
     }
 
+    /// <summary>Tells whether the flush under way writes join rows of an owner (ADR-0035).</summary>
+    public bool IsWritingLinksOf(object owner) => _flushOrder.Joins?.IsWriting(owner) == true;
+
     public void ResetElementWrites()
     {
+        _flushOrder.Joins?.Clear();
+
         for (var position = 0; position < _flushOrder.ElementWriteOwnerCount; position++)
         {
             _flushOrder.CollectionOwnerAt(position).ResetElementWrites();
@@ -297,6 +311,8 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     public void AcceptElementWrites()
     {
+        _flushOrder.Joins?.Clear();
+
         for (var position = 0; position < _flushOrder.ElementWriteOwnerCount; position++)
         {
             _flushOrder.CollectionOwnerAt(position).AcceptElementWrites();
@@ -305,6 +321,8 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     public void RejectElementWrites()
     {
+        _flushOrder.Joins?.Clear();
+
         for (var position = 0; position < _flushOrder.ElementWriteOwnerCount; position++)
         {
             _flushOrder.CollectionOwnerAt(position).RejectElementWrites();

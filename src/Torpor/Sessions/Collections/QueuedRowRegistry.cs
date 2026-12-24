@@ -6,8 +6,9 @@ using System.Runtime.CompilerServices;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>
-/// Weakly indexes unloaded collections whose queues hold at least one member with a database row
-/// by child type and by owner so eviction, owner detachment, and clear stay bounded without
+/// Weakly indexes unloaded collections whose queues an eviction changes (those holding a member with
+/// a database row, and the owning side of a many-to-many holding any member, ADR-0035) by child type
+/// and by owner so eviction, owner detachment, and clear stay bounded without
 /// rooting owners or replaced bags (ADR-0031, Decision 6).
 /// </summary>
 internal sealed class QueuedRowRegistry : IQueuedRowRegistry

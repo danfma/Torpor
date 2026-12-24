@@ -10,8 +10,8 @@ namespace Torpor.Sessions.Associations;
 /// <typeparam name="TOwner">The entity that has the collection.</typeparam>
 /// <typeparam name="TTarget">The member entity.</typeparam>
 /// <remarks>
-/// <c>Fetch</c>, <c>Get</c> and <c>Initialize</c> load it. This version does not yet write its join
-/// table, so the loaded list is read-only.
+/// <c>Fetch</c>, <c>Get</c> and <c>Initialize</c> load it. A flush writes the join rows of the side
+/// that owns the table.
 /// </remarks>
 public sealed class ManyToManyAssociation<TOwner, TTarget> : Association<TOwner>
     where TOwner : class

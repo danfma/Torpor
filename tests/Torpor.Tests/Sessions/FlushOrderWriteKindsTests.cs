@@ -17,6 +17,17 @@ namespace Torpor.Tests.Sessions;
 public sealed class FlushOrderWriteKindsTests
 {
     [Test]
+    public async Task TheCursorAsksTheJoinWritesForExactlyTheKindsOfJoinRows()
+    {
+        foreach (var kind in Enum.GetValues<WriteKind>())
+        {
+            await Assert
+                .That(PendingWriteCursor.IsJoin(kind))
+                .IsEqualTo(WriteKindSet.JoinRows.Contains(kind));
+        }
+    }
+
+    [Test]
     public async Task ACleanFlushAsksEachTrackerOnceForEachKindOfItsEntityRows()
     {
         var asked = new List<string>();
@@ -107,12 +118,17 @@ public sealed class FlushOrderWriteKindsTests
                 Enum.GetValues<WriteKind>().Where(kind => kind != WriteKind.None),
                 CollectionOrdering.Any
             );
+
+        // The walks are indexed by one bit per value, so the values have no gap.
+        await Assert.That((int)Enum.GetValues<WriteKind>().Max()).IsEqualTo(FlushOrder.KindCount);
     }
 
     [Test]
     public async Task TheSetsOfPossibleWritesCoverEveryKindInOrder()
     {
-        var walked = FlushOrder.WalkOf(WriteKindSet.EntityRows | WriteKindSet.ElementRows);
+        var walked = FlushOrder.WalkOf(
+            WriteKindSet.EntityRows | WriteKindSet.ElementRows | WriteKindSet.JoinRows
+        );
 
         await Assert
             .That(walked)

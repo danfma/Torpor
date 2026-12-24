@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Joins;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 
@@ -88,4 +89,7 @@ internal sealed class NoLoaderSession : ILoaderSession
     )
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
+
+    public OwningJoin<TChild> CreateJoin<TChild>()
+        where TChild : class => throw new NotSupportedException();
 }

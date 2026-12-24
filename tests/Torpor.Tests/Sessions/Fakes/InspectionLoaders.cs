@@ -18,4 +18,7 @@ internal sealed class InspectionLoaders(CollectionLoader<object> loader) : IColl
     }
 
     public bool HoldsManyToMany(int index, object candidate) => false;
+
+    public CollectionLoader<TTarget> ManyToMany<TTarget>(int index)
+        where TTarget : class => throw new NotSupportedException();
 }

@@ -10,5 +10,5 @@ internal interface IRowRestriction
     /// <param name="column">The column that tells the kinds apart.</param>
     /// <param name="firstParameter">The index of the condition's first parameter.</param>
     /// <returns>The condition.</returns>
-    SqlExpression Predicate(ColumnReference column, int firstParameter);
+    SqlExpression Predicate(SqlExpression column, int firstParameter);
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Collections;
 
@@ -23,7 +24,8 @@ public readonly struct CollectionCascade
         CascadeMode mode,
         ICollectionLoaders loaders,
         int entryIndex = -1,
-        IElementWriteRecorder? elementWrites = null
+        IElementWriteRecorder? elementWrites = null,
+        ICollectionWriteHost? host = null
     )
     {
         _visitor = visitor;
@@ -32,6 +34,7 @@ public readonly struct CollectionCascade
         Loaders = loaders;
         EntryIndex = entryIndex;
         ElementWrites = elementWrites;
+        Host = host;
     }
 
     internal object Owner { get; }
@@ -44,31 +47,8 @@ public readonly struct CollectionCascade
 
     internal IElementWriteRecorder? ElementWrites { get; }
 
-    /// <summary>Whether the visit is the flush or its dry run, which decide what gets written.</summary>
-    internal bool ChecksWrites => _visitor.DecidesWrites;
-
-    /// <summary>Whether the visit evicts the entity, so a field detaches what the session put in it.</summary>
-    internal bool Evicts => _visitor.Detaches;
-
-    /// <summary>
-    /// Tells the dirty check that the flush would refuse the field being visited, so it answers that
-    /// something is pending instead of throwing (ADR-0025, item 6).
-    /// </summary>
-    /// <returns>
-    /// <see langword="true"/> if the visit is the dirty check, which has now recorded the refusal;
-    /// <see langword="false"/> if it is a flush, whose caller must throw.
-    /// </returns>
-    internal bool TryReportRefusal()
-    {
-        if (_visitor is not ICollectionInspection inspection)
-        {
-            return false;
-        }
-
-        inspection.CountRefusal();
-
-        return true;
-    }
+    /// <summary>The tracker of the owner, in a flush's pass and in the check before a promotion.</summary>
+    internal ICollectionWriteHost? Host { get; }
 
     /// <summary>
     /// Applies the collection's cascade to its owner's current state: persists, orphans and
@@ -107,6 +87,50 @@ public readonly struct CollectionCascade
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId> =>
         VisitCollection(index, ref field, ownerId, backReference: null);
+
+    /// <summary>
+    /// Visits a many-to-many field of the owner (ADR-0035). Called by generated persistence for each
+    /// <c>ManyToMany</c> field: a flush writes the join rows of an owning side from it.
+    /// </summary>
+    /// <typeparam name="TTarget">The member entity.</typeparam>
+    /// <param name="index">The position of the edge among the owner's many-to-many edges.</param>
+    /// <param name="field">The collection field of the owner.</param>
+    /// <exception cref="InvalidOperationException">
+    /// A deleted entity is still in a changed owning collection, which holds a target twice, or the
+    /// list of another owner, or a read-only owner's collection changed.
+    /// </exception>
+    public void VisitManyToMany<TTarget>(int index, ref IList<TTarget> field)
+        where TTarget : class
+    {
+        if (_visitor is CollectionCascadePass pass)
+        {
+            pass.VisitManyToMany(in this, index, ref field);
+        }
+        else
+        {
+            _visitor.VisitManyToMany(in this, index, ref field);
+        }
+    }
+
+    /// <summary>
+    /// Lets go of what the session holds of an owning side's join rows, and detaches the owner's own
+    /// bag, for an owner that was evicted or whose delete was accepted. Another session's bag, or
+    /// another owner's, is left as it is.
+    /// </summary>
+    internal void DetachManyToMany<TTarget>(int index, IList<TTarget> field)
+        where TTarget : class
+    {
+        Loaders.ManyToMany<TTarget>(index).CreatedJoin?.OwnerGone(Owner);
+
+        if (
+            field is PersistentBag<TTarget> bag
+            && ReferenceEquals(bag.Owner, Owner)
+            && Loaders.HoldsManyToMany(index, bag.Loader)
+        )
+        {
+            bag.Detach();
+        }
+    }
 
     /// <summary>
     /// Visits an element collection field of the owner (ADR-0036). Called by generated persistence

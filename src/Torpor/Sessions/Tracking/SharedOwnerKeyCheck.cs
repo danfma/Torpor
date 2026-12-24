@@ -8,21 +8,20 @@ using Torpor.Sql.Binding;
 namespace Torpor.Sessions.Tracking;
 
 /// <summary>
-/// The binder of the <c>INSERT</c> of a key-owning collection's child whose owner key shares columns
-/// with the child (ADR-0026, Decision 4). The child writes a shared column, so the owner's key must
-/// hold the same value in it: otherwise the row would belong to the owner of the same local key in
-/// another tenant. It passes every parameter on; while the child's columns are bound it keeps the
-/// values of the shared ones, and while the owner's key is bound it compares each shared leaf with the
-/// kept value and drops it, so the column is written once.
+/// The binder of a statement that binds a column two keys share: the values of the first key are
+/// kept, and each shared leaf of the second is compared with the kept value and dropped, so the
+/// column is written once and both keys must hold the same value in it. The <c>INSERT</c> of a
+/// key-owning collection's child binds the child's columns first and the owner's key second
+/// (ADR-0026, Decision 4); a statement on a join table binds the owner's key first and the target's
+/// second (ADR-0035).
 /// </summary>
 /// <remarks>
-/// One instance serves one <c>INSERT</c> at a time (<see cref="Start"/> begins it); the tracker makes
-/// one per insert, so the trackers of every other entity carry nothing for it. Values stay typed by
-/// the provider type the generated persistence binds; nothing boxes unless a mismatch is reported.
+/// One instance serves one statement at a time (<see cref="Start"/> begins it). Values stay typed
+/// by the provider type the generated persistence binds; nothing boxes unless a mismatch is
+/// reported.
 /// </remarks>
 internal sealed class SharedOwnerKeyCheck : IParameterBinder
 {
-    private readonly OwnerKeyEdge _edge;
     private readonly int[] _positions;
     private readonly KeptValue?[] _kept;
 
@@ -35,10 +34,20 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
     /// <param name="edge">The edge; its <see cref="OwnerKeyEdge.SharedOrdinals"/> are not <see langword="null"/>.</param>
     public SharedOwnerKeyCheck(OwnerKeyEdge edge)
     {
-        _edge = edge;
         _positions = edge.SharedInsertParameters
             ?? throw new ArgumentException("The edge shares no column.", nameof(edge));
         _kept = new KeptValue?[_positions.Length];
+    }
+
+    /// <summary>
+    /// Creates the check of a join row (ADR-0035): the owner's key is bound first and kept, then the
+    /// target's, whose shared leaves are compared and dropped.
+    /// </summary>
+    /// <param name="positions">For each leaf of the target's key, the owner's parameter that writes the same column, or <c>-1</c>.</param>
+    public SharedOwnerKeyCheck(int[] positions)
+    {
+        _positions = positions;
+        _kept = new KeptValue?[positions.Length];
     }
 
     /// <inheritdoc />
@@ -57,18 +66,19 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
         return this;
     }
 
-    /// <summary>Marks the end of the child's columns: the owner's key is bound next, leaf by leaf.</summary>
-    public void BeginOwnerKey() => _leaf = 0;
+    /// <summary>Marks the end of the kept columns: the key compared with them is bound next, leaf by leaf.</summary>
+    public void BeginCompared() => _leaf = 0;
 
     /// <summary>Gets whether every shared leaf of the owner's key held the child's value.</summary>
     public bool Matches => _mismatch < 0;
 
     /// <summary>The refusal of a child whose shared column holds another value than its owner's key; built only on a mismatch.</summary>
+    /// <param name="edge">The edge the check was created for.</param>
     /// <param name="child">The child's description, for the message.</param>
     /// <returns>The exception to throw.</returns>
-    public InvalidOperationException Refusal(string child) =>
+    public InvalidOperationException Refusal(OwnerKeyEdge edge, string child) =>
         new(
-            $"{child} is in the collection {_edge.Owner}.{_edge.Collection}, whose key is written in the columns {_edge.Columns}, but the child holds {_kept[_mismatch]?.Describe() ?? "NULL"} in its column '{_edge.Columns[_mismatch]}' and its owner's key holds another value there. A column the child shares with its owner's key holds one value (ADR-0026): add the child to an owner of its own key."
+            $"{child} is in the collection {edge.Owner}.{edge.Collection}, whose key is written in the columns {edge.Columns}, but the child holds {_kept[_mismatch]?.Describe() ?? "NULL"} in its column '{edge.Columns[_mismatch]}' and its owner's key holds another value there. A column the child shares with its owner's key holds one value (ADR-0026): add the child to an owner of its own key."
         );
 
     /// <inheritdoc />
@@ -169,7 +179,8 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
 
     /// <inheritdoc />
     public void AddArray<T>(DbParameterCollection parameters, T[] values)
-        where T : notnull => throw new InvalidOperationException("An INSERT binds no array.");
+        where T : notnull =>
+        throw new InvalidOperationException("A statement with a shared key column binds no array.");
 
     /// <inheritdoc />
     public void AddArrayWithDatabaseType(

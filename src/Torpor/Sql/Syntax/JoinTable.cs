@@ -17,6 +17,7 @@ internal sealed class JoinTable
     private const string GroupAliasPrefix = "__torpor_owner_";
 
     private readonly EntityShape _targetShape;
+    private readonly IRowRestriction? _targetFilter;
     private readonly int[] _sharedOwnerIndexForTarget;
     private readonly DatabaseTypeName?[]? _ownerKeyValueTypes;
     private readonly ReadOnlyCollection<string> _groupColumns;
@@ -29,7 +30,8 @@ internal sealed class JoinTable
         KeyColumns targetKey,
         string? joinTenantColumn = null,
         IReadOnlyList<ColumnDefinition>? ownerDefinitions = null,
-        IReadOnlyList<ColumnDefinition>? targetDefinitions = null
+        IReadOnlyList<ColumnDefinition>? targetDefinitions = null,
+        IRowRestriction? targetFilter = null
     )
     {
         TableName.ThrowIfDefault(table, nameof(table));
@@ -79,6 +81,7 @@ internal sealed class JoinTable
 
         Table = table;
         _targetShape = targetShape;
+        _targetFilter = targetFilter;
         OwnerKey = ownerKey;
         TargetKey = targetKey;
         JoinTenantColumn = resolvedTenant;
@@ -118,10 +121,7 @@ internal sealed class JoinTable
     public JoinSelectStatement SelectByOwner()
     {
         var columns = TargetColumns(extraCount: 0);
-        var where = WithJoinAndTargetTenant(
-            KeyPredicate.EqualQualified(JoinAlias, OwnerKey, 0),
-            OwnerKey.Count
-        );
+        var where = Restricted(KeyPredicate.EqualQualified(JoinAlias, OwnerKey, 0));
 
         return JoinSelectStatement.From(TargetTableAlias(), columns, [JoinClause()], where);
     }
@@ -144,9 +144,8 @@ internal sealed class JoinTable
             );
         }
 
-        var where = WithJoinAndTargetTenant(
-            KeyPredicate.InQualified(JoinAlias, OwnerKey, 0, _ownerKeyValueTypes),
-            OwnerKey.Count
+        var where = Restricted(
+            KeyPredicate.InQualified(JoinAlias, OwnerKey, 0, _ownerKeyValueTypes)
         );
 
         return JoinSelectStatement.From(TargetTableAlias(), columns, [JoinClause()], where);
@@ -244,6 +243,26 @@ internal sealed class JoinTable
         }
 
         return columns;
+    }
+
+    // The parameters are the owner key, the discriminator values of a subtype target, then the
+    // tenant (ADR-0034, §4.2).
+    private SqlExpression Restricted(SqlExpression ownerKey)
+    {
+        if (_targetFilter is not { } filter)
+        {
+            return WithJoinAndTargetTenant(ownerKey, OwnerKey.Count);
+        }
+
+        var discriminator = QualifiedColumnReference.Of(
+            TargetAlias,
+            _targetShape.ColumnAt(_targetShape.DiscriminatorOrdinal)
+        );
+
+        return WithJoinAndTargetTenant(
+            Conjunction.Of([ownerKey, filter.Predicate(discriminator, OwnerKey.Count)]),
+            OwnerKey.Count + filter.ParameterCount
+        );
     }
 
     private SqlExpression WithJoinAndTargetTenant(SqlExpression predicate, int nextParameter)

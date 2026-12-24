@@ -3,6 +3,7 @@
 - **Status:** Accepted (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** #94 (milestone `Mapping breadth`)
+- **Amends** [ADR-0032](0032-read-only-entities.md) (Decision 5: a promotion is refused while an owning many-to-many holds a list whose join rows the session does not know; see Decision 2; confirmed by the owner on 2026-12-23).
 - **Diagnostics:** TORP0170 to TORP0189 (reserved; none allocated in `72d3fbb`, highest allocated
   is TORP0136, highest reserved is TORP0144 by ADR-0033)
 - **Builds on:**
@@ -293,6 +294,11 @@ full references are supported since `#96`, 2026-12-21). Payload columns that are
 without a default are also caught during schema validation as `UnmappedRequiredColumn`
 (ADR-0029).
 
+A column the database fills by itself (a default, a trigger) is not refused, and it survives only
+while its row does. Editing the list Torpor gave keeps the rows of the links that stay; replacing
+the list deletes every link of the owner and inserts the current ones, so their values are lost.
+The owner confirmed this behaviour on 2026-12-23.
+
 ### Field and mapping rules
 
 - The member field must be a private `IList<TTarget>` (non-nullable; `readonly` allowed),
@@ -317,33 +323,39 @@ only `IList<TTarget>` / `IEnumerable<TTarget>` with zero Torpor references.
 
 Do **not** overload `PersistentBag<T>._snapshot` (`T[]?`), which stores object references solely
 for `Cascade.DeleteOrphans`. Do **not** add fields to `PersistentBag<T>` for `OneToMany` or
-`.Inverse` bags. Instead, each owning many-to-many loader owns a typed
-`ConditionalWeakTable<IPersistentCollection, JoinKeyState<TTargetId>>` (zero extra bytes on
+`.Inverse` bags. Instead, each owning many-to-many loader has an `OwningJoin<TTarget, TTargetId>`
+with a `ConditionalWeakTable<PersistentBag<TTarget>, JoinKeyState<TTargetId>>` (zero extra bytes on
 non-owning bags, zero boxing even for composite `readonly record struct` keys):
 
 ```csharp
-internal sealed class JoinKeyState<TTargetId>
+internal sealed class JoinKeyState<TTargetId>(Action<TTargetId, ParameterSink> bind) : IJoinKeys
     where TTargetId : notnull, IEquatable<TTargetId>
 {
-    public HashSet<TTargetId>? Snapshot;          // DB-read ids; null when unloaded
-    public HashSet<TTargetId>? PendingInsertIds;  // queued adds whose ref may be evicted
+    public HashSet<TTargetId>? Snapshot;          // the links the database holds; null when unknown
+    public HashSet<TTargetId>? PendingInsertIds;  // queued links of targets evicted since
     public HashSet<TTargetId>? UnwrittenIds;      // added while read-only, no DB row yet
     public HashSet<TTargetId>? UnlinkedIds;       // removed while read-only, DB row remains
+    public HashSet<TTargetId>? Next;              // the Snapshot once this flush is accepted
+    public bool Writes;                           // whether this flush writes a link
+    public List<TTargetId>? Inserting;            // this flush's inserts, created with the first
+    public List<TTargetId>? Deleting;             // this flush's deletes, created with the first
 }
 ```
 
 - When an owning bag loads from the database (lazy, batch, `Initialize`, or `Fetch`), the
   loader records `Snapshot` as the loaded set of `TTargetId`s.
-- When a new owner is `Add`ed (`EntityOrigin.Added`), `Snapshot` starts empty (`[]`); every
-  target id currently in the bag is an addition on flush.
+- When a new owner is `Add`ed (`EntityOrigin.Added`), there is no `Snapshot` (`null`) until a flush
+  is accepted: the flush knows the owner is added (`JoinOwner.IsAdded`), so every target id in the
+  bag is an addition.
 - On a modified **loaded** owning bag, the diff is computed from `TTargetId` values:
   - `toInsert = (currentIds \ Snapshot) \ UnwrittenIds`
   - `toDelete = (Snapshot \ currentIds) \ UnlinkedIds`
   (If an id in `UnlinkedIds` is present in `currentIds` again, it is removed from `UnlinkedIds`
   with no `INSERT` and no `23505`. If an id in `UnwrittenIds` is absent from `currentIds`, it is
   removed from `UnwrittenIds` with no `DELETE` and no false `StaleObjectStateException`.)
-- On a modified **unloaded** owning bag, `toInsert` comes from `PendingInsertIds` (plus any
-  queued item ids) and `toDelete` is empty (`Snapshot` is `null`).
+- On a modified **unloaded** owning bag, `toInsert` comes from the queued items' ids plus
+  `PendingInsertIds` (the queued links of targets evicted since) and `toDelete` is empty (`Snapshot`
+  is `null`).
 - An `.Inverse(...)` bag allocates **no** `JoinKeyState<TTargetId>`.
 - On `AcceptWrites` after a successful flush:
   - `Snapshot` advances by adding `toInsert` and removing `toDelete` (when loaded).
@@ -351,8 +363,9 @@ internal sealed class JoinKeyState<TTargetId>
   - Any settled `UnwrittenIds` still absent from DB remain in `UnwrittenIds`, and any settled
     `UnlinkedIds` still in DB remain in `UnlinkedIds` (matching ADR-0032 Decision 5).
   - `_modified` clears.
-- On a failed flush, `JoinKeyState<TTargetId>` stays at its pre-flush values and `_modified`
-  stays `true`, so retry recomputes the exact same diff idempotently.
+- On a failed flush, the four link sets (`Snapshot`, `PendingInsertIds`, `UnwrittenIds`,
+  `UnlinkedIds`) keep their pre-flush values and `_modified` stays `true`, so retry recomputes the
+  exact same diff idempotently.
 
 ### Duplicates in a bag vs `(owner_fk, target_fk)` primary key
 
@@ -375,7 +388,8 @@ of scope (see Open question 4).
 ### Queued additions, `Removed` checks, `Accepted()`, and `QueuedRowRegistry` (`#132`)
 
 Just like ADR-0009, calling `Add(target)` on an **uninitialized** owning bag queues `target`
-(and records its `TTargetId` in `PendingInsertIds`) without issuing a `SELECT`:
+without issuing a `SELECT`. `PendingInsertIds` takes its `TTargetId` only if it is evicted before
+the flush:
 
 - **Target standing check runs regardless of `Cascade.Persist`:** for **every** modified owning
   many-to-many bag (loaded or unloaded), `CollectionCascadePass` checks `EntityStanding.Removed`
@@ -425,9 +439,8 @@ many-to-many bag:
       (`Loaded`/`Removed`, `PersistentBag.cs:L151-L159`). **For owning many-to-many bags,
       register the bag in `QueuedRowRegistry` whenever any `Untracked`, `New`, `Loaded`, or
       `Removed` item is queued** (keeping it registered while `_queued` or `PendingInsertIds`
-      is non-empty). On `Evict(target)`, remove the `New` target from `_queued` and from
-      `PendingInsertIds`; if dropping the last queued item leaves no post-baseline entries and
-      `!_holdsDomainMembers`, reset `_modified = false` so ADR-0024 emits no spurious owner
+      is non-empty). On `Evict(target)`, remove the `New` target from `_queued`; if dropping the
+      last queued item leaves no post-baseline entries and `!_holdsDomainMembers`, reset `_modified = false` so ADR-0024 emits no spurious owner
       version guard (no row will exist, avoiding `23503`).
     - If `target` already has a row (**`Loaded`**): drop the evicted object reference from
       `_queued` so a later lazy load returns a fresh tracked instance rather than the evicted
@@ -465,10 +478,12 @@ many-to-many bag:
   owner-wide `JoinDeleteByOwner` (Decision 3); it does **not** load existing join rows.
 - **`Adopt` of an existing owner (`!forcePostBaseline`) from a loaded read-only or
   stateless-fetched bag** (`PersistentBag.cs:L671-L716`, `fromLoadedReadOnly`): such a bag
-  carries no snapshot, so deleting links cannot be diffed safely. **`Adopt` (not `Rebound`
-  with `forcePostBaseline: true`, which `AdoptAdded` legitimately uses for new owners)**
-  refuses it with `InvalidOperationException`, instructing the caller to re-load or use `Add`
-  for a new owner (see Open question 7).
+  carries no snapshot. The decision was to refuse it with `InvalidOperationException` (see Open
+  question 7). **The refusal was not built, and the owner confirmed this deviation on
+  2026-12-23:** the code treats the bag as a replacement, deleting every link of the owner and
+  inserting the current members. A session builds its own instances, so a loaded owner cannot hold
+  the bag another reader gave the same instance; assigned by hand, it is another owner's bag
+  (refused) or a replacement, which needs no links to compare with.
 - **`Rebaseline()` (ADR-0032 Decision 5, promoting a read-only owner; mirroring
   `PersistentBag.cs:L350-L397`, method `L363-L397`)**: does **not** overwrite `Snapshot` with
   current in-memory ids. Instead, it keeps `Snapshot` strictly as DB-read ids and updates deltas
@@ -479,34 +494,50 @@ many-to-many bag:
     `Untracked` targets for owning M:N), moves queued ids not known to be in DB into
     `UnwrittenIds`, and updates `QueuedRowRegistry` registration (mirroring
     `PersistentBag.Rebaseline()`).
+- **A replaced list refuses the promotion.** A read-only owner is not made writable while an owning
+  many-to-many field holds a list of its own that Torpor already wrapped, loaded and without a
+  `Snapshot`: `SetReadOnly(entity,
+  false)`, and a call that would promote the owner at an identity-map hit, throw
+  `InvalidOperationException` naming the entity, the collection and the way out (put back the list
+  Torpor gave, the last one it read or wrote, or evict the entity and load it again). The check runs
+  before the promotion changes anything, so the owner stays read-only and usable. A list that was
+  never read has no `Snapshot` either, but it knows no rows and loads them when read, so it passes.
+  A plain list put in the field is not refused: the promotion passes and the next flush writes it as
+  a replacement. A locked `Get` that would promote is refused before its statement.
+  This narrows ADR-0032 Decision 5, under which "a bag changed while the owner was read-only becomes
+  unmodified, and its members become its snapshot": the session cannot take as baseline links it
+  does not know. Promoting such a list left the database holding the links of another list while
+  the session reported nothing to write, and marking the other lists stale closed one such path at
+  a time. The owner confirmed this restriction, and the `Adopt` deviation above, on 2026-12-23.
 
 ## Decision 3: Flush order, dedicated `WriteSource`, and owner version guards
 
 ### Flush phases (coexisting with element collections)
 
-`FlushOrder` (`src/Torpor/Sessions/Tracking/FlushOrder.cs:L34-L40`) expands to include join
-phases between `Update` and `Delete` (leaving room for ADR-0036's `ElementDelete` /
-`ElementInsert` phases right alongside them):
+`FlushOrder` (`src/Torpor/Sessions/Tracking/FlushOrder.cs`) orders the kinds of one flush:
 
 ```text
-1. VersionOnly        (ADR-0024 owner guards — sent first and alone, verified before step 2)
+1. VersionOnly        (ADR-0024 owner guards, sent first and alone)
 2. Insert             (all entity INSERTs, ascending FlushRank)
 3. Update             (all entity UPDATEs, ascending FlushRank)
-4. JoinDeleteByOwner  (unchecked bulk DELETE WHERE owner_fk = ... for deleted owners)
-5. JoinDelete         (checked pairwise DELETE WHERE owner_fk = ... AND target_fk = ...)
-6. JoinInsert         (unchecked pairwise INSERT INTO join (...))
-   [ElementDelete / ElementInsert from ADR-0036 slot cleanly here before Delete]
-7. Delete             (all entity DELETEs, descending FlushRank)
+4. JoinDeleteByOwner  (unchecked DELETE WHERE owner_fk = ... for deleted owners and replaced lists)
+5. JoinDelete         (checked DELETE WHERE owner_fk = ... AND target_fk = ...)
+6. JoinInsert         (unchecked INSERT of one link)
+7. ElementDelete      (ADR-0036)
+8. ElementInsert      (ADR-0036)
+9. Delete             (all entity DELETEs, descending FlushRank)
 ```
 
-`FlushOrder.StepAfterGuards` remains `1`. `WriteKind` (`src/Torpor/Sessions/Writes/WriteKind.cs`)
-adds:
-- `JoinDeleteByOwner = 5` (unchecked, `0..N` rows)
-- `JoinDelete = 6` (checked, expects `affected == 1`)
-- `JoinInsert = 7` (unchecked)
+`FlushOrder.StepAfterGuards` remains `1`. `WriteKind` adds `JoinDeleteByOwner = 7`,
+`JoinDelete = 8` and `JoinInsert = 9`; `5` and `6` are ADR-0036's element kinds.
 
-5 and 6 are now taken by `ElementDelete` and `ElementInsert`;
-[ADR-0036](0036-element-collections.md) section 4 rules the join set.
+**Which flushes walk the join kinds.** The same rule as for element rows (ADR-0036, Section 4). Join
+rows have a set of their own, `WriteKindSet.JoinRows`, declared by
+`EntityTracker.PossibleWrites` of a type that owns a many-to-many
+(`EntityAssociations.OwnsJoinTables`). The tracker of a type with only `.Inverse` sides does not
+declare it. A type with element collections and an owning many-to-many declares both sets.
+`PossibleWrites` is abstract, so no tracker takes a default: the writes of a kind nobody declares
+would never be sent.
 
 **No `FlushRanks` edges are added.** Because join writes run after all entity `Insert`s and
 before all entity `Delete`s, mutual many-to-many associations (`Student` <-> `Course`) and
@@ -514,64 +545,28 @@ self-references (`User` <-> `User`) never trigger `TORP0031`.
 
 ### Dedicated `JoinWriteSource` and `PendingWriteCursor`
 
-In `72d3fbb`, `PendingWrite` holds only `(Source, Index, Kind, Changes)`, and
-`PendingWriteCursor.Next()` advances `_nextEntry = write.Index + 1` over `FlushOrder._trackers`.
-A single owner may produce **many** join inserts and deletes across **multiple** owning edges,
-so join writes must **not** be stuffed into `EntityTracker` or `EntryState`.
+A single owner may produce many join inserts and deletes, across several owning edges, so join
+writes are not entries of the `EntityTracker`s. Each session creates one `JoinWriteSource` when a
+cascade pass first changes an owning many-to-many collection or deletes its owner:
 
-Instead, each session lazily creates one `JoinWriteSource : WriteSource` (only when a flush
-collects join writes):
+- The cascade pass appends to three lists of the source, one per join kind, before the write walk
+  starts. An entry holds the owner (`JoinOwner`), the bag's keys (`IJoinKeys`) and a position, so
+  there is no delegate per edge and no boxed key.
+- `PendingWrite.Index` is the position in the list of its kind. `PendingWriteCursor` reads the three
+  join kinds from the source and not from the trackers, in `Next`, `HasNext` and
+  `HasCheckedWrite`. The source only executes: whether a kind is walked is the trackers' answer.
+- The lists are cleared when a flush is settled (`EntityTrackers.AcceptElementWrites`,
+  `RejectElementWrites` and `ResetElementWrites`, which keep their names). This does not depend on
+  the walk or on a tracker's declaration. The bags advance their `JoinKeyState` when the pass
+  accepts them; a rejected flush leaves them as they were, so a retry computes the writes again.
 
-- During the cascade pass (after `VerifyThenMakeGuardsDue`), owning many-to-many collections
-  append flat typed write descriptors into `JoinWriteSource`'s three per-flush lists:
-  `_deletesByOwner`, `_pairDeletes`, and `_pairInserts` (zero boxing via closed generic
-  per-edge delegates `PrepareWrite` / `VerifyAffected` / `Accept`).
-- For each join `WriteKind`, `PendingWrite.Index` is simply the index into that kind's list
-  inside `JoinWriteSource`, with `Source = _joinWrites` and `Changes = default`.
-- `PendingWriteCursor` routes `JoinDeleteByOwner`, `JoinDelete`, and `JoinInsert` to
-  `_joinWrites` (leaving entity-tracker iteration untouched):
-  - `Next()`: advances `_nextEntry` over `_joinWrites.CountOf(kind)` before moving to the next
-    `WriteKind`.
-  - `HasNext()` / `HasCheckedWrite()`: inspect remaining counts on `_joinWrites` without
-    marking (note `HasCheckedWrite()` sees `JoinDelete` as checked and `JoinDeleteByOwner` /
-    `JoinInsert` as unchecked).
-- `AcceptWrites()`: after entity trackers accept writes (or alongside them), calls
-  `_joinWrites.Accept()`, advancing each owning bag's `JoinKeyState<TTargetId>` and clearing
-  `_joinWrites`'s per-flush lists.
-- `RejectWrites()`: calls `_joinWrites.Reject()`, discarding only the per-flush lists while
-  leaving `JoinKeyState<TTargetId>` and `_modified` untouched so retry recomputes cleanly.
+### Which writes are checked
 
-### Exhaustive allow-lists for `ChecksRows`, `ReturnsVersion`, and `MayNeed`
-
-To prevent silent misclassification of new `WriteKind` values:
-
-1. **`WriteKindExtensions.ChecksRows(WriteKind)`** (`src/Torpor/Sessions/Writes/
-   WriteKindExtensions.cs:L9`) changes from `kind != WriteKind.Insert` to an exhaustive switch:
-   ```csharp
-   public static bool ChecksRows(this WriteKind kind) => kind switch
-   {
-       WriteKind.Update
-       or WriteKind.Delete
-       or WriteKind.VersionOnly
-       or WriteKind.JoinDelete => true,
-       WriteKind.None
-       or WriteKind.Insert
-       or WriteKind.JoinDeleteByOwner
-       or WriteKind.JoinInsert => false,
-       _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown write kind."),
-   };
-   ```
-   Callers verified in `72d3fbb`: `Session.cs:L1194`, `PendingWriteCursor.cs:L105`,
-   `BatchWriteChecks.cs:L44`, `EntityWriter.cs:L167`, and `StatelessWriteSender.cs:L303`.
-2. **`EntityWriter.ReturnsVersion(WriteKind)`** (`EntityWriter.cs:L74-L75`) changes from
-   `IsVersionGenerated && kind != WriteKind.Delete` to an exhaustive switch returning
-   `IsVersionGenerated` only for `Insert | Update | VersionOnly` and `false` for
-   `None | Delete | JoinDelete | JoinDeleteByOwner | JoinInsert` (and
-   `JoinWriteSource.ReturnsVersion` unconditionally returns `false`).
-3. **`EntityTracker.MayNeed(WriteKind)`** (`EntityTracker.cs:L2009-L2016`) replaces `_ => true`
-   with explicit `WriteKind.Update => true` and `WriteKind.JoinDelete |
-   WriteKind.JoinDeleteByOwner | WriteKind.JoinInsert => false` (plus `None => false`), throwing
-   on unknown values.
+`WriteKindExtensions.ChecksRows` is an exhaustive switch: updates, deletes, owner guards, element
+inserts and `JoinDelete` are checked; entity inserts, `ElementDelete`, `JoinDeleteByOwner` and
+`JoinInsert` are not. `EntityWriter.ReturnsVersion` names the kinds that return a version (`Insert`,
+`Update`, `VersionOnly`), and `JoinWriteSource.ReturnsVersion` is always `false`.
+`EntityTracker.MayNeed` answers `false` for any kind it does not name, the join kinds included.
 
 ### `Session.Delete(owner)`, `.Inverse(...)`, and self-references
 
@@ -586,7 +581,7 @@ To prevent silent misclassification of new `WriteKind` values:
        `EntityOrigin.Unseen` deletes too), and
     2. supersedes any pairwise `JoinDelete`, `JoinInsert`, or `VersionOnly` guard for that
        owner.
-  - The owner's own `DELETE` in phase 7 checks `affected == 1` and its version (if versioned).
+  - The owner's own `DELETE`, in the final `Delete` phase, checks `affected == 1` and its version (if versioned).
 - **Deleting an `.Inverse(...)` entity or an unmapped target (`Session.Delete(target)`):**
   - **Matches NHibernate:** the `.Inverse(...)` side **never** writes or deletes join rows,
     even on `Session.Delete(target)`. If join rows still reference `target` without
@@ -655,9 +650,7 @@ WHERE "course_id" = $1
 - **Read-only owner (ADR-0032 Decision 4):** modifying either an owning or inverse bag on a
   read-only owner is refused at flush (`InvalidOperationException`, matching
   `ReadOnlyOwnerChanged` at `CollectionCascadePass.cs:L225-L237`); `IsDirty()` reports `true`
-  without throwing (ADR-0025). The refusal at flush applies from Slice 3; until then the flush
-  throws `NotSupportedException` for a replaced list, read-only owner or not, and `IsDirty()`
-  already reports `true`.
+  without throwing (ADR-0025).
 - **Immutable owner (`Mutable(false)`, ADR-0032 Decision 7):** an owning many-to-many bag may
   be populated before initial `Insert`, but cannot be modified after load.
 
@@ -825,9 +818,8 @@ is refused just like `OneToMany`. For tenant-first composite keys (ADR-0026) und
 ### Native AOT (zero reflection)
 
 - Private `IList<TTarget>` field access uses `[UnsafeAccessor]` (ADR-0001).
-- All generic instantiations — `ManyToManyEdge`, `JoinKeyState<TTargetId>`, `JoinWriteSource`
-  delegates, and join reader — are closed at compile time by `<Owner>Persistence` using
-  `TOwner`, `TOwnerId`, `TTarget`, and `TTargetId`. Zero `MakeGenericType`, zero reflection,
+- All generic instantiations — `ManyToManyEdge`, `JoinKeyState<TTargetId>` (closed by the
+  target's tracker), and join reader — are closed at compile time from `TOwner`, `TOwnerId`, `TTarget`, and `TTargetId`. Zero `MakeGenericType`, zero reflection,
   zero boxing of composite `readonly record struct` keys, and zero AOT/trim warnings.
 
 ## NHibernate comparison and deviations
@@ -879,55 +871,39 @@ a many-to-many in the constructor of `ManyToManyEdge`.
 
 ## Implementation slices
 
-**Built: Slices 1, 2 and 4.** Slices 3 and 5 are not built. The join SQL AST, the `ISqlDialect`
-overloads and the join metadata of Slice 2 had been merged ahead of it by `#161`.
+**Built: Slices 1 to 4.** Slice 5 is not built.
 
 Schema validation looks at join tables since Slice 4, and the derived schema model (ADR-0040
-slice 1) describes them for the creation script too. Between Slice 1 and Slice 4 neither did, and the
-script refused a mapped many-to-many rather than leave its table out.
+slice 1) describes them for the creation script too.
 
-### Limits of Slice 1 with table-per-hierarchy (ADR-0034)
+### Table-per-hierarchy (ADR-0034)
 
-A many-to-many with a type of a hierarchy on either side is refused. The generator reports
-`TORP0166` and a hand-built catalog fails to compile with `InvalidOperationException`
-(`ManyToManyHierarchyLimit`):
+Slices 1 and 2 refused a many-to-many with a type of a hierarchy on either side. Slice 3 lifted it,
+resolving both sides through `HierarchyRoots`: `TORP0166`, `ManyToManyHierarchyRefusal` and
+`ManyToManyHierarchyLimit` are gone.
 
 | Shape | Behaviour |
 |---|---|
-| Declared on a hierarchy root, its field on the root or on a CLR base of it | `TORP0166` |
-| Declared on a subtype | `SubclassMapping` has no `ManyToMany`, so it does not compile. A hand-written root persistence that declares one for a subtype is refused at registration: the edge must read the root |
-| Target is a hierarchy root or one of its subtypes, owning or `.Inverse` | `TORP0166` (not `TORP0177` for the inverse) |
+| Declared on a hierarchy root, its field on the root or on a CLR base of it | Every type of the hierarchy has it |
+| Declared on a subtype | `SubclassMapping` has no `ManyToMany`, so it does not compile |
+| Target is a hierarchy root | Loads rows of every type |
+| Target is a subtype | The join select narrows by the discriminator: its values are bound after the owner key and before the tenant |
 
-**ADR-0034 Slice 5** (associations in hierarchies) left these limits in place: it is built for the
-other associations and does not include many-to-many, as its text records. Slice 2 kept them: they
-are lifted with Slice 3, which builds the writing, by resolving both sides through
-`HierarchyRoots`, as the other associations do. The generator's refusal is
-`ManyToManyHierarchyRefusal`.
+The schema of such a join table references the root's table, on either side: a target subtype is
+stood in for by its root, and a subtype adds no table of its own as an owner.
 
 A flat entity whose collection field is declared on an abstract CLR base is not in a hierarchy and
 gets no diagnostic of its own: `ManyToMany` has no `DeclaredOn`, the field is not found on the
 mapped type, and startup verification refuses the mapping (`MappingMismatchException`), as for any
 field named without `DeclaredOn`.
 
-Until Slice 3 lands, a mapped many-to-many collection is checked, described and loaded, and a
-session refuses whatever would have to write its join table with `NotSupportedException`:
-
-- the loaded list is read-only, also before it is loaded;
-- `Add` of an entity whose list has members throws;
-- `Add` of an entity that holds the list of another one, or the list of a row it was loaded from
-  (an evicted or detached entity), throws;
-- the flush throws when the domain replaced the list, by another entity's list too, or when an owning
-  side is deleted (its join rows would stay). Deleting an inverse side writes its own row only.
-
-`IsDirty` does not throw for any of these (ADR-0025, item 6): it answers `true` for a replaced list
-it has to inspect, on either side and on a read-only owner too, and for a write already pending, a
-delete included.
-
 `IStatelessSession` writes ignore collections as ADR-0033 documents: a stateless insert writes no
 join row, and a stateless delete of an owner leaves its join rows to the database's constraints.
+(Until Slice 3, a session refused with `NotSupportedException` whatever would have to write a join
+table.)
 
 What Slice 2 decided where the text above was silent or could not be followed as written. Each was
-decided by the implementation, not confirmed:
+decided by the implementation, not confirmed; those about the read-only list ended with Slice 3:
 
 - A loaded bag is a `PersistentBag<TTarget>` whose loader is read-only. `Add` on a bag not yet
   loaded throws too, where a writable bag queues the member: nothing would write it.
@@ -982,30 +958,52 @@ Where the built code differs from, or completes, the text above:
      collision, Tenant -> Global, shared target dedup, `BatchSize`, `Fetch`, `ReadOnly`,
      stateless `Fetch` column alignment), `Torpor.Allocations.Tests` unchanged on existing
      stateless list pins.
-3. **Slice 3 — `JoinKeyState`, `JoinWriteSource`, `FlushOrder`, `QueuedRowRegistry`, ADR-0024:**
-   - Left by Slice 2: a many-to-many is visited through flags of the collection visitor
-     (`Detaches`, `Evicts`) instead of a method of its own, with eviction in `EntityEviction`; the
-     many-to-many loader derives from the one-to-many one, whose constructors repeat their
-     assignments; and a loader's slot is a plain `int` beside an edge's position. The list of an added
-     entity is not fetched either: `Fetch` and `Initialize(owner, association)` skip it without a
-     word. And `Delete` in a second session of an entity the first still tracks replaces its bag, so
-     the first session's flush then refuses the list.
-   - Left by Slice 4: `MappedJoinTable.Of` already stands a subtype target in for its hierarchy's
-     root and skips a subtype as an owner. No test reaches it while the hierarchy refusal holds, so
-     lifting the refusal needs a schema test (creation script and validation) for that path.
+3. **Slice 3 — `JoinKeyState`, `JoinWriteSource`, `FlushOrder`, `QueuedRowRegistry`, ADR-0024 (built):**
+   - Noted by Slice 2 and not changed: the many-to-many loader derives from the one-to-many one,
+     whose constructors repeat their assignments, and a loader's slot is a plain `int` beside an
+     edge's position. `Delete` in a second session of an entity the first still tracks replaces its
+     bag, so the first session's flush then refuses the list.
+   - `JoinWriteSource` and `ElementCollectionWriteSource` share no contract of their own beyond
+     `WriteSource`, and are settled by separate code. Open.
    - `JoinKeyState<TTargetId>`, duplicate refusal (incl. re-added distinct instance),
-     `WriteKind.JoinDeleteByOwner` / `JoinDelete` / `JoinInsert`, exhaustive allow-lists for
-     `ChecksRows` / `ReturnsVersion` / `MayNeed`, `JoinWriteSource` + `PendingWriteCursor`
-     sub-cursor, `CascadeMode.Removed` hook, `Removed` check independent of `Cascade.Persist`,
+     `WriteKind.JoinDeleteByOwner` / `JoinDelete` / `JoinInsert`, an exhaustive switch for
+     `ChecksRows`, `JoinWriteSource.ReturnsVersion` answering `false`, `JoinWriteSource` +
+     `PendingWriteCursor` sub-cursor, `CascadeMode.Removed` hook, `Removed` check independent of `Cascade.Persist`,
      `Accepted()` removing committed `Untracked` items + `Fill` dedup by `TTargetId`,
      `QueuedRowRegistry` tracking `New` targets + `Evict(owner)` / `Evict(target)` rules,
-     `Rebaseline()` deltas, `Adopt` read-only refusal (`!forcePostBaseline`), ADR-0024 owner
-     guard, `TenantIsolation.Column`/`Database`, ADR-0028 observability.
+     `Rebaseline()` deltas, ADR-0024 owner guard, `TenantIsolation.Column`/`Database`, ADR-0028 observability.
    - Gate: `Torpor.Npgsql.Scenarios` (cycles, self-ref delete/add, deadlock-preventing guard,
      concurrent unlink `StaleObjectStateException`, `Evict(owner)` initialized/uninitialized,
      `Evict(target)` `Loaded`/`New`, `Clear`, `Rebaseline` add+promote+remove and
      remove+promote+re-add, RLS/tenancy, implicit transaction rollback), plus Native AOT publish
      (`aot-spikes` / scenarios, zero trim/AOT warnings).
+   - **Generated-code contract:** `CollectionCascade.VisitManyToMany<TTarget>(int index, ref
+     IList<TTarget> field)` follows `Visit` and `VisitElement`. Attaching and the adoption check
+     are `CollectionAttachment`'s, as for a one-to-many, so `ManyToManyAttachment` is gone.
+   - **A replaced list** on a loaded owning side has no links to compare with, so every link of the
+     owner is deleted (`JoinDeleteByOwner`, scoped by the owner's key and tenant) and the current
+     members are inserted, in the same flush and under the owner guard, as ADR-0036 does for a
+     replaced element collection. The same instance assigned back before a flush is not a replacement, another
+     owner's list is refused, a replaced inverse list writes nothing, and a read-only owner is
+     refused. `null` stands for an empty list. Confirmed by the owner on 2026-12-23.
+   - The list of an added entity is now a bag, as a one-to-many's: it can be read and changed.
+   - The join state is a `ConditionalWeakTable` per owning loader, closed over the target's
+     identifier by the target's tracker; `JoinWriteSource` keeps it through `IJoinKeys`, not
+     through per-edge delegates. `FlushOrder` holds the source.
+   - `EntityTracker.MayNeed` was not made exhaustive (see Which writes are checked).
+   - No refusal for `Adopt` of a loaded read-only or stateless-fetched bag: a session builds its
+     own instances, so a loaded owner cannot hold the bag another reader gave the same instance.
+     Assigned by hand, it is another owner's bag (refused) or a replacement (above), which needs no
+     links to compare with. This departs from Open question 7; the owner confirmed it on 2026-12-23.
+   - The read-only marks (`UnwrittenIds`, `UnlinkedIds`) are voided by the change that undoes them,
+     in the bag, not at flush: an id leaves `UnwrittenIds` with its last occurrence and leaves
+     `UnlinkedIds` when it comes back. A null member is refused by the flush.
+   - `Cascade.Persist` does not take a target the join table already links for a new one, though its
+     instance was evicted.
+   - An accepted delete of an owner detaches its many-to-many bags (`DeletedBagDetacher`, the
+     former `ElementBagDetacher`), so adding the same instance again writes its links.
+   - `Session.Delete(owner)` of a many-to-many writes `JoinDeleteByOwner` from the cascade pass's
+     `Removed` mode.
 4. **Slice 4 — Schema validation (ADR-0029) and docs:**
    - Left by Slice 1: claimed table names are kept in separate registries (`JoinTableNames` in the
      generator, `ManyToManyEdges` and `CompiledCatalog` at run time), which the join-table entries
@@ -1038,10 +1036,11 @@ Where the built code differs from, or completes, the text above:
 - Breaking internal/contract updates (parallel to ADR-0017/0019/0024):
   - `ISqlDialect` gains `Write` overloads for join/alias SQL AST nodes;
   - `IAssociationVisitor<TEntity, out TResult>` gains `ManyToMany`;
-  - `WriteKind` gains `JoinDeleteByOwner`, `JoinDelete`, `JoinInsert`; `FlushOrder` grows from
-    4 to 7 kinds (leaving slot room for ADR-0036's `Element*` phases before `Delete`);
-  - `WriteKindExtensions.ChecksRows`, `EntityWriter.ReturnsVersion`, and `EntityTracker.MayNeed`
-    become exhaustive allow-lists.
+  - `WriteKind` gains `JoinDeleteByOwner`, `JoinDelete`, `JoinInsert`; `FlushOrder` orders nine
+    kinds, ADR-0036's two included;
+  - `WriteKindExtensions.ChecksRows` becomes an exhaustive switch;
+  - `CollectionCascade` gains `VisitManyToMany`, which generated persistence calls for each
+    many-to-many field, and `ManyToManyAttachment` is removed (`CollectionAttachment` attaches).
 
 **Explicitly not built in this ADR:**
 
@@ -1078,6 +1077,8 @@ Where the built code differs from, or completes, the text above:
 7. **`Adopt` of an existing owner (`!forcePostBaseline`) from a loaded read-only / stateless
    bag:** refuse until re-loaded because it carries no snapshot (recommended), or treat it as
    insert-only?
+   *Slice 3 did not build the refusal (Decision 2): such a list counts as a replacement, confirmed
+   by the owner on 2026-12-23.*
 8. **Deleting an `.Inverse(...)` target while join rows exist:** match NHibernate (inverse never
    writes join rows; require unlink or `ON DELETE CASCADE`) (recommended), or have the owning
    metadata register a reverse bulk delete on the target?
@@ -1088,3 +1089,20 @@ Where the built code differs from, or completes, the text above:
     tenant column name without sharing `TenantId(...)` with any FK leaf (matching ADR-0026's
     rule that `TenantId(...)` lends no column; recommended), or require `.TenantColumn(...)`
     explicitly (and optionally amend ADR-0026 separately for `TenantId(...)` sharing)?
+
+Open notes of the Slice 3 review:
+
+- A many-to-many that targets a subclass cannot have an inverse side: the inverse must name the
+  target's own type, and a subclass declares none (`TORP0177`).
+- A list that had been read when a flush replaced it counts as a replacement again when it is
+  assigned back. A lazy list that had not been read is not: it reads the links the database holds
+  when it is read, and assigning it back writes only the links it still had to write.
+- Limit: a lazy list that was never read is not tracked among its owner's lists. If it holds an
+  add that was not flushed when another list replaces it, and that list writes the same link,
+  assigning the first one back inserts the link again and the database refuses it on the primary
+  key. After the owner is deleted and added again, such a list writes only
+  the links added to it, not the ones the database held.
+
+A second weak table, by owner, holds the lists that know its rows. A load and an accepted flush add
+to it. A flush that writes a link, and the deletion or eviction of the owner, empty it. Until then
+it keeps a replaced list alive as long as its owner.

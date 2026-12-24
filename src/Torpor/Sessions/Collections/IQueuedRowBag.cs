@@ -4,7 +4,8 @@ namespace Torpor.Sessions.Collections;
 
 /// <summary>
 /// Represents an unloaded persistent collection registered in <see cref="QueuedRowRegistry"/>
-/// because its queue holds at least one member with a database row.
+/// because evicting a queued member changes what it writes: it holds a member with a database row,
+/// or it is the owning side of a many-to-many and holds any member (ADR-0035).
 /// </summary>
 internal interface IQueuedRowBag
 {
@@ -14,7 +15,10 @@ internal interface IQueuedRowBag
 
     void DetachFromRegistry();
 
-    /// <summary>Removes <paramref name="member"/> from the queue if it is one of its rows.</summary>
+    /// <summary>
+    /// Removes an evicted <paramref name="member"/> from the queue: a member with a row, or, in the
+    /// owning side of a many-to-many, any queued member.
+    /// </summary>
     void RemoveEvictedWithRow(object member);
 }
 
