@@ -127,6 +127,10 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     private EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOwnership> Writer =>
         new(_statements, _ownership);
 
+    /// <summary>Gets how instances enter and leave through Add and Delete; built where it is used, as <see cref="Writer"/> is.</summary>
+    private EntityAdmission<TEntity, TId, TSnapshot, TPersistence, TOwnership> Admission =>
+        new(_entries, _ownership, _loaders);
+
     public override void VerifyAffected(in PendingWrite write, int affected)
     {
         // The identifier is read only for the write that found no row: a checked write that
@@ -439,7 +443,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
             // The targets it holds may be new entities that wait for their own Add (ADR-0013,
             // Decision 6); the flush ownership scan verifies them.
-            Admit(
+            Admission.Admit(
                 entity,
                 EntityOrigin.Added,
                 TenantAssignment.AcceptUnset | TenantAssignment.AcceptPendingTargets,
@@ -474,7 +478,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         switch (_entries.StateAt(index))
         {
             case EntryState.Removed:
-                CancelDelete(index);
+                Admission.CancelDelete(index);
 
                 break;
             case EntryState.Deleting:
@@ -497,7 +501,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         {
             _staged?.ThrowIfReserved(id, "delete");
             ThrowIfAlteredInstance(entity, id);
-            TrackUnseenRemoved(id, entity);
+            Admission.TrackUnseenRemoved(id, entity);
 
             return false;
         }
@@ -512,7 +516,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         // unseen row, or deletes a loaded one, is verified in full.
         _ownership.Ensure(
             entity,
-            TakesBackPendingAdd(index)
+            Admission.TakesBackPendingAdd(index)
                 ? TenantAssignment.AcceptPendingTargets
                 : TenantAssignment.Verify,
             TenantOperations.Delete
@@ -521,7 +525,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         switch (_entries.StateAt(index))
         {
             case EntryState.New:
-                return ForgetOrReturnToUnseenDelete(index);
+                return Admission.ForgetOrReturnToUnseenDelete(index, in _links);
             case EntryState.Loaded:
                 _entries.SetState(index, EntryState.Removed);
 
@@ -1564,107 +1568,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         {
             throw TrackingRefusals<TEntity, TId>.IdentifierAltered(_entries.IdAt(index), current);
         }
-    }
-
-    /// <summary>
-    /// Tracks a delete of an instance the session never loaded. The entry has no snapshot: it
-    /// reaches <see cref="EntryState.Loaded"/> only through <c>MarkLoaded</c>, which captures one, so
-    /// it allocates no snapshot array either.
-    /// </summary>
-    private void TrackUnseenRemoved(TId id, TEntity entity)
-    {
-        // The delete cascade reads the collections of an instance this session did not hydrate: they
-        // are uninitialized, so it loads the children the database holds by the owner's key whatever
-        // the domain's list held, and a bag of another session is replaced by one of this session, so
-        // the cascade never loads through, or mutates, a session that is not this one.
-        //
-        // The caller may know only the identifier, so an unset tenant is accepted and becomes the
-        // session's: the DELETE binds the session's tenant and checks the row it affected, so the
-        // row of another tenant is never deleted (ADR-0013, Decision 6). A target it holds must
-        // already be owned: a delete waits for no Add.
-        Admit(entity, EntityOrigin.Unseen, TenantAssignment.AcceptUnset, TenantOperations.Delete);
-
-        var index = _entries.AddRemoved(id, entity);
-
-        _entries.MarkUnseen(index);
-
-        if (!IsMutable)
-        {
-            // Every instance of a type mapped Mutable(false) is read-only, this one too once an
-            // Add cancels its delete (ADR-0032, Decision 7).
-            _entries.MarkReadOnly(index);
-        }
-    }
-
-    /// <summary>
-    /// Admits an instance the session does not track, before its entry exists, in the one order
-    /// that keeps a refusal harmless (ADR-0013, Decision 4): ownership is checked, which writes
-    /// nothing, so an entity of another tenant is refused before its bags are adopted; the loaders
-    /// are attached, which can refuse the entity too (a list shared with another owner); and only
-    /// then is an unset tenant filled, which refuses nothing. A refused Add or Delete therefore
-    /// tracks nothing and fills nothing.
-    /// </summary>
-    /// <param name="entity">The instance.</param>
-    /// <param name="origin">How the instance reaches the session: added, or deleted unseen.</param>
-    /// <param name="accepted">What the check accepts as not owned yet; it includes an unset tenant on the instance.</param>
-    /// <param name="operation">The operation, for ownership diagnostics.</param>
-    private void Admit(
-        TEntity entity,
-        EntityOrigin origin,
-        TenantAssignment accepted,
-        string operation
-    )
-    {
-        _ownership.Ensure(entity, accepted, operation);
-        TPersistence.AttachLoaders(entity, _loaders, origin);
-        _ownership.Fill(entity);
-    }
-
-    /// <summary>Whether a Delete of the entry only cancels an Add that was never flushed.</summary>
-    private bool TakesBackPendingAdd(int index) =>
-        _entries.StateAt(index) == EntryState.New && !_entries.IsUnseen(index);
-
-    /// <summary>
-    /// Takes back the insert of a new entry. An entry that is new only because a delete of an
-    /// instance the session never saw was cancelled goes back to that delete: its row may exist.
-    /// </summary>
-    /// <returns><see langword="true"/> when the entry was forgotten.</returns>
-    private bool ForgetOrReturnToUnseenDelete(int index)
-    {
-        if (_entries.IsUnseen(index))
-        {
-            // Add wrapped the domain's list as an initialized bag: the delete cascade needs the
-            // uninitialized one again, to load the children the database holds.
-            TPersistence.AttachLoaders(_entries.EntityAt(index), _loaders, EntityOrigin.Unseen);
-            _entries.SetState(index, EntryState.Removed);
-
-            return false;
-        }
-
-        _entries.Forget(index);
-        _links.Clear(index);
-
-        return true;
-    }
-
-    /// <summary>
-    /// Cancels a pending delete: the entry is loaded again, or new when the session never saw the
-    /// instance, so the flush inserts it and a row that still exists fails loudly.
-    /// </summary>
-    private void CancelDelete(int index)
-    {
-        if (!_entries.IsUnseen(index))
-        {
-            _entries.SetState(index, EntryState.Loaded);
-
-            return;
-        }
-
-        // An instance the session never saw was never attached: it becomes an added entity, so its
-        // collections are wrapped as Add wraps them (ADR-0009, Decision 2).
-        // Attached first: a refused collection leaves the delete pending.
-        TPersistence.AttachLoaders(_entries.EntityAt(index), _loaders, EntityOrigin.Added);
-        _entries.MarkNew(index);
     }
 
     private void Mark(int index, EntryState state)
