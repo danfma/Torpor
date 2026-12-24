@@ -423,8 +423,12 @@ same target hold the same instance in a session, and one instance each in a stat
 tenant's owner reads and writes only the join rows of its tenant.
 
 One side owns the join table; the other names it with `.Inverse` and writes nothing. A flush
-compares the owning list with the links it was read with, by the targets' identifiers, and sends
-one statement per link that changed:
+compares the owning list with the links it was read with, by the targets' identifiers, and writes
+the links that changed, one statement per link. On PostgreSQL, many links of one join table, of one
+owner or of several, go as one statement over arrays: from 7 removed, and from 10 added. It needs
+`EnableArrays()` on the data source ([getting started](getting-started.md#the-data-source)) and key
+columns of type `long`, `int`, `short`, `Guid`, `string`, `decimal`, `bool` or `DateOnly` in the
+database, native enums included; otherwise each link keeps its own statement. In both forms:
 
 - an add to a list that was never loaded inserts its link without loading it, so adding a link the
   table already holds fails on the table's unique key; load the list first if it may be there;

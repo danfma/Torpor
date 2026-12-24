@@ -76,7 +76,8 @@ loaded, and send only what changed:
 - the cascades of collections ([mapping](mapping.md#one-to-many-collections));
 - an `INSERT` per link added to an owning
   [many-to-many collection](mapping.md#many-to-many-collections) and a `DELETE` per link removed, or,
-  for a replaced list, one `DELETE` of the owner's links and an `INSERT` per link;
+  for a replaced list, one `DELETE` of the owner's links and an `INSERT` per link (many links of one
+  join table [go as one statement](mapping.md#many-to-many-collections) on PostgreSQL);
 - a `DELETE` and an `INSERT` per value for each changed
   [element collection](mapping.md#element-collections-values-in-a-child-table).
 

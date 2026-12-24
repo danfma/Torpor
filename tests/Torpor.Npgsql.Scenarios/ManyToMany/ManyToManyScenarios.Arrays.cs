@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Npgsql;
+using Torpor.Diagnostics;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Npgsql.Scenarios.Diagnostics;
 using Torpor.Npgsql.Scenarios.ManyToMany.Arrays;
+using Torpor.Npgsql.Scenarios.Observability;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Testing.ManyToMany;
@@ -214,6 +216,54 @@ public abstract partial class ManyToManyScenarios
         await Assert
             .That(await LinksAsync("ja_board_numbers", $"board_id = '{board}'"))
             .IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task TheOneCommandIsOneStatementEventAfterTheVersionGuard(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var board = await SeedBoardAsync();
+
+        await SeedNumberLinksAsync(board, 8);
+
+        var log = new StatementLogCapture();
+
+        await using var source = OpenSource();
+
+        var factory = SessionFactory.Create(
+            NpgsqlProvider.Create(source.DataSource),
+            AddBoards,
+            TenantIsolation.None,
+            new SessionDiagnostics { LoggerFactory = log }
+        );
+
+        await using var session = factory.OpenSession();
+
+        var owner = (await session.Get<JaBoard, Guid>(api, board))!;
+
+        await session.Initialize(api, owner.Numbers);
+
+        var loads = log.Entries.Count;
+
+        owner.Numbers.Clear();
+
+        await session.Flush(api);
+
+        var written = log.Entries.Skip(loads).ToList();
+
+        await Assert.That(written.Count).IsEqualTo(2);
+
+        await Assert
+            .That((string)written[0].Fields["Statement"]!)
+            .StartsWith("UPDATE \"ja_boards\"");
+
+        await Assert.That((string)written[1].Fields["Statement"]!).Contains("USING unnest($1, $2)");
+
+        await Assert.That(written[1].Fields["Rows"]).IsEqualTo(8);
+        await Assert.That(written[1].Fields["Parameters"]).IsEqualTo("$1=?, $2=?");
     }
 
     public enum Mode
@@ -451,13 +501,15 @@ public abstract partial class ManyToManyScenarios
     }
 
     private static SessionFactory CreateArrayFactory(NpgsqlDataSource dataSource) =>
-        SessionFactory.Create(NpgsqlProvider.Create(dataSource), static catalog =>
-        {
-            catalog.Add<JaBoardPersistence, JaBoard, Guid, JaBoardSnapshot>();
-            catalog.Add<JaNumberPersistence, JaNumber, long, JaNumberSnapshot>();
-            catalog.Add<JaTicketPersistence, JaTicket, JaTicketId, JaTicketSnapshot>();
-            catalog.Add<JaWordPersistence, JaWord, string, JaWordSnapshot>();
-        });
+        SessionFactory.Create(NpgsqlProvider.Create(dataSource), AddBoards);
+
+    private static void AddBoards(MappingCatalog catalog)
+    {
+        catalog.Add<JaBoardPersistence, JaBoard, Guid, JaBoardSnapshot>();
+        catalog.Add<JaNumberPersistence, JaNumber, long, JaNumberSnapshot>();
+        catalog.Add<JaTicketPersistence, JaTicket, JaTicketId, JaTicketSnapshot>();
+        catalog.Add<JaWordPersistence, JaWord, string, JaWordSnapshot>();
+    }
 
     private async Task<Guid> SeedBoardAsync()
     {

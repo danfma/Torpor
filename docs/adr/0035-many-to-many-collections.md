@@ -622,9 +622,9 @@ WHERE "course_id" = $1
 - **Batching:** one `DbBatchCommand` per join write inside `WriteExecution`'s existing
   `BatchInTransaction` / `AtomicBatch` / `StatementsInTransaction` / `AutocommitStatement`
   pipeline.
-- **Optional `unnest` write coalescing (deferred to Slice 5, benchmark-gated):**
-  `INSERT INTO <join> (...) SELECT ... FROM unnest($1, $2, ...)` and
-  `DELETE FROM <join> WHERE (...) IN (SELECT ... FROM unnest(...))`.
+- **`unnest` write coalescing (Slice 5, built):** above a number of rows, the inserts, and
+  separately the deletes, of one join table are one command each. The SQL and the rules are under
+  [Slice 5](#implementation-slices).
 - **`FlushProfile` (`src/Torpor/Sessions/Writes/FlushProfile.cs:L22-L27`):**
   - `Several` counts join writes alongside entity writes.
   - `HasCheckedWrite` is `true` for pairwise `JoinDelete` (plus `VersionOnly`, `Update`,
@@ -632,7 +632,8 @@ WHERE "course_id" = $1
     via `BatchInTransaction`. Bulk `JoinDeleteByOwner` is unchecked, but the owner's `DELETE` in
     the same flush is checked, so the implicit transaction still wraps both.
   - `JoinWriteSource.ReturnsVersion` is always `false`, so `WriteExecution.ReadingVersions`
-    (ADR-0016) skips result readers for join writes even in a session with `xmin` entities.
+    (ADR-0016) skips result readers for join writes even in a session with `xmin` entities. The
+    delete of several links (Slice 5) is the one join write whose result is read.
   - Join statements emit ADR-0028 statement observability events via the session connection.
 
 ### ADR-0024 owner version guard, read-only, and immutable owners
@@ -871,7 +872,7 @@ a many-to-many in the constructor of `ManyToManyEdge`.
 
 ## Implementation slices
 
-**Built: Slices 1 to 4.** Slice 5 is not built.
+**Built: Slices 1 to 5.**
 
 Schema validation looks at join tables since Slice 4, and the derived schema model (ADR-0040
 slice 1) describes them for the creation script too.
@@ -1025,6 +1026,50 @@ Where the built code differs from, or completes, the text above:
    - Benchmark `DbBatch` vs `INSERT ... SELECT FROM unnest` / `DELETE ... IN (SELECT ... FROM
      unnest)` on 10 / 100 / 1,000 join rows in `Torpor.Benchmarks`; ship only if measurably
      faster with zero regression on 1–5 rows.
+   - **Built**, with the thresholds below. **As built:**
+
+     ```sql
+     INSERT INTO "j" ("a", "b", "tenant")
+     SELECT "v"."c0", "v"."c1"::type, $3 FROM unnest($1, $2) AS "v"("c0", "c1")
+
+     DELETE FROM "j" AS "j" USING unnest($1, $2) WITH ORDINALITY AS "v"("c0", "c1", "ord")
+     WHERE "j"."a" = "v"."c0" AND "j"."b" = "v"."c1" AND "j"."tenant" = $3
+     RETURNING "v"."ord"
+     ```
+
+     - **Thresholds.** Deletes from 7 links of one join table in a flush, inserts from 10
+       (`JoinArrayThresholds`, internal; no setting). Below them the commands are unchanged. The
+       figures are in [benchmark note 0027](../benchmarks/0027-join-flush-unnest.md). The delete
+       threshold is not the 5 that measurement by hand suggested: through the flush, one statement
+       was slower at 5 rows, and with a composite key at 6.
+     - **Delete.** The `IN` form above was not built: it cannot say which link is missing. The
+       positions returned name the owner of the first missing link in write order, as a command per
+       link does. A position returned twice is the error a row count above 1 was. A flush with such
+       a delete runs in a transaction, also when it is its only write, so no part of it is committed.
+       When links are missing from more than one join table, the owner named is one of the table
+       whose command ran first.
+     - **Order.** The command takes the place of its first link among the writes of its kind.
+     - **Which tables.** Every pair column must be described, with a provider type on an allow list
+       (`long`, `int`, `short`, `Guid`, `string`, `decimal`, `bool`, `DateOnly`); a native enum is
+       sent as `text[]` and cast. `DateTime`, whose array type depends on the values, `byte`, whose
+       array is `bytea`, and any other type keep a command per link, decided when the statements are
+       built.
+     - **A data source without arrays** keeps a command per link. Torpor asks before the first
+       group is sent, with `SELECT 1` holding an empty array parameter and an output parameter,
+       which Npgsql refuses while it prepares the parameters; a second such command with a type no
+       driver writes checks that the driver still looks at the parameters in that order. Nothing
+       reaches the database. The answer is kept per data source, or per connection when the
+       application supplied it. No public member was added.
+     - **Dialect.** `PostgreSqlDialect` implements the internal `IJoinArrayDialect`; no public AST
+       node was added.
+     - **Buffers.** The key arrays and the delete's tally are rented. The command and the positions
+       of its links (4 bytes a link) are allocated per flush, against hundreds of bytes a link that
+       a command per link allocates.
+     - **Limits.** One array parameter per column, so PostgreSQL's limit on parameters does not grow
+       with the links. A flush of 100,000 links inserts them in
+       one statement in about 0.21 s and deletes them in about 0.15 s (1.19 s and 2.89 s with a
+       command per link).
+     - `JoinDeleteByOwner` is unchanged.
 
 ## Consequences and not built
 
