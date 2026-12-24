@@ -19,10 +19,10 @@ The cache is left as it is. Nothing under `src/` changed.
 - **The end-to-end timing is too noisy to see a 2% effect.** The control, two builds of the same code,
   differed by more than 2% in 62 of the 120 round pairs (-20.3 to +26.9%). Some whole runs were about
   a quarter slower than the others. So (a) alone would not rule out a small cost.
-- **The isolated figure does bound it.** Resolving a header adds 60 to 811 ns. Of a one-row query here
-  that is 0.07 to 0.66% with preparation off and 0.08 to 1.18% with it on, the most for the entity of
-  25 columns. This comparison is not part of the rule; it is why the noise does not leave the
-  question open.
+- **The isolated figure does bound it.** Resolving a header adds 60 to 811 ns. As a share of the cached
+  side's P50 for a one-row query, that is 0.07 to 0.66% with preparation off and 0.08 to 1.18% with it
+  on, the most for the entity of 25 columns. This comparison is not part of the rule; it is why the
+  noise does not leave the question open.
 
 ## The rule, fixed before the end-to-end rounds
 
@@ -89,6 +89,11 @@ The harness is `benchmarks/Torpor.Benchmarks/Queries/ColumnMaps`. Nothing under 
 | wide | 25 | 258 ns | 1069 ns | +811 ns | 0 B | 384 B |
 | projection | 5 | 91 ns | 157 ns | +66 ns | 0 B | 176 B |
 
+After review the harness was refactored and this benchmark run again: the same bytes, and every P50
+within 4 ns of the table. Each of the 45 end-to-end cases was also run once: all passed the state
+check, and the bytes per operation were within 3.1% of the median of the rounds. Time was not measured
+again end to end, since the measured operation did not change.
+
 <!-- tables -->
 
 ## Results after 8 of 8 rounds
@@ -123,15 +128,21 @@ The harness is `benchmarks/Torpor.Benchmarks/Queries/ColumnMaps`. Nothing under 
 | wide | 1 | 68.6 µs | 64.2 µs | -6.31% | -17.4 to +7.0% | +5.50% | -17.5 to +25.5% | 8,964 | 9,340 | +377 (+4.2%) | not distinguishable |
 | projection | 1 | 63.7 µs | 64.9 µs | +1.91% | -17.9 to +10.7% | +2.86% | -4.4 to +14.6% | 5,076 | 5,183 | +107 (+2.1%) | not distinguishable |
 
-In the mix, 49.7% of side B's measured operations had a cached text; sides A and control had every one cached. Every run passed the state check.
+In the mix, 49.7% of side B's measured operations had a cached text; sides A and control had every one cached. Every run passed the state check, which the run script made then
+and the harness makes now.
 
 <!-- end tables -->
+
+One figure does not match the isolated one. The one-row projection with preparation off allocates 278 B
+more on a full cache, not 176 B (with 100 rows it is 176 B). Its bytes move between runs of one build
+(side A 5,034 to 5,225 B, side B 5,216 to 5,432 B); the cause was not looked for. It is the 5.5% of (b).
 
 ## What this does not measure
 
 - Many sessions at once. A miss on a full cache takes no lock and writes nothing shared, but no
   concurrent run was made.
 - A network between the client and PostgreSQL, which would make the share smaller.
+- A projection of more than 5 members.
 - Entities of more than 25 columns. The resolver compares each column with each result name, so a
   miss grows faster than the number of columns.
 - .NET 11, x64 and Native AOT.
@@ -139,7 +150,8 @@ In the mix, 49.7% of side B's measured operations had a cached text; sides A and
 ## Run it again
 
 ```bash
-# PostgreSQL in TORPOR_BENCH_PG
+# PostgreSQL in TORPOR_BENCH_PG. Side A of the mix is a build with
+# ColumnMapCache.MaxEntries = 1024 (src/Torpor/Sql/ColumnMapCache.cs), not committed.
 dotnet run --project benchmarks/Torpor.Benchmarks -c Release -- --filter '*ColumnMapCacheBenchmarks*' --launchCount 3
 dotnet <Torpor.Benchmarks.dll> column-map-cache setup
 dotnet <Torpor.Benchmarks.dll> column-map-cache <narrow|wide|projection> <rows> <hit|full|mix> <off|on>

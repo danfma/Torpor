@@ -307,7 +307,8 @@ A generic `T` is refused rather than spliced: code that takes a `T value` expect
   one call site with six filters can fill it. After that, a new text of that shape resolves its header
   on every execution. Results stay right. Slice 2 measured the cost
   ([benchmark 0026](../benchmarks/0026-full-column-map-cache.md)): 60 to 811 ns and 144 to 384 B for
-  each execution of a text that is not cached, with entities and projections of 5 and 25 columns. It
+  each execution of a text that is not cached, with entities of 5 and 25 columns and a projection of
+  5. It
   did not show end to end, so the cache does not change. Scalars and `ExecuteUpdate` do not use the
   cache.
 - **Npgsql's automatic preparation**, when enabled, is keyed by text and evicts the least recently
@@ -434,7 +435,8 @@ source at `5835c426`, with Npgsql 11.0.0, SDK 11.0.101, `net10.0`, on osx-arm64.
 | Native AOT publish and run; allocation | As Decision 8. Run before `default` and `Or()` threw; the reviewed version ran under JIT only |
 
 **Not verified:** enums and native enums in a fragment (same path, not run); a stateless
-session; a named placeholder style; `net11.0`; the cost of a full column map cache; whether `auto` ever picks the generic plan for
+session; a named placeholder style; `net11.0`; the cost of a full column map cache (measured since,
+[slice 2](#as-built-slice-2)); whether `auto` ever picks the generic plan for
 this pattern on other data; CA1857 under other analysis levels; the "before" example, which was not
 run; NHibernate behaviour, read in its source and not executed.
 
@@ -482,11 +484,13 @@ Measured, and nothing under `src/` changed ([benchmark
 0026](../benchmarks/0026-full-column-map-cache.md), which also has the method and its limits).
 
 - **The rule** was fixed before the end-to-end rounds. The cost shows if a query of one row is, on a
-  full cache, slower by 2% or more, or allocates 10% or more extra bytes. The coordinator of the
-  task chose both numbers; this ADR did not set them.
+  full cache, slower by 2% or more with the verdict "slower" (a difference larger than that of two
+  builds of the same code, and the same sign in every round), or allocates 10% or more extra bytes.
+  It reads the default configuration, with automatic preparation off. The coordinator of the task
+  chose both numbers; this ADR did not set them.
 - **It did not show.** No one-row case was distinguishably slower, and the most extra allocation was
   5.5%. The end-to-end timing was too noisy to resolve 2% by itself; the isolated cost of resolving a
-  header is at most 1.18% of the fastest one-row query measured with that shape.
+  header is at most 1.26% of the shortest one-row P50 measured with that shape.
 - **No bound that evicts, and no reuse of a resolved header.** Both stay possible; neither is
   decided. A shape of many more columns than 25 was not measured.
 
