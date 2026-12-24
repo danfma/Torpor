@@ -28,6 +28,7 @@ namespace Torpor.Conversion;
 /// </remarks>
 internal sealed class ValueConversionsBuilder
 {
+    private readonly List<ValueConversion> _sqlText = [];
     private List<ValueConversion>?[] _claims = [];
 
     /// <summary>Registers a struct value object and its nullable.</summary>
@@ -141,6 +142,16 @@ internal sealed class ValueConversionsBuilder
         where TEntity : class => Claim(new EntityConversion<TEntity>());
 
     /// <summary>
+    /// Marks a type that holds SQL text, so binding it as a value throws (ADR-0042, Decision 4). No
+    /// registration replaces the rejection.
+    /// </summary>
+    /// <typeparam name="T">The type.</typeparam>
+    /// <param name="typeName">How the message names <typeparamref name="T"/>.</param>
+    /// <param name="remedy">What to write instead.</param>
+    public void RejectSqlText<T>(string typeName, string remedy) =>
+        _sqlText.Add(new SqlTextConversion<T>(typeName, remedy));
+
+    /// <summary>
     /// Builds the registry: the core's nullable set and the rejections of SQL text, plus one entry per
     /// claimed slot, ambiguous when the slot has two or more claims. The registry shares nothing mutable with the builder.
     /// </summary>
@@ -170,7 +181,7 @@ internal sealed class ValueConversionsBuilder
         }
 
         // Last, so that no registration turns SQL text into a value.
-        foreach (var rejection in SqlTextConversions.All)
+        foreach (var rejection in _sqlText)
         {
             entries[rejection.Slot] = rejection;
         }
@@ -229,7 +240,7 @@ internal sealed class ValueConversionsBuilder
     {
         var length = Math.Max(_claims.Length, CoreLength());
 
-        foreach (var entry in collections.Concat(SqlTextConversions.All))
+        foreach (var entry in collections.Concat(_sqlText))
         {
             length = Math.Max(length, entry.Slot + 1);
         }

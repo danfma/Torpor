@@ -37,7 +37,7 @@ internal static class FragmentConditions
             parts.Add(")");
         }
 
-        return new SqlFragmentContent([.. parts], true);
+        return new SqlFragmentContent([.. parts], isGrouped: true);
     }
 
     public static SqlFragmentContent Where(ReadOnlySpan<SqlFragment> conditions)
@@ -53,7 +53,7 @@ internal static class FragmentConditions
 
         Join(parts, present, " AND ");
 
-        return new SqlFragmentContent([.. parts], false);
+        return new SqlFragmentContent([.. parts], isGrouped: false);
     }
 
     /// <summary>The conditions that are not empty; every one is read, so a <c>default</c> throws.</summary>

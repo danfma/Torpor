@@ -95,7 +95,7 @@ public ref struct SqlFragmentHandler
             Add("\n");
         }
 
-        var content = new SqlFragmentContent(_parts.AsSpan(0, _count).ToArray(), false);
+        var content = new SqlFragmentContent(_parts.AsSpan(0, _count).ToArray(), isGrouped: false);
 
         this = default;
 
@@ -112,6 +112,14 @@ public ref struct SqlFragmentHandler
             _parts = parts;
         }
 
+        _hasComment |= _count > 0 && FormsComment(parts[_count - 1], part);
         parts[_count++] = part;
     }
+
+    /// <summary>Whether two texts written one after the other form a <c>--</c> that neither holds.</summary>
+    private static bool FormsComment(object previous, object next) =>
+        previous is string before
+        && next is string after
+        && before.EndsWith('-')
+        && after.StartsWith('-');
 }

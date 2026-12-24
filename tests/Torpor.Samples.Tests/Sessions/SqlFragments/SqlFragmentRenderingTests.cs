@@ -151,6 +151,22 @@ public sealed class SqlFragmentRenderingTests
     }
 
     [Test]
+    public async Task ACommentFormedByTwoTextsEndsWithALineBreak()
+    {
+        await Assert.That(Rendered(SqlFragment.Of($"a -" + $"- why"))).IsEqualTo("a -- why\n");
+
+        await Assert
+            .That(Rendered(SqlFragment.Of($"a -{SqlFragment.Empty}- why")))
+            .IsEqualTo("a -- why\n");
+
+        await Assert
+            .That(Rendered(SqlFragment.Of($"a -{SqlFragment.Of($"-1")}")))
+            .IsEqualTo("a --1\n");
+
+        await Assert.That(Rendered(SqlFragment.Of($"a -{None}b"))).IsEqualTo("a -b");
+    }
+
+    [Test]
     public async Task ATextInterpolatedInsideAHoleStaysOneParameter()
     {
         var term = "x";

@@ -461,7 +461,10 @@ the decisions did not say, and what was measured or run since:
 - **Decision 7's run-time failure was run before the refusal existed:** a `[Sql]` method with
   `SqlFragment[]` or `List<SqlFragment>` built with no diagnostic and threw from `CreateSQLQuery`.
 - **`SqlFragment?[]` and `List<SqlFragment?>`** are in neither table: they get no entry and no
-  TORP0088, so the driver refuses them at execution, as for an interface of fragments.
+  TORP0088, so the driver refuses them at execution, as for an interface of fragments. The same
+  holds for a `SqlFragment[]` held in an `object`: the `object` test looks for a fragment only.
+- **A `--` formed by two texts** of a fragment (`a -` then `- why`, around an empty or a nested
+  part) also ends it with a line break. A `-` before a *direct* splice stays the case of Decision 5.
 - **Allocation**, building the query over a scripted driver and a binder that binds nothing
   (`SqlFragmentAllocationTests`, the same on .NET 10 and 11): 320 bytes for three holes and 272 for
   none, both the same on the base of the branch; 1,352 for the three holes as three fragments and

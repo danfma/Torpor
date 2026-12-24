@@ -641,7 +641,9 @@ are text; everything else is a parameter.
 Choose an order or a column name with a `switch` between fragments, or a `MappedName` hole. There is
 no way to make a fragment from a `string`, and an identifier never comes from data. A fragment is not
 a value: a hole that would bind one as a parameter, such as `{fragments}` over a `SqlFragment[]`,
-throws `InvalidOperationException` (combine them with `And` or `Or`). A `[Sql]` method does not take
+throws `InvalidOperationException` (combine them with `And` or `Or`). Other shapes, such as an
+`IEnumerable<SqlFragment>`, a `SqlFragment?[]` or a fragment array held in an `object`, are refused
+only by the driver, when the query runs. A `[Sql]` method does not take
 a fragment (TORP0088).
 
 Rules to follow, because Torpor does not parse SQL:

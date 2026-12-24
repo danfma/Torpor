@@ -20,7 +20,7 @@ public sealed class SqlFragmentBindingTests
         Guid.Parse("6f9619ff-8b86-d011-b42d-00c04fc964ff")
     );
 
-    public static IEnumerable<string> Kinds() => Cases.Keys;
+    private delegate ISQLQuery Hole(ISession session);
 
     private static Dictionary<string, (Hole Direct, Hole Spliced)> Cases { get; } =
         new()
@@ -108,9 +108,33 @@ public sealed class SqlFragmentBindingTests
                 s => s.CreateSQLQuery($"{new List<Mood> { Mood.Sad }}"),
                 s => s.CreateSQLQuery($"{SqlFragment.Of($"{new List<Mood> { Mood.Sad }}")}")
             ),
+            ["list of nullable struct value objects"] = (
+                s => s.CreateSQLQuery($"{new List<OrderId?> { Id, null }}"),
+                s => s.CreateSQLQuery($"{SqlFragment.Of($"{new List<OrderId?> { Id, null }}")}")
+            ),
+            ["array of nullable text enums"] = (
+                s => s.CreateSQLQuery($"{new OrderStatus?[] { OrderStatus.Placed, null }}"),
+                s =>
+                    s.CreateSQLQuery(
+                        $"{SqlFragment.Of($"{new OrderStatus?[] { OrderStatus.Placed, null }}")}"
+                    )
+            ),
+            ["list of nullable text enums"] = (
+                s => s.CreateSQLQuery($"{new List<OrderStatus?> { OrderStatus.Placed, null }}"),
+                s =>
+                    s.CreateSQLQuery(
+                        $"{SqlFragment.Of($"{new List<OrderStatus?> { OrderStatus.Placed, null }}")}"
+                    )
+            ),
+            ["array of nullable native enums"] = (
+                s => s.CreateSQLQuery($"{new Mood?[] { Mood.Sad, null }}"),
+                s => s.CreateSQLQuery($"{SqlFragment.Of($"{new Mood?[] { Mood.Sad, null }}")}")
+            ),
+            ["list of nullable native enums"] = (
+                s => s.CreateSQLQuery($"{new List<Mood?> { Mood.Sad, null }}"),
+                s => s.CreateSQLQuery($"{SqlFragment.Of($"{new List<Mood?> { Mood.Sad, null }}")}")
+            ),
         };
-
-    private delegate ISQLQuery Hole(ISession session);
 
     [Test]
     [MethodDataSource(nameof(Kinds))]
@@ -122,6 +146,8 @@ public sealed class SqlFragmentBindingTests
 
         await Assert.That(await OutcomeOf(spliced)).IsEqualTo(expected);
     }
+
+    public static IEnumerable<string> Kinds() => Cases.Keys;
 
     private static async Task<string> OutcomeOf(Hole query)
     {

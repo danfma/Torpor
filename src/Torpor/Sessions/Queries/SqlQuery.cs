@@ -87,7 +87,16 @@ internal sealed class SqlQuery : ISQLQuery
     public bool IsPreparedBy(IQueryOrigin origin) => ReferenceEquals(_origin, origin);
 
     /// <summary>Binds the next parameter through the factory's value conversions.</summary>
-    public void Bind<T>(T value) => _conversions.Bind(_parameters, value);
+    public void Bind<T>(T value)
+    {
+        // A constant per instantiation: the one hole type that would hide a fragment from its entry.
+        if (typeof(T) == typeof(object) && value is SqlFragment)
+        {
+            _conversions.EnsureScalar<SqlFragment>();
+        }
+
+        _conversions.Bind(_parameters, value);
+    }
 
     /// <summary>Binds the next parameter, a nullable value, through the factory's value conversions.</summary>
     public void BindNullable<T>(T? value)

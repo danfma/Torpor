@@ -508,7 +508,8 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Builds a native SQL query or command from an interpolated string (ADR-0006, Decision 3;
-    /// ADR-0033, Decision 5): the literal text is SQL, every hole is a typed parameter, and entity
+    /// ADR-0033, Decision 5): the literal text is SQL, every hole is a typed parameter except a
+    /// <see cref="Sql.MappedName"/> and a <see cref="SqlFragment"/>, which are text, and entity
     /// results hydrate untracked without flushing.
     /// </summary>
     /// <param name="sql">The interpolated SQL; the compiler builds the handler.</param>

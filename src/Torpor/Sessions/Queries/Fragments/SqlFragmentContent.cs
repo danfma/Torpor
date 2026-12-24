@@ -1,3 +1,5 @@
+using System;
+
 namespace Torpor.Sessions.Queries.Fragments;
 
 /// <summary>
@@ -10,9 +12,9 @@ namespace Torpor.Sessions.Queries.Fragments;
 internal sealed class SqlFragmentContent(object[] parts, bool isGrouped)
 {
     /// <summary>Gets the content of <see cref="SqlFragment.Empty"/>.</summary>
-    public static SqlFragmentContent Empty { get; } = new([], false);
+    public static SqlFragmentContent Empty { get; } = new([], isGrouped: false);
 
-    public object[] Parts => parts;
+    public ReadOnlySpan<object> Parts => parts;
 
     public bool IsGrouped => isGrouped;
 

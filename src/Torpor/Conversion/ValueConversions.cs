@@ -3,7 +3,6 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -40,8 +39,7 @@ namespace Torpor.Conversion;
 /// </para>
 /// <para>
 /// <b>Rejected types.</b> A mapped entity, a component, a type that two registrations claim, and a
-/// <see cref="SqlFragment"/> with its nullable, array and list, which are SQL text (ADR-0042,
-/// Decision 4), cannot be read or bound: every use throws <see cref="InvalidOperationException"/>. Callers check first with
+/// type registered as SQL text (ADR-0042, Decision 4), cannot be read or bound: every use throws <see cref="InvalidOperationException"/>. Callers check first with
 /// <see cref="EnsureReadable{T}"/>, so the error comes before any I/O.
 /// </para>
 /// </remarks>
@@ -225,12 +223,6 @@ public sealed class ValueConversions
     /// </exception>
     internal void Bind<T>(ParameterSink sink, T value)
     {
-        // A constant per instantiation: the only hole type that could hide a fragment from its entry.
-        if (typeof(T) == typeof(object) && value is SqlFragment)
-        {
-            SqlTextConversions.Single.EnsureUsable(null);
-        }
-
         var entry = EntryOf<T>();
 
         if (entry is not null)
