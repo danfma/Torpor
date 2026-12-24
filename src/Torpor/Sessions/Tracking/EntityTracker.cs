@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
@@ -1059,14 +1058,29 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 : default;
         }
 
-        if (!MayNeed(kind))
+        if (
+            !PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.MayNeed(
+                kind,
+                _entries,
+                _guards
+            )
+        )
         {
             return default;
         }
 
         for (var index = start; index < _entries.Count; index++)
         {
-            if (NeedsWrite(kind, index, out var write))
+            if (
+                PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.NeedsWrite(
+                    this,
+                    _entries,
+                    _guards,
+                    kind,
+                    index,
+                    out var write
+                )
+            )
             {
                 if (kind != WriteKind.Insert)
                 {
@@ -1086,7 +1100,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     {
         if (kind == WriteKind.Update)
         {
-            return FindUpdate(start, out _);
+            return PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.FindUpdate(
+                this,
+                _entries,
+                start,
+                out _
+            );
         }
 
         if (kind is WriteKind.ElementDelete or WriteKind.ElementInsert)
@@ -1094,14 +1113,29 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             return _loaders.ElementWrites is { } elements && elements.HasWrite(kind, start);
         }
 
-        if (!MayNeed(kind))
+        if (
+            !PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.MayNeed(
+                kind,
+                _entries,
+                _guards
+            )
+        )
         {
             return false;
         }
 
         for (var index = start; index < _entries.Count; index++)
         {
-            if (NeedsWrite(kind, index, out _))
+            if (
+                PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.NeedsWrite(
+                    this,
+                    _entries,
+                    _guards,
+                    kind,
+                    index,
+                    out _
+                )
+            )
             {
                 return true;
             }
@@ -1393,28 +1427,20 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     }
 
     /// <summary>
-    /// Whether a step of the flush cursor can find a write here: the insert and delete steps skip a
-    /// tracker with no new or removed entry, which the entry table counts on every state change, so
-    /// a clean flush scans the entries once, for the updates (benchmark note 0013).
-    /// </summary>
-    private bool MayNeed(WriteKind kind) =>
-        kind switch
-        {
-            WriteKind.Insert => _entries.NewCount > 0,
-            WriteKind.Delete => _entries.RemovedCount > 0,
-            WriteKind.VersionOnly => _guards.AnyDue,
-            WriteKind.Update => true,
-            _ => false,
-        };
-
-    /// <summary>
     /// Finds the next dirty loaded entry without dispatching on write kind or calling
     /// <c>IsReadOnly</c> per entry in the writable-only case, since a clean flush scans only
     /// updates.
     /// </summary>
     private PendingWrite NextUpdate(int start)
     {
-        if (!FindUpdate(start, out var write))
+        if (
+            !PendingWriteSearch<TEntity, TId, TSnapshot, TPersistence>.FindUpdate(
+                this,
+                _entries,
+                start,
+                out var write
+            )
+        )
         {
             return default;
         }
@@ -1423,121 +1449,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         Mark(write.Index, EntryState.Updating);
 
         return write;
-    }
-
-    /// <summary>
-    /// Finds the next dirty loaded entry without dispatching on write kind or calling
-    /// <c>IsReadOnly</c> per entry in the writable-only case. The two-loop split is intentional
-    /// to avoid a per-entry <c>IsReadOnly</c> check while <c>ReadOnlyCount == 0</c>, checking
-    /// <c>ReadOnlyCount != 0</c> after <c>Changes</c> to switch to the checked loop if user code
-    /// calls <c>SetReadOnly</c> re-entrantly (ADR-0032).
-    /// </summary>
-    private bool FindUpdate(int start, out PendingWrite write)
-    {
-        var count = _entries.Count;
-
-        if (_entries.ReadOnlyCount == 0)
-        {
-            for (var index = start; index < count; index++)
-            {
-                if (_entries.StateAt(index) != EntryState.Loaded)
-                {
-                    continue;
-                }
-
-                var changes = TPersistence.Changes(
-                    _entries.EntityAt(index),
-                    in _entries.SnapshotAt(index)
-                );
-
-                // A mapped getter may call SetReadOnly re-entrantly (ADR-0032): re-check this
-                // entry and continue subsequent entries on the read-only-checked loop.
-                if (_entries.ReadOnlyCount != 0)
-                {
-                    if (!_entries.IsReadOnly(index) && !changes.IsEmpty)
-                    {
-                        write = new PendingWrite(this, index, WriteKind.Update, changes);
-
-                        return true;
-                    }
-
-                    start = index + 1;
-
-                    break;
-                }
-
-                if (!changes.IsEmpty)
-                {
-                    write = new PendingWrite(this, index, WriteKind.Update, changes);
-
-                    return true;
-                }
-            }
-
-            if (_entries.ReadOnlyCount == 0)
-            {
-                write = default;
-
-                return false;
-            }
-        }
-
-        for (var index = start; index < count; index++)
-        {
-            if (_entries.StateAt(index) != EntryState.Loaded || _entries.IsReadOnly(index))
-            {
-                continue;
-            }
-
-            var changes = TPersistence.Changes(
-                _entries.EntityAt(index),
-                in _entries.SnapshotAt(index)
-            );
-
-            // A mapped getter may call SetReadOnly on this entry re-entrantly (ADR-0032).
-            if (!_entries.IsReadOnly(index) && !changes.IsEmpty)
-            {
-                write = new PendingWrite(this, index, WriteKind.Update, changes);
-
-                return true;
-            }
-        }
-
-        write = default;
-
-        return false;
-    }
-
-    /// <summary>
-    /// Decides whether an entry needs a write of a non-update kind, without marking it: the one
-    /// decision behind both <see cref="NextWrite"/> and the lookahead of <see cref="HasWrite"/>, so
-    /// they cannot diverge. Updates use <see cref="FindUpdate"/> directly.
-    /// </summary>
-    private bool NeedsWrite(WriteKind kind, int index, out PendingWrite write)
-    {
-        Debug.Assert(kind != WriteKind.Update);
-
-        var state = _entries.StateAt(index);
-
-        switch (kind)
-        {
-            case WriteKind.Insert when state == EntryState.New:
-                write = new PendingWrite(this, index, WriteKind.Insert, default);
-
-                return true;
-            case WriteKind.Delete when state == EntryState.Removed:
-                write = new PendingWrite(this, index, WriteKind.Delete, default);
-
-                return true;
-            case WriteKind.VersionOnly when _guards.NeedsGuard(index, state):
-                write = new PendingWrite(this, index, WriteKind.VersionOnly, default);
-
-                return true;
-            default:
-                write = default;
-
-                return false;
-        }
     }
 
     /// <summary>
