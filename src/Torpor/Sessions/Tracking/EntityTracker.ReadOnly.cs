@@ -102,7 +102,10 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             || _loaders.ElementWrites?.IsWriting(index) == true
         )
         {
-            throw BeingWritten(_entries.IdAt(index), "change the read-only mode of");
+            throw TrackingRefusals<TEntity, TId>.BeingWritten(
+                _entries.IdAt(index),
+                "change the read-only mode of"
+            );
         }
 
         if (!readOnly && !IsMutable)

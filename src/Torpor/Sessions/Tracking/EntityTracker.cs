@@ -428,7 +428,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
             if (_entries.TryFindIndex(id, out _))
             {
-                throw AlreadyTracked(id);
+                throw TrackingRefusals<TEntity, TId>.AlreadyTracked(id);
             }
         }
     }
@@ -506,7 +506,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         // ownership, set or not, is not what is wrong with this call.
         if (!ReferenceEquals(_entries.EntityAt(index), entity))
         {
-            throw IsRemoved(_entries.StateAt(index)) ? MarkedForDeletion(id) : AlreadyTracked(id);
+            throw IsRemoved(_entries.StateAt(index))
+                ? TrackingRefusals<TEntity, TId>.MarkedForDeletion(id)
+                : TrackingRefusals<TEntity, TId>.AlreadyTracked(id);
         }
 
         // The tracked instance was admitted before, so nothing is filled again and a tenant that
@@ -520,7 +522,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
                 break;
             case EntryState.Deleting:
-                throw BeingWritten(id, "add");
+                throw TrackingRefusals<TEntity, TId>.BeingWritten(id, "add");
         }
     }
 
@@ -546,7 +548,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (!ReferenceEquals(_entries.EntityAt(index), entity))
         {
-            throw AlreadyTracked(id);
+            throw TrackingRefusals<TEntity, TId>.AlreadyTracked(id);
         }
 
         // A Delete that only takes back a pending Add writes nothing, so a target that still waits
@@ -571,7 +573,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             case EntryState.Removed:
                 return false;
             default:
-                throw BeingWritten(id, "delete");
+                throw TrackingRefusals<TEntity, TId>.BeingWritten(id, "delete");
         }
     }
 
@@ -763,14 +765,16 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 && edge.Owns(_entries.EntityAt(index))
             )
             {
-                throw UnownedChild(index, edge);
+                throw Unowned(index, edge);
             }
         }
     }
 
-    private InvalidOperationException UnownedChild(int index, OwnerKeyEdge edge) =>
-        new(
-            $"'{_entries.EntityAt(index).GetType().Name}' with identifier '{_entries.IdAt(index)}' is a child of the collection {edge.Owner}.{edge.Collection}, which owns its key {edge.Columns}, but it is in no {edge.Owner}'s collection: add it to its owner's collection."
+    private InvalidOperationException Unowned(int index, OwnerKeyEdge edge) =>
+        TrackingRefusals<TEntity, TId>.UnownedChild(
+            _entries.EntityAt(index),
+            _entries.IdAt(index),
+            edge
         );
 
     private bool TryFindTracked(TEntity entity, out int index) =>
@@ -1260,7 +1264,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     {
         if (!_links.TryBind(index, sink))
         {
-            throw UnownedChild(index, edge);
+            throw Unowned(index, edge);
         }
     }
 
@@ -1656,7 +1660,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (!EqualityComparer<TId>.Default.Equals(tracked, current))
         {
-            throw IdentifierAltered(tracked, current);
+            throw TrackingRefusals<TEntity, TId>.IdentifierAltered(tracked, current);
         }
     }
 
@@ -1670,7 +1674,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     {
         if (_entries.TryFindInstance(entity, out var index))
         {
-            throw IdentifierAltered(_entries.IdAt(index), current);
+            throw TrackingRefusals<TEntity, TId>.IdentifierAltered(_entries.IdAt(index), current);
         }
     }
 
@@ -1825,7 +1829,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (_entries.TryFindIndex(id, out _))
         {
-            throw AlreadyTracked(id);
+            throw TrackingRefusals<TEntity, TId>.AlreadyTracked(id);
         }
 
         if (AddsReadOnly(tracking))
@@ -1860,32 +1864,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     private static bool IsRemoved(EntryState state) =>
         state is EntryState.Removed or EntryState.Deleting;
-
-    private static InvalidOperationException BeingWritten(TId id, string action) =>
-        new(
-            $"The '{typeof(TEntity).FullName}' with identifier '{id}' is being written by a flush; {action} it after the flush returns."
-        );
-
-    private static InvalidOperationException IdentifierAltered(TId tracked, TId current) =>
-        new(
-            $"The identifier of an instance of '{typeof(TEntity).FullName}' was altered from '{tracked}' to '{current}'."
-        );
-
-    private static InvalidOperationException MarkedForDeletion(TId id) =>
-        new(
-            $"An instance of '{typeof(TEntity).FullName}' with identifier '{id}' is marked for deletion; flush before adding another instance with this identifier."
-        );
-
-    private static WrongClassException WrongClass(
-        Type expectedType,
-        TId id,
-        object? discriminatorValue
-    ) => new(typeof(TEntity), expectedType, id, discriminatorValue);
-
-    private static InvalidOperationException AlreadyTracked(TId id) =>
-        new(
-            $"Another instance of '{typeof(TEntity).FullName}' with identifier '{id}' is already tracked by this session."
-        );
 
     private static EntryState StateWhileWriting(WriteKind kind) =>
         kind switch
