@@ -14,9 +14,6 @@ namespace Torpor.Npgsql.Scenarios.RowSecurity;
 /// </summary>
 internal sealed class RowSecurityFixture(ScenarioDatabase database)
 {
-    /// <summary>Granting on one table from two tests at once fails with "tuple concurrently updated".</summary>
-    public const string Grants = "row-security-grants";
-
     public static SessionFactory Factory(NpgsqlDataSource dataSource) =>
         SessionFactory.Create(NpgsqlProvider.Create(dataSource), static catalog =>
             catalog.Add<LedgerEntryPersistence, LedgerEntry, Guid, LedgerEntrySnapshot>()

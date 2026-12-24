@@ -23,7 +23,6 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
     private readonly RowSecurityFixture _fixture = new(database);
 
     [Test]
-    [NotInParallel(RowSecurityFixture.Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task TheApplicationRefusesUnsavedWritesBeforeCommittingItsTransaction(
@@ -79,7 +78,6 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(RowSecurityFixture.Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task TheApplicationCommitsTorporsWritesAndItsOwnOutboxRowTogether(SessionApi api)
@@ -134,7 +132,6 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(RowSecurityFixture.Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task TheApplicationRollsBackEverythingAndTheSessionDisposesCleanly(SessionApi api)
@@ -171,7 +168,6 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(RowSecurityFixture.Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task AFailedFlushDiscardsTheSessionAndACommitAfterItCommitsNothing(SessionApi api)
@@ -226,7 +222,6 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(RowSecurityFixture.Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task ARollbackAfterAFailedFlushIsClean(SessionApi api)
@@ -254,7 +249,6 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(RowSecurityFixture.Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task WhenTorporDisposesFirstTheApplicationsConnectionAndTransactionStillWork(
@@ -298,7 +292,6 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(RowSecurityFixture.Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task WhenTheApplicationEndsFirstTheSessionsNextStatementFailsAndWritesNothing(
