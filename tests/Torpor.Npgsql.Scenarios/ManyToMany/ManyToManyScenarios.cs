@@ -116,6 +116,25 @@ public abstract partial class ManyToManyScenarios(ScenarioDatabase database)
             isbn integer NOT NULL,
             PRIMARY KEY (branch, shelf, isbn)
         );
+        CREATE TABLE IF NOT EXISTS ja_boards (id uuid PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS ja_numbers (id bigint PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS ja_tickets (id uuid PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS ja_words (id text PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS ja_board_numbers (
+            board_id uuid NOT NULL,
+            number_id bigint NOT NULL,
+            PRIMARY KEY (board_id, number_id)
+        );
+        CREATE TABLE IF NOT EXISTS ja_board_tickets (
+            board_id uuid NOT NULL,
+            ticket_id uuid NOT NULL,
+            PRIMARY KEY (board_id, ticket_id)
+        );
+        CREATE TABLE IF NOT EXISTS ja_board_words (
+            board_id uuid NOT NULL,
+            word_id text NOT NULL,
+            PRIMARY KEY (board_id, word_id)
+        );
         """;
 
     [Test]
