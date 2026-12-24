@@ -7,9 +7,10 @@ namespace Torpor.Sql;
 
 /// <summary>
 /// The column maps of one result shape (an entity's or a projection's), cached by command text
-/// (ADR-0006, Decision 8). Holes are always parameters, so a call site produces the same text on
-/// every execution, and the entries grow with call sites, not with values. Thread-safe, because
-/// every session of the factory shares it.
+/// (ADR-0006, Decision 8). Holes are always parameters, so the entries grow with the distinct texts,
+/// not with values: one text per call site, or one per combination of parts when the query is
+/// composed from <c>SqlFragment</c> (ADR-0042, Decision 6). Thread-safe, because every session of the
+/// factory shares it.
 /// </summary>
 /// <remarks>
 /// <para>

@@ -17,6 +17,9 @@ internal sealed class SqlQueryBinder
     private const string Producible =
         ", which a [Sql] query cannot produce; return ValueTask<IList<T>>, ValueTask<T?> or ValueTask<T> for an entity or a class, ValueTask<S>, ValueTask<S?> or ValueTask<IList<S?>> for a scalar, or ValueTask for no result";
 
+    private const string SqlText =
+        "which is SQL text, not a value; a [Sql] method takes values only, so write this query by hand with CreateSQLQuery";
+
     private readonly ContextSelection _selection;
     private readonly ContextEntity _entity;
     private readonly DeclarationRules _declaration;
@@ -300,7 +303,8 @@ internal sealed class SqlQueryBinder
     }
 
     /// <summary>
-    /// TORP0088: a parameter whose type is a mapped entity or component, which no hole can bind;
+    /// TORP0088: a parameter whose type is a mapped entity or component, which no hole can bind, or
+    /// SQL text, which a <c>[Sql]</c> method must not take;
     /// TORP0087: a parameter the text never names.
     /// </summary>
     private IEnumerable<PipelineDiagnostic> ParameterRefusals(
@@ -311,14 +315,14 @@ internal sealed class SqlQueryBinder
     {
         foreach (var parameter in values)
         {
-            if (UnbindableKindOf(parameter) is { } kind)
+            if (UnbindableReasonOf(parameter) is { } reason)
             {
                 yield return PipelineDiagnostic.Of(
                     ContextDiagnostics.ParameterCannotBeBound,
                     parameter.Span,
                     parameter.Name,
                     parameter.TypeDisplay,
-                    kind
+                    reason
                 );
             }
             else if (!used.Contains(parameter.Name))
@@ -333,10 +337,21 @@ internal sealed class SqlQueryBinder
         }
     }
 
-    private string? UnbindableKindOf(QueryParameter parameter) =>
-        _selection.MappedRows.Contains(parameter.TypeIdentity) ? "entity"
-        : _selection.Components.Contains(parameter.Type.TrimEnd('?')) ? "component"
+    private string? UnbindableReasonOf(QueryParameter parameter) =>
+        _selection.MappedRows.Contains(parameter.TypeIdentity) ? Mapped("entity")
+        : _selection.Components.Contains(parameter.Type.TrimEnd('?')) ? Mapped("component")
+        : IsSqlText(parameter.Type.TrimEnd('?')) ? SqlText
         : null;
+
+    private static string Mapped(string kind) =>
+        $"a mapped {kind}, which SQL cannot bind; pass its identifier or one of its members";
+
+    /// <summary>A fragment, or one of the collections of fragments ADR-0042, Decision 7 names.</summary>
+    private static bool IsSqlText(string type) =>
+        type
+            is ContextNames.SqlFragment
+                or ContextNames.SqlFragment + "[]"
+                or "global::System.Collections.Generic.List<" + ContextNames.SqlFragment + ">";
 
     private static PipelineDiagnostic Unsupported(QueryMethod method, string tail) =>
         PipelineDiagnostic.Of(

@@ -6,6 +6,7 @@ using Torpor.Benchmarks.Database;
 using Torpor.Benchmarks.EndToEnd;
 using Torpor.Benchmarks.Joins;
 using Torpor.Benchmarks.Loading;
+using Torpor.Benchmarks.Queries.ColumnMaps;
 using Torpor.Benchmarks.Reporting;
 
 namespace Torpor.Benchmarks;
@@ -20,6 +21,12 @@ public static class Program
     /// </summary>
     public static async Task<int> Main(string[] args)
     {
+        // The column map cache measurement runs one case per process and needs none of the set-up below.
+        if (args is ["column-map-cache", .. var run])
+        {
+            return await MeasuredRun.MainAsync(run);
+        }
+
         EndToEndBenchmarks.VerifyTargets(typeof(Program).Assembly);
 
         var connectionString = BenchmarkDatabase.ConnectionString;

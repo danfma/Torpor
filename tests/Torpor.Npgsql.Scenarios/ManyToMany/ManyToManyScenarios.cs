@@ -60,6 +60,10 @@ public abstract partial class ManyToManyScenarios(ScenarioDatabase database)
             tenant_id uuid NOT NULL,
             PRIMARY KEY (tenant_id, account_id, tag_id)
         );
+        ALTER TABLE m2m_account_tags ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS by_tenant ON m2m_account_tags;
+        CREATE POLICY by_tenant ON m2m_account_tags
+            USING (tenant_id = current_setting('app.tenant', true)::uuid);
         CREATE TABLE IF NOT EXISTS m2m_projects (id uuid PRIMARY KEY, tenant_id uuid NOT NULL);
         CREATE TABLE IF NOT EXISTS m2m_members (
             id uuid PRIMARY KEY,

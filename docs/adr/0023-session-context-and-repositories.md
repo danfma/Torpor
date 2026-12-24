@@ -359,6 +359,9 @@ Category `Torpor.Context`, reported by the infrastructure generator. All are err
 | TORP0099 | 2A | the repository part | `'{Context}.{Repository}' cannot be a repository: {it is a record \| it is not partial \| it is static \| it is abstract \| it declares a primary constructor}; declare a non-static, non-abstract partial class without a primary constructor and let the generator add its constructor` |
 | TORP0100 | 2A | the replacement member, or the repository part for a metadata member | `'{Context}.{Repository}.{Member}' is {accessibility}{ static} and cannot replace the public instance {property\|forwarder} '{GeneratedMember}'; declare a public instance member or rename it` |
 
+TORP0088 also refuses a `SqlFragment` parameter, with a second wording
+([ADR-0042](0042-native-sql-parts.md), Decision 7).
+
 TORP0048 to TORP0055 (ADR-0015) are reused unchanged for a DTO return type. A slice number followed by others in parentheses means the first slice introduces the id and the others report it for their own query kind. The reserved extensions allocate their ids when they are designed.
 
 ## Decision 14: implementation slices, in order, each shippable

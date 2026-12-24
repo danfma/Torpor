@@ -511,7 +511,7 @@ An array parameter (`Guid[] ids`, or `OrderId[] ids`) is one hole, bound as a Po
 ## Native SQL
 
 `session.CreateSQLQuery($"...")` takes an interpolated string. Every hole is a bound parameter,
-never SQL text, and binds without boxing ([ADR-0006](../adr/0006-query-runtime-contract.md)). The
+never SQL text ([parts of a query](#optional-filters) excepted), and binds without boxing ([ADR-0006](../adr/0006-query-runtime-contract.md)). The
 API follows NHibernate's names:
 
 ```csharp
@@ -571,6 +571,104 @@ var returned = await session
 
 Native SQL is not rewritten: a tenant-column session adds no tenant predicate to it
 ([multi-tenancy](multi-tenancy.md#native-sql)).
+
+### Optional filters
+
+A `SqlFragment` is a part of a native query: SQL text with its values, made from an interpolated
+string with `SqlFragment.Of` and spliced into `CreateSQLQuery` by a hole
+([ADR-0042](../adr/0042-native-sql-parts.md)). A search with optional filters is built from parts:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/NativeSql/OrderSearch.cs
+public SqlFragment Filter(Guid tenantId)
+{
+    var status = Status is { } wanted
+        ? SqlFragment.Of($"o.status = {wanted}")
+        : SqlFragment.Empty;
+
+    var total = MinimumTotal is { } minimum
+        ? SqlFragment.Of($"o.total_amount >= {minimum}")
+        : SqlFragment.Empty;
+
+    var customers =
+        CustomerIds.Length > 0
+            ? SqlFragment.Of($"o.customer_id = ANY({CustomerIds})")
+            : SqlFragment.Empty;
+
+    return SqlFragment.Where(
+        SqlFragment.Of($"o.tenant_id = {tenantId}"),
+        status,
+        total,
+        customers
+    );
+}
+
+public SqlFragment Order() =>
+    NewestFirst ? SqlFragment.Of($"o.placed_at DESC, o.id") : SqlFragment.Of($"o.number");
+```
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/NativeSql/SqlFragmentScenarios.cs
+var where = search.Filter(tenantId);
+var order = search.Order();
+var pageSize = 10;
+
+return session
+    .CreateSQLQuery(
+        $"SELECT o.number FROM fragment_orders o {where} ORDER BY {order} LIMIT {pageSize}"
+    )
+    .ListAsync<string>()
+    .AsTask();
+```
+
+With a status and a customer, newest first, this sends:
+
+```sql
+SELECT o.number FROM fragment_orders o WHERE (o.tenant_id = $1) AND (o.status = $2) AND (o.customer_id = ANY($3)) ORDER BY o.placed_at DESC, o.id LIMIT $4
+```
+
+Each hole of a fragment is bound as a direct hole of the same type, and the statement numbers the
+parameters when the fragment is spliced. A fragment holds no session: it can be a field or a
+`static readonly` constant, and serves both session kinds. A `MappedName` hole and another fragment
+are text; everything else is a parameter.
+
+| Call | Every part is `Empty` | Otherwise |
+|---|---|---|
+| `SqlFragment.And(...)` | `Empty`, also with no argument | the parts joined with `AND`, each in parentheses |
+| `SqlFragment.Or(...)` | `Empty`; with no argument it throws `ArgumentException` | the parts joined with `OR`, each in parentheses |
+| `SqlFragment.Where(...)` | `Empty`, also with no argument | `WHERE` and the parts joined with `AND` |
+
+Choose an order or a column name with a `switch` between fragments, or a `MappedName` hole. There is
+no way to make a fragment from a `string`, and an identifier never comes from data. A fragment is not
+a value: a hole that would bind one as a parameter, such as `{fragments}` over a `SqlFragment[]`,
+throws `InvalidOperationException` (combine them with `And` or `Or`). Other shapes, such as an
+`IEnumerable<SqlFragment>`, a `SqlFragment?[]` or a fragment array held in an `object`, are refused
+only by the driver, when the query runs. A `[Sql]` method does not take
+a fragment (TORP0088).
+
+Rules to follow, because Torpor does not parse SQL:
+
+- **Conditions go through `And`, `Or` or `Where`**, the tenant predicate included, and put it
+  **first**. A fragment spliced directly gets no parentheses, so
+  `WHERE {filter} AND tenant_id = {tenant}` with a `filter` of `a OR b` returns other tenants' rows.
+- **Each part is lexically complete:** its parentheses, quotes and comments are closed within it. A
+  part that is not can widen the statement with no error, and the tenant predicate first does not
+  protect against a part that closes a parenthesis. A fragment whose text contains `--` ends with a
+  line break, so its comment hides nothing that follows.
+- **No `$1` in the text.** It refers to the first parameter of the whole statement, whatever that
+  is.
+- **An empty `Where` filters nothing.** `DELETE FROM orders {where}` with every part empty deletes
+  every row; check `where.IsEmpty` before a write.
+- **Keep the order of the parts fixed**, so that the same filters give the same statement text, and
+  use `= ANY({ids})` for a list: it is one parameter and one text, where one part per element would
+  give a new statement for each length.
+- **`default(SqlFragment)` is not `Empty`:** it throws wherever it is used, so a part nobody assigned
+  cannot vanish from a statement.
+
+Values are kept by reference: an array changed after `Of` binds its new content. A hole that cannot
+bind throws from `CreateSQLQuery`, not from `Of`. Do not call `AppendLiteral` of a handler by hand:
+it is unsupported and gives up injection safety (the analyzers report CA1857 for a text that is no
+constant).
 
 ## Read-only queries
 

@@ -28,6 +28,7 @@ namespace Torpor.Conversion;
 /// </remarks>
 internal sealed class ValueConversionsBuilder
 {
+    private readonly List<ValueConversion> _sqlText = [];
     private List<ValueConversion>?[] _claims = [];
 
     /// <summary>Registers a struct value object and its nullable.</summary>
@@ -141,8 +142,18 @@ internal sealed class ValueConversionsBuilder
         where TEntity : class => Claim(new EntityConversion<TEntity>());
 
     /// <summary>
-    /// Builds the registry: the core's nullable set, plus one entry per claimed slot, ambiguous
-    /// when the slot has two or more claims. The registry shares nothing mutable with the builder.
+    /// Marks a type that holds SQL text, so binding it as a value throws (ADR-0042, Decision 4). No
+    /// registration replaces the rejection.
+    /// </summary>
+    /// <typeparam name="T">The type.</typeparam>
+    /// <param name="typeName">How the message names <typeparamref name="T"/>.</param>
+    /// <param name="remedy">What to write instead.</param>
+    public void RejectSqlText<T>(string typeName, string remedy) =>
+        _sqlText.Add(new SqlTextConversion<T>(typeName, remedy));
+
+    /// <summary>
+    /// Builds the registry: the core's nullable set and the rejections of SQL text, plus one entry per
+    /// claimed slot, ambiguous when the slot has two or more claims. The registry shares nothing mutable with the builder.
     /// </summary>
     /// <returns>The registry.</returns>
     public ValueConversions Build()
@@ -167,6 +178,12 @@ internal sealed class ValueConversionsBuilder
         foreach (var collection in collections)
         {
             entries[collection.Slot] ??= collection;
+        }
+
+        // Last, so that no registration turns SQL text into a value.
+        foreach (var rejection in _sqlText)
+        {
+            entries[rejection.Slot] = rejection;
         }
 
         return new ValueConversions(entries);
@@ -223,9 +240,9 @@ internal sealed class ValueConversionsBuilder
     {
         var length = Math.Max(_claims.Length, CoreLength());
 
-        foreach (var collection in collections)
+        foreach (var entry in collections.Concat(_sqlText))
         {
-            length = Math.Max(length, collection.Slot + 1);
+            length = Math.Max(length, entry.Slot + 1);
         }
 
         return length;

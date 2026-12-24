@@ -1,13 +1,15 @@
 # ADR-0042: Native SQL from parts
 
 - **Status:** Accepted (2026-12-23; the owner took every recommended answer,
-  [below](#owners-answers-2026-12-23)). Nothing here is built yet
+  [below](#owners-answers-2026-12-23)). **Slice 1 is built** (2026-12-24, [as
+  built](#as-built-slice-1)); **slice 2 is done** (2026-12-24, [as built](#as-built-slice-2)): the
+  cost did not show, and the cache is unchanged
 - **Date:** 2026-12-23
 - **Diagnostics:** none new. TORP0088 is extended (Decision 7)
 - **Builds on:** [ADR-0006](0006-query-runtime-contract.md), Decisions 2 to 7 (native SQL, the
   handler, conversions), and [ADR-0023](0023-session-context-and-repositories.md), Decisions 6 and 7
   (`[Sql]`, the mapped-name hole)
-- **Would amend:** ADR-0006, Decision 3, which defers fragments, when the first slice is built
+- **Amends:** ADR-0006, Decision 3, which deferred fragments
 - **Reviewed** independently on 2026-12-23. The findings are applied in the text below
 - **Evidence:** code read at `dc8787cd`, which has the array conversions of #196; a throwaway spike
   over the branch of #196 at `5835c426` ([Spike](#spike)); the sources linked below
@@ -303,9 +305,12 @@ A generic `T` is refused rather than spliced: code that takes a `T value` expect
 - **Torpor's column map cache** holds 64 texts per result shape and never evicts
   (`src/Torpor/Sql/ColumnMapCache.cs:40`). Its premise, "the entries grow with call sites", weakens:
   one call site with six filters can fill it. After that, a new text of that shape resolves its header
-  on every execution. Results stay right. The cost was **not measured**. No change is proposed;
-  slice 2 measures it, and a bound that evicts is the follow-up if it shows. Scalars and
-  `ExecuteUpdate` do not use the cache.
+  on every execution. Results stay right. Slice 2 measured the cost
+  ([benchmark 0026](../benchmarks/0026-full-column-map-cache.md)): 60 to 811 ns and 144 to 384 B for
+  each execution of a text that is not cached, with entities of 5 and 25 columns and a projection of
+  5. It did not show end to end, so the cache does not change. A shape of many more than 25 columns
+  was not measured: measure again before relying on this for one. Scalars and `ExecuteUpdate` do not
+  use the cache.
 - **Npgsql's automatic preparation**, when enabled, is keyed by text and evicts the least recently
   used
   ([source](https://github.com/npgsql/npgsql/blob/main/src/Npgsql/PreparedStatementManager.cs)).
@@ -406,7 +411,7 @@ helpers that drop empty parts. The decision keeps it, and changes or corrects th
 | # | Work | Exit test |
 |---|---|---|
 | 1 | `feat(sql)`: `SqlFragment` with `Of`, `Empty`, `IsEmpty`, `And`, `Or` and `Where`, its handler, the splice, the refusals, `[ConstantExpected]` on both handlers, TORP0088 for `[Sql]`; the guide section on optional filters, with its warnings | Everything in the test plan |
-| 2 | `perf(sql)`: measure a full column map cache, and change its bound only if the cost shows | A recorded number |
+| 2 | `perf(sql)`: measure a full column map cache, and change its bound only if the cost shows. **Done:** it did not show ([as built](#as-built-slice-2)) | A recorded number |
 
 The helpers ship with the splice. The splice alone invites `WHERE {filter} AND tenant_id = {t}`, with a
 loose `OR` in `filter`. #196 is on `main`, so slice 1 can start.
@@ -430,7 +435,8 @@ source at `5835c426`, with Npgsql 11.0.0, SDK 11.0.101, `net10.0`, on osx-arm64.
 | Native AOT publish and run; allocation | As Decision 8. Run before `default` and `Or()` threw; the reviewed version ran under JIT only |
 
 **Not verified:** enums and native enums in a fragment (same path, not run); a stateless
-session; a named placeholder style; `net11.0`; the cost of a full column map cache; whether `auto` ever picks the generic plan for
+session; a named placeholder style; `net11.0`; the cost of a full column map cache (measured since,
+[slice 2](#as-built-slice-2)); whether `auto` ever picks the generic plan for
 this pattern on other data; CA1857 under other analysis levels; the "before" example, which was not
 run; NHibernate behaviour, read in its source and not executed.
 
@@ -444,6 +450,49 @@ run; NHibernate behaviour, read in its source and not executed.
 - A cache bound that evicts (Decision 6).
 - Bulk `VALUES` lists, and splitting a fragment or reading its text.
 - Expanding a component in a hole. It stays refused (ADR-0006, Decision 5).
+
+## As built, slice 1
+
+Slice 1 is built as Decisions 1 to 8 say, with the public API of Decision 1 and nothing else. What
+the decisions did not say, and what was measured or run since:
+
+- **A fragment with no text and no value is empty.** `Of($"")` has `IsEmpty` true and the helpers
+  drop it, as they drop `Empty`.
+- **The result of `And` or `Or` keeps its mark only as itself.** A fragment made with `Of` around it
+  (`Of($"{either} AND c")`) is wrapped again, since it may hold anything.
+- **TORP0088 has one message format, `Parameter '{0}' is '{1}', {2}`,** and two endings: the old one
+  for a mapped entity or component, and `which is SQL text, not a value; a [Sql] method takes values
+  only, so write this query by hand with CreateSQLQuery`. One id has one descriptor.
+- **Decision 7's run-time failure was run before the refusal existed:** a `[Sql]` method with
+  `SqlFragment[]` or `List<SqlFragment>` built with no diagnostic and threw from `CreateSQLQuery`.
+- **`SqlFragment?[]` and `List<SqlFragment?>`** are in neither table: they get no entry and no
+  TORP0088, so the driver refuses them at execution, as for an interface of fragments. The same
+  holds for a `SqlFragment[]` held in an `object`: the `object` test looks for a fragment only.
+- **A `--` formed by two texts** of a fragment (`a -` then `- why`, around an empty or a nested
+  part) also ends it with a line break. A `-` before a *direct* splice stays the case of Decision 5.
+- **Allocation**, building the query over a scripted driver and a binder that binds nothing
+  (`SqlFragmentAllocationTests`, the same on .NET 10 and 11): 320 bytes for three holes and 272 for
+  none, both the same on the base of the branch; 1,352 for the three holes as three fragments and
+  `Where`; 272 with a shared constant fragment. The spike's figures of Decision 8 came from another
+  setup and are not comparable.
+- **Verified since the spike:** enums and native enums in a fragment, a stateless session, a named
+  placeholder style, and PostgreSQL under JIT. The Native AOT scenarios run in CI.
+
+## As built, slice 2
+
+Measured, and no behaviour under `src/` changed ([benchmark
+0026](../benchmarks/0026-full-column-map-cache.md), which also has the method and its limits).
+
+- **The rule** was fixed before the end-to-end rounds. The cost shows if a query of one row is, on a
+  full cache, slower by 2% or more with the verdict "slower" (a difference larger than that of two
+  builds of the same code, and the same sign in every round), or allocates 10% or more extra bytes.
+  It reads the default configuration, with automatic preparation off. The coordinator of the task
+  chose both numbers; this ADR did not set them.
+- **It did not show.** No one-row case was distinguishably slower, and the most extra allocation was
+  5.5%. The end-to-end timing was too noisy to resolve 2% by itself; the isolated cost of resolving a
+  header is at most 0.66% of the cached side's one-row P50, and 1.18% with automatic preparation on.
+- **No bound that evicts, and no reuse of a resolved header.** Both stay possible; neither is
+  decided. A shape of many more columns than 25 was not measured.
 
 ## Owner's answers (2026-12-23)
 

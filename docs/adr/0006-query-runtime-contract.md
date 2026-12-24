@@ -34,6 +34,9 @@
   `IProjection<T>` contract becomes `Validate(ValueConversions, ProjectionColumnReaders)` and
   `Read(reader, columns, readers, conversions)`, and gains `static virtual bool UsesColumnReaders`,
   which a hand-written projection declares to be accepted by a criteria.
+- **Amended by [ADR-0042](0042-native-sql-parts.md) (2026-12-24):** Decision 3's deferred
+  fragments are built: `SqlFragment`, spliced by a hole, with `And`, `Or` and `Where`. `AppendLiteral`
+  of the handler gains `[ConstantExpected]`.
 - **Amended (2026-12-23, typed id arrays, accepted by the owner):** Decision 5
   gains entries for arrays and lists of a registered type ("Collections of a registered type").
 - **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md):
@@ -444,7 +447,9 @@ BCL's `DefaultInterpolatedStringHandler`. The price: a hole cannot contain `awai
 
 **Fragments.** Safe fragment composition (spec §5.3, "InterpolatedSql-style") is deferred to a
 later plan. It needs parameter renumbering across fragments and a quoted-identifier fragment, and
-no scenario of this plan needs it.
+no scenario of this plan needs it. Built since:
+[ADR-0042](0042-native-sql-parts.md). Nothing is renumbered, because a fragment holds no
+placeholder.
 
 ## Decision 4: NULLs and `Nullable<T>` without a column context
 
@@ -1243,7 +1248,8 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
     and their member order may differ (source order in one, metadata order in the other). Each
     keeps its own maps.
 - **Key.** `CommandText`. Holes are always parameters, so a call site always produces the same
-  text, and shapes grow with call sites, not with values.
+  text, and shapes grow with call sites, not with values. A query composed from `SqlFragment` parts
+  has one text per combination of parts instead ([ADR-0042](0042-native-sql-parts.md), Decision 6).
 - **Bound.** 64 entries per cache, like the `UPDATE` cache. Past it, a map is resolved per
   execution and not cached. The bound guards conditional or future composed text.
 - **Validation.** An entry stores the full header: every name, `FieldCount` long. Each execution

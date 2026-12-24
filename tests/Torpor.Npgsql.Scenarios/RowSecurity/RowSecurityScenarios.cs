@@ -42,13 +42,10 @@ public abstract class RowSecurityScenarios(ScenarioDatabase database)
         );
         """;
 
-    private const string Grants = RowSecurityFixture.Grants;
-
     /// <summary>The policy's refusal: "new row violates row-level security policy".</summary>
     private const string InsufficientPrivilege = "42501";
 
     [Test]
-    [NotInParallel(Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task InATransactionThatSetsTheTenantFirstEveryOperationSeesOnlyThatTenant(
@@ -105,7 +102,6 @@ public abstract class RowSecurityScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task AnInsertWithAnotherTenantsIdIsRejectedByThePolicy(SessionApi api)
@@ -134,7 +130,6 @@ public abstract class RowSecurityScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task OutsideAnExplicitTransactionTheSettingIsGoneAndTheSessionSeesNoRow(

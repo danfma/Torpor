@@ -484,7 +484,6 @@ public abstract class PessimisticLockScenarios(ScenarioDatabase database)
     /// row is read with the lock.
     /// </summary>
     [Test]
-    [NotInParallel(RowSecurityFixture.Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task UnderRowSecurityALockedGetOfAnotherTenantsRowGivesNull(SessionApi api)
@@ -517,7 +516,6 @@ public abstract class PessimisticLockScenarios(ScenarioDatabase database)
 
     /// <summary>A tracked row the policy no longer shows is a stale lock, not a null: the session still holds its instance.</summary>
     [Test]
-    [NotInParallel(RowSecurityFixture.Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task UnderRowSecurityATrackedRowMadeInvisibleIsStaleAndTheSessionIsDiscarded(

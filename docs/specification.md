@@ -491,7 +491,8 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 
 - A custom `[InterpolatedStringHandler]` (`SqlQueryHandler`, the argument of
   `ISession.CreateSQLQuery`) with generic `AppendFormatted<T>(T value)` overloads. Every hole is a
-  parameter, never SQL text. Value objects bind through the conversions the mapping assembly's
+  parameter, never SQL text, except a mapped name and a `SqlFragment`
+  ([ADR-0042](adr/0042-native-sql-parts.md)). Value objects bind through the conversions the mapping assembly's
   generated `AddTo` registers (what ADR-0004 called the generated `ISqlParamBinder<T>`), found at
   run time by a static slot.
 - Each value is bound at once, through `IParameterBinder.Add<T>`, into the parameters of the

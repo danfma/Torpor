@@ -25,6 +25,13 @@ internal sealed class ScriptedDriver
     /// </summary>
     public bool RecordsEvents { get; set; } = true;
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the readers' asynchronous read and dispose complete
+    /// before they return instead of yielding first. An allocation probe needs it: a per-thread
+    /// count of an asynchronous call is only exact when the whole call runs on the measuring thread.
+    /// </summary>
+    public bool AnswersAtOnce { get; set; }
+
     /// <summary>Gets the number of connection objects created, opened or not.</summary>
     public int ConnectionsCreated => Volatile.Read(ref _connectionsCreated);
 
