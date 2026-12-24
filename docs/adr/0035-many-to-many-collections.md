@@ -624,7 +624,8 @@ WHERE "course_id" = $1
   pipeline.
 - **Optional `unnest` write coalescing (deferred to Slice 5, benchmark-gated):**
   `INSERT INTO <join> (...) SELECT ... FROM unnest($1, $2, ...)` and
-  `DELETE FROM <join> WHERE (...) IN (SELECT ... FROM unnest(...))`.
+  `DELETE FROM <join> WHERE (...) IN (SELECT ... FROM unnest(...))`. Slice 5 records the delete form
+  that was measured.
 - **`FlushProfile` (`src/Torpor/Sessions/Writes/FlushProfile.cs:L22-L27`):**
   - `Several` counts join writes alongside entity writes.
   - `HasCheckedWrite` is `true` for pairwise `JoinDelete` (plus `VersionOnly`, `Update`,
@@ -1025,6 +1026,23 @@ Where the built code differs from, or completes, the text above:
    - Benchmark `DbBatch` vs `INSERT ... SELECT FROM unnest` / `DELETE ... IN (SELECT ... FROM
      unnest)` on 10 / 100 / 1,000 join rows in `Torpor.Benchmarks`; ship only if measurably
      faster with zero regression on 1–5 rows.
+   - **Measured** ([benchmark 0025](../benchmarks/0025-join-writes-unnest.md), one machine with
+     PostgreSQL beside it). One statement against the batch by hand, `long` keys, median P50: at 1 and
+     2 rows it is slower (insert +19.5% and +11.1%, delete +51.5% and +9.4%). Delete is faster from 5
+     rows (-14.4% at 5, -57.7% at 100, -78.6% at 1,000). Insert is faster at 1,000 rows (-28.9%) and
+     not distinguishable at 5, 10 (-12.8%) and 100 (-25.0%); at 100 rows it is faster for `Guid` keys,
+     many owners and a tenant column. So coalescing would need a threshold: the figures support 5 rows
+     of the same kind for delete; for insert they do not fix a number.
+   - The delete measured keeps the check:
+     `DELETE ... USING unnest($1, $2) WITH ORDINALITY ... RETURNING` the position, not the `IN` form
+     above. Against comparing the count, returning positions shows no cost up to 100 rows; at 1,000
+     links it costs +45.7% on the small table and shows no cost on the large one. On a join table of
+     13,200 rows (100 links) and of 42,000 (1,000 links) PostgreSQL reads the whole table; on about
+     200,000 it uses the primary key (-82.1% and -90.7%).
+   - A native enum key needs a per-element cast in the `SELECT` (checked for insert only) or a
+     `DataTypeName` on the array parameter (checked for insert and delete), and a data source without
+     `EnableArrays` cannot send the arrays.
+   - Not built by this measurement; the threshold is decided in #202.
 
 ## Consequences and not built
 
