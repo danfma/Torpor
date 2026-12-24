@@ -4,7 +4,8 @@ Generated from the BenchmarkDotNet reports of each round. Base and control are t
 `e783039d`, head is `0ed9d8b1`. A row is called slower or faster when the difference of the
 median P50s is larger than the control's and every round has the same sign. The head was built with
 the base's benchmarks. The control ran in read rounds 1 to 4, and its difference is against the base
-of those rounds. The summary of these tables is in
+of those rounds. The write half and a second clean flush were measured later, on another VM of the
+same shape, with the control in every round. The summaries of these tables are in
 [benchmark 0023](0023-table-per-hierarchy.md#the-read-half-again-with-a-noise-control).
 
 ## Read half
@@ -81,8 +82,7 @@ P50 of each round:
 
 ## Write half
 
-Rounds done: 8 of 8. Base and control are two builds of `e783039d`, head is `0ed9d8b1`,
-all on one VM. The control ran in every round.
+8 rounds, with the control in every one. A verdict follows the rule above.
 
 | Row | Rounds | Base P50 | Head P50 | Difference | Per round | Control (rounds) | Control per round | Allocated base / head / control | Verdict |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
@@ -112,7 +112,9 @@ P50 of each round:
 | UpdateManyBenchmarks.Torpor Count=100 | head | 17.75 ms | 17.72 ms | 15.83 ms | 15.84 ms | 16.4 ms | 16.19 ms | 18.2 ms | 15.77 ms | 333.18 KB, 333.19 KB, 333.21 KB, 333.23 KB, 333.24 KB, 333.25 KB |
 | UpdateManyBenchmarks.Torpor Count=100 | ctrl | 16.45 ms | 15.63 ms | 16.18 ms | 18.91 ms | 15.71 ms | 20.85 ms | 15.48 ms | 18.67 ms | 333.16 KB, 333.17 KB, 333.18 KB, 333.19 KB, 333.20 KB, 333.21 KB |
 
-## Write half: clean flush
+## Clean flush, 4 rounds
+
+Measured with the write half; not pooled with the 2 rounds above.
 
 | Row | Rounds | Base P50 | Head P50 | Difference | Per round | Control (rounds) | Control per round | Allocated base / head / control | Verdict |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
