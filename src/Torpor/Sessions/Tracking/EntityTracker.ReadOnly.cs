@@ -50,8 +50,8 @@ internal abstract partial class EntityTracker<TEntity>
     /// <summary>
     /// Verifies that an entry can be promoted, before anything changes and, for a call that will
     /// promote it once its statement succeeded, before that statement is sent (ADR-0032, Decision 5,
-    /// step 1): <c>Get(id, LockMode.Force)</c> promotes only after its increment, but must not write
-    /// for an instance it cannot promote. Its tenant is verified, and its owning many-to-many fields
+    /// step 1): a locked <c>Get</c> promotes only after its statement, <c>LockMode.Force</c> after
+    /// its increment, but must not lock or write a row for an instance it cannot promote. Its tenant is verified, and its owning many-to-many fields
     /// (ADR-0035).
     /// </summary>
     /// <param name="index">The entry.</param>
@@ -154,7 +154,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Promote);
 
-        if (_hasCollections)
+        if (TPersistence.Associations.OwnsJoinTables)
         {
             TPersistence.CascadeCollections(
                 entity,

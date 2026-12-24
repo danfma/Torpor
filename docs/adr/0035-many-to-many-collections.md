@@ -3,6 +3,7 @@
 - **Status:** Accepted (2026-12-21; owner approved recommended defaults)
 - **Date:** 2026-12-21
 - **Issue:** #94 (milestone `Mapping breadth`)
+- **Amends** [ADR-0032](0032-read-only-entities.md) (Decision 5: a promotion is refused while an owning many-to-many holds a list whose join rows the session does not know; see Decision 2; confirmed by the owner on 2026-12-23).
 - **Diagnostics:** TORP0170 to TORP0189 (reserved; none allocated in `72d3fbb`, highest allocated
   is TORP0136, highest reserved is TORP0144 by ADR-0033)
 - **Builds on:**
@@ -478,8 +479,8 @@ many-to-many bag:
 - **`Adopt` of an existing owner (`!forcePostBaseline`) from a loaded read-only or
   stateless-fetched bag** (`PersistentBag.cs:L671-L716`, `fromLoadedReadOnly`): such a bag
   carries no snapshot. The decision was to refuse it with `InvalidOperationException` (see Open
-  question 7). **The refusal was not built, and this deviation waits for the owner's
-  confirmation:** the code treats the bag as a replacement, deleting every link of the owner and
+  question 7). **The refusal was not built, and the owner confirmed this deviation on
+  2026-12-23:** the code treats the bag as a replacement, deleting every link of the owner and
   inserting the current members. A session builds its own instances, so a loaded owner cannot hold
   the bag another reader gave the same instance; assigned by hand, it is another owner's bag
   (refused) or a replacement, which needs no links to compare with.
@@ -494,17 +495,20 @@ many-to-many bag:
     `UnwrittenIds`, and updates `QueuedRowRegistry` registration (mirroring
     `PersistentBag.Rebaseline()`).
 - **A replaced list refuses the promotion.** A read-only owner is not made writable while an owning
-  many-to-many field holds a loaded list of its own without a `Snapshot`: `SetReadOnly(entity,
+  many-to-many field holds a list of its own that Torpor already wrapped, loaded and without a
+  `Snapshot`: `SetReadOnly(entity,
   false)`, and a call that would promote the owner at an identity-map hit, throw
   `InvalidOperationException` naming the entity, the collection and the way out (put back the list
   Torpor gave, the last one it read or wrote, or evict the entity and load it again). The check runs
   before the promotion changes anything, so the owner stays read-only and usable. A list that was
   never read has no `Snapshot` either, but it knows no rows and loads them when read, so it passes.
+  A plain list put in the field is not refused: the promotion passes and the next flush writes it as
+  a replacement. A locked `Get` that would promote is refused before its statement.
   This narrows ADR-0032 Decision 5, under which "a bag changed while the owner was read-only becomes
   unmodified, and its members become its snapshot": the session cannot take as baseline links it
   does not know. Promoting such a list left the database holding the links of another list while
   the session reported nothing to write, and marking the other lists stale closed one such path at
-  a time.
+  a time. The owner confirmed this restriction, and the `Adopt` deviation above, on 2026-12-23.
 
 ## Decision 3: Flush order, dedicated `WriteSource`, and owner version guards
 
@@ -990,7 +994,7 @@ Where the built code differs from, or completes, the text above:
    - No refusal for `Adopt` of a loaded read-only or stateless-fetched bag: a session builds its
      own instances, so a loaded owner cannot hold the bag another reader gave the same instance.
      Assigned by hand, it is another owner's bag (refused) or a replacement (above), which needs no
-     links to compare with. This departs from Open question 7 and waits for the owner's confirmation.
+     links to compare with. This departs from Open question 7; the owner confirmed it on 2026-12-23.
    - The read-only marks (`UnwrittenIds`, `UnlinkedIds`) are voided by the change that undoes them,
      in the bag, not at flush: an id leaves `UnwrittenIds` with its last occurrence and leaves
      `UnlinkedIds` when it comes back. A null member is refused by the flush.
@@ -1073,8 +1077,8 @@ Where the built code differs from, or completes, the text above:
 7. **`Adopt` of an existing owner (`!forcePostBaseline`) from a loaded read-only / stateless
    bag:** refuse until re-loaded because it carries no snapshot (recommended), or treat it as
    insert-only?
-   *Slice 3 did not build the refusal (Decision 2); that deviation waits for the owner's
-   confirmation.*
+   *Slice 3 did not build the refusal (Decision 2): such a list counts as a replacement, confirmed
+   by the owner on 2026-12-23.*
 8. **Deleting an `.Inverse(...)` target while join rows exist:** match NHibernate (inverse never
    writes join rows; require unlink or `ON DELETE CASCADE`) (recommended), or have the owning
    metadata register a reverse bulk delete on the target?

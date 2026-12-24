@@ -13,9 +13,10 @@ public sealed partial class ManyToManyWriteTests
     [Test]
     [Arguments("set")]
     [Arguments("get")]
+    [Arguments("query")]
     public async Task APromotionOfAReplacedListIsRefused(string promotion)
     {
-        var database = new JoinDatabase((1, 2));
+        var database = new JoinDatabase((1, 2)) { Roots = [1] };
 
         using var session = database.Open();
 
@@ -157,9 +158,98 @@ public sealed partial class ManyToManyWriteTests
         await Assert.That(database.Statements).IsEmpty();
     }
 
+    // The row is not locked for an instance the lock cannot promote.
+    [Test]
+    public async Task ALockThatWouldPromoteAReplacedListIsRefusedBeforeItsStatement()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+        var original = article.Labels;
+
+        _ = original.Count;
+        article.Replace([session.Get<Label, int>(4)!]);
+        session.Flush();
+        session.SetReadOnly(article, true);
+        article.Replace(original);
+        using var transaction = session.BeginTransaction();
+        var selects = database.Selects.Count;
+
+        Assert.Throws<InvalidOperationException>(() =>
+            session.Get<Article, int>(1, LockMode.Upgrade)
+        );
+        await Assert
+            .That(async () => await session.GetAsync<Article, int>(1, LockMode.Upgrade))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(database.Selects.Count).IsEqualTo(selects);
+        await Assert.That(session.IsReadOnly(article)).IsTrue();
+    }
+
+    [Test]
+    public async Task AForcedIncrementThatWouldPromoteAReplacedListSendsNothing()
+    {
+        var database = new JoinDatabase();
+
+        using var session = database.Open();
+
+        var ledger = new Ledger(1);
+
+        session.Add(ledger);
+        session.Flush();
+
+        var original = ledger.Labels;
+
+        ledger.Replace([session.Get<Label, int>(4)!]);
+        session.Flush();
+        session.SetReadOnly(ledger, true);
+        ledger.Replace(original);
+        using var transaction = session.BeginTransaction();
+        var version = ledger.Version;
+        var selects = database.Selects.Count;
+        database.Statements.Clear();
+
+        var refusal = Assert.Throws<InvalidOperationException>(() =>
+            session.Get<Ledger, int>(1, LockMode.Force)
+        );
+
+        await Assert.That(refusal!.Message).Contains("holds a replaced list");
+        await Assert.That(database.Statements).IsEmpty();
+        await Assert.That(database.Selects.Count).IsEqualTo(selects);
+        await Assert.That(ledger.Version).IsEqualTo(version);
+        await Assert.That(session.IsReadOnly(ledger)).IsTrue();
+    }
+
+    // A plain list is not one Torpor gave: the owner is promoted, and the flush replaces the links.
+    [Test]
+    public async Task APlainListPutInAReadOnlyOwnerIsWrittenAfterThePromotion()
+    {
+        var database = new JoinDatabase((1, 2));
+
+        using var session = database.Open();
+
+        var article = session.Get<Article, int>(1)!;
+
+        session.SetReadOnly(article, true);
+        article.Replace([session.Get<Label, int>(4)!]);
+        session.SetReadOnly(article, false);
+        session.Flush();
+
+        await Assert
+            .That(database.Statements)
+            .IsEquivalentTo(
+                [$"{DeleteLinks} [1]", $"{InsertLink} [1,4]"],
+                CollectionOrdering.Matching
+            );
+    }
+
     // A flush that was refused leaves the list it wrapped without a snapshot.
     [Test]
-    public async Task APromotionOfAListThatWasNeverWrittenIsRefused()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task APromotionOfAListThatWasNeverWrittenIsRefused(bool nullMember)
     {
         var database = new JoinDatabase((1, 2));
 
@@ -168,7 +258,8 @@ public sealed partial class ManyToManyWriteTests
         var article = session.Get<Article, int>(1)!;
         var four = session.Get<Label, int>(4)!;
 
-        article.Replace([four, four]);
+        // A null member is refused before the flush asks for the edge's join rows.
+        article.Replace(nullMember ? [null!] : [four, four]);
         Assert.Throws<InvalidOperationException>(() => session.Flush());
         session.SetReadOnly(article, true);
 
@@ -186,6 +277,15 @@ public sealed partial class ManyToManyWriteTests
             return;
         }
 
-        _ = session.Get<Article, int>(article.Id);
+        if (promotion == "get")
+        {
+            _ = session.Get<Article, int>(article.Id);
+
+            return;
+        }
+
+        // An automatic flush would refuse the changed collection of the read-only owner first.
+        session.FlushMode = FlushMode.Manual;
+        _ = session.Query<Article>().List();
     }
 }

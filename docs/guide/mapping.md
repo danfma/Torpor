@@ -445,12 +445,15 @@ had not read shows the links the database holds when you read it. Do not assign 
 added to without reading it: if the list that replaced it wrote the same link, the next flush
 inserts it again and the database refuses it.
 
-A read-only owner whose field holds a replaced list cannot be made writable:
-`SetReadOnly(owner, false)`, or a writable read that would promote it, throws
-`InvalidOperationException`, and the owner stays read-only. This is so for a list you had read before
-it was replaced, assigned back while the owner is read-only, and for a list you replaced that no
-flush wrote yet. Put back the list Torpor gave, the last one it read or wrote, or evict the owner and
+A read-only owner cannot be made writable while its field holds a list that Torpor already wrapped
+and whose join rows the session does not know: `SetReadOnly(owner, false)`, or a writable read that
+would promote it, throws `InvalidOperationException`, and the owner stays read-only. Such a list is
+one you had read before it was replaced, assigned back, or one you assigned that a flush wrapped and
+then refused. Put back the list Torpor gave, the last one it read or wrote, or evict the owner and
 load it again.
+
+A plain list of your own, such as a new `List<T>`, is not refused: the owner is made writable, and the
+next flush writes the list as a replacement, although you assigned it while the owner was read-only.
 
 A read-only entity's collection is not written: a change to it fails the flush. An
 `IStatelessSession` write ignores the collection, as for any collection: an insert writes no join

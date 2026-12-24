@@ -15,7 +15,11 @@ internal sealed partial class PersistentBag<T>
     /// rows: a replaced one.
     /// </summary>
     internal bool LacksSnapshot =>
-        !_detached && _items is not null && _loader.Join is { } join && !join.HasSnapshot(this);
+        !_detached
+        && _items is not null
+        && _loader.WritesJoin
+        // An edge whose join was never asked for knows the rows of no list.
+        && _loader.CreatedJoin?.HasSnapshot(this) != true;
 
     /// <summary>Throws what taking these rows would throw, before any bag of a fetch takes its own.</summary>
     internal void EnsureFillable(IList<T> rows) => _loader.CreatedJoin?.EnsureFillable(this, rows);

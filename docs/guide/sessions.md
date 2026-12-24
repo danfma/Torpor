@@ -297,14 +297,17 @@ query the application runs, and that query's fetches) makes a read-only instance
 its current state as the snapshot. The flush above writes only `picked`, and a versioned update is
 still checked against the version the listing read, so a change made by someone else since the
 listing fails as stale. A change made while the instance was read-only becomes the baseline and is
-not written. A lazy or batched collection load, `Initialize` and a query that says
-`SetReadOnly(true)` never promote.
+not written, with one exception for a many-to-many: a plain list of your own put in the field is
+written by the next flush, as a replacement. A promotion is refused, and the instance stays
+read-only, while a many-to-many it owns holds a list that Torpor wrapped and whose join rows the
+session does not know ([Many-to-many collections](mapping.md#many-to-many-collections)). A lazy or
+batched collection load, `Initialize` and a query that says `SetReadOnly(true)` never promote.
 
 What else to know:
 
 - **`SetReadOnly(entity, true)`** drops the snapshot, and with it any pending change;
   **`SetReadOnly(entity, false)`** takes the current state as the snapshot, so only a later change
-  is written.
+  is written (see the many-to-many exception and refusal above).
 - **`Add`** of a new instance under `DefaultReadOnly` adds a writable one: the default applies to
   loads.
 - **`Delete`** of a read-only instance deletes its row, checking the version it was read with; an

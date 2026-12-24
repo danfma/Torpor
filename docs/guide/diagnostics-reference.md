@@ -1930,7 +1930,7 @@ entity type, the identifier and the remedy.
 | `IsReadOnly(entity)`, `SetReadOnly(entity, …)` | the session does not track the instance (never seen, or deleted by a flush), or does not map its type | load it or add it first |
 | `SetReadOnly(entity, …)` | a flush is writing that entity | call it outside the flush |
 | `SetReadOnly(entity, false)` | the type is mapped `Mutable(false)` | map it without `Mutable(false)`, or change its row with a native `ExecuteUpdate` |
-| `SetReadOnly(entity, false)`, and a writable read that would promote the instance | an owning many-to-many field holds a replaced list, whose join rows the session does not know ([ADR-0035](../adr/0035-many-to-many-collections.md), Decision 2) | put back the list Torpor gave, or evict the entity and load it again |
+| `SetReadOnly(entity, false)`, and a writable read that would promote the instance | an owning many-to-many field holds a list Torpor already wrapped whose join rows the session does not know (a plain list of your own is not refused: the next flush writes it) ([ADR-0035](../adr/0035-many-to-many-collections.md), Decision 2) | put back the list Torpor gave, or evict the entity and load it again |
 | `Lock(entity, LockMode.Force)`, `Get(id, LockMode.Force)` in a read-only call | the instance is read-only, and `Force` would update its version | make it writable with `SetReadOnly(entity, false)` first; for a `Mutable(false)` type, lock its row with `LockMode.Upgrade`, which writes nothing |
 | `Flush`, `FlushAsync` | a collection of a read-only owner changed | make the owner writable first, then change the collection; a `Mutable(false)` owner's collections change only before its insert |
 

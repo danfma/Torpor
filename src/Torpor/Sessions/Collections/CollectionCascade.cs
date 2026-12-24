@@ -47,7 +47,7 @@ public readonly struct CollectionCascade
 
     internal IElementWriteRecorder? ElementWrites { get; }
 
-    /// <summary>The tracker of the owner, in a flush's pass.</summary>
+    /// <summary>The tracker of the owner, in a flush's pass and in the check before a promotion.</summary>
     internal ICollectionWriteHost? Host { get; }
 
     /// <summary>
