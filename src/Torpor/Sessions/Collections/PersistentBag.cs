@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using Torpor.Mapping;
 
 namespace Torpor.Sessions.Collections;
 
@@ -267,25 +268,6 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
     }
 
     /// <summary>
-    /// Keeps in the queue only the untracked, non-deleted members in order so a later load reads
-    /// tracked rows from the database.
-    /// </summary>
-    private void KeepUntrackedQueued()
-    {
-        if (_queued is not { } queued)
-        {
-            return;
-        }
-
-        queued.KeepOnlyUntracked(_loader);
-
-        if (queued.Count == 0)
-        {
-            _queued = null;
-        }
-    }
-
-    /// <summary>
     /// Takes the current membership as the one the bag was read with, for an owner promoted from
     /// read-only (ADR-0032, Decision 5): the bag is unmodified, and the members it holds are its
     /// snapshot, so a member removed while the owner was read-only is no orphan. A member added
@@ -336,6 +318,78 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
         else
         {
             Keep(unwritten, unwritten);
+        }
+    }
+
+    /// <summary>Takes what a flush wrote as the state of the bag.</summary>
+    private void AcceptFlush()
+    {
+        // The unwritten members are the tail of a snapshot, and an unloaded bag keeps nothing else
+        // in it: the queue rebuilt below is made of them alone.
+        Debug.Assert(
+            _unwrittenCount <= (_snapshot?.Length ?? 0)
+                && (_items is not null || _unwrittenCount == (_snapshot?.Length ?? 0)),
+            "The unwritten members are the tail of the snapshot, and an unloaded bag holds nothing else in it."
+        );
+
+        Debug.Assert(
+            _queued is null || (_items is null && _queued.Count > 0),
+            "Only an unloaded bag holds a non-empty queue."
+        );
+
+        _modified = false;
+
+        // A member the session wrote or deleted since is no longer unwritten.
+        var unwritten =
+            _unwrittenCount > 0 ? BagBaseline<T>.StillUnwritten(Unwritten(), _loader) : null;
+
+        UntrackQueuedWithRow();
+
+        // With Persist, only unwritten additions from a read-only promotion stay queued.
+        // Without Persist, untracked additions stay queued until load, while tracked and deleted
+        // rows belong to the database query.
+        if (_loader.Join is { } join)
+        {
+            KeepUnlinkedQueued(join);
+        }
+        else if ((_loader.Cascade & Cascade.Persist) != 0)
+        {
+            _queued =
+                _items is null && unwritten is not null
+                    ? QueuedItems<T>.OfBaseline(unwritten)
+                    : null;
+        }
+        else
+        {
+            KeepUntrackedQueued();
+        }
+
+        if (_loader.KeepsSnapshot && _items is { } items)
+        {
+            Keep(BagBaseline<T>.Compose(items, unwritten), unwritten);
+        }
+        else if (_unwrittenCount > 0)
+        {
+            Keep(unwritten, unwritten);
+        }
+    }
+
+    /// <summary>
+    /// Keeps in the queue only the untracked, non-deleted members in order so a later load reads
+    /// tracked rows from the database.
+    /// </summary>
+    private void KeepUntrackedQueued()
+    {
+        if (_queued is not { } queued)
+        {
+            return;
+        }
+
+        queued.KeepOnlyUntracked(_loader);
+
+        if (queued.Count == 0)
+        {
+            _queued = null;
         }
     }
 
@@ -390,7 +444,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
         var hasRow = HasRow(item);
 
-        if (BagMembers<T>.ContainsInstance(items, item))
+        if (BagMembers<T>.HoldsInstance(items, item))
         {
             return !hasRow;
         }
@@ -516,7 +570,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
                     !(
                         _loader.Join is { } join
                             ? join.Holds(rows, added)
-                            : BagMembers<T>.ContainsInstance(rows, added)
+                            : BagMembers<T>.HoldsInstance(rows, added)
                     )
                 )
                 {
@@ -708,7 +762,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
         if (field is { Count: > 0 })
         {
-            unseen._queued = new QueuedItems<T>(field);
+            unseen._queued = QueuedItems<T>.OfAdditions(field);
         }
 
         field = unseen;

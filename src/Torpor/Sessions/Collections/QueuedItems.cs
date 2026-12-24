@@ -36,7 +36,7 @@ internal sealed class QueuedItems<T> : IList<T>
         }
     }
 
-    public QueuedItems(IList<T> items)
+    private QueuedItems(IList<T> items)
     {
         _items = new List<T>(items.Count);
         _flags = new List<QueuedEntryFlags>(items.Count);
@@ -55,6 +55,9 @@ internal sealed class QueuedItems<T> : IList<T>
 
     /// <summary>Queues members as entries of the baseline: without a row, and no addition since it.</summary>
     public static QueuedItems<T> OfBaseline(T[] items) => new(items, QueuedEntryFlags.None);
+
+    /// <summary>Queues members as additions since the baseline, without a row.</summary>
+    public static QueuedItems<T> OfAdditions(IList<T> items) => new(items);
 
     public int Count => _items.Count;
 
@@ -103,6 +106,7 @@ internal sealed class QueuedItems<T> : IList<T>
         for (var index = 0; index < _items.Count; index++)
         {
             var item = _items[index];
+
             var withRow =
                 item is not null && CollectionMembership.IsRowStanding(loader.StandingOf(item));
 

@@ -4,8 +4,8 @@ using System.Collections.Generic;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>
-/// The operations on a bag's member lists. They compare by instance, not by <c>Equals</c>, which an
-/// entity may override.
+/// The operations on a bag's member lists. Those that look for a member compare by instance, not by
+/// <c>Equals</c>, which an entity may override.
 /// </summary>
 internal static class BagMembers<T>
     where T : class
@@ -62,7 +62,7 @@ internal static class BagMembers<T>
 
         foreach (var member in members)
         {
-            if (!ContainsInstance(rows, member))
+            if (!HoldsInstance(rows, member))
             {
                 (absent ??= []).Add(member);
             }
@@ -71,7 +71,7 @@ internal static class BagMembers<T>
         return absent?.ToArray();
     }
 
-    public static bool ContainsInstance(IList<T> items, T candidate)
+    public static bool HoldsInstance(IList<T> items, T candidate)
     {
         foreach (var item in items)
         {
