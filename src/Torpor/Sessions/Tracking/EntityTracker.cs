@@ -412,58 +412,14 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         PublishValidated();
     }
 
-    public override void ThrowIfUnpublishable()
-    {
-        var staged = OpenSet();
-
-        for (var index = 0; index < staged.Count; index++)
-        {
-            var id = staged.At(index).Id;
-
-            _ownership.Ensure(
-                staged.At(index).Entity,
-                TenantAssignment.Verify,
-                TenantOperations.Publish
-            );
-
-            if (_entries.TryFindIndex(id, out _))
-            {
-                throw TrackingRefusals<TEntity, TId>.AlreadyTracked(id);
-            }
-        }
-    }
+    public override void ThrowIfUnpublishable() =>
+        OpenSet().ThrowIfUnpublishable(_entries, _ownership);
 
     public override void PublishValidated()
     {
         var staged = OpenSet();
 
-        try
-        {
-            _entries.Reserve(staged.Count);
-
-            if (AddsReadOnly(staged.Tracking))
-            {
-                for (var index = 0; index < staged.Count; index++)
-                {
-                    var entry = staged.At(index);
-
-                    _entries.AddReadOnly(entry.Id, entry.Entity);
-                }
-
-                return;
-            }
-
-            for (var index = 0; index < staged.Count; index++)
-            {
-                var entry = staged.At(index);
-
-                _entries.AddLoaded(entry.Id, entry.Entity, entry.Snapshot);
-            }
-        }
-        finally
-        {
-            staged.Close();
-        }
+        staged.PublishInto(_entries, AddsReadOnly(staged.Tracking));
     }
 
     public override void Add(TEntity entity)
@@ -479,7 +435,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (!_entries.TryFindIndex(id, out var index))
         {
-            ThrowIfStaged(id, "add");
+            _staged?.ThrowIfReserved(id, "add");
 
             // The targets it holds may be new entities that wait for their own Add (ADR-0013,
             // Decision 6); the flush ownership scan verifies them.
@@ -539,7 +495,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (!_entries.TryFindIndex(id, out var index))
         {
-            ThrowIfStaged(id, "delete");
+            _staged?.ThrowIfReserved(id, "delete");
             ThrowIfAlteredInstance(entity, id);
             TrackUnseenRemoved(id, entity);
 
@@ -1782,17 +1738,6 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         _staged is { IsOpen: true } open
             ? open
             : throw new InvalidOperationException("No staging set is open to publish.");
-
-    /// <summary>A staged key is reserved while its query call is open (ADR-0006, Decision 9).</summary>
-    private void ThrowIfStaged(TId id, string action)
-    {
-        if (_staged is { IsOpen: true } staged && staged.Contains(id))
-        {
-            throw new InvalidOperationException(
-                $"An instance of '{typeof(TEntity).FullName}' with identifier '{id}' is being read by a query of this session; {action} it after the query returns."
-            );
-        }
-    }
 
     private static bool IsRemoved(EntryState state) =>
         state is EntryState.Removed or EntryState.Deleting;
