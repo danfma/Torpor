@@ -40,7 +40,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     private int _ownerLinkWalks;
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
-    private int _verifiedEntries;
+    private OwnershipScan<TEntity, TId, TSnapshot, TOwnership> _ownershipScan;
     private ReturnedVersions _returnedVersions;
 
     /// <summary>
@@ -603,7 +603,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         _returnedVersions.Clear();
         _loaders.ResetMarks();
         _loaders.SessionCleared();
-        _verifiedEntries = 0;
+        _ownershipScan.Restart();
     }
 
     public override void CompactIfSparse()
@@ -618,7 +618,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         _links.Remap(map);
         _returnedVersions.Remap(map);
         _loaders.RemapMarks(map, _entries.Count);
-        _verifiedEntries = 0;
+        _ownershipScan.Restart();
     }
 
     public override EntityStanding StandingOf(TEntity entity)
@@ -844,60 +844,16 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         StandingAt(index) == EntityStanding.Loaded
         && !MatchesRowVersion(_entries.EntityAt(index), reader, columns);
 
-    public override void BeginFlush() => _verifiedEntries = 0;
+    public override void BeginFlush() => _ownershipScan.Restart();
 
     public override void VerifyOwnership() => VerifyOwnershipThrough(_entries.Count);
 
-    public override bool RefusesOwnership()
-    {
-        if (!_ownership.HasTenantPredicate)
-        {
-            return false;
-        }
-
-        for (var index = 0; index < _entries.Count; index++)
-        {
-            if (RefusesOwnershipAt(index))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public override bool RefusesOwnership() =>
+        OwnershipScan<TEntity, TId, TSnapshot, TOwnership>.Refuses(_entries, _ownership);
 
     /// <inheritdoc />
-    public override void VerifyOwnershipThrough(int count)
-    {
-        if (!_ownership.HasTenantPredicate)
-        {
-            return;
-        }
-
-        for (; _verifiedEntries < count; _verifiedEntries++)
-        {
-            if (RefusesOwnershipAt(_verifiedEntries))
-            {
-                _ownership.Ensure(
-                    _entries.EntityAt(_verifiedEntries),
-                    TenantAssignment.Verify,
-                    TenantOperations.Flush
-                );
-            }
-        }
-    }
-
-    /// <summary>
-    /// Tells whether the scan refuses an entry: one that will be written and whose tenant is not the
-    /// session's. A read-only loaded entry writes nothing, so it is skipped (ADR-0032, Decision 2).
-    /// </summary>
-    private bool RefusesOwnershipAt(int index) =>
-        _entries.StateAt(index) switch
-        {
-            EntryState.New or EntryState.Removed => true,
-            EntryState.Loaded => !ReadOnlyAt(index),
-            _ => false,
-        } && !HasValidMembership(_entries.EntityAt(index));
+    public override void VerifyOwnershipThrough(int count) =>
+        _ownershipScan.VerifyThrough(count, _entries, _ownership);
 
     public override void CascadeCollections(ICollectionVisitor visitor)
     {
