@@ -114,7 +114,7 @@ internal static class HierarchyResolver
             resolved[i] = ReferenceResolver.Resolve(hierarchies[i], entities, referenceType);
         }
 
-        return ValidateAcrossMappings(hierarchies, EquatableArray.From(resolved), entities);
+        return ValidateAcrossMappings(EquatableArray.From(resolved), entities);
     }
 
     /// <summary>
@@ -122,17 +122,13 @@ internal static class HierarchyResolver
     /// pipeline and the <see cref="MappedFields"/> suppressor, which must accept the same mappings.
     /// </summary>
     public static EquatableArray<MappingResult> ValidateAcrossMappings(
-        EquatableArray<MappingResult> hierarchies,
         EquatableArray<MappingResult> resolved,
         MappedEntities entities
     )
     {
         var validated = ElementTableResolver.Validate(resolved);
 
-        // Before the many-to-many resolver: a side in a hierarchy is refused for that, not for what
-        // its counterpart there could not declare.
-        var supported = ManyToManyHierarchyRefusal.Reject(hierarchies, [.. validated]);
-        var joined = ManyToManyResolver.Validate(EquatableArray.From(supported), entities);
+        var joined = ManyToManyResolver.Validate(validated, entities);
 
         return HierarchyModelPass.Apply(PropagateRejections([.. joined]));
     }

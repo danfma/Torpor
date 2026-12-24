@@ -81,8 +81,7 @@ internal sealed record MappedJoinTable(
     public static List<MappedJoinTable> Of(ReadOnlySpan<CompiledEntity?> entities)
     {
         // A class hierarchy shares one table and declares a collection on its root, so a subtype
-        // lists no table of its own and a subtype target stands for the root. The catalog refuses
-        // both until ADR-0035, Slice 3, lifts that limit.
+        // lists no table of its own and a subtype target stands for the root.
         var models = new Dictionary<Type, EntityModel>();
 
         foreach (var entity in entities)

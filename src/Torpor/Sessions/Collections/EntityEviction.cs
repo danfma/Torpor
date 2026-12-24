@@ -40,10 +40,6 @@ internal sealed class EntityEviction : ICollectionVisitor
         _queuedRows = queuedRows;
     }
 
-    public bool DecidesWrites => false;
-
-    public bool Detaches => true;
-
     /// <summary>Detaches and unregisters every queued-with-row bag owned by <paramref name="owner"/>.</summary>
     /// <param name="owner">The evicted owner.</param>
     public void DetachOwnedQueues(object owner) => _queuedRows?.DetachOwnedBy(owner);
@@ -118,6 +114,15 @@ internal sealed class EntityEviction : ICollectionVisitor
             }
         }
     }
+
+    public void VisitManyToMany<TTarget>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TTarget> field
+    )
+        where TTarget : class =>
+        // A many-to-many cascades no evict.
+        visit.DetachManyToMany(index, field);
 
     public void VisitElement<TElement, TOwnerId>(
         in CollectionCascade visit,

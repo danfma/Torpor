@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
+using Torpor.Sessions.Joins;
 
 namespace Torpor.Sessions.Collections;
 
@@ -21,7 +22,7 @@ namespace Torpor.Sessions.Collections;
 /// </para>
 /// <para>Not thread-safe, like the session.</para>
 /// </remarks>
-internal sealed class CollectionCascadePass : ICollectionVisitor
+internal sealed partial class CollectionCascadePass : ICollectionVisitor
 {
     private readonly ICascadeTrackers _trackers;
     private readonly List<IPersistentCollection> _touched = [];
@@ -34,10 +35,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     private bool _recordedOwners;
 
     public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
-
-    public bool DecidesWrites => true;
-
-    public bool Detaches => false;
 
     /// <summary>
     /// Runs the pass: rounds over the entities of every type that owns collections, repeating while

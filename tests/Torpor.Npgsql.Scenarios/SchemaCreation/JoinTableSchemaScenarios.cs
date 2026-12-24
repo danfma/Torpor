@@ -6,6 +6,7 @@ using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql.Schema;
+using Torpor.Sql.Syntax;
 using Torpor.Testing.ManyToMany;
 using Torpor.Testing.Sessions;
 
@@ -276,6 +277,46 @@ public abstract class JoinTableSchemaScenarios(ScenarioDatabase database)
     }
 
     [Test]
+    public async Task AHierarchyOwnerAndASubtypeTargetValidateWriteAndLoad()
+    {
+        await using var empty = await EmptyDatabase.CreateAsync(database);
+
+        var factory = await CreatedAsync(empty, Hierarchy);
+
+        await factory.ValidateSchemaAsync();
+
+        var (laptop, kit, tag) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+
+        await using (var writing = factory.OpenSession())
+        {
+            var added = new M2mTag(tag, "portable");
+            var owner = new M2mLaptop(laptop);
+            var linking = new M2mKit(kit);
+
+            owner.Tags.Add(added);
+            linking.Laptops.Add(owner);
+
+            writing.Add(added);
+            writing.Add(owner);
+            writing.Add(linking);
+            await writing.Flush(SessionApi.Async);
+        }
+
+        await using var reading = factory.OpenSession();
+
+        var tagged = (
+            await reading.Get<M2mAsset, Guid>(SessionApi.Async, laptop, M2mAssetAssociations.Tags)
+        )!;
+
+        var found = (
+            await reading.Get<M2mKit, Guid>(SessionApi.Async, kit, M2mKitAssociations.Laptops)
+        )!;
+
+        await Assert.That(tagged.Tags.Single().Title).IsEqualTo("portable");
+        await Assert.That(found.Laptops.Single().Id).IsEqualTo(laptop);
+    }
+
+    [Test]
     public async Task ValidationReportsAJoinTableThatIsMissingOrHasAnotherColumn()
     {
         await using var empty = await EmptyDatabase.CreateAsync(database);
@@ -358,6 +399,15 @@ public abstract class JoinTableSchemaScenarios(ScenarioDatabase database)
         {
             catalog.AddEnumColumn(column);
         }
+    }
+
+    private static void Hierarchy(MappingCatalog catalog)
+    {
+        catalog.Add<M2mAssetPersistence, M2mAsset, Guid, M2mAssetSnapshot>();
+        catalog.AddSubclass<M2mAsset, M2mLaptop>(DiscriminatorFilter.Of("laptop"));
+        catalog.Add<M2mKitPersistence, M2mKit, Guid, M2mKitSnapshot>();
+        catalog.Add<M2mTagPersistence, M2mTag, Guid, M2mTagSnapshot>();
+        catalog.Add<M2mCoursePersistence, M2mCourse, Guid, M2mCourseSnapshot>();
     }
 
     private static void Tenants(MappingCatalog catalog)

@@ -10,6 +10,9 @@ internal readonly record struct WriteKindSet
 
     private WriteKindSet(int bits) => _bits = bits;
 
+    /// <summary>Gets the set with no kind.</summary>
+    public static WriteKindSet None { get; } = new(0);
+
     /// <summary>Gets the writes of the entity's own row, which every tracker can make.</summary>
     public static WriteKindSet EntityRows { get; } =
         new(
@@ -21,11 +24,20 @@ internal readonly record struct WriteKindSet
 
     /// <summary>
     /// Gets the writes of the rows of an element collection (ADR-0036), which only the tracker of a
-    /// type that maps one can make. The rows of another table, as those of a join table, take a set
-    /// of their own, so that a session pays only for what its types map.
+    /// type that maps one can make. The rows of another table take a set of their own, so that a
+    /// session pays only for what its types map.
     /// </summary>
     public static WriteKindSet ElementRows { get; } =
         new(Bit(WriteKind.ElementDelete) | Bit(WriteKind.ElementInsert));
+
+    /// <summary>
+    /// Gets the writes of the rows of a join table (ADR-0035), which only the tracker of a type that
+    /// owns a many-to-many makes: an inverse side writes none.
+    /// </summary>
+    public static WriteKindSet JoinRows { get; } =
+        new(
+            Bit(WriteKind.JoinDeleteByOwner) | Bit(WriteKind.JoinDelete) | Bit(WriteKind.JoinInsert)
+        );
 
     /// <summary>Gets the set as one bit per kind, at the position of the kind's value.</summary>
     public int Bits => _bits;

@@ -220,11 +220,12 @@ public abstract class ClassMapping<TEntity>
     /// other, if the association is bidirectional, is <see cref="ManyToManyMapping{TTarget}.Inverse"/>.
     /// </summary>
     /// <remarks>
-    /// This version loads the collection, but does not yet write the join table: a loaded list is
-    /// read-only, and a session that would have to write a join row throws
-    /// <see cref="NotSupportedException"/>. <c>IStatelessSession</c> writes ignore collections
-    /// (ADR-0033), so a stateless insert writes no join row and a stateless delete removes none.
-    /// <c>ValidateSchemaAsync</c> compares the columns of the join table, not its keys or index.
+    /// A flush writes the join rows of the owning side: one insert or delete for each link that
+    /// changed, and all of an owner's links when it is deleted. Replacing the list of a loaded owner
+    /// deletes every link and inserts the current ones, so a value the database itself keeps in a
+    /// join row is lost. The inverse side writes nothing. <c>IStatelessSession</c> writes ignore
+    /// collections (ADR-0033), so a stateless insert writes no join row and a stateless delete
+    /// removes none. <c>ValidateSchemaAsync</c> compares the columns of the join table, not its keys or index.
     /// </remarks>
     /// <typeparam name="TTarget">The member entity, mapped in the same compilation.</typeparam>
     /// <param name="field">Field name, as a literal or constant; declared <c>IList&lt;TTarget&gt;</c>.</param>

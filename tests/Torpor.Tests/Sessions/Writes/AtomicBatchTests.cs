@@ -97,6 +97,8 @@ public sealed class AtomicBatchTests
     /// <summary>A tracker with no pending write of its own, whose updates and deletes are checked.</summary>
     private sealed class CheckedTracker() : EntityTracker(0)
     {
+        public override WriteKindSet PossibleWrites => WriteKindSet.EntityRows;
+
         public override PendingWrite NextWrite(WriteKind kind, int start) => default;
 
         public override bool HasWrite(WriteKind kind, int start) => false;

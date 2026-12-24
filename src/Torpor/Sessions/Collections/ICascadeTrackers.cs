@@ -1,3 +1,5 @@
+using Torpor.Sessions.Joins;
+
 namespace Torpor.Sessions.Collections;
 
 /// <summary>What the cascade pass needs of the session's trackers: which of them own collections, and the members of a child type.</summary>
@@ -56,12 +58,15 @@ internal interface ICascadeTrackers
     void CascadeCollections(CollectionCascadePass pass) =>
         CascadeCollections((ICollectionVisitor)pass);
 
-    /// <summary>Clears staged element collection write lists before a cascade round (ADR-0036).</summary>
+    /// <summary>Returns the join writes of the flush (ADR-0035), creating them on first use.</summary>
+    IJoinWriteRecorder EnsureJoins();
+
+    /// <summary>Clears the staged writes of element collections and of join rows before a cascade round (ADR-0036, ADR-0035).</summary>
     void ResetElementWrites();
 
-    /// <summary>Settles touched element collection bags after a successful flush (ADR-0036).</summary>
+    /// <summary>Settles touched element collection bags and clears the join writes after a successful flush.</summary>
     void AcceptElementWrites();
 
-    /// <summary>Clears staged element collection write lists after a failed flush or clear (ADR-0036).</summary>
+    /// <summary>Clears the staged writes of element collections and of join rows after a failed flush or clear.</summary>
     void RejectElementWrites();
 }

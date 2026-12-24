@@ -53,7 +53,7 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
 
     internal virtual ElementCollectionWriteSource? ElementWrites => null;
 
-    internal virtual ICollectionOwnerKey? ElementOwnerKey => null;
+    internal ICollectionOwnerKey? OwnerKey => _support?.OwnerKey;
 
     internal virtual void AttachElementWrites(ElementCollectionWriteSource source) { }
 

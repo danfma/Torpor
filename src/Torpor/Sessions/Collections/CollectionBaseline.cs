@@ -20,10 +20,6 @@ internal sealed class CollectionBaseline : ICollectionVisitor
 
     private CollectionBaseline() { }
 
-    public bool DecidesWrites => false;
-
-    public bool Detaches => false;
-
     /// <summary>Gets the value a promoted owner hands its collection fields to.</summary>
     /// <param name="owner">The promoted entity.</param>
     /// <param name="loaders">The session's loaders of the entity's collections.</param>
@@ -42,6 +38,19 @@ internal sealed class CollectionBaseline : ICollectionVisitor
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
         if (field is PersistentBag<TChild> bag && !CollectionField.IsShared(bag, visit.Owner))
+        {
+            bag.Rebaseline();
+        }
+    }
+
+    public void VisitManyToMany<TTarget>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TTarget> field
+    )
+        where TTarget : class
+    {
+        if (field is PersistentBag<TTarget> bag && !CollectionField.IsShared(bag, visit.Owner))
         {
             bag.Rebaseline();
         }

@@ -6,9 +6,9 @@ namespace Torpor.Sessions.Tracking;
 
 /// <summary>
 /// Non-generic host callbacks implemented by <see cref="EntityTracker{TEntity, TId, TSnapshot, TPersistence, TOwnership}"/>
-/// for <see cref="ElementCollectionWriteSource"/> (ADR-0036).
+/// for <see cref="ElementCollectionWriteSource"/> (ADR-0036) and the join writes (ADR-0035).
 /// </summary>
-internal interface IElementWriteHost
+internal interface ICollectionWriteHost
 {
     EntityAssociations Associations { get; }
 

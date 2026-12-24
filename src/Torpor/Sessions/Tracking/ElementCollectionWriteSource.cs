@@ -14,7 +14,7 @@ namespace Torpor.Sessions.Tracking;
 /// owner that became read-only mid-flush, and settles <c>_pendingBags</c> via
 /// <c>CollectionCascadePass.Accepted()</c> / <c>Rejected()</c>.
 /// </summary>
-internal sealed class ElementCollectionWriteSource(IElementWriteHost host)
+internal sealed class ElementCollectionWriteSource(ICollectionWriteHost host)
     : WriteSource,
         IElementWriteRecorder
 {

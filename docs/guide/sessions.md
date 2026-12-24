@@ -74,6 +74,9 @@ loaded, and send only what changed:
 - an `UPDATE` of only the changed columns per changed entity, and nothing for a clean one;
 - a `DELETE` per deleted entity;
 - the cascades of collections ([mapping](mapping.md#one-to-many-collections));
+- an `INSERT` per link added to an owning
+  [many-to-many collection](mapping.md#many-to-many-collections) and a `DELETE` per link removed, or,
+  for a replaced list, one `DELETE` of the owner's links and an `INSERT` per link;
 - a `DELETE` and an `INSERT` per value for each changed
   [element collection](mapping.md#element-collections-values-in-a-child-table).
 
@@ -87,8 +90,9 @@ nothing to write opens no connection.
 1. a version-only update of each versioned owner whose collection changed (the owner guard);
 2. every insert, parents before the entities that reference them;
 3. every update;
-4. the deletes, then the inserts, of element collection rows;
-5. every delete, children before their parents.
+4. the deletes, then the inserts, of many-to-many join rows;
+5. the deletes, then the inserts, of element collection rows;
+6. every delete, children before their parents.
 
 The order follows the mappings' references, not the order of the calls:
 
@@ -115,8 +119,9 @@ a unique value fails on the insert. Flush between the `Delete` and the `Add`.
 
 **Atomicity.** Outside a transaction, a flush is all-or-nothing. One write runs in autocommit.
 Several inserts go in one `NpgsqlBatch`, which PostgreSQL applies atomically; a flush that also
-updates, deletes or writes element collection rows runs in a transaction Torpor begins and commits
-for it, so that a stale row rolls the whole flush back. When the database refuses a write, every
+updates, deletes or writes join or element collection rows runs in a transaction Torpor begins and commits
+for it, so that a stale row rolls the whole flush back. Removing a link that is no longer there is
+a stale row too. When the database refuses a write, every
 change stays pending and the flush can be retried. When the outcome
 is unknown (the connection broke mid-flight), the session is faulted and must be discarded
 ([session state](#session-state)).
@@ -292,14 +297,17 @@ query the application runs, and that query's fetches) makes a read-only instance
 its current state as the snapshot. The flush above writes only `picked`, and a versioned update is
 still checked against the version the listing read, so a change made by someone else since the
 listing fails as stale. A change made while the instance was read-only becomes the baseline and is
-not written. A lazy or batched collection load, `Initialize` and a query that says
-`SetReadOnly(true)` never promote.
+not written, with one exception: a plain list of your own put in a collection field, such as a new
+`List<T>`, is taken by the next flush as a list you assigned then. A promotion is refused, and the instance stays
+read-only, while a many-to-many it owns holds a list that Torpor wrapped and whose join rows the
+session does not know ([Many-to-many collections](mapping.md#many-to-many-collections)). A lazy or
+batched collection load, `Initialize` and a query that says `SetReadOnly(true)` never promote.
 
 What else to know:
 
 - **`SetReadOnly(entity, true)`** drops the snapshot, and with it any pending change;
   **`SetReadOnly(entity, false)`** takes the current state as the snapshot, so only a later change
-  is written.
+  is written (see the exception and the refusal above).
 - **`Add`** of a new instance under `DefaultReadOnly` adds a writable one: the default applies to
   loads.
 - **`Delete`** of a read-only instance deletes its row, checking the version it was read with; an
