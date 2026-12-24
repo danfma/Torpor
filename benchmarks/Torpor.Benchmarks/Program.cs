@@ -4,6 +4,7 @@ using BenchmarkDotNet.Running;
 using Torpor.Benchmarks.Contenders;
 using Torpor.Benchmarks.Database;
 using Torpor.Benchmarks.EndToEnd;
+using Torpor.Benchmarks.Joins;
 using Torpor.Benchmarks.Loading;
 using Torpor.Benchmarks.Reporting;
 
@@ -13,7 +14,7 @@ public static class Program
 {
     /// <summary>
     /// Prepares the database and verifies every library once, plus the stateless write or list
-    /// contenders when the run selects those benchmarks, then hands the arguments to
+    /// or join write contenders when the run selects those benchmarks, then hands the arguments to
     /// BenchmarkDotNet (for example <c>--filter *GetById* --launchCount 3</c>). Exits with
     /// <see cref="RunOutcome.Failed"/> when a benchmark has no measurements or nothing ran.
     /// </summary>
@@ -45,6 +46,21 @@ public static class Program
         }
 
         await LoadingVerification.RunAsync(connectionString);
+
+        if (
+            BenchmarkSelection.Includes(
+                args,
+                [
+                    typeof(JoinInsertBenchmarks),
+                    typeof(JoinDeleteBenchmarks),
+                    typeof(JoinShapeInsertBenchmarks),
+                    typeof(JoinShapeDeleteBenchmarks),
+                ]
+            )
+        )
+        {
+            await JoinWriteVerification.RunAsync(connectionString);
+        }
 
         var summaries = BenchmarkSwitcher
             .FromAssembly(typeof(Program).Assembly)
