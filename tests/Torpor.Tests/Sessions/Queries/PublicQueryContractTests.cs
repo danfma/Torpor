@@ -27,6 +27,7 @@ public sealed class PublicQueryContractTests
                     + "SqlQueryHandler..ctor(Int32, Int32, IStatelessSession) | "
                     + "SqlQueryHandler.Void AppendFormatted(MappedName) | "
                     + "SqlQueryHandler.Void AppendFormatted(Nullable<>) | "
+                    + "SqlQueryHandler.Void AppendFormatted(SqlFragment) | "
                     + "SqlQueryHandler.Void AppendFormatted(T?) | "
                     + "SqlQueryHandler.Void AppendLiteral(String)"
             );
@@ -36,6 +37,45 @@ public sealed class PublicQueryContractTests
             .IsEqualTo(
                 "SqlQueryHandler.AppendFormatted<T : struct>(Nullable<T>) | "
                     + "SqlQueryHandler.AppendFormatted<T>(T)"
+            );
+    }
+
+    /// <summary>
+    /// A fragment is public API of ADR-0042, Decision 1, and its handler is what the compiler calls
+    /// for <c>SqlFragment.Of($"…")</c>, compiled into user assemblies.
+    /// </summary>
+    [Test]
+    public async Task TheFragmentAndItsHandlerExposeOnlyWhatTheAdrDecided()
+    {
+        await Assert
+            .That(SurfaceOf(typeof(SqlFragment)))
+            .IsEqualTo(
+                "SqlFragment.Boolean IsEmpty { get; } | "
+                    + "SqlFragment.static SqlFragment And(ReadOnlySpan<SqlFragment>) | "
+                    + "SqlFragment.static SqlFragment Empty { get; } | "
+                    + "SqlFragment.static SqlFragment Of(SqlFragmentHandler&) | "
+                    + "SqlFragment.static SqlFragment Or(ReadOnlySpan<SqlFragment>) | "
+                    + "SqlFragment.static SqlFragment Where(ReadOnlySpan<SqlFragment>)"
+            );
+
+        await Assert
+            .That(SurfaceOf(typeof(SqlFragmentHandler)))
+            .IsEqualTo(
+                "SqlFragmentHandler..ctor(Int32, Int32) | "
+                    + "SqlFragmentHandler.Void AppendFormatted(MappedName) | "
+                    + "SqlFragmentHandler.Void AppendFormatted(Nullable<>) | "
+                    + "SqlFragmentHandler.Void AppendFormatted(SqlFragment) | "
+                    + "SqlFragmentHandler.Void AppendFormatted(T?) | "
+                    + "SqlFragmentHandler.Void AppendLiteral(String)"
+            );
+
+        await Assert
+            .That(
+                string.Join(" | ", PublicSurface.GenericSignaturesOf(typeof(SqlFragmentHandler)))
+            )
+            .IsEqualTo(
+                "SqlFragmentHandler.AppendFormatted<T : struct>(Nullable<T>) | "
+                    + "SqlFragmentHandler.AppendFormatted<T>(T)"
             );
     }
 

@@ -141,8 +141,8 @@ internal sealed class ValueConversionsBuilder
         where TEntity : class => Claim(new EntityConversion<TEntity>());
 
     /// <summary>
-    /// Builds the registry: the core's nullable set, plus one entry per claimed slot, ambiguous
-    /// when the slot has two or more claims. The registry shares nothing mutable with the builder.
+    /// Builds the registry: the core's nullable set and the rejections of SQL text, plus one entry per
+    /// claimed slot, ambiguous when the slot has two or more claims. The registry shares nothing mutable with the builder.
     /// </summary>
     /// <returns>The registry.</returns>
     public ValueConversions Build()
@@ -167,6 +167,12 @@ internal sealed class ValueConversionsBuilder
         foreach (var collection in collections)
         {
             entries[collection.Slot] ??= collection;
+        }
+
+        // Last, so that no registration turns SQL text into a value.
+        foreach (var rejection in SqlTextConversions.All)
+        {
+            entries[rejection.Slot] = rejection;
         }
 
         return new ValueConversions(entries);
@@ -223,9 +229,9 @@ internal sealed class ValueConversionsBuilder
     {
         var length = Math.Max(_claims.Length, CoreLength());
 
-        foreach (var collection in collections)
+        foreach (var entry in collections.Concat(SqlTextConversions.All))
         {
-            length = Math.Max(length, collection.Slot + 1);
+            length = Math.Max(length, entry.Slot + 1);
         }
 
         return length;
