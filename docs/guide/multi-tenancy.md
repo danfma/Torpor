@@ -277,6 +277,9 @@ Npgsql calls of the test.)
 - **After a failed flush or a failed driver call the session is faulted: discard it and roll back.**
   PostgreSQL may have aborted the transaction (Npgsql's commit of an aborted transaction reports
   success and commits nothing), or part of the flush may be applied.
+- **After you roll your transaction back, discard the session, even when the flush succeeded**: its
+  snapshots describe writes the database no longer holds
+  ([ADR-0018](../adr/0018-supplied-connection.md), Decision 4).
 - The connection must be open and own the transaction. A factory with `TenantIsolation.Database`
   refuses a supplied connection; with the column model, keeping `app.tenant_id` equal to the
   session's tenant is the application's job.

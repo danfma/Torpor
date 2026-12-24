@@ -180,8 +180,7 @@ public abstract class SchemaRouteScenarios(ScenarioDatabase database)
 
         await SeedPublicDecoyAsync(code);
 
-        // A role of this scenario alone, with no grant at all: LoginRole grants on the shared orders
-        // table, and two concurrent GRANTs on one table fail with "tuple concurrently updated".
+        // A role of this scenario alone, with no grant at all: LoginRole always grants something.
         var role = $"torpor_{Guid.NewGuid():N}";
         var password = Guid.NewGuid().ToString("N");
 

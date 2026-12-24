@@ -81,7 +81,7 @@ public sealed class ElementCollectionFetchTests
     }
 
     private sealed class StubLoader(Type ownerType, string collection, bool allowDatabaseTypes)
-        : ElementCollectionLoader<int>(ownerType, collection, optimisticLock: true)
+        : ElementCollectionLoader<int>(ownerType, collection, optimisticLock: true, new())
     {
         internal override bool AllowDatabaseTypes => allowDatabaseTypes;
 

@@ -1000,7 +1000,7 @@ Where the built code differs from, or completes, the text above:
      `UnlinkedIds` when it comes back. A null member is refused by the flush.
    - `Cascade.Persist` does not take a target the join table already links for a new one, though its
      instance was evicted.
-   - An accepted delete of an owner detaches its many-to-many bags (`DeletedBagDetacher`, the
+   - An accepted delete of an owner detaches its many-to-many bags (`UntrackedOwnerCollections`, the
      former `ElementBagDetacher`), so adding the same instance again writes its links.
    - `Session.Delete(owner)` of a many-to-many writes `JoinDeleteByOwner` from the cascade pass's
      `Removed` mode.

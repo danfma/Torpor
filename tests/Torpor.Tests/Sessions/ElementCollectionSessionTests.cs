@@ -459,7 +459,7 @@ public sealed partial class ElementCollectionSessionTests
         var loadersA = new SingleElementLoaders(loaderA);
         var detached = PersistentElementBag<string>.Hydrated(owner, loaderA);
 
-        detached.Detach();
+        loaderA.OwnerChanges.OwnerGone(owner);
 
         var foreign = PersistentElementBag<string>.Hydrated(owner, loaderB);
 
@@ -489,7 +489,12 @@ public sealed partial class ElementCollectionSessionTests
     }
 
     private sealed class DummyElementLoader()
-        : ElementCollectionLoader<string>(typeof(Ticket), nameof(Ticket.Tags), optimisticLock: true)
+        : ElementCollectionLoader<string>(
+            typeof(Ticket),
+            nameof(Ticket.Tags),
+            optimisticLock: true,
+            new()
+        )
     {
         internal override bool IsLoadedBy(object session) => false;
 

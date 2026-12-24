@@ -299,17 +299,8 @@ public abstract partial class ManyToManyScenarios
             """
         );
 
-        // A role that does not own the join table, so row-level security checks its statements.
-        await ExecuteAsync(
-            """
-            ALTER TABLE m2m_account_tags ENABLE ROW LEVEL SECURITY;
-            DROP POLICY IF EXISTS by_tenant ON m2m_account_tags;
-            CREATE POLICY by_tenant ON m2m_account_tags
-                USING (tenant_id = current_setting('app.tenant', true)::uuid);
-            """
-        );
-
-        var role = await LoginRole.CreateAsync(database.DataSource, static name =>
+        // A role that does not own the join table, so its row-level security checks the statements.
+        await using var role = await LoginRole.CreateAsync(database.DataSource, static name =>
             $"GRANT SELECT, INSERT, UPDATE, DELETE ON m2m_accounts, m2m_tags, m2m_account_tags TO {name}"
         );
 
