@@ -56,9 +56,6 @@ public abstract class OwnedCollectionScenarios(ScenarioDatabase database)
             WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
         """;
 
-    /// <summary>The row-level security scenarios share one key, because role grants and drops from two tests at once fail with "tuple concurrently updated".</summary>
-    private const string Grants = RowSecurityFixture.Grants;
-
     private const string ForeignKeyViolation = "23503";
 
     private readonly RowSecurityFixture _rowSecurity = new(database);
@@ -199,7 +196,6 @@ public abstract class OwnedCollectionScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task ARowHiddenFromTheSessionByRowLevelSecurityMakesAChildsUpdateThrow(
@@ -242,7 +238,6 @@ public abstract class OwnedCollectionScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task AChildAddedToARootMadeInvisibleByRowSecurityIsAStaleGuardAndWritesNoChild(
@@ -280,7 +275,6 @@ public abstract class OwnedCollectionScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task ARowOfAnotherTenantWithAGuessedIdMakesADeleteThrow(SessionApi api)
@@ -313,7 +307,6 @@ public abstract class OwnedCollectionScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    [NotInParallel(Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task AnUnversionedEntityThatIsNoChildThrowsOnAHiddenRowToo(SessionApi api)
