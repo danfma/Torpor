@@ -6,7 +6,7 @@ using Torpor.Mapping;
 
 namespace Torpor.Sessions.Collections;
 
-/// <summary>What the session asks of a bag through the ports it implements explicitly.</summary>
+// What the session asks of a bag through the ports it implements explicitly.
 internal sealed partial class PersistentBag<T>
     where T : class
 {
@@ -72,7 +72,7 @@ internal sealed partial class PersistentBag<T>
         {
             _queued =
                 _items is null && unwritten is not null
-                    ? new QueuedItems<T>(unwritten, QueuedEntryFlags.None)
+                    ? QueuedItems<T>.OfBaseline(unwritten)
                     : null;
         }
         else

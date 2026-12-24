@@ -4,8 +4,8 @@ using System.Collections.Generic;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>
-/// The questions a bag asks of its members, by instance and not by <c>Equals</c>, which an entity
-/// may override.
+/// The operations on a bag's member lists. They compare by instance, not by <c>Equals</c>, which an
+/// entity may override.
 /// </summary>
 internal static class BagMembers<T>
     where T : class
@@ -99,7 +99,4 @@ internal static class BagMembers<T>
 
         return copy;
     }
-
-    public static bool IsRowStanding(EntityStanding standing) =>
-        standing is EntityStanding.Loaded or EntityStanding.Removed;
 }

@@ -4,18 +4,10 @@ using System.Collections.Generic;
 
 namespace Torpor.Sessions.Collections;
 
-[Flags]
-internal enum QueuedEntryFlags : byte
-{
-    None = 0,
-    WithRow = 1,
-    PostBaseline = 2,
-}
-
 /// <summary>
 /// Composes queued members with parallel per-entry flags inside the single <c>_queued</c> slot,
 /// exposing a read-only <see cref="IList{T}"/> view so callers cannot desync the flags while
-/// <see cref="PersistentBag{T}"/> keeps its exact size when nothing is queued.
+/// <see cref="PersistentBag{T}"/>, its only user, keeps its exact size when nothing is queued.
 /// </summary>
 internal sealed class QueuedItems<T> : IList<T>
     where T : class
@@ -32,7 +24,7 @@ internal sealed class QueuedItems<T> : IList<T>
         _flags = [];
     }
 
-    public QueuedItems(T[] items, QueuedEntryFlags flags)
+    private QueuedItems(T[] items, QueuedEntryFlags flags)
     {
         _items = new List<T>(items.Length);
         _flags = new List<QueuedEntryFlags>(items.Length);
@@ -60,6 +52,9 @@ internal sealed class QueuedItems<T> : IList<T>
         _items = new List<T>(capacity);
         _flags = new List<QueuedEntryFlags>(capacity);
     }
+
+    /// <summary>Queues members as entries of the baseline: without a row, and no addition since it.</summary>
+    public static QueuedItems<T> OfBaseline(T[] items) => new(items, QueuedEntryFlags.None);
 
     public int Count => _items.Count;
 
@@ -108,7 +103,8 @@ internal sealed class QueuedItems<T> : IList<T>
         for (var index = 0; index < _items.Count; index++)
         {
             var item = _items[index];
-            var withRow = item is not null && BagMembers<T>.IsRowStanding(loader.StandingOf(item));
+            var withRow =
+                item is not null && CollectionMembership.IsRowStanding(loader.StandingOf(item));
 
             _flags[index] = withRow ? QueuedEntryFlags.WithRow : QueuedEntryFlags.None;
             hasAnyWithRow |= withRow;
@@ -238,7 +234,7 @@ internal sealed class QueuedItems<T> : IList<T>
             var withRow =
                 loader is not null
                 && item is not null
-                && BagMembers<T>.IsRowStanding(loader.StandingOf(item));
+                && CollectionMembership.IsRowStanding(loader.StandingOf(item));
 
             if (withRow)
             {
@@ -270,4 +266,12 @@ internal sealed class QueuedItems<T> : IList<T>
     private static QueuedEntryFlags FlagsFor(bool withRow, bool postBaseline) =>
         (withRow ? QueuedEntryFlags.WithRow : QueuedEntryFlags.None)
         | (postBaseline ? QueuedEntryFlags.PostBaseline : QueuedEntryFlags.None);
+
+    [Flags]
+    private enum QueuedEntryFlags : byte
+    {
+        None = 0,
+        WithRow = 1,
+        PostBaseline = 2,
+    }
 }

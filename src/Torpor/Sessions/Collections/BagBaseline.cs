@@ -5,7 +5,8 @@ namespace Torpor.Sessions.Collections;
 
 /// <summary>
 /// How the snapshot of a bag is composed: the members the database is known to hold, then the
-/// unwritten ones, which no row holds (ADR-0032, Decision 5). The bag keeps the array and the count.
+/// unwritten ones, which no row holds (ADR-0032, Decision 5). The bag keeps the array and the count,
+/// and composes the same order itself when it fills and when an unwritten member leaves it.
 /// </summary>
 internal static class BagBaseline<T>
     where T : class

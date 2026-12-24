@@ -352,7 +352,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
             : _unwrittenCount > 0 && BagMembers<T>.HoldsInstance(Unwritten(), member);
 
     private bool HasRow(T? item) =>
-        item is not null && BagMembers<T>.IsRowStanding(_loader.StandingOf(item));
+        item is not null && CollectionMembership.IsRowStanding(_loader.StandingOf(item));
 
     /// <summary>
     /// Records the removal of a member: a change of the membership, unless no row held the member
@@ -586,17 +586,7 @@ internal sealed partial class PersistentBag<T> : IList<T>, IPersistentCollection
 
     private void DropFromUnwritten(List<T> promotedWithRow)
     {
-        List<T>? remaining = null;
-
-        foreach (var member in Unwritten())
-        {
-            if (!BagMembers<T>.ContainsInstance(promotedWithRow, member))
-            {
-                (remaining ??= []).Add(member);
-            }
-        }
-
-        var kept = remaining?.ToArray();
+        var kept = BagMembers<T>.NotIn(Unwritten(), promotedWithRow);
 
         Debug.Assert(
             Snapshot().IsEmpty,
