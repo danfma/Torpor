@@ -111,3 +111,17 @@ P50 of each round:
 | UpdateManyBenchmarks.Torpor Count=100 | base | 18.57 ms | 17.09 ms | 15.86 ms | 15.69 ms | 16.15 ms | 18.95 ms | 15.72 ms | 18.47 ms | 333.15 KB, 333.18 KB, 333.21 KB, 333.22 KB, 333.23 KB |
 | UpdateManyBenchmarks.Torpor Count=100 | head | 17.75 ms | 17.72 ms | 15.83 ms | 15.84 ms | 16.4 ms | 16.19 ms | 18.2 ms | 15.77 ms | 333.18 KB, 333.19 KB, 333.21 KB, 333.23 KB, 333.24 KB, 333.25 KB |
 | UpdateManyBenchmarks.Torpor Count=100 | ctrl | 16.45 ms | 15.63 ms | 16.18 ms | 18.91 ms | 15.71 ms | 20.85 ms | 15.48 ms | 18.67 ms | 333.16 KB, 333.17 KB, 333.18 KB, 333.19 KB, 333.20 KB, 333.21 KB |
+
+## Write half: clean flush
+
+| Row | Rounds | Base P50 | Head P50 | Difference | Per round | Control (rounds) | Control per round | Allocated base / head / control | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| CleanFlushBenchmarks.TorporFlush | 4 | 74.1 ns | 81.73 ns | +10.29% | +5.02% to +15.90% | +1.39% (4) | -3.29% to +2.05% | 0 B / 0 B / 0 B | slower |
+
+P50 of each round:
+
+| Row | Side | R1 | R2 | R3 | R4 | Allocated |
+|---|---|---:|---:|---:|---:|---:|
+| CleanFlushBenchmarks.TorporFlush | base | 74.49 ns | 73.66 ns | 75.95 ns | 73.72 ns | 0 B |
+| CleanFlushBenchmarks.TorporFlush | head | 81.35 ns | 82.1 ns | 79.77 ns | 85.44 ns | 0 B |
+| CleanFlushBenchmarks.TorporFlush | ctrl | 75.28 ns | 75.17 ns | 73.45 ns | 75.1 ns | 0 B |
