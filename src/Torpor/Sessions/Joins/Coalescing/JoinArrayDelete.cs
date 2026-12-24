@@ -25,7 +25,9 @@ internal sealed class JoinArrayDelete(
     // The statement returns rows, so a flush with one must read its results.
     public override bool ReturnsVersion(WriteKind kind) => true;
 
-    public override ReturnedRow ReadReturned(in PendingWrite write, DbDataReader reader)
+    public override bool ReadsOwnRows => true;
+
+    public override void ReadRows(DbDataReader reader)
     {
         var removed = Clean();
 
@@ -33,12 +35,9 @@ internal sealed class JoinArrayDelete(
         {
             Tally(removed, reader.GetInt64(0));
         }
-
-        return new ReturnedRow(Returned: true, Version: 0);
     }
 
-    public override async ValueTask<ReturnedRow> ReadReturnedAsync(
-        PendingWrite write,
+    public override async Task<bool> ReadRowsAsync(
         DbDataReader reader,
         CancellationToken cancellationToken
     )
@@ -50,7 +49,7 @@ internal sealed class JoinArrayDelete(
             Tally(removed, reader.GetInt64(0));
         }
 
-        return new ReturnedRow(Returned: true, Version: 0);
+        return true;
     }
 
     public override void VerifyAffected(in PendingWrite write, int affected)

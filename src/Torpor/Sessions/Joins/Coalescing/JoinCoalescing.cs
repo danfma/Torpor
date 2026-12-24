@@ -11,25 +11,25 @@ namespace Torpor.Sessions.Joins.Coalescing;
 /// </summary>
 internal static class JoinCoalescing
 {
-    /// <returns>
-    /// Whether a delete was grouped: the flush then reads its results, in a transaction.
-    /// </returns>
-    public static bool Apply(JoinWriteSource? joins, IWriteTarget target)
+    public static void Apply(JoinWriteSource? joins, IWriteTarget target)
     {
         if (joins is null || !joins.Group(target.Binder is IColumnArrayBinder))
         {
-            return false;
+            return;
         }
 
         var supported = ArrayBindingSupport.TryKnown(target.Connection, out var known)
             ? known
             : ArrayBindingSupport.Ask(target.Connection, target.Binder);
 
-        return joins.Confirm(supported);
+        if (!supported)
+        {
+            joins.Ungroup();
+        }
     }
 
     /// <summary>Asynchronous <see cref="Apply"/>.</summary>
-    public static async ValueTask<bool> ApplyAsync(
+    public static async ValueTask ApplyAsync(
         JoinWriteSource? joins,
         IWriteTarget target,
         CancellationToken cancellationToken
@@ -37,7 +37,7 @@ internal static class JoinCoalescing
     {
         if (joins is null || !joins.Group(target.Binder is IColumnArrayBinder))
         {
-            return false;
+            return;
         }
 
         var supported = ArrayBindingSupport.TryKnown(target.Connection, out var known)
@@ -46,6 +46,9 @@ internal static class JoinCoalescing
                 .AskAsync(target.Connection, target.Binder, cancellationToken)
                 .ConfigureAwait(false);
 
-        return joins.Confirm(supported);
+        if (!supported)
+        {
+            joins.Ungroup();
+        }
     }
 }

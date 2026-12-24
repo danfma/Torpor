@@ -46,7 +46,7 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
 
             if (_readsVersions && write.Source.ReturnsVersion(write.Kind))
             {
-                VerifyReturned(write, ReadReturned(target, command, write));
+                VerifyReturned(write, ReadReturned(target, command, write.Source));
             }
             else
             {
@@ -61,12 +61,14 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
     private static ReturnedVersion ReadReturned(
         IWriteTarget target,
         DbCommand command,
-        in PendingWrite write
+        WriteSource source
     )
     {
         try
         {
-            var returned = ReturnedVersion.ReadFrom(command, write);
+            var returned = source.ReadsOwnRows
+                ? ReturnedVersion.ReadRowsFrom(command, source)
+                : ReturnedVersion.ReadFrom(command);
 
             target.Connection.EndStatement(returned.Affected);
 
@@ -131,9 +133,13 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
 
                     try
                     {
-                        returned = await ReturnedVersion
-                            .ReadFromAsync(command, write, cancellationToken)
-                            .ConfigureAwait(false);
+                        returned = write.Source.ReadsOwnRows
+                            ? await ReturnedVersion
+                                .ReadRowsFromAsync(command, write.Source, cancellationToken)
+                                .ConfigureAwait(false)
+                            : await ReturnedVersion
+                                .ReadFromAsync(command, cancellationToken)
+                                .ConfigureAwait(false);
 
                         target.Connection.EndStatement(returned.Affected);
                     }

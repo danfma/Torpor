@@ -1089,7 +1089,8 @@ internal sealed class Session
             {
                 _trackers.VerifyOwnership();
 
-                var readsLinks = JoinCoalescing.Apply(_trackers.Joins, this);
+                JoinCoalescing.Apply(_trackers.Joins, this);
+
                 var first = writes.Next();
 
                 if (!first.Exists)
@@ -1105,7 +1106,7 @@ internal sealed class Session
                 }
 
                 var execution = _writeExecutions.For<PendingWriteCursor>(
-                    ProfileOf(writes, first, intoImplicitTransaction, readsLinks)
+                    ProfileOf(writes, first, intoImplicitTransaction)
                 );
 
                 _connection.BeginFlush();
@@ -1154,7 +1155,7 @@ internal sealed class Session
             {
                 _trackers.VerifyOwnership();
 
-                var readsLinks = await JoinCoalescing
+                await JoinCoalescing
                     .ApplyAsync(_trackers.Joins, this, cancellationToken)
                     .ConfigureAwait(false);
 
@@ -1175,7 +1176,7 @@ internal sealed class Session
                 }
 
                 var execution = _writeExecutions.For<PendingWriteCursor>(
-                    ProfileOf(writes, first, intoImplicitTransaction, readsLinks)
+                    ProfileOf(writes, first, intoImplicitTransaction)
                 );
 
                 _connection.BeginFlush();
@@ -1227,11 +1228,11 @@ internal sealed class Session
     private FlushProfile ProfileOf(
         in PendingWriteCursor writes,
         in PendingWrite first,
-        bool intoImplicitTransaction,
-        bool readsLinks
+        bool intoImplicitTransaction
     )
     {
         var several = writes.HasNext();
+        var readsLinks = _trackers.Joins?.ReadsLinks == true;
 
         // A delete of several links with one statement must be able to take them all back, even as
         // the only write (ADR-0035).

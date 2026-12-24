@@ -10,7 +10,7 @@ namespace Torpor.Sessions.Writes;
 /// What a write execution calls on each <see cref="PendingWrite"/> it sends: prepare its command,
 /// say whether it returns a generated version, and check what the statement did. A source knows
 /// where its writes come from (the tracked entries of a flush) and how to find the entity of one;
-/// the executions know nothing else about it. The first four members are abstract: a source that has
+/// the executions know nothing else about it. The four members are abstract: a source that has
 /// nothing to check or to return says so itself, so no default can hide a missing check.
 /// </summary>
 internal abstract class WriteSource
@@ -68,35 +68,22 @@ internal abstract class WriteSource
     );
 
     /// <summary>
-    /// Reads the result set of a write for which <see cref="ReturnsVersion"/> holds. By default it is
-    /// the generated version: one row of one field. A source whose statement returns something else
-    /// reads it here, and checks it in <see cref="VerifyAffected"/>.
+    /// Gets whether the statements that return rows are read by this source and not as a generated
+    /// version: the source reads them, and checks what it read in <see cref="VerifyAffected"/>.
     /// </summary>
-    /// <param name="write">The write that was sent.</param>
+    public virtual bool ReadsOwnRows => false;
+
+    /// <summary>Reads the result set of a write, when <see cref="ReadsOwnRows"/> holds.</summary>
     /// <param name="reader">The reader, at the write's result set.</param>
-    /// <returns>What was returned.</returns>
-    public virtual ReturnedRow ReadReturned(in PendingWrite write, DbDataReader reader)
-    {
-        var returned = reader.FieldCount == 1 && reader.Read();
+    public virtual void ReadRows(DbDataReader reader) =>
+        throw new InvalidOperationException("This write source reads no rows of its own.");
 
-        return new ReturnedRow(returned, returned ? reader.GetFieldValue<uint>(0) : 0);
-    }
-
-    /// <summary>Asynchronous <see cref="ReadReturned"/>.</summary>
-    /// <param name="write">The write that was sent.</param>
+    /// <summary>Asynchronous <see cref="ReadRows"/>.</summary>
     /// <param name="reader">The reader, at the write's result set.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns>What was returned.</returns>
-    public virtual async ValueTask<ReturnedRow> ReadReturnedAsync(
-        PendingWrite write,
+    /// <returns><see langword="true"/> once the rows are read.</returns>
+    public virtual Task<bool> ReadRowsAsync(
         DbDataReader reader,
         CancellationToken cancellationToken
-    )
-    {
-        var returned =
-            reader.FieldCount == 1
-            && await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-
-        return new ReturnedRow(returned, returned ? reader.GetFieldValue<uint>(0) : 0);
-    }
+    ) => throw new InvalidOperationException("This write source reads no rows of its own.");
 }

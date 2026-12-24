@@ -6,14 +6,17 @@ namespace Torpor.Sessions.Joins.Coalescing;
 internal static class JoinArrayThresholds
 {
     /// <summary>
-    /// Deletes. Benchmark note 0025: one statement is slower for 1 row (+49%) and 2 rows (+9%),
-    /// and faster from 5 rows (-15% at 5, -38% at 10, -79% at 1,000).
+    /// Deletes. Through the flush, one statement is slower than a command per link at 5 rows (+12%
+    /// to +17%) and, with a composite key, at 6 (+5%); at 7 no key shape measured is slower, and at 8
+    /// all are faster (-9% to -12%; ADR-0035, Slice 5). By hand it was faster from 5 (benchmark note
+    /// 0025).
     /// </summary>
-    public const int Delete = 5;
+    public const int Delete = 7;
 
     /// <summary>
-    /// Inserts. Benchmark note 0025: one statement is slower for 1 row (+23%) and 2 rows (+12%),
-    /// not distinguishable at 5 and 10 with most key shapes, and faster at 100 with three of four.
+    /// Inserts. Through the flush, one statement is faster from 10 rows with every key shape
+    /// measured (-16% to -23% at 10, -64% to -67% at 100; ADR-0035, Slice 5). Smaller sizes were not
+    /// measured through the flush; by hand, 5 rows were not distinguishable (benchmark note 0025).
     /// </summary>
-    public const int Insert = 100;
+    public const int Insert = 10;
 }

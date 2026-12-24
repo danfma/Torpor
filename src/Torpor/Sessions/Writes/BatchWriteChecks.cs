@@ -98,10 +98,23 @@ internal struct BatchWriteChecks
 
             reading = true;
 
-            var write = _writes[index].Write;
-            var row = write.Source.ReadReturned(write, reader);
+            var source = _writes[index].Write.Source;
 
-            _writes[index] = _writes[index] with { Returned = row.Returned, Version = row.Version };
+            if (source.ReadsOwnRows)
+            {
+                source.ReadRows(reader);
+                _writes[index] = _writes[index] with { Returned = true };
+
+                continue;
+            }
+
+            var returned = reader.FieldCount == 1 && reader.Read();
+
+            _writes[index] = _writes[index] with
+            {
+                Returned = returned,
+                Version = returned ? reader.GetFieldValue<uint>(0) : 0,
+            };
         }
     }
 
@@ -130,13 +143,25 @@ internal struct BatchWriteChecks
 
             reading = true;
 
-            var write = _writes[index].Write;
+            var source = _writes[index].Write.Source;
 
-            var row = await write
-                .Source.ReadReturnedAsync(write, reader, cancellationToken)
-                .ConfigureAwait(false);
+            if (source.ReadsOwnRows)
+            {
+                await source.ReadRowsAsync(reader, cancellationToken).ConfigureAwait(false);
+                _writes[index] = _writes[index] with { Returned = true };
 
-            _writes[index] = _writes[index] with { Returned = row.Returned, Version = row.Version };
+                continue;
+            }
+
+            var returned =
+                reader.FieldCount == 1
+                && await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+
+            _writes[index] = _writes[index] with
+            {
+                Returned = returned,
+                Version = returned ? reader.GetFieldValue<uint>(0) : 0,
+            };
         }
     }
 

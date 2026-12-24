@@ -119,7 +119,16 @@ public sealed class JoinArrayWriteTests
     [Test]
     public async Task LinksOfSeveralOwnersGoTogether()
     {
-        var database = new JoinDatabase((1, 1), (1, 2), (1, 3), (2, 4), (2, 5), (2, 6));
+        var database = new JoinDatabase(
+            (1, 1),
+            (1, 2),
+            (1, 3),
+            (1, 4),
+            (2, 5),
+            (2, 6),
+            (2, 7),
+            (2, 8)
+        );
 
         using var session = database.Open();
 
@@ -133,7 +142,7 @@ public sealed class JoinArrayWriteTests
         await Assert
             .That(database.Statements)
             .IsEquivalentTo(
-                [$"{DeleteMany.TrimEnd()} [1;1;1;2;2;2,1;2;3;4;5;6]"],
+                [$"{DeleteMany.TrimEnd()} [1;1;1;1;2;2;2;2,1;2;3;4;5;6;7;8]"],
                 CollectionOrdering.Matching
             );
     }
@@ -162,10 +171,19 @@ public sealed class JoinArrayWriteTests
     [Arguments(SessionApi.Async)]
     public async Task AMissingLinkNamesTheOwnerOfTheFirstOne(SessionApi api)
     {
-        var database = new JoinDatabase((1, 1), (1, 2), (1, 3), (2, 4), (2, 5), (3, 6));
+        var database = new JoinDatabase(
+            (1, 1),
+            (1, 2),
+            (1, 3),
+            (2, 4),
+            (2, 5),
+            (2, 6),
+            (3, 7),
+            (3, 8)
+        );
 
-        // The fourth and the sixth links are gone; the fourth is of article 2.
-        database.Removed = static _ => [5, 3, 1, 2];
+        // The fourth and the seventh links are gone; the fourth is of article 2.
+        database.Removed = static _ => [8, 6, 5, 3, 1, 2];
 
         await using var session = database.Factory.OpenSession();
 

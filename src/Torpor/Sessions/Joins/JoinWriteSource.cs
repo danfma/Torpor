@@ -16,17 +16,21 @@ namespace Torpor.Sessions.Joins;
 /// </summary>
 internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
 {
-    private readonly List<JoinWrite> _ownerDeletes = [];
+    // Read where there is no delete by owner, and never written.
+    private static readonly List<JoinWrite> NoWrites = [];
+
+    // Made on the first delete by owner: most flushes have none.
+    private List<JoinWrite>? _ownerDeletes;
     private readonly List<JoinWrite> _pairDeletes = [];
     private readonly List<JoinWrite> _pairInserts = [];
     private JoinArrayGrouping? _grouping;
 
     /// <summary>Gets whether a flush holds join writes it has not accepted or rejected.</summary>
     public bool HasWrites =>
-        _ownerDeletes.Count > 0 || _pairDeletes.Count > 0 || _pairInserts.Count > 0;
+        _ownerDeletes is { Count: > 0 } || _pairDeletes.Count > 0 || _pairInserts.Count > 0;
 
     public void DeleteByOwner(in JoinOwner owner) =>
-        _ownerDeletes.Add(new JoinWrite(owner, Keys: null, Position: 0));
+        (_ownerDeletes ??= []).Add(new JoinWrite(owner, Keys: null, Position: 0));
 
     public void Delete(in JoinOwner owner, IJoinKeys keys, int position) =>
         _pairDeletes.Add(new JoinWrite(owner, keys, position));
@@ -36,7 +40,9 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
 
     /// <summary>Tells whether the flush holds a write of the links of one owner.</summary>
     public bool IsWriting(object owner) =>
-        Holds(_ownerDeletes, owner) || Holds(_pairDeletes, owner) || Holds(_pairInserts, owner);
+        (_ownerDeletes is not null && Holds(_ownerDeletes, owner))
+        || Holds(_pairDeletes, owner)
+        || Holds(_pairInserts, owner);
 
     private static bool Holds(List<JoinWrite> list, object owner)
     {
@@ -50,6 +56,9 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
 
         return false;
     }
+
+    /// <summary>Gets whether a delete of several links is grouped, so the flush reads its rows.</summary>
+    public bool ReadsLinks => _grouping?.Deletes == true;
 
     /// <summary>Groups the links that can go together, when the binder writes columns as arrays.</summary>
     /// <returns>Whether there is a group.</returns>
@@ -73,22 +82,13 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
         return _grouping.HasCommands;
     }
 
-    /// <summary>Keeps the groups, or drops them when the data source writes no arrays.</summary>
-    /// <returns>Whether a delete is grouped.</returns>
-    public bool Confirm(bool supported)
-    {
-        if (!supported)
-        {
-            _grouping!.Ungroup(_pairDeletes, _pairInserts);
-        }
-
-        return _grouping!.Deletes;
-    }
+    /// <summary>Drops the groups: the data source writes no arrays.</summary>
+    public void Ungroup() => _grouping?.Release();
 
     public void Clear()
     {
         _grouping?.Release();
-        _ownerDeletes.Clear();
+        _ownerDeletes?.Clear();
         _pairDeletes.Clear();
         _pairInserts.Clear();
     }
@@ -96,7 +96,7 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
     public PendingWrite NextWrite(WriteKind kind, int start)
     {
         var list = ListFor(kind);
-        var index = NextWithACommand(list, start);
+        var index = NextWithACommand(kind, list, start);
 
         if (index >= list.Count)
         {
@@ -110,20 +110,29 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
             owner.Host.ThrowIfIdentifierAltered(owner.EntryIndex);
         }
 
-        return new PendingWrite((WriteSource?)list[index].Command ?? this, index, kind, default);
+        return new PendingWrite(
+            (WriteSource?)_grouping?.CommandAt(kind, index) ?? this,
+            index,
+            kind,
+            default
+        );
     }
 
     public bool HasWrite(WriteKind kind, int start)
     {
         var list = ListFor(kind);
 
-        return NextWithACommand(list, start) < list.Count;
+        return NextWithACommand(kind, list, start) < list.Count;
     }
 
     // A link that goes with an earlier one has no command of its own.
-    private static int NextWithACommand(List<JoinWrite> list, int start)
+    private int NextWithACommand(WriteKind kind, List<JoinWrite> list, int start)
     {
-        while (start < list.Count && list[start].Command is { } command && command.First != start)
+        while (
+            start < list.Count
+            && _grouping?.CommandAt(kind, start) is { } command
+            && command.First != start
+        )
         {
             start++;
         }
@@ -238,7 +247,7 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
     private List<JoinWrite> ListFor(WriteKind kind) =>
         kind switch
         {
-            WriteKind.JoinDeleteByOwner => _ownerDeletes,
+            WriteKind.JoinDeleteByOwner => _ownerDeletes ?? NoWrites,
             WriteKind.JoinDelete => _pairDeletes,
             WriteKind.JoinInsert => _pairInserts,
             _ => throw new ArgumentOutOfRangeException(

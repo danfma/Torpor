@@ -49,7 +49,9 @@ internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
             {
                 if (returnsVersion)
                 {
-                    returned = ReturnedVersion.ReadFrom(command, first);
+                    returned = first.Source.ReadsOwnRows
+                        ? ReturnedVersion.ReadRowsFrom(command, first.Source)
+                        : ReturnedVersion.ReadFrom(command);
                     affected = returned.Affected;
                 }
                 else
@@ -112,9 +114,13 @@ internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
             {
                 if (returnsVersion)
                 {
-                    returned = await ReturnedVersion
-                        .ReadFromAsync(command, first, cancellationToken)
-                        .ConfigureAwait(false);
+                    returned = first.Source.ReadsOwnRows
+                        ? await ReturnedVersion
+                            .ReadRowsFromAsync(command, first.Source, cancellationToken)
+                            .ConfigureAwait(false)
+                        : await ReturnedVersion
+                            .ReadFromAsync(command, cancellationToken)
+                            .ConfigureAwait(false);
 
                     affected = returned.Affected;
                 }
