@@ -993,7 +993,11 @@ is spare.
   flush was found and fixed ([#93](https://github.com/danfma/Torpor/issues/93),
   [benchmark 0024](../benchmarks/0024-clean-flush-write-kinds.md)): types without
   collections are back to about 1 ns of before, and a type that owns a collection keeps about 8%.
-  The gate still waits for the longer comparison.**
+  A longer comparison of the read half, at `0ed9d8b1` against
+  `e783039d` with a second build of the base as noise control, distinguished none of its 12 rows from
+  noise, and the clean flush of an order, which owns a collection, was 8.9% slower in 2 rounds. The
+  write half (`InsertMany`, `UpdateMany`, `LoadModifyFlush`) was not compared again, so the gate stays
+  open.**
 - **Slice 7 (`SessionContext`):** Update `KnownEntity.Of` and `ContextEntity.Of` so a
   `SubclassMap` inherits root `Shape`, `IsVersioned`, root + ancestor + own `Columns`,
   `Collections`, and `Components`, while `ChildOwnership` is computed **per `edge.Child`
