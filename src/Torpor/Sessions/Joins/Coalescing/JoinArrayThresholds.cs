@@ -15,7 +15,7 @@ internal static class JoinArrayThresholds
     /// <summary>
     /// Inserts. Through the flush, one statement is faster from 10 rows with every key shape
     /// measured (-16% to -23% at 10, -64% to -67% at 100; ADR-0035, Slice 5). Smaller sizes were not
-    /// measured through the flush; by hand, 5 rows were not distinguishable (benchmark note 0027).
+    /// measured through the flush; by hand, 5 rows were not distinguishable (benchmark note 0025).
     /// </summary>
     public const int Insert = 10;
 

@@ -344,7 +344,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
         if (_entries.TryFindIndex(id, out _))
         {
-            throw AlreadyTracked(id);
+            throw TrackingRefusals<TEntity, TId>.AlreadyTracked(id);
         }
 
         if (AddsReadOnly(tracking))
@@ -375,5 +375,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     private static TSub RequireSubtype<TSub>(TEntity entity, TId id)
         where TSub : class, TEntity =>
-        entity is TSub typed ? typed : throw WrongClass(typeof(TSub), id, entity.GetType());
+        entity is TSub typed
+            ? typed
+            : throw TrackingRefusals<TEntity, TId>.WrongClass(typeof(TSub), id, entity.GetType());
 }

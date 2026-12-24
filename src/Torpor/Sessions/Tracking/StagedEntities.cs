@@ -157,6 +157,73 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot> : IStagedIdentifie
 
     TId IStagedIdentifiers<TId>.IdentifierAt(int index) => At(index).Id;
 
+    /// <summary>A staged key is reserved while its query call is open (ADR-0006, Decision 9).</summary>
+    /// <exception cref="InvalidOperationException">The open set holds the identifier.</exception>
+    public void ThrowIfReserved(TId id, string action)
+    {
+        if (IsOpen && Contains(id))
+        {
+            throw new InvalidOperationException(
+                $"An instance of '{typeof(TEntity).FullName}' with identifier '{id}' is being read by a query of this session; {action} it after the query returns."
+            );
+        }
+    }
+
+    /// <summary>Checks every staged entity against the session's ownership and the identity map, changing neither.</summary>
+    /// <exception cref="InvalidOperationException">A staged key is tracked already.</exception>
+    public void ThrowIfUnpublishable<TOwnership>(
+        EntityEntryTable<TEntity, TId, TSnapshot> entries,
+        TOwnership ownership
+    )
+        where TOwnership : struct, IEntityOwnership<TEntity>
+    {
+        for (var index = 0; index < _count; index++)
+        {
+            var id = At(index).Id;
+
+            ownership.Ensure(At(index).Entity, TenantAssignment.Verify, TenantOperations.Publish);
+
+            if (entries.TryFindIndex(id, out _))
+            {
+                throw TrackingRefusals<TEntity, TId>.AlreadyTracked(id);
+            }
+        }
+    }
+
+    /// <summary>Tracks every staged entity as loaded and closes the set, whatever happens.</summary>
+    /// <param name="entries">The identity map that takes them.</param>
+    /// <param name="readOnly">Whether they are tracked without a snapshot.</param>
+    public void PublishInto(EntityEntryTable<TEntity, TId, TSnapshot> entries, bool readOnly)
+    {
+        try
+        {
+            entries.Reserve(_count);
+
+            if (readOnly)
+            {
+                for (var index = 0; index < _count; index++)
+                {
+                    var entry = At(index);
+
+                    entries.AddReadOnly(entry.Id, entry.Entity);
+                }
+
+                return;
+            }
+
+            for (var index = 0; index < _count; index++)
+            {
+                var entry = At(index);
+
+                entries.AddLoaded(entry.Id, entry.Entity, entry.Snapshot);
+            }
+        }
+        finally
+        {
+            Close();
+        }
+    }
+
     /// <summary>Empties and closes the set, so the next call can open it; its storage is kept.</summary>
     public void Close()
     {
