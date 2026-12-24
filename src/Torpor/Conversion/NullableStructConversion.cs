@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Data.Common;
+using Torpor.Conversion.Arrays;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Conversion;
@@ -16,6 +18,12 @@ internal sealed class NullableStructConversion<TDomain, TProvider, TConverter>
 {
     public override string Registration =>
         ConverterRegistration.Of<TDomain, TProvider, TConverter>();
+
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.OfNullable<TDomain?, TProvider>(
+            new NullableStructElements<TDomain, TProvider, TConverter>(),
+            Registration
+        );
 
     public override TDomain? Read(DbDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal)

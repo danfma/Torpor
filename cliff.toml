@@ -1,0 +1,41 @@
+# Release notes, grouped from the squash commit subjects (the PR titles). scripts/release-notes.sh
+# runs git-cliff with this file, then links the PR numbers and copies the migration text of each
+# breaking change from its PR body. The script picks the range, so no tag splits it.
+# It reads "## " headings, "- " entries, "@breaking" and "@total <count>", and fails on other lines.
+[changelog]
+header = ""
+body = """
+{% set breaking = commits | filter(attribute="breaking", value=true) %}\
+{% set others = commits | filter(attribute="breaking", value=false) %}\
+{% if breaking | length > 0 %}
+## ⚠️ Breaking changes
+@breaking
+{% for c in breaking %}
+- {% if c.scope %}**{{ c.scope }}:** {% endif %}{{ c.message | split(pat="\n") | first | upper_first }}\
+{% endfor %}
+{% endif %}\
+{% for group, items in others | group_by(attribute="group") %}{% if group != "omitted" %}
+## {{ group | striptags | trim }}
+{% for c in items %}
+- {% if c.scope %}**{{ c.scope }}:** {% endif %}{{ c.message | split(pat="\n") | first | upper_first }}\
+{% endfor %}
+{% endif %}{% endfor %}
+@total {{ commits | length }}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+# Unconventional and omitted commits are kept, so that the notes can say how many there were.
+filter_unconventional = false
+protect_breaking_commits = true
+sort_commits = "oldest"
+commit_parsers = [
+  { message = "^feat[(!:]", group = "<!-- 1 -->✨ Features" },
+  { message = "^fix[(!:]", group = "<!-- 2 -->🐛 Fixes" },
+  { message = "^perf\\(benchmarks", group = "omitted" },
+  { message = "^perf[(!:]", group = "<!-- 3 -->⚡ Performance" },
+  { message = "^docs\\(adr", group = "omitted" },
+  { message = "^docs[(!:]", group = "<!-- 4 -->📚 Documentation" },
+  { message = ".*", group = "omitted" },
+]

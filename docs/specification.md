@@ -643,8 +643,10 @@ corresponding feature is implemented.
    value objects, collections, generic entities, and base-class fields through the declaring type.
 9. **Multi-targeting cost.** `net10.0` + `net11.0` doubles the build/test matrix from day one;
    features that are only available on `net11.0` must be isolated behind `#if NET11_0_OR_GREATER`.
-   *Open:* the AOT, integration and Npgsql suites run on `net10.0` only; `net11.0` is built and
-   unit-tested only ([ADR-0001](adr/0001-aot-member-access.md), "Environment verified");
+   The Npgsql scenarios and the Ordering sample are published and run as Native AOT on both
+   frameworks; `Ordering.Domain`, `Ordering.Persistence` and the testing libraries they reference
+   are built for `net10.0` only. *Open:* the integration suite and the AOT spikes run on `net10.0` only; on `net11.0`
+   they are not exercised ([ADR-0001](adr/0001-aot-member-access.md), "Environment verified");
    [ADR-0004](adr/0004-dialect-binding-and-runtime-contract.md#implementation-details-decided-in-phase-3-slice-4-npgsql)
    notes that Npgsql 11.0.0 ships a `net10.0` asset only, which the `net11.0` build of
    `Torpor.Npgsql` reuses.

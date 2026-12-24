@@ -265,7 +265,7 @@ and every round has the same sign.
 - **None of the 12 rows of the read half is distinguishable.** Their differences of medians run from
   -3.99% to +1.08%, and 11 of the 12 are below zero, as is the control in most of them. No row shows
   the 1% to 2% cost of the earlier run. This does not show that the cost is zero: single rounds of
-  the control differed from the base by up to 7%.
+  the control differed from the base by up to 9.6%.
 - **Allocations** differ by at most about 0.1 KB per operation. On `TorporFetch` and on
   `StatelessList.Stateless` the head's figures are slightly above both base builds (up to about
   0.1 KB of 727 KB). This was not investigated.

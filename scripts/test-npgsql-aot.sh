@@ -2,7 +2,8 @@
 # Publishes the Npgsql scenarios (tests/Torpor.Npgsql.AotTests) and the Ordering sample
 # (samples/Ordering/Ordering.App) as Native AOT, fails on any IL diagnostic, and runs both native
 # binaries against the same PostgreSQL database. Used by the npgsql-aot CI job and (optionally)
-# scripts/test-cloud.sh. Usage: scripts/test-npgsql-aot.sh
+# scripts/test-cloud.sh. Usage: scripts/test-npgsql-aot.sh [framework]
+# The framework is net10.0 (the default) or net11.0, one that both projects declare.
 #
 # Database: TORPOR_TEST_PG when set; otherwise a throwaway digest-pinned container on a free port,
 # removed on exit, also on failure. It is not started with --rm, so a container that dies during
@@ -12,6 +13,12 @@
 # and scripts/check-postgres-image.sh for renewal.
 set -euo pipefail
 
+if [ "$#" -gt 1 ] || [[ ! "${1:-net10.0}" =~ ^net[0-9]+\.[0-9]+$ ]]; then
+  echo "test-npgsql-aot: usage: scripts/test-npgsql-aot.sh [framework], such as net11.0." >&2
+  exit 2
+fi
+
+framework="${1:-net10.0}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 scenarios_project="$root/tests/Torpor.Npgsql.AotTests"
 app_project="$root/samples/Ordering/Ordering.App"
@@ -46,16 +53,16 @@ if [ -z "${TORPOR_TEST_PG:-}" ]; then
 fi
 
 # Up-to-date native intermediates let the next publish skip the Native AOT compiler, and with it
-# every IL diagnostic: a run after a failed one would pass. Removing them (obj/Release/net10.0/<rid>/
+# every IL diagnostic: a run after a failed one would pass. Removing them (obj/Release/<framework>/<rid>/
 # native) forces the whole-program analysis on every run; the IL builds, including the JIT test
 # build, stay incremental.
 publish_native() {
   local project="$1" name
   name="$(basename "$project")"
 
-  rm -rf "$project"/obj/Release/net10.0/*/native
+  rm -rf "$project/obj/Release/$framework"/*/native
 
-  dotnet publish "$project" -c Release -f net10.0 -p:PublishAot=true \
+  dotnet publish "$project" -c Release -f "$framework" -p:PublishAot=true \
     --use-current-runtime -o "$work/$name" 2>&1 | tee "$work/$name.publish.log"
 
   if grep -qE "(warning|error) IL[0-9]{4}" "$work/$name.publish.log"; then

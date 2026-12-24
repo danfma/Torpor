@@ -51,4 +51,10 @@ public readonly struct ParameterSink
     /// <param name="databaseType">The unquoted database type name, optionally schema-qualified.</param>
     public void AddNullWithDatabaseType(string databaseType) =>
         _binder.AddNullWithDatabaseType(_parameters, databaseType);
+
+    /// <summary>Appends a parameter holding an array of a named database type, such as a native enum.</summary>
+    /// <param name="values">The elements, null for a NULL one; a NULL array goes through <see cref="AddNullWithDatabaseType"/>.</param>
+    /// <param name="databaseType">The unquoted database type name of an element, optionally schema-qualified.</param>
+    public void AddArrayWithDatabaseType(string?[] values, string databaseType) =>
+        _binder.AddArrayWithDatabaseType(_parameters, values, databaseType);
 }

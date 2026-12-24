@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Data.Common;
+using Torpor.Conversion.Arrays;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Conversion;
@@ -11,6 +13,12 @@ internal sealed class StructConversion<TDomain, TProvider, TConverter> : ValueCo
 {
     public override string Registration =>
         ConverterRegistration.Of<TDomain, TProvider, TConverter>();
+
+    public override IReadOnlyList<ValueConversion> Collections =>
+        CollectionConversions.Of<TDomain, TProvider>(
+            new ConvertedElements<TDomain, TProvider, TConverter>(),
+            Registration
+        );
 
     public override TDomain Read(DbDataReader reader, int ordinal) =>
         TConverter.FromProvider(ProviderColumns.Read<TProvider>(reader, ordinal));
