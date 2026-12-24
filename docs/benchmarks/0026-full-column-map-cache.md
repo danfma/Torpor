@@ -72,37 +72,37 @@ The harness is `benchmarks/Torpor.Benchmarks/Queries/ColumnMaps`. Nothing under 
 
 <!-- tables -->
 
-## Results after 2 of 8 rounds
+## Results after 4 of 8 rounds
 
 ### One text, preparation off: A cached, B full
 
 | Shape | Rows | P50 A | P50 B | B − A | Per round | Control − A | Control per round | Bytes A | Bytes B | Extra bytes | Verdict |
 |---|---:|---:|---:|---:|---|---:|---|---:|---:|---:|---|
-| narrow | 1 | 85.1 µs | 84.9 µs | -0.27% | -1.0 to +0.5% | +1.17% | +0.3 to +2.1% | 7,102 | 7,293 | +191 (+2.7%) | not distinguishable |
-| wide | 1 | 120.7 µs | 121.5 µs | +0.63% | +0.3 to +0.9% | +1.27% | +0.4 to +2.2% | 9,941 | 10,321 | +380 (+3.8%) | not distinguishable |
-| projection | 1 | 85.7 µs | 85.7 µs | -0.06% | -0.1 to -0.1% | -0.82% | -1.9 to +0.2% | 5,046 | 5,279 | +234 (+4.6%) | not distinguishable |
-| narrow | 100 | 156.1 µs | 157.6 µs | +0.98% | +0.8 to +1.2% | +0.46% | -0.1 to +1.0% | 43,466 | 43,609 | +144 (+0.3%) | slower |
-| wide | 100 | 306.1 µs | 309.8 µs | +1.21% | +0.4 to +2.1% | -0.32% | -0.6 to -0.1% | 110,683 | 111,068 | +384 (+0.3%) | slower |
-| projection | 100 | 153.0 µs | 152.9 µs | -0.11% | -0.4 to +0.2% | -0.06% | -0.5 to +0.4% | 18,224 | 18,400 | +176 (+1.0%) | not distinguishable |
+| narrow | 1 | 85.4 µs | 85.3 µs | -0.14% | -1.0 to +0.5% | +1.00% | +0.3 to +2.1% | 7,114 | 7,262 | +148 (+2.1%) | not distinguishable |
+| wide | 1 | 121.0 µs | 121.5 µs | +0.41% | -1.7 to +2.3% | +0.48% | -1.5 to +2.2% | 9,941 | 10,321 | +380 (+3.8%) | not distinguishable |
+| projection | 1 | 85.7 µs | 86.6 µs | +1.02% | -0.1 to +3.8% | +2.09% | -1.9 to +6.4% | 5,052 | 5,279 | +227 (+4.5%) | not distinguishable |
+| narrow | 100 | 157.2 µs | 157.3 µs | +0.05% | -0.2 to +1.2% | +0.12% | -0.1 to +5.0% | 43,466 | 43,609 | +144 (+0.3%) | not distinguishable |
+| wide | 100 | 308.2 µs | 311.4 µs | +1.04% | -5.1 to +2.1% | -0.52% | -3.5 to -0.1% | 110,683 | 111,067 | +384 (+0.3%) | not distinguishable |
+| projection | 100 | 153.0 µs | 162.6 µs | +6.29% | -0.4 to +14.0% | +0.58% | -0.5 to +3.4% | 18,224 | 18,400 | +176 (+1.0%) | not distinguishable |
 
 ### The mix of 128 texts, preparation off: A holds all, B holds 64
 
 | Shape | Rows | P50 A | P50 B | B − A | Per round | Control − A | Control per round | Bytes A | Bytes B | Extra bytes | Verdict |
 |---|---:|---:|---:|---:|---|---:|---|---:|---:|---:|---|
-| narrow | 1 | 87.9 µs | 90.1 µs | +2.44% | +2.1 to +2.8% | +0.55% | -0.9 to +2.0% | 7,500 | 7,591 | +91 (+1.2%) | slower |
-| wide | 1 | 141.1 µs | 143.0 µs | +1.35% | +1.0 to +1.7% | +0.25% | +0.2 to +0.3% | 10,315 | 10,510 | +195 (+1.9%) | slower |
-| projection | 1 | 89.0 µs | 87.3 µs | -1.88% | -2.8 to -1.0% | -1.53% | -4.2 to +1.2% | 5,433 | 5,551 | +118 (+2.2%) | faster |
-| narrow | 100 | 149.0 µs | 147.9 µs | -0.73% | -0.9 to -0.6% | +0.11% | -0.0 to +0.2% | 43,850 | 43,923 | +73 (+0.2%) | faster |
-| wide | 100 | 335.4 µs | 340.8 µs | +1.63% | +0.0 to +3.2% | -1.05% | -4.4 to +2.5% | 111,065 | 111,257 | +192 (+0.2%) | slower |
-| projection | 100 | 158.8 µs | 158.6 µs | -0.11% | -0.3 to +0.1% | -9.02% | -15.9 to -0.8% | 18,605 | 18,694 | +88 (+0.5%) | not distinguishable |
+| narrow | 1 | 91.2 µs | 90.3 µs | -0.96% | -4.5 to +2.8% | -3.11% | -7.1 to +2.0% | 7,500 | 7,580 | +79 (+1.1%) | not distinguishable |
+| wide | 1 | 152.9 µs | 153.7 µs | +0.55% | +0.2 to +1.8% | -0.23% | -0.6 to +2.3% | 10,315 | 10,510 | +195 (+1.9%) | slower |
+| projection | 1 | 99.7 µs | 97.8 µs | -1.98% | -2.8 to +0.0% | +0.00% | -4.2 to +3.5% | 5,429 | 5,521 | +92 (+1.7%) | not distinguishable |
+| narrow | 100 | 151.4 µs | 163.0 µs | +7.67% | -0.9 to +15.6% | +7.50% | -4.6 to +21.4% | 43,850 | 43,923 | +73 (+0.2%) | not distinguishable |
+| wide | 100 | 334.8 µs | 343.1 µs | +2.47% | +0.0 to +8.0% | -0.89% | -4.4 to +11.6% | 111,065 | 111,257 | +192 (+0.2%) | slower |
+| projection | 100 | 173.9 µs | 173.8 µs | -0.06% | -1.8 to +0.9% | -7.15% | -15.9 to +1.5% | 18,605 | 18,694 | +88 (+0.5%) | not distinguishable |
 
 ### One text, one row, preparation on: A cached, B full
 
 | Shape | Rows | P50 A | P50 B | B − A | Per round | Control − A | Control per round | Bytes A | Bytes B | Extra bytes | Verdict |
 |---|---:|---:|---:|---:|---|---:|---|---:|---:|---:|---|
-| narrow | 1 | 61.0 µs | 64.4 µs | +5.62% | +3.5 to +7.9% | +8.68% | +7.1 to +10.4% | 7,014 | 7,184 | +169 (+2.4%) | not distinguishable |
-| wide | 1 | 68.7 µs | 63.1 µs | -8.08% | -17.4 to +3.2% | +1.50% | -17.5 to +24.5% | 9,062 | 9,337 | +275 (+3.0%) | not distinguishable |
-| projection | 1 | 60.2 µs | 57.5 µs | -4.55% | -14.6 to +6.4% | +7.95% | +1.9 to +14.6% | 5,080 | 5,160 | +80 (+1.6%) | not distinguishable |
+| narrow | 1 | 64.6 µs | 64.4 µs | -0.33% | -7.0 to +7.9% | +2.56% | -3.8 to +10.4% | 7,017 | 7,163 | +147 (+2.1%) | not distinguishable |
+| wide | 1 | 68.5 µs | 63.1 µs | -7.93% | -17.4 to +3.2% | +12.43% | -17.5 to +25.5% | 8,962 | 9,340 | +378 (+4.2%) | not distinguishable |
+| projection | 1 | 62.8 µs | 65.4 µs | +4.20% | -14.6 to +10.7% | +3.60% | -4.4 to +14.6% | 5,080 | 5,183 | +104 (+2.0%) | not distinguishable |
 
 In the mix, 49.7 to 49.7% of side B's measured operations had a cached text; sides A and control had every one cached. Every run passed the state check.
 
