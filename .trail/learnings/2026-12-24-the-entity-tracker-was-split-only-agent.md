@@ -36,4 +36,4 @@ What stayed in the tracker, each for its own reason:
 A route nobody has tried: keep the pending write count in the entry table with its other counters, so accept and reject can move out. It needs care, because Evict and Clear forget entries without adjusting that count.
 
 ## Watch out
-The update scan got 10 to 18% faster only because it reads the entries field once instead of once per entity. Do not turn that local back into a field read.
+The update scan got 10 to 18% faster, mostly (68 to 87% of the gain) because PendingWriteSearch.FindUpdate receives the entry table as a parameter instead of reading the tracker's field once per entity. Measured by a timed driver without a database, 12 interleaved runs at 1,000 entities, .NET 11, arm64. Do not turn that parameter back into a field read.
