@@ -19,9 +19,11 @@ public abstract class ElementCollectionLoader<TElement>
         Type ownerType,
         string collection,
         bool optimisticLock,
+        ElementOwnerChanges ownerChanges,
         bool readOnly = false
     )
     {
+        OwnerChanges = ownerChanges;
         OwnerType = ownerType;
         Collection = collection;
         OptimisticLock = optimisticLock;
@@ -35,6 +37,9 @@ public abstract class ElementCollectionLoader<TElement>
     internal bool OptimisticLock { get; }
 
     internal bool IsReadOnly { get; }
+
+    /// <summary>What was written to, or removed from, the owners whose lists this loader reads.</summary>
+    internal ElementOwnerChanges OwnerChanges { get; }
 
     internal virtual bool AllowDatabaseTypes => false;
 

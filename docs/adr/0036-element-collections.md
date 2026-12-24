@@ -317,8 +317,8 @@ Rather than loosening `where T : class` on `PersistentBag<T>` and `CollectionLoa
 - `PersistentElementBag<TElement> : IList<TElement>, IPersistentCollection` — no
   `where TElement : class`, no `IQueuedRowBag<T>`, no `QueuedItems`, no `StandingOf`, no
   `_unwrittenCount`, and no `TElement[]` snapshot copy. Its state is `_owner`, `_loader`,
-  `_items` (`IList<TElement>?`), `_storedRows` (`StoredRowsState`), `_modified`, `_detached` and the
-  `Touched` flag; it also implements the internal `IElementCollectionBag` and
+  `_items` (`IList<TElement>?`), `_storedRows` (`StoredRowsState`), `_modified`, `_detached`, the
+  loader's number it last saw (`_seen`) and the `Touched` flag; it also implements the internal `IElementCollectionBag` and
   `IElementList<TElement>`.
 - `ElementCollectionLoader<TElement>` (abstract), with `SessionElementCollectionLoader<TElement>`
   and `StatelessElementCollectionLoader<TElement>`.
@@ -330,7 +330,7 @@ Rather than loosening `where T : class` on `PersistentBag<T>` and `CollectionLoa
 ```csharp
 internal enum StoredRowsState : byte
 {
-    Unknown = 0,   // unloaded, or replaced over an unloaded bag: DELETE must run
+    Unknown = 0,   // unloaded, adopted from another list, or superseded: DELETE must run
     Empty = 1,     // confirmed 0 rows by load or accepted empty flush: DELETE may be skipped
     NonEmpty = 2,  // confirmed >= 1 row in database: DELETE must run
 }
@@ -341,7 +341,8 @@ internal enum StoredRowsState : byte
   - Loaded from DB (`Fill`): `_items = rows`, `_storedRows = rows.Count > 0 ? NonEmpty : Empty`.
     `IsInitialized => _items is not null` is `true` even for an empty loaded bag (never reloads).
   - Newly added owner (`EntityOrigin.Added`): starts initialized with `_modified = true` and
-    `_storedRows = Empty` (never queries the database). `CopyAndValidate` always copies any
+    `_storedRows = Unknown` (never queries the database; a new owner never gets a `DELETE`, and the
+    bag knows no rows until the insert is accepted). `CopyAndValidate` always copies any
     non-empty `IList<TElement>` (mutable, fixed-size, or read-only) into a new `List<TElement>`
     and rejects `null` elements via `ArgumentNullException` (`EnsureAdoptable` also rejects
     `null` on `Add`).
@@ -356,6 +357,37 @@ internal enum StoredRowsState : byte
     mid-flush: `_modified = false` and, when initialized,
     `_storedRows = items.Count > 0 ? NonEmpty : Empty`. A failed flush calls no method on the bag,
     so `_modified` and `_storedRows` keep their values and the next flush retries.
+
+- **A list that lost its place in the field (amended 2026-12-24).** A bag that loaded or wrote the
+  rows of an owner still describes them after the field takes another list. Without more, the flush
+  saw a clean bag when it was given back, `IsDirty()` answered `false` and the database kept the
+  other list's rows. The record is kept by the loader, not by the bags, so that a load records
+  nothing:
+  - Each loader has an `ElementOwnerChanges`: a counter and a weak table from owner to the number of
+    its last written list and that of its last removal. **Every accepted write of a list is
+    recorded**, the insert of a new owner included, and so is every deletion or eviction of an owner.
+    `Clear()` sets one loader-wide number and drops the table. Stateless loaders, whose lists are
+    read-only, share one that is never written. A written owner costs one entry per
+    collection written, and so does an evicted or deleted owner, one per element collection, even
+    if nothing was written for it.
+  - A bag keeps the counter it saw when it was created, filled or accepted. When it is looked at and
+    the counter has moved, it looks its owner up. A clean flush compares `int`s and allocates
+    nothing; after a write or a removal in the collection, each bag looks its owner up once.
+  - **Written since it looked:** a loaded bag becomes `_modified = true`, `_storedRows = Unknown`.
+    Giving it back is a replacement like any other: `DELETE`, then the inserts, and the owner's
+    version is incremented as ADR-0024 says. An unread bag knows no rows and reads them when used.
+  - **Removed since it looked:** every bag of the owner counts as detached, the one in the field and
+    any it held before, read or not. A loaded one stays readable, and given to the instance before
+    it is added again is adopted as a new list. An unread one throws `LazyInitializationException`
+    when read, and given to the instance that is added again becomes an **empty list**: it never
+    held the rows. Read a list before removing its owner if its contents matter.
+  - Only an accepted write counts: after a rejected flush, the older list is still what the database
+    holds, and giving it back writes nothing.
+  - **Read-only owner:** a superseded bag given back is a change of a read-only collection, which the
+    flush refuses. A promotion unloads it, as any modified bag (below): the old list is discarded and
+    the next read comes from the database. A plain list put in while the owner was read-only is not
+    a bag, and the next flush writes it. Many-to-many refuses to promote an owner whose list was
+    replaced (ADR-0035, Decision 2); here the bag can be unloaded and no state diverges.
 
 **Bag semantics and mutation rules:**
 
@@ -565,9 +597,11 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
 - Include element collections in `EntityAssociations.HasCollections` (`EntityAssociations.cs:L55`)
   and `AssociationLoaders.HasCollections` (`AssociationLoaders.cs:L51`) so `FlushOrder.Place`
   (`FlushOrder.cs:L85`) registers element-only owners and `EntityTracker.Evict`/`Clear` detach
-  their `PersistentElementBag<TElement>` instances (`_detached = true`). Delete acceptance on
-  `EntryState.Deleting` also runs `DeletedBagDetacher.Instance` so re-adding a previously deleted
-  owner re-wraps its list with `StoredRowsState.Empty` and `Modified = true`.
+  their `PersistentElementBag<TElement>` instances (`_detached = true`), those that lost their place
+  in the field included (Decision 2). Delete acceptance on `EntryState.Deleting` also runs
+  `UntrackedOwnerCollections.Instance` so re-adding a previously deleted owner re-wraps its list with
+  `StoredRowsState.Unknown` and `Modified = true`. `Evict` and delete acceptance record the owner in
+  its loaders; `Clear` records all of them at once.
 - An initialized detached bag remains readable in memory as an ordinary list; an uninitialized
   detached bag throws `LazyInitializationException` on read or mutation.
 - No recursive element eviction occurs (elements are values) and `QueuedRowRegistry` receives zero
@@ -691,7 +725,8 @@ Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch.
   `Fetch`, `Get` and `Initialize` take, and `ElementCollectionEdge` (plus typed read/bind
   descriptors).
 - `Torpor.Sessions.Collections`: `PersistentElementBag<TElement>`,
-  `ElementCollectionLoader<TElement>`, `StoredRowsState`, `DeletedBagDetacher`,
+  `ElementCollectionLoader<TElement>`, `StoredRowsState`, `UntrackedOwnerCollections`,
+  `ElementOwnerChanges`, `ElementOwnerState`,
   `OwnerVersionChange.IsElementDue`, and internal layer-cycle interfaces
   `IElementCollectionBag`, `IElementList<out TElement>`, `IElementCollectionLoaders`, and
   `IElementWriteRecorder`.

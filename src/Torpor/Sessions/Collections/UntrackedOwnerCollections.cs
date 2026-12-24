@@ -4,15 +4,16 @@ using System.Collections.Generic;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>
-/// Detaches a deleted entity's own element collection and many-to-many bags when its delete flush
-/// is accepted (ADR-0036, ADR-0035), so re-adding the same instance in the same session wraps them
-/// again and writes their rows.
+/// Lets go of the element collection and many-to-many bags of an entity the session stops tracking,
+/// by an accepted delete flush or an eviction (ADR-0036, ADR-0035), so adding the same instance again
+/// writes their rows: a many-to-many bag is detached, and the loader of an element collection records
+/// the owner as gone.
 /// </summary>
-internal sealed class DeletedBagDetacher : ICollectionVisitor
+internal sealed class UntrackedOwnerCollections : ICollectionVisitor
 {
-    public static DeletedBagDetacher Instance { get; } = new();
+    public static UntrackedOwnerCollections Instance { get; } = new();
 
-    private DeletedBagDetacher() { }
+    private UntrackedOwnerCollections() { }
 
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
@@ -39,13 +40,9 @@ internal sealed class DeletedBagDetacher : ICollectionVisitor
     )
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
-        if (
-            field is PersistentElementBag<TElement> bag
-            && visit.Loaders is IElementCollectionLoaders elementLoaders
-            && elementLoaders.HoldsElement(index, bag.Loader)
-        )
+        if (visit.Loaders is IElementCollectionLoaders elementLoaders)
         {
-            bag.Detach();
+            elementLoaders.ElementCollection<TElement>(index).OwnerChanges.OwnerGone(visit.Owner);
         }
     }
 }

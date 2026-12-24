@@ -5,7 +5,7 @@ namespace Torpor.Sessions.Collections;
 /// </summary>
 internal enum StoredRowsState : byte
 {
-    /// <summary>Unloaded, or replaced over an unloaded bag: <c>DELETE</c> must run.</summary>
+    /// <summary>Unloaded, adopted from another list, or superseded by another write: <c>DELETE</c> must run.</summary>
     Unknown = 0,
 
     /// <summary>Confirmed zero rows by load or accepted empty flush: <c>DELETE</c> may be skipped.</summary>

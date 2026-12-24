@@ -27,6 +27,7 @@ internal sealed class StatelessElementCollectionLoader<TElement> : ElementCollec
             ownerType,
             associations.ElementCollections[index].Collection,
             associations.ElementCollections[index].OptimisticLock,
+            ElementOwnerChanges.None,
             readOnly: true
         )
     {

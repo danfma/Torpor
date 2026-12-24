@@ -216,6 +216,9 @@ public partial class AssociationLoaders : ICollectionLoaders, IElementCollection
         }
     }
 
+    /// <summary>Tells the loaders that keep something about tracked entities that the session cleared.</summary>
+    internal virtual void SessionCleared() { }
+
     bool ICollectionLoaders.Holds(int index, object loader) => HoldsAt(index, loader);
 
     bool ICollectionLoaders.HoldsManyToMany(int index, object loader) =>
