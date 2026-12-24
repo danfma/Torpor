@@ -70,9 +70,7 @@ public sealed class PublicQueryContractTests
             );
 
         await Assert
-            .That(
-                string.Join(" | ", PublicSurface.GenericSignaturesOf(typeof(SqlFragmentHandler)))
-            )
+            .That(string.Join(" | ", PublicSurface.GenericSignaturesOf(typeof(SqlFragmentHandler))))
             .IsEqualTo(
                 "SqlFragmentHandler.AppendFormatted<T : struct>(Nullable<T>) | "
                     + "SqlFragmentHandler.AppendFormatted<T>(T)"
