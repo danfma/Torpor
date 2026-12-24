@@ -282,7 +282,7 @@ public sealed class PersistentElementBagTests
         string collection,
         bool optimisticLock,
         bool readOnly = false
-    ) : ElementCollectionLoader<string>(ownerType, collection, optimisticLock, readOnly)
+    ) : ElementCollectionLoader<string>(ownerType, collection, optimisticLock, new(), readOnly)
     {
         public int Loads { get; private set; }
 

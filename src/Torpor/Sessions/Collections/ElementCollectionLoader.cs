@@ -16,15 +16,17 @@ namespace Torpor.Sessions.Collections;
 public abstract class ElementCollectionLoader<TElement>
 {
     /// <summary>What was written to, or removed from, the owners whose lists this loader reads.</summary>
-    internal ElementOwnerChanges OwnerChanges { get; } = new();
+    internal ElementOwnerChanges OwnerChanges { get; }
 
     internal ElementCollectionLoader(
         Type ownerType,
         string collection,
         bool optimisticLock,
+        ElementOwnerChanges ownerChanges,
         bool readOnly = false
     )
     {
+        OwnerChanges = ownerChanges;
         OwnerType = ownerType;
         Collection = collection;
         OptimisticLock = optimisticLock;

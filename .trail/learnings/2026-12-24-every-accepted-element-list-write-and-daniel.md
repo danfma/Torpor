@@ -13,9 +13,9 @@ touches:
   - docs/adr/0036-element-collections.md
   - docs/guide/mapping.md
   - src/Torpor/Sessions/Collections/CollectionCascadePass.cs
-  - src/Torpor/Sessions/Collections/DeletedBagDetacher.cs
+  - src/Torpor/Sessions/Collections/UntrackedOwnerCollections.cs
   - src/Torpor/Sessions/Collections/ElementCollectionLoader.cs
-  - src/Torpor/Sessions/Collections/ElementOwnerChange.cs
+  - src/Torpor/Sessions/Collections/ElementOwnerChanges.cs
   - src/Torpor/Sessions/Collections/EntityEviction.cs
   - src/Torpor/Sessions/Collections/IElementCollectionBag.cs
   - src/Torpor/Sessions/Collections/PersistentElementBag.cs

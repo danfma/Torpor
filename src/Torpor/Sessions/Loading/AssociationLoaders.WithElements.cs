@@ -75,6 +75,8 @@ public partial class AssociationLoaders
 
         internal override void SessionCleared()
         {
+            base.SessionCleared();
+
             foreach (var collection in _elementCollections)
             {
                 if (collection is ISessionClearListener listener)

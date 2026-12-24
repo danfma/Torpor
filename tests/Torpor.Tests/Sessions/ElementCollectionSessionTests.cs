@@ -489,7 +489,12 @@ public sealed partial class ElementCollectionSessionTests
     }
 
     private sealed class DummyElementLoader()
-        : ElementCollectionLoader<string>(typeof(Ticket), nameof(Ticket.Tags), optimisticLock: true)
+        : ElementCollectionLoader<string>(
+            typeof(Ticket),
+            nameof(Ticket.Tags),
+            optimisticLock: true,
+            new()
+        )
     {
         internal override bool IsLoadedBy(object session) => false;
 

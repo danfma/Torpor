@@ -10,6 +10,12 @@ namespace Torpor.Sessions.Collections;
 /// </summary>
 internal sealed class ElementOwnerChanges
 {
+    /// <summary>
+    /// The record of the loaders that never write one, those of stateless sessions: shared, and
+    /// only ever read.
+    /// </summary>
+    internal static ElementOwnerChanges Unwritten { get; } = new();
+
     private ConditionalWeakTable<object, OwnerChange>? _owners;
     private int _clearedAt;
 

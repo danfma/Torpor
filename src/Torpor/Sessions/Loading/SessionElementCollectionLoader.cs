@@ -36,7 +36,7 @@ internal sealed class SessionElementCollectionLoader<TElement>
         int index,
         ICollectionOwners? owners
     )
-        : base(ownerType, edge.Collection, edge.OptimisticLock)
+        : base(ownerType, edge.Collection, edge.OptimisticLock, new ElementOwnerChanges())
     {
         _source = source;
         _edge = edge;

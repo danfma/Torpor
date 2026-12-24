@@ -135,7 +135,7 @@ internal sealed class EntityEviction : ICollectionVisitor
         // A Clear forgets the lists of every owner at once, in the loaders, not one by one here.
         if (_cascadesMembers)
         {
-            DeletedOwnerCollections.Instance.VisitElement(in visit, index, ref field, ownerId);
+            UntrackedOwnerCollections.Instance.VisitElement(in visit, index, ref field, ownerId);
         }
     }
 }

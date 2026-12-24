@@ -597,7 +597,7 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
   (`FlushOrder.cs:L85`) registers element-only owners and `EntityTracker.Evict`/`Clear` detach
   their `PersistentElementBag<TElement>` instances (`_detached = true`), those that lost their place
   in the field included (Decision 2). Delete acceptance on `EntryState.Deleting` also runs
-  `DeletedOwnerCollections.Instance` so re-adding a previously deleted owner re-wraps its list with
+  `UntrackedOwnerCollections.Instance` so re-adding a previously deleted owner re-wraps its list with
   `StoredRowsState.Unknown` and `Modified = true`. `Evict` and delete acceptance record the owner in
   its loaders; `Clear` records all of them at once.
 - An initialized detached bag remains readable in memory as an ordinary list; an uninitialized
@@ -723,7 +723,7 @@ Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch.
   `Fetch`, `Get` and `Initialize` take, and `ElementCollectionEdge` (plus typed read/bind
   descriptors).
 - `Torpor.Sessions.Collections`: `PersistentElementBag<TElement>`,
-  `ElementCollectionLoader<TElement>`, `StoredRowsState`, `DeletedOwnerCollections`,
+  `ElementCollectionLoader<TElement>`, `StoredRowsState`, `UntrackedOwnerCollections`,
   `ElementOwnerChanges`, `ElementOwnerState`,
   `OwnerVersionChange.IsElementDue`, and internal layer-cycle interfaces
   `IElementCollectionBag`, `IElementList<out TElement>`, `IElementCollectionLoaders`, and

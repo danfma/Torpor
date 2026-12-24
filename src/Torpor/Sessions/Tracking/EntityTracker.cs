@@ -2005,7 +2005,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                         TPersistence.CascadeCollections(
                             deleted,
                             new CollectionCascade(
-                                DeletedOwnerCollections.Instance,
+                                UntrackedOwnerCollections.Instance,
                                 deleted,
                                 CascadeMode.Loaded,
                                 _loaders
