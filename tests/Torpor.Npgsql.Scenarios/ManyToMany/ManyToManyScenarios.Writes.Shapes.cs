@@ -300,7 +300,7 @@ public abstract partial class ManyToManyScenarios
         );
 
         // A role that does not own the join table, so its row-level security checks the statements.
-        var role = await LoginRole.CreateAsync(database.DataSource, static name =>
+        await using var role = await LoginRole.CreateAsync(database.DataSource, static name =>
             $"GRANT SELECT, INSERT, UPDATE, DELETE ON m2m_accounts, m2m_tags, m2m_account_tags TO {name}"
         );
 
