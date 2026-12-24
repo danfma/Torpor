@@ -195,7 +195,7 @@ internal sealed class ElementCollectionWriteSource(ICollectionWriteHost host)
 
             if (pending.OwnerIsAdded || !host.IsReadOnlyAt(pending.EntryIndex))
             {
-                pending.Bag.Accept(pending.OwnerIsAdded);
+                pending.Bag.Accept();
             }
         }
 

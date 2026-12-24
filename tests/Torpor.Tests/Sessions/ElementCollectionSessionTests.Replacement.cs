@@ -409,6 +409,91 @@ public sealed partial class ElementCollectionSessionTests
         await Assert.That(other.Tags).IsSameReferenceAs(otherList);
     }
 
+    [Test]
+    public async Task AListWrittenBeforeAPromotionUnloadedTheFieldsOneIsReplacedAfterwards()
+    {
+        var table = new TagTable();
+        using var session = table.OpenSession();
+        var owner = new Ticket(9, "t9") { Tags = ["a"] };
+
+        session.Add(owner);
+        var first = owner.Tags;
+        owner.Tags = ["b"];
+        session.Flush();
+        var second = owner.Tags;
+        session.SetReadOnly(owner, true);
+        owner.Tags = first;
+        session.SetReadOnly(owner, false);
+        owner.Tags.Add("c");
+        session.Flush();
+
+        owner.Tags = second;
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        session.Flush();
+        await AssertStored(session, table, "b");
+    }
+
+    [Test]
+    public async Task AnOldListIsReplacedAfterARejectedOneWasUnloadedAndWritten()
+    {
+        var table = new TagTable();
+        using var session = table.OpenSession();
+        var owner = await Added(session, "a");
+        var first = owner.Tags;
+
+        owner.Tags = ["b"];
+        table.Driver.FailsExecute = true;
+        await Assert.That(() => session.Flush()).Throws<InvalidOperationException>();
+        table.Driver.FailsExecute = false;
+        session.SetReadOnly(owner, true);
+        session.SetReadOnly(owner, false);
+        owner.Tags.Add("c");
+        session.Flush();
+
+        owner.Tags = first;
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        session.Flush();
+        await AssertStored(session, table, "a");
+    }
+
+    [Test]
+    public async Task ReplacingASecondOwnersListLeavesTheFirstOneClean()
+    {
+        var table = new TagTable();
+        using var session = table.OpenSession();
+        var first = await Added(session, "a");
+        var second = new Ticket(10, "t10") { Tags = ["b"] };
+
+        session.Add(second);
+        session.Flush();
+        first.Tags = ["a2"];
+        session.Flush();
+        second.Tags = ["b2"];
+        session.Flush();
+
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    [Test]
+    public async Task APromotionUnloadsAnOldListGivenBackThatNothingAskedAbout()
+    {
+        var table = new TagTable();
+        using var session = table.OpenSession();
+        var owner = await Added(session, "a");
+        var first = owner.Tags;
+
+        owner.Tags = ["b"];
+        session.Flush();
+        session.SetReadOnly(owner, true);
+        owner.Tags = first;
+        session.SetReadOnly(owner, false);
+        session.Flush();
+
+        await AssertStored(session, table, "b");
+    }
+
     public enum Removal
     {
         Evict,
@@ -449,12 +534,12 @@ public sealed partial class ElementCollectionSessionTests
         return owner;
     }
 
-    private static async Task AssertStored(ISession session, TagTable table, string tag)
+    private static async Task AssertStored(ISession session, TagTable table, params string[] tags)
     {
         var owner = session.Get<Ticket, int>(9)!;
 
-        await Assert.That(owner.Tags).IsEquivalentTo([tag], CollectionOrdering.Matching);
-        await Assert.That(table.Rows).IsEquivalentTo([tag], CollectionOrdering.Matching);
+        await Assert.That(owner.Tags).IsEquivalentTo(tags, CollectionOrdering.Matching);
+        await Assert.That(table.Rows).IsEquivalentTo(tags, CollectionOrdering.Matching);
         await Assert.That(session.IsDirty()).IsFalse();
     }
 

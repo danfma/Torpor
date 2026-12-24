@@ -9,11 +9,11 @@ namespace Torpor.Sessions.Collections;
 /// again and writes their rows: a many-to-many bag is detached, and the loader of an element
 /// collection records the owner as gone, which also covers the eviction of an entity.
 /// </summary>
-internal sealed class DeletedBagDetacher : ICollectionVisitor
+internal sealed class DeletedOwnerCollections : ICollectionVisitor
 {
-    public static DeletedBagDetacher Instance { get; } = new();
+    public static DeletedOwnerCollections Instance { get; } = new();
 
-    private DeletedBagDetacher() { }
+    private DeletedOwnerCollections() { }
 
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
@@ -42,7 +42,7 @@ internal sealed class DeletedBagDetacher : ICollectionVisitor
     {
         if (visit.Loaders is IElementCollectionLoaders elementLoaders)
         {
-            elementLoaders.ElementCollection<TElement>(index).OwnerGone(visit.Owner);
+            elementLoaders.ElementCollection<TElement>(index).OwnerChanges.OwnerGone(visit.Owner);
         }
     }
 }

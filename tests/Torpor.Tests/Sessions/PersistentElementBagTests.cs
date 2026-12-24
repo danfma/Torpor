@@ -149,13 +149,13 @@ public sealed class PersistentElementBagTests
         IList<string> field = ["a"];
         var bag = PersistentElementBag<string>.AdoptAdded(ref field, owner, loader);
 
-        bag.Accept(ownerIsAdded: false);
+        bag.Accept();
 
         await Assert.That(bag.Modified).IsFalse();
         await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.NonEmpty);
 
         bag.Clear();
-        bag.Accept(ownerIsAdded: false);
+        bag.Accept();
 
         await Assert.That(bag.Modified).IsFalse();
         await Assert.That(bag.StoredRows).IsEqualTo(StoredRowsState.Empty);
@@ -163,7 +163,7 @@ public sealed class PersistentElementBagTests
         var unloadedLoader = new FakeLoader(typeof(object), "_tags", optimisticLock: true);
         var unloaded = PersistentElementBag<string>.Hydrated(owner, unloadedLoader);
 
-        unloaded.Accept(ownerIsAdded: false);
+        unloaded.Accept();
 
         await Assert.That(unloaded.Modified).IsFalse();
         await Assert.That(unloaded.StoredRows).IsEqualTo(StoredRowsState.Unknown);
@@ -176,7 +176,7 @@ public sealed class PersistentElementBagTests
         var loader = new FakeLoader(typeof(object), "_tags", optimisticLock: true);
         var bag = PersistentElementBag<string>.Hydrated(owner, loader);
 
-        loader.Written(owner, replaced: true);
+        loader.OwnerChanges.Written(owner);
         bag.FillLoaded(["a"]);
 
         await Assert.That(bag.Modified).IsFalse();
@@ -195,13 +195,13 @@ public sealed class PersistentElementBagTests
         var loaded = PersistentElementBag<string>.Hydrated(owner, loader);
 
         _ = loaded.Count;
-        loader.OwnerGone(owner);
+        loader.OwnerChanges.OwnerGone(owner);
 
         await Assert.That(loaded[0]).IsEqualTo("kept");
 
         var unloaded = PersistentElementBag<string>.Hydrated(owner, loader);
 
-        loader.OwnerGone(owner);
+        loader.OwnerChanges.OwnerGone(owner);
 
         await Assert.That(() => unloaded.Count).Throws<LazyInitializationException>();
     }

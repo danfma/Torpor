@@ -358,27 +358,27 @@ internal enum StoredRowsState : byte
     `_storedRows = items.Count > 0 ? NonEmpty : Empty`. A failed flush calls no method on the bag,
     so `_modified` and `_storedRows` keep their values and the next flush retries.
 
-- **A list that lost its place in the field (amended 2026-12-23).** A bag that loaded or wrote the
+- **A list that lost its place in the field (amended 2026-12-24).** A bag that loaded or wrote the
   rows of an owner still describes them after the field takes another list. Without more, the flush
   saw a clean bag when it was given back, `IsDirty()` answered `false` and the database kept the
   other list's rows. The record is kept by the loader, not by the bags, so that a load records
   nothing:
-  - The loader has a counter and a weak table from owner to two numbers: that of its last
-    replacement and that of its last removal (`ElementOwnerChange`). An owner enters the table when
-    an accepted write replaces rows the bag did not know (`Unknown`, on an owner that was not
-    added), or when it is deleted or evicted. From then on, each accepted write of it advances the
-    number. `Clear()` sets one loader-wide number and drops the table.
+  - Each loader has an `ElementOwnerChanges`: a counter and a weak table from owner to the number of
+    its last written list and that of its last removal. **Every accepted write of a list is
+    recorded**, the insert of a new owner included, and so is every deletion or eviction of an owner.
+    `Clear()` sets one loader-wide number and drops the table. A written owner costs one entry per
+    collection written.
   - A bag keeps the counter it saw when it was created, filled or accepted. When it is looked at and
-    the counter has moved, it looks its owner up. A clean flush compares one `int` per element list
-    and allocates nothing; after a replacement or removal anywhere in the collection, each bag looks
-    its owner up once.
-  - **Replaced since it looked:** a loaded bag becomes `_modified = true`, `_storedRows = Unknown`.
+    the counter has moved, it looks its owner up. A clean flush compares `int`s and allocates
+    nothing; after a write or a removal in the collection, each bag looks its owner up once.
+  - **Written since it looked:** a loaded bag becomes `_modified = true`, `_storedRows = Unknown`.
     Giving it back is a replacement like any other: `DELETE`, then the inserts, and the owner's
     version is incremented as ADR-0024 says. An unread bag knows no rows and reads them when used.
   - **Removed since it looked:** every bag of the owner counts as detached, the one in the field and
-    any it held before, read or not. An unread one throws `LazyInitializationException`; a loaded one
-    stays readable, and given to the instance before it is added again is adopted as a new list.
-    A new owner has no rows, so `AdoptAdded` keeps only a bag that is modified.
+    any it held before, read or not. A loaded one stays readable, and given to the instance before
+    it is added again is adopted as a new list. An unread one throws `LazyInitializationException`
+    when read, and given to the instance that is added again becomes an **empty list**: it never
+    held the rows. Read a list before removing its owner if its contents matter.
   - Only an accepted write counts: after a rejected flush, the older list is still what the database
     holds, and giving it back writes nothing.
   - **Read-only owner:** a superseded bag given back is a change of a read-only collection, which the
@@ -597,7 +597,7 @@ To keep `PendingWrite`, `PendingWriteCursor.Next`, and `EntryState` completely u
   (`FlushOrder.cs:L85`) registers element-only owners and `EntityTracker.Evict`/`Clear` detach
   their `PersistentElementBag<TElement>` instances (`_detached = true`), those that lost their place
   in the field included (Decision 2). Delete acceptance on `EntryState.Deleting` also runs
-  `DeletedBagDetacher.Instance` so re-adding a previously deleted owner re-wraps its list with
+  `DeletedOwnerCollections.Instance` so re-adding a previously deleted owner re-wraps its list with
   `StoredRowsState.Unknown` and `Modified = true`. `Evict` and delete acceptance record the owner in
   its loaders; `Clear` records all of them at once.
 - An initialized detached bag remains readable in memory as an ordinary list; an uninitialized
@@ -723,8 +723,8 @@ Single-column `AsNativeEnum` primary keys remain unsupported in batch/fetch.
   `Fetch`, `Get` and `Initialize` take, and `ElementCollectionEdge` (plus typed read/bind
   descriptors).
 - `Torpor.Sessions.Collections`: `PersistentElementBag<TElement>`,
-  `ElementCollectionLoader<TElement>`, `StoredRowsState`, `DeletedBagDetacher`,
-  `ElementOwnerChange`,
+  `ElementCollectionLoader<TElement>`, `StoredRowsState`, `DeletedOwnerCollections`,
+  `ElementOwnerChanges`, `ElementOwnerState`,
   `OwnerVersionChange.IsElementDue`, and internal layer-cycle interfaces
   `IElementCollectionBag`, `IElementList<out TElement>`, `IElementCollectionLoaders`, and
   `IElementWriteRecorder`.

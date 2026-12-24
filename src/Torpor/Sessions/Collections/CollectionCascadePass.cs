@@ -306,7 +306,7 @@ internal sealed partial class CollectionCascadePass : ICollectionVisitor
                 ? PersistentElementBag<TElement>.AdoptAdded(ref field, visit.Owner, loader)
                 : PersistentElementBag<TElement>.Adopt(ref field, visit.Owner, loader);
 
-        if (!bag.AdoptedModified)
+        if (!bag.Modified)
         {
             return;
         }

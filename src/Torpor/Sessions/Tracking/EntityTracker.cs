@@ -1304,6 +1304,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         _links.ClearAll();
         ClearReturnedVersions();
         _loaders.ResetMarks();
+        _loaders.SessionCleared();
         _verifiedEntries = 0;
     }
 
@@ -2004,7 +2005,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                         TPersistence.CascadeCollections(
                             deleted,
                             new CollectionCascade(
-                                DeletedBagDetacher.Instance,
+                                DeletedOwnerCollections.Instance,
                                 deleted,
                                 CascadeMode.Loaded,
                                 _loaders

@@ -73,6 +73,17 @@ public partial class AssociationLoaders
             }
         }
 
+        internal override void SessionCleared()
+        {
+            foreach (var collection in _elementCollections)
+            {
+                if (collection is ISessionClearListener listener)
+                {
+                    listener.SessionCleared();
+                }
+            }
+        }
+
         internal override void ResetMarks()
         {
             base.ResetMarks();

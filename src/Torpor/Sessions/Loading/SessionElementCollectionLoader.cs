@@ -14,7 +14,8 @@ namespace Torpor.Sessions.Loading;
 /// </summary>
 internal sealed class SessionElementCollectionLoader<TElement>
     : ElementCollectionLoader<TElement>,
-        IBatchMark
+        IBatchMark,
+        ISessionClearListener
 {
     private readonly IElementCollectionSource _source;
     private readonly ElementCollectionEdge _edge;
@@ -223,11 +224,9 @@ internal sealed class SessionElementCollectionLoader<TElement>
         _mark = mark;
     }
 
-    void IBatchMark.Reset()
-    {
-        _mark = 0;
-        Cleared();
-    }
+    void IBatchMark.Reset() => _mark = 0;
+
+    void ISessionClearListener.SessionCleared() => OwnerChanges.SessionCleared();
 
     private PersistentElementBag<TElement> BagOf(object owner) =>
         (PersistentElementBag<TElement>)_edge.ReadField(owner)!;

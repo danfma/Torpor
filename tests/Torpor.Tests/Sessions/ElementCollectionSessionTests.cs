@@ -459,7 +459,7 @@ public sealed partial class ElementCollectionSessionTests
         var loadersA = new SingleElementLoaders(loaderA);
         var detached = PersistentElementBag<string>.Hydrated(owner, loaderA);
 
-        loaderA.OwnerGone(owner);
+        loaderA.OwnerChanges.OwnerGone(owner);
 
         var foreign = PersistentElementBag<string>.Hydrated(owner, loaderB);
 

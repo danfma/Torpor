@@ -43,7 +43,7 @@ internal sealed class PersistentElementBag<TElement>
         _items = items;
         _storedRows = storedRows;
         _modified = modified;
-        _seen = loader.Generation;
+        _seen = loader.OwnerChanges.Generation;
     }
 
     public object Owner => _owner;
@@ -73,12 +73,6 @@ internal sealed class PersistentElementBag<TElement>
             return _modified;
         }
     }
-
-    /// <summary>
-    /// <see cref="Modified"/> of a bag <see cref="Adopt"/> or <see cref="AdoptAdded"/> just
-    /// returned, which they brought up to date: the write pass compares the loader's number once.
-    /// </summary>
-    internal bool AdoptedModified => _modified;
 
     public StoredRowsState StoredRows
     {
@@ -189,13 +183,10 @@ internal sealed class PersistentElementBag<TElement>
     bool IPersistentCollection.IsLoadedBy(object session) =>
         !IsDetached && _loader.IsLoadedBy(session);
 
-    void IPersistentCollection.Accepted() => Accept(ownerIsAdded: false);
+    void IPersistentCollection.Accepted() => Accept();
 
-    public void Accept(bool ownerIsAdded)
+    public void Accept()
     {
-        // Rows it did not know were replaced, unless the owner is new and had none.
-        var replaced = !ownerIsAdded && _storedRows == StoredRowsState.Unknown;
-
         _modified = false;
 
         if (_items is { } items)
@@ -203,8 +194,8 @@ internal sealed class PersistentElementBag<TElement>
             _storedRows = items.Count > 0 ? StoredRowsState.NonEmpty : StoredRowsState.Empty;
         }
 
-        _loader.Written(_owner, replaced);
-        _seen = _loader.Generation;
+        _loader.OwnerChanges.Written(_owner);
+        _seen = _loader.OwnerChanges.Generation;
     }
 
     /// <summary>
@@ -259,11 +250,6 @@ internal sealed class PersistentElementBag<TElement>
                 modified: existing._items is not null || existing.Modified
             );
 
-            if (!rebound._modified)
-            {
-                loader.Watch(owner);
-            }
-
             field = rebound;
 
             return rebound;
@@ -292,12 +278,7 @@ internal sealed class PersistentElementBag<TElement>
         {
             EnsureNotShared(existing, owner, loader);
 
-            // A new owner has no rows, so a list that would write none is not the one it holds.
-            if (
-                ReferenceEquals(existing._loader, loader)
-                && !existing.IsDetached
-                && existing._modified
-            )
+            if (ReferenceEquals(existing._loader, loader) && !existing.IsDetached)
             {
                 return existing;
             }
@@ -407,25 +388,27 @@ internal sealed class PersistentElementBag<TElement>
 
     private void Sync()
     {
-        if (_seen != _loader.Generation)
+        if (_seen != _loader.OwnerChanges.Generation)
         {
             CatchUp();
         }
     }
 
-    // A bag of a removed owner is detached. One whose rows another list was written over knows
-    // none of them: given back to the owner, it replaces them. An unloaded one reads them when used.
+    // A bag of a removed owner is detached. One whose owner had a list written since it looked
+    // knows none of the stored rows: given back to the owner, it replaces them. An unloaded one
+    // reads them when used.
     private void CatchUp()
     {
-        var seen = _seen;
+        var changes = _loader.OwnerChanges;
+        var state = changes.Since(_owner, _seen);
 
-        _seen = _loader.Generation;
+        _seen = changes.Generation;
 
-        if (_loader.RemovedSince(_owner, seen))
+        if (state == ElementOwnerState.Removed)
         {
             _detached = true;
         }
-        else if (_items is not null && _loader.ReplacedSince(_owner, seen))
+        else if (state == ElementOwnerState.Written && _items is not null)
         {
             _storedRows = StoredRowsState.Unknown;
             _modified = true;
