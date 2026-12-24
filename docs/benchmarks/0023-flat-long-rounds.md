@@ -81,33 +81,33 @@ P50 of each round:
 
 ## Write half
 
-Rounds done: 4 of 8. Base and control are two builds of `e783039d`, head is `0ed9d8b1`,
+Rounds done: 6 of 8. Base and control are two builds of `e783039d`, head is `0ed9d8b1`,
 all on one VM. The control ran in every round.
 
 | Row | Rounds | Base P50 | Head P50 | Difference | Per round | Control (rounds) | Control per round | Allocated base / head / control | Verdict |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| InsertManyBenchmarks.Torpor Count=10 | 4 | 529.9 μs | 531.1 μs | +0.24% | -0.87% to +4.24% | +9.96% (4) | -4.38% to +21.31% | 33.19 KB to 33.31 KB / 33.28 KB to 33.31 KB / 33.27 KB to 33.30 KB | not distinguishable |
-| InsertManyBenchmarks.Torpor Count=100 | 4 | 2.713 ms | 2.673 ms | -1.45% | -5.21% to +1.69% | +5.05% (4) | -1.87% to +6.65% | 293.59 KB to 293.63 KB / 293.59 KB to 293.62 KB / 293.62 KB to 293.66 KB | not distinguishable |
-| LoadModifyFlushBenchmarks.Torpor | 4 | 421.7 μs | 419.6 μs | -0.50% | -11.76% to +56.02% | +13.99% (4) | -13.51% to +43.71% | 7.27 KB to 7.29 KB / 7.26 KB to 7.29 KB / 7.26 KB to 7.29 KB | not distinguishable |
-| UpdateManyBenchmarks.Torpor Count=10 | 4 | 2.07 ms | 2.052 ms | -0.86% | -27.68% to +2.90% | -4.78% (4) | -29.79% to -0.47% | 38.34 KB / 38.34 KB to 38.36 KB / 38.34 KB to 38.35 KB | not distinguishable |
-| UpdateManyBenchmarks.Torpor Count=100 | 4 | 16.48 ms | 16.78 ms | +1.85% | -4.36% to +3.70% | -0.98% (4) | -11.39% to +20.54% | 333.18 KB to 333.23 KB / 333.23 KB to 333.25 KB / 333.17 KB to 333.21 KB | not distinguishable |
+| InsertManyBenchmarks.Torpor Count=10 | 6 | 529.9 μs | 542.5 μs | +2.39% | -0.87% to +24.06% | +9.96% (6) | -14.03% to +36.94% | 33.19 KB to 33.31 KB / 33.23 KB to 33.31 KB / 33.27 KB to 33.30 KB | not distinguishable |
+| InsertManyBenchmarks.Torpor Count=100 | 6 | 2.713 ms | 2.727 ms | +0.53% | -5.82% to +10.87% | +5.05% (6) | -7.70% to +16.10% | 293.59 KB to 293.63 KB / 293.59 KB to 293.64 KB / 293.62 KB to 293.66 KB | not distinguishable |
+| LoadModifyFlushBenchmarks.Torpor | 6 | 418.8 μs | 429.6 μs | +2.56% | -11.76% to +56.02% | +19.37% (6) | -13.51% to +47.26% | 7.27 KB to 7.29 KB / 7.26 KB to 7.30 KB / 7.26 KB to 7.29 KB | not distinguishable |
+| UpdateManyBenchmarks.Torpor Count=10 | 6 | 2.065 ms | 2.083 ms | +0.83% | -27.68% to +20.79% | -3.70% (6) | -29.79% to +35.58% | 38.33 KB to 38.36 KB / 38.34 KB to 38.36 KB / 38.33 KB to 38.35 KB | not distinguishable |
+| UpdateManyBenchmarks.Torpor Count=100 | 6 | 16.62 ms | 16.29 ms | -1.98% | -14.58% to +3.70% | -1.84% (6) | -11.39% to +20.54% | 333.18 KB to 333.23 KB / 333.19 KB to 333.25 KB / 333.16 KB to 333.21 KB | not distinguishable |
 
 P50 of each round:
 
-| Row | Side | R1 | R2 | R3 | R4 | Allocated |
-|---|---|---:|---:|---:|---:|---:|
-| InsertManyBenchmarks.Torpor Count=10 | base | 503.2 μs | 536.9 μs | 529.4 μs | 530.4 μs | 33.19 KB, 33.29 KB, 33.30 KB, 33.31 KB |
-| InsertManyBenchmarks.Torpor Count=10 | head | 521.9 μs | 532.2 μs | 530 μs | 552.8 μs | 33.28 KB, 33.30 KB, 33.31 KB |
-| InsertManyBenchmarks.Torpor Count=10 | ctrl | 560.7 μs | 604.6 μs | 506.2 μs | 643.4 μs | 33.27 KB, 33.28 KB, 33.29 KB, 33.30 KB |
-| InsertManyBenchmarks.Torpor Count=100 | base | 2.664 ms | 2.769 ms | 2.714 ms | 2.711 ms | 293.59 KB, 293.62 KB, 293.63 KB |
-| InsertManyBenchmarks.Torpor Count=100 | head | 2.697 ms | 2.624 ms | 2.649 ms | 2.757 ms | 293.59 KB, 293.61 KB, 293.62 KB |
-| InsertManyBenchmarks.Torpor Count=100 | ctrl | 2.808 ms | 2.917 ms | 2.664 ms | 2.891 ms | 293.62 KB, 293.64 KB, 293.66 KB |
-| LoadModifyFlushBenchmarks.Torpor | base | 471.9 μs | 428.3 μs | 415.1 μs | 401.5 μs | 7.27 KB, 7.28 KB, 7.29 KB |
-| LoadModifyFlushBenchmarks.Torpor | head | 416.5 μs | 422.7 μs | 406.7 μs | 626.5 μs | 7.26 KB, 7.29 KB |
-| LoadModifyFlushBenchmarks.Torpor | ctrl | 408.2 μs | 553.1 μs | 404 μs | 577.1 μs | 7.26 KB, 7.28 KB, 7.29 KB |
-| UpdateManyBenchmarks.Torpor Count=10 | base | 2.854 ms | 2.121 ms | 2.02 ms | 1.984 ms | 38.34 KB |
-| UpdateManyBenchmarks.Torpor Count=10 | head | 2.064 ms | 2.144 ms | 1.977 ms | 2.041 ms | 38.34 KB, 38.36 KB |
-| UpdateManyBenchmarks.Torpor Count=10 | ctrl | 2.004 ms | 1.968 ms | 1.969 ms | 1.974 ms | 38.34 KB, 38.35 KB |
-| UpdateManyBenchmarks.Torpor Count=100 | base | 18.57 ms | 17.09 ms | 15.86 ms | 15.69 ms | 333.18 KB, 333.21 KB, 333.22 KB, 333.23 KB |
-| UpdateManyBenchmarks.Torpor Count=100 | head | 17.75 ms | 17.72 ms | 15.83 ms | 15.84 ms | 333.23 KB, 333.24 KB, 333.25 KB |
-| UpdateManyBenchmarks.Torpor Count=100 | ctrl | 16.45 ms | 15.63 ms | 16.18 ms | 18.91 ms | 333.17 KB, 333.18 KB, 333.19 KB, 333.21 KB |
+| Row | Side | R1 | R2 | R3 | R4 | R5 | R6 | Allocated |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| InsertManyBenchmarks.Torpor Count=10 | base | 503.2 μs | 536.9 μs | 529.4 μs | 530.4 μs | 651.2 μs | 503.6 μs | 33.19 KB, 33.24 KB, 33.27 KB, 33.29 KB, 33.30 KB, 33.31 KB |
+| InsertManyBenchmarks.Torpor Count=10 | head | 521.9 μs | 532.2 μs | 530 μs | 552.8 μs | 707.4 μs | 624.8 μs | 33.23 KB, 33.28 KB, 33.29 KB, 33.30 KB, 33.31 KB |
+| InsertManyBenchmarks.Torpor Count=10 | ctrl | 560.7 μs | 604.6 μs | 506.2 μs | 643.4 μs | 559.9 μs | 689.7 μs | 33.27 KB, 33.28 KB, 33.29 KB, 33.30 KB |
+| InsertManyBenchmarks.Torpor Count=100 | base | 2.664 ms | 2.769 ms | 2.714 ms | 2.711 ms | 2.989 ms | 2.694 ms | 293.59 KB, 293.61 KB, 293.62 KB, 293.63 KB |
+| InsertManyBenchmarks.Torpor Count=100 | head | 2.697 ms | 2.624 ms | 2.649 ms | 2.757 ms | 2.815 ms | 2.987 ms | 293.59 KB, 293.61 KB, 293.62 KB, 293.64 KB |
+| InsertManyBenchmarks.Torpor Count=100 | ctrl | 2.808 ms | 2.917 ms | 2.664 ms | 2.891 ms | 2.759 ms | 3.128 ms | 293.62 KB, 293.64 KB, 293.65 KB, 293.66 KB |
+| LoadModifyFlushBenchmarks.Torpor | base | 471.9 μs | 428.3 μs | 415.1 μs | 401.5 μs | 418.3 μs | 419.4 μs | 7.27 KB, 7.28 KB, 7.29 KB |
+| LoadModifyFlushBenchmarks.Torpor | head | 416.5 μs | 422.7 μs | 406.7 μs | 626.5 μs | 451.3 μs | 436.5 μs | 7.26 KB, 7.29 KB, 7.30 KB |
+| LoadModifyFlushBenchmarks.Torpor | ctrl | 408.2 μs | 553.1 μs | 404 μs | 577.1 μs | 446.8 μs | 617.6 μs | 7.26 KB, 7.28 KB, 7.29 KB |
+| UpdateManyBenchmarks.Torpor Count=10 | base | 2.854 ms | 2.121 ms | 2.02 ms | 1.984 ms | 2.111 ms | 1.967 ms | 38.33 KB, 38.34 KB, 38.36 KB |
+| UpdateManyBenchmarks.Torpor Count=10 | head | 2.064 ms | 2.144 ms | 1.977 ms | 2.041 ms | 2.101 ms | 2.377 ms | 38.34 KB, 38.35 KB, 38.36 KB |
+| UpdateManyBenchmarks.Torpor Count=10 | ctrl | 2.004 ms | 1.968 ms | 1.969 ms | 1.974 ms | 2.061 ms | 2.667 ms | 38.33 KB, 38.34 KB, 38.35 KB |
+| UpdateManyBenchmarks.Torpor Count=100 | base | 18.57 ms | 17.09 ms | 15.86 ms | 15.69 ms | 16.15 ms | 18.95 ms | 333.18 KB, 333.21 KB, 333.22 KB, 333.23 KB |
+| UpdateManyBenchmarks.Torpor Count=100 | head | 17.75 ms | 17.72 ms | 15.83 ms | 15.84 ms | 16.4 ms | 16.19 ms | 333.19 KB, 333.23 KB, 333.24 KB, 333.25 KB |
+| UpdateManyBenchmarks.Torpor Count=100 | ctrl | 16.45 ms | 15.63 ms | 16.18 ms | 18.91 ms | 15.71 ms | 20.85 ms | 333.16 KB, 333.17 KB, 333.18 KB, 333.19 KB, 333.20 KB, 333.21 KB |
