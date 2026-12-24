@@ -48,12 +48,15 @@ internal abstract partial class EntityTracker<TEntity>
     public abstract bool Promotes(int index, ReadMode mode);
 
     /// <summary>
-    /// Verifies the tenant of an entry a call will promote once its statement succeeded, before
-    /// that statement is sent (ADR-0032, Decision 5, step 1): <c>Get(id, LockMode.Force)</c>
-    /// promotes only after its increment, but must not write for an instance it cannot promote.
+    /// Verifies that an entry can be promoted, before anything changes and, for a call that will
+    /// promote it once its statement succeeded, before that statement is sent (ADR-0032, Decision 5,
+    /// step 1): <c>Get(id, LockMode.Force)</c> promotes only after its increment, but must not write
+    /// for an instance it cannot promote. Its tenant is verified, and its owning many-to-many fields
+    /// (ADR-0035).
     /// </summary>
     /// <param name="index">The entry.</param>
     /// <exception cref="TenantMismatchException">The instance belongs to another tenant; it stays read-only.</exception>
+    /// <exception cref="InvalidOperationException">An owning many-to-many field holds a replaced list; the instance stays read-only.</exception>
     public abstract void EnsurePromotable(int index);
 
     /// <summary>
@@ -145,12 +148,20 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
         && IsMutable
         && _entries.StateAt(index) == EntryState.Loaded;
 
-    public override void EnsurePromotable(int index) =>
-        _ownership.Ensure(
-            _entries.EntityAt(index),
-            TenantAssignment.Verify,
-            TenantOperations.Promote
-        );
+    public override void EnsurePromotable(int index)
+    {
+        var entity = _entries.EntityAt(index);
+
+        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Promote);
+
+        if (_hasCollections)
+        {
+            TPersistence.CascadeCollections(
+                entity,
+                UnknownLinksRefusal.Enter(entity, _loaders, host: this)
+            );
+        }
+    }
 
     /// <summary>A promotion that refreshes nothing: <c>Get</c>'s hit, a locked <c>Get</c> once its lock verified the row, and <c>SetReadOnly(entity, false)</c>.</summary>
     public override void Promote(int index) =>
@@ -199,7 +210,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     /// <summary>
     /// Makes a read-only loaded entry writable, in ADR-0032 Decision 5's order, so the snapshot
     /// describes the instance as the call returns it: the tenant the ownership scan skipped while
-    /// the entry was read-only is verified (a refusal fails the call and leaves it read-only); the
+    /// the entry was read-only is verified, and no owning many-to-many holds a replaced list
+    /// (ADR-0035) (a refusal fails the call and leaves it read-only); the
     /// row's discriminator is verified on TPH hits before mutating anything; the row's refresh is
     /// applied; the snapshot is captured and the flag cleared; and the owner's collections take
     /// their current membership as their baseline, so a change made to them while it was read-only

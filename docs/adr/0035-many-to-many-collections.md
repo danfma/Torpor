@@ -343,8 +343,9 @@ internal sealed class JoinKeyState<TTargetId>(Action<TTargetId, ParameterSink> b
 
 - When an owning bag loads from the database (lazy, batch, `Initialize`, or `Fetch`), the
   loader records `Snapshot` as the loaded set of `TTargetId`s.
-- When a new owner is `Add`ed (`EntityOrigin.Added`), `Snapshot` starts empty (`[]`); every
-  target id currently in the bag is an addition on flush.
+- When a new owner is `Add`ed (`EntityOrigin.Added`), there is no `Snapshot` (`null`) until a flush
+  is accepted: the flush knows the owner is added (`JoinOwner.IsAdded`), so every target id in the
+  bag is an addition.
 - On a modified **loaded** owning bag, the diff is computed from `TTargetId` values:
   - `toInsert = (currentIds \ Snapshot) \ UnwrittenIds`
   - `toDelete = (Snapshot \ currentIds) \ UnlinkedIds`
@@ -361,8 +362,9 @@ internal sealed class JoinKeyState<TTargetId>(Action<TTargetId, ParameterSink> b
   - Any settled `UnwrittenIds` still absent from DB remain in `UnwrittenIds`, and any settled
     `UnlinkedIds` still in DB remain in `UnlinkedIds` (matching ADR-0032 Decision 5).
   - `_modified` clears.
-- On a failed flush, `JoinKeyState<TTargetId>` stays at its pre-flush values and `_modified`
-  stays `true`, so retry recomputes the exact same diff idempotently.
+- On a failed flush, the four link sets (`Snapshot`, `PendingInsertIds`, `UnwrittenIds`,
+  `UnlinkedIds`) keep their pre-flush values and `_modified` stays `true`, so retry recomputes the
+  exact same diff idempotently.
 
 ### Duplicates in a bag vs `(owner_fk, target_fk)` primary key
 
@@ -487,13 +489,22 @@ many-to-many bag:
   in `JoinKeyState<TTargetId>`:
   - Loaded bag: `UnwrittenIds = currentIds \ Snapshot` and
     `UnlinkedIds = Snapshot \ currentIds`; clears `_modified`.
-  - Loaded bag without a `Snapshot` (a replaced list): it stays without one, so a later change
-    rewrites every link, and the other loaded lists of the owner are made stale, as a flush that
-    writes a link does. One assigned back afterwards writes its links again.
   - Unloaded queued bag: clears `PostBaseline`, recomputes row flags (including `New` and
     `Untracked` targets for owning M:N), moves queued ids not known to be in DB into
     `UnwrittenIds`, and updates `QueuedRowRegistry` registration (mirroring
     `PersistentBag.Rebaseline()`).
+- **A replaced list refuses the promotion.** A read-only owner is not made writable while an owning
+  many-to-many field holds a loaded list of its own without a `Snapshot`: `SetReadOnly(entity,
+  false)`, and a call that would promote the owner at an identity-map hit, throw
+  `InvalidOperationException` naming the entity, the collection and the way out (put back the list
+  Torpor gave, the last one it read or wrote, or evict the entity and load it again). The check runs
+  before the promotion changes anything, so the owner stays read-only and usable. A list that was
+  never read has no `Snapshot` either, but it knows no rows and loads them when read, so it passes.
+  This narrows ADR-0032 Decision 5, under which "a bag changed while the owner was read-only becomes
+  unmodified, and its members become its snapshot": the session cannot take as baseline links it
+  does not know. Promoting such a list left the database holding the links of another list while
+  the session reported nothing to write, and marking the other lists stale closed one such path at
+  a time.
 
 ## Decision 3: Flush order, dedicated `WriteSource`, and owner version guards
 
@@ -952,7 +963,7 @@ Where the built code differs from, or completes, the text above:
      `WriteSource`, and are settled by separate code. Open.
    - `JoinKeyState<TTargetId>`, duplicate refusal (incl. re-added distinct instance),
      `WriteKind.JoinDeleteByOwner` / `JoinDelete` / `JoinInsert`, an exhaustive switch for
-     `ChecksRows`, `ReturnsVersion`, `JoinWriteSource` +
+     `ChecksRows`, `JoinWriteSource.ReturnsVersion` answering `false`, `JoinWriteSource` +
      `PendingWriteCursor` sub-cursor, `CascadeMode.Removed` hook, `Removed` check independent of `Cascade.Persist`,
      `Accepted()` removing committed `Untracked` items + `Fill` dedup by `TTargetId`,
      `QueuedRowRegistry` tracking `New` targets + `Evict(owner)` / `Evict(target)` rules,
@@ -1087,12 +1098,7 @@ Open notes of the Slice 3 review:
   assigning the first one back inserts the link again and the database refuses it on the primary
   key. After the owner is deleted and added again, such a list writes only
   the links added to it, not the ones the database held.
-- A promotion from read-only can leave a replaced list as the owner's: a list read before it was
-  replaced, assigned back while the owner is read-only. It is not written, and the owner's other
-  loaded lists count as replaced, so one assigned back afterwards writes its links again, even when
-  the database already holds them.
 
-A second weak table, by owner, holds the lists that know its rows. A load, an accepted flush and a
-promotion from read-only add to it. A flush that writes a link, a promotion that keeps a replaced
-list, and the deletion or eviction of the owner drop the other lists from it. Until then it keeps a
-replaced list alive as long as its owner.
+A second weak table, by owner, holds the lists that know its rows. A load and an accepted flush add
+to it. A flush that writes a link, and the deletion or eviction of the owner, empty it. Until then
+it keeps a replaced list alive as long as its owner.

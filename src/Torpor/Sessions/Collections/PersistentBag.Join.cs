@@ -10,6 +10,13 @@ internal sealed partial class PersistentBag<T>
     /// <summary>Gets whether links of evicted targets wait to be written, which a load may hide.</summary>
     internal bool HasKeptLinks => _loader.CreatedJoin?.HasKept(this) == true;
 
+    /// <summary>
+    /// Gets whether this is a loaded list of an owning many-to-many with no snapshot of the join
+    /// rows: a replaced one.
+    /// </summary>
+    internal bool LacksSnapshot =>
+        !_detached && _items is not null && _loader.Join is { } join && !join.HasSnapshot(this);
+
     /// <summary>Throws what taking these rows would throw, before any bag of a fetch takes its own.</summary>
     internal void EnsureFillable(IList<T> rows) => _loader.CreatedJoin?.EnsureFillable(this, rows);
 

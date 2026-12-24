@@ -70,6 +70,9 @@ internal abstract class OwningJoin<TTarget>
     /// <summary>Records that a member came into the bag, so removing it again is a change.</summary>
     public abstract void Arrived(PersistentBag<TTarget> bag, TTarget member);
 
+    /// <summary>Tells whether the bag knows the rows that link its owner.</summary>
+    public abstract bool HasSnapshot(PersistentBag<TTarget> bag);
+
     /// <summary>Tells whether the join table is known to link the member.</summary>
     public abstract bool IsLinked(PersistentBag<TTarget> bag, TTarget member);
 

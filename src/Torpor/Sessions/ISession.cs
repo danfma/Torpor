@@ -141,8 +141,11 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
     /// The entity has no mapping in the factory, the session does not track the instance, a flush
-    /// is writing it (its version-only update as the owner of a changed collection included), or the
-    /// session must be discarded.
+    /// is writing it (its version-only update as the owner of a changed collection included), the
+    /// session must be discarded, or, made writable, an owning many-to-many field of it holds a
+    /// replaced list, whose join rows the session does not know (ADR-0035): it stays read-only; put
+    /// back the list Torpor gave, or evict the entity and load it again. A writable read that would
+    /// promote such an instance throws the same.
     /// </exception>
     /// <exception cref="TenantMismatchException">Made writable, the instance belongs to another tenant; it stays read-only.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>

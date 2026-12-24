@@ -47,17 +47,16 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         Remember(bag);
     }
 
-    // What the other lists knew of the rows is no longer to be trusted, so one of them given back
-    // replaces again: the flush of this one changed them, or this one, which has no snapshot, took
-    // their place as the owner's list in a promotion. An unloaded one is left as it is, with the
-    // links it still has to write: it knows no rows, and loads them when read.
-    private void Supersede(PersistentBag<TTarget> current)
+    // What the other lists knew of the rows is no longer what the database holds, so one of them
+    // given back replaces again. An unloaded one is left as it is, with the links it still has to
+    // write: it knows no rows, and loads them when read.
+    private void Supersede(PersistentBag<TTarget> written)
     {
-        var known = KnownOf(current.Owner);
+        var known = KnownOf(written.Owner);
 
         foreach (var other in known)
         {
-            if (ReferenceEquals(other, current) || !other.IsInitialized)
+            if (ReferenceEquals(other, written) || !other.IsInitialized)
             {
                 continue;
             }
@@ -67,7 +66,7 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
         }
 
         known.Clear();
-        known.Add(current);
+        known.Add(written);
     }
 
     private void Remember(PersistentBag<TTarget> bag)
@@ -180,13 +179,10 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
             return;
         }
 
-        // A replaced list has no snapshot: it stays so, and a later change rewrites every link. The
-        // promotion leaves it unmodified, so the other lists are made stale here: one given back
-        // writes its links again, and so does this one after that.
+        // The owner's own replaced list is refused before the promotion (ADR-0035); another
+        // session's may come here, and keeps no snapshot.
         if (state.Snapshot is not { } snapshot)
         {
-            Supersede(bag);
-
             return;
         }
 
@@ -234,6 +230,9 @@ internal sealed class OwningJoin<TTarget, TTargetId>(
             unlinked.Remove(identify(member));
         }
     }
+
+    public override bool HasSnapshot(PersistentBag<TTarget> bag) =>
+        _states.TryGetValue(bag, out var state) && state.Snapshot is not null;
 
     public override bool IsLinked(PersistentBag<TTarget> bag, TTarget member) =>
         _states.TryGetValue(bag, out var state)
