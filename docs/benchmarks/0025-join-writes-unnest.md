@@ -417,6 +417,33 @@ against the branch that built Slice 5 of ADR-0035, and is what set the two thres
 - Shapes: `long` keys and one owner; `uuid` keys; `many` owners with two links each; composite keys
   that share a tenant column (`tenant` in the tables).
 
+### The flush as built, with this note's benchmarks
+
+The required comparison, after `main` was merged in: `JoinInsertBenchmarks.Torpor` and
+`JoinDeleteBenchmarks.Torpor`, `main` at `2793c01` against the branch at `333b9ec`, 6 rounds in ABBA
+order with the second `main` run as the control, nothing else running. Both sides were built with 6
+warm-up and 20 measured iterations instead of 10 and 40, to fit the time available. PostgreSQL 17 as
+under "Method" (`fsync` on), on one CPU, the client on two others. **No regression at 1, 2 or 5
+rows**, in time or in bytes.
+
+| Operation | Rows | main P50 (us) | branch P50 (us) | Difference | Per round | Control | Control per round | main B | branch B | Verdict |
+|---|---:|---:|---:|---:|---|---:|---|---:|---:|---|
+| delete | 1 | 193.5 | 190.0 | -1.5% | -16.9% to +8.5% | -1.9% | -30.7% to +3.2% | 2,792 | 2,763 | not distinguishable |
+| delete | 2 | 291.6 | 285.1 | -0.6% | -15.4% to +2.8% | -1.7% | -33.5% to +6.0% | 4,868 | 4,844 | not distinguishable |
+| delete | 5 | 392.2 | 392.4 | +0.1% | -2.5% to +11.3% | +0.6% | -22.1% to +3.9% | 7,390 | 7,364 | not distinguishable |
+| delete | 10 | 547.7 | 378.5 | -30.8% | -34.1% to -22.4% | -0.6% | -19.2% to +3.7% | 11,756 | 6,062 | faster |
+| delete | 100 | 3,067.2 | 1,398.8 | -53.8% | -54.6% to -51.0% | +0.4% | -7.6% to +2.4% | 87,182 | 21,752 | faster |
+| delete | 1,000 | 27,608.3 | 5,611.9 | -79.6% | -80.1% to -78.7% | +0.1% | -1.8% to +3.7% | 808,782 | 152,984 | faster |
+| insert | 1 | 296.8 | 296.6 | -1.2% | -8.7% to +2.2% | +3.8% | -5.1% to +54.7% | 2,742 | 2,728 | not distinguishable |
+| insert | 2 | 359.4 | 359.6 | -1.1% | -7.9% to +3.2% | +2.9% | -6.6% to +52.0% | 3,934 | 3,910 | not distinguishable |
+| insert | 5 | 537.7 | 535.1 | +0.4% | -3.2% to +1.6% | +2.6% | -4.1% to +29.7% | 6,768 | 6,739 | not distinguishable |
+| insert | 10 | 813.2 | 712.8 | -12.5% | -16.9% to -10.0% | +0.2% | -8.5% to +16.8% | 11,830 | 6,366 | faster |
+| insert | 100 | 4,581.9 | 3,053.9 | -33.9% | -34.3% to -31.0% | -1.5% | -5.9% to +3.6% | 98,571 | 33,376 | faster |
+| insert | 1,000 | 41,750.0 | 26,538.6 | -36.0% | -36.8% to -34.9% | +0.3% | -3.5% to +2.5% | 931,816 | 276,275 | faster |
+
+The gain at 100 and 1,000 rows is smaller than in the console harness below: here `fsync` is on, and
+each flush pays its commit either way.
+
 ### The flush as built
 
 The branch at `257ebba`, after review. In one round of `long` deletes of 2 rows a `main` run was an
