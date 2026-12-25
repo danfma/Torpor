@@ -22,6 +22,10 @@ internal static class CollectionMembership
     )
         where TChild : class => standing == EntityStanding.New && IsUnseen(child, links);
 
+    /// <summary>Tells whether a row holds a member that stands so.</summary>
+    public static bool IsRowStanding(EntityStanding standing) =>
+        standing is EntityStanding.Loaded or EntityStanding.Removed;
+
     public static bool HasUnknownOwner(EntityStanding standing, object? linked) =>
         standing == EntityStanding.Loaded && linked is null;
 
