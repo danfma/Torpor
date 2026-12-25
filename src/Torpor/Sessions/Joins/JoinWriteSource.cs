@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
-using Torpor.Diagnostics;
+using Torpor.Sessions.Joins.Coalescing;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
@@ -15,16 +15,25 @@ namespace Torpor.Sessions.Joins;
 /// </summary>
 internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
 {
-    private readonly List<JoinWrite> _ownerDeletes = [];
+    // Read where there is no delete by owner, and never written.
+    private static readonly List<JoinWrite> NoWrites = [];
+
     private readonly List<JoinWrite> _pairDeletes = [];
     private readonly List<JoinWrite> _pairInserts = [];
 
+    // Made on the first delete by owner: most flushes have none.
+    private List<JoinWrite>? _ownerDeletes;
+    private JoinArrayGrouping? _grouping;
+
     /// <summary>Gets whether a flush holds join writes it has not accepted or rejected.</summary>
     public bool HasWrites =>
-        _ownerDeletes.Count > 0 || _pairDeletes.Count > 0 || _pairInserts.Count > 0;
+        _ownerDeletes is { Count: > 0 } || _pairDeletes.Count > 0 || _pairInserts.Count > 0;
+
+    /// <summary>Gets whether one command deletes several links.</summary>
+    public bool HasGroupedDelete => _grouping?.Deletes == true;
 
     public void DeleteByOwner(in JoinOwner owner) =>
-        _ownerDeletes.Add(new JoinWrite(owner, Keys: null, Position: 0));
+        (_ownerDeletes ??= []).Add(new JoinWrite(owner, Keys: null, Position: 0));
 
     public void Delete(in JoinOwner owner, IJoinKeys keys, int position) =>
         _pairDeletes.Add(new JoinWrite(owner, keys, position));
@@ -34,7 +43,9 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
 
     /// <summary>Tells whether the flush holds a write of the links of one owner.</summary>
     public bool IsWriting(object owner) =>
-        Holds(_ownerDeletes, owner) || Holds(_pairDeletes, owner) || Holds(_pairInserts, owner);
+        (_ownerDeletes is not null && Holds(_ownerDeletes, owner))
+        || Holds(_pairDeletes, owner)
+        || Holds(_pairInserts, owner);
 
     private static bool Holds(List<JoinWrite> list, object owner)
     {
@@ -49,9 +60,23 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
         return false;
     }
 
+    /// <summary>Groups the links that can go together.</summary>
+    /// <param name="atLeast">The fewest links a group may have, above its threshold.</param>
+    /// <returns>Whether there is a group.</returns>
+    public bool Group(int atLeast)
+    {
+        _grouping = JoinArrayGrouping.Of(_grouping, _pairDeletes, _pairInserts, atLeast);
+
+        return _grouping?.HasCommands == true;
+    }
+
+    /// <summary>Drops the groups: the data source writes no arrays.</summary>
+    public void Ungroup() => _grouping?.Release();
+
     public void Clear()
     {
-        _ownerDeletes.Clear();
+        _grouping?.Release();
+        _ownerDeletes?.Clear();
         _pairDeletes.Clear();
         _pairInserts.Clear();
     }
@@ -59,23 +84,49 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
     public PendingWrite NextWrite(WriteKind kind, int start)
     {
         var list = ListFor(kind);
+        var index = NextWithACommand(kind, list, start);
 
-        if (start >= list.Count)
+        if (index >= list.Count)
         {
             return default;
         }
 
-        var owner = list[start].Owner;
+        var owner = list[index].Owner;
 
         if (!owner.IsAdded)
         {
             owner.Host.ThrowIfIdentifierAltered(owner.EntryIndex);
         }
 
-        return new PendingWrite(this, start, kind, default);
+        return new PendingWrite(
+            (WriteSource?)_grouping?.CommandAt(kind, index) ?? this,
+            index,
+            kind,
+            default
+        );
     }
 
-    public bool HasWrite(WriteKind kind, int start) => start < ListFor(kind).Count;
+    public bool HasWrite(WriteKind kind, int start)
+    {
+        var list = ListFor(kind);
+
+        return NextWithACommand(kind, list, start) < list.Count;
+    }
+
+    // A link that goes with an earlier one has no command of its own.
+    private int NextWithACommand(WriteKind kind, List<JoinWrite> list, int start)
+    {
+        while (
+            start < list.Count
+            && _grouping?.CommandAt(kind, start) is { } command
+            && command.First != start
+        )
+        {
+            start++;
+        }
+
+        return start;
+    }
 
     public override string PrepareWrite(
         in PendingWrite write,
@@ -101,7 +152,7 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
             return statements.DeleteByOwner;
         }
 
-        BindPair(in item, write.Kind, entity, statements, parameters, binder);
+        LinkPairBinding.Bind(in item, write.Kind, entity, statements, parameters, binder);
         host.BindTenant(sink);
 
         return write.Kind == WriteKind.JoinDelete ? statements.Delete : statements.Insert;
@@ -123,12 +174,7 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
 
         if (affected == 0)
         {
-            var id = owner.Host.OwnerKey.Identify(owner.Host.EntityAt(owner.EntryIndex));
-
-            throw TorporTelemetry.Raised(
-                new StaleObjectStateException(owner.OwnerType, id),
-                owner.OwnerType
-            );
+            throw owner.LinkGone();
         }
 
         throw new InvalidOperationException(
@@ -145,46 +191,10 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
         uint version
     ) => throw new InvalidOperationException("A join write never returns a generated version.");
 
-    // A column both keys map is written once, and both must hold the same value (ADR-0035).
-    private static void BindPair(
-        in JoinWrite item,
-        WriteKind kind,
-        object entity,
-        JoinStatements statements,
-        DbParameterCollection parameters,
-        IParameterBinder binder
-    )
-    {
-        var check = statements.SharedOwnerLeaves is { } shared
-            ? new SharedOwnerKeyCheck(shared).Start(binder)
-            : null;
-
-        var sink = new ParameterSink(parameters, check ?? binder);
-
-        item.Owner.Host.OwnerKey.BindForInsert(entity, sink);
-        check?.BeginCompared();
-
-        if (kind == WriteKind.JoinDelete)
-        {
-            item.Keys!.BindDelete(item.Position, sink);
-        }
-        else
-        {
-            item.Keys!.BindInsert(item.Position, sink);
-        }
-
-        if (check is { Matches: false })
-        {
-            throw new InvalidOperationException(
-                $"A link of '{item.Owner.OwnerType.FullName}' with identifier '{item.Owner.Host.OwnerKey.Identify(entity)}' has a target whose key holds another value in a join column both keys share. A shared column holds one value (ADR-0026)."
-            );
-        }
-    }
-
     private List<JoinWrite> ListFor(WriteKind kind) =>
         kind switch
         {
-            WriteKind.JoinDeleteByOwner => _ownerDeletes,
+            WriteKind.JoinDeleteByOwner => _ownerDeletes ?? NoWrites,
             WriteKind.JoinDelete => _pairDeletes,
             WriteKind.JoinInsert => _pairInserts,
             _ => throw new ArgumentOutOfRangeException(
@@ -193,6 +203,4 @@ internal sealed class JoinWriteSource : WriteSource, IJoinWriteRecorder
                 "Not a join write kind."
             ),
         };
-
-    private readonly record struct JoinWrite(JoinOwner Owner, IJoinKeys? Keys, int Position);
 }

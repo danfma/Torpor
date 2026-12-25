@@ -34,4 +34,26 @@ internal sealed class SqlRenderer
 
         return writer.ToString();
     }
+
+    /// <summary>
+    /// Renders the statements that write many links at once, or <see langword="null"/> when the
+    /// dialect has none.
+    /// </summary>
+    /// <param name="shape">The columns written from arrays.</param>
+    /// <returns>The statements.</returns>
+    public JoinArraySql? RenderJoinArrays(JoinArrayShape shape)
+    {
+        if (_dialect is not IJoinArrayDialect arrays)
+        {
+            return null;
+        }
+
+        var insert = new SqlTextWriter(_dialect, _placeholders);
+        var delete = new SqlTextWriter(_dialect, _placeholders);
+
+        arrays.WriteArrayInsert(shape, insert);
+        arrays.WriteArrayDelete(shape, delete);
+
+        return new JoinArraySql(insert.ToString(), delete.ToString(), shape.Columns.Length);
+    }
 }

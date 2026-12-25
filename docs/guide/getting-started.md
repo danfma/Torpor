@@ -161,6 +161,9 @@ await using var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString)
   `Fetch` or `Initialize` over several owners: those loads bind their keys as one array
   parameter. Without it a load of two or more keys throws `InvalidOperationException` naming the
   array.
+  A flush that writes many links of a
+  [many-to-many collection](mapping.md#many-to-many-collections) sends them as arrays, in one
+  statement, only with it; without it the flush still works, one statement per link.
   It is also needed to bind an array in a native SQL hole or a `[Sql]` parameter
   (`= ANY(:ids)`).
 - `EnableTransportSecurity()` for TLS, `EnableIntegratedSecurity()` for GSS or SSPI.

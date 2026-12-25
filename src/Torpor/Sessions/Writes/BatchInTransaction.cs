@@ -61,9 +61,9 @@ internal sealed class BatchInTransaction<TWrites> : WriteExecution<TWrites>
 
             try
             {
-                if (checks.ReadsVersions)
+                if (checks.ReadsRows)
                 {
-                    ReadBatchVersions(batch, in checks);
+                    ReadBatchResults(batch, in checks);
                 }
                 else
                 {
@@ -145,9 +145,9 @@ internal sealed class BatchInTransaction<TWrites> : WriteExecution<TWrites>
 
                 try
                 {
-                    if (checks.ReadsVersions)
+                    if (checks.ReadsRows)
                     {
-                        await ReadBatchVersionsAsync(batch, checks, cancellationToken)
+                        await ReadBatchResultsAsync(batch, checks, cancellationToken)
                             .ConfigureAwait(false);
                     }
                     else

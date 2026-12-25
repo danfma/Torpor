@@ -97,7 +97,7 @@ public sealed class BatchWriteChecksTests
         checks.Release();
 
         await Assert.That(checks.HasAffectedRowChecks).IsFalse();
-        await Assert.That(checks.ReadsVersions).IsFalse();
+        await Assert.That(checks.ReadsRows).IsFalse();
 
         checks.Verify();
 

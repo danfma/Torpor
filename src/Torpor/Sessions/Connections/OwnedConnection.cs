@@ -24,6 +24,10 @@ internal sealed class OwnedConnection : SessionConnection
             observer ?? StatementObserver.Off
         ) => _dataSource = dataSource;
 
+    public override object ArraySupportKey => _dataSource;
+
+    public override bool SharesArraySupport => true;
+
     public override void Dispose()
     {
         var (transaction, connection) = Detached();

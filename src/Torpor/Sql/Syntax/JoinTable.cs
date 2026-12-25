@@ -10,7 +10,7 @@ namespace Torpor.Sql.Syntax;
 /// discriminator column under <c>TenantIsolation.Column</c>, synthetic batch grouping aliases,
 /// and composite owner key casts.
 /// </summary>
-internal sealed class JoinTable
+internal sealed partial class JoinTable
 {
     private const string TargetAlias = "t";
     private const string JoinAlias = "j";
@@ -21,6 +21,7 @@ internal sealed class JoinTable
     private readonly int[] _sharedOwnerIndexForTarget;
     private readonly DatabaseTypeName?[]? _ownerKeyValueTypes;
     private readonly ReadOnlyCollection<string> _groupColumns;
+    private readonly ColumnDefinition[]? _pairDefinitions;
 
     public JoinTable(
         TableName table,
@@ -86,6 +87,15 @@ internal sealed class JoinTable
         TargetKey = targetKey;
         JoinTenantColumn = resolvedTenant;
         _sharedOwnerIndexForTarget = sharedOwnerIndexForTarget;
+
+        _pairDefinitions = PairDefinitions(
+            ownerShape,
+            targetShape,
+            copiedOwnerDefs,
+            copiedTargetDefs,
+            sharedOwnerIndexForTarget
+        );
+
         _ownerKeyValueTypes = EntityStatementSyntax.KeyValueTypes(ownerShape, copiedOwnerDefs);
         _groupColumns = Array.AsReadOnly(BuildGroupColumns(targetShape, ownerKey.Count));
         HasSharedColumns = Array.Exists(sharedOwnerIndexForTarget, static index => index >= 0);

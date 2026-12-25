@@ -51,6 +51,9 @@ internal sealed class ScriptedDriver
     /// <summary>Gets or sets a value indicating whether the next open throws.</summary>
     public bool FailsOpen { get; set; }
 
+    /// <summary>Gets or sets what the next open throws instead of opening, when set.</summary>
+    public Exception? OpenFailure { get; set; }
+
     /// <summary>Gets or sets a value indicating whether every execution throws.</summary>
     public bool FailsExecute { get; set; }
 
@@ -105,6 +108,9 @@ internal sealed class ScriptedDriver
     /// default one that stores nothing. The statement log tests read the parameters back.
     /// </summary>
     public Func<DbParameterCollection>? CreateParameters { get; set; }
+
+    /// <summary>Gets or sets what creates a command's parameter; by default it cannot.</summary>
+    public Func<DbParameter>? CreateParameter { get; set; }
 
     public int Commits { get; private set; }
 
@@ -175,6 +181,13 @@ internal sealed class ScriptedDriver
             FailsOpen = false;
 
             throw Failure("open");
+        }
+
+        if (OpenFailure is { } failure)
+        {
+            OpenFailure = null;
+
+            throw failure;
         }
 
         Log("open");

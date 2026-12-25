@@ -43,7 +43,8 @@ internal sealed class ScriptedCommand(ScriptedDriver driver) : DbCommand
 
     public override void Prepare() { }
 
-    protected override DbParameter CreateDbParameter() => throw new NotSupportedException();
+    protected override DbParameter CreateDbParameter() =>
+        driver.CreateParameter?.Invoke() ?? throw new NotSupportedException();
 
     protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
     {

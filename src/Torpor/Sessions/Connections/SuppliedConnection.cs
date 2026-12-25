@@ -14,6 +14,8 @@ namespace Torpor.Sessions.Connections;
 /// </summary>
 internal sealed class SuppliedConnection : SessionConnection
 {
+    private readonly DbConnection _supplied;
+
     /// <summary>Creates the connection of a session over what the application supplied.</summary>
     /// <param name="connection">The application's open connection.</param>
     /// <param name="transaction">The application's active transaction on that connection.</param>
@@ -23,7 +25,13 @@ internal sealed class SuppliedConnection : SessionConnection
         DbTransaction transaction,
         StatementObserver? observer = null
     )
-        : base(connection, transaction, opened: true, observer ?? StatementObserver.Off) { }
+        : base(connection, transaction, opened: true, observer ?? StatementObserver.Off) =>
+        _supplied = connection;
+
+    // The application's data source is not known, so the connection stands for it.
+    public override object ArraySupportKey => _supplied;
+
+    public override bool SharesArraySupport => false;
 
     public override void Dispose() => _ = Detached();
 

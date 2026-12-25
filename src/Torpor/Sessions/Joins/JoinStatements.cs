@@ -1,3 +1,5 @@
+using Torpor.Sql.Syntax;
+
 namespace Torpor.Sessions.Joins;
 
 /// <summary>The writes of one many-to-many edge's join table.</summary>
@@ -8,9 +10,14 @@ namespace Torpor.Sessions.Joins;
 /// For each leaf of the target's key, the leaf of the owner's key that writes the same column, or
 /// <c>-1</c>; <see langword="null"/> when the keys share none.
 /// </param>
+/// <param name="Arrays">
+/// The statements that write many links at once; <see langword="null"/> when the join table keeps
+/// one command per link.
+/// </param>
 internal sealed record JoinStatements(
     string Insert,
     string Delete,
     string DeleteByOwner,
-    int[]? SharedOwnerLeaves
+    int[]? SharedOwnerLeaves,
+    JoinArraySql? Arrays
 );

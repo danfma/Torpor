@@ -39,6 +39,7 @@ internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
 
         try
         {
+            RequireNoRowsToRead(first);
             Prepare(command, first, target.Binder);
             target.Connection.OpenFor(command);
             sent = true;
@@ -101,6 +102,7 @@ internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
 
         try
         {
+            RequireNoRowsToRead(first);
             Prepare(command, first, target.Binder);
             await target.Connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
@@ -149,6 +151,17 @@ internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
         if (returnsVersion)
         {
             VerifyReturnedOrDiscard(target, first, returned);
+        }
+    }
+
+    // Its rows are checked after they are read, which only a transaction can take back.
+    private static void RequireNoRowsToRead(in PendingWrite write)
+    {
+        if (write.Source is IReturnedRowsReader)
+        {
+            throw new InvalidOperationException(
+                "A write whose returned rows are checked cannot run in autocommit."
+            );
         }
     }
 

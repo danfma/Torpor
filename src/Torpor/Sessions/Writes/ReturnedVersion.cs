@@ -5,8 +5,9 @@ using System.Threading.Tasks;
 namespace Torpor.Sessions.Writes;
 
 /// <summary>
-/// What a write that returns its version reported (ADR-0016, Decision 4): the rows it affected,
-/// whether a row with exactly one field came back, and the version in it.
+/// What a write that returns rows reported: the rows it affected, and, for a write that returns its
+/// version (ADR-0016, Decision 4), whether a row with exactly one field came back and the version in
+/// it. A source that reads its own rows (<see cref="IReturnedRowsReader"/>) gives no version.
 /// </summary>
 /// <param name="Affected">The rows the statement affected.</param>
 /// <param name="Returned">Whether a row came back with exactly one field.</param>
@@ -48,7 +49,7 @@ internal readonly record struct ReturnedVersion(int Affected, bool Returned, uin
         return new ReturnedVersion(reader.RecordsAffected, returned, version);
     }
 
-    /// <summary>Asynchronous <see cref="ReadFrom"/>.</summary>
+    /// <summary>Asynchronous <see cref="ReadFrom(DbCommand)"/>.</summary>
     /// <param name="command">The prepared command.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>What the write reported.</returns>
@@ -82,6 +83,93 @@ internal readonly record struct ReturnedVersion(int Affected, bool Returned, uin
         await reader.DisposeAsync().ConfigureAwait(false);
 
         return new ReturnedVersion(reader.RecordsAffected, returned, version);
+    }
+
+    /// <summary>Tells whether the execution must read rows from a write.</summary>
+    /// <param name="write">The write.</param>
+    /// <param name="readsVersions">Whether the execution reads the versions writes return.</param>
+    /// <returns>Whether its source reads its rows, or it returns a version to read.</returns>
+    public static bool ReturnsRows(in PendingWrite write, bool readsVersions) =>
+        write.Source is IReturnedRowsReader
+        || (readsVersions && write.Source.ReturnsVersion(write.Kind));
+
+    /// <summary>
+    /// Runs a write that returns rows: the source's own, when it reads them, and otherwise the
+    /// generated version.
+    /// </summary>
+    /// <param name="command">The prepared command.</param>
+    /// <param name="source">The source of the command's write.</param>
+    /// <returns>What the write reported.</returns>
+    public static ReturnedVersion ReadFrom(DbCommand command, WriteSource source) =>
+        source is IReturnedRowsReader rows ? ReadRowsFrom(command, rows) : ReadFrom(command);
+
+    /// <summary>Asynchronous <see cref="ReadFrom(DbCommand, WriteSource)"/>.</summary>
+    /// <param name="command">The prepared command.</param>
+    /// <param name="source">The source of the command's write.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>What the write reported.</returns>
+    public static ValueTask<ReturnedVersion> ReadFromAsync(
+        DbCommand command,
+        WriteSource source,
+        CancellationToken cancellationToken
+    ) =>
+        source is IReturnedRowsReader rows
+            ? ReadRowsFromAsync(command, rows, cancellationToken)
+            : ReadFromAsync(command, cancellationToken);
+
+    /// <summary>
+    /// Runs a write whose source reads the rows it returns.
+    /// </summary>
+    /// <param name="command">The prepared command.</param>
+    /// <param name="source">The source of the command's write.</param>
+    /// <returns>The rows affected; the rows count as returned and hold no version.</returns>
+    private static ReturnedVersion ReadRowsFrom(DbCommand command, IReturnedRowsReader source)
+    {
+        var reader = command.ExecuteReader();
+
+        try
+        {
+            source.ReadRows(reader);
+        }
+        catch
+        {
+            DisposeQuietly(reader);
+
+            throw;
+        }
+
+        reader.Dispose();
+
+        return new ReturnedVersion(reader.RecordsAffected, Returned: true, Version: 0);
+    }
+
+    /// <summary>Asynchronous <see cref="ReadRowsFrom"/>.</summary>
+    /// <param name="command">The prepared command.</param>
+    /// <param name="source">The source of the command's write.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The rows affected; the rows count as returned and hold no version.</returns>
+    private static async ValueTask<ReturnedVersion> ReadRowsFromAsync(
+        DbCommand command,
+        IReturnedRowsReader source,
+        CancellationToken cancellationToken
+    )
+    {
+        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            await source.ReadRowsAsync(reader, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await DisposeQuietlyAsync(reader).ConfigureAwait(false);
+
+            throw;
+        }
+
+        await reader.DisposeAsync().ConfigureAwait(false);
+
+        return new ReturnedVersion(reader.RecordsAffected, Returned: true, Version: 0);
     }
 
     private static void DisposeQuietly(DbDataReader reader)

@@ -44,9 +44,9 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
             target.BeforeSend();
             target.Connection.BeginStatement(command);
 
-            if (_readsVersions && write.Source.ReturnsVersion(write.Kind))
+            if (ReturnedVersion.ReturnsRows(write, _readsVersions))
             {
-                VerifyReturned(write, ReadReturned(target, command));
+                VerifyReturned(write, ReadReturned(target, command, write.Source));
             }
             else
             {
@@ -57,12 +57,16 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
         } while (write.Exists);
     }
 
-    /// <summary>Runs a write that returns its version, observed as one statement.</summary>
-    private static ReturnedVersion ReadReturned(IWriteTarget target, DbCommand command)
+    /// <summary>Runs a write that returns rows, observed as one statement.</summary>
+    private static ReturnedVersion ReadReturned(
+        IWriteTarget target,
+        DbCommand command,
+        WriteSource source
+    )
     {
         try
         {
-            var returned = ReturnedVersion.ReadFrom(command);
+            var returned = ReturnedVersion.ReadFrom(command, source);
 
             target.Connection.EndStatement(returned.Affected);
 
@@ -121,14 +125,14 @@ internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
                 target.BeforeSend();
                 target.Connection.BeginStatement(command);
 
-                if (_readsVersions && write.Source.ReturnsVersion(write.Kind))
+                if (ReturnedVersion.ReturnsRows(write, _readsVersions))
                 {
                     ReturnedVersion returned;
 
                     try
                     {
                         returned = await ReturnedVersion
-                            .ReadFromAsync(command, cancellationToken)
+                            .ReadFromAsync(command, write.Source, cancellationToken)
                             .ConfigureAwait(false);
 
                         target.Connection.EndStatement(returned.Affected);

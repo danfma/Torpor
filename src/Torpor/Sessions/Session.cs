@@ -12,6 +12,7 @@ using Torpor.Sessions.Collections;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Joins;
+using Torpor.Sessions.Joins.Coalescing;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Locking;
 using Torpor.Sessions.MultiTenancy;
@@ -1088,6 +1089,8 @@ internal sealed class Session
             {
                 _trackers.VerifyOwnership();
 
+                JoinCoalescing.Apply(_trackers.Joins, this);
+
                 var first = writes.Next();
 
                 if (!first.Exists)
@@ -1151,6 +1154,10 @@ internal sealed class Session
             try
             {
                 _trackers.VerifyOwnership();
+
+                await JoinCoalescing
+                    .ApplyAsync(_trackers.Joins, this, cancellationToken)
+                    .ConfigureAwait(false);
 
                 var first = writes.Next();
 
@@ -1225,6 +1232,8 @@ internal sealed class Session
     )
     {
         var several = writes.HasNext();
+        var groupedDelete = _trackers.Joins?.HasGroupedDelete == true;
+
         var inTransaction = intoImplicitTransaction || InUserTransaction;
 
         var mayHaveCheckedWrite =
@@ -1234,7 +1243,8 @@ internal sealed class Session
             Several: several,
             InTransaction: inTransaction,
             HasCheckedWrite: mayHaveCheckedWrite && HasCheckedWrite(writes, first),
-            ReadsVersions: _trackers.HasGeneratedVersions
+            ReadsVersions: _trackers.HasGeneratedVersions,
+            HasGroupedDelete: groupedDelete
         );
     }
 

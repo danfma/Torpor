@@ -71,6 +71,18 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
     /// </summary>
     public ref OpenReaderGuard Guard => ref _guard;
 
+    /// <summary>
+    /// Gets what the connection's ability to write array parameters is remembered by: what decides
+    /// it, as far as the session knows.
+    /// </summary>
+    public abstract object ArraySupportKey { get; }
+
+    /// <summary>
+    /// Gets whether what is remembered by <see cref="ArraySupportKey"/> serves later sessions too,
+    /// so asking is paid once.
+    /// </summary>
+    public abstract bool SharesArraySupport { get; }
+
     /// <summary>Gets a value indicating whether commands join a transaction.</summary>
     public bool InTransaction => _transaction is not null;
 
