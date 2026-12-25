@@ -21,8 +21,8 @@ internal static class JoinArrayThresholds
 
     /// <summary>
     /// The fewest links for which a supplied connection not yet asked about arrays is asked. Asking
-    /// takes two refused commands, about 0.25 ms, which one statement earns back from about 16
-    /// links removed and 35 added (ADR-0035, Slice 5).
+    /// takes two refused commands on each new connection, which a flush of few links does not earn
+    /// back (benchmark note 0025, "Connections the application supplies").
     /// </summary>
     public const int WorthAsking = 50;
 }

@@ -101,7 +101,7 @@ internal sealed class JoinArrayGrouping
         {
             var statements = StatementsOf(writes[first]);
 
-            if (statements.Arrays is not { } arrays || _seen.Contains(arrays))
+            if (statements.Arrays is not { } arrays || IsSeen(arrays))
             {
                 continue;
             }
@@ -137,6 +137,20 @@ internal sealed class JoinArrayGrouping
                 commands[member] = command;
             }
         }
+    }
+
+    // By reference, as IsOfTable: JoinArraySql is a record, whose Equals compares the values.
+    private bool IsSeen(JoinArraySql arrays)
+    {
+        foreach (var seen in _seen)
+        {
+            if (ReferenceEquals(seen, arrays))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Allocates nothing: a flush with many writes and no large enough group must cost what it did.

@@ -8,6 +8,12 @@ namespace Torpor.Sql.Binding;
 /// many rows, such as a multi-row update (<see cref="Syntax.ColumnArrayUpdateStatement"/>) or the
 /// writes of many join rows, without allocating a per-row parameter or a per-call array.
 /// </summary>
+/// <remarks>
+/// Before it first writes join rows as arrays, Torpor asks whether the data source writes them, with
+/// commands that a driver must refuse before it sends anything. The driver, or the binder, must
+/// refuse a parameter it cannot write with a <see cref="NotSupportedException"/> or an
+/// <see cref="InvalidCastException"/>. Otherwise join rows keep one command each.
+/// </remarks>
 public interface IColumnArrayBinder
 {
     /// <summary>Appends a parameter holding a non-nullable column slice.</summary>

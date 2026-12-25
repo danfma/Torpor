@@ -34,17 +34,22 @@ internal static class ArrayBindingSupport
         return known;
     }
 
+    // The connection opens outside what a refusal covers: a failure to open says nothing about
+    // arrays, so it reaches the caller and nothing is remembered.
     public static bool Ask(SessionConnection connection, IParameterBinder binder)
     {
-        try
+        using var array = ProbeOf(connection, binder, unwritable: false);
+        using var control = array is null ? null : ProbeOf(connection, binder, unwritable: true);
+
+        if (array is null || control is null)
         {
-            return Probing(connection, binder);
-        }
-        catch (Exception failure) when (IsRefusal(failure))
-        {
-            // The binder refused a probe when it was added: it writes no array Torpor can rely on.
             return Remember(connection, supported: false);
         }
+
+        connection.OpenFor(array);
+        connection.OpenFor(control);
+
+        return Remember(connection, Verdict(Run(array), Run(control)));
     }
 
     public static async ValueTask<bool> AskAsync(
@@ -53,38 +58,21 @@ internal static class ArrayBindingSupport
         CancellationToken cancellationToken
     )
     {
-        try
-        {
-            return await ProbingAsync(connection, binder, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception failure) when (IsRefusal(failure))
+        var array = ProbeOf(connection, binder, unwritable: false);
+
+        if (array is null)
         {
             return Remember(connection, supported: false);
         }
-    }
-
-    private static bool Probing(SessionConnection connection, IParameterBinder binder)
-    {
-        using var array = ProbeOf(connection, binder, unwritable: false);
-        using var control = ProbeOf(connection, binder, unwritable: true);
-
-        connection.OpenFor(array);
-        connection.OpenFor(control);
-
-        return Remember(connection, Verdict(Run(array), Run(control)));
-    }
-
-    private static async ValueTask<bool> ProbingAsync(
-        SessionConnection connection,
-        IParameterBinder binder,
-        CancellationToken cancellationToken
-    )
-    {
-        var array = ProbeOf(connection, binder, unwritable: false);
 
         await using (array.ConfigureAwait(false))
         {
             var control = ProbeOf(connection, binder, unwritable: true);
+
+            if (control is null)
+            {
+                return Remember(connection, supported: false);
+            }
 
             await using (control.ConfigureAwait(false))
             {
@@ -106,36 +94,55 @@ internal static class ArrayBindingSupport
         return supported;
     }
 
-    // No failure means the driver ran the statement, so it wrote the array.
+    // Only the two refusals in this order prove it. A command the driver accepted and sent is not
+    // the refusal the question relies on, so it counts as no arrays.
     private static bool Verdict(Exception? array, Exception? control) =>
-        array is null || (array is NotSupportedException && control is InvalidCastException);
+        array is NotSupportedException && control is InvalidCastException;
 
-    private static DbCommand ProbeOf(
+    // Null when the binder refuses the parameter as it is added: it writes no array Torpor can rely
+    // on.
+    private static DbCommand? ProbeOf(
         SessionConnection connection,
         IParameterBinder binder,
         bool unwritable
     )
     {
         var command = connection.CreateCommand();
+        var prepared = false;
 
-        command.CommandText = Probe;
-
-        if (unwritable)
+        try
         {
-            binder.Add(command.Parameters, default(Unwritable));
+            command.CommandText = Probe;
+
+            if (unwritable)
+            {
+                binder.Add(command.Parameters, default(Unwritable));
+            }
+            else
+            {
+                binder.AddArray(command.Parameters, Array.Empty<long>());
+            }
+
+            var refused = command.CreateParameter();
+
+            refused.Direction = ParameterDirection.Output;
+            refused.Value = 0;
+            command.Parameters.Add(refused);
+            prepared = true;
+
+            return command;
         }
-        else
+        catch (Exception failure) when (IsRefusal(failure))
         {
-            binder.AddArray(command.Parameters, Array.Empty<long>());
+            return null;
         }
-
-        var refused = command.CreateParameter();
-
-        refused.Direction = ParameterDirection.Output;
-        refused.Value = 0;
-        command.Parameters.Add(refused);
-
-        return command;
+        finally
+        {
+            if (!prepared)
+            {
+                command.Dispose();
+            }
+        }
     }
 
     private static Exception? Run(DbCommand command)
