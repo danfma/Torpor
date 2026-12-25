@@ -63,6 +63,9 @@ internal sealed class JoinDatabase
     /// <summary>Gets or sets whether the data source writes arrays.</summary>
     public bool WritesArrays { get; set; } = true;
 
+    /// <summary>Gets or sets whether the driver runs the commands that ask about arrays.</summary>
+    public bool AcceptsProbes { get; set; }
+
     /// <summary>Gets how many times the data source was asked whether it writes arrays.</summary>
     public int Probes => _probes;
 
@@ -124,6 +127,11 @@ internal sealed class JoinDatabase
         var asksAboutArrays = _probes++ % 2 == 0;
 
         _bound = _binder.Calls.Count;
+
+        if (AcceptsProbes)
+        {
+            return 0;
+        }
 
         throw WritesArrays && asksAboutArrays
             ? new NotSupportedException("Output parameters are not supported.")

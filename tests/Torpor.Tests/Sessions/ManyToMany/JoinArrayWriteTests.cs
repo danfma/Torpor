@@ -259,6 +259,75 @@ public sealed class JoinArrayWriteTests
     }
 
     [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AProbeTheDriverRunsMeansNoArrays(SessionApi api)
+    {
+        var links = JoinArrayThresholds.Delete;
+        var database = DatabaseOf(links);
+
+        database.AcceptsProbes = true;
+
+        await using var session = database.Factory.OpenSession();
+
+        var article = (await session.Get<Article, int>(api, 1))!;
+
+        await session.Initialize(api, article.Labels);
+        article.Labels.Clear();
+        await session.Flush(api);
+
+        await Assert
+            .That(database.Statements)
+            .IsEquivalentTo(
+                Enumerable.Range(1, links).Select(label => $"{DeleteLink} [1,{label}]").ToList(),
+                CollectionOrdering.Matching
+            );
+
+        await Assert.That(database.Probes).IsEqualTo(2);
+    }
+
+    // Inserts load nothing, so the question is what opens the connection.
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFailureToOpenReachesTheCallerAndIsNotRemembered(SessionApi api)
+    {
+        var links = JoinArrayThresholds.Insert;
+        var database = new JoinDatabase();
+        var failure = new NotSupportedException("Injected open failure.");
+
+        database.Driver.OpenFailure = failure;
+
+        await using (var session = database.Factory.OpenSession())
+        {
+            AddLinks(session, links);
+
+            var thrown = await Assert
+                .That(async () => await session.Flush(api))
+                .Throws<NotSupportedException>();
+
+            await Assert.That(thrown).IsSameReferenceAs(failure);
+        }
+
+        await Assert.That(database.Statements).IsEmpty();
+
+        await using (var session = database.Factory.OpenSession())
+        {
+            AddLinks(session, links);
+            await session.Flush(api);
+        }
+
+        await Assert
+            .That(database.Statements.Where(IsLink).ToList())
+            .IsEquivalentTo(
+                [$"{InsertMany} [{Repeated(1, links)},{Numbers(links)}]"],
+                CollectionOrdering.Matching
+            );
+
+        await Assert.That(database.Probes).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task ASuppliedConnectionIsNotAskedBelowTheLinksWorthAskingFor()
     {
         var links = WorthAsking - 1;

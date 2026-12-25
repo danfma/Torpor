@@ -51,6 +51,9 @@ internal sealed class ScriptedDriver
     /// <summary>Gets or sets a value indicating whether the next open throws.</summary>
     public bool FailsOpen { get; set; }
 
+    /// <summary>Gets or sets what the next open throws instead of opening, when set.</summary>
+    public Exception? OpenFailure { get; set; }
+
     /// <summary>Gets or sets a value indicating whether every execution throws.</summary>
     public bool FailsExecute { get; set; }
 
@@ -178,6 +181,13 @@ internal sealed class ScriptedDriver
             FailsOpen = false;
 
             throw Failure("open");
+        }
+
+        if (OpenFailure is { } failure)
+        {
+            OpenFailure = null;
+
+            throw failure;
         }
 
         Log("open");
