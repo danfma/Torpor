@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Npgsql;
@@ -92,6 +93,174 @@ public abstract partial class ManyToManyScenarios
             "ja_board_words",
             $"board_id = '{board}'"
         );
+    }
+
+    // A key of a short is one of few values, so these take ids of their own range on each run.
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ManyLinksOfShortKeysAreOneStatementEachWay(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var board = await SeedBoardAsync();
+        var slots = Enumerable.Range(1, Many).Select(n => (short)n).ToArray();
+
+        await ExecuteAsync(
+            $"INSERT INTO ja_slots VALUES {Rows(slots, n => $"{n}")} ON CONFLICT DO NOTHING"
+        );
+
+        await WritesInOneStatement<JaBoard, Guid, JaSlot, short>(
+            api,
+            CreateArrayFactory,
+            board,
+            slots,
+            static owner => owner.Slots,
+            "ja_board_slots",
+            $"board_id = '{board}'"
+        );
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ManyLinksOfDecimalKeysAreOneStatementEachWay(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var board = await SeedBoardAsync();
+        var start = Random.Shared.NextInt64(1, long.MaxValue / 2);
+        var prices = Enumerable.Range(1, Many).Select(n => start + n + 0.25m).ToArray();
+
+        await ExecuteAsync(
+            $"INSERT INTO ja_prices VALUES {Rows(prices, p => p.ToString(CultureInfo.InvariantCulture))}"
+        );
+
+        await WritesInOneStatement<JaBoard, Guid, JaPrice, decimal>(
+            api,
+            CreateArrayFactory,
+            board,
+            prices,
+            static owner => owner.Prices,
+            "ja_board_prices",
+            $"board_id = '{board}'"
+        );
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ManyLinksOfDateKeysAreOneStatementEachWay(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var board = await SeedBoardAsync();
+        var days = Enumerable
+            .Range(1, Many)
+            .Select(n => new DateOnly(2000, 1, 1).AddDays(n))
+            .ToArray();
+
+        await ExecuteAsync(
+            $"INSERT INTO ja_days VALUES {Rows(days, d => $"'{d.ToString("O", CultureInfo.InvariantCulture)}'")} ON CONFLICT DO NOTHING"
+        );
+
+        await WritesInOneStatement<JaBoard, Guid, JaDay, DateOnly>(
+            api,
+            CreateArrayFactory,
+            board,
+            days,
+            static owner => owner.Days,
+            "ja_board_days",
+            $"board_id = '{board}'"
+        );
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ManyLinksOfAKeyWithAFlagAreOneStatementEachWay(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var board = await SeedBoardAsync();
+        var start = Random.Shared.Next(1, int.MaxValue / 2);
+
+        var seats = Enumerable
+            .Range(1, Many)
+            .Select(n => new JaSeatKey(n % 2 == 0, start + n))
+            .ToArray();
+
+        await ExecuteAsync(
+            $"INSERT INTO ja_seats VALUES {Rows(seats, s => $"{(s.Aisle ? "true" : "false")}, {s.Number}")}"
+        );
+
+        await WritesInOneStatement<JaBoard, Guid, JaSeat, JaSeatKey>(
+            api,
+            CreateArrayFactory,
+            board,
+            seats,
+            static owner => owner.Seats,
+            "ja_board_seats",
+            $"board_id = '{board}'"
+        );
+    }
+
+    // Two owners change two join tables, so the links of the tables alternate in write order: the
+    // eight of the numbers go together and the three of the words do not.
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFlushGroupsOneJoinTableAndKeepsACommandPerLinkForAnother(SessionApi api)
+    {
+        await EnsureSchemaAsync();
+
+        var (first, second) = (await SeedBoardAsync(), await SeedBoardAsync());
+        var firstNumbers = await SeedNumberLinksAsync(first, 5);
+        var secondNumbers = await SeedNumberLinksAsync(second, 5);
+        var firstWords = await SeedWordLinksAsync(first, 3);
+        var secondWords = await SeedWordLinksAsync(second, 3);
+        var log = new CommandLog();
+
+        await using var source = ObservedDataSource.Open(database, "m2m-mixed", null, null, log);
+        await using var session = CreateArrayFactory(source.DataSource).OpenSession();
+
+        var one = (await session.Get<JaBoard, Guid>(api, first))!;
+        var two = (await session.Get<JaBoard, Guid>(api, second))!;
+
+        foreach (var owner in (JaBoard[])[one, two])
+        {
+            await session.Initialize(api, owner.Numbers);
+            await session.Initialize(api, owner.Words);
+        }
+
+        RemoveAll(one.Numbers, n => firstNumbers.Take(4).Contains(n.Id));
+        RemoveAll(two.Numbers, n => secondNumbers.Take(4).Contains(n.Id));
+        RemoveAll(one.Words, w => firstWords.Take(2).Contains(w.Id));
+        RemoveAll(two.Words, w => secondWords.Take(1).Contains(w.Id));
+
+        await session.Flush(api);
+
+        await Assert
+            .That(Occurrences(log.Statements, "DELETE FROM \"ja_board_numbers\""))
+            .IsEqualTo(1);
+
+        await Assert.That(Occurrences(log.Statements, "USING unnest(")).IsEqualTo(1);
+
+        await Assert
+            .That(Occurrences(log.Statements, "DELETE FROM \"ja_board_words\""))
+            .IsEqualTo(3);
+
+        var boards = $"board_id IN ('{first}', '{second}')";
+
+        await Assert
+            .That(await RemainingAsync("ja_board_numbers", "number_id", boards))
+            .IsEqualTo(Linked((first, firstNumbers[4]), (second, secondNumbers[4])));
+
+        await Assert
+            .That(await RemainingAsync("ja_board_words", "word_id", boards))
+            .IsEqualTo(
+                Linked((first, firstWords[2]), (second, secondWords[1]), (second, secondWords[2]))
+            );
     }
 
     [Test]
@@ -332,6 +501,10 @@ public abstract partial class ManyToManyScenarios
     private static void AddBoards(MappingCatalog catalog)
     {
         catalog.Add<JaBoardPersistence, JaBoard, Guid, JaBoardSnapshot>();
+        catalog.Add<JaDayPersistence, JaDay, DateOnly, JaDaySnapshot>();
+        catalog.Add<JaPricePersistence, JaPrice, decimal, JaPriceSnapshot>();
+        catalog.Add<JaSeatPersistence, JaSeat, JaSeatKey, JaSeatSnapshot>();
+        catalog.Add<JaSlotPersistence, JaSlot, short, JaSlotSnapshot>();
         catalog.Add<JaNumberPersistence, JaNumber, long, JaNumberSnapshot>();
         catalog.Add<JaTicketPersistence, JaTicket, JaTicketId, JaTicketSnapshot>();
         catalog.Add<JaWordPersistence, JaWord, string, JaWordSnapshot>();
@@ -373,6 +546,35 @@ public abstract partial class ManyToManyScenarios
         );
 
         return words;
+    }
+
+    private static void RemoveAll<T>(IList<T> links, Func<T, bool> removed)
+    {
+        foreach (var link in links.Where(removed).ToList())
+        {
+            links.Remove(link);
+        }
+    }
+
+    private static string Linked<T>(params (Guid Board, T Target)[] links) =>
+        string.Join(';', links.Select(l => $"{l.Board}:{l.Target}").Order(StringComparer.Ordinal));
+
+    private async Task<string> RemainingAsync(string table, string target, string rows)
+    {
+        await using var command = database.DataSource.CreateCommand(
+            $"SELECT board_id || ':' || {target} FROM {table} WHERE {rows}"
+        );
+
+        await using var reader = await command.ExecuteReaderAsync();
+
+        var links = new List<string>();
+
+        while (await reader.ReadAsync())
+        {
+            links.Add(reader.GetString(0));
+        }
+
+        return string.Join(';', links.Order(StringComparer.Ordinal));
     }
 
     private async Task<int> LinksAsync(string table, string rows)

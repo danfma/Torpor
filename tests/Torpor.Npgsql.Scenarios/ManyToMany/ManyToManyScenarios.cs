@@ -130,6 +130,35 @@ public abstract partial class ManyToManyScenarios(ScenarioDatabase database)
             ticket_id uuid NOT NULL,
             PRIMARY KEY (board_id, ticket_id)
         );
+        CREATE TABLE IF NOT EXISTS ja_slots (id smallint PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS ja_prices (id numeric PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS ja_days (id date PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS ja_seats (
+            aisle boolean NOT NULL,
+            number integer NOT NULL,
+            PRIMARY KEY (aisle, number)
+        );
+        CREATE TABLE IF NOT EXISTS ja_board_slots (
+            board_id uuid NOT NULL,
+            slot_id smallint NOT NULL,
+            PRIMARY KEY (board_id, slot_id)
+        );
+        CREATE TABLE IF NOT EXISTS ja_board_prices (
+            board_id uuid NOT NULL,
+            price_id numeric NOT NULL,
+            PRIMARY KEY (board_id, price_id)
+        );
+        CREATE TABLE IF NOT EXISTS ja_board_days (
+            board_id uuid NOT NULL,
+            day_id date NOT NULL,
+            PRIMARY KEY (board_id, day_id)
+        );
+        CREATE TABLE IF NOT EXISTS ja_board_seats (
+            board_id uuid NOT NULL,
+            aisle boolean NOT NULL,
+            number integer NOT NULL,
+            PRIMARY KEY (board_id, aisle, number)
+        );
         CREATE TABLE IF NOT EXISTS ja_board_words (
             board_id uuid NOT NULL,
             word_id text NOT NULL,

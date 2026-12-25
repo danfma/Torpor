@@ -25,6 +25,9 @@ public sealed class JoinArrayWriteTests
     private const string InsertMany =
         """INSERT INTO "article_labels" ("article_id", "label_id") SELECT "v"."c0", "v"."c1" FROM unnest($1, $2) AS "v"("c0", "c1")""";
 
+    // The documented figure, written out so that a change of the constant fails here.
+    private const int WorthAsking = 50;
+
     [Test]
     public async Task DeletesBelowTheThresholdKeepTheirOwnStatements()
     {
@@ -255,12 +258,61 @@ public sealed class JoinArrayWriteTests
         await Assert.That(database.Probes).IsEqualTo(2);
     }
 
+    [Test]
+    public async Task ASuppliedConnectionIsNotAskedBelowTheLinksWorthAskingFor()
+    {
+        var links = WorthAsking - 1;
+        var database = DatabaseOf(links);
+
+        using var session = database.OpenSupplied();
+
+        session.Get<Article, int>(1)!.Labels.Clear();
+        session.Flush();
+
+        await Assert
+            .That(database.Statements)
+            .IsEquivalentTo(
+                Enumerable.Range(1, links).Select(label => $"{DeleteLink} [1,{label}]").ToList(),
+                CollectionOrdering.Matching
+            );
+
+        await Assert.That(database.Probes).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(-1, 0)]
+    [Arguments(0, 2)]
+    public async Task ASuppliedConnectionIsAskedForInsertsFromTheLinksWorthAskingFor(
+        int above,
+        int probes
+    )
+    {
+        var links = WorthAsking + above;
+        var database = new JoinDatabase();
+
+        using var session = database.OpenSupplied();
+
+        AddLinks(session, links);
+        session.Flush();
+
+        var written = database.Statements.Where(IsLink).ToList();
+
+        await Assert.That(written.Count).IsEqualTo(probes == 0 ? links : 1);
+        await Assert.That(written[0]).StartsWith(probes == 0 ? InsertLink : InsertMany);
+        await Assert.That(database.Probes).IsEqualTo(probes);
+    }
+
     // A type outside the list keeps a command per link: Npgsql writes a byte array as bytea, and
     // the array type of a date and time depends on its values.
     [Test]
     [Arguments(typeof(long), true)]
+    [Arguments(typeof(int), true)]
+    [Arguments(typeof(short), true)]
     [Arguments(typeof(Guid), true)]
     [Arguments(typeof(string), true)]
+    [Arguments(typeof(decimal), true)]
+    [Arguments(typeof(bool), true)]
+    [Arguments(typeof(DateOnly), true)]
     [Arguments(typeof(byte), false)]
     [Arguments(typeof(DateTime), false)]
     [Arguments(typeof(DateTimeOffset), false)]

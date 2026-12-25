@@ -78,6 +78,18 @@ internal sealed class JoinDatabase
 
     public ISession Open() => Factory.OpenSession();
 
+    /// <summary>Opens a session over a connection and a transaction of the application.</summary>
+    public ISession OpenSupplied()
+    {
+        var connection = new ScriptedDataSource(_driver).OpenConnection();
+
+        return Factory
+            .WithOptions()
+            .Connection(connection)
+            .Transaction(connection.BeginTransaction())
+            .OpenSession();
+    }
+
     /// <summary>Gets each write that reached the driver: its statement, then its values.</summary>
     public List<string> Statements { get; } = [];
 

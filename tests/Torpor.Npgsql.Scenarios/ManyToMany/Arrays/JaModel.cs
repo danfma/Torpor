@@ -30,7 +30,11 @@ public sealed class JaBoard
 {
     private readonly Guid _id;
     private readonly uint _version;
+    private IList<JaDay> _days = [];
     private IList<JaNumber> _numbers = [];
+    private IList<JaPrice> _prices = [];
+    private IList<JaSeat> _seats = [];
+    private IList<JaSlot> _slots = [];
     private IList<JaTicket> _tickets = [];
     private IList<JaWord> _words = [];
 
@@ -40,7 +44,15 @@ public sealed class JaBoard
 
     public uint Version => _version;
 
+    public IList<JaDay> Days => _days;
+
     public IList<JaNumber> Numbers => _numbers;
+
+    public IList<JaPrice> Prices => _prices;
+
+    public IList<JaSeat> Seats => _seats;
+
+    public IList<JaSlot> Slots => _slots;
 
     public IList<JaTicket> Tickets => _tickets;
 
@@ -72,4 +84,43 @@ public sealed class JaWord
     private JaWord() { }
 
     public string Id => _id;
+}
+
+public sealed class JaSlot
+{
+    private readonly short _id;
+
+    private JaSlot() { }
+
+    public short Id => _id;
+}
+
+public sealed class JaPrice
+{
+    private readonly decimal _id;
+
+    private JaPrice() { }
+
+    public decimal Id => _id;
+}
+
+public sealed class JaDay
+{
+    private readonly DateOnly _id;
+
+    private JaDay() { }
+
+    public DateOnly Id => _id;
+}
+
+/// <summary>A flag has two values, so it is a key only beside another column.</summary>
+public readonly record struct JaSeatKey(bool Aisle, int Number);
+
+public sealed class JaSeat
+{
+    private readonly JaSeatKey _id;
+
+    private JaSeat() { }
+
+    public JaSeatKey Id => _id;
 }
