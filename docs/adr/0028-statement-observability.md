@@ -48,7 +48,7 @@ session belongs to one of them:
    `Read`, `ExecuteAndReadAsync`, `ExecuteNonQuery`, `ExecuteNonQueryAsync`.
 2. **The four `WriteExecution`s** of a flush (`src/Torpor/Sessions/Writes/`): `AutocommitStatement`,
    `StatementsInTransaction`, `BatchInTransaction`, `AtomicBatch`, each with a sync and an async
-   flavour. `ReturnedVersion` and `WriteExecution.ReadBatchVersions` are helpers they call.
+   flavour. `ReturnedVersion` and `WriteExecution.ReadBatchResults` are helpers they call.
 
 Both families reach the database through the session's `SessionConnection`: each execution calls
 `SessionConnection.OpenFor` (or `OpenForAsync`) right before the driver call, which opens the
@@ -104,8 +104,11 @@ and it breaks the driver adapters, which cast to their own types (`NpgsqlParamet
 an `NpgsqlParameterCollection`). **Rejected:** a `DiagnosticListener` per command, EF Core's style:
 it needs a payload object per event, and its consumers are reflection-based.
 
-Not observed: the transaction statements, which are not commands (open question 5), and
-`SchemaRouteVerification`, which is not a session statement.
+Not observed: the transaction statements, which are not commands (open question 5),
+`SchemaRouteVerification`, which is not a session statement, and the two commands with which
+`ArrayBindingSupport` asks whether a data source writes arrays (ADR-0035, Slice 5). Those two are
+the one exception to the calls above: they call `OpenFor` but not `BeginStatement`, because neither
+is meant to reach the database.
 
 ## Decision 2: the core takes `Microsoft.Extensions.Logging.Abstractions`
 
@@ -212,7 +215,7 @@ The elapsed time is written `{ElapsedMilliseconds:0.###}` (three decimals at mos
     version. The statement is logged once, as executed (with the rows read so far, or its 0 rows),
     and the exception propagates untouched. A stale-object failure is counted by Decision 6.
   - The rule about the materializer covers **reads** (`QueryCommand`). A write that returns its
-    version reads it inside the statement (`ReturnedVersion`, `ReadBatchVersions`), with the driver's
+    version reads it inside the statement (`ReturnedVersion`, `ReadBatchResults`), with the driver's
     reader: a failure there, a conversion of the returned value included, is the statement's failure
     and is logged as `StatementFailed` or `BatchFailed`, although the write may have applied. The
     write's outcome is then settled by the existing rules (an unknown outcome outside a transaction

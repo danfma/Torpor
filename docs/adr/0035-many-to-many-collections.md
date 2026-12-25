@@ -619,10 +619,11 @@ WHERE "course_id" = $1
   `new StaleObjectStateException(typeof(TOwner), ownerId)` (aggregate ownership belongs to
   `TOwner`). If the provider reports a negative row count, it throws
   `InvalidOperationException` (matching `WriteSource.VerifyAffected` at `WriteSource.cs:L30-L41`).
-- **Batching:** one `DbBatchCommand` per join write inside `WriteExecution`'s existing
+- **Batching:** one `DbBatchCommand` per join write, or one for all the inserts, or all the
+  deletes, of a join table from the Slice 5 thresholds, inside `WriteExecution`'s existing
   `BatchInTransaction` / `AtomicBatch` / `StatementsInTransaction` / `AutocommitStatement`
   pipeline.
-- **`unnest` write coalescing (Slice 5, built):** above a number of rows, the inserts, and
+- **`unnest` write coalescing (Slice 5, built):** from a number of rows, the inserts, and
   separately the deletes, of one join table are one command each. The SQL and the rules are under
   [Slice 5](#implementation-slices).
 - **`FlushProfile` (`src/Torpor/Sessions/Writes/FlushProfile.cs:L22-L27`):**
@@ -1063,37 +1064,41 @@ Where the built code differs from, or completes, the text above:
      - **Delete.** The `IN` form above was not built: it cannot say which link is missing. The
        positions returned name the owner of the first missing link in write order, as a command per
        link does. A position returned twice is the error a row count above 1 was. A flush with such
-       a delete runs in a transaction, also when it is its only write, so no part of it is committed.
+       a delete runs in a transaction, also when it is its only write, so Torpor commits no part of it.
        One case differs from a command per link: see the behaviour note below.
      - **Behaviour note: the owner named when two join tables are stale.** A command takes the
        place of its first link, so it runs before later writes of other join tables. When links are
        already gone in more than one join table in one flush,
        `StaleObjectStateException` can name the owner from the table whose command ran first, not
-       the first in write order. The owner named always has a link that is really gone, the flush
-       still fails and nothing of it is kept; with one stale table the owner is the first in write
-       order. Below the thresholds nothing differs. Keeping today's order would mean grouping a
-       table only when no other join table deletes between its links, which loses grouping whenever
-       several owners each change two collections.
+       the first in write order. The owner named always has a link that is really gone and the flush
+       still fails. Torpor's own transaction keeps nothing of it, a session transaction can then
+       only roll back, and in a transaction the application supplied the session is discarded and the
+       rollback is the application's. With one stale table the owner is the first in write order.
+       Below the thresholds nothing differs. Keeping today's order would mean grouping a table only
+       when no other join table deletes between its links, which loses grouping whenever several
+       owners each change two collections.
      - **Order.** The command takes the place of its first link among the writes of its kind.
      - **Which tables.** Every pair column must be described, with a provider type on an allow list
        (`long`, `int`, `short`, `Guid`, `string`, `decimal`, `bool`, `DateOnly`); a native enum is
        sent as `text[]` and cast. `DateTime`, whose array type depends on the values, `byte`, whose
        array is `bytea`, and any other type keep a command per link, decided when the statements are
-       built.
+       built. The parameter binder must also implement `IColumnArrayBinder`. In the flush that asks a
+       supplied connection about arrays, only groups of 50 links or more are merged.
      - **A data source without arrays** keeps a command per link. Torpor asks before the first
        group is sent, with `SELECT 1` holding an empty array parameter and an output parameter,
        which Npgsql refuses while it prepares the parameters; a second such command with a type no
        driver writes checks that the driver still looks at the parameters in that order. Nothing
        reaches the database. The answer is kept per data source, or per connection when the
        application supplied it, since its data source is not known. Asking costs two refused
-       commands, about 0.25 ms, and an application may supply a new connection for each unit of
+       commands, and an application may supply a new connection for each unit of
        work, so a supplied connection not yet asked is asked only from 50 links
        (`JoinArrayThresholds.WorthAsking`); below that it keeps a command per link. No public
        member was added.
      - **Dialect.** `PostgreSqlDialect` implements the internal `IJoinArrayDialect`; no public AST
        node was added.
      - **Buffers.** The key arrays and the delete's tally are rented. The command and the positions
-       of its links (4 bytes a link) are allocated per flush, against hundreds of bytes a link that
+       of its links (4 bytes a link) are allocated per flush, and so is one `SharedOwnerKeyCheck` per
+       link when the two keys share a column, against hundreds of bytes a link that
        a command per link allocates.
      - **Limits.** One array parameter per column, so PostgreSQL's limit on parameters does not grow
        with the links. A flush of 100,000 links inserts them in

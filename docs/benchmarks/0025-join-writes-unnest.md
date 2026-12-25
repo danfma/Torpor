@@ -394,10 +394,13 @@ against the branch that built Slice 5 of ADR-0035, and is what set the two thres
 - **Inserts: one statement from 10 links.** Faster with all four key shapes at every size measured
   (10, 20, 50, 100).
 - **Deletes: one statement from 7 links.** At 5 rows it was 12% to 17% slower than a command per
-  link, and at 6 still 5% slower with a composite key. At 7 no shape is slower; at 8 all are faster.
+  link, and at 6 still 5% slower with a composite key. At 7 none of `long`, `guid` and
+  `tenant`, the shapes run there, is slower; at 8 all four are faster.
 - **A supplied connection** not yet asked about arrays groups only from 50 links.
-- **Below the thresholds there is no regression** at 1, 2 or 5 rows: time is within the control and
-  a flush allocates less than on `main`. A flat update with a generated version allocates the same.
+- **Below the thresholds no row measured is slower** at 1, 2 or 5 rows by the rule under "Method"
+  below, and a flush allocates less than on `main`. The rounds disagree on the sign in those rows,
+  and the `long` delete of 5 rows reads +0.9% against a control of +0.0%. A flat update with a
+  generated version allocates the same.
 
 ### Method
 
@@ -423,7 +426,7 @@ The required comparison, after `main` was merged in: `JoinInsertBenchmarks.Torpo
 `JoinDeleteBenchmarks.Torpor`, `main` at `2793c01` against the branch at `333b9ec`, 6 rounds in ABBA
 order with the second `main` run as the control, nothing else running. Both sides were built with 6
 warm-up and 20 measured iterations instead of 10 and 40, to fit the time available. PostgreSQL 17 as
-under "Method" (`fsync` on), on one CPU, the client on two others. **No regression at 1, 2 or 5
+under the first "Method" section, that of the measurement by hand (`fsync` on), on one CPU, the client on two others. **No regression at 1, 2 or 5
 rows**, in time or in bytes.
 
 | Operation | Rows | main P50 (us) | branch P50 (us) | Difference | Per round | Control | Control per round | main B | branch B | Verdict |

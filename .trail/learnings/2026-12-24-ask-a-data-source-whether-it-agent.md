@@ -17,7 +17,7 @@ touches:
   - src/Torpor/Sessions/Connections/SessionConnection.cs
   - src/Torpor/Sessions/Connections/SuppliedConnection.cs
   - src/Torpor/Sessions/EntityStatements.cs
-  - src/Torpor/Sessions/Joins/Coalescing/ArrayBindingSupport.cs
+  - src/Torpor/Sessions/Connections/ArrayBindingSupport.cs
   - src/Torpor/Sessions/Joins/Coalescing/JoinArrayCommand.cs
 ---
 
@@ -36,10 +36,10 @@ A test with two entity types declaring one join table cannot exist: the mapping 
 Npgsql resolves the array parameter before it looks at the output one, which is the whole trick: a driver upgrade that reorders this silently turns grouping off (the scenarios that expect one unnest statement then fail). Checked on Npgsql 11.0.0, JIT and Native AOT. A fake driver must answer the two probes by their order, not by the last value bound, because both commands are built before either runs.
 
 In the code:
-src/Torpor/Sessions/Joins/Coalescing/ArrayBindingSupport.cs; SessionConnection.ArraySupportKey.
+src/Torpor/Sessions/Connections/ArrayBindingSupport.cs; SessionConnection.ArraySupportKey.
 A collection expression used as an empty fallback ([]) allocates a list on each call. Fields and locals that live across an await grow the boxed state machine.
 
-JoinArrayGrouping.CommandAt, JoinWriteSource.ReadsLinks, WriteSource.ReadsOwnRows.
+JoinArrayGrouping.CommandAt, JoinWriteSource.HasGroupedDelete, IReturnedRowsReader.
 A session on a supplied connection also needs a supplied transaction, one per unit of work.
 
 JoinArrayThresholds.WorthAsking, JoinCoalescing, ArrayBindingSupport, TORP0176.
