@@ -10,9 +10,12 @@ namespace Torpor.Sql.Binding;
 /// </summary>
 /// <remarks>
 /// Before it first writes join rows as arrays, Torpor asks whether the data source writes them, with
-/// commands that a driver must refuse before it sends anything. The driver, or the binder, must
-/// refuse a parameter it cannot write with a <see cref="NotSupportedException"/> or an
-/// <see cref="InvalidCastException"/>. Otherwise join rows keep one command each.
+/// two commands that hold an output parameter and are not meant to reach the database. Join rows are
+/// written as arrays only when the first command, with an array parameter, fails with a
+/// <see cref="NotSupportedException"/> when it runs, and the second, with a value of a type no driver
+/// writes, fails with an <see cref="InvalidCastException"/>. A command that runs, any other pairing
+/// of those two exceptions, or either of them thrown while a parameter is added keeps one command
+/// per join row. Any other exception reaches the caller of the flush.
 /// </remarks>
 public interface IColumnArrayBinder
 {
